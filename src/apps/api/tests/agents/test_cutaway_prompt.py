@@ -7,11 +7,15 @@ Failure list:
   W4 EN and TR hand-written answers replay; the prompt names the quoted words.
   W5 "no logos, no title" stays intact; stripping words is not the repair.
   W6 Arda Güler and LeBron James never reach the stored prompt or the backup template.
+  W8 a capitalised ordinary word in the quote does not reject a prompt that uses it (KRI-1920).
+  W9 the backup template keeps places, days, teams and all-caps words as spoken (KRI-1920).
 """
 
 from __future__ import annotations
 
 import json
+
+import pytest
 
 from app.agents.cutaway_prompt import (
     CutawayPromptAgent,
@@ -73,6 +77,70 @@ def test_w6_real_people_never_reach_the_prompt_or_the_template():
         assert "arda" not in lowered and "güler" not in lowered and "guler" not in lowered
         assert "lebron" not in lowered
         assert "james" not in lowered or "james" not in quote.lower()
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "We flew to Istanbul on Monday",
+        "We train on Monday",
+        "DRİPLİNG, ŞUT, ASİST",
+        "Pazartesi Galatasaray maçına gittik",
+        "I moved to New York",
+    ],
+)
+def test_w9_the_template_keeps_the_spoken_words(quote):
+    assert f"“{quote}”" in template_prompt(quote)
+
+
+@pytest.mark.parametrize(
+    ("quote", "kept"),
+    [
+        ("I met Lionel Messi in Istanbul on Monday", "I met someone in Istanbul on Monday"),
+        ("I watched Luka Modrić at training", "I watched someone at training"),
+        ("I watched Vinícius dribble", "I watched someone dribble"),
+        ("Dün Messiyi izledim", "Dün someone izledim"),
+        ("Messi'nin golünü izledim", "someone'nin golünü izledim"),
+    ],
+)
+def test_w9_a_known_name_is_removed_whole(quote, kept):
+    assert f"“{kept}”" in template_prompt(quote)
+
+
+def test_w8_an_ordinary_word_does_not_reject_the_written_prompt():
+    prompt = (
+        "Close shot of running shoes on a wet track, the way training looks today, "
+        "one continuous vertical shot, no faces, no text."
+    )
+    assert sanitize_prompt(prompt, "Today I ran twelve miles") == prompt
+    assert sanitize_prompt(prompt, "Rac told me to keep going") == prompt
+    low_angle = CLEAN.replace("Close tracking", "Low-angle")
+    assert sanitize_prompt(low_angle, "Low-carb meals changed my life") == low_angle
+
+
+@pytest.mark.parametrize(
+    ("quote", "named"),
+    [
+        ("Zidane told me to keep going", "Zidane"),
+        ("Zidane told me to keep going", "Zidane's boots"),
+        ("Zidane told me to keep going", "Zidane’s boots"),
+        ("Zidane told me to keep going", "ZIDANE"),
+        ("Zidane bana devam et dedi", "Zidane'nin ayakkabısı"),
+        ("Zidane told me to keep going", "Zidane-style boots"),
+        ("I kept Zidane's advice", "Zidane"),
+        ("ZİDANE BANA DEVAM ET DEDİ", "Zidane"),
+        ("Yıldız told me to keep going", "YILDIZ"),
+        ("O'Neal told me to keep going", "O'Neal"),
+        ("I met O’Connor in Dublin", "O'Connor's boots"),
+        ("El-Sayed taught me this", "El-Sayed's boots"),
+    ],
+)
+def test_w8_a_name_from_the_quote_still_rejects_the_written_prompt(quote, named):
+    prompt = (
+        f"Close shot of {named} crossing a wet pitch at dusk, "
+        "one continuous vertical shot, no faces, no text."
+    )
+    assert sanitize_prompt(prompt, quote) == ""
 
 
 def test_w3_writer_failure_falls_back_to_the_template(monkeypatch):

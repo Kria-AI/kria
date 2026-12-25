@@ -316,3 +316,25 @@ under the same URL. `verify.py` now pins the immutable v1.7.4 jar (`936a2620…`
 v1.7.4's unnamed `Temporal properties were violated.` as the run's single `PROPERTY`. Every
 run gives the same verdict and state count on v1.7.4 and on the current v1.8.0 build; see
 `docs/reviews/kri-1724-ios-edit-flow-tlc-pin.md`.
+
+## The Save the phone never started, 23 December 2026 (KRI-1913)
+
+A Save's own status read can end without scheduling another (`readFailed` `.cancelled`), and a
+rollout hold or a parked attempt is looked at again only by the chat's poll or a 300 s recheck.
+The editor's preview poll read the variant every second but never the phone's render while it was
+`awaiting_device`. It now does (`idleReason`, `continueIdle`), only while nothing here works on it.
+
+- Model: the optional event `lost` (`LoseRead`) and `IdleHere` in `PollTick`; run
+  `live-lost-save-read` (no chat poll underneath); tooth `poll-ignores-an-idle-render`.
+- An open editor's poll now also heals a dropped re-read and a failed read with no retry, so
+  `lost-reread` and `failed-read-not-re-read` no longer broke `PreviewConverges`. Both are still
+  needed once the editor is closed: event `leave` (`LeaveEditor`), rule `SavedRenders`, runs
+  `live-leave-editor` and `live-leave-gallery-editor`; both teeth moved to that rule.
+- Residual, not fixed here: the Save's capability read fails with no earlier answer, so its
+  reconcile is skipped, and the editor is closed before its poll repeats it. With no chat under
+  the editor the render waits until the edit is opened again (event `leave-early`, `RESIDUAL`).
+- `IdleHere` runs on every modelled tick; the code asks every 15 answered polls. The rollout hold
+  and parked attempts stay outside the model (see Scope): `NativeEditorSessionTests` covers them.
+- `coverage.json` was not resynced: other functions had drifted before this change and were not
+  reviewed here. `NativeEditorSession.startPreviewRefresh`, `refreshDeviceRender`,
+  `readPublishedPreviewWhenItLands` and `applyPreviewVariant` changed in it.

@@ -1275,28 +1275,17 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'couldn\u{2019}t be read'")).firstMatch.exists,
                        "the picks were read and uploaded")
 
-        // All fifteen landed, not just some: a failed upload never blocks Send, so fewer receipts would quietly
-        // shrink this below the case that blanked. The rows are lazy, so read them while scrolling up to the
-        // footage card, which states the server's count.
+        // All fifteen landed, not just some: a failed upload never blocks Send, so fewer clips would quietly shrink
+        // this below the case that blanked. They are one strip with its count above it (#2798), drawn at the end of the
+        // chat, so both are read where the reader is: nothing is scrolled, and the chat still follows its end at Send.
         let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-' AND identifier != 'media-strip' AND identifier != 'media-strip-add'"))
         let readyCount = app.descendants(matching: .any)["footage-ready-count"]
-        var receipts = Set<String>()
-        func collectReceipts() { receipts.formUnion(clips.allElementsBoundByIndex.map(\.identifier)) }
-        collectReceipts()
-        for _ in 0..<14 where !readyCount.exists || !readyCount.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
-            collectReceipts()
-        }
-        XCTAssertTrue(readyCount.exists, "the footage card is reachable above the clips\n\(app.debugDescription)")
+        XCTAssertTrue(eventually(timeout: 10) { readyCount.exists && readyCount.isHittable }, "the strip's count is on screen\n\(app.debugDescription)")
         XCTAssertEqual(readyCount.label, "\(picks) clips · \(picks) videos")
-        XCTAssertEqual(receipts.count, picks, "one receipt per uploaded file: \(receipts.sorted())")
-        // Back to the end, where the reader was: the newest clips sit above the composer again.
-        let latest = app.buttons["chat-jump-to-latest"]
-        XCTAssertTrue(latest.waitForExistence(timeout: 5), "scrolled away from the end, the Latest pill is offered")
-        latest.tap()
-        XCTAssertTrue(eventually(timeout: 5) { clips.allElementsBoundByIndex.contains { $0.isHittable } && !latest.exists },
-                      "the newest clips are on screen again\n\(app.debugDescription)")
+        let receipts = Set(clips.allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(receipts.count, picks, "one tile per uploaded file: \(receipts.sorted())")
+        XCTAssertTrue(eventually(timeout: 5) { clips.allElementsBoundByIndex.contains { $0.isHittable } && !app.buttons["chat-jump-to-latest"].exists },
+                      "the clips are on screen and the chat is at its end\n\(app.debugDescription)")
 
         // The prompt is typed and sent with the keyboard up, as on the phone.
         let prompt = "I want a text that explains the importance of 10 November in Turkey. It should not sound formal but should be respectful. I want one large text in the middle, word by word of the text block. In the bottom of the screen, I want the same but for the english translation"
@@ -2663,8 +2652,9 @@ final class CreationUITests: XCTestCase {
         attachScreenshot(app, "render-review-deduplicated")
     }
 
-    /// A collapsed reply (`reply_lead` + `reply_details`): the lead and the Couldn't row are visible, the
-    /// Have-a-look asks, the Done row and the sourced lines sit behind "Details · N", collapsed until tapped.
+    /// A collapsed reply (`reply_lead` + `reply_details`): the lead and the Couldn't row are visible, the Done row,
+    /// the sourced line and the note sit behind "Details · N", collapsed until tapped. The asks Kria could not check
+    /// ("Have a look at these") are nowhere in the chat, folded or not (#2798).
     func testCollapsedReplyShowsTheLeadAndKeepsTheRestBehindDetails() {
         let app = launchReplyFixture("review-details")
         XCTAssertTrue(app.staticTexts["Kria: I did 1 of your 4 asks."].waitForExistence(timeout: 20))
@@ -2673,8 +2663,8 @@ final class CreationUITests: XCTestCase {
         let toggle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-details-toggle-")).firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         scrollIntoView(toggle, in: app)
-        // 1 Done row + 2 look lines + 1 sourced line + 1 note line.
-        XCTAssertEqual(toggle.label, "Details · 5")
+        // 1 Done row + 1 sourced line + 1 note line. The server's 2 "look" lines are not counted.
+        XCTAssertEqual(toggle.label, "Details · 3")
         XCTAssertEqual(toggle.value as? String, "Collapsed")
 
         func row(_ id: String) -> XCUIElement { app.descendants(matching: .any)["requirement-chip-\(id)"].firstMatch }
@@ -2682,13 +2672,19 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["reply-detail-heads_up"].firstMatch.exists, "a heads-up is never behind a tap")
         XCTAssertFalse(row("req-skyline").exists, "a Done row is behind Details")
         XCTAssertFalse(row("req-hook").exists)
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Must visit night out spot in London")).count, 0)
+        func assertUncheckedAsksAreNotListed(_ moment: String) {
+            XCTAssertFalse(app.descendants(matching: .any)["reply-detail-look"].exists, "no Have a look block, \(moment)")
+            for ask in ["Must visit night out spot in London", "Keep the crowd noise low"] {
+                XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", ask)).count, 0, "\(ask) is not listed, \(moment)")
+            }
+        }
+        assertUncheckedAsksAreNotListed("collapsed")
         XCTAssertFalse(app.descendants(matching: .any)["reply-detail-sourced"].exists)
 
         toggle.tap()
         XCTAssertEqual(toggle.value as? String, "Expanded")
         XCTAssertTrue(row("req-skyline").waitForExistence(timeout: 5))
-        for kind in ["look", "sourced", "note"] {
+        for kind in ["sourced", "note"] {
             let section = app.descendants(matching: .any)["reply-detail-\(kind)"].firstMatch
             // The transcript is lazy: a block below the fold is not built until it is scrolled near.
             for _ in 0..<6 where !section.exists {
@@ -2696,9 +2692,11 @@ final class CreationUITests: XCTestCase {
             }
             XCTAssertTrue(section.waitForExistence(timeout: 5), "\(kind) block is inside Details")
         }
-        // The unchecked receipt rows are the "look" block, never listed a second time, and a receipt the
-        // server folded into another row has no row of its own.
+        // An ask Kria could not check has no row either, and a receipt the server folded into another row has no
+        // row of its own.
+        assertUncheckedAsksAreNotListed("expanded")
         XCTAssertFalse(row("req-hook").exists)
+        XCTAssertFalse(row("req-crowd").exists)
         XCTAssertFalse(row("req-hook-part").exists)
         attachScreenshot(app, "collapsed-reply-expanded")
 
@@ -2716,7 +2714,7 @@ final class CreationUITests: XCTestCase {
         for _ in 0..<6 where !toggle.exists { app.descendants(matching: .any)["Conversation history"].firstMatch.swipeUp(velocity: .slow) }
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         scrollIntoView(toggle, in: app)
-        XCTAssertEqual(toggle.label, "Details · 5")
+        XCTAssertEqual(toggle.label, "Details · 3")
         XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
         XCTAssertLessThanOrEqual(toggle.frame.maxX, app.frame.maxX)
         attachScreenshot(app, "collapsed-reply-accessibility-xxxl")
@@ -3331,8 +3329,11 @@ final class CreationUITests: XCTestCase {
     /// composer and cover the page; now scrolling the transcript up carries them off screen.
     func testFirstPromptChipsScrollAwayWithTheTranscriptWhileTheKeyboardIsOpen() {
         let app = XCUIApplication()
-        // A large text size makes the transcript taller than the space the keyboard leaves, so it can scroll.
-        app.launchArguments = ["-ui-testing-chat", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        // The chips leave the page only if what is above them is taller than the space the keyboard leaves. One clip is
+        // a single short strip since #2798, so the largest text size alone no longer does it: a failed pick's notice
+        // stands above the chips too, as in a chat whose phone was full.
+        app.launchArguments = ["-ui-testing-chat", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "full"
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
         app.launchEnvironment["KRIA_SUGGESTION_CHIPS"] = "1"
@@ -3343,6 +3344,8 @@ final class CreationUITests: XCTestCase {
 
         let chip = app.buttons["Let Kria decide"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "low on storage")).firstMatch.waitForExistence(timeout: 10),
+                      "the notice above the chips, which makes this chat tall enough to scroll them off")
         let composer = app.textFields["Message Kria"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
@@ -4422,11 +4425,13 @@ final class CreationUITests: XCTestCase {
         checkSendFailure("lost-response")
     }
 
+    /// KRI-1841 FM9. Rewritten on purpose: the message used to wait for a Retry tap after relaunch; now the launch
+    /// sweep sends it on its own, once, and the retyped draft stays.
     func testUnconfirmedSubmissionSurvivesAppRelaunch() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
         app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_SEED_THREADS": "3", "KRIA_PERF_DISK_STORE": "1",
-                                 "KRIA_CHAT_LONG_HISTORY": "12", "KRIA_CHAT_SEND_FAILURE": "offline"]
+                                 "KRIA_CHAT_LONG_HISTORY": "12", "KRIA_CHAT_SEND_FAILURE": "offline", "KRIA_CHAT_OFFLINE": "launch"]
         app.launch()
         let composer = app.textFields["Message Kria"]
         XCTAssertTrue(composer.waitForExistence(timeout: 30))
@@ -4437,17 +4442,15 @@ final class CreationUITests: XCTestCase {
         replaceSubmissionText(message, in: composer, app: app)
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 10), "still offline: the message keeps waiting")
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "KRIA_CHAT_SEND_FAILURE")
+        app.launchEnvironment.removeValue(forKey: "KRIA_CHAT_OFFLINE")
         app.launchArguments.removeAll { $0 == "-perf-reset" }
         app.launch()
-        let retry = app.buttons["chat-retry-message"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 30))
-        XCTAssertEqual(composer.value as? String, message, "A deliberately retyped draft survives relaunch")
-        retry.tap()
-        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 15))
-        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(composer.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30), "sent on its own after relaunch")
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForNonExistence(timeout: 10))
         let submitted = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: \(message)"))
         let found = submitted.firstMatch.waitForExistence(timeout: 10)
         if !found {
@@ -4459,8 +4462,64 @@ final class CreationUITests: XCTestCase {
         }
         XCTAssertTrue(found)
         XCTAssertEqual(submitted.count, 1)
-        XCTAssertEqual(composer.value as? String, message, "Acknowledgement preserves the new identical draft")
+        XCTAssertEqual(composer.value as? String, message, "A deliberately retyped draft survives relaunch and the re-send")
         replaceSubmissionText("", in: composer, app: app)
+        app.terminate()
+    }
+
+    /// KRI-1841 FM8: the POST is lost while the phone stays online; the next good poll re-sends it, no tap.
+    func testLostSendHealsOnTheNextGoodPoll() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat"]
+        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_FIXTURE_MEDIA": "1",
+                                 "KRIA_CHAT_SEND_FAILURE": "offline"]
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("montage")
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.tap()
+        composer.typeText("Keep my first clip")
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["chat-retry-message"].exists)
+        let submitted = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: Keep my first clip"))
+        XCTAssertTrue(submitted.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(submitted.count, 1)
+        app.terminate()
+    }
+
+    /// KRI-1841 FM10, the reported bug: one chat's unconfirmed message never stops another chat from sending.
+    func testOtherChatsSendWhileOneMessageWaitsForTheConnection() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
+        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_SEED_THREADS": "3",
+                                 "KRIA_PERF_DISK_STORE": "1", "KRIA_CHAT_LONG_HISTORY": "12",
+                                 "KRIA_CHAT_SEND_FAILURE": "offline", "KRIA_CHAT_OFFLINE": "until-foreground"]
+        app.launch()
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 30))
+        let first = "Waiting for the connection \(Int.random(in: 100000...999999))"
+        replaceSubmissionText(first, in: composer, app: app)
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 15))
+        openSubmissionChat("Chat 2", in: app)
+        let second = "Another chat still sends \(Int.random(in: 100000...999999))"
+        replaceSubmissionText(second, in: composer, app: app)
+        XCTAssertTrue(app.buttons["chat-send-message"].isEnabled, "another chat's Send stays on")
+        // Back online: the waiting message goes on its own, once.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        openSubmissionChat("Chat 1", in: app)
+        let firstSent = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: \(first)"))
+        XCTAssertTrue(firstSent.firstMatch.waitForExistence(timeout: 30), "the waiting message went once the connection was back")
+        XCTAssertEqual(firstSent.count, 1)
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForNonExistence(timeout: 10))
+        // And the other chat sends.
+        openSubmissionChat("Chat 2", in: app)
+        replaceSubmissionText(second, in: composer, app: app)
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.staticTexts["You: \(second)"].waitForExistence(timeout: 20))
         app.terminate()
     }
 
@@ -4527,6 +4586,34 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(mainComposer.waitForExistence(timeout: 10))
         XCTAssertEqual(mainComposer.value as? String, message)
         replaceSubmissionText("", in: mainComposer, app: app)
+        app.terminate()
+    }
+
+    /// KRI-1894: "Open editor" tapped the moment it shows, while lazy rows above it are still being measured. No wait
+    /// for a stable frame and no retry: a creator taps what they see. Failure modes pinned: the chat moves (16 pt
+    /// sideways, bottom inset less 28 pt up) between reading the button's frame and the touch, so the touch lands
+    /// outside it and the action never runs; the action runs and the editor does not open. The log line says which,
+    /// with the chat's overshoot corrections so far (none expected once the chat never overshoots).
+    func testOpenEditorTappedAsSoonAsItShowsOpensTheEditor() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
+        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_SEED_THREADS": "3",
+                                 "KRIA_PERF_DISK_STORE": "1", "KRIA_CHAT_LONG_HISTORY": "12",
+                                 "KRIA_EDITOR_FIXTURE": "1", "UI_TEST_REDUCE_MOTION": "1", "KRIA_PERF_COUNTERS": "1"]
+        app.launch()
+        let openEditor = app.buttons["Open editor"]
+        XCTAssertTrue(openEditor.waitForExistence(timeout: 30))
+        openEditor.tap()
+        let opened = app.buttons["native-editor-conversation"].waitForExistence(timeout: 15)
+        let counts = perfCounters(app)
+        let actions = counts["chat.openEditor", default: 0]
+        let corrections = counts.filter { $0.key.hasPrefix("chat.overshoot.") }
+            .map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")
+        let outcome = "the button action ran \(actions)x, the editor \(opened ? "opened" : "did not open"), "
+            + (corrections.isEmpty ? "no overshoot corrections" : corrections)
+        XCTContext.runActivity(named: "open editor tap: \(outcome)") { _ in }
+        XCTAssertTrue(opened, "the tap aimed as soon as Open editor showed opened the editor (\(outcome))")
+        XCTAssertEqual(actions, 1, "one tap runs the button's action once (\(outcome))")
         app.terminate()
     }
 
@@ -4673,6 +4760,8 @@ final class CreationUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-chat"]
         app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_FIXTURE_MEDIA": "1",
                                  "KRIA_CHAT_SEND_FAILURE": mode]
+        // KRI-1841: the phone stays offline until it next comes to the front, so the waiting message stays on screen.
+        if mode == "offline" { app.launchEnvironment["KRIA_CHAT_OFFLINE"] = "until-foreground" }
         app.launch()
         createFreshChat(in: app)
         app.chooseFormat("montage")
@@ -4698,14 +4787,22 @@ final class CreationUITests: XCTestCase {
             composer.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
             assertSubmissionStatusVisible(in: app, composer: composer)
+            XCTAssertEqual(app.staticTexts["chat-submission-status"].label, "Message not confirmed. Retrying when you’re back online.")
+            // FM11: a tap that cannot get through says so.
             retry.tap()
+            let note = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Kria will keep retrying when you’re online"))
+            XCTAssertTrue(note.firstMatch.waitForExistence(timeout: 10))
+            XCTAssertTrue(retry.exists, "still offline: the message keeps waiting")
+            // FM7: back online, the message goes on its own.
+            XCUIDevice.shared.press(.home)
+            app.activate()
         } else {
             let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Keep my first clip"), object: composer)
             XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 15), .completed)
             app.buttons["chat-send-message"].tap()
         }
-        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["chat-retry-message"].exists)
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForNonExistence(timeout: 10))
         let submitted = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: Keep my first clip"))
         XCTAssertTrue(submitted.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(submitted.count, 1)

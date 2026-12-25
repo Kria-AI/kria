@@ -71,9 +71,10 @@ How to choose:
 8. `title` is a short label for the creator (2 to 6 words). `shows` is ONE
    sentence saying what appears on screen. Both are written in the creator's
    language: the one named by a language line at the very end, otherwise the
-   language of the speech. Use only facts the quote states. Never add a number,
-   name or claim that is not in the quote: a fact said elsewhere in the talk,
-   or found in the clips or the request, cannot appear in the scene.
+   language of the speech. When the request asks for a scene's words in another
+   language, `shows` names that language. Use only facts the quote states. Never
+   add a number, name or claim that is not in the quote: a fact said elsewhere
+   in the talk, or found in the clips or the request, cannot appear in the scene.
 9. Spread ideas across the talk. Prefer different parts of the video over ideas
    packed into one stretch, and never overlap in time.
 10. `asked` is true only for a scene the creator's request asks for: a scene,

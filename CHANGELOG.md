@@ -2,6 +2,86 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.102.0] - 2026-12-25
+
+### Changed
+- test(api): close the database connections tests leave open (#2909) <!-- release-pr: 2909 -->
+
+## [0.92.101.0] - 2026-12-25
+
+### Changed
+- feat(api): make a clip from two frames and save the join (KRI-1818) (#2903) <!-- release-pr: 2903 -->
+
+## [0.92.100.0] - 2026-12-25
+
+### Changed
+- fix(api): a coming weekend, a coming date and German day pairs give no past search window (KRI-1915) (#2893) <!-- release-pr: 2893 -->
+
+## [0.92.99.0] - 2026-12-25
+
+### Fixed
+- fix(chat): words Kria writes on a video follow the video's language (KRI-1911) (#2899) <!-- release-pr: 2899 -->
+
+## [0.92.98.0] - 2026-12-25
+
+### Changed
+- feat(api): save a generated moment as an editable group (KRI-1817) (#2905) <!-- release-pr: 2905 -->
+
+## [0.92.97.0] - 2026-12-25
+
+### Changed
+- fix(cutaways): keep places and days in the backup clip prompt (KRI-1920) (#2902) <!-- release-pr: 2902 -->
+
+## [0.92.96.0] - 2026-12-25
+
+### Fixed
+- fix(ios): a saved edit can always be shared (KRI-1913) (#2897) <!-- release-pr: 2897 -->
+
+## [0.92.95.0] - 2026-12-25
+
+### Changed
+- iOS: re-send an unconfirmed chat message on its own (KRI-1841) (#2809) <!-- release-pr: 2809 -->
+
+## [0.92.94.0] - 2026-12-25
+
+### Fixed
+- fix(ios): a held scene trim lands on its first answer, and a rebuilt preview waits for its own frame (KRI-1910) (#2894) <!-- release-pr: 2894 -->
+
+## [0.92.93.0] - 2026-12-25
+
+### Fixed
+- fix(intro): a picked look is drawn exactly as its tile (KRI-1912) (#2898) <!-- release-pr: 2898 -->
+
+## [0.92.92.0] - 2026-12-25
+
+### Changed
+- fix(ios): the chat no longer jumps under a tap on "Open editor" (KRI-1894) (#2860) <!-- release-pr: 2860 -->
+
+## [0.92.91.0] - 2026-12-25
+
+### Changed
+- test(ios): move five chat UI tests to the media strip (KRI-1917) (#2892) <!-- release-pr: 2892 -->
+
+## [0.92.90.0] - 2026-12-25
+
+### Fixed
+- fix(ios): the plan panel no longer covers the reply's last line (KRI-1845) (#2895) <!-- release-pr: 2895 -->
+
+## [0.92.89.0] - 2026-12-25
+
+### Changed
+- ci: split fal video Postgres tests so API shards can pack them (#2900) <!-- release-pr: 2900 -->
+
+## [0.92.88.0] - 2026-12-24
+
+### Changed
+- Keep spoken captions on their own shots and make montage cuts editable on iPhone (#2886) <!-- release-pr: 2886 -->
+
+## [0.92.87.0] - 2026-12-24
+
+### Changed
+- ci: run portable journey API tests beside journey-offline (#2885) <!-- release-pr: 2885 -->
+
 ## [0.92.86.0] - 2026-12-23
 
 ### Changed

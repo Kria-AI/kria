@@ -47,6 +47,8 @@ CAPTION_PIECES_FEATURE = "captionPieces"
 STORY_CONTEXT_FEATURE = "storyContext"
 # KRI-1822: a build with the "Make clip" card and the editor's list of versions.
 GENERATED_CUTAWAYS_FEATURE = "generatedCutaways"
+# KRI-1817: a build that reads and writes `effect_groups`. Any other build's Save keeps them.
+EFFECT_GROUPS_FEATURE = "effectGroups"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
@@ -218,6 +220,9 @@ REPLY_DETAILS_PROTOCOL = 76
 STORY_CONTEXT_PROTOCOL = 77
 
 GENERATED_CUTAWAYS_PROTOCOL = 78
+
+# Edit a spoken montage while preserving the separate voice and photo tracks.
+SPEECH_MONTAGE_EDITOR_PROTOCOL = 79
 
 
 def chat_caption_size_max_px() -> int:

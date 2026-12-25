@@ -1022,6 +1022,85 @@ def place_title_look(
         return list(rows), failed
 
 
+def title_ink_boxes(rows: Sequence[dict], canvas: _Canvas) -> list[NormalizedBox]:
+    """The box of each line's letters, without the empty space of its font's line."""
+    inks = []
+    for row in rows:
+        box, (above, below) = _measure(row, canvas), _ink_insets(row, canvas)
+        inks.append(NormalizedBox(box.left, box.top + above, box.right, box.bottom - below))
+    return inks
+
+
+def title_clashes(rows: Sequence[dict], others: Sequence[NormalizedBox], canvas: _Canvas) -> bool:
+    """Whether ``rows`` would print over other text (``others``)."""
+    return bool(others) and _clash(title_ink_boxes(rows, canvas), others) > _MAX_COVERAGE
+
+
+def keep_title_look(
+    rows: Sequence[dict],
+    *,
+    clip_path: str | None,
+    keep_segments: Sequence[tuple[float, float]],
+    display_width: float,
+    display_height: float,
+    canvas: _Canvas,
+    scale: float = 1.0,
+    sample: Any = None,
+    position_x: float = 0.0,
+    avoid: Sequence[NormalizedBox] = (),
+    objects: Sequence[Any] = (),
+    protect_all_faces: bool = False,
+) -> tuple[list[dict], dict[str, Any]]:
+    """KRI-1912: ``rows`` where they are, with `place_title_look`'s receipt for that spot (status
+    ``kept``): what the title really covers, for the captions, the logo and the finished video's
+    checks. Never raises."""
+    kept = [dict(row) for row in rows]
+    try:
+        window = (min(float(r["start_s"]) for r in kept), max(float(r["end_s"]) for r in kept))
+        source = {
+            "window": window,
+            "keep_segments": keep_segments,
+            "display_width": display_width,
+            "display_height": display_height,
+            "canvas": canvas,
+            "scale": scale,
+            "position_x": position_x,
+        }
+        faces, receipt = title_mod._face_boxes(
+            clip_path,
+            sample=sample or title_mod.sample_face_regions,
+            all_faces=protect_all_faces,
+            **source,
+        )
+        object_boxes, object_receipts = title_mod._object_boxes_for(objects, **source)
+        inks = title_ink_boxes(kept, canvas)
+        coverage = _worst(inks, [*faces, *object_boxes])
+        block = NormalizedBox(
+            min(b.left for b in inks),
+            min(b.top for b in inks),
+            max(b.right for b in inks),
+            max(b.bottom for b in inks),
+        )
+        return kept, {
+            **receipt,
+            "status": "kept",
+            "coverage": round(coverage, 5),
+            "face_collision": coverage > _MAX_COVERAGE,
+            "text_overlap": bool(avoid) and _clash(inks, avoid) > _MAX_COVERAGE,
+            "lines": len(kept),
+            "block": block.as_dict(),
+            "face_boxes": [f.as_dict() for f in faces],
+            "object_boxes": [b.as_dict() for b in object_boxes],
+            "caption_boxes": [a.as_dict() for a in avoid],
+            "faces": receipt.get("faces"),
+            "scale": 1.0,
+            "objects": object_receipts,
+        }
+    except Exception as exc:  # noqa: BLE001 - a receipt never blocks a render
+        log.warning("phone_title_look.keep_failed", error=str(exc)[:200])
+        return kept, {"status": "error", "error": str(exc)[:200]}
+
+
 def caption_look_clear_of_title(
     cues: Sequence[dict],
     *,

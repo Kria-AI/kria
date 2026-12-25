@@ -1560,7 +1560,7 @@ enum KriaClientProtocolContract {
     /// happened in each part of the day (a build that also names `storyContext`).
     /// 78 (KRI-1822): makes, chooses and undoes clips over her words in the chat and the editor (a build that also names
     /// `generatedCutaways`).
-    static let version = 78
+    static let version = 79
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build

@@ -6,8 +6,9 @@ import json
 import subprocess
 from pathlib import Path
 
+from app.pipeline.canvas import PORTRAIT, Canvas
 from app.pipeline.reframe import _encoding_args
-from app.pipeline.scene_doc import CANVAS_H, CANVAS_W, SCENE_FPS
+from app.pipeline.scene_doc import SCENE_FPS
 
 _TIMEOUT_S = 90
 _HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
@@ -53,16 +54,16 @@ def check_provider_clip(path: Path, seconds: int) -> None:
         raise UnusableClip("the clip is HDR, and our copy does no tone mapping")
 
 
-def make_phone_copy(source: Path, target: Path) -> None:
+def make_phone_copy(source: Path, target: Path, canvas: Canvas = PORTRAIT) -> None:
     picture = (
         f"fps={SCENE_FPS},"
-        f"scale={CANVAS_W}:{CANVAS_H}:force_original_aspect_ratio=increase:flags=lanczos"
+        f"scale={canvas.width}:{canvas.height}:force_original_aspect_ratio=increase:flags=lanczos"
         ":out_color_matrix=bt709:out_range=tv,"
-        f"crop={CANVAS_W}:{CANVAS_H},setsar=1,format=yuv420p,"
+        f"crop={canvas.width}:{canvas.height},setsar=1,format=yuv420p,"
         "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
     )
     command = [
         *("ffmpeg", "-v", "error", "-i", str(source), "-map", "0:v:0", "-an", "-vf", picture),
-        *_encoding_args(str(target), preset="fast", crf="18", include_audio=False),
+        *_encoding_args(str(target), preset="fast", crf="18", include_audio=False, canvas=canvas),
     ]
     subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)

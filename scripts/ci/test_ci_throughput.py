@@ -100,6 +100,25 @@ class ThroughputTests(unittest.TestCase):
         portable, native = workflow.split("  journey-native:", 1)
         self.assertIn("journey_registry.py offline-batch", portable)
         self.assertNotIn("journey_registry.py offline-batch", native)
+        offline = workflow.split("\n  journey-offline:\n", 1)[1].split(
+            "\n  journey-offline-batch:\n", 1
+        )[0]
+        batch = workflow.split("\n  journey-offline-batch:\n", 1)[1].split(
+            "\n  journey-native:\n", 1
+        )[0]
+        self.assertNotIn("journey_registry.py offline-batch", offline)
+        self.assertIn("journey_registry.py offline-batch", batch)
+        self.assertIn("seal-bundle", offline)
+        self.assertNotIn("seal-bundle", batch)
+        native_job = workflow.split("\n  journey-native:\n", 1)[1].split(
+            "\n  journey:\n", 1
+        )[0]
+        self.assertIn("wait-for-jobs.py journey-offline", native_job)
+        self.assertNotIn("journey-offline-batch", native_job)
+        journey_job = workflow.split("\n  journey:\n", 1)[1].split(
+            "\n  nightly-alert:\n", 1
+        )[0]
+        self.assertIn("journey-offline-batch", journey_job)
         self.assertNotIn("journey_registry.py step kri-623-ruled-out-clips", native)
         registry = importlib.util.spec_from_file_location(
             "journey_registry", Path(__file__).with_name("journey_registry.py")
@@ -397,6 +416,9 @@ class ThroughputTests(unittest.TestCase):
             "journey-offline": {
                 "result": "success" if journey == "true" else "skipped"
             },
+            "journey-offline-batch": {
+                "result": "success" if journey == "true" else "skipped"
+            },
             "journey-library": {"result": "skipped"},
             "journey-native": {"result": "success" if native == "true" else "skipped"},
         }
@@ -431,7 +453,12 @@ class ThroughputTests(unittest.TestCase):
 
     def test_each_selected_dependency_is_required(self):
         ci.gate_journey(self.needs(), "pull_request")
-        for job in ("journey-mapping", "journey-offline", "journey-native"):
+        for job in (
+            "journey-mapping",
+            "journey-offline",
+            "journey-offline-batch",
+            "journey-native",
+        ):
             for result in ("failure", "cancelled", "skipped", None):
                 needs = self.needs()
                 needs[job]["result"] = result

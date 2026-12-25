@@ -32,7 +32,8 @@ from sqlalchemy.orm import Session
 from app import storage
 from app.config import settings
 from app.models import GeneratedMediaOperation, PlanItemAsset
-from app.pipeline.scene_doc import CANVAS_H, CANVAS_W, SCENE_FPS, SceneDoc, check_scene_doc
+from app.pipeline.canvas import PORTRAIT, Canvas
+from app.pipeline.scene_doc import SCENE_FPS, SceneDoc, check_scene_doc
 from app.services.generated_media_admission import sweep_operations
 from app.services.phone_sources import SCENE_ALPHA_SUFFIX
 from app.services.visual_pool_capacity import VISUALS_FULL, has_room_sync, require_room_sync
@@ -486,6 +487,7 @@ class SceneVideo:
     duration_s: float
     codec: str
     pix_fmt: str
+    canvas: Canvas = PORTRAIT
 
 
 def inspect_scene_video(path: Path, doc: dict[str, Any]) -> SceneVideo:
@@ -496,11 +498,11 @@ def inspect_scene_video(path: Path, doc: dict[str, Any]) -> SceneVideo:
     return video
 
 
-def inspect_full_screen_video(path: Path) -> SceneVideo:
+def inspect_full_screen_video(path: Path, canvas: Canvas = PORTRAIT) -> SceneVideo:
     """Refuse a file the phone could not compose, so a bad one fails here and never at bind.
 
     The bind-time checks (`probed_phone_video`) run on these exact bytes, plus what a
-    full-screen scene must be: upright 1080x1920.
+    full-screen scene must be: upright 1080x1920, or the ``canvas`` of a landscape clip.
     """
     from app.pipeline.probe import probe_video  # noqa: PLC0415
     from app.services.phone_visuals import probed_phone_video  # noqa: PLC0415
@@ -510,11 +512,11 @@ def inspect_full_screen_video(path: Path) -> SceneVideo:
         raise ValueError("scene video size is out of bounds")
     facts = probed_phone_video(path)
     if (facts["width"], facts["height"], facts["orientation_degrees"]) != (
-        CANVAS_W,
-        CANVAS_H,
+        canvas.width,
+        canvas.height,
         0,
     ):
-        raise ValueError("scene video is not an upright 1080x1920 frame")
+        raise ValueError(f"scene video is not an upright {canvas.width}x{canvas.height} frame")
     probe = probe_video(str(path))
     with path.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
@@ -524,6 +526,7 @@ def inspect_full_screen_video(path: Path) -> SceneVideo:
         duration_s=facts["duration_s"],
         codec=probe.codec,
         pix_fmt=probe.pix_fmt,
+        canvas=canvas,
     )
 
 
@@ -537,10 +540,10 @@ def scene_analysis(
     return {
         "source": GENERATED_SCENE_SOURCE,
         **({"cutaway": True} if cutaway else {}),
-        "width": CANVAS_W,
-        "height": CANVAS_H,
-        "display_width": CANVAS_W,
-        "display_height": CANVAS_H,
+        "width": video.canvas.width,
+        "height": video.canvas.height,
+        "display_width": video.canvas.width,
+        "display_height": video.canvas.height,
         "rotation_degrees": 0,
         "duration_s": video.duration_s,
         "has_audio": False,
@@ -617,7 +620,7 @@ def add_scene_visual(
         gcs_generation=str(metadata.generation),
         upload_content_type="video/mp4",
         upload_size_bytes=video.byte_count,
-        aspect=CANVAS_W / CANVAS_H,
+        aspect=video.canvas.width / video.canvas.height,
         duration_s=video.duration_s,
         source_filename="scene.mp4",
         content_hash=video.sha256,

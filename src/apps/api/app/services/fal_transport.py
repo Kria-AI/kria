@@ -381,6 +381,7 @@ def upload_input(
     content_type: str,
     data: bytes,
     *,
+    deadline_s: float | None = None,
     client: httpx.Client | None = None,
 ) -> UploadedInput:
     _require_creator(creator)
@@ -395,7 +396,8 @@ def upload_input(
         raise _status_error(initiate)
     body = _json_object(initiate)
     try:
-        upload_url, file_url = str(body["upload_url"]), str(body["file_url"])
+        upload_url = str(body["upload_url"])
+        file_url = _trusted_url(str(body["file_url"]), _CDN_DOMAINS)
     except KeyError:
         raise FalTransportError("fal upload response is missing urls") from None
     if urlparse(upload_url).scheme != "https":
@@ -405,7 +407,7 @@ def upload_input(
         client,
         "PUT",
         upload_url,
-        deadline_s=UPLOAD_DEADLINE_S,
+        deadline_s=deadline_s or UPLOAD_DEADLINE_S,
         headers={"Content-Type": content_type},
         content=data,
     )

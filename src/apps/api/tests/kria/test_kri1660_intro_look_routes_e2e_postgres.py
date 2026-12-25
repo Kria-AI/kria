@@ -82,6 +82,7 @@ from app.services.creator_render_contract import CONTRACT_FIELD
 from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD
 from app.tasks import generative_build as gb
 from app.tasks.content_plan_build import dispatch_item_render_for
+from tests.kria.test_kri1660_intro_look_e2e_postgres import without_tile
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
 from tests.tasks.test_unified_montage_dispatch import harness  # noqa: F401 - pytest fixture
 from tests.tasks.test_user_song_montage_job import harness as _song_harness
@@ -191,7 +192,21 @@ def _said(words: str) -> tuple[str, dict]:
     return tag_event("user", {}, "user_message", words)
 
 
-async def _gate(monkeypatch, route, user_id, thread_id, item, title, events, brief=None, **extra):
+async def _gate(
+    monkeypatch,
+    route,
+    user_id,
+    thread_id,
+    item,
+    title,
+    events,
+    brief=None,
+    *,
+    db=None,
+    item_id=None,
+    chat=None,
+    **extra,
+):
     monkeypatch.setattr(
         planner, "load_latest_brief", AsyncMock(return_value=brief or CreativeBrief(version=1))
     )
@@ -216,9 +231,13 @@ async def _gate(monkeypatch, route, user_id, thread_id, item, title, events, bri
         client_protocol=LANDSCAPE_INTRO_PREVIEW_PROTOCOL,
     )
     planned = replace(planned, media_snapshot=snapshot_media(item))
-    with reply_language_for(LANGUAGE.get(title)):
+    with reply_language_for(chat or LANGUAGE.get(title)):
         return await planner._gate_unresolved_choices(
-            SimpleNamespace(), planned, thread_id=thread_id, creator_id=user_id
+            db or SimpleNamespace(),
+            planned,
+            thread_id=thread_id,
+            creator_id=user_id,
+            item_id=item_id,
         )
 
 
@@ -524,6 +543,118 @@ def test_her_tapped_look_opens_the_voiceover_video(monkeypatch, title):
     assert variant[pick.INTRO_LOOK_FIT_FIELD]["intro_scene"]["font_pair"] == picked
 
 
+@pytest.mark.parametrize(
+    ("kept", "chat", "drawn"),
+    [("tr", "en", "tr"), ("en", "tr", None), ("", "tr", "tr")],
+    ids=["turkish-voice", "english-voice", "nothing-kept"],
+)
+def test_kri1911_the_tile_reads_the_voiceovers_language(monkeypatch, kept, chat, drawn):
+    """The narrated render capitalises her title by the voiceover's language; the tile read the
+    chat's. With nothing kept for the recording the chat's still stands in."""
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.models import SpeechCleanupAnalysis
+
+    user_id, thread_id, item_id, item = _seed("narrated")
+    if kept:
+        with sync_session() as db:
+            db.add(
+                SpeechCleanupAnalysis(
+                    plan_item_id=item.id,
+                    source_kind="voiceover",
+                    source_media_identity="voice",
+                    source_storage_path=item.voiceover_gcs_path,
+                    source_generation=item.voiceover_generation,
+                    source_policy_fingerprint="f",
+                    engine_version="1",
+                    detector_version="1",
+                    status="no_findings",
+                    analysis_payload={"language": kept, "timed_words": []},
+                )
+            )
+            db.commit()
+    seen = []
+    fitted = fit.fitted_intro_looks
+
+    def spy(title, seed, language, *args, **kwargs):
+        seen.append(language)
+        return fitted(title, seed, language, *args, **kwargs)
+
+    monkeypatch.setattr(fit, "fitted_intro_looks", spy)
+
+    async def ask():
+        engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
+        async with AsyncSession(engine) as db:
+            return await _gate(
+                monkeypatch,
+                "narrated",
+                user_id,
+                thread_id,
+                item,
+                "Yeni trendi hemen dene",
+                [_said(ROUTES["narrated"]["request"])],
+                db=db,
+                item_id=item.id,
+                chat=chat,
+            )
+
+    result = _run(ask())
+    assert result.plan.choice_question["kind"] == CONFLICT_INTRO_LOOK
+    assert set(seen) == {drawn}, "the question and its tiles"
+
+
+@pytest.mark.parametrize("option", [0, 1, 2, fit.PLAIN])
+def test_an_english_chat_about_a_turkish_voiceover_gets_the_tile_s_letters(monkeypatch, option):
+    """KRI-1911 with KRI-1912: the tile capitalises by the voiceover ("TRENDİ") and the finished
+    video draws those same letters."""
+    import sys
+
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.models import SpeechCleanupAnalysis
+
+    title = "Yeni trendi hemen dene"
+    monkeypatch.setitem(LANGUAGE, title, "tr")
+    user_id, thread_id, item_id, item = _seed("narrated")
+    with sync_session() as db:
+        db.add(
+            SpeechCleanupAnalysis(
+                plan_item_id=item.id,
+                source_kind="voiceover",
+                source_media_identity="voice",
+                source_storage_path=item.voiceover_gcs_path,
+                source_generation=item.voiceover_generation,
+                source_policy_fingerprint="f",
+                engine_version="1",
+                detector_version="1",
+                status="no_findings",
+                analysis_payload={"language": "tr", "timed_words": []},
+            )
+        )
+        db.commit()
+    gate = _gate
+
+    async def english_chat(*args, **kwargs):
+        engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
+        async with AsyncSession(engine) as db:
+            return await gate(*args, db=db, item_id=item.id, chat="en", **kwargs)
+
+    monkeypatch.setattr(sys.modules[__name__], "_gate", english_chat)
+    chat = _run(_chat(monkeypatch, "narrated", user_id, thread_id, item, title, pick_key=option))
+    options = chat["asked"]["options"]
+    looks = [o for o in options if o["key"] != fit.PLAIN]
+    tile = (
+        next(o for o in options if o["key"] == fit.PLAIN) if option == fit.PLAIN else looks[option]
+    )
+    letters = [run["text"] for layer in tile["preview"]["text_layers"] for run in layer["runs"]]
+    plan, candidates, owner = _dispatch("narrated", item_id, thread_id, chat["strategy"])
+    _rows, layers = _narrated_title(_narrated(monkeypatch, plan, candidates, owner))
+    print("LETTERS", tile["key"], letters)
+    assert [run.text for layer in layers for run in layer.runs] == letters
+
+
 def test_the_captions_keep_off_every_line_of_her_look(monkeypatch):
     """Her face fills the lower half and her captions keep their default low, centred spot over
     it, while her look is placed up top. Each look line's drawn ink is clear of each caption's by
@@ -572,12 +703,13 @@ def _video(job, variant_id: str = "narrated") -> tuple[dict, dict]:
     return variant, device_status(job, variant_id).request.recipe.model_dump(mode="json")
 
 
-@pytest.mark.parametrize("arm", ["just_the_title", "unanswered", "older_title"])
+@pytest.mark.parametrize("arm", ["just_the_title_without_a_tile", "unanswered", "older_title"])
 def test_every_other_answer_is_today_s_voiceover_video(monkeypatch, arm):
     user_id, thread_id, item_id, item = _seed("narrated")
     args = (monkeypatch, "narrated", user_id, thread_id, item)
-    if arm == "just_the_title":
+    if arm == "just_the_title_without_a_tile":
         chat = _run(_chat(*args, EN, pick_key=fit.PLAIN))
+        chat["strategy"] = without_tile(chat["strategy"])
     elif arm == "unanswered":
         chat = _run(_chat(*args, EN, pick_key=None))
         assert chat["asked"]["kind"] == CONFLICT_INTRO_LOOK
@@ -654,6 +786,9 @@ def test_the_voiceover_video_says_when_her_look_fit_nowhere(monkeypatch, arm):
     user_id, thread_id, item_id, item = _seed("narrated")
     tap = fit.PLAIN if arm == "just_the_title" else 0
     chat = _run(_chat(monkeypatch, "narrated", user_id, thread_id, item, EN, pick_key=tap))
+    if arm == "face_fills_the_frame":
+        # A look with a tile is drawn there whatever is behind it (KRI-1912's own tests).
+        chat["strategy"] = without_tile(chat["strategy"])
     plan, candidates, owner = _dispatch("narrated", item_id, thread_id, chat["strategy"])
     faces = (
         [{"box": (0.01, 0.01, 0.99, 0.99), "start_s": 0.0, "end_s": 60.0, "kind": "face"}]
@@ -674,26 +809,12 @@ def test_the_voiceover_video_says_when_her_look_fit_nowhere(monkeypatch, arm):
 # -- the montage writers -----------------------------------------------------------------------
 
 
-def _montage(
-    monkeypatch,
-    harness,  # noqa: F811
-    plan: dict,
-    candidates: dict,
-    owner,
-    faces=(),
-    frames=(),
-    title=None,
-    orientation="portrait",
-) -> object:
-    """The real unified planner and guided writer over the dispatched pins, ``faces`` (canvas
-    space) sampled on her clips."""
+def _sampled(monkeypatch, faces, frames) -> None:
+    """The guided writer's proxy sampler: ``faces`` (canvas space) and one grey frame."""
     from app.pipeline import phone_guided_text_placement as placement
     from app.pipeline import phone_text_background as background
     from app.pipeline.render_geometry import NormalizedBox, ProtectedRegion
-    from app.services import phone_text_styling as styling
 
-    job, _snapshot, session, _bindings, _plain = harness()
-    session.get = lambda *_a, **_k: SimpleNamespace(user_id=owner)
     regions = [ProtectedRegion(0.0, 60.0, NormalizedBox(*box), kind="face") for box in faces]
     moment = SimpleNamespace(output_start_s=0.0, output_end_s=60.0, source_crop=None)
 
@@ -709,6 +830,26 @@ def _montage(
     monkeypatch.setattr(
         background, "sample_background", lambda *_a, **_k: frames[0] if frames else None
     )
+
+
+def _montage(
+    monkeypatch,
+    harness,  # noqa: F811
+    plan: dict,
+    candidates: dict,
+    owner,
+    faces=(),
+    frames=(),
+    title=None,
+    orientation="portrait",
+) -> object:
+    """The real unified planner and guided writer over the dispatched pins, ``faces`` (canvas
+    space) sampled on her clips."""
+    from app.services import phone_text_styling as styling
+
+    job, _snapshot, session, _bindings, _plain = harness()
+    session.get = lambda *_a, **_k: SimpleNamespace(user_id=owner)
+    _sampled(monkeypatch, faces, frames)
     monkeypatch.setattr(styling, "select_fonts", lambda *_a, **_k: {})
     pins = {key: copy.deepcopy(plan[key]) for key in _PINS if key in plan}
     job.assembly_plan = {**job.assembly_plan, **pins}
@@ -819,13 +960,14 @@ def test_her_tapped_look_opens_the_montage(monkeypatch, harness, title, orientat
         output.write_text(json.dumps(fixture, indent=2) + "\n")
 
 
-@pytest.mark.parametrize("arm", ["just_the_title", "unanswered", "older_title"])
+@pytest.mark.parametrize("arm", ["just_the_title_without_a_tile", "unanswered", "older_title"])
 @pytest.mark.parametrize("orientation", ["portrait", "landscape"])
 def test_every_other_answer_is_today_s_montage(monkeypatch, harness, arm, orientation):  # noqa: F811
     user_id, thread_id, item_id, item = _seed("montage", orientation)
     args = (monkeypatch, "montage", user_id, thread_id, item)
-    if arm == "just_the_title":
+    if arm == "just_the_title_without_a_tile":
         chat = _run(_chat(*args, EN, pick_key=fit.PLAIN))
+        chat["strategy"] = without_tile(chat["strategy"])
     elif arm == "unanswered":
         chat = _run(_chat(*args, EN, pick_key=None))
         assert chat["asked"]["kind"] == CONFLICT_INTRO_LOOK
@@ -865,7 +1007,11 @@ def test_a_face_that_fills_her_clips_keeps_the_montage_title_and_says_so(
     user_id, thread_id, item_id, item = _seed("montage", orientation)
     chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, EN, pick_key=0))
     plan, candidates, owner = _dispatch(
-        "montage", item_id, thread_id, chat["strategy"], orientation=orientation
+        "montage",
+        item_id,
+        thread_id,
+        without_tile(chat["strategy"]),
+        orientation=orientation,
     )
     job = _montage(
         monkeypatch,
@@ -923,14 +1069,14 @@ def _lipsync(
     owner,
     sync="lipsync",
     orientation="portrait",
+    faces=(),
+    frames=(),
 ) -> object:
     """The real song planner (lip-sync, or ``sync="background"``: the unified planner on her
     song) and guided writer over the dispatched pins."""
     from contextlib import contextmanager
     from unittest.mock import Mock
 
-    from app.pipeline import phone_guided_text_placement as placement
-    from app.pipeline import phone_text_background as background
     from app.services import phone_text_styling as styling
     from tests.pipeline.user_song_helpers import confident
 
@@ -948,10 +1094,7 @@ def _lipsync(
         yield session
 
     monkeypatch.setattr(gb, "_sync_session", sessions)
-    monkeypatch.setattr(
-        placement, "build_phone_face_sampler", lambda *_a, **_k: lambda *_b: ([], {})
-    )
-    monkeypatch.setattr(background, "sample_background", lambda *_a, **_k: None)
+    _sampled(monkeypatch, faces, frames)
     monkeypatch.setattr(styling, "select_fonts", lambda *_a, **_k: {})
     pins = {key: copy.deepcopy(plan[key]) for key in _PINS if key in plan}
     job.assembly_plan = {**job.assembly_plan, **pins}
@@ -993,10 +1136,12 @@ def test_her_tapped_look_opens_the_song_video(monkeypatch, song_harness, route, 
     assert " ".join(row["text"] for row in rows) == title
 
 
-def test_just_the_title_is_today_s_lip_sync_video(monkeypatch, song_harness):
+def test_just_the_title_without_a_tile_is_today_s_lip_sync_video(monkeypatch, song_harness):
     user_id, thread_id, item_id, item = _seed("lipsync")
     chat = _run(_chat(monkeypatch, "lipsync", user_id, thread_id, item, EN, pick_key=fit.PLAIN))
-    plan, candidates, owner = _dispatch("lipsync", item_id, thread_id, chat["strategy"])
+    plan, candidates, owner = _dispatch(
+        "lipsync", item_id, thread_id, without_tile(chat["strategy"])
+    )
     assert pick.INTRO_SCENE_ASK_FIELD not in plan
     control_plan, control_candidates, control_owner = _control(monkeypatch, "lipsync", EN)
     video = _video(_lipsync(monkeypatch, song_harness, plan, candidates, owner), "guided_story")
