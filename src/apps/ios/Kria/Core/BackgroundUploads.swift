@@ -50,6 +50,16 @@ struct UploadRecoveryRecord: Codable, Identifiable, Sendable, Equatable {
     /// the replace route, never as a second attached clip.
     var replacesMediaID: String? = nil
     var role: CreationMediaRole { mediaRole ?? .clip }
+
+    /// The upload or attach failed, and Retry can do something about it. Read from the record, never from `failures`:
+    /// Dismiss and a new batch drop the failure line while the record stays listed (KRI-1916).
+    var offersRetry: Bool { uploadFailed == true && !cannotResume }
+
+    /// The bytes are up, but a value the attach needs was never saved (a record from an older build). The attach turns it
+    /// down as `.cannotResume` every time, so the file has to be chosen again. Keep in step with `performAttachment`.
+    private var cannotResume: Bool {
+        uploadCompleted == true && role != .visual && (mediaID == nil || gcsPath == nil || contentType == nil)
+    }
 }
 
 /// A source admission can finish after the editor that initiated it has gone

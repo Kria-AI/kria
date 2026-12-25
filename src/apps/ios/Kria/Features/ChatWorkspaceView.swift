@@ -1794,8 +1794,6 @@ private struct CreationWorkspaceView: View {
             let filename = record?.filename ?? uploadInFlight[recordID]?.filename ?? ""
             let photo = filename.lowercased().hasSuffix(".jpg") || filename.lowercased().hasSuffix(".jpeg")
                 || filename.lowercased().hasSuffix(".png") || filename.lowercased().hasSuffix(".heic")
-            // A leftover that can no longer be resumed has to be chosen again: Retry would do nothing for it.
-            let canRetry = record?.uploadFailed == true && uploadFailures.first { $0.id == recordID }?.cause.isRetryable != false
             return ChatMediaStripItem(
                 id: recordID.uuidString,
                 kind: photo ? .photo : .video,
@@ -1806,7 +1804,7 @@ private struct CreationWorkspaceView: View {
                     width: ChatMediaStripLayout.thumbWidth, height: ChatMediaStripLayout.thumbHeight
                 )),
                 phase: .upload(record, progress: uploadProgress.values[recordID]),
-                retry: canRetry ? { Task { await model.uploads.retryUpload(recordID: recordID) } } : nil
+                retry: record?.offersRetry == true ? { Task { await model.uploads.retryUpload(recordID: recordID) } } : nil
             )
         default:
             return nil

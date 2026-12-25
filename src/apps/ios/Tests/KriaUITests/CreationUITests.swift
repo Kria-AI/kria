@@ -957,7 +957,8 @@ final class CreationUITests: XCTestCase {
     /// KRI-1916: Retry on one failed tile sends that clip again and nothing else, and a failed clip that can no longer be
     /// resumed offers no Retry. Six picks: three attach, two fail on the way, one cannot be resumed.
     /// Failure modes: Retry on a tile restarts the other failed clip too; the clip comes back as a second tile, or the
-    /// attached ones are added again; the clip that cannot be resumed has a Retry that does nothing.
+    /// attached ones are added again; the clip that cannot be resumed has a Retry that does nothing, at once or as soon as
+    /// the notice that said why is dismissed; Dismiss takes the other failed clip's Retry with it.
     func testRetryOnOneFailedTileResumesOnlyThatUpload() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1082,6 +1083,23 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(now.retryable, [other], "the other failed clip still waits for its own Retry\n\(now.report)")
         XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed is unchanged\n\(now.report)")
         capture("Only the tapped clip is attached")
+
+        // Dismiss drops the notice and with it why each clip failed. Both clips are still listed, one of them with Retry.
+        let dismiss = app.buttons["Dismiss"].firstMatch
+        XCTAssertTrue(eventually(timeout: 30) {
+            if dismiss.exists, dismiss.isHittable { return true }
+            app.swipeDown()
+            return false
+        }, app.debugDescription)
+        dismiss.tap()
+        let left = stuck.union([other])
+        XCTAssertTrue(look(timeout: 15) { $0.files("failed missing_cause") == left }, "no failure line is left, both clips are\n\(now.report)")
+        _ = look(timeout: 5) { $0.stuck == stuck && $0.retryable == [other] }
+        log("after Dismiss")
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed still offers no Retry\n\(now.report)")
+        XCTAssertEqual(now.retryable, [other], "the other failed clip still offers Retry\n\(now.report)")
+        XCTAssertEqual(now.count, "4 clips · 4 videos", now.report)
+        capture("After Dismiss, one with Retry and one without")
     }
 
     /// KRI-1351: fifteen videos picked through the composer's +, then a long prompt typed and sent with the keyboard
