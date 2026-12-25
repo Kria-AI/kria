@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.89.0] - 2026-12-25
+
+### Changed
+- ci: split fal video Postgres tests so API shards can pack them (#2900) <!-- release-pr: 2900 -->
+
 ## [0.92.88.0] - 2026-12-24
 
 ### Changed
