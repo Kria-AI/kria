@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.101.0] - 2026-12-25
+
+### Changed
+- feat(api): make a clip from two frames and save the join (KRI-1818) (#2903) <!-- release-pr: 2903 -->
+
 ## [0.92.100.0] - 2026-12-25
 
 ### Changed
