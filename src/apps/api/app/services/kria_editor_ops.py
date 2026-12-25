@@ -2838,6 +2838,10 @@ def build_editor_snapshot(
         # clips open (`app.kria.cutaway_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway"]
         snapshot["cutaways"] = cutaways
+    if moments := clip_context.get("effect_groups"):
+        # KRI-1819: change one part of a generated moment (`app.kria.effect_group_chat.view`).
+        snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "effect_group"]
+        snapshot["effect_groups"] = moments
     # KRI-219: server-built snapshots ONLY (the web drawer builds its own in
     # snapshot.ts and never carries this). Unlocks v2 ops + their prompt
     # fragments in EditCopilot; see app/agents/editor_ops_v2.
@@ -3643,7 +3647,8 @@ def resolve_editor_base(
             reason = f"client_state_unusable:{type(exc).__name__}"
     fresh = fresh_editor_head_payload(head, variant, job)
     if fresh:
-        return EditorBase(project_editor_draft(variant, fresh, job), fresh, "head", reason)
+        projected = project_editor_draft(variant, effect_groups.whole_edit(fresh), job)
+        return EditorBase(projected, fresh, "head", reason)
     return EditorBase(project_editor_draft(variant, {}, job), {}, "variant", reason)
 
 

@@ -87,6 +87,15 @@ def _payload_rows(payload: dict[str, Any]) -> Rows:
     return lambda lane: payload[lane] if payload.get(lane) is not None else nested.get(lane)
 
 
+def whole_edit(payload: dict[str, Any]) -> dict[str, Any]:
+    """A draft that holds moments, every lane flat, as `project_editor_draft` reads it: the phone
+    stores a lane in ``sections`` alone. Any other draft as it is."""
+    sections = payload.get("sections")
+    if not payload_groups(payload) or not isinstance(sections, dict):
+        return payload
+    return {**sections, **{key: value for key, value in payload.items() if value is not None}}
+
+
 def put_on_variant(job: Any, variant_id: str, groups: list[Group]) -> None:
     """The Save's groups, on the video it saved. A group whose rows are all gone goes with them."""
     plan = dict(job.assembly_plan or {})

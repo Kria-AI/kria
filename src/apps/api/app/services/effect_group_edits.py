@@ -305,8 +305,8 @@ def patch_child(state: Any, op: dict[str, Any]) -> None:
     group.clear()
     group.update(checked)
     state.changed.add("effect_groups")
-    en, tr = summary(child)
-    state.summary = say(en=en, tr=tr)
+    kind = child["role"] if child["role"] in SUMMARIES else "title"
+    state.summary = say(en=SUMMARIES[kind][0], tr=SUMMARIES[kind][1])
 
 
 def _write_record(state: Any, group: Group, child: dict[str, Any], patch: dict[str, Any]) -> None:
