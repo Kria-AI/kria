@@ -48,6 +48,9 @@ Failure list (written before the code; each row is a test below):
   M15 the gate closes after a scene was placed: its Save and its Undo still work.
   M16 a scene that would take the video past the editor's length limit is refused before it is
       designed.
+  M17 (KRI-1911) someone speaks in her clips: the scene is written in that language, not the
+      chat's; most of the speech wins, and a clip that is not in the edit has no say. With no
+      speech the chat's language stays.
 
 Known gap, pinned: an opening title anchored at 0 s stays there, drawn over an opening scene.
 """
@@ -904,3 +907,48 @@ async def test_custom_montage_clip_honors_duration_instead_of_default(world):
     made = await _made(world, set_id, picked[0].id)
     assert made.state == "ready" and made.length_s == 12.5
     assert world.replay.designer_payloads[0]["scene"]["duration_frames"] == 375
+
+
+# ── M17 (KRI-1911) ────────────────────────────────────────────────────────────────────
+
+
+def _clips_speak(world: Any, *languages: str | None) -> None:
+    """The clip records of the edit's clips in order, then of clips she left out of it."""
+    with sync_session() as db:
+        item = db.get(PlanItem, world.item_id, with_for_update=True)
+        item.clip_assignments = [
+            {
+                "media_id": f"clip-{i}",
+                "kind": "video",
+                "analysis": {
+                    "understanding": {
+                        "speech": {
+                            "has_speech": language is not None,
+                            "language": language,
+                            "segments": [{"start_s": 0.0, "end_s": 2.0, "text": "…"}],
+                        }
+                    }
+                },
+            }
+            for i, language in enumerate(languages)
+        ]
+        db.commit()
+
+
+@pytest.mark.parametrize(
+    ("clips", "chat", "expected"),
+    [
+        pytest.param(("tr", "tr", None), "en", "tr", id="turkish-speech-english-chat"),
+        pytest.param(("en", None, None), "tr", "en", id="english-speech-turkish-chat"),
+        pytest.param(("en", "tr", "tr"), "en", "tr", id="most-of-the-speech"),
+        pytest.param((None, None, None), "tr", "tr", id="no-speech"),
+        pytest.param((None, None, None, "tr"), "en", "en", id="a-clip-she-left-out"),
+    ],
+)
+async def test_m17_a_montage_scene_follows_the_speech_in_its_clips(world, clips, chat, expected):
+    _clips_speak(world, *clips)
+    _set_thread(world, reply_language=chat)
+    set_id, picked = await _picked(world, PROMPTS[0])
+    assert (await _made(world, set_id, picked[0].id)).state == "ready"
+    (op,) = chain.operations(world)
+    assert op.request_metadata["frame_check"]["design"]["language"] == expected

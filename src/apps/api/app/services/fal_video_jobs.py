@@ -9,6 +9,9 @@ nothing releases it; anything unclear stays counted at the estimate. A charge co
 it paid for. Nothing here sends a paid submit twice. A failed or unknown take needs a new
 ``take_key`` and a new approval. The row is what remembers a key, so a caller must never mint one
 twice: after the post is deleted, a repeated key would pay again.
+
+Image-to-video starts and ends on two stored frames (`frame_inputs`). The approval names their
+pixels. fal gets private uploads of the bytes that were checked, made before the submit.
 """
 
 from __future__ import annotations
@@ -36,7 +39,14 @@ from app import storage
 from app.agents._runtime import CostControlUnavailableError, RunContext, TerminalError
 from app.config import settings
 from app.database import sync_session
-from app.models import FalRequestDeletion, GeneratedMediaOperation, PlanItem, User
+from app.models import (
+    FalRequestDeletion,
+    GeneratedMediaOperation,
+    PlanItem,
+    PlanItemAsset,
+    User,
+)
+from app.pipeline.canvas import LANDSCAPE, PORTRAIT
 from app.pipeline.generated_clip import UnusableClip, check_provider_clip, make_phone_copy
 from app.services import fal_transport
 from app.services.ai_cost_control import (
@@ -46,12 +56,14 @@ from app.services.ai_cost_control import (
     mark_paid_call_started,
     reserve_paid_call,
 )
+from app.services.effect_routing import HAPPY_WAN_I2V, HAPPY_WAN_PRIME_T2V
 from app.services.fal_transport import (
     FalOutputTooLarge,
     FalSubmission,
     FalTransportError,
     UntrustedUrl,
 )
+from app.services.frame_inputs import FrameInputs, FrameRefused, load_frame
 from app.services.generated_media import get_generated_operation, owned_item
 from app.services.generated_media_consent import (
     ConsentedCreator,
@@ -75,14 +87,25 @@ from app.services.visual_pool_capacity import (
 
 log = structlog.get_logger()
 
-HAPPY_WAN_PRIME_T2V = "alibaba/happy-wan/prime/text-to-video"
-
 # List price in USD per second asked for, by resolution, from
 # https://fal.ai/models/alibaba/happy-wan/prime/text-to-video on 2026-12-18. Until 2027-01-14 fal
 # charges half of it, and we book all of it. A row settles at its own estimate, so a new price only
-# needs a new version.
-USD_PER_SECOND = {HAPPY_WAN_PRIME_T2V: {"720p": Decimal("0.14")}}
-CURRENT_PRICE_VERSION = {HAPPY_WAN_PRIME_T2V: "fal-list-2026-12-18.v1"}
+# needs a new version. Image-to-video is $0.10 on its own page, read 2026-12-25. That page names the
+# same half-price offer without saying whether $0.10 is before it, so read it again once it ends.
+USD_PER_SECOND = {
+    HAPPY_WAN_PRIME_T2V: {"720p": Decimal("0.14")},
+    HAPPY_WAN_I2V: {"720p": Decimal("0.10")},
+}
+CURRENT_PRICE_VERSION = {
+    HAPPY_WAN_PRIME_T2V: "fal-list-2026-12-18.v1",
+    HAPPY_WAN_I2V: "fal-list-2026-12-25.v1",
+}
+# The phone's copy, by the shape asked for.
+_CANVASES = {"9:16": PORTRAIT, "16:9": LANDSCAPE}
+_ASPECT_RATIOS = {HAPPY_WAN_I2V: ("9:16", "16:9")}  # any other model: 9:16 only
+# The lengths the tested two-frame prompts use. Text-to-video is limited by its price alone.
+_TWO_FRAME_SECONDS = (2, 3)
+FRAME_ASPECT_TOLERANCE = 0.08
 # Every request states all of these, so no price depends on a default fal may change.
 PAYLOAD_FIELDS = frozenset({"prompt", "duration", "resolution", "aspect_ratio", "audio"})
 
@@ -146,6 +169,8 @@ _GIVE_UP_AFTER = timedelta(hours=24)
 # A row that has not moved for this long may have lost its worker. Asking again is harmless.
 _IDLE = timedelta(minutes=3)
 _SUBMIT_LOST = timedelta(minutes=5)
+# Two uploads and their links together stay far below `_SUBMIT_LOST`.
+_FRAME_UPLOAD_S = 20.0
 _WRITE_PAUSES_S = (0.2, 1, 3)
 # Longer than `fal_transport.ANSWER_DEADLINE_S` and the retries that write the answer down.
 CANCEL_LEASE = timedelta(seconds=30)
@@ -187,10 +212,17 @@ class VideoQuote:
     price_version: str
     estimate_usd: Decimal
     approved_digest: str
+    # What fal is asked for, without its price: the same inputs name the same clip.
+    input_digest: str
 
 
-def quote_video_job(model: str, payload: dict[str, Any]) -> VideoQuote:
-    """The price and the digest a creator's tap approves. Refuses what has no known price."""
+def quote_video_job(
+    model: str, payload: dict[str, Any], frames: FrameInputs | None = None
+) -> VideoQuote:
+    """The price and the digest a creator's tap approves. Refuses what has no known price.
+
+    Image-to-video needs ``frames``. ``payload`` never holds a link to them.
+    """
     rate = USD_PER_SECOND.get(model, {}).get(str(payload.get("resolution")))
     seconds, prompt = payload.get("duration"), payload.get("prompt")
     if (
@@ -199,23 +231,63 @@ def quote_video_job(model: str, payload: dict[str, Any]) -> VideoQuote:
         or type(seconds) is not int
         or seconds <= 0
         or payload["audio"] is not False
-        or payload["aspect_ratio"] != "9:16"
+        or payload["aspect_ratio"] not in _ASPECT_RATIOS.get(model, ("9:16",))
         or not isinstance(prompt, str)
         or not prompt.strip()
+        or (frames is not None) != (model == HAPPY_WAN_I2V)
+        or (frames is not None and seconds not in _TWO_FRAME_SECONDS)
     ):
         raise VideoJobRefused("unpriced", "This is not a request we have a price for")
+    asked = {"model": model, "payload": payload}
+    if frames is not None:
+        canvas = _CANVASES[payload["aspect_ratio"]]
+        for frame in (frames.start, frames.end):
+            if (
+                abs(frame.width / frame.height / (canvas.width / canvas.height) - 1)
+                > FRAME_ASPECT_TOLERANCE
+            ):
+                raise VideoJobRefused("frame_aspect", "A frame does not have the clip's shape")
+        asked["frames"] = frames.identity()
     price_version = CURRENT_PRICE_VERSION[model]
     estimate = rate * seconds
     if estimate > Decimal(str(settings.ai_fal_max_request_usd)):
         raise VideoJobRefused("over_request_ceiling", "This request costs more than one job may")
-    approved = {
-        "model": model,
-        "payload": payload,
-        "price_version": price_version,
-        "estimate_usd": str(estimate),
-    }
-    digest = hashlib.sha256(json.dumps(approved, sort_keys=True).encode()).hexdigest()
-    return VideoQuote(price_version, estimate, digest)
+    approved = {**asked, "price_version": price_version, "estimate_usd": str(estimate)}
+    return VideoQuote(price_version, estimate, _digest(approved), _digest(asked))
+
+
+def _digest(value: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def find_take(db: Session, *, owner_id: uuid.UUID, take_key: str) -> GeneratedMediaOperation | None:
+    return db.scalar(
+        select(GeneratedMediaOperation).where(
+            GeneratedMediaOperation.user_id == owner_id,
+            GeneratedMediaOperation.take_key == take_key,
+        )
+    )
+
+
+def find_admitted_take(
+    db: Session, *, owner_id: uuid.UUID, item_id: uuid.UUID, input_digest: str
+) -> GeneratedMediaOperation | None:
+    """The newest finished clip of this post made from exactly these inputs
+    (`VideoQuote.input_digest`), so that using it again costs nothing. Its Visual still exists."""
+    return db.scalar(
+        select(GeneratedMediaOperation)
+        .join(PlanItemAsset, PlanItemAsset.id == GeneratedMediaOperation.asset_id)
+        .where(
+            GeneratedMediaOperation.user_id == owner_id,
+            GeneratedMediaOperation.plan_item_id == item_id,
+            GeneratedMediaOperation.capability == "video",
+            GeneratedMediaOperation.state == "ready",
+            GeneratedMediaOperation.request_metadata["input_digest"].astext == input_digest,
+            PlanItemAsset.status == "ready",
+        )
+        .order_by(GeneratedMediaOperation.created_at.desc())
+        .limit(1)
+    )
 
 
 class Charge(NamedTuple):
@@ -237,15 +309,22 @@ def submit_video_job(
     approved_digest: str,
     ctx: RunContext,
     metadata: dict[str, Any] | None = None,
+    frames: FrameInputs | None = None,
     client: httpx.Client | None = None,
 ) -> GeneratedMediaOperation:
     """Send one approved take to fal, or return the take this key already names. ``metadata`` is
-    the caller's own note on the row.
+    the caller's own note on the row. With ``frames`` it can take over a minute: they are uploaded
+    first.
 
     Never repeat a ``take_key``, not even after its post was deleted. A request refused before the
     ledger raises and adds no row. After that the outcome is on the row, unless the edit was
     deleted meanwhile (``operation_removed``).
     """
+    pictures = None
+    if frames is not None and find_take(db, owner_id=owner_id, take_key=take_key) is None:
+        _check_approval(quote_video_job(model, payload, frames), approved_digest)
+        db.commit()  # reading storage holds no connection
+        pictures = _load_frames(owner_id, item_id, frames)
     # `app.db_locks`: the user before the post. ``key_share`` lets foreign-key checks through.
     user = db.get(User, owner_id, with_for_update={"key_share": True}, populate_existing=True)
     if db.get(PlanItem, item_id, with_for_update={"key_share": True}) is None:
@@ -255,20 +334,16 @@ def submit_video_job(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
         {"key": f"fal-take:{owner_id}:{take_key}"},
     )
-    existing = db.scalar(
-        select(GeneratedMediaOperation).where(
-            GeneratedMediaOperation.user_id == owner_id,
-            GeneratedMediaOperation.take_key == take_key,
-        )
-    )
+    existing = find_take(db, owner_id=owner_id, take_key=take_key)
     if existing is not None:
         db.commit()
         if (existing.plan_item_id, existing.approved_digest) != (item_id, approved_digest):
             raise VideoJobRefused("take_conflict", "This take was approved for another request")
         return existing
-    quote = quote_video_job(model, payload)
-    if quote.approved_digest != approved_digest:
-        raise VideoJobRefused("digest_mismatch", "The approval does not match this request")
+    quote = quote_video_job(model, payload, frames)
+    _check_approval(quote, approved_digest)
+    if frames is not None and pictures is None:  # deleted since we looked
+        raise VideoJobRefused("operation_removed", "The edit this take was for is gone")
     creator = require_generated_media_consent(user)
     if not has_room_sync(db, item_id):
         raise VisualsFull()
@@ -277,7 +352,12 @@ def submit_video_job(
         plan_item_id=item_id,
         client_event_id=f"take:{take_key}",
         request_digest=approved_digest,
-        request_metadata={**(metadata or {}), "payload": payload},
+        request_metadata={
+            **(metadata or {}),
+            "payload": payload,
+            "input_digest": quote.input_digest,
+            **({"frames": frames.as_json()} if frames is not None else {}),
+        },
         capability="video",
         state="pending",
         model=model,
@@ -307,6 +387,19 @@ def submit_video_job(
             raise CostControlUnavailableError("a fal job needs an enforced ledger")
     except TerminalError as exc:
         return _end_unsent(db, operation_id, exc)
+    links: dict[str, str] = {}
+    if pictures is not None:
+        db.commit()  # `operation.id` opened a transaction, and an upload is slow
+        try:
+            links = _upload_frames(creator, pictures, client)
+        except Exception as exc:  # noqa: BLE001 - whatever failed, nothing was submitted
+            log.warning(
+                "fal_video_upload_failed",
+                operation_id=str(operation_id),
+                error_class=type(exc).__name__,
+                status_code=getattr(exc, "status_code", None),
+            )
+            return _end_unsent(db, operation_id, failure_code="upload_failed")
     operation = _locked(db, operation_id, missing_ok=True)
     if operation is None or operation.state != "pending":
         return _end_unsent(db, operation_id)
@@ -320,7 +413,7 @@ def submit_video_job(
 
     submission, refused = None, False
     try:
-        submission = fal_transport.submit(creator, model, payload, client=client)
+        submission = fal_transport.submit(creator, model, {**payload, **links}, client=client)
     except Exception as exc:  # noqa: BLE001 - whatever failed, fal may hold a paid job
         refused = isinstance(exc, FalTransportError) and not exc.request_may_have_been_accepted
         log.warning(
@@ -342,6 +435,35 @@ def submit_video_job(
     if submission is not None and operation is not None:
         enqueue_poll(operation_id, attempt=0, countdown=POLL_DELAY_S)
     return _still_there(operation)
+
+
+def _check_approval(quote: VideoQuote, approved_digest: str) -> None:
+    if quote.approved_digest != approved_digest:
+        raise VideoJobRefused("digest_mismatch", "The approval does not match this request")
+
+
+def _load_frames(
+    owner_id: uuid.UUID, item_id: uuid.UUID, frames: FrameInputs
+) -> tuple[bytes, bytes]:
+    try:
+        return load_frame(owner_id, item_id, frames.start), load_frame(
+            owner_id, item_id, frames.end
+        )
+    except FrameRefused as exc:
+        raise VideoJobRefused(exc.code, str(exc)) from exc
+
+
+def _upload_frames(
+    creator: ConsentedCreator, pictures: tuple[bytes, bytes], client: httpx.Client | None
+) -> dict[str, str]:
+    """How fal is given the pictures. If its partner cannot read a private upload, base64 data
+    links replace them here."""
+    return {
+        field: fal_transport.upload_input(
+            creator, "frame.png", "image/png", picture, deadline_s=_FRAME_UPLOAD_S, client=client
+        ).file_url
+        for field, picture in zip(("start_image_url", "end_image_url"), pictures, strict=True)
+    }
 
 
 def _keep_answer(operation_id: uuid.UUID, write: Callable[[Session], None]) -> None:
@@ -385,20 +507,25 @@ def _write_submit_answer(
 
 
 def _end_unsent(
-    db: Session, operation_id: uuid.UUID, refusal: TerminalError | None = None
+    db: Session,
+    operation_id: uuid.UUID,
+    refusal: TerminalError | None = None,
+    *,
+    failure_code: str = "budget_unavailable",
 ) -> GeneratedMediaOperation:
-    """fal was never called: free the reservation, and end the take if nobody has yet."""
+    """No job was submitted: free the reservation, and end the take if nobody has yet."""
     operation = _locked(db, operation_id, missing_ok=True)
     _book(db, operation_id, None)
     if operation is not None and operation.state in {"pending", "submitting"}:
-        operation.request_metadata = {
-            **operation.request_metadata,
-            "ledger_refusal": {
-                "scope": getattr(refusal, "scope", None),
-                "reason": getattr(refusal, "reason", type(refusal).__name__),
-            },
-        }
-        transition(operation, "failed", failure_code="budget_unavailable")
+        if failure_code == "budget_unavailable":
+            operation.request_metadata = {
+                **operation.request_metadata,
+                "ledger_refusal": {
+                    "scope": getattr(refusal, "scope", None),
+                    "reason": getattr(refusal, "reason", type(refusal).__name__),
+                },
+            }
+        transition(operation, "failed", failure_code=failure_code)
     db.commit()
     return _still_there(operation)
 
@@ -741,8 +868,9 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
     copy = original.with_name("copy.mp4")
     # KRI-1827: an effect on a cut needs a copy of an exact length (`cut_effects.boundary_frames`).
     frames = (operation.request_metadata.get("effect_group") or {}).get("frames")
-    make_phone_copy(original, copy, **({"frames": frames} if frames else {}))
-    video = inspect_full_screen_video(copy)
+    canvas = _CANVASES[operation.request_metadata["payload"]["aspect_ratio"]]
+    make_phone_copy(original, copy, canvas, **({"frames": frames} if frames else {}))
+    video = inspect_full_screen_video(copy, canvas)
     copy_path = scene_video_path(owner_id, item_id, operation.id, video.sha256)
     original_path = f"{_folder(operation)}original-{operation.original_sha256}.mp4"
     store_verified_video(original, original_path, sha256=operation.original_sha256)

@@ -333,3 +333,32 @@ def test_cloud_dispatcher_passes_the_ask_to_the_narrated_render(monkeypatch):
     gb._run_generative_job(str(run.job.id))
 
     assert seen["caption_language_request"] == "en"
+
+
+@pytest.mark.parametrize(
+    ("heard", "kept"),
+    [
+        pytest.param(_SPOKEN_TR, "tr", id="translated-captions"),
+        # The captions then take the job's language; that is no evidence of what she speaks.
+        pytest.param(
+            Transcript(words=_words(("Mmm.", 0.0, 0.5)), language="", full_text="Mmm."),
+            None,
+            id="nobody-could-tell",
+        ),
+    ],
+)
+def test_phone_scenes_keep_the_voiceovers_own_language(monkeypatch, heard, kept):
+    """KRI-1911: a scene is written in the language she speaks, not the captions'."""
+    monkeypatch.setattr(gb.settings, "generated_scenes_enabled", True)
+    monkeypatch.setattr(gb.settings, "generated_scenes_user_ids", ["*"])
+    asks = {"caption_language_request": "en"} if kept else {}
+    job, _snapshot, _session, _bindings = _setup_narrated(monkeypatch, extra_candidates=asks)
+    _whisper_by_hint(monkeypatch, {None: heard, "en": _HINTED_EN})
+    _phrase_words_spy(monkeypatch)
+
+    gb._run_generative_job(str(job.id))
+
+    [variant] = job.assembly_plan["variants"]
+    assert variant["caption_language"] == "en"
+    assert variant["narration_words"]
+    assert variant.get("narration_language") == kept
