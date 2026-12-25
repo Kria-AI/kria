@@ -1829,6 +1829,7 @@
     "Writing your video's captions didn't finish. Try again.": "Videonun paylaşım metnini yazma tamamlanmadı. Tekrar dene.",
     "Yes, build it": "Evet, oluştur",
     "You already have a clip that may fit those words: {name}. I can still make a new one.": "Bu sözlere uyabilecek bir klibin var: {name}. Yine de yenisini yapabilirim.",
+    "You already have footage that shows “{quote}”: {name}. Use that one there. If you still want a new clip for those words, ask me again.": "“{quote}” sözlerini gösteren bir görüntün zaten var: {name}. Orada onu kullan. Yine de bu sözler için yeni bir klip istersen bana tekrar söyle.",
     "You already sent that, and I'm making that video now, so I won't start it twice. It's on its way.": "Bunu zaten gönderdin ve o videoyu şu an hazırlıyorum; o yüzden ikinci kez başlatmıyorum. Videon yolda.",
     "You already sent that, and its draft is waiting for you. Have a look and approve it, and I'll make the video.": "Bunu zaten gönderdin, taslağı onayını bekliyor. Bir göz at ve onayla, videoyu hazırlayayım.",
     "You asked for \"{text}\" when {speaker} says \"{trigger}\". \"{trigger}\" is said {times} time in the part of your take I'm keeping, and I can't tell who is speaking.": "\"{trigger}\" denildiğinde \"{text}\" yazısını istedin. Koruduğum kısımda \"{trigger}\" {times} kez geçiyor ve kimin konuştuğunu ayırt edemiyorum.",

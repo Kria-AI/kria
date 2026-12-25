@@ -5105,6 +5105,11 @@
    "app/kria/planner.py",
    "I kept your edit unchanged. Which clip should I caption first?",
    "Düzenlemeni değiştirmedim. Önce hangi klibe altyazı ekleyeyim?"
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "You already have footage that shows “{quote}”: {name}. Use that one there. If you still want a new clip for those words, ask me again.",
+   "“{quote}” sözlerini gösteren bir görüntün zaten var: {name}. Orada onu kullan. Yine de bu sözler için yeni bir klip istersen bana tekrar söyle."
   ]
  ],
  "retired": [

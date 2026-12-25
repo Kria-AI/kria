@@ -2452,6 +2452,7 @@
     "Instrumentals are not open for your account yet.": "Instrumentals sind für dein Konto noch nicht freigeschaltet.",
     "Kria cannot make an instrumental right now.": "Kria kann gerade kein Instrumental erstellen.",
     "You made all the music you can today. Try again tomorrow.": "Du hast heute schon alle mögliche Musik erstellt. Versuch es morgen noch einmal.",
+    "You already have footage that shows “{quote}”: {name}. Use that one there. If you still want a new clip for those words, ask me again.": "Du hast schon Material, das „{quote}“ zeigt: {name}. Nimm das dort. Wenn du trotzdem einen neuen Clip für diese Worte willst, sag es mir noch einmal.",
     "I can make a clip for those words. Tap Make clip when you want it.": "Ich kann einen Clip für diese Worte erstellen. Tipp auf Clip erstellen, wenn du ihn willst.",
     "Kria cannot offer a clip for those words. Try other words.": "Kria kann für diese Worte keinen Clip anbieten. Versuch andere Worte.",
     "You already have a clip that may fit those words: {name}. I can still make a new one.": "Du hast schon einen Clip, der zu diesen Worten passen könnte: {name}. Ich kann trotzdem einen neuen erstellen.",
