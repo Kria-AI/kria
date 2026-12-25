@@ -25,7 +25,7 @@ Retry has something to resume, and carries `uploadFailed == true`. The strip add
 exists, and drew every such row as uploading. The count leaves out failed tiles only, so it never left these out. Before
 #2798 the count was the server's number of attached clips.
 
-Add media reads the same mark (`UploadViews.pendingUploadRow`) and was right all along.
+Add media reads the same mark (`UploadViews.pendingUploadRow`) and drew these files as failed all along.
 
 ## Failure modes (written before the fix)
 
@@ -42,10 +42,21 @@ Add media reads the same mark (`UploadViews.pendingUploadRow`) and was right all
 | 9 | The leftover of row 5 gets Retry back once its failure line is gone (Dismiss, a new batch, a relaunch), because the line held the reason | same test after Dismiss; `testALeftoverThatCannotBeResumedNeverOffersRetryOnceItsFailureLineIsGone` for Dismiss and a new batch |
 | 10 | The rule on the record and the attach step disagree about what cannot be resumed | same unit test: each of the three values missing on its own, turned down by the real attach |
 | 11 | A clip that can be resumed loses Retry with its failure line | same UI test after Dismiss: the other failed clip still has Retry; unit test |
+| 12 | Add media offers Retry for the leftover of row 5: at once, after Dismiss, or after a new batch | both one-tile UI tests, in Add media: one Retry fewer than failed rows |
+| 13 | The leftover's row loses Retry and keeps "Retry attach", which runs the same attach and does nothing either | same tests: no "Retry attach" |
+| 14 | A clip that can be resumed loses its Retry in Add media | same tests: tapping the Retry that is left attaches that clip |
+| 15 | Retry in Add media sends another failed clip, or one that is already attached | same tests: the clips from before plus exactly one, the other rows unchanged |
+| 16 | The rows of a mixed montage change | `testMixedMontageFootageConfirmsOnceAndKeepsSuccessfulPicksInOrder`, unchanged: one Retry, no "Retry attach" |
 
 Row 9 was found by Emir in review. The first version read the reason from the failure lines in memory. Dismiss and a new
 batch drop the line and keep the record, so the tile offered a Retry that did nothing. The tile now asks the record:
 its bytes are up, but the server ID, the storage path or the content type is missing.
+
+Rows 12 to 16 were written before the change to Add media, which review asked for in the same PR (2026-12-25). Its list
+offered Retry for every failed record, before this PR too. It now asks the record, like the tile.
+
+Two UI tests cover both screens. `testRetryOnOneFailedTileResumesOnlyThatUpload` loses the failure lines through Dismiss.
+`testANewBatchKeepsRetryOnlyForFailedClipsThatCanBeResumed` loses them by adding a seventh clip while they are showing.
 
 Rows 7 and 8, and the test for row 5, were added in review (#2891). In that test the clip that cannot be resumed is made
 by the fixture: its upload record loses its server ID, and the app's own attach step then turns it down.
@@ -61,4 +72,3 @@ the count come from one snapshot of the screen.
 
 - A clip that is still uploading counts, as the strip's unit tests already say.
 - A failed file picked from Files has no row in the chat, only the notice.
-- The Add media list still offers Retry for the leftover of row 5, as it did before this change.
