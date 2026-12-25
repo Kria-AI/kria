@@ -297,6 +297,12 @@ def test_5_the_intro_plays_whole_and_her_clips_keep_their_seconds(shaped, shape,
         (asset, round(at + later, 4), source, length) for asset, at, source, length in hers(before)
     ]
     assert made.duration == pytest.approx(before.duration + later)
+    # Nothing a build that plays a creator's own added video does not know already.
+    added = made.required_capabilities - before.required_capabilities
+    assert added <= {
+        *{"visualVideos", "visualBlocks", "alphaOverlay", "audioMix"},
+        *{"authoredText", "positionedText", "animatedText"},
+    }
     assert {"Lisboa", "THE GELATO RUN", illustrated_intro.STARS} <= words_shown(made)
 
 
@@ -364,6 +370,11 @@ def test_2_the_take_starts_on_her_frame_and_ends_on_the_opening_shot(
     assert round(operation.duration_s * 30) == 90
     [asset] = [v for v in shaped.visuals() if v.id == operation.asset_id]
     # Her clip starts at 1 s of its footage. The frame she chose is the one at 2 s of clip 1.
+    # The exact second is told by the record. The brightness below only says which shot it is.
+    place(shaped, str(operation.id), placement)
+    [group] = phone.sections(shaped)[effect_groups.KEY]
+    seconds = {source["role"]: source["start_s"] for source in group["sources"]}
+    assert (seconds["start_frame"], round(seconds["end_frame"] * 30, 3)) == (2.0, last)
     [sent] = [submit["payload"] for submit in shaped.fake.submits]
     start, end = (shaped.fake._uploaded(sent[f"{edge}_image_url"]) for edge in ("start", "end"))
     # Cutting a flat picture moves its brightness by up to two levels, which is under five frames.
@@ -681,6 +692,28 @@ def test_16_off_means_nothing_is_written(world, monkeypatch):
     assert phone.fingerprint(phone.variant(world)) == before
     assert effect_groups.KEY not in phone.variant(world)
     assert world.operations() == []
+
+
+@pytest.mark.parametrize("placement", ["insert", "cover"])
+@pytest.mark.parametrize("switch", ["phone_editor_media_enabled", "visual_blocks_enabled"])
+def test_16_what_a_save_would_refuse_is_neither_sold_nor_placed(
+    world, monkeypatch, switch, placement
+):
+    take = make(world)
+    draft = phone.read(world)["draft_revision"]
+    monkeypatch.setattr(settings, switch, False)
+    body = {"take_id": take, "placement": placement, "locale": "en", "words": WORDS}
+    assert refused(ask(world, "/quote", request(placement))) == "not_editable"
+    assert refused(ask(world, "", body)) == "not_editable"
+    monkeypatch.setattr(settings, switch, True)
+    assert phone.read(world)["draft_revision"] == draft
+
+
+def test_16_a_sound_waits_for_its_switch(world, monkeypatch):
+    take = make(world)
+    monkeypatch.setattr(settings, "sound_effects_enabled", False)
+    body = {"take_id": take, "placement": "cover", "locale": "en", "words": WORDS}
+    assert refused(ask(world, "", {**body, "sound_effect_id": "any"})) == "intro_sound_missing"
 
 
 def test_17_only_her_own_clips_and_takes(world):

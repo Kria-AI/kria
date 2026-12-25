@@ -800,7 +800,7 @@ def _new_group(
             child["texts"] = {key: {"text": text} for key, text in says.items()}
         children.append(child)
     if sound_effect_id is not None:
-        sound = db.get(SoundEffect, sound_effect_id)
+        sound = db.get(SoundEffect, sound_effect_id) if settings.sound_effects_enabled else None
         if sound is None or sound.status != "ready" or not sound.audio_gcs_path:
             raise GroupRefused("intro_sound_missing")
         row_id = f"{group_id}-cue"
