@@ -4536,6 +4536,17 @@ def _op_split_clip(state: _DraftState, op: dict[str, Any]) -> None:
     state.changed.add("timeline")
 
 
+def _same_clips(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
+    """Equal rows, however each spells "no value" and the length of a hard cut."""
+
+    def meaning(row: dict[str, Any]) -> dict[str, Any]:
+        cut = (row.get("transition_after") or "cut") == "cut"
+        unset = {"transition_after", "transition_duration_s"} if cut else set()
+        return {key: value for key, value in row.items() if value is not None and key not in unset}
+
+    return [meaning(row) for row in before] == [meaning(row) for row in after]
+
+
 def _op_set_transition(state: _DraftState, op: dict[str, Any]) -> None:
     active = [index for index, row in enumerate(state.slots) if not row.get("removed")]
     boundary = _require_index(active, op.get("boundary_index"), "Transition")
@@ -5045,6 +5056,14 @@ def compile_editor_ops(
     canvas_initial["speaker_background"] = copy.deepcopy(background_current(job, variant))
     canonical_duration_s = None
     sequence_ops = []
+    from app.services.scene_clips import (  # noqa: PLC0415
+        changed_scene_slot,
+        harden_scene_edges,
+        scene_sources,
+    )
+
+    scenes = scene_sources(variant)
+    scene_catalog = (_guided_v2_revision(job, variant) or {}).get("sources") or [] if scenes else []
     for op in ops:
         name = str(op.get("op") or "")
         handler = _OP_HANDLERS.get(name)
@@ -5055,12 +5074,19 @@ def compile_editor_ops(
             sequence_ops.append(op)
             continue
         before_ids = _text_ids(state.text)
+        slots_before = copy.deepcopy(state.slots) if scenes else None
         try:
             handler(state, op)
         except ValueError as exc:
             if isinstance(exc, KriaEditorOpError):
                 raise
             raise KriaEditorOpError(str(exc)) from exc
+        if (
+            scenes
+            and harden_scene_edges(variant, state.slots, scene_catalog)
+            and _same_clips(slots_before or [], state.slots)
+        ):
+            raise KriaEditorOpError("A scene always starts and ends with a hard cut")
         if state.split_full_screen is not None and state.slots != state.split_full_screen["slots"]:
             # Its lanes follow the time it lost, not a later clip edit's serial rebase.
             raise KriaEditorOpError(
@@ -5089,12 +5115,8 @@ def compile_editor_ops(
             from app.agents.editor_ops_v2.split_screen import validate_state
 
             validate_state(state)
-        from app.services.scene_clips import changed_scene_slot, scene_sources  # noqa: PLC0415
-
         # KRI-1717: a scene clip of a Montage plays whole; the Save would refuse the draft.
-        if scene_sources(variant) and changed_scene_slot(
-            variant, state.slots, (_guided_v2_revision(job, variant) or {}).get("sources") or []
-        ):
+        if scenes and changed_scene_slot(variant, state.slots, scene_catalog):
             raise KriaEditorOpError("A scene plays its whole length -- take it out to change it")
 
     if sequence_ops:

@@ -148,7 +148,7 @@ object is every route's answer.
 {"v": 1, "set_id": "<uuid>", "phase": "ideas|making|done", "origin": "server|creator|chat",
  "request": "", "max_scenes": 4, "skipped": "no_speech|too_short|too_long|no_room|null",
  "max_pictures": 2, "picture_price_usd": 0.04, "pictures_agreed": false,
- "scenes": [{"id": "<uuid>", "title": "...", "shows": "...", "mode": "cover|segment",
+ "scenes": [{"id": "<uuid>", "title": "...", "shows": "...", "mode": "cover|segment|clip",
              "quote": "...", "quote_start_s": 12.0, "quote_end_s": 14.1,
              "start_s": 12.0, "length_s": 3.0, "own": false, "prompt": "...",
              "state": "idea|passed|making|ready|failed|undone", "operation_id": "<uuid>|null",
