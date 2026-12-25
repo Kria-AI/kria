@@ -37,6 +37,7 @@ tmp/
 .take-window-verify/
 # Generated-cutaway verify outputs (`python -m app.cli.verify_cutaways`, KRI-1818)
 .cutaway-verify/
+.image-video-verify/
 # Effect-quality evaluation outputs (`python -m app.cli.evaluate_effects`, KRI-1833)
 .effect-eval/
 

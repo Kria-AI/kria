@@ -4593,6 +4593,26 @@
       ]
     },
     {
+      "id": "kri-1817-saved-joins",
+      "needs_native": false,
+      "api_tests": "tests/services/test_fal_image_video_postgres.py tests/services/test_saved_joins_postgres.py tests/services/test_effect_joins.py tests/services/test_reference_frames.py tests/test_content_plan_schema.py",
+      "paths": [
+        "src/apps/api/app/services/fal_video_jobs.py",
+        "src/apps/api/app/services/fal_transport.py",
+        "src/apps/api/app/services/fal_fake.py",
+        "src/apps/api/app/services/frame_inputs.py",
+        "src/apps/api/app/services/saved_joins.py",
+        "src/apps/api/app/services/effect_joins.py",
+        "src/apps/api/app/services/reference_frames.py",
+        "src/apps/api/app/pipeline/generated_clip.py",
+        "src/apps/api/app/cli/verify_image_video.py",
+        "src/apps/api/app/migrations/versions/0151_effect_joins.py",
+        "src/apps/api/tests/services/_fal_video_jobs_harness.py",
+        "src/apps/api/tests/services/test_fal_image_video_postgres.py",
+        "src/apps/api/tests/services/test_saved_joins_postgres.py"
+      ]
+    },
+    {
       "id": "kri-1825-generated-instrumental",
       "needs_native": false,
       "api_tests": "tests/pipeline/test_instrumental_audio.py tests/services/test_fal_music_jobs.py tests/services/test_fal_music_jobs_postgres.py tests/services/test_fal_transport.py tests/tasks/test_task_time_limits.py",
