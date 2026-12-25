@@ -1,0 +1,147 @@
+# Generated moments as saved groups (KRI-1817)
+
+A generated moment is more than one picture. A title card is a picture, two lines of text, a sound
+and a colour grade. The group is the saved record that says which layers belong together and which
+paid take fills the picture, so the moment can be opened again and changed one layer at a time,
+long after the provider's link has expired.
+
+Off by default: `EFFECT_GROUPS_ENABLED` plus `EFFECT_GROUPS_USER_IDS`. Nothing on the server or the
+phone makes a group yet. Editing them is KRI-1819, the effect on a cut is KRI-1827, the illustrated
+opening is KRI-1828.
+
+## The shape, and the two that lost
+
+Every layer already has a home. A card is a `media_overlays` row, a title a `text_elements` row, a
+cue a `sound_effects` row. Old builds, chat, Save, Undo and the renderers all read and write those.
+
+| | A. The record points at the rows (**chosen**) | B. The group owns its layers | C. A view over `effect_group_id` |
+| --- | --- | --- | --- |
+| One patch for phone and chat (KRI-1819) | Group and child name a row; the patch is the row's own edit op | Needs a second set of ops, and the rows are written from the group | Rows can be patched, but there is no child to name and no take to accept |
+| An effect on a cut (KRI-1827) | The record is its only home: `placement.type = "cut"` with a picture that has no row | Works | Impossible: there is no row to carry the tag |
+| EN and TR on one take (KRI-1828) | `texts` on the child, one `active_take_id` | Works | Impossible: `text_elements` rows have no tag, and a tag cannot hold a second language |
+| A project from before | No key is written | Rows would have to be turned into groups | Nothing changes |
+| An old build that Saves | It edits the rows it knows and the server keeps the record | It edits a row, the group still holds the old value, and one of them has to be undone | The row schemas drop a tag they do not know |
+| Phone and chat edit at once | The row is the one value, merged as today | Two values for one layer | Merged as today |
+
+B fails on the thing that matters most here: a value in two places, and builds in the field that can
+only write one of them. C has nowhere to put a take, an approval or a cut.
+
+So **the row wins and the record follows**. What the record repeats from a row (when the picture
+plays, which take it shows, the wording in the language on screen) is read back from the row every
+time a draft or a Save is stored (`effect_groups.settled`). A client that changes only the record's
+copy changes nothing.
+
+A row may be missing. The child keeps its reference, so whatever brings the row back (the phone's
+undo, chat's "undo that", an earlier draft) also brings the layer back into its group. A Save drops a
+group only when none of its rows is left and nothing is set aside to restore.
+
+## The record
+
+`effect_groups` is a list beside the other lanes: on the variant, and in a draft's
+`editor_payload.sections` (or flat in a payload that has no `sections`). The schema is
+[`effect_group.py`](../../src/apps/api/app/schemas/effect_group.py).
+
+```json
+{
+  "id": "opening",
+  "version": 1,
+  "kind": "illustrated_title",
+  "placement": {"type": "cover", "start_s": 0.0, "end_s": 3.0},
+  "locale": "tr",
+  "children": [
+    {"id": "picture", "role": "picture",
+     "ref": {"lane": "media_overlays", "row_id": "card-1"},
+     "framing": {"portrait": {"zoom": 1.91, "center_x": 0.55, "center_y": 0.52},
+                 "landscape": {"zoom": 1.0, "center_x": 0.5, "center_y": 0.5}}},
+    {"id": "title", "role": "title",
+     "ref": {"lane": "text_elements", "row_id": "title-1"},
+     "texts": {"en": {"text": "Lisboa"}, "tr": {"text": "Lizbon"}}},
+    {"id": "cue", "role": "cue", "ref": {"lane": "sound_effects", "row_id": "cue-1"}},
+    {"id": "grade", "role": "grade",
+     "grade": {"brightness": 0.0, "contrast": 0.1, "saturation": 0.0, "warmth": 0.2}}
+  ],
+  "sources": [
+    {"role": "start_frame", "media_id": "take-1", "start_s": 12.9, "end_s": 12.9,
+     "sha256": "…", "framing": {"zoom": 1.91, "center_x": 0.55, "center_y": 0.52}}
+  ],
+  "active_take_id": "5f0c…",
+  "takes": [
+    {"id": "5f0c…", "state": "accepted", "asset_id": "91aa…", "sha256": "…", "duration_s": 3.0,
+     "original": {"sha256": "…", "duration_s": 3.042, "fps": 24.0, "width": 1280, "height": 720},
+     "provider": "fal", "model": "alibaba/happy-wan/image-to-video", "prompt_version": "…",
+     "input_sha256": ["…"], "approved_digest": "…", "parent_revision": 7}
+  ]
+}
+```
+
+- `id` shares its namespace with `effect_group_id` on cards and sounds. A row may carry the tag, and
+  the existing delete-together rule still works. Membership is the record's `ref`, not the tag.
+- `placement` is one of three. `cover` plays over the video and `segment` is a part of its own:
+  both take their times from the picture's row. `cut` names the clips on each side of a cut, how long
+  the effect lasts, its `balance` (the share before the cut) and `bypassed`. It holds no seconds,
+  because the cut says when, so a reorder or a trim never leaves a stale time behind.
+- A `cut` with no take is the native placeholder. Its picture child has no `ref`: the active take is
+  the picture.
+- Order in `children` is the order of the layers. Captions are named by their time range, since a
+  caption has no id that survives every edit. The creator's own sound and music are not children:
+  no group touches them.
+- `takes` are receipts the server writes from the paid operation (`take_receipt`). There is never a
+  URL or a storage path. `asset_id` is the Visual, `sha256` the 1080x1920 copy that plays and
+  `original` the provider's own file, the one a landscape edit needs.
+- `parent_revision` is the draft revision the take was ordered from. Draft revisions only go up, even
+  through Undo, so a group needs no counter of its own.
+- `held` on the picture is its row, set aside when a take is taken out, so it can go back exactly.
+- A record whose `version` this server does not know is kept as it is and never edited.
+
+## Takes
+
+A finished take changes no draft. It is a `GeneratedMediaOperation`, as a cutaway's take already is,
+and it is a candidate until the creator accepts it. So a job that lands late cannot replace a newer
+manual edit. The lane that orders a take for a group passes
+`metadata={"effect_group": {"id", "parent_revision", "prompt_version", "input_sha256"}}` to
+`submit_video_job`.
+
+[`effect_group_takes.py`](../../src/apps/api/app/services/effect_group_takes.py) has the moves:
+`accept_take` (also how an earlier or removed take comes back), `reject_take` and `remove_take`. Each
+writes one draft revision, so Undo takes it back, and none of them can reach the provider.
+
+## Who may write
+
+| Writer | What happens to the groups |
+| --- | --- |
+| A build that sends `effectGroups` in `X-Kria-Client-Features`, switch on | A list replaces them, `null` or `[]` clears them, leaving the key out keeps them |
+| Any other build, or the switch is off | The server's own groups stay, whatever the request says. The rows it sent are saved as always |
+| Chat, a server placement, an approved draft | The groups of the draft they build on |
+
+A list from a client is checked first (`admitted_groups`). A take must be a finished take of this
+creator and this post with the same Visual and checksum. A source must be footage of this edit or a
+Visual of this post. Facts on a take already stored cannot be changed, and a stored take cannot be
+dropped.
+
+## Files
+
+A file only a draft names is still in use (`draft_media_refs.py`). The storage sweep keeps it while a
+kept draft names it, and so for the files of an accepted take in a group, in a draft or in the saved
+video. Rejected takes and candidates hold nothing, so they go with their operation. Deleting a Visual
+that the open draft shows is refused. Deleting one that only Undo or a group can bring back is
+refused only while the switch is on.
+
+## What can go wrong
+
+Written before the code. `test_effect_groups_postgres.py` has the case for each number.
+
+1. An old build Saves, or writes the draft, and the group is gone or an old copy replaces it.
+2. A chat edit starts from the phone's unsaved lanes and the group is lost.
+3. Undo leaves a group that was just added, or does not bring back one that was removed.
+4. A project without groups is stored differently from before.
+5. An old build or chat moves, replaces or deletes a layer and the record says something else.
+6. The provider's link has expired and the moment cannot be rebuilt.
+7. A record names media of another creator, another post, or with another checksum.
+8. Bringing a take back pays for it again.
+9. A client changes what a take cost, was made from or was approved as, or drops one.
+10. The switch is off and a new group is stored, or a stored one is lost.
+11. A newer server wrote the record and this one edits it.
+12. A new cut of the speech or a new render drops the group or leaves its old time.
+13. A link or a storage path gets into the record.
+14. One group's change or undo touches the other.
+15. The files of an accepted take are swept, or those of a rejected one never are.

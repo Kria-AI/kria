@@ -34,6 +34,7 @@ from app.config import settings
 from app.database import sync_session
 from app.models import ContentPlan, Job, JobStorageDeletion, MediaAssetSource, PlanItem
 from app.services.draft_media_refs import creator_drafts_mentioning, json_needles, mentions
+from app.services.effect_groups import take_files, take_id_in
 from app.services.job_storage_deletion import (
     cleanup_job_storage_manifest,
     parse_job_storage_manifest,
@@ -204,10 +205,10 @@ def _edit_plan_storage_references(db, owner_id: uuid.UUID, targets: list[str]) -
 
     A generated clip placed as an overlay card, or pinned as a phone visual, is named only in that
     job's plan, or, until the creator saves and while Undo can bring it back, only in a draft
-    (KRI-1817). Only plans and drafts whose text mentions a target are read, so a sweep never loads
-    every edit the creator has.
+    (KRI-1817). A generated moment names its takes by operation, not by file. Only plans and drafts
+    whose text mentions a target are read, so a sweep never loads every edit the creator has.
     """
-    needles = json_needles(targets)
+    needles = json_needles([*targets, *filter(None, map(take_id_in, targets))])
     if not needles:
         return set()
     plans = db.scalars(
@@ -219,7 +220,7 @@ def _edit_plan_storage_references(db, owner_id: uuid.UUID, targets: list[str]) -
     return {
         candidate
         for edit in [*plans, *drafts]
-        for value in plan_source_paths(edit)
+        for value in plan_source_paths(edit) | take_files(edit, targets)
         if (candidate := normalize_job_storage_path(value)) is not None
     }
 

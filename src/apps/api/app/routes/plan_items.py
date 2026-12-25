@@ -192,8 +192,10 @@ from app.schemas.slide_post import (
     sticker_asset_ids,
 )
 from app.schemas.slide_post_generation import SlidePostGenerationReceiptOut
+from app.services import effect_groups
 from app.services.ai_usage_headers import paid_call_headers
 from app.services.authored_editor import USER_SONG_CLIP_EDIT_UNSUPPORTED
+from app.services.client_protocol import EFFECT_GROUPS_FEATURE, current_client_features
 from app.services.content_plan_persona import (
     PLAN_PERSONA_OWNERSHIP_CONFLICT_DETAIL,
     PlanPersonaOwnershipError,
@@ -8167,6 +8169,35 @@ async def _current_base_generation(
         return None
 
 
+async def _groups_after_save(
+    db: AsyncSession,
+    item: PlanItem,
+    job: Job,
+    variant: dict,
+    body: EditorCommitRequest,
+    *,
+    owner_id: uuid.UUID,
+) -> list[dict]:
+    """KRI-1817: the generated moments this Save leaves, on top of those of the open draft."""
+    from app.kria.drafts import _head  # noqa: PLC0415
+    from app.services.effect_group_takes import GroupRefused, written_groups  # noqa: PLC0415
+    from app.services.kria_editor_ops import fresh_editor_head_payload  # noqa: PLC0415
+
+    head = await _head(db, item_id=item.id, variant_key=str(variant["variant_id"]), lock=False)
+    try:
+        return await written_groups(
+            db,
+            owner_id=owner_id,
+            item_id=item.id,
+            job=job,
+            stored=effect_groups.standing(fresh_editor_head_payload(head, variant, job), variant),
+            sent=(body.effect_groups or []) if "effect_groups" in body.model_fields_set else None,
+            supported=EFFECT_GROUPS_FEATURE in current_client_features(),
+        )
+    except GroupRefused as exc:
+        raise HTTPException(422, detail={"code": exc.code}) from exc
+
+
 async def _editor_commit_item(
     item_id: str,
     variant_id: str,
@@ -8241,6 +8272,7 @@ async def _editor_commit_item(
     if body.base_generation != variant_render_baseline(locked_variant):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="baseline_conflict")
     require_editor_clock_reader(locked_job, locked_variant)
+    groups = await _groups_after_save(db, item, locked_job, locked_variant, body, owner_id=user.id)
     initial_deletions = list(body.deletions)
     if is_empty_editor_variant(locked_variant) and any(
         deletion.kind == "clip" for deletion in initial_deletions
@@ -8589,6 +8621,7 @@ async def _editor_commit_item(
                 "visual_assets": visual_assets,
             },
         )
+        sections = effect_groups.with_groups({"sections": sections}, groups)["sections"]
         if cleaned_title is not None:
             item.theme = cleaned_title
             item.user_edited = True
@@ -8681,6 +8714,7 @@ async def _editor_commit_item(
         locked_job.status = draft_baseline.status
     else:
         prep = prepare_editor_commit(locked_job, variant_id, commit_body, **validation_arguments)
+    effect_groups.put_on_variant(locked_job, variant_id, groups)
 
     from app.services.finished_style_learning import stage_prepared_style_edit
 

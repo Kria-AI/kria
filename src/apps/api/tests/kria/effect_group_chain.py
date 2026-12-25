@@ -23,6 +23,7 @@ from app.models import (
     CreationThread,
     CreationThreadEvent,
     CreatorAgentApproval,
+    CreatorAgentExecution,
     CreatorAgentSession,
     CreatorAgentTurn,
     CreatorEditDraft,
@@ -30,6 +31,7 @@ from app.models import (
     Job,
     JobStorageDeletion,
     PlanItemAsset,
+    SoundEffect,
 )
 from app.routes.generative_jobs import variant_render_baseline
 from app.tasks.account_lifecycle import purge_job_storage
@@ -37,6 +39,9 @@ from tests.kria.cutaway_chain import Cutaways
 from tests.services.scene_harness import Bucket, install_bucket
 
 VARIANT = "subtitled"
+OLD_BUILD = "sceneSets,generatedCutaways"
+NEW_BUILD = f"{OLD_BUILD},effectGroups"
+EDIT_LANES = ("media_overlays", "text_elements", "sound_effects")
 _VOLATILE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     r"|\b[0-9a-f]{64}\b|\b[0-9a-f]{32}\b"
@@ -94,6 +99,37 @@ def save(world: Cutaways, **lanes: Any) -> Any:
     )
 
 
+def save_edit(world: Cutaways, *, state_version: int | None = 2, **changes: Any) -> Any:
+    """Save as the iPhone sends it: every lane its editor shows, with ``changes`` on top."""
+    shown = sections(world)
+    lanes = {lane: shown[lane] for lane in EDIT_LANES if lane in shown}
+    if state_version is not None:
+        lanes["editor_state_version"] = state_version
+    return save(world, **{**lanes, **changes})
+
+
+def sections(world: Cutaways) -> dict[str, Any]:
+    """The edit as the editor opens it."""
+    return copy.deepcopy(read(world)["snapshot"]["editor_payload"]["sections"])
+
+
+def write(world: Cutaways, **lanes: Any) -> dict[str, Any]:
+    """The phone stores its unsaved edit: the whole draft it read, with these lanes changed."""
+    draft = read(world)
+    snapshot = copy.deepcopy(draft["snapshot"])
+    snapshot["editor_payload"]["sections"].update(lanes)
+    answer = put(world, draft, snapshot)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["snapshot"]["editor_payload"]["sections"]
+
+
+def switch_on(world: Cutaways, monkeypatch: Any) -> None:
+    """The account has groups, and the phone in hand is a build that draws them."""
+    monkeypatch.setattr(settings, "effect_groups_enabled", True)
+    monkeypatch.setattr(settings, "effect_groups_user_ids", [str(world.edit.user_id)])
+    world.features = NEW_BUILD
+
+
 def allow_editing(monkeypatch: Any) -> None:
     """The draft and Save routes, with no render queue behind them. Each request of the test client
     has its own event loop, so no pooled connection may outlive one."""
@@ -120,6 +156,33 @@ def stock_photo(world: Cutaways) -> None:
                 media_status="ready",
             )
         )
+        db.commit()
+
+
+def catalog_sound(world: Cutaways) -> dict[str, Any]:
+    """A sound of the library, the only kind a phone Talking edit may place."""
+    effect_id = f"kri-1817-{uuid.uuid4().hex[:12]}"
+    path = f"sound-effects/{effect_id}/bell.m4a"
+    with sync_session() as db:
+        db.add(
+            SoundEffect(
+                id=effect_id, name=effect_id, audio_gcs_path=path, duration_s=0.6, status="ready"
+            )
+        )
+        db.commit()
+    world.store.objects[path] = b"bell"
+    return {"sound_effect_id": effect_id, "src_gcs_path": path, "duration_s": 0.6}
+
+
+def posters(world: Cutaways) -> None:
+    """What the poster worker leaves on each finished clip. A Save waits for it."""
+    with sync_session() as db:
+        for visual in db.scalars(
+            select(PlanItemAsset).where(
+                PlanItemAsset.plan_item_id == world.edit.item_id, PlanItemAsset.kind == "video"
+            )
+        ):
+            visual.preview_gcs_path = f"{visual.gcs_path}.jpg"
         db.commit()
 
 
@@ -170,7 +233,7 @@ def sweep_again(operation_id: uuid.UUID) -> str:
         return db.get(JobStorageDeletion, uuid.UUID(outbox_id)).status
 
 
-def approve(db: Session, world: Cutaways, draft: CreatorEditDraft) -> None:
+def approve(db: Session, world: Cutaways, draft: CreatorEditDraft) -> CreatorAgentApproval:
     """An approval that waits on ``draft``, as a chat turn that offers a render leaves it."""
     thread = db.get(CreationThread, world.edit.thread_id)
     session = db.get(CreatorAgentSession, thread.active_creator_agent_session_id)
@@ -198,18 +261,59 @@ def approve(db: Session, world: Cutaways, draft: CreatorEditDraft) -> None:
         )
         db.add(turn)
         db.flush()
-    db.add(
-        CreatorAgentApproval(
-            creator_id=world.edit.user_id,
-            thread_id=thread.id,
-            session_id=session.id,
-            turn_id=turn.id,
-            draft_id=draft.id,
-            draft_revision=draft.draft_revision,
-            target_ownership_epoch=0,
-            consequence_summary="Make the video",
-            expires_at=datetime.now(UTC) + timedelta(hours=1),
-            status="pending",
-        )
+    approval = CreatorAgentApproval(
+        creator_id=world.edit.user_id,
+        thread_id=thread.id,
+        session_id=session.id,
+        turn_id=turn.id,
+        draft_id=draft.id,
+        draft_revision=draft.draft_revision,
+        target_ownership_epoch=0,
+        consequence_summary="Make the video",
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        status="pending",
     )
+    db.add(approval)
     db.flush()
+    return approval
+
+
+def save_from_chat(world: Cutaways) -> Any:
+    """The creator says yes to the open draft, and the worker saves it onto the video."""
+    from app.tasks.kria_runtime import _claim_approval_dispatch
+
+    generation = variant_render_baseline(variant(world))
+    with sync_session() as db:
+        draft = db.scalar(
+            select(CreatorEditDraft).where(
+                CreatorEditDraft.item_id == world.edit.item_id, CreatorEditDraft.is_head.is_(True)
+            )
+        )
+        approval = approve(db, world, draft)
+        session = db.get(CreatorAgentSession, approval.session_id)
+        session.target_job_id, session.target_variant_id = world.edit.job_id, VARIANT
+        session.target_generation_id = generation
+        execution = CreatorAgentExecution(
+            session_id=session.id,
+            turn_id=approval.turn_id,
+            idempotency_key=f"approve-{approval.id}",
+            request_digest="0" * 64,
+            expected_revision=0,
+            tool_name="request_render",
+            target_thread_id=approval.thread_id,
+            target_draft_id=draft.id,
+            target_draft_revision=draft.draft_revision,
+            target_ownership_epoch=0,
+            status="awaiting_approval",
+            result={},
+        )
+        db.add(execution)
+        db.flush()
+        for row in (approval, execution):
+            row.target_job_id, row.target_variant_id = world.edit.job_id, VARIANT
+            row.target_generation_id = generation
+        approval.target_manifest_hash = session.manifest_hash
+        approval.execution_ids, approval.status = [str(execution.id)], "approved"
+        db.commit()
+        approval_id = approval.id
+    return _claim_approval_dispatch(approval_id)

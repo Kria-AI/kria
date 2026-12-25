@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.effect_groups import KEY as EFFECT_GROUPS
+from app.services.effect_groups import shows_asset
+
 # The keys a job's plan names a stored source under: an overlay card (`src_gcs_path`), a pinned
 # phone visual (`gcs_path`), and the rest. Pending `overlay_suggestions` are dismissible, so they
 # never hold a file.
@@ -32,7 +35,9 @@ def names_pool_asset(value: object, *, asset_id: str, gcs_path: str) -> bool:
     if any(value.get(key) == gcs_path for key in _SOURCE_PATH_KEYS):
         return True
     return any(
-        key != _PENDING_KEY and names_pool_asset(child, asset_id=asset_id, gcs_path=gcs_path)
+        shows_asset(child or [], asset_id)
+        if key == EFFECT_GROUPS
+        else key != _PENDING_KEY and names_pool_asset(child, asset_id=asset_id, gcs_path=gcs_path)
         for key, child in value.items()
     )
 

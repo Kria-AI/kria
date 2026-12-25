@@ -22,6 +22,7 @@ from sqlalchemy import Text, cast, func, or_, select
 from app.config import settings
 from app.kria.editor_head import is_head_current
 from app.models import ContentPlan, CreatorEditDraft, Job, PlanItem
+from app.services.effect_groups import restores_asset
 from app.services.pool_asset_refs import names_pool_asset
 
 
@@ -70,17 +71,20 @@ def draft_claim(
     drafts: Iterable[CreatorEditDraft], job: Job | None, *, asset_id: str, gcs_path: str
 ) -> DraftClaim | None:
     """``shown`` when the draft the editor opens now names the Visual, ``history`` when only a
-    revision Undo or an approval can return to does, None when none does.
+    revision Undo or an approval can return to does, or a group could bring its take back
+    (`effect_groups`), None when none does.
 
     A head on an older render is history: no reader shows it (`editor_head.is_head_current`)."""
-    claim: DraftClaim | None = None
+    saved = job.assembly_plan if job is not None else None
+    claim: DraftClaim | None = "history" if restores_asset(saved, asset_id) else None
     for draft in drafts:
         payload = (draft.snapshot_json or {}).get("editor_payload")
-        if not names_pool_asset(payload, asset_id=asset_id, gcs_path=gcs_path):
-            continue
-        if draft.is_head and _is_shown(draft, job):
-            return "shown"
-        claim = "history"
+        if names_pool_asset(payload, asset_id=asset_id, gcs_path=gcs_path):
+            if draft.is_head and _is_shown(draft, job):
+                return "shown"
+            claim = "history"
+        elif restores_asset(payload, asset_id):
+            claim = "history"
     return claim
 
 
