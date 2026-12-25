@@ -1571,9 +1571,11 @@ enum KriaClientProtocolContract {
     /// `captionPieces` (KRI-1778): this editor previews Talking captions in one-row pieces, so the server saves them so too.
     /// `storyContext` (KRI-1816) is the chat card that answers a question row by row, not a renderer.
     /// `generatedCutaways` (KRI-1822) is the "Make clip" card and the editor's list of versions, not a renderer.
+    /// `sceneClips` (KRI-1741): this editor plays a generated scene as a clip of a Montage and locks it, and the chat can ask
+    /// for one. The server offers it only to a build at `scene_clips_min_client_protocol`.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
                                      "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces",
-                                     "storyContext", "generatedCutaways"]
+                                     "storyContext", "generatedCutaways", "sceneClips"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
