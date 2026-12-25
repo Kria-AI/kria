@@ -667,6 +667,15 @@ NAMED_YEAR_MESSAGES = [
     (["Geçen sezon 26 Aralık, gelecek cumartesi yine"], 2025),
     (["Letzte Saison am 26. Dezember, nächsten Samstag wieder"], 2025),
     (["In the 2024/25 season on 26 December, next Saturday again"], 2024),
+    # An event named by its year, in the past tense.
+    (["the 2025 final was on 26 December, next Saturday again"], 2025),
+    (["The 2024 Champions League final was played on 26 December, next Saturday again"], 2024),
+    (["The 2024 final took place on 26 December, next Saturday again"], 2024),
+    (["2025 finali 26 Aralık'taydı, gelecek cumartesi yine"], 2025),
+    (["2024 finali 26 Aralık'ta oynandı, gelecek cumartesi yine"], 2024),
+    (["Das Finale 2025 war am 26. Dezember, nächsten Samstag wieder"], 2025),
+    (["Das Finale 2024 fand am 26. Dezember statt, nächsten Samstag wieder"], 2024),
+    (["the 2025 final was on 26 December", "next Saturday again"], 2025),
     # The nearest year is the date's.
     (["In 2023 we lost but in 2024 we won on 26 December, next Saturday again"], 2024),
     # Two messages on one day.
@@ -703,6 +712,7 @@ def test_a_date_stays_in_the_past_year_she_names(texts: list[str], year: int, to
         ("9 December the 2025 champions played", FRI, MATCH_DAY),
         ("In 2025 hats were sold on 9 December", FRI, d(12, 9, 2025)),
         ("2025 hats were sold on 9 December", FRI, MATCH_DAY),
+        ("The 2025 photos were from 9 December", FRI, MATCH_DAY),
     ],
 )
 def test_the_year_read_for_a_date(utterance: str, today: date, expected: date) -> None:
@@ -731,6 +741,12 @@ def test_another_dates_year_does_not_make_the_coming_date_past() -> None:
         "In 2025 we lost, on 26 December, next Saturday, we play again",
         "Two years ago we lost, next Saturday, 26 December, we play again",
         "The 2025 champions play on 26 December, next Saturday",
+        "The 2025 final is on 26 December, next Saturday",
+        "The 2025 final will be played on 26 December, next Saturday",
+        "The 2025 final was great, 26 December, next Saturday, we play again",
+        "2025 finali 26 Aralık'ta, gelecek cumartesi",
+        "2025 şampiyonu 26 Aralık'ta, gelecek cumartesi oynuyor",
+        "Das Finale 2025 ist am 26. Dezember, nächsten Samstag",
         "2025 yılında kaybettik, 26 Aralık gelecek cumartesi rövanş",
         "Vor zwei Jahren verloren wir, am 26. Dezember, nächsten Samstag, spielen wir",
         "Last season we lost, 26 December, next Saturday, we play again",
