@@ -50,6 +50,16 @@ struct UploadRecoveryRecord: Codable, Identifiable, Sendable, Equatable {
     /// the replace route, never as a second attached clip.
     var replacesMediaID: String? = nil
     var role: CreationMediaRole { mediaRole ?? .clip }
+
+    /// The upload or attach failed, and Retry can do something about it. Read from the record, never from `failures`:
+    /// Dismiss and a new batch drop the failure line while the record stays listed (KRI-1916).
+    var offersRetry: Bool { uploadFailed == true && !cannotResume }
+
+    /// The bytes are up, but a value the attach needs was never saved (a record from an older build). The attach turns it
+    /// down as `.cannotResume` every time, so the file has to be chosen again. Keep in step with `performAttachment`.
+    private var cannotResume: Bool {
+        uploadCompleted == true && role != .visual && (mediaID == nil || gcsPath == nil || contentType == nil)
+    }
 }
 
 /// A source admission can finish after the editor that initiated it has gone
@@ -1235,6 +1245,33 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         recordFailure(id: id, projectID: projectID, role: .clip, filename: String(localized: "Selected item"),
                       message: UploadIntakeFailure.outOfSpaceMessage, cause: .outOfSpace)
         intakeRetries[id] = {}
+    }
+
+    /// UI-test fixture (KRI-1916): once three uploads of this chat failed, the last one becomes a leftover that can no
+    /// longer be resumed: its bytes are up, but it never got a server ID. The real attach then turns it down for good.
+    func makeLastFailedUploadUnresumableForTesting(projectID: UUID) async {
+        while failures.filter({ $0.projectID == projectID && $0.cause == .uploadFailed }).count < 3 {
+            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+        }
+        guard let index = records.lastIndex(where: { $0.projectID == projectID && $0.uploadFailed == true }) else { return }
+        records[index].mediaID = nil
+        records[index].uploadCompleted = true
+        await attach(records[index])
+    }
+
+    /// UI-test fixture (KRI-1916): every file picked for this chat, one line each: attached, preparing, uploading, or
+    /// failed and why. A test that reads the strip's count can then tell a wrong count from a file still on its way.
+    func uploadStatesForTesting(projectID: UUID) -> String {
+        let attached = CreationAttachedMedia.parse(attachedThreads[projectID]?.state ?? [:]).map { "\($0.id) attached" }
+        let chosen = photoSelections[projectID.uuidString]?.entries.values.filter { $0.mediaID == nil }.map(\.recordID) ?? []
+        let waiting = Set(records.filter { $0.projectID == projectID }.map(\.id))
+            .union(inFlight.filter { $0.value.projectID == projectID }.keys).union(chosen)
+        let lines = waiting.map { id -> String in
+            guard let record = records.first(where: { $0.id == id }) else { return "\(id.uuidString) preparing" }
+            guard record.uploadFailed == true else { return "\(id.uuidString) uploading" }
+            return "\(id.uuidString) failed \(failures.first { $0.id == id }.map { "\($0.cause)" } ?? "missing_cause")"
+        }
+        return (attached + lines).sorted().joined(separator: "\n")
     }
     #endif
 

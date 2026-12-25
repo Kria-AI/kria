@@ -1672,6 +1672,28 @@ not a font request: do not set `font_family` or `text_color` from it, and do not
 that the title uses one font or that the look, or part of it, cannot be made."""
 
 
+_VIDEO_LANGUAGE_SECTION = """VIDEO LANGUAGE
+The people on this video speak {name} ({code}). Write the wording you propose for the video, its
+opening and closing titles (`proposed_text`), in {name}, whatever language the creator writes to
+you in. Everything you say to the creator stays in the chat's language: questions, options,
+summaries, rationales and replies, the sentence around a title you propose, and
+`creative_decision.language` too. Two things win over this:
+- Words the creator gave you stay exactly as they wrote them.
+- When the creator asks for that wording in another language, write it in that one and add to
+  `creative_decision` the keys `asked_language` (its two-letter code) and `asked_quote` (the
+  creator's own words that ask for it, copied exactly). The language they write to you in is not
+  such an ask; without one, leave both keys out."""
+
+
+def video_language_section(language: str) -> str:
+    """KRI-1911: the language of the wording the model proposes for the video."""
+    from app.services.video_language import language_name  # noqa: PLC0415
+
+    section = _VIDEO_LANGUAGE_SECTION.format(name=language_name(language), code=language)
+    audience = turkish_audience_instruction(language)
+    return f"{section}\n{audience}" if audience else section
+
+
 _MONTAGE_EXTERNAL_VISUALS_SECTION = """EXTERNAL FOOTAGE IN MONTAGE (KRI-1691):
 - Read the creator's intent in their language, using their latest message, earlier creator
   messages, and the attached media. If they want you to obtain new clips or images elsewhere
@@ -1710,6 +1732,9 @@ class MainCreatorInput(BaseModel):
     # KRI-520: the chat's language (app.kria.reply_language). None/"en" => the
     # prompt is byte-identical and the field is left out of input dumps.
     reply_language: str | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None)
+    # KRI-1911: the video's language, set only when it is not the chat's. None => the prompt is
+    # byte-identical and the field is left out of input dumps.
+    video_language: str | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None)
     # KRI-815: footage attached, no voiceover, script flag on. False => the prompt is
     # byte-identical, the field is left out of input dumps, and the action is refused.
     voiceover_script_available: bool = Field(default=False, exclude_if=lambda v: not v)
@@ -1774,6 +1799,10 @@ class CreativeCopyDecision(BaseModel):
     proposed_text: str | None = Field(default=None, max_length=280)
     source_evidence: str | None = Field(default=None, max_length=1200)
     language: str = Field(default="en", max_length=16)
+    # KRI-1911: she asked for this wording in another language than the video's, and her words
+    # that ask for it. Read only through `video_language.asked_language`.
+    asked_language: str = Field(default="", max_length=16, exclude_if=lambda v: not v)
+    asked_quote: str = Field(default="", max_length=1200, exclude_if=lambda v: not v)
 
 
 class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
@@ -2050,6 +2079,9 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
         language_line = conversation_language_line(input.reply_language)
         if language_line:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{language_line}\n"
+        if input.video_language:
+            section = video_language_section(input.video_language)
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{section}\n"
         if input.server_note:
             prompt = f"{prompt.rstrip(chr(10))}\n\nSERVER CHECK\n{input.server_note}\n"
         if input.changes_request and input.brief_enabled:
@@ -3048,6 +3080,7 @@ def _repair_story_structure(action: object) -> object:
 
 
 _DECISION_KEYS = ("target", "status", "proposed_text", "source_evidence", "language")
+_DECISION_ASK_KEYS = {"asked_language": 16, "asked_quote": 1200}  # key -> longest value kept
 _DECISION_KEY_ALIASES = {
     "status": ("resolution", "state"),
     "proposed_text": ("text", "candidate", "suggestion", "wording"),
@@ -3095,7 +3128,12 @@ def _repair_creative_decision(data: dict) -> dict:
                 if alias in repaired:
                     repaired[canonical] = repaired[alias]
                     break
-    repaired = {key: repaired[key] for key in _DECISION_KEYS if key in repaired}
+    asked = {
+        key: repaired[key]
+        for key, longest in _DECISION_ASK_KEYS.items()
+        if isinstance(repaired.get(key), str) and len(repaired[key]) <= longest
+    }
+    repaired = {key: repaired[key] for key in _DECISION_KEYS if key in repaired} | asked
     status = repaired.get("status")
     status = status.strip().lower() if isinstance(status, str) else status
     if status in _DECISION_SERVER_STATES:

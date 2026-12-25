@@ -192,7 +192,21 @@ def _said(words: str) -> tuple[str, dict]:
     return tag_event("user", {}, "user_message", words)
 
 
-async def _gate(monkeypatch, route, user_id, thread_id, item, title, events, brief=None, **extra):
+async def _gate(
+    monkeypatch,
+    route,
+    user_id,
+    thread_id,
+    item,
+    title,
+    events,
+    brief=None,
+    *,
+    db=None,
+    item_id=None,
+    chat=None,
+    **extra,
+):
     monkeypatch.setattr(
         planner, "load_latest_brief", AsyncMock(return_value=brief or CreativeBrief(version=1))
     )
@@ -217,9 +231,13 @@ async def _gate(monkeypatch, route, user_id, thread_id, item, title, events, bri
         client_protocol=LANDSCAPE_INTRO_PREVIEW_PROTOCOL,
     )
     planned = replace(planned, media_snapshot=snapshot_media(item))
-    with reply_language_for(LANGUAGE.get(title)):
+    with reply_language_for(chat or LANGUAGE.get(title)):
         return await planner._gate_unresolved_choices(
-            SimpleNamespace(), planned, thread_id=thread_id, creator_id=user_id
+            db or SimpleNamespace(),
+            planned,
+            thread_id=thread_id,
+            creator_id=user_id,
+            item_id=item_id,
         )
 
 
@@ -523,6 +541,118 @@ def test_her_tapped_look_opens_the_voiceover_video(monkeypatch, title):
         assert {row.get("text_language") for row in rows} == {"tr"}
     variant = job.assembly_plan["variants"][0]
     assert variant[pick.INTRO_LOOK_FIT_FIELD]["intro_scene"]["font_pair"] == picked
+
+
+@pytest.mark.parametrize(
+    ("kept", "chat", "drawn"),
+    [("tr", "en", "tr"), ("en", "tr", None), ("", "tr", "tr")],
+    ids=["turkish-voice", "english-voice", "nothing-kept"],
+)
+def test_kri1911_the_tile_reads_the_voiceovers_language(monkeypatch, kept, chat, drawn):
+    """The narrated render capitalises her title by the voiceover's language; the tile read the
+    chat's. With nothing kept for the recording the chat's still stands in."""
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.models import SpeechCleanupAnalysis
+
+    user_id, thread_id, item_id, item = _seed("narrated")
+    if kept:
+        with sync_session() as db:
+            db.add(
+                SpeechCleanupAnalysis(
+                    plan_item_id=item.id,
+                    source_kind="voiceover",
+                    source_media_identity="voice",
+                    source_storage_path=item.voiceover_gcs_path,
+                    source_generation=item.voiceover_generation,
+                    source_policy_fingerprint="f",
+                    engine_version="1",
+                    detector_version="1",
+                    status="no_findings",
+                    analysis_payload={"language": kept, "timed_words": []},
+                )
+            )
+            db.commit()
+    seen = []
+    fitted = fit.fitted_intro_looks
+
+    def spy(title, seed, language, *args, **kwargs):
+        seen.append(language)
+        return fitted(title, seed, language, *args, **kwargs)
+
+    monkeypatch.setattr(fit, "fitted_intro_looks", spy)
+
+    async def ask():
+        engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
+        async with AsyncSession(engine) as db:
+            return await _gate(
+                monkeypatch,
+                "narrated",
+                user_id,
+                thread_id,
+                item,
+                "Yeni trendi hemen dene",
+                [_said(ROUTES["narrated"]["request"])],
+                db=db,
+                item_id=item.id,
+                chat=chat,
+            )
+
+    result = _run(ask())
+    assert result.plan.choice_question["kind"] == CONFLICT_INTRO_LOOK
+    assert set(seen) == {drawn}, "the question and its tiles"
+
+
+@pytest.mark.parametrize("option", [0, 1, 2, fit.PLAIN])
+def test_an_english_chat_about_a_turkish_voiceover_gets_the_tile_s_letters(monkeypatch, option):
+    """KRI-1911 with KRI-1912: the tile capitalises by the voiceover ("TRENDİ") and the finished
+    video draws those same letters."""
+    import sys
+
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.models import SpeechCleanupAnalysis
+
+    title = "Yeni trendi hemen dene"
+    monkeypatch.setitem(LANGUAGE, title, "tr")
+    user_id, thread_id, item_id, item = _seed("narrated")
+    with sync_session() as db:
+        db.add(
+            SpeechCleanupAnalysis(
+                plan_item_id=item.id,
+                source_kind="voiceover",
+                source_media_identity="voice",
+                source_storage_path=item.voiceover_gcs_path,
+                source_generation=item.voiceover_generation,
+                source_policy_fingerprint="f",
+                engine_version="1",
+                detector_version="1",
+                status="no_findings",
+                analysis_payload={"language": "tr", "timed_words": []},
+            )
+        )
+        db.commit()
+    gate = _gate
+
+    async def english_chat(*args, **kwargs):
+        engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
+        async with AsyncSession(engine) as db:
+            return await gate(*args, db=db, item_id=item.id, chat="en", **kwargs)
+
+    monkeypatch.setattr(sys.modules[__name__], "_gate", english_chat)
+    chat = _run(_chat(monkeypatch, "narrated", user_id, thread_id, item, title, pick_key=option))
+    options = chat["asked"]["options"]
+    looks = [o for o in options if o["key"] != fit.PLAIN]
+    tile = (
+        next(o for o in options if o["key"] == fit.PLAIN) if option == fit.PLAIN else looks[option]
+    )
+    letters = [run["text"] for layer in tile["preview"]["text_layers"] for run in layer["runs"]]
+    plan, candidates, owner = _dispatch("narrated", item_id, thread_id, chat["strategy"])
+    _rows, layers = _narrated_title(_narrated(monkeypatch, plan, candidates, owner))
+    print("LETTERS", tile["key"], letters)
+    assert [run.text for layer in layers for run in layer.runs] == letters
 
 
 def test_the_captions_keep_off_every_line_of_her_look(monkeypatch):
