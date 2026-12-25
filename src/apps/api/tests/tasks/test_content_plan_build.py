@@ -4396,10 +4396,8 @@ def test_every_module_level_parse_edit_proposal_holder_is_listed() -> None:
     holders = {"app.schemas.edit_proposal"}
     for path in app_dir.rglob("*.py"):
         source = path.read_text(encoding="utf-8")
-        # An importer has to spell the name, so only those files are parsed. Parsing all
-        # of app/ took 19 s in a green CI run and passed the 30 s limit in others.
         if "parse_edit_proposal" not in source:
-            continue
+            continue  # cannot import it; parsing every file timed out on CI
         tree = ast.parse(source)
         for node in tree.body:
             if isinstance(node, ast.ImportFrom) and any(

@@ -96,7 +96,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -148,6 +148,8 @@ class SceneTake:
 
     thread_id: uuid.UUID
     job_id: uuid.UUID | None
+    # What the scene's words are written in: the video's language (`video_language`), never the
+    # chat's when someone speaks. Copy she reads in the chat takes the chat's language instead.
     language: str
     words: tuple[dict[str, Any], ...]
     take_s: float
@@ -188,9 +190,32 @@ def _in_flight(db, item_id: uuid.UUID) -> int:  # noqa: ANN001
     )
 
 
-def _montage_take(
-    db, ed: Any, edit: dict[str, Any], language: str, requested_s: float | None = None
-) -> SceneTake:  # noqa: ANN001
+def _scene_language(thread: Any, spoken: Iterable[str]) -> str:
+    """`video_language` as a code the designer takes; the chat's language when it has none."""
+    from app.kria.reply_language import thread_reply_language  # noqa: PLC0415
+    from app.services.video_language import language_code, video_language  # noqa: PLC0415
+
+    chat = thread_reply_language(thread) or ""
+    return language_code(video_language(spoken=spoken, chat=chat)) or chat
+
+
+def _spoken(ed: Any, words: tuple[dict[str, Any], ...]) -> list[str]:
+    """What she speaks on a Talking or Voiceover edit. On a Voiceover edit that is the
+    voiceover, never the chatter in the clips under it."""
+    from app.services.phone_sources import PHONE_SOURCES_FIELD  # noqa: PLC0415
+    from app.services.scene_host import NARRATION_LANGUAGE_FIELD  # noqa: PLC0415
+    from app.services.video_language import spoken_in_clips, spoken_in_words  # noqa: PLC0415
+
+    if ed.host == "voiceover":
+        kept = [str(ed.variant.get(NARRATION_LANGUAGE_FIELD) or "")]
+    else:
+        bindings = (ed.job.assembly_plan or {}).get(PHONE_SOURCES_FIELD) or []
+        takes = {str(b.get("media_id")) for b in bindings if isinstance(b, dict)}
+        kept = spoken_in_clips(ed.item.clip_assignments, takes)
+    return kept if any(kept) else [spoken_in_words(str(w["text"]) for w in words)]
+
+
+def _montage_take(db, ed: Any, edit: dict[str, Any], requested_s: float | None = None) -> SceneTake:  # noqa: ANN001
     """A Montage as the scene set sees it: no words and no cards to keep clear of; ``clip`` is
     where the next scene clip would start, its length ``L`` and whether ``L`` is whole beats of
     her song (`scene_clips`). ``no_room`` when every room is taken (by placed scenes and by the
@@ -199,6 +224,7 @@ def _montage_take(
     from app.routes.generative_jobs import _guided_v2_revision  # noqa: PLC0415
     from app.services import scene_clips as clips  # noqa: PLC0415
     from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+    from app.services.video_language import spoken_in_clips  # noqa: PLC0415
 
     try:
         slots = clips.timeline(ed.job, edit)
@@ -228,7 +254,10 @@ def _montage_take(
     return SceneTake(
         thread_id=ed.thread.id,
         job_id=ed.job.id,
-        language=language,
+        language=_scene_language(
+            ed.thread,
+            spoken_in_clips(ed.item.clip_assignments, {str(slot.media_id) for slot in slots}),
+        ),
         words=(),
         take_s=max((slot.end_s for slot in slots), default=0.0),
         occupied=(),
@@ -259,7 +288,6 @@ def load_take(
     matcher's ``word`` records and finds none there (KRI-1713).
     Before the thread's first video they are the one take's understanding (`take_before_video`).
     On a Voiceover edit they are her voiceover's words on the video's clock (`scene_host`)."""
-    from app.kria.reply_language import thread_reply_language  # noqa: PLC0415
     from app.services.scene_host import voiceover_take  # noqa: PLC0415
     from app.services.scene_look import edit_look  # noqa: PLC0415
     from app.services.transcript_source import validated_words  # noqa: PLC0415
@@ -274,7 +302,7 @@ def load_take(
     base = scene_placement.projected(db, ed)
     edit = base.projected
     if ed.host == "montage":
-        return _montage_take(db, ed, edit, thread_reply_language(ed.thread) or "", requested_s)
+        return _montage_take(db, ed, edit, requested_s)
     on_speech = scene_placement.clock(ed, edit)
     if ed.host == "voiceover":
         words, take_s = voiceover_take(ed.job.assembly_plan or {}, ed.variant)
@@ -293,7 +321,7 @@ def load_take(
     return SceneTake(
         thread_id=ed.thread.id,
         job_id=ed.job.id,
-        language=thread_reply_language(ed.thread) or "",
+        language=_scene_language(ed.thread, _spoken(ed, words)),
         words=words,
         take_s=take_s,
         occupied=tuple(on_speech.taken(scene_placement.card_windows(edit))),
@@ -310,9 +338,9 @@ def take_before_video(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake 
     its share of its sentence (`opening_cut_ask.segment_words`); the worker re-finds every quote in
     the real words, so these seconds only choose the passage."""
     from app.kria.opening_cut_ask import single_take_speech  # noqa: PLC0415
-    from app.kria.reply_language import thread_reply_language  # noqa: PLC0415
     from app.models import CreationThread, PlanItem  # noqa: PLC0415
     from app.services.scene_set_open import newest_video  # noqa: PLC0415
+    from app.services.video_language import spoken_in_clips, spoken_in_words  # noqa: PLC0415
 
     thread = db.scalar(
         select(CreationThread)
@@ -334,7 +362,11 @@ def take_before_video(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake 
     return SceneTake(
         thread_id=thread.id,
         job_id=None,
-        language=thread_reply_language(thread) or "",
+        language=_scene_language(
+            thread,
+            spoken_in_clips(item.clip_assignments, {take.media_id})
+            or [spoken_in_words(str(w["text"]) for w in take.words)],
+        ),
         words=tuple(
             {"text": w["text"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
             for w in take.words

@@ -1154,3 +1154,63 @@ def test_the_prod_turn_with_both_problems_parses_on_the_first_attempt() -> None:
 
     assert action.summary == "The real summary."
     assert all(len(line) <= 120 for line in action.strategy.story_structure)
+
+
+def test_kri1911_the_videos_language_is_one_section_and_nothing_else_moves() -> None:
+    """Every other prompt is pinned byte for byte by the recorded ``prompt_sha`` of each
+    ``agent_evals/main_creator`` fixture; here, the section is the whole difference."""
+    from app.agents.main_creator import video_language_section
+
+    agent = MainCreatorAgent(None)  # type: ignore[arg-type]
+    for chat in (None, "en", "tr"):
+        plain = _input().model_copy(update={"reply_language": chat})
+        told = plain.model_copy(update={"video_language": "de"})
+        section = video_language_section("de")
+        assert agent.render_prompt(told).replace(f"\n{section}\n", "", 1) == agent.render_prompt(
+            plain
+        )
+        assert "VIDEO LANGUAGE" not in agent.render_prompt(plain)
+        assert "video_language" not in plain.model_dump()
+
+
+def test_kri1911_the_section_moves_only_the_titles() -> None:
+    from app.agents.main_creator import video_language_section
+
+    turkish = " ".join(video_language_section("tr").split())
+    for said in (
+        "Turkish (tr)",
+        "opening and closing titles",
+        "questions, options, summaries, rationales and replies",
+        "`creative_decision.language` too",
+        "Words the creator gave you stay exactly",
+        "`asked_quote`",
+        "plural 'siz'",  # viewers are addressed as on a Turkish chat
+    ):
+        assert said in turkish, said
+    assert "siz" not in video_language_section("de")
+
+
+@pytest.mark.parametrize(
+    ("asked", "kept"),
+    [
+        ({"asked_language": "en", "asked_quote": "in English"}, ("en", "in English")),
+        ({"asked_language": ["en"], "asked_quote": None}, ("", "")),
+        ({"asked_language": "x" * 99, "asked_quote": "y" * 5000}, ("", "")),
+    ],
+    ids=["read", "not-text", "too-long"],
+)
+def test_kri1911_a_malformed_language_ask_never_costs_the_answer(asked, kept) -> None:
+    raw = json.dumps(
+        {
+            "action": {"kind": "ask_user", "question": "This one?", "reason_code": "hook"},
+            "creative_decision": {
+                "target": "opening_title",
+                "status": "candidate",
+                "proposed_text": "Sunrise miles",
+                **asked,
+            },
+        }
+    )
+    decision = MainCreatorAgent(None).parse(raw, _input()).creative_decision  # type: ignore[arg-type]
+    assert decision is not None and decision.proposed_text == "Sunrise miles"
+    assert (decision.asked_language, decision.asked_quote) == kept
