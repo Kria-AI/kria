@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.94.0] - 2026-12-25
+
+### Fixed
+- fix(ios): a held scene trim lands on its first answer, and a rebuilt preview waits for its own frame (KRI-1910) (#2894) <!-- release-pr: 2894 -->
+
 ## [0.92.93.0] - 2026-12-25
 
 ### Fixed
