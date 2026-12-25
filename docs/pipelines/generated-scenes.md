@@ -488,7 +488,10 @@ For a scene over the video (`NativeSceneTrim`, `NativeEditorSession.sceneTrimCon
   the card itself says so. The editor reads them in the background when an edit has a video card it
   does not know yet. Until a read answers for that card its edges wait: the timeline says "Checking
   this visual…", nothing moves, and a drag that ends meanwhile lands when the answer comes (as a trim
-  for a scene, as Timing for an upload, one Undo step), unless the edit changed in between. A failed
+  for a scene, as Timing for an upload, one Undo step), unless the edit changed in between. The first
+  answer that settles the card is enough: a read someone else asked for meanwhile (the Visuals panel
+  opening) is not waited for (KRI-1910). "Unless the edit changed" counts from the start of the drag:
+  an Undo or a move with a second finger, or another item opened, while the edge waits also drops it. A failed
   read drops the waiting drag with "Couldn’t check this visual. Try again." A guess would save a
   slide for a trim, so the scene would replay from its first frame. An uploaded video
   keeps Timing (edges) and Trim (the source window) apart (KRI-1769). The asset and any other
