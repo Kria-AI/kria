@@ -140,10 +140,7 @@ def person_names(text: str, *, quote: str = "") -> list[str]:
         for word in _tokens(quote)
         if word[:1].isupper() and word.lower() not in _COMMON and len(word) >= 3
     }
-    lowered = text.lower()
-    for name in quote_names:
-        if name.lower() in lowered:
-            found.append(name)
+    found.extend(quote_names.intersection(words))
     return found
 
 

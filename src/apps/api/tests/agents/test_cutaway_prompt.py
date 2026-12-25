@@ -7,11 +7,15 @@ Failure list:
   W4 EN and TR hand-written answers replay; the prompt names the quoted words.
   W5 "no logos, no title" stays intact; stripping words is not the repair.
   W6 Arda Güler and LeBron James never reach the stored prompt or the backup template.
+  W7 the backup template keeps places, days, teams and all-caps words as spoken (KRI-1920).
+  W8 a capitalised ordinary word in the quote does not reject a prompt that uses it (KRI-1920).
 """
 
 from __future__ import annotations
 
 import json
+
+import pytest
 
 from app.agents.cutaway_prompt import (
     CutawayPromptAgent,
@@ -73,6 +77,43 @@ def test_w6_real_people_never_reach_the_prompt_or_the_template():
         assert "arda" not in lowered and "güler" not in lowered and "guler" not in lowered
         assert "lebron" not in lowered
         assert "james" not in lowered or "james" not in quote.lower()
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "We flew to Istanbul on Monday",
+        "We train on Monday",
+        "DRİPLİNG, ŞUT, ASİST",
+        "Pazartesi Galatasaray maçına gittik",
+        "I moved to New York",
+    ],
+)
+def test_w7_the_template_keeps_the_spoken_words(quote):
+    assert f"“{quote}”" in template_prompt(quote)
+
+
+def test_w7_a_known_name_is_still_removed_beside_a_place():
+    prompt = template_prompt("I met Lionel Messi in Istanbul on Monday")
+    assert "messi" not in prompt.lower()
+    assert "in Istanbul on Monday" in prompt
+
+
+def test_w8_an_ordinary_word_does_not_reject_the_written_prompt():
+    prompt = (
+        "Close shot of running shoes on a wet track, the way training looks today, "
+        "one continuous vertical shot, no faces, no text."
+    )
+    assert sanitize_prompt(prompt, "Today I ran twelve miles") == prompt
+    assert sanitize_prompt(prompt, "Rac told me to keep going") == prompt
+
+
+def test_w8_a_name_from_the_quote_still_rejects_the_written_prompt():
+    prompt = (
+        "Close shot of Zidane walking across a wet pitch at dusk, "
+        "one continuous vertical shot, no faces, no text."
+    )
+    assert sanitize_prompt(prompt, "Zidane told me to keep going") == ""
 
 
 def test_w3_writer_failure_falls_back_to_the_template(monkeypatch):
