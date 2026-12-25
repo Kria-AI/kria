@@ -488,7 +488,10 @@ For a scene over the video (`NativeSceneTrim`, `NativeEditorSession.sceneTrimCon
   the card itself says so. The editor reads them in the background when an edit has a video card it
   does not know yet. Until a read answers for that card its edges wait: the timeline says "Checking
   this visual…", nothing moves, and a drag that ends meanwhile lands when the answer comes (as a trim
-  for a scene, as Timing for an upload, one Undo step), unless the edit changed in between. A failed
+  for a scene, as Timing for an upload, one Undo step), unless the edit changed in between. The first
+  answer that settles the card is enough: a read someone else asked for meanwhile (the Visuals panel
+  opening) is not waited for (KRI-1910). "Unless the edit changed" counts from the start of the drag:
+  an Undo or a move with a second finger, or another item opened, while the edge waits also drops it. A failed
   read drops the waiting drag with "Couldn’t check this visual. Try again." A guess would save a
   slide for a trim, so the scene would replay from its first frame. An uploaded video
   keeps Timing (edges) and Trim (the source window) apart (KRI-1769). The asset and any other
@@ -1336,8 +1339,11 @@ The turn never pays. It finds the quoted words on the recording clock (the snaps
 clip when uploaded footage shares a word, naming that footage. After the commit,
 `tasks.run_chat_cutaway_actions` writes a passage-specific prompt (a prompt that names a
 title, a logo or a real person is rejected and the fixed template is used), stores it so the
-later quote digest stays stable, and posts one `cutaway_offer` event. Asking again posts a
-new `offer_id`, so the app draws a new card:
+later quote digest stays stable, and posts one `cutaway_offer` event. The template repeats the
+spoken words and replaces only names on the known list, so places, days and teams stay. A
+written prompt is rejected for a capitalised name from the quote, with or without a suffix
+("Zidane's", "Zidane'nin"), never for letters inside another word. Asking again posts a new
+`offer_id`, so the app draws a new card:
 
 ```json
 {"event_type":"cutaway_offer","payload":{"v":1,"item_id":"...","offer_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}

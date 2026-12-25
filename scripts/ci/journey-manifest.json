@@ -4573,7 +4573,7 @@
     {
       "id": "kri-1818-fal-video-jobs",
       "needs_native": false,
-      "api_tests": "tests/services/test_fal_video_jobs_postgres.py tests/services/test_fal_transport.py tests/services/test_ai_cost_control.py tests/services/test_generated_scenes.py tests/routes/test_me_account.py tests/tasks/test_task_time_limits.py tests/test_encoder_policy.py tests/test_content_plan_schema.py",
+      "api_tests": "tests/services/test_fal_video_jobs_submit_postgres.py tests/services/test_fal_video_jobs_cancel_postgres.py tests/services/test_fal_video_jobs_poll_postgres.py tests/services/test_fal_video_jobs_admit_postgres.py tests/services/test_fal_transport.py tests/services/test_ai_cost_control.py tests/services/test_generated_scenes.py tests/routes/test_me_account.py tests/tasks/test_task_time_limits.py tests/test_encoder_policy.py tests/test_content_plan_schema.py",
       "paths": [
         "src/apps/api/app/services/fal_video_jobs.py",
         "src/apps/api/app/services/fal_transport.py",
@@ -4584,7 +4584,11 @@
         "src/apps/api/app/cli/verify_cutaways.py",
         "src/apps/api/app/migrations/versions/0145_generated_video_operations.py",
         "src/apps/api/tests/fixtures/fake_fal.py",
-        "src/apps/api/tests/services/test_fal_video_jobs_postgres.py",
+        "src/apps/api/tests/services/_fal_video_jobs_harness.py",
+        "src/apps/api/tests/services/test_fal_video_jobs_submit_postgres.py",
+        "src/apps/api/tests/services/test_fal_video_jobs_cancel_postgres.py",
+        "src/apps/api/tests/services/test_fal_video_jobs_poll_postgres.py",
+        "src/apps/api/tests/services/test_fal_video_jobs_admit_postgres.py",
         "src/apps/api/tests/services/test_fal_transport.py"
       ]
     },

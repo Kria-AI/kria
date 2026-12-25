@@ -196,9 +196,14 @@ paid.
 
 ## Video jobs: failure modes (KRI-1818)
 
-Written before the code. Each mode names what must happen. `tests/services/test_fal_video_jobs_postgres.py`
-covers rows 1 to 19 and 21 to 24 against real Postgres and a fake fal server, and every case asserts at
-most one provider submit per `take_key`. Row 20 is the guard in `tests/conftest.py`. The upload links of
+Written before the code. Each mode names what must happen. The suite is split so CI can run the
+files on different workers: `tests/services/test_fal_video_jobs_submit_postgres.py` (rows 1-5, 8-9, 13),
+`tests/services/test_fal_video_jobs_cancel_postgres.py` (row 6),
+`tests/services/test_fal_video_jobs_poll_postgres.py` (rows 7, 10, 14, 16, 18, 24) and
+`tests/services/test_fal_video_jobs_admit_postgres.py` (rows 11-12, 15, 17, 19, 21-23). Shared
+fixtures live in `tests/services/_fal_video_jobs_harness.py`. Together they cover rows 1 to 19 and
+21 to 24 against real Postgres and a fake fal server, and every case asserts at most one provider
+submit per `take_key`. Row 20 is the guard in `tests/conftest.py`. The upload links of
 row 23, and the limits on an answer that never ends, are in `tests/services/test_fal_transport.py`.
 
 | # | Failure | Required outcome |

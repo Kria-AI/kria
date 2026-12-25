@@ -16,6 +16,7 @@ import SwiftUI
 /// | `KRIA_CHAT_SEED_THREADS`         | the account already has this many chats (newest first, paged by `limit/cursor`) |
 /// | `KRIA_CHAT_LONG_HISTORY`         | `1` = 24 messages (legacy), any other integer = that many, in every chat        |
 /// | `KRIA_CHAT_MIXED_HISTORY`        | a new chat is a Montage chat of mixed row heights: `100` = about 100 events, `first` = clips, no message (KRI-1846) |
+/// | `KRIA_CHAT_MIXED_EARLY_ASK`      | `1` = that long chat holds an open question twelve replies above its end (KRI-1894) |
 /// | `KRIA_FIXTURE_EXPIRED_TOKEN`     | the stored session is expired: first request 401s until `auth/mobile/refresh`   |
 /// | `KRIA_GALLERY_ITEMS`             | the library holds this many finished videos, paged 60 at a time                  |
 /// | `KRIA_FIXTURE_UPLOAD_TICKS`      | `1` = an upload reports progress ten times a second                             |
@@ -88,6 +89,9 @@ enum PerfFixture {
         if raw == "first" { return .firstMessage }
         return Int(raw).flatMap { $0 > 0 ? .long($0) : nil }
     }
+
+    /// `KRIA_CHAT_MIXED_EARLY_ASK=1` (KRI-1894): the long mixed chat ends on a question still open, twelve replies back.
+    static var mixedHistoryAsksEarly: Bool { env["KRIA_CHAT_MIXED_EARLY_ASK"] == "1" }
 
     // MARK: Latency
 
