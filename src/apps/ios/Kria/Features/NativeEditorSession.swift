@@ -595,12 +595,17 @@ enum EditorOpenIntent { case warm, open }
     private var scrubFrameTask: Task<Void, Never>?
     private struct ScrubRequest {
         let time: TimeInterval
+        let number: Int
         let requestedAt = ContinuousClock.now
     }
     private var pendingScrub: ScrubRequest?
     private var scrubFrameGeneration = 0
     private var interactiveScrub = false
     private var scrubExactShown = false
+    /// Every position asked for, a finger's samples included, and the one whose exact picture is on screen, with the edit
+    /// it was drawn for (KRI-1910).
+    private var seekNumber = 0
+    private var shownSeek: (number: Int, ticket: NativeEditorPreviewWork)?
     /// A drag's renders (KRI-1788): composition frames by index on `scrubLaneCount` lanes of their own, and the stills
     /// they produced for the current composition, bounded by `scrubStillBudget`.
     private struct ScrubLane { let index: Int; let token: UInt64; let task: Task<Void, Never> }
@@ -1948,6 +1953,24 @@ enum EditorOpenIntent { case warm, open }
     var previewShowsCurrentEdit: Bool {
         previewPresentationActive && admittedPreview?.ticket == currentPreviewWork && player?.currentItem === admittedPreview?.item
     }
+    /// Paused, and the picture on screen is the exact one drawn for the last position asked for, for the edit as it is now.
+    /// The clock is at a new position before its picture is; until then an earlier picture stays (KRI-1910).
+    var previewShowsLastSeek: Bool {
+        !isPlaying && previewShowsCurrentEdit && scrubPreviewFrame != nil && shownSeek.map { $0 == (seekNumber, currentPreviewWork) } == true
+    }
+    #if DEBUG
+    /// UI tests: the player right before and right after the last rebuilt preview took over the canvas, so a video that had
+    /// ended can be told from one that stopped at the swap (KRI-1910).
+    private(set) var previewSwapTrace = "none"
+    var playbackTrace: String {
+        let length = playbackDuration
+        let state: [(name: String, value: Any)] = [
+            ("time", currentTime), ("length", length), ("ended", length > 0 && currentTime >= length - playbackEndTolerance),
+            ("playing", isPlaying), ("rate", player?.rate ?? -1), ("status", player?.timeControlStatus.rawValue ?? -1),
+        ]
+        return state.map { "\($0.name)=\($0.value)" }.joined(separator: ",")
+    }
+    #endif
 
     func beginPreviewPresentation() {
         previewPresentationActive = true
@@ -6177,6 +6200,9 @@ enum EditorOpenIntent { case warm, open }
             }
             let latestTime = currentTime
             let resumePlayback = isPlaying || shouldResumeRetainedPreview
+            #if DEBUG
+            let traceBeforeSwap = playbackTrace
+            #endif
             var adopted: AVPlayer?
             if let warmed {
                 // The creator paused or scrubbed while it warmed, or it took long enough to be far behind: the plain path.
@@ -6217,6 +6243,7 @@ enum EditorOpenIntent { case warm, open }
             prepareInteractionLayers()
             startPendingPlaybackIfPossible()
             #if DEBUG
+            previewSwapTrace = ["before", traceBeforeSwap, "resume=\(resumePlayback)", "after", playbackTrace].joined(separator: "|")
             NativePreviewDiagnostics.record("preview-ready")
             #endif
         } catch {
@@ -6476,6 +6503,7 @@ enum EditorOpenIntent { case warm, open }
     /// exact render in flight and coalesces into the latest position; a drag
     /// renders on its own lanes (`followScrub`).
     private func requestScrubFrame(at time: TimeInterval, interactive: Bool = false) -> Bool {
+        seekNumber += 1
         guard let item = player?.currentItem, let composition = item.videoComposition else { return false }
         if scrubFramePlayerItem !== item || scrubFrameComposition !== composition {
             cancelScrubFrames(clearImage: false)
@@ -6515,7 +6543,7 @@ enum EditorOpenIntent { case warm, open }
         cancelScrubRead()
         scrubFinger = scrubIndex(target)
         scrubExactShown = false
-        pendingScrub = ScrubRequest(time: target)
+        pendingScrub = ScrubRequest(time: target, number: seekNumber)
         if scrubFrameGenerator == nil {
             scrubFrameGenerator = Self.scrubGenerator(asset: item.asset, composition: composition, longSide: 1280, shortSide: 720)
         }
@@ -6532,6 +6560,7 @@ enum EditorOpenIntent { case warm, open }
                     // Only the newest position may acknowledge a pending edit.
                     if self.pendingScrub != nil { continue }
                     self.scrubExactShown = true
+                    self.shownSeek = (request.number, frameTicket)
                     self.scrubPreviewTime = frame.actualTime.seconds
                     self.scrubPreviewFrame = UIImage(cgImage: frame.image)
                     self.seekLatencyMeter.request(at: request.requestedAt)

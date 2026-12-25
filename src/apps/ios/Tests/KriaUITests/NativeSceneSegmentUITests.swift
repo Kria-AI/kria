@@ -41,21 +41,22 @@ final class NativeSceneSegmentUITests: XCTestCase {
     private func currentTime(_ app: XCUIApplication) -> Double { seconds(element(app, "native-editor-current-time")) }
 
     /// Moves the playhead by `seconds` along the timeline, and waits until the preview has drawn the second it landed on.
-    /// The clock is there first: the picture for it is drawn after the finger lifts, and until then the preview keeps the
-    /// one from where the drag began. On a slow CI Mac a screenshot taken right away showed that one (KRI-1910).
+    /// The clock is there first: the exact picture for it is drawn after the finger lifts, and until then the preview keeps
+    /// an earlier one, which a screenshot taken right away can catch on a slow CI Mac (KRI-1910). `seekFrameShown` is about
+    /// this drag only: the picture drawn for the last position asked for, for the edit as it is now.
     private func scrub(by seconds: Double, pixelsPerSecond: CGFloat, in app: XCUIApplication, velocity: XCUIGestureVelocity = 20,
                        file: StaticString = #filePath, line: UInt = #line) {
         let start = element(app, "native-editor-playhead").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: CGFloat(seconds) * pixelsPerSecond, dy: 0)),
                     withVelocity: velocity, thenHoldForDuration: 0.3)
-        waitForPreview(app, toReport: "stillFrameReady:true", "the preview draws the second the drag ended on", file: file, line: line)
+        waitForPreview(app, toReport: "seekFrameShown:true", "the preview draws the second the drag ended on", file: file, line: line)
     }
 
-    /// Waits until the preview has drawn the edit on the timeline. While it rebuilds, the editor keeps showing the picture
-    /// from before the edit ("Updating preview"), so a screenshot taken as soon as a scene is on the timeline can still
-    /// show her take (KRI-1910).
+    /// Waits until the paused preview has drawn the edit on the timeline, at the playhead's second. While it rebuilds, the
+    /// editor keeps showing the picture from before the edit ("Updating preview"), so a screenshot taken as soon as a scene
+    /// is on the timeline can still show her take (KRI-1910).
     private func waitForUpToDatePreview(_ app: XCUIApplication, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
-        waitForPreview(app, toReport: "previewUpToDate:true", message, file: file, line: line)
+        waitForPreview(app, toReport: "seekFrameShown:true", message, file: file, line: line)
     }
 
     private func waitForPreview(_ app: XCUIApplication, toReport state: String, _ message: String, file: StaticString, line: UInt) {
@@ -168,9 +169,11 @@ final class NativeSceneSegmentUITests: XCTestCase {
     /// stays within 20 of itself, at least 81 from any picture of the old one and at least 51 from any of the take.)
     ///
     /// How the test itself can go wrong on a busy CI Mac, where every look at the app takes seconds while it plays:
-    /// - the new scene is over before the pictures are taken: the clock is read with every picture
-    /// - the old video ends before the new one is built, and nothing plays any more: it is 19 s long, not the take's 6
+    /// - the new scene is over before the pictures are taken: it plays twice in a row, and the clock is read with every one
+    /// - the old video ends before the new one is built, and nothing plays any more: it is over 30 s long, not the take's 6,
+    ///   and the app says what the player was doing right before and right after the swap
     /// - a drag stops at the edge of the screen: the way back into the scene is several short ones
+    /// - the pictures are compared with one the player happened to stop on: that one is drawn for a drag, once paused
     func testScenesStagedWhilePlayingAreOnTheScreenOnceThePreviewSaysSo() {
         let app = launch(["-ui-testing-editor-scene-segments-playing"])
         let before = element(app, "native-editor-timeline-media_overlay-scene-segment-before")
@@ -188,8 +191,8 @@ final class NativeSceneSegmentUITests: XCTestCase {
         XCTAssertTrue(opening.waitForExistence(timeout: 30), "the second scene is on the timeline")
         var pictures: [(clock: Double, color: [Double])] = []
         var seen = "no value"
-        let deadline = Date().addingTimeInterval(40)
-        while pictures.count < 3, Date() < deadline {
+        let deadline = Date().addingTimeInterval(60)
+        while pictures.count < Self.playingPictures, Date() < deadline {
             // The value is read first: a picture taken after it said so has to show the edit.
             let asked = Date()
             seen = preview.value as? String ?? "no value"
@@ -201,15 +204,28 @@ final class NativeSceneSegmentUITests: XCTestCase {
             pictures.append((clock, color))
         }
         attach(app, "A scene staged while playing: the new scene plays")
-        let last = previewClock(preview.value as? String ?? "")
+        let final = preview.value as? String ?? "no value"
+        let last = previewClock(final)
         note("Pictures while playing at \(pictures.map(\.clock)), then the clock is at \(last)")
-        guard let first = pictures.first else { return XCTFail("the preview shows the edit while the new scene plays: \(seen)") }
-        XCTAssertGreaterThan(last, first.clock, "the new video took over mid-play and plays on: \(seen)")
+        let swap = part("previewSwap", of: final)
+        note("The swap: \(swap); now \(part("playback", of: final))")
+        // Two different failures. Here: the app had nothing to carry on with, and `ended` says whether the old video had run
+        // out. Below: it meant to play on and did not.
+        XCTAssertTrue(swap.contains("resume=true"), "the old video is still playing when the new one takes over: \(swap)")
+        let clocks = pictures.map(\.clock)
+        XCTAssertEqual(clocks.count, Self.playingPictures, "that many pictures inside the new scene while it plays, at \(clocks): \(seen)")
+        XCTAssertTrue(zip(clocks + [last], (clocks + [last]).dropFirst()).allSatisfy(<),
+                      "the new video took over mid-play and plays on from picture to picture, \(clocks) then \(last): \(final)")
 
+        // The picture they are compared with is the exact one of a drag made now: `scrub` waits for that drag's own picture.
         if transport.label == "Pause preview" { transport.tap() }
-        for _ in 0..<8 where currentTime(app) > Self.playingSceneS - 1 { scrub(by: -3, pixelsPerSecond: 60, in: app, velocity: 200) }
-        XCTAssertLessThan(currentTime(app), Self.playingSceneS - 0.5, "the playhead is inside the new scene")
-        waitForUpToDatePreview(app, "the paused preview draws the new scene")
+        let pausedAt = currentTime(app)
+        for index in 0..<8 where index == 0 || currentTime(app) > Self.playingSceneS - 1 {
+            scrub(by: -3, pixelsPerSecond: 60, in: app, velocity: 200)
+        }
+        let drawnAt = currentTime(app)
+        note("Paused at \(pausedAt), the picture to compare with is drawn for \(drawnAt)")
+        XCTAssertLessThan(drawnAt, min(pausedAt, Self.playingSceneS - 0.5), "the drag moved the playhead to a second inside the new scene")
         attach(app, "Paused inside the new scene")
         let sceneColor = previewColor(app)
         note("Colour difference: new scene/old scene \(distance(sceneColor, beforeColor)); while playing, to the new scene "
@@ -221,11 +237,14 @@ final class NativeSceneSegmentUITests: XCTestCase {
         }
     }
 
-    /// The new scene of `-ui-testing-editor-scene-segments-playing` (`sceneSegmentOpeningS`).
-    private static let playingSceneS = 18.0
+    /// The new scene of `-ui-testing-editor-scene-segments-playing`: `sceneSegmentOpeningS`, twice in a row.
+    private static let playingSceneS = 36.0
+    private static let playingPictures = 3
 
     /// The preview's own clock, from the same read as the rest of its value.
-    private func previewClock(_ value: String) -> Double {
-        value.split(separator: ";").first { $0.hasPrefix("previewClockTime:") }.flatMap { Double($0.dropFirst("previewClockTime:".count)) } ?? -1
+    private func previewClock(_ value: String) -> Double { Double(part("previewClockTime", of: value)) ?? -1 }
+
+    private func part(_ name: String, of value: String) -> String {
+        value.split(separator: ";").first { $0.hasPrefix(name + ":") }.map { String($0.dropFirst(name.count + 1)) } ?? "no \(name)"
     }
 }

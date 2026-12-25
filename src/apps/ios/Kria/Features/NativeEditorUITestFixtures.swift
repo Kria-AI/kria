@@ -209,8 +209,8 @@ enum NativeEditorUITestFixtures {
     static let sceneSegmentTakeS = 4.666667
     static let sceneSegmentLengthS = 1.5
     /// KRI-1910: the scene lands while the video plays. A busy CI Mac needs many seconds to build the new video and as
-    /// long again to photograph it, and the take alone is over in six. So one long scene replaces another: neither the
-    /// video before nor the scene after it ends in that time.
+    /// long again to photograph it three times, and the take alone is over in six. So one long scene replaces another, and
+    /// each plays twice in a row: neither the video before nor the scene after it ends in that time.
     static let sceneSegmentsStagedWhilePlaying = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-segments-playing")
     static let sceneSegmentOpeningS = sceneSegmentsStagedWhilePlaying ? 18 : sceneSegmentLengthS
     static let sceneSegmentBeforeS = 13.5
@@ -244,14 +244,17 @@ enum NativeEditorUITestFixtures {
     /// clock, and every caption at or after the pause later by the scene. Each builds on the one before.
     static func sceneSegmentChatDrafts(over clean: EditorDocument) -> [EditorDocument] {
         let opening = addingSceneSegment("opening", at: 0, length: sceneSegmentOpeningS, to: clean)
-        if sceneSegmentsStagedWhilePlaying { return [opening] }
+        if sceneSegmentsStagedWhilePlaying {
+            return [addingSceneSegment("opening-again", at: sceneSegmentOpeningS, length: sceneSegmentOpeningS, to: opening)]
+        }
         let between = addingSceneSegment("between", at: sceneSegmentOpeningS + sceneSegmentBetweenTakeS, length: sceneSegmentLengthS, to: opening)
         return [opening, between]
     }
 
     /// KRI-1910: the scene the video plays when `sceneSegmentChatDrafts` replaces it.
     static func sceneSegmentBeforeDraft(over clean: EditorDocument) -> EditorDocument {
-        addingSceneSegment("before", at: 0, length: sceneSegmentBeforeS, to: clean)
+        addingSceneSegment("before-again", at: sceneSegmentBeforeS, length: sceneSegmentBeforeS,
+                           to: addingSceneSegment("before", at: 0, length: sceneSegmentBeforeS, to: clean))
     }
 
     private static func addingSceneSegment(_ asset: String, at point: Double, length: Double, to base: EditorDocument) -> EditorDocument {

@@ -1281,14 +1281,15 @@ struct NativeEditorView: View {
         var media: [String: ResolvedEditorSource] = [:]
         // While playing, both scenes are clips that stay one shot throughout and never look like each other.
         let files = NativeEditorUITestFixtures.sceneSegmentsStagedWhilePlaying
-            ? [("before", "featured-lipsync"), ("opening", "featured-talking")]
+            ? [("before", "featured-lipsync"), ("before-again", "featured-lipsync"),
+               ("opening", "featured-talking"), ("opening-again", "featured-talking")]
             : [("opening", "featured-bosphorus"), ("between", "featured-talking")]
         for (scene, file) in files {
             guard let url = Bundle.main.url(forResource: file, withExtension: "mp4"),
                   let fingerprint = try? SHA256Fingerprinter().fingerprint(file: url) else { continue }
             media["overlay:scene-segment-" + scene] = ResolvedEditorSource(clipIndex: -1, mediaID: file, asset: MediaAsset(id: file,
                 relativePath: url.lastPathComponent, fingerprint: fingerprint,
-                duration: scene == "before" ? NativeEditorUITestFixtures.sceneSegmentBeforeS : max(10, NativeEditorUITestFixtures.sceneSegmentOpeningS), naturalSize: MediaSize(width: 640, height: 1138)), url: url)
+                duration: scene.hasPrefix("before") ? NativeEditorUITestFixtures.sceneSegmentBeforeS : max(10, NativeEditorUITestFixtures.sceneSegmentOpeningS), naturalSize: MediaSize(width: 640, height: 1138)), url: url)
         }
         return media
     }

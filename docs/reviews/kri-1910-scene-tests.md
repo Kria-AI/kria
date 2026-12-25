@@ -1,7 +1,7 @@
 # Two generated-scene UI tests that failed on the nightly (KRI-1910)
 
-Both failures were bugs in the app. The second one was first read as the test
-looking too early; the CI run of that first fix showed there was more to it.
+The first failure was a bug in the app. The second was the test looking too early. While
+looking for its cause a second app defect turned up (section 3), which is fixed here too.
 
 ## 1. The held left-edge trim: an app bug
 
@@ -85,15 +85,20 @@ test failed at the same rate and with the same two values.
 a drag to second 2.25. Measured on the clip files with the test's own 8x8 cells, a frame of
 the scene and a frame of the take always differ by at least 27, and two frames of the scene
 by at most 1.5, close to the 1.6 and 1.7 measured. So both pictures showed the same clip, and
-with the preview up to date at second 0 that clip is the scene. After a drag the clock is at the new second at once, but
-the picture for it is drawn after the finger lifts, and until then the preview keeps an
-earlier one. The test took its picture right after the drag.
+with the preview up to date at second 0 that clip is the scene. After a drag the clock is at the
+new second at once, but the picture for it is drawn after the finger lifts, and until then the
+preview keeps an earlier one. The test took its picture right after the drag.
 `NativeEditorInspectorUITests` had met the same race and waits for `stillFrameReady`, which
 the preview's value reports once the picture for the playhead's second is there.
 
 This follows from the numbers and the code. The screenshots of a failed run were not opened.
 
-**Fix, in the test only.** Every drag along the timeline now waits for `stillFrameReady`. The
+**Fix, in the test.** Every drag along the timeline, and every paused picture, now waits for the
+picture of its own request. The app numbers each position asked for and remembers which one the
+exact picture on screen was drawn for, and for which edit. The preview's value reports
+`seekFrameShown` when that is the last position asked for and the edit as it is now
+(`previewShowsLastSeek`, read by the tests only). That is stricter than `stillFrameReady`, which
+accepts any picture within 0.05 s of the playhead (Tadic's review). The
 colour limits are unchanged. If the opening picture were the take after all, the test's last
 check (second 0 after both Undos is not the opening picture) would fail, because it would
 compare the take with itself. The test also logs the three differences it measured.
@@ -175,8 +180,9 @@ and with one shared layer put back 3 of 3 fail on the flag that is already true.
 None of this was measured on an iPhone.
 `NativeSceneSegmentUITests.testScenesStagedWhilePlayingAreOnTheScreenOnceThePreviewSaysSo`
 checks the real screen on the simulator: a long scene plays, a second one replaces it, and
-the pictures taken after the preview says it shows the edit must be the second one, while the
-video plays on. It would catch an old picture that stays. It cannot catch one that
+three pictures taken after the preview says it shows the edit must be the second one, each at a
+later second than the one before. They are compared with a picture drawn for a drag made once
+the video is paused. It would catch an old picture that stays. It cannot catch one that
 is gone within a few refreshes, because a screenshot takes longer than that.
 
 **Failure modes, written before the fix**
@@ -221,8 +227,8 @@ All in `NativeEditorPreviewWorkSessionTests`:
 covers the engine half.
 
 **In the UI tests**, the preview's value has `previewUpToDate`, true only while the
-frame on screen was accepted for the current edit, and the tests wait for it before a picture
-that has to show an edit.
+frame on screen was accepted for the current edit. The playing test takes its pictures only
+after it says so; paused pictures wait for `seekFrameShown` (section 2), which includes it.
 
 **Tests that had to change.** Existing tests reported "ready" once for a preview
 that had replaced another video and expected it to be accepted on the spot, which was
@@ -280,5 +286,11 @@ full in run 51732060190: a probe branch with only its own workflow and script on
 - **The second of those is not settled.** The video before was the take with its end card, about
   6 s, and the new one took at least 5 s to build, so the old one had most likely ended. The
   other reading is that playback did not carry on after the swap, which would be an app defect.
-  In the new test the video before lasts 19 s, the clock is read with every picture, and the test
-  fails if it does not move on after the swap.
+  The new test can tell the two apart. The app records the playhead, the length, whether the video
+  had ended and what the player was doing right before and right after the swap
+  (`previewSwapTrace`, debug builds only), and the test logs it. It fails with "nothing to carry
+  on with" if the app did not mean to play on, where `ended` says why, and with "plays on" if it
+  did and the clock stands still. No run is retried.
+- **More time, so the test itself is not the cause:** each of the two scenes now plays twice in a
+  row, so the video before lasts over 30 s and the new scene 36 s. One look at the playing app
+  took about 4 s in that run, and the test needs three.
