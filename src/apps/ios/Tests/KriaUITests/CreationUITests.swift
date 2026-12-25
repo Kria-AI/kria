@@ -4160,11 +4160,13 @@ final class CreationUITests: XCTestCase {
         checkSendFailure("lost-response")
     }
 
+    /// KRI-1841 FM9. Rewritten on purpose: the message used to wait for a Retry tap after relaunch; now the launch
+    /// sweep sends it on its own, once, and the retyped draft stays.
     func testUnconfirmedSubmissionSurvivesAppRelaunch() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
         app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_SEED_THREADS": "3", "KRIA_PERF_DISK_STORE": "1",
-                                 "KRIA_CHAT_LONG_HISTORY": "12", "KRIA_CHAT_SEND_FAILURE": "offline"]
+                                 "KRIA_CHAT_LONG_HISTORY": "12", "KRIA_CHAT_SEND_FAILURE": "offline", "KRIA_CHAT_OFFLINE": "launch"]
         app.launch()
         let composer = app.textFields["Message Kria"]
         XCTAssertTrue(composer.waitForExistence(timeout: 30))
@@ -4175,17 +4177,15 @@ final class CreationUITests: XCTestCase {
         replaceSubmissionText(message, in: composer, app: app)
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 10), "still offline: the message keeps waiting")
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "KRIA_CHAT_SEND_FAILURE")
+        app.launchEnvironment.removeValue(forKey: "KRIA_CHAT_OFFLINE")
         app.launchArguments.removeAll { $0 == "-perf-reset" }
         app.launch()
-        let retry = app.buttons["chat-retry-message"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 30))
-        XCTAssertEqual(composer.value as? String, message, "A deliberately retyped draft survives relaunch")
-        retry.tap()
-        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 15))
-        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(composer.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30), "sent on its own after relaunch")
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForNonExistence(timeout: 10))
         let submitted = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: \(message)"))
         let found = submitted.firstMatch.waitForExistence(timeout: 10)
         if !found {
@@ -4197,8 +4197,64 @@ final class CreationUITests: XCTestCase {
         }
         XCTAssertTrue(found)
         XCTAssertEqual(submitted.count, 1)
-        XCTAssertEqual(composer.value as? String, message, "Acknowledgement preserves the new identical draft")
+        XCTAssertEqual(composer.value as? String, message, "A deliberately retyped draft survives relaunch and the re-send")
         replaceSubmissionText("", in: composer, app: app)
+        app.terminate()
+    }
+
+    /// KRI-1841 FM8: the POST is lost while the phone stays online; the next good poll re-sends it, no tap.
+    func testLostSendHealsOnTheNextGoodPoll() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat"]
+        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_FIXTURE_MEDIA": "1",
+                                 "KRIA_CHAT_SEND_FAILURE": "offline"]
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("montage")
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.tap()
+        composer.typeText("Keep my first clip")
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["chat-retry-message"].exists)
+        let submitted = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: Keep my first clip"))
+        XCTAssertTrue(submitted.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(submitted.count, 1)
+        app.terminate()
+    }
+
+    /// KRI-1841 FM10, the reported bug: one chat's unconfirmed message never stops another chat from sending.
+    func testOtherChatsSendWhileOneMessageWaitsForTheConnection() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
+        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_SEED_THREADS": "3",
+                                 "KRIA_PERF_DISK_STORE": "1", "KRIA_CHAT_LONG_HISTORY": "12",
+                                 "KRIA_CHAT_SEND_FAILURE": "offline", "KRIA_CHAT_OFFLINE": "until-foreground"]
+        app.launch()
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 30))
+        let first = "Waiting for the connection \(Int.random(in: 100000...999999))"
+        replaceSubmissionText(first, in: composer, app: app)
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 15))
+        openSubmissionChat("Chat 2", in: app)
+        let second = "Another chat still sends \(Int.random(in: 100000...999999))"
+        replaceSubmissionText(second, in: composer, app: app)
+        XCTAssertTrue(app.buttons["chat-send-message"].isEnabled, "another chat's Send stays on")
+        // Back online: the waiting message goes on its own, once.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        openSubmissionChat("Chat 1", in: app)
+        let firstSent = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: \(first)"))
+        XCTAssertTrue(firstSent.firstMatch.waitForExistence(timeout: 30), "the waiting message went once the connection was back")
+        XCTAssertEqual(firstSent.count, 1)
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForNonExistence(timeout: 10))
+        // And the other chat sends.
+        openSubmissionChat("Chat 2", in: app)
+        replaceSubmissionText(second, in: composer, app: app)
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.staticTexts["You: \(second)"].waitForExistence(timeout: 20))
         app.terminate()
     }
 
@@ -4439,6 +4495,8 @@ final class CreationUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-chat"]
         app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_FIXTURE_MEDIA": "1",
                                  "KRIA_CHAT_SEND_FAILURE": mode]
+        // KRI-1841: the phone stays offline until it next comes to the front, so the waiting message stays on screen.
+        if mode == "offline" { app.launchEnvironment["KRIA_CHAT_OFFLINE"] = "until-foreground" }
         app.launch()
         createFreshChat(in: app)
         app.chooseFormat("montage")
@@ -4464,14 +4522,22 @@ final class CreationUITests: XCTestCase {
             composer.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
             assertSubmissionStatusVisible(in: app, composer: composer)
+            XCTAssertEqual(app.staticTexts["chat-submission-status"].label, "Message not confirmed. Retrying when you’re back online.")
+            // FM11: a tap that cannot get through says so.
             retry.tap()
+            let note = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Kria will keep retrying when you’re online"))
+            XCTAssertTrue(note.firstMatch.waitForExistence(timeout: 10))
+            XCTAssertTrue(retry.exists, "still offline: the message keeps waiting")
+            // FM7: back online, the message goes on its own.
+            XCUIDevice.shared.press(.home)
+            app.activate()
         } else {
             let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Keep my first clip"), object: composer)
             XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 15), .completed)
             app.buttons["chat-send-message"].tap()
         }
-        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["chat-retry-message"].exists)
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForNonExistence(timeout: 10))
         let submitted = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: Keep my first clip"))
         XCTAssertTrue(submitted.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(submitted.count, 1)
