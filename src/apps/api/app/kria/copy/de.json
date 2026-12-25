@@ -2524,6 +2524,11 @@
     "I can only show these spoken lines with their own clips in a regular montage.": "Nur in einer normalen Montage kann ich diese Sätze zusammen mit den zugehörigen Clips zeigen.",
     "I couldn't find a complete transcribed line in every requested cut. I left the edit unchanged. Which other clip should I check?": "Ich konnte nicht in jedem gewünschten Ausschnitt einen vollständigen transkribierten Satz finden. Ich habe den Schnitt unverändert gelassen. Welchen anderen Clip soll ich prüfen?",
     "I couldn't isolate those captions. Which clip should I caption first?": "Ich konnte diese Untertitel nicht einzeln zuordnen. Welchen Clip soll ich zuerst untertiteln?",
-    "I kept your edit unchanged. Which clip should I caption first?": "Ich habe deinen Schnitt unverändert gelassen. Welchen Clip soll ich zuerst untertiteln?"
+    "I kept your edit unchanged. Which clip should I caption first?": "Ich habe deinen Schnitt unverändert gelassen. Welchen Clip soll ich zuerst untertiteln?",
+    "Here is the joke: {pitch} Tap Make clip if the tone fits, or tell me what to change.": "Hier ist der Witz: {pitch} Tipp auf Clip erstellen, wenn der Ton passt, oder sag mir, was ich ändern soll.",
+    "I can make a joke clip right after those words.": "Ich kann direkt nach diesen Worten einen Witz-Clip erstellen.",
+    "I could not find a clean joke for those words. Tell me what the clip should show.": "Für diese Worte habe ich keinen passenden Witz gefunden. Sag mir, was der Clip zeigen soll.",
+    "Kria has no idea for this joke yet. Ask for it in chat again.": "Kria hat noch keine Idee für diesen Witz. Frag im Chat noch einmal danach.",
+    "You speak again too soon after these words for a joke clip. Pick words with a pause after them.": "Nach diesen Worten sprichst du zu schnell weiter für einen Witz-Clip. Wähl Worte, nach denen eine Pause kommt."
   }
 }
