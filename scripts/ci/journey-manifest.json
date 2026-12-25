@@ -5028,6 +5028,7 @@
         "src/apps/api/app/agents/cutaway_prompt.py",
         "src/apps/api/app/agents/editor_ops_v2/cutaway_chat.py",
         "src/apps/api/app/services/cutaways.py",
+        "src/apps/api/prompts/cutaway_metaphor.txt",
         "src/apps/api/prompts/cutaway_prompt.txt",
         "src/apps/api/prompts/edit_copilot_ops/cutaway_chat.txt",
         "src/apps/ios/Kria/Core/Cutaway.swift",
