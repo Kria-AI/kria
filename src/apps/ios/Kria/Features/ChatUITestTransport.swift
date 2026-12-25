@@ -2092,6 +2092,8 @@ final class CreationChatFixture: @unchecked Sendable {
                 if Self.longApprovalFixture {
                     // The server's draft message is the card's text without its "Render this draft:" prefix.
                     append("draft_applied", text: Self.longApprovalProdCard.replacingOccurrences(of: "Render this draft: ", with: ""), payload: draftPayload)
+                } else if CollapsedDraftFixture.isEnabled {
+                    append("draft_applied", text: CollapsedDraftFixture.text, payload: draftPayload.merging(CollapsedDraftFixture.payload) { $1 })
                 } else {
                     append("draft_applied", payload: draftPayload)
                 }
@@ -2229,7 +2231,7 @@ final class CreationChatFixture: @unchecked Sendable {
         if parts.last == "delta", let stage = planStages[id] {
             // One scripted step every second poll so a UI test can observe each state.
             planTicks[id, default: 0] += 1
-            if planTicks[id, default: 0].isMultiple(of: 2) {
+            if planTicks[id, default: 0].isMultiple(of: 2), !CollapsedDraftFixture.holdsPlan(at: stage) {
                 if stage < Self.planScript.count {
                     append("plan_block", role: "system", payload: ["turn_id": planTurnIDs[id] ?? id, "job_id": id, "blocks": Self.planScript[stage]])
                 }

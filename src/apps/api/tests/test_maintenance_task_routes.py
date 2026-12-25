@@ -144,3 +144,15 @@ def test_creator_memory_claim_and_process_use_maintenance_queue() -> None:
     assert celery_app.conf.task_routes["app.tasks.creator_memory.process_outbox"] == {
         "queue": "maintenance"
     }
+
+
+def test_creator_incident_refresh_runs_on_the_maintenance_queue_every_ten_minutes() -> None:
+    """KRI-1809 FM9: a Beat task missing here lands on the render worker's queue."""
+    from app.worker import MAINTENANCE_TASK_NAMES, celery_app
+
+    name = "app.tasks.creator_incidents.refresh"
+    assert name in MAINTENANCE_TASK_NAMES
+    [entry] = [e for e in celery_app.conf.beat_schedule.values() if e["task"] == name]
+    route = celery_app.amqp.router.route(entry.get("options") or {}, name)
+    assert route["queue"].name == "maintenance"
+    assert entry["schedule"] == 600.0

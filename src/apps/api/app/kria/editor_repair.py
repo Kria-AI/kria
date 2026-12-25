@@ -33,6 +33,7 @@ from app.services.kria_editor_ops import (
     KriaEditorOpError,
     build_editor_snapshot,
     compile_editor_ops,
+    load_seen_draft,
     parse_editor_state,
     resolve_editor_base,
 )
@@ -224,8 +225,12 @@ def with_editor_review(
             )
             if head is None:
                 return planned
-            client_state = parse_editor_state(turn.editor_state)
-            base = resolve_editor_base(job, variant, head, client_state)
+            client_state = parse_editor_state(
+                turn.editor_state, queued=turn.queued_replaces_turn_id is not None
+            )
+            base = resolve_editor_base(
+                job, variant, head, client_state, load_seen_draft(db, head, client_state)
+            )
             brief = load_latest_brief_sync(db, thread.id)
             effective_brief = apply_updates(
                 brief, planned.brief_updates, source_turn_id=str(turn_id)

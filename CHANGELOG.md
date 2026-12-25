@@ -2,6 +2,71 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.89.0] - 2026-12-25
+
+### Changed
+- ci: split fal video Postgres tests so API shards can pack them (#2900) <!-- release-pr: 2900 -->
+
+## [0.92.88.0] - 2026-12-24
+
+### Changed
+- Keep spoken captions on their own shots and make montage cuts editable on iPhone (#2886) <!-- release-pr: 2886 -->
+
+## [0.92.87.0] - 2026-12-24
+
+### Changed
+- ci: run portable journey API tests beside journey-offline (#2885) <!-- release-pr: 2885 -->
+
+## [0.92.86.0] - 2026-12-23
+
+### Changed
+- feat(fal): one switch per generated effect, a named reason when one is off, and a daily take count (KRI-1834) (#2869) <!-- release-pr: 2869 -->
+
+## [0.92.85.0] - 2026-12-23
+
+### Changed
+- feat(api): flag replies that contradict their own draft (KRI-1809 PR 2) (#2811) <!-- release-pr: 2811 -->
+
+## [0.92.84.0] - 2026-12-23
+
+### Changed
+- fix(captions): move captions a little and keep to the asked way (KRI-1844 PR A) (#2862) <!-- release-pr: 2862 -->
+
+## [0.92.83.0] - 2026-12-23
+
+### Changed
+- fix(api): a coming English or Turkish weekday gives no past search window (KRI-1907) (#2889) <!-- release-pr: 2889 -->
+
+## [0.92.82.0] - 2026-12-23
+
+### Changed
+- feat(api): flag repeat creator failures, grouped by stage and code (KRI-1809) (#2807) <!-- release-pr: 2807 -->
+
+## [0.92.81.0] - 2026-12-23
+
+### Changed
+- fix(kria): a message sent while Kria works builds on the draft the earlier turn wrote (KRI-1883) (#2872) <!-- release-pr: 2872 -->
+
+## [0.92.80.0] - 2026-12-23
+
+### Changed
+- fix(api): German time words date the match search (KRI-1896) (#2858) <!-- release-pr: 2858 -->
+
+## [0.92.79.0] - 2026-12-23
+
+### Fixed
+- fix(ios): the text-look tiles carry design-preview-strip again (KRI-1902) (#2888) <!-- release-pr: 2888 -->
+
+## [0.92.78.0] - 2026-12-23
+
+### Changed
+- docs(agents): fit autoship checks and three CLAUDE.md rules to the team (KRI-1908) (#2884) <!-- release-pr: 2884 -->
+
+## [0.92.77.0] - 2026-12-23
+
+### Changed
+- Fix asking for a clip in chat before generated clips are switched on (KRI-1891) (#2879) <!-- release-pr: 2879 -->
+
 ## [0.92.76.0] - 2026-12-23
 
 ### Changed

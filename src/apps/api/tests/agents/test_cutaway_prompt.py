@@ -2,9 +2,11 @@
 
 Failure list:
   W1 a clean passage-specific prompt is kept.
-  W2 titles, logos and named players are stripped; a prompt that is only those is refused.
+  W2 titles, logos and named people reject the prompt; a prompt that is only those is refused.
   W3 a writer failure or an empty answer falls back to the fixed template.
   W4 EN and TR hand-written answers replay; the prompt names the quoted words.
+  W5 "no logos, no title" stays intact; stripping words is not the repair.
+  W6 Arda Güler and LeBron James never reach the stored prompt or the backup template.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import json
 from app.agents.cutaway_prompt import (
     CutawayPromptAgent,
     CutawayPromptInput,
+    CutawayPromptOutput,
     prompt_for,
     sanitize_prompt,
     write_prompt,
@@ -39,13 +42,37 @@ def test_w2_titles_logos_and_named_players_are_stripped():
         "one continuous vertical shot, no faces."
     )
     cleaned = sanitize_prompt(dirty, QUOTE)
-    assert "nike" not in cleaned.lower()
-    assert "logo" not in cleaned.lower()
-    assert "messi" not in cleaned.lower()
-    assert "title" not in cleaned.lower()
+    assert cleaned == ""
     only_bad = sanitize_prompt("Nike logo Messi title", QUOTE)
     assert only_bad == ""
-    assert prompt_for(QUOTE, "Nike logo Messi title") == template_prompt(QUOTE)
+    fallback = prompt_for(QUOTE, "Nike logo Messi title")
+    assert fallback == template_prompt(QUOTE)
+    assert "nike" not in fallback.lower()
+    assert "messi" not in fallback.lower()
+
+
+def test_w5_a_prohibition_is_not_damaged_by_stripping():
+    kept = (
+        "Close tracking shot of anonymous football boots striking a ball on wet grass "
+        "at dusk. One continuous vertical shot, no faces, no logos, no title."
+    )
+    assert sanitize_prompt(kept, QUOTE) == kept
+    assert "no , no ," not in sanitize_prompt(kept, QUOTE)
+
+
+def test_w6_real_people_never_reach_the_prompt_or_the_template():
+    for quote in ("When I met Arda Güler", "I watched LeBron James dunk"):
+        dirty = (
+            f"Close shot of {quote.split()[-2]} {quote.split()[-1]} on a court at dusk, "
+            "one continuous vertical shot, no faces, no text."
+        )
+        assert sanitize_prompt(dirty, quote) == ""
+        stored = prompt_for(quote, dirty)
+        assert stored == template_prompt(quote)
+        lowered = stored.lower()
+        assert "arda" not in lowered and "güler" not in lowered and "guler" not in lowered
+        assert "lebron" not in lowered
+        assert "james" not in lowered or "james" not in quote.lower()
 
 
 def test_w3_writer_failure_falls_back_to_the_template(monkeypatch):
@@ -79,6 +106,20 @@ def test_w4_replay_keeps_a_passage_specific_prompt():
         assert prompt_for(quote, prompt)
         raw = json.loads(fixture.raw_text)
         assert "prompt" in raw
+
+
+def test_w7_the_writer_receives_the_creator_language_and_id(monkeypatch):
+    seen: dict[str, object] = {}
+
+    def capture(self, input, ctx=None):  # noqa: ANN001, A002
+        seen["language"] = input.language
+        seen["creator_id"] = None if ctx is None else ctx.creator_id
+        return CutawayPromptOutput(prompt=CLEAN)
+
+    monkeypatch.setattr("app.agents.cutaway_prompt.CutawayPromptAgent.run", capture)
+    written = write_prompt(quote=QUOTE, language="tr", creator_id="creator-1")
+    assert written == CLEAN
+    assert seen == {"language": "tr", "creator_id": "creator-1"}
 
 
 def test_the_writer_prompt_names_the_quote_and_the_language():

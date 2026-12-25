@@ -1019,11 +1019,18 @@ voice keeps running. It works on Talking and Voiceover edits. fal makes the vide
 Code: `app/services/cutaways.py` and `app/routes/cutaways.py`.
 
 It is off by default. An account needs `GENERATED_CUTAWAYS_ENABLED`, its id (or `"*"`) in
-`GENERATED_CUTAWAYS_USER_IDS`, and generated scenes. With a switch off, every route here is 404
-`unavailable`. Cards already in an edit still play, save and undo.
+`GENERATED_CUTAWAYS_USER_IDS`, and generated scenes, and `GENERATED_EFFECTS_ENABLED_IDS` must allow
+effect `09` or `10`, one shared switch (it allows all by default; KRI-1834). With a family switch
+off, every route here is 404 `unavailable`, with a `reason` naming the switch. With only the effect
+list closed, the quote, Make clip and another-take routes are 404 `unavailable` with `effect_off`,
+and the routes for clips already bought (list, poll, choose, Undo) still answer. Cards already in an
+edit still play, save and undo. The capabilities answer adds `cutaways_unavailable`: that reason, or
+`update_app`, when `cutaways` is false. Reasons: `generated-media-fal.md`, "Per-effect access and
+reasons".
 
 `GET /creation-threads/capabilities` answers `cutaways: true` when this account and this app may
-make clips. It is the routes' own gate (`cutaways.capability`). The app must name `generatedCutaways`
+use clips. It is the gate of the routes for clips already bought (`cutaways.capability`); a closed
+effect list leaves it true and refuses the next quote. The app must name `generatedCutaways`
 in `X-Kria-Client-Features` and have protocol `GENERATED_CUTAWAYS_PROTOCOL` or later
 (`cutaways.build_ok`). Every route answers an older app 426.
 
@@ -1072,7 +1079,7 @@ otherwise it keeps the draft's own. Both fields or neither; a negative or not-a-
   "undo_change_id": "0d2b...",
   "takes": [
     {"take_id": "77aa...", "state": "ready", "can_choose": true, "asset_id": "51fe...",
-     "code": null, "message": null, "created_at": "2026-12-19T01:02:03Z"}
+     "code": null, "reason": null, "message": null, "created_at": "2026-12-19T01:02:03Z"}
   ]
 }
 ```
@@ -1115,19 +1122,20 @@ Take states:
 | `ready` | | The take is in Visuals. |
 | `ready` | `no_room`, `video_ends`, `quote_not_found`, `words_unavailable`, `talking_words_unavailable`, `placement_refused` | It is paid for and in Visuals, but could not be put in the edit. `choose` tries again. |
 | `failed` | `visuals_full`, `storage_failed` | The paid file waits for `choose`, for a day. |
-| `failed` | `budget_unavailable` | The spending limit refused it. Nothing was paid. |
+| `failed` | `budget_unavailable` | The spending limit refused it. Nothing was paid. `reason` is `daily_limit` when it was the account's daily count, otherwise `budget_out`. |
 | `failed` | `consent_required` | She withdrew consent while it was made. |
 | `failed` | `clip_failed` | No usable video came back. |
 | `failed` | `take_removed` | She deleted it from Visuals. |
 | `failed` | `clip_lost` | fal never confirmed the request, so there is nothing to wait for. If fal's answer comes after all, the take is `making` again. She can make another take. |
 | `unknown` | `outcome_unknown` | fal has the request, but we lost contact. It may still finish. She can make another take. |
 
-Refusals are `{"detail": {"code": "...", "message": "..."}}` with a sentence in the chat's language:
+Refusals are `{"detail": {"code": "...", "message": "..."}}` with a sentence in the chat's language.
+`unavailable` and `budget_unavailable` add `"reason"` (KRI-1834); other codes have no such key:
 
 | Status | `code` | When |
 | --- | --- | --- |
 | 403 | `generated_media_consent_required` | She has not accepted the notice. |
-| 404 | `unavailable` | A switch is off for this account. |
+| 404 | `unavailable` | A switch is off for this account (the effect list: only quote, Make clip and another take). |
 | 404 | `not_found` | No such edit, cutaway, take or change of hers. |
 | 409 | `project_archived` | The project is archived. Nothing opens it again, so the sentence asks for a new project. |
 | 409 | `no_video` | The project has no video yet, or a new one is being made. |
@@ -1323,14 +1331,16 @@ the account, the edit is Talking or Voiceover, and `cutaways.build_ok` accepts t
 build (protocol 78 and the `generatedCutaways` token). Closed: no `cutaway` family and no
 `cutaways` section, so the copilot prompt is byte-identical.
 
-The turn never pays. It finds the quoted words on the edited-video clock (including after a
-pause cut), refuses a collision, and prefers a suitable clip already in Visuals. After the
-commit, `tasks.run_chat_cutaway_actions` writes a passage-specific prompt (titles, logos and
-named players stripped; the fixed template if the writer fails), stores it so the later quote
-digest stays stable, and posts one `cutaway_offer` event:
+The turn never pays. It finds the quoted words on the recording clock (the snapshot lists
+`SPOKEN WORDS` with recording and cut-video seconds), refuses a collision, and still offers a
+clip when uploaded footage shares a word, naming that footage. After the commit,
+`tasks.run_chat_cutaway_actions` writes a passage-specific prompt (a prompt that names a
+title, a logo or a real person is rejected and the fixed template is used), stores it so the
+later quote digest stays stable, and posts one `cutaway_offer` event. Asking again posts a
+new `offer_id`, so the app draws a new card:
 
 ```json
-{"event_type":"cutaway_offer","payload":{"v":1,"item_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}
+{"event_type":"cutaway_offer","payload":{"v":1,"item_id":"...","offer_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}
 ```
 
 `visible_events` leaves that event out of the thread read and the delta read for a build that
@@ -1346,9 +1356,22 @@ Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_ch
 | H2 | TR ask | Turkish reply and the same offer | 0 |
 | H3 | Pause cut before the words | `start_s` on the edited-video clock | 0 |
 | H4 | Collision (`no_room`) | Chat refusal; no event | 0 |
-| H5 | Suitable creator footage | Name the clip; skip generation | 0 |
+| H5 | Suitable creator footage | Name the clip and still offer a new one | 0 |
 | H6 | Flag off, protocol below 78, or no `generatedCutaways` token | No family, no offer, op dropped; the event is hidden | 0 |
 | H7 | Quote after the offer | Stored prompt; digest stable | 0 |
-| H8 | Writer names a logo or a player | Sanitized before store | 0 |
+| H8 | Writer names a logo or a player | Rejected; the template is stored | 0 |
 | H9 | Host is neither Talking nor Voiceover | No family, no offer | 0 |
 | H10 | Task redelivered | One offer | 0 |
+| H11 | Asking again | A new `offer_id` and a new card | 0 |
+| H12 | Two clip asks, or a clip beside a scene | Both start | 0 |
+| H13 | Lost earlier offer after a later ask | The repair job still redrives the first | 0 |
+| H14 | Repeated words after a pause cut | Video-clock second maps to the recording | 0 |
+| H15 | Suggestion dismissed while the writer runs | The dismiss stays | 0 |
+| H16 | Quote over 300 characters | Explain; no "Try again" | 0 |
+| H17 | Question back with a clip ask | The clip request still starts | 0 |
+| H18 | Refused clip beside another request | Do not claim changes were prepared | 0 |
+| H19 | Older task redelivered after a newer offer | No extra writer calls | 0 |
+| H20 | Asking again, then reload from Postgres JSONB | `cutaway_id` and the stored prompt are the newest offer | 0 |
+| H21 | More than 20 stored offers, JSONB reload | The 20 newest offers stay | 0 |
+| H22 | Cut-video second within 1s of another recording second | The later word keeps its recording second | 0 |
+| H23 | A legacy offer with no `cutaway_offer_ids` entry, plus a newer listed offer | The listed offer stays newest | 0 |

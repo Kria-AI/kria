@@ -52,6 +52,7 @@
     "OverlayEditVerifySpeakerUITests": "editor",
     "OverlayEditVerifyUITests": "editor",
     "OverlayGenerationUITests": "editor",
+    "PlanFeedReplyUITests": "creation",
     "ProductionSignInUITests": "creation",
     "ProjectsUITests": "projects",
     "ResearchPreviewApprovalUITests": "creation",

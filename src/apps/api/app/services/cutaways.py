@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import uuid
 from dataclasses import dataclass, replace
 from typing import Any, Literal, NamedTuple
@@ -30,6 +31,12 @@ from app.services.client_protocol import (
     GENERATED_CUTAWAYS_PROTOCOL,
     current_client_features,
     parse_client_features,
+)
+from app.services.effect_routing import (
+    UnavailableReason,
+    budget_reason,
+    family_unavailable,
+    listed,
 )
 from app.services.fal_video_jobs import (
     HAPPY_WAN_PRIME_T2V,
@@ -50,6 +57,8 @@ SHORTEST_CLIP_S = 2
 LONGEST_CLIP_S = 3
 SAME_PLACE_S = 1.0  # a word this far away on the recording was said another time
 PROMPT_VERSION = "cutaway-template.v1"
+OFFERS_STATE_KEY = "cutaway_offers"
+OFFER_IDS_STATE_KEY = "cutaway_offer_ids"
 _NAMESPACE = uuid.UUID("3d1f0a52-6c1e-5f0b-9a37-52c5d3a7e911")
 _FIELD = "cutaway"
 _MAKING = frozenset({"pending", "submitting", "queued"})
@@ -57,16 +66,40 @@ _NO_EDIT = frozenset({"not_editable", "no_video", "project_archived"})
 _EPS = 1e-3
 
 
-class CutawayRefused(Exception):
-    """``code`` is one of the contract's refusal codes."""
+# The registry's text-to-video effects (`effect_routing.EFFECTS`). A clip request names no effect:
+# these routes make one kind of clip, so the two ids are one shared purchase switch. Listing either
+# opens new clips; only leaving both out closes them.
+CUTAWAY_EFFECTS = ("09", "10")
 
-    def __init__(self, code: str) -> None:
+
+class CutawayRefused(Exception):
+    """``code`` is one of the contract's refusal codes; ``reason`` says which gate, when one did."""
+
+    def __init__(self, code: str, reason: UnavailableReason | None = None) -> None:
         self.code = code
+        self.reason = reason or (
+            UnavailableReason.BUDGET_OUT if code == "budget_unavailable" else None
+        )
         super().__init__(code)
 
 
+def closed_reason(user_id: uuid.UUID) -> UnavailableReason | None:
+    """Why this account may not use clips at all, the ones it has included, or None."""
+    if reason := family_unavailable(user_id, "illustrative"):
+        return reason
+    if not generated_scenes_available(user_id):
+        return UnavailableReason.NEEDS_SCENES
+    return None
+
+
+def unavailable_reason(user_id: uuid.UUID) -> UnavailableReason | None:
+    """Why this account may not buy a new clip now, or None when it may. The effect list closes
+    only this: listing, polling, choosing and Undo keep working for clips already bought."""
+    return closed_reason(user_id) or listed(CUTAWAY_EFFECTS)
+
+
 def available(user_id: uuid.UUID) -> bool:
-    return settings.generated_cutaways_for(user_id) and generated_scenes_available(user_id)
+    return unavailable_reason(user_id) is None
 
 
 def build_ok(protocol: int | None, features: object = None) -> bool:
@@ -83,9 +116,21 @@ def build_ok(protocol: int | None, features: object = None) -> bool:
     )
 
 
+def unavailable_to(
+    user_id: uuid.UUID, native_client: bool, protocol: int | None
+) -> UnavailableReason | None:
+    """Why the app may not show clips to this account, or None when it may: the gate of the routes
+    for clips already bought. With only the effect list closed the app keeps the creator's clips and
+    their controls, and a new quote is refused with ``effect_off``. A server gate is named first, so
+    the app is told to update only when that helps."""
+    if reason := closed_reason(user_id):
+        return reason
+    return None if native_client and build_ok(protocol) else UnavailableReason.UPDATE_APP
+
+
 def capability(user_id: uuid.UUID, native_client: bool, protocol: int | None) -> bool:
-    """May the app offer clips to this account? The same gate as every route here."""
-    return bool(native_client and build_ok(protocol) and available(user_id))
+    """May the app show clips to this account?"""
+    return unavailable_to(user_id, native_client, protocol) is None
 
 
 class Left(NamedTuple):
@@ -153,6 +198,44 @@ def _find(
     return place if place and abs(place.said_at_s - near_s) <= within_s else None
 
 
+def _places(take: SceneTake, quote: str) -> list[Passage]:
+    return [
+        Passage(first["start_s"], last["end_s"], first.get("said_at_s", first["start_s"]))
+        for first, last in (
+            (take.words[a], take.words[b])
+            for a, b in _runs(quote, [word["text"] for word in take.words])
+        )
+    ]
+
+
+def align_said_at(take: SceneTake, quote: str, said_at_s: float | None) -> float | None:
+    """``said_at_s`` on the recording. A caption time from the cut video is mapped back.
+
+    A recording match wins when it is at least as close as any cut-video match, so a
+    timestamp the prompt asked for stays on the occurrence the creator named. A cut-video
+    second wins only when it is strictly closer than every recording second.
+    """
+    if said_at_s is None:
+        return None
+    places = _places(take, quote)
+    if not places:
+        return said_at_s
+    recording = min(places, key=lambda place: abs(place.said_at_s - said_at_s))
+    recording_gap = abs(recording.said_at_s - said_at_s)
+    video_gap = None
+    video = None
+    if take.clock is not None:
+        video = min(places, key=lambda place: abs(take.clock.to_video(place.start_s) - said_at_s))
+        video_gap = abs(take.clock.to_video(video.start_s) - said_at_s)
+    if recording_gap <= SAME_PLACE_S and (video_gap is None or recording_gap <= video_gap):
+        return recording.said_at_s
+    if video is not None and video_gap is not None and video_gap <= SAME_PLACE_S:
+        return video.said_at_s
+    if recording_gap <= SAME_PLACE_S:
+        return recording.said_at_s
+    return said_at_s
+
+
 def _window(take: SceneTake, passage: Passage, longest_s: float = LONGEST_CLIP_S) -> float | None:
     """How long a clip that starts with the passage may run, or None when there is no room."""
     start = passage.start_s
@@ -171,11 +254,73 @@ def _in_the_way(take: SceneTake, passage: Passage) -> str:
     return "video_ends" if ends else "no_room"
 
 
+_QUOTE_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)?", re.UNICODE)
+_QUOTE_COMMON = frozenset(
+    {
+        "i",
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "but",
+        "when",
+        "then",
+        "this",
+        "that",
+        "with",
+        "from",
+        "in",
+        "on",
+        "at",
+        "to",
+        "of",
+        "for",
+        "my",
+        "me",
+        "we",
+        "our",
+        "you",
+        "your",
+        "was",
+        "were",
+    }
+)
+_KNOWN_PERSON = re.compile(
+    r"\b(messi|ronaldo|mbappe|mbappé|neymar|haaland|salah|kane|benzema|modric|"
+    r"lewandowski|de bruyne|vinicius|bellingham|lebron(?:\s+james)?|"
+    r"arda(?:\s+güler|\s+guler)?|güler|guler)\b",
+    re.I,
+)
+
+
+def _quote_without_person_names(quote: str) -> str:
+    """The spoken words with real-person names replaced, so the backup prompt never carries one."""
+    text = _KNOWN_PERSON.sub("someone", quote)
+    words = _QUOTE_WORD.findall(text)
+    skip: set[str] = set()
+    for first, second in zip(words, words[1:], strict=False):
+        if (
+            first[:1].isupper()
+            and second[:1].isupper()
+            and first.lower() not in _QUOTE_COMMON
+            and second.lower() not in _QUOTE_COMMON
+        ):
+            skip.update({first, second})
+    for index, word in enumerate(words):
+        if index and word[:1].isupper() and word.lower() not in _QUOTE_COMMON and len(word) >= 3:
+            skip.add(word)
+    for name in sorted(skip, key=len, reverse=True):
+        text = re.sub(rf"\b{re.escape(name)}\b", "someone", text)
+    return " ".join(text.split()) or "the spoken passage"
+
+
 def template_prompt(quote: str) -> str:
     """The fixed prompt used when chat has not stored a passage-specific one."""
+    safe = _quote_without_person_names(quote)
     return (
         "Realistic cinematic cutaway for a spoken video. One continuous shot that illustrates "
-        f"these words: “{quote}”. One clear subject, one simple action, one setting. Natural "
+        f"these words: “{safe}”. One clear subject, one simple action, one setting. Natural "
         "light, shallow depth of field, vertical framing. Any person is anonymous, with no face "
         "in view. No text, captions, logos, brand names or watermarks."
     )
@@ -183,6 +328,49 @@ def template_prompt(quote: str) -> str:
 
 def _prompt(quote: str) -> str:
     return template_prompt(quote)
+
+
+def ordered_offer_records(state: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Offer records oldest first, from ``cutaway_offer_ids``. JSONB key order is ignored."""
+    if not isinstance(state, dict):
+        return []
+    offers = state.get(OFFERS_STATE_KEY)
+    records: dict[str, dict[str, Any]] = {}
+    if isinstance(offers, dict):
+        for rec in offers.values():
+            if not isinstance(rec, dict):
+                continue
+            key = str(rec.get("offer_id") or rec.get("cutaway_id") or "")
+            if key:
+                records[key] = rec
+    ordered: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    started = state.get(OFFER_IDS_STATE_KEY)
+    listed = {str(item) for item in started} if isinstance(started, list) else set()
+    # Legacy rows written before cutaway_offer_ids stay older than every listed offer.
+    for key in sorted(records):
+        if key not in listed:
+            ordered.append(records[key])
+            seen.add(key)
+    if isinstance(started, list):
+        for item in started:
+            key = str(item)
+            rec = records.get(key)
+            if rec is not None and key not in seen:
+                ordered.append(rec)
+                seen.add(key)
+    return ordered
+
+
+def newest_offer_for(
+    state: dict[str, Any] | None, cutaway_id: uuid.UUID | str
+) -> dict[str, Any] | None:
+    """The newest stored offer for this passage, independent of JSONB key order."""
+    wanted = str(cutaway_id)
+    for rec in reversed(ordered_offer_records(state)):
+        if rec.get("cutaway_id") == wanted:
+            return rec
+    return None
 
 
 def stored_prompt(
@@ -195,10 +383,33 @@ def stored_prompt(
             CreationThread.creator_id == owner_id,
         )
     )
-    offers = (thread.state or {}).get("cutaway_offers") if thread is not None else None
-    rec = offers.get(str(cutaway_id)) if isinstance(offers, dict) else None
+    rec = newest_offer_for(thread.state if thread is not None else None, cutaway_id)
     prompt = rec.get("prompt") if isinstance(rec, dict) else None
     return prompt if isinstance(prompt, str) and prompt.strip() else None
+
+
+def _stored_prompt_version(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
+) -> str:
+    """Writer version only when chat stored a passage-specific prompt, not the template."""
+    thread = db.scalar(
+        select(CreationThread).where(
+            CreationThread.active_plan_item_id == item_id,
+            CreationThread.creator_id == owner_id,
+        )
+    )
+    rec = newest_offer_for(thread.state if thread is not None else None, cutaway_id)
+    stored = rec.get("prompt_version") if isinstance(rec, dict) else None
+    if stored in {"cutaway-writer.v1", PROMPT_VERSION}:
+        return stored
+    prompt = rec.get("prompt") if isinstance(rec, dict) else None
+    if (
+        isinstance(prompt, str)
+        and prompt.strip()
+        and prompt != template_prompt(rec.get("quote") or "")
+    ):
+        return "cutaway-writer.v1"
+    return PROMPT_VERSION
 
 
 def _edit(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:
@@ -433,11 +644,7 @@ def approve_take(
         "quote": offer.quote,
         "said_at_s": offer.said_at_s,
         "replaces_card": offer.replaces_card,
-        "prompt_version": (
-            "cutaway-writer.v1"
-            if stored_prompt(db, owner_id, item_id, offer.cutaway_id)
-            else PROMPT_VERSION
-        ),
+        "prompt_version": _stored_prompt_version(db, owner_id, item_id, offer.cutaway_id),
     }
     try:
         submit_video_job(
@@ -551,10 +758,14 @@ def _take_view(take: GeneratedMediaOperation) -> dict[str, Any]:
     else:
         state, can_choose = "failed", take.state == "provider_complete"
         code = _FAILED_AS.get(take.failure_code, "clip_failed")
+    reason = None
+    if code == "budget_unavailable":
+        reason = budget_reason(take.request_metadata.get("ledger_refusal"))
     return {
         "take_id": str(take.id),
         "state": state,
         "code": code,
+        "reason": reason,
         "can_choose": can_choose,
         "asset_id": str(take.asset_id) if take.asset_id else None,
         "created_at": take.created_at,

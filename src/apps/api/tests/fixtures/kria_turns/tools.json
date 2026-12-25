@@ -6298,6 +6298,14 @@
                 ],
                 "default": null
               },
+              "on_camera_captions": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "title": "On Camera Captions",
+                "type": "array"
+              },
               "opening_title": {
                 "anyOf": [
                   {

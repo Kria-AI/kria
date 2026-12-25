@@ -7,7 +7,8 @@ nothing here reads her words.
 The ask is no draft edit and never pays. A turn only starts an offer:
 
 1. ``check`` finds the quoted words on the edited-video clock (including after a pause cut),
-   refuses a collision or a missing quote, and prefers a suitable clip already in Visuals.
+   refuses a collision or a missing quote, and offers the clip even when uploaded footage
+   shares a word with the quote.
 2. After the commit, ``run`` writes a passage-specific prompt (or the template), stores it so
    the later quote digest stays stable, and posts one ``cutaway_offer`` event. Make clip is
    still the paid step.
@@ -32,19 +33,32 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.cutaway_prompt import prompt_for, write_prompt
+from app.agents.editor_ops_v2.cutaway_chat import MAX_QUOTE_CHARS
 from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS, KriaTurnPlan
 from app.kria.reply_language import say
 from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn, PlanItemAsset
-from app.services.cutaways import CutawayRefused, available, build_ok, quote_cutaway
+from app.services.cutaways import (
+    CutawayRefused,
+    align_said_at,
+    available,
+    build_ok,
+    ordered_offer_records,
+    quote_cutaway,
+    template_prompt,
+)
 from app.services.generated_scenes import is_generated_scene, not_a_scene
+from app.services.scene_set_backend import load_take
 from app.text_fold import word_key
 
 log = structlog.get_logger()
 
 EVENT_TYPE = "cutaway_offer"
 STATE_KEY = "cutaway_offers"
+STARTED_KEY = "cutaway_offer_ids"
 CHAT_NAMESPACE = uuid.UUID("9c2a7e14-5b80-4d31-a6f2-1e8c0b4d7a95")
+MAX_STORED_OFFERS = 20
+MAX_STARTED_IDS = 40
 _STOP = frozenset(
     {
         "the",
@@ -114,8 +128,52 @@ class CutawayTurn:
         }
         if plan.mode == "respond":
             room = MAX_PLAN_RESPONSE_CHARS - len(self.reply) - 1
-            update["response"] = f"{trim_at_word(plan.response or '', room)} {self.reply}"
+            base = plan.response or ""
+            if not self.actions:
+                base = _without_prepared_claim(base)
+            update["response"] = f"{trim_at_word(base, room)} {self.reply}".strip()
+            if not self.actions and plan.turn_value == "progress":
+                update["turn_value"] = "recovery"
         return plan.model_copy(update=update)
+
+
+def _sentences(text: str) -> list[str]:
+    """Split a reply on sentence punctuation without a regex."""
+    parts: list[str] = []
+    buf: list[str] = []
+    chars = text.strip()
+    index = 0
+    while index < len(chars):
+        buf.append(chars[index])
+        at_end = index + 1 == len(chars)
+        if chars[index] in ".!?" and (at_end or chars[index + 1].isspace()):
+            piece = "".join(buf).strip()
+            if piece:
+                parts.append(piece)
+            buf = []
+            while index + 1 < len(chars) and chars[index + 1].isspace():
+                index += 1
+        index += 1
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _claims_prepared(sentence: str) -> bool:
+    """True when Kria's own reply sentence claims the edit was prepared."""
+    folded = sentence.casefold()
+    return (
+        "prepar" in folded  # kri667: Kria's own refused-clip reply, not the creator request
+        or "hazırlad" in folded  # kri667: Kria's own refused-clip reply, not the creator request
+        or "vorbereitet" in folded  # kri667: Kria's own refused-clip reply, not the creator request
+    )
+
+
+def _without_prepared_claim(text: str) -> str:
+    """Drop sentences that claim changes were prepared; keep every other sentence."""
+    kept = [part for part in _sentences(text) if not _claims_prepared(part)]
+    return " ".join(kept)
 
 
 def visible_events(rows: list[Any]) -> list[Any]:
@@ -155,6 +213,30 @@ def _host_ok(variant: dict[str, Any]) -> bool:
     return host in {"talking", "voiceover"}
 
 
+def _spoken_rows(owner_id: uuid.UUID, item_id: uuid.UUID) -> list[dict[str, Any]]:
+    from app.database import sync_session  # noqa: PLC0415
+
+    try:
+        with sync_session() as db:
+            take = load_take(db, owner_id, item_id)
+    except Exception:  # noqa: BLE001 - the snapshot still opens without spoken times
+        return []
+    if take is None or not take.words:
+        return []
+    rows = []
+    for word in take.words[:80]:
+        rows.append(
+            {
+                "text": word.get("text"),
+                "said_at_s": word.get("said_at_s", word.get("start_s")),
+                "start_s": take.clock.to_video(float(word["start_s"]))
+                if take.clock is not None
+                else word.get("start_s"),
+            }
+        )
+    return rows
+
+
 async def view(
     db: AsyncSession,
     *,
@@ -165,20 +247,25 @@ async def view(
     """The ``cutaways`` section of the copilot snapshot, or None while chat clips are closed."""
     if not (available(thread.creator_id) and _host_ok(variant) and await _sending_build_ok(db)):
         return None
-    offers = (thread.state or {}).get(STATE_KEY) or {}
     listed = []
-    for rec in offers.values() if isinstance(offers, dict) else []:
-        if not isinstance(rec, dict) or rec.get("item_id") != str(item_id):
+    seen: set[str] = set()
+    for rec in reversed(ordered_offer_records(thread.state)):
+        if rec.get("item_id") != str(item_id):
             continue
+        cutaway_id = rec.get("cutaway_id")
+        if not cutaway_id or str(cutaway_id) in seen:
+            continue
+        seen.add(str(cutaway_id))
         listed.append(
             {
-                "cutaway_id": rec.get("cutaway_id"),
+                "cutaway_id": cutaway_id,
                 "quote": rec.get("quote"),
                 "said_at_s": rec.get("said_at_s"),
                 "start_s": rec.get("start_s"),
             }
         )
-    return {"open": True, "offers": listed}
+    spoken = await asyncio.to_thread(_spoken_rows, thread.creator_id, item_id)
+    return {"open": True, "offers": listed, "spoken": spoken}
 
 
 def _refusal(code: str) -> str:
@@ -247,8 +334,8 @@ def _footage_line(asset: FootageRow | PlanItemAsset) -> str:
         or say(en="your clip", tr="senin klibin")
     )
     return say(
-        en="You already have a clip that fits those words: {name}. I won't make a new one.",
-        tr="Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım.",
+        en="You already have a clip that may fit those words: {name}. I can still make a new one.",
+        tr="Bu sözlere uyabilecek bir klibin var: {name}. Yine de yenisini yapabilirim.",
         name=name,
     )
 
@@ -259,7 +346,22 @@ def _quote_sync(
     from app.database import sync_session  # noqa: PLC0415
 
     with sync_session() as db:
-        return quote_cutaway(db, owner_id, item_id, quote=quote, said_at_s=said_at_s)
+        aligned = said_at_s
+        if said_at_s is not None:
+            try:
+                take = load_take(db, owner_id, item_id)
+            except Exception:  # noqa: BLE001
+                take = None
+            if take is not None:
+                aligned = align_said_at(take, quote, said_at_s)
+        return quote_cutaway(db, owner_id, item_id, quote=quote, said_at_s=aligned)
+
+
+def _too_long() -> str:
+    return say(
+        en="Those words are too long for one clip. Pick a shorter passage.",
+        tr="Bu sözler tek bir klip için çok uzun. Daha kısa bir bölüm seç.",
+    )
 
 
 async def check(
@@ -303,15 +405,20 @@ async def check(
         return CutawayTurn((), ())
     actions: list[OfferCutaway] = []
     sentences: list[str] = []
-    for ask in asks:
-        if ask.get("op") != "request_cutaway" or actions:
+    seen_quotes: set[tuple[str, float | None]] = set()
+    for index, ask in enumerate(asks):
+        if ask.get("op") != "request_cutaway":
             continue
-        quote = ask["quote"]
+        quote = ask.get("quote") or ""
+        if ask.get("too_long") or len(" ".join(str(quote).split())) > MAX_QUOTE_CHARS:
+            sentences.append(_too_long())
+            continue
         idea = ask.get("idea") or ""
-        footage = matching_footage(assets, quote, idea)
-        if footage is not None:
-            sentences.append(_footage_line(footage))
+        key = (" ".join(str(quote).split()), ask.get("said_at_s"))
+        if key in seen_quotes:
             continue
+        seen_quotes.add(key)
+        footage = matching_footage(assets, quote, idea)
         try:
             offer = await asyncio.to_thread(
                 _quote_sync, owner_id, item_id, quote, ask.get("said_at_s")
@@ -321,7 +428,7 @@ async def check(
             continue
         actions.append(
             OfferCutaway(
-                offer_id=uuid.uuid5(CHAT_NAMESPACE, f"{turn_id}:offer"),
+                offer_id=uuid.uuid5(CHAT_NAMESPACE, f"{turn_id}:offer:{index}"),
                 cutaway_id=offer.cutaway_id,
                 quote=offer.quote,
                 said_at_s=offer.said_at_s,
@@ -329,26 +436,60 @@ async def check(
                 idea=idea,
             )
         )
+        if footage is not None:
+            sentences.append(_footage_line(footage))
         sentences.append(
             say(
                 en="I can make a clip for those words. Tap Make clip when you want it.",
-                tr="Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun.",
+                tr="Bu sözler için bir klip yapabilirim. İstediğinde Klip oluştur'a dokun.",
             )
         )
     return CutawayTurn(tuple(actions), tuple(sentences))
 
 
-def started(action: OfferCutaway, offers: dict[str, Any]) -> bool:
-    rec = offers.get(str(action.cutaway_id)) if isinstance(offers, dict) else None
+def started(
+    action: OfferCutaway, offers: dict[str, Any], started_ids: list[Any] | None = None
+) -> bool:
+    if isinstance(started_ids, list) and str(action.offer_id) in {
+        str(item) for item in started_ids
+    }:
+        return True
+    if not isinstance(offers, dict):
+        return False
+    rec = offers.get(str(action.offer_id))
+    if isinstance(rec, dict) and rec.get("offer_id") == str(action.offer_id):
+        return True
+    rec = offers.get(str(action.cutaway_id))
     return isinstance(rec, dict) and rec.get("offer_id") == str(action.offer_id)
 
 
-def unstarted(payload: list[dict[str, Any]], offers: dict[str, Any]) -> bool:
-    return any(not started(action, offers) for action in _ACTIONS.validate_python(payload))
+def unstarted(
+    payload: list[dict[str, Any]], offers: dict[str, Any], started_ids: list[Any] | None = None
+) -> bool:
+    return any(
+        not started(action, offers, started_ids) for action in _ACTIONS.validate_python(payload)
+    )
+
+
+def _trim_offers(offers: dict[str, Any], started_ids: list[Any] | None = None) -> dict[str, Any]:
+    """Keep the newest offers. Recency comes from ``started_ids``, never from JSONB key order."""
+    ordered = ordered_offer_records({STATE_KEY: offers, STARTED_KEY: list(started_ids or [])})
+    kept = [rec for rec in ordered if rec.get("offer_id")][-MAX_STORED_OFFERS:]
+    trimmed: dict[str, Any] = {}
+    for rec in kept:
+        trimmed[str(rec["offer_id"])] = rec
+    for rec in kept:
+        if rec.get("cutaway_id"):
+            trimmed[str(rec["cutaway_id"])] = rec
+    return trimmed
+
+
+def _trim_started(ids: list[str]) -> list[str]:
+    return ids[-MAX_STARTED_IDS:]
 
 
 async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
-    from app.kria.reply_language import current_reply_language  # noqa: PLC0415
+    from app.kria.reply_language import reply_language_for, thread_reply_language  # noqa: PLC0415
     from app.kria.runtime import _append_event  # noqa: PLC0415
 
     turn = await db.get(CreatorAgentTurn, turn_id)
@@ -357,53 +498,94 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
     if thread is None or not payload:
         return []
     thread_id, owner_id, item_id = thread.id, thread.creator_id, thread.active_plan_item_id
+    language = thread_reply_language(thread) or ""
     await db.rollback()
     outcomes = []
-    language = current_reply_language() or ""
-    for action in _ACTIONS.validate_python(payload):
-        thread = await db.get(CreationThread, thread_id, populate_existing=True)
-        if thread is None or item_id is None:
-            outcomes.append("gone")
-            continue
-        if not available(owner_id):
-            outcomes.append("off")
-            continue
-        offers = dict((thread.state or {}).get(STATE_KEY) or {})
-        if started(action, offers):
-            outcomes.append("exists")
-            continue
-        written = await asyncio.to_thread(
-            write_prompt, quote=action.quote, idea=action.idea, language=language
-        )
-        prompt = prompt_for(action.quote, written)
-        rec = {
-            "offer_id": str(action.offer_id),
-            "cutaway_id": str(action.cutaway_id),
-            "item_id": str(item_id),
-            "quote": action.quote,
-            "said_at_s": action.said_at_s,
-            "start_s": action.start_s,
-            "prompt": prompt,
-            "idea": action.idea,
-        }
-        offers[str(action.cutaway_id)] = rec
-        thread.state = {**(thread.state or {}), STATE_KEY: offers}
-        await _append_event(
-            db,
-            thread,
-            role="assistant",
-            event_type=EVENT_TYPE,
-            content=None,
-            payload={
-                "v": 1,
-                "item_id": str(item_id),
+    with reply_language_for(language or None):
+        for action in _ACTIONS.validate_python(payload):
+            thread = await db.get(CreationThread, thread_id, populate_existing=True)
+            if thread is None or item_id is None:
+                outcomes.append("gone")
+                continue
+            if not available(owner_id):
+                outcomes.append("off")
+                continue
+            offers = dict((thread.state or {}).get(STATE_KEY) or {})
+            started_ids = list((thread.state or {}).get(STARTED_KEY) or [])
+            if started(action, offers, started_ids):
+                outcomes.append("exists")
+                await db.rollback()
+                continue
+            await db.rollback()
+            written = await asyncio.to_thread(
+                write_prompt,
+                quote=action.quote,
+                idea=action.idea,
+                language=language,
+                creator_id=str(owner_id),
+            )
+            prompt = prompt_for(action.quote, written)
+            version = (
+                "cutaway-writer.v1"
+                if prompt != template_prompt(action.quote)
+                else "cutaway-template.v1"
+            )
+            rec = {
+                "offer_id": str(action.offer_id),
                 "cutaway_id": str(action.cutaway_id),
+                "item_id": str(item_id),
                 "quote": action.quote,
                 "said_at_s": action.said_at_s,
-            },
-            client_event_id=f"{EVENT_TYPE}:{action.offer_id}",
-        )
-        await db.commit()
-        outcomes.append("offered")
+                "start_s": action.start_s,
+                "prompt": prompt,
+                "prompt_version": version,
+                "idea": action.idea,
+            }
+            locked = (
+                await db.execute(
+                    select(CreationThread)
+                    .where(
+                        CreationThread.id == thread_id,
+                        CreationThread.creator_id == owner_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one_or_none()
+            if locked is None:
+                outcomes.append("gone")
+                continue
+            offers = dict((locked.state or {}).get(STATE_KEY) or {})
+            started_ids = [str(item) for item in ((locked.state or {}).get(STARTED_KEY) or [])]
+            if started(action, offers, started_ids):
+                outcomes.append("exists")
+                await db.rollback()
+                continue
+            offers[str(action.offer_id)] = rec
+            started_ids.append(str(action.offer_id))
+            offers = _trim_offers(offers, started_ids)
+            locked.state = {
+                **(locked.state or {}),
+                STATE_KEY: offers,
+                STARTED_KEY: _trim_started(started_ids),
+            }
+            await _append_event(
+                db,
+                locked,
+                role="assistant",
+                event_type=EVENT_TYPE,
+                content=None,
+                payload={
+                    "v": 1,
+                    "item_id": str(item_id),
+                    "offer_id": str(action.offer_id),
+                    "cutaway_id": str(action.cutaway_id),
+                    "quote": action.quote,
+                    "said_at_s": action.said_at_s,
+                },
+                client_event_id=f"{EVENT_TYPE}:{action.offer_id}",
+            )
+            await db.commit()
+            outcomes.append("offered")
     log.info("cutaway_chat_actions", turn_id=str(turn_id), outcomes=outcomes)
     return outcomes

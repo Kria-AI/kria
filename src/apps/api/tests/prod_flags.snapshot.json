@@ -277,6 +277,10 @@
       "source": "default",
       "value": []
     },
+    "creator_incidents_refresh_enabled": {
+      "source": "default",
+      "value": false
+    },
     "creator_jobs_never_auto_match_catalog_song_enabled": {
       "source": "default",
       "value": true
@@ -470,6 +474,10 @@
       "value": false
     },
     "generated_cutaways_user_ids": {
+      "source": "default",
+      "value": []
+    },
+    "generated_effects_enabled_ids": {
       "source": "default",
       "value": []
     },

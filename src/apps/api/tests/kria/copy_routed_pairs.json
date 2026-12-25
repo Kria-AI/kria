@@ -4634,7 +4634,7 @@
   [
    "app/kria/cutaway_chat.py",
    "I can make a clip for those words. Tap Make clip when you want it.",
-   "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
+   "Bu sözler için bir klip yapabilirim. İstediğinde Klip oluştur'a dokun."
   ],
   [
    "app/kria/cutaway_chat.py",
@@ -4643,8 +4643,13 @@
   ],
   [
    "app/kria/cutaway_chat.py",
-   "You already have a clip that fits those words: {name}. I won't make a new one.",
-   "Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım."
+   "You already have a clip that may fit those words: {name}. I can still make a new one.",
+   "Bu sözlere uyabilecek bir klibin var: {name}. Yine de yenisini yapabilirim."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "Those words are too long for one clip. Pick a shorter passage.",
+   "Bu sözler tek bir klip için çok uzun. Daha kısa bir bölüm seç."
   ],
   [
    "app/kria/cutaway_chat.py",
@@ -4995,6 +5000,106 @@
    "app/routes/_copilot.py",
    "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.",
    "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
+  ],
+  [
+   "app/kria/planner.py",
+   "I couldn't match your unsaved edits to my last change, so I didn't change anything. Save your edits first, then send that again.",
+   "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim, bu yüzden hiçbir şeyi değiştirmedim. Önce düzenlemelerini kaydet, sonra tekrar gönder."
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "that would move the captions lower, and you asked for them higher",
+   "bu altyazıları aşağı taşırdı, sen yukarı istedin"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "that would move the captions higher, and you asked for them lower",
+   "bu altyazıları yukarı taşırdı, sen aşağı istedin"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "the captions are already as high as they go",
+   "altyazılar zaten olabildiğince yukarıda"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "the captions are already as low as they go",
+   "altyazılar zaten olabildiğince aşağıda"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions up a little",
+   "Altyazılar biraz yukarı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions down a little",
+   "Altyazılar biraz aşağı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions higher",
+   "Altyazılar daha yukarı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions lower",
+   "Altyazılar daha aşağı taşındı"
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Clips are not open for your account yet.",
+   "Klipler hesabın için henüz açık değil."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria cannot make this kind of clip right now.",
+   "Kria şu anda bu tür bir klip hazırlayamıyor."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "You made all the clips you can today. Try again tomorrow.",
+   "Bugün yapabileceğin tüm klipleri yaptın. Yarın yeniden dene."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "Instrumentals are not open for your account yet.",
+   "Enstrümantal müzik hesabın için henüz açık değil."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "Kria cannot make an instrumental right now.",
+   "Kria şu anda enstrümantal müzik hazırlayamıyor."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "You made all the music you can today. Try again tomorrow.",
+   "Bugün yapabileceğin tüm müzikleri yaptın. Yarın yeniden dene."
+  ],
+  [
+   "app/agents/editor_ops_v2/montage_captions.py",
+   "Added captions to selected clips",
+   "Seçilen kliplere altyazı eklendi"
+  ],
+  [
+   "app/kria/route_capabilities/_lines.py",
+   "I can only show these spoken lines with their own clips in a regular montage.",
+   "Bu sözleri kendi klipleriyle yalnızca normal bir montajda gösterebilirim."
+  ],
+  [
+   "app/kria/planner.py",
+   "I couldn't find a complete transcribed line in every requested cut. I left the edit unchanged. Which other clip should I check?",
+   "İstediğin her kesitte tam bir cümle bulamadım. Düzenlemeyi değiştirmedim. Başka hangi klibe bakayım?"
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I couldn't isolate those captions. Which clip should I caption first?",
+   "Bu altyazıları ayıramadım. Önce hangi klibe altyazı ekleyeyim?"
+  ],
+  [
+   "app/kria/planner.py",
+   "I kept your edit unchanged. Which clip should I caption first?",
+   "Düzenlemeni değiştirmedim. Önce hangi klibe altyazı ekleyeyim?"
   ]
  ],
  "retired": [
@@ -6277,6 +6382,16 @@
    "app/services/kria_editor_ops_diff.py",
    "Made {who} smaller ({old:g}→{new:g}px)",
    "{who} küçülttüm ({old:g}→{new:g}px)"
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "I can make a clip for those words. Tap Make clip when you want it.",
+   "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "You already have a clip that fits those words: {name}. I won't make a new one.",
+   "Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım."
   ],
   [
    "app/services/kria_editor_undo.py",
