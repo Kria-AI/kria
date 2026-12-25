@@ -197,13 +197,20 @@ def _reads_pool(call: ast.Call) -> bool:
 
 
 @cache
-def _scan() -> tuple[dict[str, ast.AST], frozenset[str]]:
-    """Every function under ``app/`` as ``path::name`` (a method ``Class.name``), and the ones
-    that read the pool themselves (a nested function is its own reader)."""
-    functions: dict[str, ast.AST] = {}
+def _scan() -> tuple[frozenset[str], frozenset[str]]:
+    """The functions under ``app/`` that call the scene test, and the ones that read the pool
+    themselves (a nested function is its own reader), as ``path::name`` (a method ``Class.name``).
+
+    Only files that spell ``PlanItemAsset`` are parsed: a reader has to name it, and a reader's
+    filter is in the reader's file. Only names are kept: the trees of all of ``app/`` made every
+    garbage collection in the worker take seconds."""
+    filtering: set[str] = set()
     readers: set[str] = set()
     for path in sorted((API / "app").rglob("*.py")):
         if "migrations" in path.parts:
+            continue
+        source = path.read_text()
+        if "PlanItemAsset" not in source:
             continue
         relative = path.relative_to(API).as_posix()
 
@@ -214,15 +221,16 @@ def _scan() -> tuple[dict[str, ast.AST], frozenset[str]]:
                 elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     name = [*stack, child.name]
                     key = f"{relative}::{'.'.join(name)}"
-                    functions[key] = child
+                    if _calls_scene_filter(child):
+                        filtering.add(key)
                     visit(child, name, key, relative)
                 else:
                     if owner and isinstance(child, ast.Call) and _reads_pool(child):
                         readers.add(owner)
                     visit(child, stack, owner, relative)
 
-        visit(ast.parse(path.read_text()), [], None, relative)
-    return functions, frozenset(readers)
+        visit(ast.parse(source), [], None, relative)
+    return frozenset(filtering), frozenset(readers)
 
 
 def _calls_scene_filter(node: ast.AST) -> bool:
@@ -242,14 +250,14 @@ def test_g1_every_pool_reader_has_a_decision() -> None:
 
 
 def test_g2_every_skipping_reader_filters() -> None:
-    functions = _scan()[0]
+    filters = _scan()[0]
     unfiltered = []
     for key, decision in READERS.items():
         if not isinstance(decision, Skips):
             continue
         path = key.split("::")[0]
         filtering = f"{path}::{decision.filtered_in}" if decision.filtered_in else key
-        if filtering not in functions or not _calls_scene_filter(functions[filtering]):
+        if filtering not in filters:
             unfiltered.append(filtering)
     assert not unfiltered, "Listed as skipping a scene but never filters:\n" + "\n".join(unfiltered)
 
