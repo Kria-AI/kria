@@ -5100,6 +5100,17 @@
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_title_de.json",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_new_pixels_en.json"
       ]
+    },
+    {
+      "id": "kri-1828-illustrated-intro",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_illustrated_intro_postgres.py tests/pipeline/test_generated_clip_conform.py",
+      "paths": [
+        "src/apps/api/app/routes/illustrated_intro.py",
+        "src/apps/api/app/services/illustrated_intro.py",
+        "src/apps/api/tests/kria/test_illustrated_intro_postgres.py",
+        "src/apps/api/tests/pipeline/test_generated_clip_conform.py"
+      ]
     }
   ]
 }
