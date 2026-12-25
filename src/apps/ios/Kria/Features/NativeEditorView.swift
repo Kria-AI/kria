@@ -1260,8 +1260,11 @@ struct NativeEditorView: View {
                 forceFailure: forcedFailure != nil, failure: forcedFailure ?? NativeEditorRenderError.missingVideoTrack
             )
             if scenes, NativeEditorUITestFixtures.sceneSegmentsStagedWhilePlaying {
-                session.togglePlayback()
-                for _ in 0..<200 where !session.isPlaying { try? await Task.sleep(for: .milliseconds(50)) }
+                // The test presses play once the preview shows the first scene; the second one then lands mid-play.
+                session.stageSceneSegmentBeforeFixtureDraft()
+                while !(session.isPlaying && session.currentTime > 0.2) {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                }
             }
             if scenes { session.stageSceneSegmentFixtureDrafts() }
             return
@@ -1276,15 +1279,16 @@ struct NativeEditorView: View {
     /// KRI-1737: the fixture scenes are two bundled portrait clips that look nothing like the landscape take.
     private static func sceneSegmentFixtureMedia() -> [String: ResolvedEditorSource] {
         var media: [String: ResolvedEditorSource] = [:]
-        // While playing, the opening scene is the clip that stays the same shot throughout and never looks like the take.
+        // While playing, both scenes are clips that stay one shot throughout and never look like each other.
         let files = NativeEditorUITestFixtures.sceneSegmentsStagedWhilePlaying
-            ? ["featured-talking", "featured-bosphorus"] : ["featured-bosphorus", "featured-talking"]
-        for (scene, file) in zip(["opening", "between"], files) {
+            ? [("before", "featured-lipsync"), ("opening", "featured-talking")]
+            : [("opening", "featured-bosphorus"), ("between", "featured-talking")]
+        for (scene, file) in files {
             guard let url = Bundle.main.url(forResource: file, withExtension: "mp4"),
                   let fingerprint = try? SHA256Fingerprinter().fingerprint(file: url) else { continue }
             media["overlay:scene-segment-" + scene] = ResolvedEditorSource(clipIndex: -1, mediaID: file, asset: MediaAsset(id: file,
                 relativePath: url.lastPathComponent, fingerprint: fingerprint,
-                duration: max(10, NativeEditorUITestFixtures.sceneSegmentOpeningS), naturalSize: MediaSize(width: 640, height: 1138)), url: url)
+                duration: scene == "before" ? NativeEditorUITestFixtures.sceneSegmentBeforeS : max(10, NativeEditorUITestFixtures.sceneSegmentOpeningS), naturalSize: MediaSize(width: 640, height: 1138)), url: url)
         }
         return media
     }

@@ -4923,6 +4923,12 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
+    /// KRI-1910 fixture: the scene that plays when the drafts above replace it.
+    func stageSceneSegmentBeforeFixtureDraft() {
+        let draft = NativeEditorUITestFixtures.sceneSegmentBeforeDraft(over: cleanDocument)
+        applyStagedChatDocument((withScenePauses(draft), [.mediaOverlays, .captions]), revision: 1)
+    }
+
     func prepareFixtureSourcePreview(url: URL, delayedLoad: Bool = false, mediaSources: [String: ResolvedEditorSource] = [:], forceFailure: Bool = false,
                                       failure: Error = NativeEditorRenderError.missingVideoTrack) async {
         sourcePreviewSequence += 1
@@ -10267,12 +10273,21 @@ enum EditorOpenIntent { case warm, open }
     private static let uncheckedVisualHint = String(localized: "Couldn’t check this visual. Try again.",
         comment: "Timeline hint: the editor could not learn whether a video is a generated scene, so its edge did not move")
 
+    /// A CI Mac can need longer than 2 s to look at the screen after a drag, so the UI test that reads the hint asks for
+    /// more time (`UI_TEST_SCENE_HINT_S`, KRI-1910).
+    private static let sceneHintLinger: Duration = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["UI_TEST_SCENE_HINT_S"].flatMap(Double.init) { return .seconds(asked) }
+        #endif
+        return .seconds(2)
+    }()
+
     /// Clears a scene's hint a moment after the finger, which covered it, lifts.
     private func clearSceneHintSoon() {
         guard let hint = splitTrimHint else { return }
         sceneLimitHintClear?.cancel()
         sceneLimitHintClear = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: Self.sceneHintLinger)
             guard let self, !Task.isCancelled, self.splitTrimHint == hint else { return }
             self.splitTrimHint = nil
         }

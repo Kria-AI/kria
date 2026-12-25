@@ -62,10 +62,10 @@ the edit it began on, and dropped if that is no longer the edit on screen.
 
 The UI test is unchanged; the Dec 24 nightly is its red run.
 
-## 2. The opening scene that looked like the take: the preview said "done" too early
+## 2. The opening scene that looked like the take: the picture was taken too early
 
 `NativeSceneSegmentUITests.testScenesPreviewAsTheirOwnPartsCannotBeDraggedAndUndoClosesTheirGaps`,
-"the opening scene is not her take" (line 98 on main, 109 on this branch).
+"the opening scene is not her take" (line 98 on main, 109 on `00c3a5360`).
 
 **What was seen**
 
@@ -74,12 +74,34 @@ The UI test is unchanged; the Dec 24 nightly is its red run.
 | Nightlies: two tries on Dec 22, one on Dec 23, two on Dec 24 | 1.7135416666666667 every time | more than 15 |
 | This branch at `4e7308181` (run 51549972734, attempt 2), first try | 1.557, with the preview's value saying `previewUpToDate:true` | more than 15 |
 | Same run, second try | passed | |
+| This branch at `00c3a5360`, with the app fix of section 3 (run 51732060190), three runs | 1.7135416666666667, passed, 1.557 | more than 15 |
 
-**First reading, incomplete.** Both scenes are on the timeline as soon as they are
-staged, while the preview is still being rebuilt, and the test took its picture
-without waiting for the preview. That is true, and the test now waits. But on this
-branch it waited, the app said the preview showed the edit, and the picture was
-still her take.
+**Two earlier readings were wrong.** First: the test photographs the scene before the
+preview has rebuilt. It now waits for that, and still failed. Then: the app says "done"
+before the new video is on screen. That defect is real (section 3), but with it fixed the
+test failed at the same rate and with the same two values.
+
+**Cause.** The test compares two pictures: the opening scene at second 0, and her take after
+a drag to second 2.25. Measured on the clip files with the test's own 8x8 cells, a frame of
+the scene and a frame of the take always differ by at least 27, and two frames of the scene
+by at most 1.5, close to the 1.6 and 1.7 measured. So both pictures showed the same clip, and
+with the preview up to date at second 0 that clip is the scene. After a drag the clock is at the new second at once, but
+the picture for it is drawn after the finger lifts, and until then the preview keeps an
+earlier one. The test took its picture right after the drag.
+`NativeEditorInspectorUITests` had met the same race and waits for `stillFrameReady`, which
+the preview's value reports once the picture for the playhead's second is there.
+
+This follows from the numbers and the code. The screenshots of a failed run were not opened.
+
+**Fix, in the test only.** Every drag along the timeline now waits for `stillFrameReady`. The
+colour limits are unchanged. If the opening picture were the take after all, the test's last
+check (second 0 after both Undos is not the opening picture) would fail, because it would
+compare the take with itself. The test also logs the three differences it measured.
+
+## 3. The preview said "done" too early
+
+Found while looking for the cause of section 2. It is a defect of its own and did not make
+that test fail.
 
 **Cause.** An edit the preview cannot take in place builds a new video and hands its
 player to the `AVPlayerLayer` that was showing the old one. The app took the layer's
@@ -89,12 +111,12 @@ kept picture labelled "Updating preview" was removed, before the new video had d
 anything. `docs/reviews/editor-ai-halo-integration.md` had listed this as an open
 proof concern.
 
-The code path and the measurements fit this. No recording of the failed try was opened.
-The stale flag itself was seen in a small macOS program that swaps a red video for a
+The stale flag was seen in a small macOS program that swaps a red video for a
 blue one on one `AVPlayerLayer`: right after the swap `isReadyForDisplay` was still true
-in all 348 tries. It then went false, and true again for the new video.
+in all 348 tries. It then went false, and true again for the new video. The effect in the
+app follows from the code; it was not recorded on a screen.
 
-**What a creator saw.** For a moment after such an edit, the picture from before it
+**What a creator could see.** For a moment after such an edit, the picture from before it
 with nothing saying so.
 
 **Fix** (`NativeEditorSession`). In-place edits already waited for a frame of their
@@ -152,9 +174,9 @@ and with one shared layer put back 3 of 3 fail on the flag that is already true.
 
 None of this was measured on an iPhone.
 `NativeSceneSegmentUITests.testScenesStagedWhilePlayingAreOnTheScreenOnceThePreviewSaysSo`
-checks the real screen on the simulator: the scenes are staged while the take plays, and
-three screenshots taken after the preview says it shows the edit must be the scene. It
-would catch an old picture that stays, as in the failed CI try. It cannot catch one that
+checks the real screen on the simulator: a long scene plays, a second one replaces it, and
+the pictures taken after the preview says it shows the edit must be the second one, while the
+video plays on. It would catch an old picture that stays. It cannot catch one that
 is gone within a few refreshes, because a screenshot takes longer than that.
 
 **Failure modes, written before the fix**
@@ -198,9 +220,9 @@ All in `NativeEditorPreviewWorkSessionTests`:
 `NativeEditorPlaybackFrameReceiptTests.testAFreshCompositionsFramesCountOnlyUntilItsFirstUpdate`
 covers the engine half.
 
-**In the UI test**, the preview's value has `previewUpToDate`, true only while the
-frame on screen was accepted for the current edit, and the test waits for it before its
-first and last pictures. The colour limits are unchanged.
+**In the UI tests**, the preview's value has `previewUpToDate`, true only while the
+frame on screen was accepted for the current edit, and the tests wait for it before a picture
+that has to show an edit.
 
 **Tests that had to change.** Existing tests reported "ready" once for a preview
 that had replaced another video and expected it to be accepted on the spot, which was
@@ -233,3 +255,30 @@ when the server has nothing newer. The loaded document carries revision number 0
 re-read one none, so they compare as different and the preview is built again.
 `testRetainedPreviewRetiresWithinTheBoundWhenNoFrameReportArrives` now also withholds
 the still, because the still is a frame report.
+
+## 4. The targeted run of the scene UI tests
+
+The PR's own CI runs only the smoke UI tests for this change, so the scene tests first ran in
+full in run 51732060190: a probe branch with only its own workflow and script on top of
+`00c3a5360`, three runs per test, no retries.
+
+| Test | Passed |
+|---|---|
+| `testALeftEdgeDraggedBeforeHerVisualsLoadTrimsTheSceneAndSurvivesSaveAndReopen` (section 1) | 3 of 3 |
+| `testASceneTrimsLikeAClipInsideItsOwnFramesAndOneDragIsOneUndo` | 2 of 3 |
+| `testScenesPreviewAsTheirOwnPartsCannotBeDraggedAndUndoClosesTheirGaps` (section 2) | 1 of 3 |
+| `testScenesStagedWhilePlayingAreOnTheScreenOnceThePreviewSaysSo` (new here) | 0 of 3 |
+
+- **Scene trim:** the "Start of the scene" hint stays 2 s after the finger lifts. In the failed
+  run XCTest looked for it only after the app had gone idle, and got its answer 2.2 s later: no
+  hint. The test now asks the app to keep it for 10 s (`UI_TEST_SCENE_HINT_S`, debug builds
+  only). Creators still see it for 2 s, and the next drag still clears it.
+- **Playing test, three different failures, on a Mac where one look at the playing app took up
+  to 4 s:** the way back to second 0 was one drag, which stops at the edge of the screen (1.6 s
+  left); the player was no longer playing when the test checked; the 18 s scene was over before
+  the video was paused (25.5 s).
+- **The second of those is not settled.** The video before was the take with its end card, about
+  6 s, and the new one took at least 5 s to build, so the old one had most likely ended. The
+  other reading is that playback did not carry on after the swap, which would be an app defect.
+  In the new test the video before lasts 19 s, the clock is read with every picture, and the test
+  fails if it does not move on after the swap.
