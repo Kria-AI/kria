@@ -111,6 +111,10 @@ READERS: dict[str, Skips | Accepts] = {
     # ── by id: the creator's pick, a Save, an approved edit or snapshot ──
     "app/kria/order_replacement_sources.py::_visual_query": Accepts(BY_ID),
     "app/kria/prepared_execution.py::_slide_query": Accepts(BY_ID),
+    "app/services/cut_effects.py::_take_rows": Accepts(BY_ID),
+    "app/services/cut_effects.py::_Edit._visual_assets": Accepts(
+        "the rows a Save resolves its visual blocks against, as in `_editor_commit_item`"
+    ),
     "app/kria/prepared_execution.py::_source_queries": Accepts(BY_ID),
     "app/routes/creation_threads.py::set_speaker_background": Accepts(BY_ID),
     "app/routes/creator_agent.py::_resolve_creator_overlay_asset": Accepts(BY_ID),
