@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.95.0] - 2026-12-25
+
+### Changed
+- iOS: re-send an unconfirmed chat message on its own (KRI-1841) (#2809) <!-- release-pr: 2809 -->
+
 ## [0.92.94.0] - 2026-12-25
 
 ### Fixed
