@@ -137,9 +137,6 @@ def fresh_async_engine_pool() -> None:
         engine.dispose(close=False)
         if _abandoned_connections >= MAX_ABANDONED_CONNECTIONS:
             gc.collect()
-            # What survives is everything the worker has loaded, whole parsed source trees
-            # included. Leave it out of the next collections: on CI, four of them took 31 s.
-            gc.freeze()
             _abandoned_connections = 0
     worker_loop = sys.modules.get("app.tasks.worker_loop")
     if worker_loop is not None:
