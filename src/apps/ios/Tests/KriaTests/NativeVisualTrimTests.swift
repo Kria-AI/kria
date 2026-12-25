@@ -139,4 +139,55 @@ final class NativeVisualTrimTests: XCTestCase {
         XCTAssertNotNil(readOnly.sourceWindowBlockedReason(for: paper))
         XCTAssertFalse(readOnly.setSourceWindow(for: paper, .init(start: 1, length: 2), rate: 1, sourceDuration: 4))
     }
+
+    // KRI-1769: an overlay's Timing stops where its trimmed source runs out, as a visual block's does. Written before
+    // the code, from the ways it could fail:
+    // 1. a placement longer than the source left after its trim start is kept, so the card holds its last frame;
+    // 2. an explicit trim end is ignored and the cap uses the whole source;
+    // 3. the cap ignores the card's speed (2x plays the same seconds in half the time);
+    // 4. a photo, which has no source to run out, is capped;
+    // 5. the timeline drag (`setVisualTiming`) takes another path and still writes the longer placement.
+
+    func testAnOverlayLastsNoLongerThanTheSourceLeftAfterItsTrimStart() throws {
+        let session = session()
+        XCTAssertTrue(session.setSourceWindow(for: cardA, .init(start: 3, length: 1), rate: 1, sourceDuration: 5))
+        session.setMediaOverlayTiming(id: "card-a", endS: 4.5)
+        let card = try XCTUnwrap(session.mediaOverlay(id: "card-a"))
+        XCTAssertEqual(card.startS, 0.5, accuracy: 0.000_001)
+        XCTAssertEqual(card.endS, 2.5, accuracy: 0.000_001, "2 s of the 5 s source are left after 3 s")
+
+        session.setMediaOverlayTiming(id: "card-b", endS: 5)
+        let explicitEnd = try XCTUnwrap(session.mediaOverlay(id: "card-b"))
+        XCTAssertEqual(explicitEnd.endS, 4, accuracy: 0.000_001, "the trim plays 1 s to 3 s, so 2 s from its 2 s start")
+    }
+
+    func testAFasterOverlayRunsOutSoonerAndAPhotoIsNotCapped() throws {
+        var draft = NativeEditorUITestFixtures.captionVisuals
+        var payload = draft.serverSnapshot["editor_payload"]?.objectValue ?? [:]
+        var sections = payload["sections"]?.objectValue ?? [:]
+        sections["media_overlays"] = .array([
+            overlay("fast", start: 0, end: 0.5, extra: ["clip_trim_start_s": .number(3), "playback_rate": .number(2)]),
+            overlay("photo", kind: "image", start: 0, end: 1),
+        ])
+        payload["sections"] = .object(sections)
+        draft.serverSnapshot["editor_payload"] = .object(payload)
+        var caps = draft.serverSnapshot["editor_capabilities"]?.objectValue ?? [:]
+        caps["media_overlays"] = .bool(true)
+        draft.serverSnapshot["editor_capabilities"] = .object(caps)
+        let session = NativeEditorSession(draft: draft)
+
+        session.setMediaOverlayTiming(id: "fast", endS: 3)
+        XCTAssertEqual(try XCTUnwrap(session.mediaOverlay(id: "fast")).endS, 1, accuracy: 0.000_001,
+                       "2 s of source at 2x last 1 s")
+        session.setMediaOverlayTiming(id: "photo", endS: 3)
+        XCTAssertEqual(try XCTUnwrap(session.mediaOverlay(id: "photo")).endS, 3, accuracy: 0.000_001)
+    }
+
+    func testDraggingAnOverlayEndStopsWhereItsSourceRunsOut() throws {
+        let session = session()
+        XCTAssertTrue(session.setSourceWindow(for: cardA, .init(start: 4, length: 1), rate: 1, sourceDuration: 5))
+        session.setVisualTiming(cardA, outputTime: session.timelineProjection.projectBaseTime(3.5), isStart: false)
+        XCTAssertEqual(try XCTUnwrap(session.mediaOverlay(id: "card-a")).endS, 1.5, accuracy: 0.000_001,
+                       "1 s of source is left after 4 s, so the 0.5 s start can end at 1.5 s at most")
+    }
 }
