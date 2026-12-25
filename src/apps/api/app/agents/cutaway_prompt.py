@@ -212,6 +212,8 @@ def joke_for(quote: str, written: str | None, pitch: str | None) -> Joke | None:
     if not cleaned or _PERSON.search(_NO_PERSON.sub(" ", cleaned)):
         return None
     told = " ".join((pitch or "").split())[:MAX_PITCH_CHARS]
+    if _requested_mark(_LOGO, told) or _NAMED.search(told):
+        told = ""  # she reviews the prompt itself, not a pitch that names someone or a brand
     return Joke(cleaned, told or cleaned)
 
 

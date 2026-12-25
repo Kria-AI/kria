@@ -454,10 +454,8 @@ async def check(
         if mode == "punchline":
             sentences.append(
                 say(
-                    en="I can make a joke clip right after those words. "
-                    "I will show you the idea first.",
-                    tr="Bu sözlerden hemen sonra bir şaka klibi yapabilirim. "
-                    "Önce fikri sana göstereceğim.",
+                    en="I can make a joke clip right after those words.",
+                    tr="Bu sözlerden hemen sonra bir şaka klibi yapabilirim.",
                 )
             )
             continue
@@ -614,10 +612,10 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
                     role="assistant",
                     event_type="status_update",
                     content=say(
-                        en="Here is the joke: {pitch} If the tone is right, tap Make clip. "
-                        "If not, tell me what to change.",
-                        tr="Şaka şöyle: {pitch} Ton doğruysa Klip oluştur'a dokun. "
-                        "Değilse neyi değiştireyim, söyle.",
+                        en="Here is the joke: {pitch} Tap Make clip if the tone fits, "
+                        "or tell me what to change.",
+                        tr="Şaka şöyle: {pitch} Ton uyuyorsa Klip oluştur'a dokun, "
+                        "uymuyorsa neyi değiştireyim söyle.",
                         pitch=pitch,
                     ),
                     client_event_id=f"cutaway_pitch:{action.offer_id}",

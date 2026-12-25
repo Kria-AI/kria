@@ -744,14 +744,14 @@ def _only_operation(run: Run) -> Any:
 
 
 @contextlib.contextmanager
-def _cutaway_edit(run: Run) -> Any:
+def _cutaway_edit(run: Run, sentences: Any = None) -> Any:
     """A finished Talking edit with a pause cut, a fake fal and the real creator routes."""
     import pytest
 
     from tests.kria import cutaway_chain
 
     with pytest.MonkeyPatch.context() as patch:
-        world = cutaway_chain.start(patch)
+        world = cutaway_chain.start(patch, **({"sentences": sentences} if sentences else {}))
         world.patch = patch
         try:
             yield world
@@ -954,6 +954,49 @@ def voiceover_tr(run: Run, _args: argparse.Namespace) -> None:
         _finish(run, world, "Turkish Voiceover edit")
 
 
+def punchline_tr(run: Run, _args: argparse.Namespace) -> None:
+    """KRI-1826: a joke after "beyninin içinde ot olması", offered by chat, made from the phone's
+    words-only card, with her smile after it."""
+    from tests.kria import cutaway_chain
+
+    with _cutaway_edit(run, cutaway_chain.JOKE) as world:
+        before = world.saved_recipe()
+        sent = cutaway_chain.offer_joke(world)
+        offer = world.ok("/quote", {"quote": sent["quote"], "said_at_s": sent["said_at_s"]})
+        run.evidence["quote"] = offer
+        body = {"quote": offer["quote"], "said_at_s": offer["said_at_s"], "digest": offer["digest"]}
+        card = world.ok("", body)
+        world.work()
+        card = world.ok(f"/{card['cutaway_id']}/poll")
+        run.evidence["cutaway"] = card
+        words = _edit_state(world.edit)["words"]
+        setup_end = next(b for text, _, b in words if text.strip(".") == "olması")
+        next_word = next(a for text, a, _ in words if text == "Ama")
+        run.check("no joke frame before the setup ends", card["start_s"] >= setup_end, card)
+        run.check("her next word follows the joke", card["end_s"] <= next_word, card)
+        run.check("the joke is 2 s", round(card["end_s"] - card["start_s"], 3) == 2.0, card)
+        prompts = [r["payload"]["prompt"] for r in world.fake.submits]
+        run.check("fal got the joke chat wrote", prompts == [cutaway_chain.JOKE_PROMPT], prompts)
+        recipe = world.saved_recipe()
+        windows = world.full_screen(recipe)
+        run.check("a Save plays it", [card["start_s"], card["end_s"]] in windows, windows)
+
+        def near(r: Any) -> list[dict[str, Any]]:
+            # The seeded pin chunks the first sentence by characters and a Save by word times, so
+            # only the captions around the joke are compared.
+            return [
+                {**c.model_dump(), "start": round(c.start, 3), "end": round(c.end, 3)}
+                for c in r.text_layers
+                if c.end > card["start_s"] - 3 and c.start < card["end_s"] + 3
+            ]
+
+        run.check("the captions around it are unchanged", near(recipe) == near(before))
+        others = [[t for t in r.tracks if t.id != "subtitled-fullscreen"] for r in (before, recipe)]
+        run.check("every other track is unchanged", others[0] == others[1])
+        run.check("her voice sounds as before", before.audio == recipe.audio)
+        _finish(run, world, "Turkish Talking edit, a joke after the punchline")
+
+
 def stale_digest(run: Run, _args: argparse.Namespace) -> None:
     with _cutaway_edit(run) as world:
         from tests.kria import scene_set_chain as chain
@@ -1097,6 +1140,7 @@ SCENARIOS: dict[str, Callable[[Run, argparse.Namespace], None]] = {
     "scene-regress": scene_regress,
     "talking-en": talking_en,
     "voiceover-tr": voiceover_tr,
+    "punchline-tr": punchline_tr,
     "stale-digest": stale_digest,
     "alt-take": alt_take,
     "restore-take": restore_take,

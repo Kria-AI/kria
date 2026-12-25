@@ -178,6 +178,8 @@ class CutawayQuote:
     said_at_s: float
     replaces_card: bool
     mode: Mode = "cover"
+    # A joke is bought only with the prompt chat wrote and she reviewed (KRI-1826).
+    joke_unwritten: bool = False
 
 
 def _spoken(word: str) -> str:
@@ -545,6 +547,7 @@ def quote_cutaway(
     offered them with, else they are covered."""
     owned_item(db, owner_id, item_id)
     near_s, within_s = said_at_s, math.inf
+    first: dict[str, Any] = {}
     if cutaway_id is not None:
         first = _facts(_known_takes(db, owner_id, item_id, cutaway_id)[0])
         quote, near_s, within_s = first["quote"], first["said_at_s"], SAME_PLACE_S
@@ -580,8 +583,9 @@ def quote_cutaway(
         raise CutawayRefused("take_in_progress")
     if not has_room_sync(db, item_id):
         raise CutawayRefused(VISUALS_FULL)
+    prompt = stored_prompt(db, owner_id, item_id, cutaway_id) or first.get("prompt")
     payload = {
-        "prompt": stored_prompt(db, owner_id, item_id, cutaway_id) or _prompt(quote),
+        "prompt": prompt or _prompt(quote),
         "duration": SHORTEST_CLIP_S if length_s <= SHORTEST_CLIP_S else LONGEST_CLIP_S,
         "resolution": "720p",
         "aspect_ratio": "9:16",
@@ -612,6 +616,7 @@ def quote_cutaway(
         said_at_s=passage.said_at_s,
         replaces_card=bool(shown),
         mode=mode,
+        joke_unwritten=mode == "punchline" and not prompt,
     )
 
 
@@ -662,13 +667,17 @@ def approve_take(
     )
     if offer.digest != digest:
         raise CutawayRefused("quote_changed")
+    if offer.joke_unwritten:
+        raise CutawayRefused("joke_not_written")
     facts = {
         "id": str(offer.cutaway_id),
         "quote": offer.quote,
         "said_at_s": offer.said_at_s,
         "replaces_card": offer.replaces_card,
         "prompt_version": _stored_prompt_version(db, owner_id, item_id, offer.cutaway_id),
-        **({"mode": offer.mode} if offer.mode != "cover" else {}),
+        **(
+            {"mode": offer.mode, "prompt": offer.payload["prompt"]} if offer.mode != "cover" else {}
+        ),
     }
     try:
         submit_video_job(
@@ -739,11 +748,10 @@ class _Scene:
         end = self.take.clock.to_video(passage.end_s)
         card_start = float(card["start_s"])
         if facts.get("mode") == "punchline":
-            # The joke starts in the pause after the setup: never before its last word, and before
-            # she speaks again.
-            covered = (
-                end - 0.1 <= card_start < self.take.clock.to_video(_next_word_s(self.take, passage))
-            )
+            # The joke plays in the pause after the setup: never before its last word, and over
+            # none of her next words.
+            spoken_again = self.take.clock.to_video(_next_word_s(self.take, passage))
+            covered = end - 0.1 <= card_start and float(card["end_s"]) <= spoken_again + 0.1
         else:
             covered = card_start - 0.1 <= start < float(card["end_s"])
         caption = " ".join(

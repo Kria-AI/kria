@@ -46,6 +46,24 @@ TURKISH = [
     )
 ]
 
+# A joke after a setup phrase (KRI-1826). The setup ends at 9.6 s on the recording, 8.6 s in the
+# cut video; her next words, after a smile, start at 12.0 s on the recording.
+JOKE_SETUP = "beyninin içinde ot olması"
+JOKE = [
+    (0.0, 2.4, "Merhaba arkadaşlar, bugün konumuz futbol."),
+    (2.6, 6.0, "Bu ay üst üste 3 maç kazandık."),
+    (6.2, 9.6, "Hocam dedi ki sorun beyninin içinde ot olması."),
+    (12.0, 15.2, "Ama yine de bu sezon 12 gol attım."),
+    (15.4, 16.8, "Pazartesi antrenman var."),
+    (17.0, 19.0, "Haftaya görüşürüz."),
+]
+JOKE_WINDOW = (8.6, 10.6)
+JOKE_PROMPT = (
+    "Top down locked camera. A small anatomical brain sculpture covered in short green grass on a "
+    "dark slate table; the blades sprout and thicken in a timelapse. Hard side light, object "
+    "centered, vertical framing, no people, no text."
+)
+
 
 @dataclass
 class Cutaways:
@@ -296,3 +314,38 @@ def make_it_a_voiceover(
 
     voiceover.allow_voiceover(monkeypatch)
     voiceover._pin(world.edit, sentences=sentences)
+
+
+def offer_joke(
+    world: Cutaways, quote: str = JOKE_SETUP, prompt: str = JOKE_PROMPT, mode: str = "punchline"
+) -> dict[str, Any]:
+    """What chat stores when it offers a clip for ``quote`` (`cutaway_chat.run`): the phone's card
+    then sends only the returned words and second."""
+    from app.agents.cutaway_prompt import PROMPT_VERSION
+    from app.models import CreationThread
+    from app.services import cutaways
+
+    with sync_session() as db:
+        offer = cutaways.quote_cutaway(
+            db, world.edit.user_id, world.edit.item_id, quote=quote, mode=mode
+        )
+        thread = db.get(CreationThread, world.edit.thread_id, with_for_update=True)
+        state = dict(thread.state or {})
+        rec = {
+            "offer_id": str(uuid.uuid4()),
+            "cutaway_id": str(offer.cutaway_id),
+            "item_id": str(world.edit.item_id),
+            "quote": offer.quote,
+            "said_at_s": offer.said_at_s,
+            "start_s": offer.start_s,
+            "prompt": prompt,
+            "prompt_version": PROMPT_VERSION,
+            **({"mode": mode, "pitch": "Çimenli bir beyin."} if mode != "cover" else {}),
+        }
+        offers = dict(state.get("cutaway_offers") or {})
+        offers[rec["offer_id"]] = offers[rec["cutaway_id"]] = rec
+        state["cutaway_offers"] = offers
+        state["cutaway_offer_ids"] = [*(state.get("cutaway_offer_ids") or []), rec["offer_id"]]
+        thread.state = state
+        db.commit()
+    return {"quote": offer.quote, "said_at_s": offer.said_at_s, "cutaway_id": str(offer.cutaway_id)}

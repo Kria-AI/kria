@@ -1386,10 +1386,13 @@ Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_ch
 
 A cutaway can also play right after a setup phrase, as a visual joke, while her real reaction
 follows it. The quote is the setup. `mode` is `cover` (the clip plays over the words, as above) or
-`punchline`. `POST /quote` and `POST` (Make clip) take an optional `mode` with the words; a
-`cutaway_id` keeps its own. Without `mode` the words keep the mode of the newest chat offer for
-the same words and `said_at_s`, else they are covered, so the phone's card, which sends only the
-words and the second, needs no change. A joke and a cover over the same words are two cutaways.
+`punchline`. Only chat offers a joke: the routes take no `mode`. Words keep the mode of the newest
+chat offer for the same words and `said_at_s`, else they are covered, so the phone's card, which
+sends only the words and the second, needs no change; a `cutaway_id` keeps the mode of its first
+take. A joke and a cover over the same words are two cutaways, but the words-only quote finds the
+newer of the two offers. A joke is bought only with the prompt chat wrote: its take keeps that
+prompt, so another version uses it after the offer is gone, and without one Make clip is 409
+`joke_not_written`.
 
 - **Window.** It starts when the setup's last word ends and stops at her next word, and runs at
   most 2 s (`JOKE_S`), so a silent smile after a long pause stays on screen. Nothing marks her first
@@ -1400,8 +1403,9 @@ words and the second, needs no change. A joke and a cover over the same words ar
   keeps playing. A card in the way is `no_room`, the end of the video `video_ends`, a setup the cut
   removed `quote_not_found`.
 - **After every cut.** The window is read from the words again at placement. Once placed,
-  `needs_review` is set when the setup's words are cut or reworded, or the card starts before the
-  setup's last word ends or after she speaks again. Nothing moves by itself.
+  `needs_review` is set when the setup's words are cut or reworded, the card starts before the
+  setup's last word ends, or it runs over her next word (a cut can bring that word closer).
+  Nothing moves by itself.
 - **Layers.** The take is silent and holds no text. Her caption over the joke is the edit's own
   caption cue, and a cue sound is a row of the edit's `sound_effects` lane. Changing either never
   changes the take on the card.
@@ -1414,7 +1418,8 @@ nonliteral object and one action, no people and no text, plus a one-sentence `pi
 language. A prompt that shows a person, text, a logo or a real name is rejected, and a failed or
 rejected joke is no joke: the literal template would illustrate the setup, not joke about it, so
 chat says it found no clean joke and posts no card. Otherwise chat posts the pitch as a status line
-("Here is the joke: ... If the tone is right, tap Make clip. If not, tell me what to change.")
+("Here is the joke: ... Tap Make clip if the tone fits, or tell me what to change."). A pitch that
+names a real person or a brand is replaced by the prompt itself.
 before the card. Rejecting the idea is asking again: the new offer's prompt is the one quoted, an
 older digest is `quote_changed`, and nothing is paid before Make clip.
 
@@ -1423,7 +1428,8 @@ creator picks; she adds one in the editor or by asking chat (`add_sfx`), and mut
 
 Tests: `tests/services/test_cutaways_postgres.py`, "A visual joke timed to the punchline";
 `tests/kria/test_cutaway_chat_postgres.py` J1 to J5; `tests/agents/test_cutaway_prompt.py` M1 to
-M6; `tests/agents/test_cutaway_chat_ops.py` P6.
+M7; `tests/agents/test_cutaway_chat_ops.py` P6. Live lane harness: `python -m app.cli.verify_cutaways
+--scenario punchline-tr`.
 
 | # | What goes wrong | What must happen | Submits |
 | --- | --- | --- | --- |
@@ -1432,7 +1438,7 @@ M6; `tests/agents/test_cutaway_chat_ops.py` P6.
 | P3 | The cut removes the setup, before or while the take is made | `quote_not_found`; a ready take waits in the list with that code | 0 or 1 |
 | P4 | A revised transcript moves the setup, or she drags the joke before it | `needs_review`; nothing moves | 1 |
 | P6 | No word follows the setup | The joke runs up to 2 s, to the end of the speech or the next card | 0 |
-| P7 | A cover clip over the same words | Two cutaways, two ids | 0 |
+| P7 | A cover clip over the same words | Two cutaways, two ids; the words-only quote finds the newer offer | 0 |
 | P8 | A long smile after the setup | The joke is 2 s; the smile follows it | 1 |
 | P9 | The phone sends only the words and the second | The chat offer's mode and prompt are used | 1 |
 | P10 | Another version of a joke | The same punchline window | 2 |
@@ -1440,3 +1446,5 @@ M6; `tests/agents/test_cutaway_chat_ops.py` P6.
 | P12 | Her caption over the joke changes, or a cue sound is muted | The same take stays on the card; no new take | 1 |
 | P13 | She rejects the idea at tone review and asks for another | A new pitch; the newest prompt is quoted; the older digest is `quote_changed` | 0 |
 | P14 | The writer's joke shows a person or text, or the writer fails | No card; chat asks what the clip should show | 0 |
+| P15 | A joke with no prompt from chat reaches Make clip | 409 `joke_not_written`; nothing is paid | 0 |
+| P16 | A later cut brings her next word under the joke | `needs_review`; nothing moves | 1 |

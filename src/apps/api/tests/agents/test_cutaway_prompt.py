@@ -17,6 +17,7 @@ Metaphor mode, a visual joke after a setup phrase (KRI-1826):
   M4 a writer failure or a rejected joke is no joke: never the literal template.
   M5 EN and TR hand-written metaphor answers replay with a pitch.
   M6 the metaphor instructions name the setup and forbid people and text.
+  M7 a pitch that names a real person or a brand is replaced by the prompt itself.
 """
 
 from __future__ import annotations
@@ -284,3 +285,8 @@ def test_m6_the_metaphor_instructions_forbid_people_and_text():
     assert "pitch" in prompt
     cover = CutawayPromptAgent(None).render_prompt(CutawayPromptInput(quote=SETUP))
     assert "pitch" not in cover
+
+
+def test_m7_a_pitch_that_names_someone_is_replaced_by_the_prompt():
+    joke = joke_for(SETUP, GRASS, "Messi'nin kafasından çimen çıkıyor.")
+    assert joke is not None and joke.pitch == GRASS
