@@ -5108,8 +5108,8 @@
   ],
   [
    "app/kria/cutaway_chat.py",
-   "I can make a joke clip right after those words.",
-   "Bu sözlerden hemen sonra bir şaka klibi yapabilirim."
+   "I'll write a joke clip for right after those words.",
+   "Bu sözlerden hemen sonrası için bir şaka klibi yazacağım."
   ],
   [
    "app/kria/cutaway_chat.py",
@@ -5130,6 +5130,11 @@
    "app/routes/cutaways.py",
    "Kria has no idea for this joke yet. Ask for it in chat again.",
    "Kria'nın bu şaka için henüz bir fikri yok. Sohbette yeniden iste."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The joke no longer starts right after its words. Move it there, or ask for it in chat again.",
+   "Şaka artık sözlerinin hemen ardından başlamıyor. Onu oraya taşı ya da sohbette yeniden iste."
   ]
  ],
  "retired": [

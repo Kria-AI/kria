@@ -27,6 +27,7 @@ from app.config import settings
 from app.models import CreationThread, GeneratedMediaOperation, Job, PlanItem, User
 from app.services import scene_placement
 from app.services.client_protocol import (
+    CUTAWAY_CARD_ID_PROTOCOL,
     GENERATED_CUTAWAYS_FEATURE,
     GENERATED_CUTAWAYS_PROTOCOL,
     current_client_features,
@@ -58,6 +59,10 @@ LONGEST_CLIP_S = 3
 # The longest joke after a punchline (KRI-1826). Nothing marks her first reaction frame, so the
 # joke ends at her next word, and never later than this: a silent smile after it stays on screen.
 JOKE_S = 2.0
+# How far from the setup's end a joke may start and still land on the punchline: never before its
+# last word (a rounding's worth), and a little later when the creator drags it.
+JOKE_EARLY_S = 0.02
+JOKE_LATE_S = 0.25
 SAME_PLACE_S = 1.0  # a word this far away on the recording was said another time
 PROMPT_VERSION = "cutaway-template.v1"
 OFFERS_STATE_KEY = "cutaway_offers"
@@ -111,7 +116,8 @@ def available(user_id: uuid.UUID) -> bool:
 
 
 def build_ok(protocol: int | None, features: object = None) -> bool:
-    """Does the calling app draw clips? The number alone also admits another branch's build.
+    """Does the calling app draw clips, each card naming the clip it buys? The number alone also
+    admits another branch's build.
 
     ``features`` is the calling request's tokens, or a turn's stamped ``client_features``.
     Omitted, the current request's tokens are used.
@@ -119,7 +125,12 @@ def build_ok(protocol: int | None, features: object = None) -> bool:
     declared = current_client_features() if features is None else parse_client_features(features)
     return bool(
         protocol is not None
-        and protocol >= max(GENERATED_CUTAWAYS_PROTOCOL, settings.kria_minimum_client_protocol)
+        and protocol
+        >= max(
+            GENERATED_CUTAWAYS_PROTOCOL,
+            CUTAWAY_CARD_ID_PROTOCOL,
+            settings.kria_minimum_client_protocol,
+        )
         and GENERATED_CUTAWAYS_FEATURE in declared
     )
 
@@ -158,11 +169,27 @@ class Spot(NamedTuple):
 
 class Passage(NamedTuple):
     """Quoted words the video plays. ``start_s`` and ``end_s`` are on the speech clock
-    (`scene_placement.Clock`), ``said_at_s`` is the first word's second on the recording."""
+    (`scene_placement.Clock`), ``said_at_s`` is the first word's second on the recording, ``last``
+    the index of its last word."""
 
     start_s: float
     end_s: float
     said_at_s: float
+    last: int
+
+
+class JokeWindow(NamedTuple):
+    """Where a joke may sit, on the speech clock (KRI-1826): from the end of the setup's last word
+    up to her next word. Placement, review, another version and chat's offer all read this rule."""
+
+    start_s: float
+    until_s: float
+
+    def holds(self, clock: Any, start_s: float, end_s: float) -> bool:
+        """Does a card from ``start_s`` to ``end_s`` on the video still sit in the window?"""
+        at = clock.to_video(self.start_s)
+        lands = at - JOKE_EARLY_S <= start_s <= at + JOKE_LATE_S
+        return lands and end_s <= clock.to_video(self.until_s) + 0.1
 
 
 @dataclass(frozen=True)
@@ -180,6 +207,7 @@ class CutawayQuote:
     mode: Mode = "cover"
     # A joke is bought only with the prompt chat wrote and she reviewed (KRI-1826).
     joke_unwritten: bool = False
+    prompt_version: str = PROMPT_VERSION
 
 
 def _spoken(word: str) -> str:
@@ -203,13 +231,7 @@ def _find(
     take: SceneTake, quote: str, near_s: float | None = None, *, within_s: float = SAME_PLACE_S
 ) -> Passage | None:
     """Where the video says ``quote``: its first place, or the one recorded nearest ``near_s``."""
-    places = [
-        Passage(first["start_s"], last["end_s"], first.get("said_at_s", first["start_s"]))
-        for first, last in (
-            (take.words[a], take.words[b])
-            for a, b in _runs(quote, [word["text"] for word in take.words])
-        )
-    ]
+    places = _places(take, quote)
     if near_s is None:
         return places[0] if places else None
     place = min(places, key=lambda place: abs(place.said_at_s - near_s), default=None)
@@ -217,12 +239,15 @@ def _find(
 
 
 def _places(take: SceneTake, quote: str) -> list[Passage]:
+    words = take.words
     return [
-        Passage(first["start_s"], last["end_s"], first.get("said_at_s", first["start_s"]))
-        for first, last in (
-            (take.words[a], take.words[b])
-            for a, b in _runs(quote, [word["text"] for word in take.words])
+        Passage(
+            words[a]["start_s"],
+            words[b]["end_s"],
+            words[a].get("said_at_s", words[a]["start_s"]),
+            b,
         )
+        for a, b in _runs(quote, [word["text"] for word in words])
     ]
 
 
@@ -256,23 +281,28 @@ def align_said_at(take: SceneTake, quote: str, said_at_s: float | None) -> float
 
 def _next_word_s(take: SceneTake, passage: Passage) -> float:
     """When she speaks again after the passage, on the speech clock; the end of the speech when she
-    does not. Nothing else can mark her first reaction frame (KRI-1826 gate)."""
-    later = (w["start_s"] for w in take.words if w["start_s"] >= passage.end_s - _EPS)
-    return min(later, default=take.take_s)
+    does not. A word timed to start before the passage ends starts when it ends. Nothing else can
+    mark her first reaction frame (KRI-1826 gate)."""
+    later = (w["start_s"] for w in take.words[passage.last + 1 :])
+    return max(passage.end_s, min(later, default=take.take_s))
+
+
+def joke_window(take: SceneTake, passage: Passage) -> JokeWindow:
+    return JokeWindow(passage.end_s, _next_word_s(take, passage))
 
 
 def _spot(
     take: SceneTake, passage: Passage, mode: Mode = "cover", longest_s: float = LONGEST_CLIP_S
 ) -> Spot | None:
     """Where a clip for the passage goes, or None when there is no room. A cover starts with the
-    first word and runs for the words, at least 2 s; a joke starts when the setup's last word ends
-    and stops at her next word."""
-    start = passage.end_s if mode == "punchline" else passage.start_s
+    first word and runs for the words, at least 2 s; a joke fills its `JokeWindow`, up to 2 s."""
+    window = joke_window(take, passage)
+    start = window.start_s if mode == "punchline" else passage.start_s
     if any(a - _EPS <= start < b for a, b in take.occupied):
         return None
     room = min([take.take_s, *(a for a, _ in take.occupied if a > start)]) - start
     if mode == "punchline":
-        length = min(JOKE_S, longest_s, room, _next_word_s(take, passage) - start)
+        length = min(JOKE_S, longest_s, room, window.until_s - start)
     else:
         length = min(max(passage.end_s - start, SHORTEST_CLIP_S), longest_s, room)
     return Spot(start, round(length, 3)) if length >= MIN_CUTAWAY_S - _EPS else None
@@ -285,7 +315,7 @@ def _in_the_way(take: SceneTake, passage: Passage, mode: Mode = "cover") -> str:
     start = passage.end_s if mode == "punchline" else passage.start_s
     if take.take_s - start < MIN_CUTAWAY_S - _EPS:
         return "video_ends"
-    if mode == "punchline" and _next_word_s(take, passage) - start < MIN_CUTAWAY_S - _EPS:
+    if mode == "punchline" and joke_window(take, passage).until_s - start < MIN_CUTAWAY_S - _EPS:
         return "punchline_too_short"
     return "no_room"
 
@@ -366,9 +396,16 @@ def newest_offer_for(
     return None
 
 
+class Prompt(NamedTuple):
+    """A prompt and the version of what wrote it, read from one place so they never disagree."""
+
+    text: str
+    version: str
+
+
 def stored_prompt(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
-) -> str | None:
+) -> Prompt | None:
     """The prompt chat wrote for this offer, so a later quote keeps the same digest."""
     thread = db.scalar(
         select(CreationThread).where(
@@ -376,56 +413,21 @@ def stored_prompt(
             CreationThread.creator_id == owner_id,
         )
     )
-    rec = newest_offer_for(thread.state if thread is not None else None, cutaway_id)
-    prompt = rec.get("prompt") if isinstance(rec, dict) else None
-    return prompt if isinstance(prompt, str) and prompt.strip() else None
+    rec = newest_offer_for(thread.state if thread is not None else None, cutaway_id) or {}
+    text, version = rec.get("prompt"), rec.get("prompt_version")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    if not isinstance(version, str) or not version:  # an offer stored before versions were
+        version = "cutaway-writer.v1" if text != template_prompt(rec.get("quote") or "") else None
+    return Prompt(text, version or PROMPT_VERSION)
 
 
-def offered_mode(
-    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, quote: str, said_at_s: float | None
-) -> Mode | None:
-    """The mode of the newest chat offer for these words at this place. The phone's card sends only
-    the words and the second the offer named, so a joke is found again by them."""
-    thread = db.scalar(
-        select(CreationThread).where(
-            CreationThread.active_plan_item_id == item_id,
-            CreationThread.creator_id == owner_id,
-        )
-    )
-    for rec in reversed(ordered_offer_records(thread.state if thread is not None else None)):
-        said = rec.get("said_at_s")
-        if rec.get("item_id") != str(item_id) or " ".join(str(rec.get("quote")).split()) != quote:
-            continue
-        if said_at_s is not None and (
-            not isinstance(said, (int, float)) or abs(float(said) - said_at_s) > 0.01
-        ):
-            continue
-        return rec["mode"] if rec.get("mode") in MODES else "cover"
-    return None
-
-
-def _stored_prompt_version(
-    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
-) -> str:
-    """Writer version only when chat stored a passage-specific prompt, not the template."""
-    thread = db.scalar(
-        select(CreationThread).where(
-            CreationThread.active_plan_item_id == item_id,
-            CreationThread.creator_id == owner_id,
-        )
-    )
-    rec = newest_offer_for(thread.state if thread is not None else None, cutaway_id)
-    stored = rec.get("prompt_version") if isinstance(rec, dict) else None
-    if stored in {"cutaway-writer.v1", "cutaway-writer.v2", PROMPT_VERSION}:
-        return stored
-    prompt = rec.get("prompt") if isinstance(rec, dict) else None
-    if (
-        isinstance(prompt, str)
-        and prompt.strip()
-        and prompt != template_prompt(rec.get("quote") or "")
-    ):
-        return "cutaway-writer.v1"
-    return PROMPT_VERSION
+def _cutaway_id(item_id: uuid.UUID, passage: Passage, quote: str, mode: Mode) -> uuid.UUID:
+    """One clip for these words at this place in each mode: a joke after the words is not the clip
+    over them, so the id names the mode, and a card's id says which one it buys."""
+    words = " ".join(filter(None, map(word_key, quote.split())))
+    said = f"{item_id}:{passage.said_at_s:.2f}:{words}"
+    return uuid.uuid5(_NAMESPACE, said + (":punchline" if mode == "punchline" else ""))
 
 
 def _edit(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:
@@ -543,31 +545,42 @@ def quote_cutaway(
     mode: Mode | None = None,
 ) -> CutawayQuote:
     """What one tap would buy: the next take for ``quote`` (the place nearest ``said_at_s`` on the
-    recording), or for a cutaway she already has. Without ``mode`` the words keep the mode chat
-    offered them with, else they are covered."""
+    recording), or for a cutaway she already has. With words, ``cutaway_id`` is the card's own id
+    and decides the mode; words alone, without ``mode``, are covered."""
     owned_item(db, owner_id, item_id)
     near_s, within_s = said_at_s, math.inf
     first: dict[str, Any] = {}
-    if cutaway_id is not None:
+    known = _takes(db, owner_id, item_id, cutaway_id) if cutaway_id is not None else []
+    if known or (cutaway_id is not None and quote is None):
         first = _facts(_known_takes(db, owner_id, item_id, cutaway_id)[0])
         quote, near_s, within_s = first["quote"], first["said_at_s"], SAME_PLACE_S
         mode = first.get("mode", "cover")
     quote = " ".join((quote or "").split())
-    mode = mode or offered_mode(db, owner_id, item_id, quote, said_at_s) or "cover"
     scene = _scene(db, owner_id, item_id)
     passage = _find(scene.take, quote, near_s, within_s=within_s)
     if passage is None:
         raise _not_found(scene.take)
     if cutaway_id is None:
-        words = " ".join(filter(None, map(word_key, quote.split())))
-        said = f"{item_id}:{passage.said_at_s:.2f}:{words}"
-        if mode == "punchline":  # a joke after the words is not the clip over them
-            said += ":punchline"
-        cutaway_id = uuid.uuid5(_NAMESPACE, said)
-    takes = _takes(db, owner_id, item_id, cutaway_id)
+        mode = mode or "cover"
+        cutaway_id = _cutaway_id(item_id, passage, quote, mode)
+    elif not first:  # a card for words not bought yet buys the clip its id names, and no other
+        card_id = cutaway_id
+        mode = next(
+            (
+                m
+                for m in MODES
+                if mode in (None, m) and _cutaway_id(item_id, passage, quote, m) == card_id
+            ),
+            None,
+        )
+        if mode is None:
+            raise CutawayRefused("quote_changed")
+    takes = known or _takes(db, owner_id, item_id, cutaway_id)
     if shown := scene.card_of(takes):  # a new take goes where the earlier one plays
         start_s = float(shown[1]["start_s"])
         length_s = min(float(shown[1]["end_s"]) - start_s, LONGEST_CLIP_S)
+        if mode == "punchline" and not scene.standing(_facts(shown[0]), shown[1])["covered"]:
+            raise CutawayRefused("joke_out_of_place")
         if length_s < MIN_CUTAWAY_S - _EPS:
             raise CutawayRefused("card_too_short")
     else:
@@ -583,9 +596,11 @@ def quote_cutaway(
         raise CutawayRefused("take_in_progress")
     if not has_room_sync(db, item_id):
         raise CutawayRefused(VISUALS_FULL)
-    prompt = stored_prompt(db, owner_id, item_id, cutaway_id) or first.get("prompt")
+    prompt = stored_prompt(db, owner_id, item_id, cutaway_id)
+    if prompt is None and first.get("prompt"):  # the offer was trimmed: the take keeps its prompt
+        prompt = Prompt(first["prompt"], first.get("prompt_version") or PROMPT_VERSION)
     payload = {
-        "prompt": prompt or _prompt(quote),
+        "prompt": prompt.text if prompt else _prompt(quote),
         "duration": SHORTEST_CLIP_S if length_s <= SHORTEST_CLIP_S else LONGEST_CLIP_S,
         "resolution": "720p",
         "aspect_ratio": "9:16",
@@ -616,7 +631,8 @@ def quote_cutaway(
         said_at_s=passage.said_at_s,
         replaces_card=bool(shown),
         mode=mode,
-        joke_unwritten=mode == "punchline" and not prompt,
+        joke_unwritten=mode == "punchline" and prompt is None,
+        prompt_version=prompt.version if prompt else PROMPT_VERSION,
     )
 
 
@@ -674,7 +690,7 @@ def approve_take(
         "quote": offer.quote,
         "said_at_s": offer.said_at_s,
         "replaces_card": offer.replaces_card,
-        "prompt_version": _stored_prompt_version(db, owner_id, item_id, offer.cutaway_id),
+        "prompt_version": offer.prompt_version,
         **(
             {"mode": offer.mode, "prompt": offer.payload["prompt"]} if offer.mode != "cover" else {}
         ),
@@ -748,10 +764,8 @@ class _Scene:
         end = self.take.clock.to_video(passage.end_s)
         card_start = float(card["start_s"])
         if facts.get("mode") == "punchline":
-            # The joke plays in the pause after the setup: never before its last word, and over
-            # none of her next words.
-            spoken_again = self.take.clock.to_video(_next_word_s(self.take, passage))
-            covered = end - 0.1 <= card_start and float(card["end_s"]) <= spoken_again + 0.1
+            window = joke_window(self.take, passage)
+            covered = window.holds(self.take.clock, card_start, float(card["end_s"]))
         else:
             covered = card_start - 0.1 <= start < float(card["end_s"])
         caption = " ".join(
@@ -764,6 +778,12 @@ class _Scene:
             "captioned": bool(_runs(facts["quote"], caption.split())),
             "covered": covered,
         }
+
+    def baseline(self, facts: dict[str, Any], card: dict[str, Any]) -> dict[str, bool]:
+        """The ties a new take of the card keeps. A joke out of its `JokeWindow` is never the
+        baseline, so no take chosen or finished there clears `needs_review`."""
+        ties = self.standing(facts, card)
+        return {**ties, "covered": True} if facts.get("mode") == "punchline" else ties
 
 
 def _scene(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> _Scene:
@@ -981,7 +1001,7 @@ def _show(
         _settle(db, takes)
         return None
     if shown and shown[0].id == chosen.id:
-        standing = scene.standing(_facts(chosen), shown[1])
+        standing = scene.baseline(_facts(chosen), shown[1])
         _settle(db, takes)
         _note(db, chosen, settled=True, refused=None, standing=standing)
         return None
@@ -1005,7 +1025,7 @@ def _show(
             settled=True,
             refused=None,
             changes=[*_facts(chosen).get("changes", []), {**change, "card_id": str(card["id"])}],
-            standing=scene.standing(_facts(chosen), card),
+            standing=scene.baseline(_facts(chosen), card),
         )
 
     if shown is None:

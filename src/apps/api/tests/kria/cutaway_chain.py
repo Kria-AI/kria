@@ -319,8 +319,8 @@ def make_it_a_voiceover(
 def offer_joke(
     world: Cutaways, quote: str = JOKE_SETUP, prompt: str = JOKE_PROMPT, mode: str = "punchline"
 ) -> dict[str, Any]:
-    """What chat stores when it offers a clip for ``quote`` (`cutaway_chat.run`): the phone's card
-    then sends only the returned words and second."""
+    """What chat stores when it offers a clip for ``quote`` (`cutaway_chat.run`). Returns what the
+    phone's card sends: the words, the second and the card's own cutaway id."""
     from app.agents.cutaway_prompt import PROMPT_VERSION
     from app.models import CreationThread
     from app.services import cutaways

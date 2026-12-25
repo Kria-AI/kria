@@ -71,8 +71,10 @@ struct CutawayLeaving: Equatable, Sendable {
     var body: [String: JSONValue] { ["left_take_id": .string(takeID), "left_trim_s": .number(trimS)] }
 }
 
+/// KRI-1826: words carry the card's own cutaway id, so the card buys only the clip it names (a joke after the words, or
+/// the clip over them), whichever the chat offered last.
 enum CutawayAsk: Equatable, Sendable {
-    case words(String, saidAt: Double)
+    case words(String, saidAt: Double, card: String)
     case cutaway(String)
 }
 
@@ -175,13 +177,14 @@ extension KriaAPI {
     }
     func quoteCutaway(itemID: String, _ ask: CutawayAsk) async throws -> CutawayQuote {
         let body: [String: JSONValue] = switch ask {
-        case .words(let quote, let saidAt): ["quote": .string(quote), "said_at_s": .number(saidAt)]
+        case .words(let quote, let saidAt, let card): ["quote": .string(quote), "said_at_s": .number(saidAt), "cutaway_id": .string(card)]
         case .cutaway(let id): ["cutaway_id": .string(id)]
         }
         return try await cutaway(itemID, "/quote", body)
     }
     func makeCutaway(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway {
-        try await cutaway(itemID, "", ["quote": .string(quote.quote), "said_at_s": .number(quote.saidAt), "digest": .string(quote.digest)])
+        try await cutaway(itemID, "", ["quote": .string(quote.quote), "said_at_s": .number(quote.saidAt), "cutaway_id": .string(quote.cutawayID),
+                                       "digest": .string(quote.digest)])
     }
     func makeCutawayTake(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway {
         try await cutaway(itemID, "/\(quote.cutawayID)/takes", ["digest": .string(quote.digest)])

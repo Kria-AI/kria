@@ -1683,9 +1683,9 @@ def test_c59_a_malformed_trim_is_refused_and_nothing_moves(world, sent, route):
 
 
 # ── A visual joke timed to the punchline (KRI-1826) ──────────────────────────
-# Failure list: docs/pipelines/generated-scenes.md, "A joke after the punchline", rows P1 to P16.
+# Failure list: docs/pipelines/generated-scenes.md, "A joke after the punchline", rows P1 to P22.
 # A joke is offered by chat (`cutaway_chain.offer_joke` stores what chat stores); the phone's card
-# then sends only the words and the second.
+# then sends the words, the second and its own cutaway id.
 
 SETUP = cutaway_chain.JOKE_SETUP
 JOKE = cutaway_chain.JOKE
@@ -1750,19 +1750,18 @@ def test_p7_a_joke_and_a_cover_on_the_same_words_are_two_clips(joke):
 COVER_PROMPT = "A ball rolls slowly over wet grass at dusk, vertical framing, no text."
 
 
-def test_p7_each_card_buys_its_own_clip_whichever_chat_offered_last(joke):
-    cover_sent = cutaway_chain.offer_joke(joke, mode="cover", prompt=COVER_PROMPT)
-    cover = joke.ok("/quote", _card(cover_sent))
-    joke_sent = cutaway_chain.offer_joke(joke)  # she then asks for a joke on the same words
-    assert joke.ok("/quote", _card(cover_sent)) == cover
-    card = _tap(joke, cover)
-    assert card["cutaway_id"] == cover_sent["cutaway_id"]
-    assert [r["payload"]["prompt"] for r in joke.fake.submits] == [COVER_PROMPT]
-    punch = _tap(joke, joke.ok("/quote", _card(joke_sent)))
-    assert punch["cutaway_id"] == joke_sent["cutaway_id"] != cover_sent["cutaway_id"]
-    assert joke.fake.submits[-1]["payload"]["prompt"] == cutaway_chain.JOKE_PROMPT
-    modes = [op.request_metadata["cutaway"].get("mode", "cover") for op in joke.operations()]
-    assert modes == ["cover", "punchline"]
+@pytest.mark.parametrize(("first", "second"), [("cover", "punchline"), ("punchline", "cover")])
+def test_p7_a_card_buys_its_own_clip_after_chat_offers_the_other(joke, first, second):
+    prompts = {"cover": COVER_PROMPT, "punchline": cutaway_chain.JOKE_PROMPT}
+    card_sent = cutaway_chain.offer_joke(joke, mode=first, prompt=prompts[first])
+    cached = joke.ok("/quote", _card(card_sent))
+    newer = cutaway_chain.offer_joke(joke, mode=second, prompt=prompts[second])
+    assert newer["cutaway_id"] != card_sent["cutaway_id"]
+    assert joke.ok("/quote", _card(card_sent)) == cached
+    assert _tap(joke, cached)["cutaway_id"] == card_sent["cutaway_id"]
+    assert [r["payload"]["prompt"] for r in joke.fake.submits] == [prompts[first]]
+    (op,) = joke.operations()
+    assert op.request_metadata["cutaway"].get("mode", "cover") == first
 
 
 def test_p7_words_alone_never_buy_a_joke(joke):
@@ -1873,8 +1872,7 @@ def test_p10_another_version_of_a_joke_keeps_the_window_and_the_prompt(joke):
 def test_p15_a_joke_chat_never_wrote_buys_nothing(joke):
     offer = _joke_offer(joke, prompt="")
     assert offer["start_s"] == pytest.approx(8.6)
-    body = {"quote": offer["quote"], "said_at_s": offer["said_at_s"], "digest": offer["digest"]}
-    assert joke.refused("", body) == "joke_not_written"
+    assert joke.refused("", {**_card(offer), "digest": offer["digest"]}) == "joke_not_written"
     assert joke.fake.submits == [] and joke.operations() == []
 
 

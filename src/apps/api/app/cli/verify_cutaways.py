@@ -956,16 +956,15 @@ def voiceover_tr(run: Run, _args: argparse.Namespace) -> None:
 
 def punchline_tr(run: Run, _args: argparse.Namespace) -> None:
     """KRI-1826: a joke after "beyninin içinde ot olması", offered by chat, made from the phone's
-    words-only card, with her smile after it."""
+    card (its words, second and own cutaway id), with her smile after it."""
     from tests.kria import cutaway_chain
 
     with _cutaway_edit(run, cutaway_chain.JOKE) as world:
         before = world.saved_recipe()
         sent = cutaway_chain.offer_joke(world)
-        offer = world.ok("/quote", {"quote": sent["quote"], "said_at_s": sent["said_at_s"]})
+        offer = world.ok("/quote", sent)
         run.evidence["quote"] = offer
-        body = {"quote": offer["quote"], "said_at_s": offer["said_at_s"], "digest": offer["digest"]}
-        card = world.ok("", body)
+        card = world.ok("", {**sent, "digest": offer["digest"]})
         world.work()
         card = world.ok(f"/{card['cutaway_id']}/poll")
         run.evidence["cutaway"] = card

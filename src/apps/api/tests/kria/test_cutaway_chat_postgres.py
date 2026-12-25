@@ -757,7 +757,7 @@ async def test_h20_asking_again_keeps_the_newest_prompt_after_jsonb_reload(world
         assert offers[cutaway_id]["prompt"].startswith("Second")
         assert cutaways.newest_offer_for(state, cutaway_id)["prompt"].startswith("Second")
         stored = cutaways.stored_prompt(db, world.edit.user_id, world.edit.item_id, cutaway_id)
-        assert stored is not None and stored.startswith("Second")
+        assert stored is not None and stored.text.startswith("Second")
     token = bind_sending_build(99)
     set_client_features("sceneSets,generatedCutaways")
     try:

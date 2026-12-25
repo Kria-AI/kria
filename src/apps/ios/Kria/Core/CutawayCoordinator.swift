@@ -215,7 +215,7 @@ import Foundation
             guard cutaways[offer.cutawayID] == nil else { return }
         }
         do {
-            let quote = try await send { try await $0.client.quoteCutaway(itemID: $0.itemID, .words(offer.quote, saidAt: offer.saidAt)) }
+            let quote = try await send { try await $0.client.quoteCutaway(itemID: $0.itemID, .words(offer.quote, saidAt: offer.saidAt, card: offer.cutawayID)) }
             guard !Task.isCancelled else { return }
             quotes[offer.cutawayID] = quote
             problems[offer.cutawayID] = problem

@@ -222,6 +222,10 @@ GENERATED_CUTAWAYS_PROTOCOL = 78
 # Edit a spoken montage while preserving the separate voice and photo tracks.
 SPEECH_MONTAGE_EDITOR_PROTOCOL = 79
 
+# KRI-1826: the first build whose clip card quotes and buys with its own cutaway id, so a card buys
+# only the clip its id names. The clip routes and chat clips need it (`cutaways.build_ok`).
+CUTAWAY_CARD_ID_PROTOCOL = 80
+
 
 def chat_caption_size_max_px() -> int:
     """The largest caption size chat may set for the build that sent the message (KRI-1779).

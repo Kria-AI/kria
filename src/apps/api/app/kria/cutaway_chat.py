@@ -13,10 +13,12 @@ The ask is no draft edit and never pays. A turn only starts an offer:
    the later quote digest stays stable, and posts one ``cutaway_offer`` event. Make clip is
    still the paid step.
 
-A joke (``mode: "punchline"``, KRI-1826) quotes the setup phrase and plays after it. ``run``
-asks the writer for a metaphor and posts its pitch as a status line before the card, for her
-tone review; a writer that finds no clean joke posts a sentence and no card. Rejecting the idea
-is asking again: the newest offer's prompt is the one quoted, and nothing is paid before Make clip.
+A joke (``mode: "punchline"``, KRI-1826) quotes the setup phrase and plays after it. The turn
+says a joke will be written; ``run`` asks the writer for a metaphor and posts, before the card, a
+status line for her tone review with what fal gets in her language (``cutaway_prompt.joke_for``:
+the prompt itself in English, else its checked pitch). A writer that finds no clean joke posts a
+sentence and no card. Rejecting the idea is asking again: the newest offer's prompt is the one
+quoted, and nothing is paid before Make clip.
 
 Gate (``view``): ``cutaways.available``, a Talking or Voiceover host, and ``cutaways.build_ok``
 on the sending build. Closed: no ``cutaway`` family and no ``cutaways`` section, so the
@@ -454,8 +456,8 @@ async def check(
         if mode == "punchline":
             sentences.append(
                 say(
-                    en="I can make a joke clip right after those words.",
-                    tr="Bu sözlerden hemen sonra bir şaka klibi yapabilirim.",
+                    en="I'll write a joke clip for right after those words.",
+                    tr="Bu sözlerden hemen sonrası için bir şaka klibi yazacağım.",
                 )
             )
             continue

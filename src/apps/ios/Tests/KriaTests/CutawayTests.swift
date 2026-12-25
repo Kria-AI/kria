@@ -76,6 +76,24 @@ import XCTest
         XCTAssertTrue(CutawayOffer.offers(in: [try event(4)], itemID: nil).isEmpty)
     }
 
+    /// KRI-1826: a joke card and a clip card can sit on the same words, so each names itself with its own cutaway id.
+    func testD28TheCardQuotesAndBuysWithItsOwnCutawayID() async throws {
+        let bodies = CutawaySentBodies()
+        defer { NativeEditorURLProtocol.handler = nil }
+        let quoted = try JSONSerialization.data(withJSONObject: ["cutaway_id": Self.id, "quote": "I scored 12 goals", "said_at_s": 9.8,
+                                                                  "digest": Self.digest, "start_s": 8.8, "length_s": 2.0] as [String: Any])
+        NativeEditorURLProtocol.handler = { request in Self.answer(request, with: quoted, recordingInto: bodies) }
+        let api = NativeEditorTestSupport.api()
+        let quote = try await api.quoteCutaway(itemID: "item", .words("I scored 12 goals", saidAt: 9.8, card: Self.id))
+        let made = try JSONSerialization.data(withJSONObject: ["cutaway": true, "cutaway_id": Self.id, "quote": "I scored 12 goals",
+            "pending": true, "needs_review": false, "active_take_id": NSNull(), "card_id": NSNull(), "start_s": NSNull(), "end_s": NSNull(),
+            "undo_change_id": NSNull(), "takes": [Self.take(Self.first, "making")]] as [String: Any])
+        NativeEditorURLProtocol.handler = { request in Self.answer(request, with: made, recordingInto: bodies) }
+        _ = try await api.makeCutaway(itemID: "item", quote)
+        XCTAssertEqual(bodies.all, ["cutaway_id=\(Self.id) quote=I scored 12 goals said_at_s=9.8",
+                                    "cutaway_id=\(Self.id) digest=\(Self.digest) quote=I scored 12 goals said_at_s=9.8"])
+    }
+
     func testD8EveryRefusalShowsTheServersSentence() async {
         defer { NativeEditorURLProtocol.handler = nil }
         let cases: [(Int, String)] = [(403, "generated_media_consent_required"), (404, "not_found"), (409, "no_room"), (409, "a_future_code")]
@@ -85,7 +103,7 @@ import XCTest
                 return (status, try JSONSerialization.data(withJSONObject: ["detail": ["code": code, "message": "The server says \(code)."]]))
             }
             do {
-                _ = try await NativeEditorTestSupport.api().quoteCutaway(itemID: "item", .words("I scored 12 goals", saidAt: 9.8))
+                _ = try await NativeEditorTestSupport.api().quoteCutaway(itemID: "item", .words("I scored 12 goals", saidAt: 9.8, card: Self.id))
                 XCTFail("\(code) is a refusal")
             } catch {
                 XCTAssertEqual(CutawayProblem(error), .refused(code: code, message: "The server says \(code)."))
@@ -458,7 +476,7 @@ final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
     func cutaways(itemID: String) async throws -> [Cutaway] { record("list"); return try lock.withLock { try next(&lists) } }
     func quoteCutaway(itemID: String, _ ask: CutawayAsk) async throws -> CutawayQuote {
         switch ask {
-        case .words(_, let saidAt): record("quote words \(saidAt)")
+        case .words(_, let saidAt, _): record("quote words \(saidAt)")
         case .cutaway(let id): record("quote \(id)")
         }
         return try lock.withLock {

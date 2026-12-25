@@ -315,6 +315,18 @@ def test_m7_an_unusable_pitch_is_no_joke_for_a_german_speaker(pitch):
     assert joke_for(SETUP, GRASS, pitch, "de") is None
 
 
+@pytest.mark.parametrize(
+    ("language", "pitch"),
+    [
+        ("tr", "Masadaki kafa şeklinde cam bir kavanozdan yemyeşil çimenler fışkırıyor."),
+        ("de", "Aus einem Glas in Kopfform auf dem Tisch sprießt grünes Gras."),
+    ],
+)
+def test_m7_a_clean_pitch_in_her_language_is_what_she_reviews(language, pitch):
+    joke = joke_for(SETUP, GRASS, pitch, language)
+    assert joke is not None and (joke.prompt, joke.pitch) == (GRASS, pitch)
+
+
 @pytest.mark.parametrize("language", ["en", "en-US", ""])
 def test_m7_an_english_speaker_reviews_the_prompt_fal_gets(language):
     joke = joke_for(SETUP, GRASS, "A jar with Messi's hair.", language)
