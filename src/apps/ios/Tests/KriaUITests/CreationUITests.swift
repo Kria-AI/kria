@@ -590,7 +590,9 @@ final class CreationUITests: XCTestCase {
         let drags: [(hold: TimeInterval, speed: XCUIGestureVelocity, overshoot: CGFloat, wait: TimeInterval)] = [
             (0.4, .slow, 0, 0.2),
             (0.6, .slow, 12, 0.8),
-            (0.15, .fast, 0, 0.2),
+            // Past the start, not to it: a fast drag moves about one "al" per touch update and the last one can get lost,
+            // in a plain text field too (KRI-1909).
+            (0.15, .fast, 14, 0.2),
             (0.25, .slow, 4, 0.6),
         ]
         for drag in drags {
