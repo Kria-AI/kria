@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.105.0] - 2026-12-25
+
+### Fixed
+- test(ios): the quick caret drag goes past the start of the prompt (KRI-1909) (#2914) <!-- release-pr: 2914 -->
+
 ## [0.92.104.0] - 2026-12-25
 
 ### Changed
