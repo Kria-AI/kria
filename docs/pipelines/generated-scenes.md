@@ -1382,6 +1382,16 @@ id. Removing the clip removes the sound.
 | J9 | A phone saves an old card after a rejection, without the group | The joke does not come back |
 | J10 | Another account, an older app, effect 10 closed, a Voiceover | 404, 426, `unavailable`, `needs_speaker` |
 | J11 | An ordinary clip | No new field in the edit, the project or the plan |
+| J12 | The ideas, the clips, the project or the project list is read | No prompt in any answer (chat's stored offers included) |
+| J13 | A chat turn holds the draft while she says no or adds a cue | `busy`, and nothing changes |
+| J14 | An app with clips but without `punchlineClips` opens an edit with a joke | It reads and polls it like any clip |
+
+An idea is `{idea_id, cutaway_id, quote, said_at_s, object, action, status, by, basis, starts_at_s, reaction_at_s,
+reason}`. Every cutaway answer has `punchline`, null for an ordinary clip: `{idea_id, object, action, shows: "clip" |
+"speaker", reason, earliest_start_s, reaction_at_s, basis, cue_id, cue_sound_effect_id}`. `starts_at_s`,
+`earliest_start_s` and `reaction_at_s` are seconds of the video. The refusals are 409 with a sentence, like the
+others: `idea_not_found`, `idea_not_approved`, `idea_rejected`, `idea_not_allowed`, `idea_unavailable`,
+`too_many_ideas`, `needs_speaker`, `joke_too_short`, `reaction_out_of_range`, `cue_needs_clip`, `sound_unavailable`.
 
 Not built: chat does not propose jokes yet. An open timeline with more than one source knows only the
 first take's words, so a joke on a later take goes back to the speaker at that Save.

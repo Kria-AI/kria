@@ -11,6 +11,9 @@ J8  the creator's own reaction moves the clip and is held to its bounds.
 J9  a phone that posts an old card after a rejection does not bring the joke back.
 J10 other accounts, old builds and a closed effect 10 get nothing; Voiceover says why.
 J11 a plain clip has no joke fields and its card has no group.
+J12 no answer returns the prompt: not the ideas, the clips, the project or the project list.
+J13 a chat turn that holds the draft refuses a no and a cue, and nothing changes.
+J14 an app that knows clips but not jokes reads and polls one like any clip.
 """
 
 from __future__ import annotations
@@ -21,9 +24,10 @@ import pytest
 
 from app.agents.punchline_idea import PunchlineIdeaOutput, joke_prompt
 from app.config import settings
-from app.database import sync_session
+from app.database import engine, sync_session
+from app.kria import cutaway_chat
 from app.models import CreationThread, Job
-from app.services import punchline
+from app.services import phone_talking_range, punchline
 from tests.fixtures.fake_fal import fake_clip
 from tests.kria import cutaway_chain
 from tests.kria import scene_set_chain as chain
@@ -177,6 +181,13 @@ def test_j4_her_own_cut_moves_the_joke_with_the_words(world, monkeypatch, arrang
     card = world.add_cue(world.make_joke())
     world.save()
     slots = world.slots(arranged=arranged)
+    ranges = []
+    commit = phone_talking_range.prepare_phone_talking_range_commit
+    monkeypatch.setattr(
+        phone_talking_range,
+        "prepare_phone_talking_range_commit",
+        lambda *a, **k: ranges.append(1) or commit(*a, **k),
+    )
     if cut == "before":
         slots[0]["in_s"], slots[0]["duration_s"] = 2.0, slots[0]["duration_s"] - 2.0
         end = card["end_s"] - 2.0
@@ -189,6 +200,7 @@ def test_j4_her_own_cut_moves_the_joke_with_the_words(world, monkeypatch, arrang
     recipe, rows = world.save(
         timeline_slots=slots, **({"editor_state_version": 2} if arranged else {})
     )
+    assert bool(ranges) is not arranged
     mine = [r for r in rows["media_overlays"] if r["id"] == card["card_id"]]
     if end is None:
         assert not mine and not world.joke_media(recipe) and not rows["sound_effects"]
@@ -366,3 +378,48 @@ def test_j11_a_plain_clip_is_as_before(world):
         assert "cutaway_ideas" not in db.get(CreationThread, world.edit.thread_id).state
     _, rows = world.save()
     assert all("effect_group_id" not in r for r in rows["media_overlays"])
+
+
+def test_j12_no_answer_returns_the_prompt(world, monkeypatch):
+    monkeypatch.setattr(settings, "kria_runtime_v2_enabled", True)
+    card = world.make_joke()
+    with sync_session() as db:  # what chat keeps for an offer it made
+        thread = db.get(CreationThread, world.edit.thread_id)
+        thread.state = {**thread.state, cutaway_chat.STATE_KEY: {"x": {"prompt": GRASS.object_en}}}
+        db.commit()
+    asks = [
+        ("GET", f"/plan-items/{world.edit.item_id}/cutaways/ideas"),
+        ("GET", f"/plan-items/{world.edit.item_id}/cutaways"),
+        ("POST", f"/plan-items/{world.edit.item_id}/cutaways/{card['cutaway_id']}/poll"),
+        ("GET", f"/creation-threads/{world.edit.thread_id}"),
+        ("GET", f"/creation-threads/{world.edit.thread_id}?projection=full"),
+        ("GET", "/creation-threads"),
+    ]
+    for method, path in asks:
+        engine.sync_engine.dispose(close=False)  # its connections belong to the last event loop
+        answer = world.http(method, path)
+        assert answer.status_code == 200, answer.text
+        assert GRASS.object_en not in answer.text, path
+
+
+def test_j13_a_chat_turn_holds_the_joke(world, monkeypatch):
+    card = world.make_joke()
+    path = f"/ideas/{card['punchline']['idea_id']}"
+    monkeypatch.setattr("app.services.intent_review_fence.thread_busy", lambda *_a, **_k: True)
+    assert world.refused(f"{path}/reject") == "busy"
+    body = {"sound_effect_id": world.sound_id}
+    assert world.refused(f"/{card['cutaway_id']}/cue", body) == "busy"
+    assert world.ok("/ideas", method="GET")["ideas"][0]["status"] == "approved"
+    assert world.poll(card)["card_id"] == card["card_id"]
+    assert not world.draft_payload().get("sound_effects")
+
+
+def test_j14_an_app_without_jokes_reads_one_like_any_clip(world):
+    card = world.make_joke()
+    world.features = "sceneSets,generatedCutaways"
+    assert (world.poll(card)["card_id"], world.poll(card)["pending"]) == (card["card_id"], False)
+    world.cut([(0.0, 2.5), (5.9, 6.1), (7.1, chain.TAKE_S)])
+    assert world.every_cutaway()[0]["pending"]
+    after = world.poll(card)  # it asks again while a clip is pending, and that settles it
+    assert not after["pending"]
+    assert after["end_s"] == pytest.approx(card["end_s"] - 3.4)
