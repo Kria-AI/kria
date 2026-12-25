@@ -49,6 +49,8 @@ STORY_CONTEXT_FEATURE = "storyContext"
 GENERATED_CUTAWAYS_FEATURE = "generatedCutaways"
 # KRI-1826: the app shows a joke idea for approval, its reaction and its cue sound.
 PUNCHLINE_FEATURE = "punchlineClips"
+# KRI-1817: a build that reads and writes `effect_groups`. Any other build's Save keeps them.
+EFFECT_GROUPS_FEATURE = "effectGroups"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26

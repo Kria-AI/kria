@@ -5,7 +5,15 @@ from app.services.fal_fake import (
     FakeFal,
     fake_clip,
     fake_instrumental,
+    fake_two_frame_clip,
     truncated_clip,
 )
 
-__all__ = ["FAKE_FAL_KEY", "FakeFal", "fake_clip", "fake_instrumental", "truncated_clip"]
+__all__ = [
+    "FAKE_FAL_KEY",
+    "FakeFal",
+    "fake_clip",
+    "fake_instrumental",
+    "fake_two_frame_clip",
+    "truncated_clip",
+]

@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.101.0] - 2026-12-25
+
+### Changed
+- feat(api): make a clip from two frames and save the join (KRI-1818) (#2903) <!-- release-pr: 2903 -->
+
+## [0.92.100.0] - 2026-12-25
+
+### Changed
+- fix(api): a coming weekend, a coming date and German day pairs give no past search window (KRI-1915) (#2893) <!-- release-pr: 2893 -->
+
+## [0.92.99.0] - 2026-12-25
+
+### Fixed
+- fix(chat): words Kria writes on a video follow the video's language (KRI-1911) (#2899) <!-- release-pr: 2899 -->
+
+## [0.92.98.0] - 2026-12-25
+
+### Changed
+- feat(api): save a generated moment as an editable group (KRI-1817) (#2905) <!-- release-pr: 2905 -->
+
 ## [0.92.97.0] - 2026-12-25
 
 ### Changed

@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.scene_designer",
   "prompt_version": "",
-  "prompt_sha": "fd99e68585f4a6ec",
+  "prompt_sha": "fae630f602f5d5d6",
   "input": {
     "language": "tr",
     "prompt": "Ankara yolculuğumuzu çiz",

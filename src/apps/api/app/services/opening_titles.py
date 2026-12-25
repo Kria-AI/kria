@@ -132,6 +132,8 @@ class OpeningTitles:
     candidates: tuple[TitleCandidate, ...]
     opening_already_strong: bool
     first_sentence: TalkSentence | None
+    # The language the titles had to be in (`video_language`).
+    language: str = ""
 
 
 # ── Her talk ──────────────────────────────────────────────────────────────────────────
@@ -198,9 +200,13 @@ def _field(value: Any, name: str, default: Any = None) -> Any:
 
 
 def check_title(
-    idea: TitleIdea, sentences: Sequence[TalkSentence], *, language: str
+    idea: TitleIdea, sentences: Sequence[TalkSentence], *, language: str, translated: bool = False
 ) -> tuple[TitleCandidate | None, str | None]:
-    """``(candidate, None)`` when ``idea`` may be offered, else ``(None, reason)``."""
+    """``(candidate, None)`` when ``idea`` may be offered, else ``(None, reason)``.
+
+    ``translated``: she asked for a title in a language she does not speak on the video. It then
+    shares no words with its line, so only its numbers and its marked names are held to it.
+    """
     text = normalize_copy(idea.text).strip(" -–—·")
     if not text:
         return None, "empty"
@@ -216,9 +222,9 @@ def check_title(
     mine = loose_words(text)
     if any(any(ch.isdigit() for ch in word) and word not in said for word in mine):
         return None, "number_not_said"
-    if not _anchored(mine, said):
+    if not translated and not _anchored(mine, said):
         return None, "not_about_that_line"
-    if _invents_a_name(text, said, sentences, language=language):
+    if _invents_a_name(text, said, sentences, language=language, translated=translated):
         return None, "name_not_said"
     from app.services.suggestions.kinds.hook import is_bait, wrong_language  # noqa: PLC0415
 
@@ -235,7 +241,12 @@ def _has_quote(text: str) -> bool:
 
 
 def _invents_a_name(
-    text: str, said: set[str], talk: Sequence[TalkSentence], *, language: str
+    text: str,
+    said: set[str],
+    talk: Sequence[TalkSentence],
+    *,
+    language: str,
+    translated: bool = False,
 ) -> bool:
     """The title writes a name its cited sentences (``said``) do not say.
 
@@ -266,7 +277,7 @@ def _invents_a_name(
             if marked or (not starts_sentence and (not german or previous in _GERMAN_BEFORE_NAME)):
                 if word not in said:
                     return True
-            elif starts_sentence and word not in small and word not in said:
+            elif starts_sentence and not translated and word not in small and word not in said:
                 if len(word) < 3 or word[:4] not in stems:
                     if lower_case is None:
                         lower_case = _lower_case_words(talk)
@@ -315,7 +326,7 @@ def find_opening_titles(
     """
     first = sentences[0] if sentences else None
     if not sentences:
-        return OpeningTitles((), False, None)
+        return OpeningTitles((), False, None, language)
     try:
         request_in = OpeningTitleInput(
             sentences=[SpokenSentence(n=s.n, text=s.text) for s in sentences],
@@ -324,7 +335,7 @@ def find_opening_titles(
         )
     except ValueError as exc:
         log.warning("opening_title_input_invalid", error_type=type(exc).__name__)
-        return OpeningTitles((), False, first)
+        return OpeningTitles((), False, first, language)
     try:
         from app.agents._model_client import default_client  # noqa: PLC0415
         from app.agents._runtime import RunContext  # noqa: PLC0415
@@ -335,21 +346,27 @@ def find_opening_titles(
         )
     except Exception as exc:  # noqa: BLE001 - any failure means "ask the older question"
         log.warning("opening_title_failed", error_type=type(exc).__name__)
-        return OpeningTitles((), False, first)
+        return OpeningTitles((), False, first, language)
     return checked_titles(output, sentences, language=language)
 
 
 def checked_titles(
     output: OpeningTitleOutput, sentences: Sequence[TalkSentence], *, language: str
 ) -> OpeningTitles:
-    """The model's answer through `check_title`, de-duplicated, capped."""
+    """The model's answer through `check_title`, de-duplicated, capped. ``language`` is the
+    video's; the one she asked for, as the model read her message, wins over it."""
+    from app.services.video_language import video_language  # noqa: PLC0415
+
+    spoken = video_language(spoken=(language,))
+    wanted = video_language(asked=output.asked_language, spoken=(language,))
+    translated = bool(spoken) and wanted != spoken
     strong = output.opening_already_strong
     cap = 2 if strong else MAX_CANDIDATES
     kept: list[TitleCandidate] = []
     seen_text: set[str] = set()
     seen_span: set[tuple[int, int]] = set()
     for idea in output.candidates:
-        candidate, reason = check_title(idea, sentences, language=language)
+        candidate, reason = check_title(idea, sentences, language=wanted, translated=translated)
         if candidate is None:
             log.info("opening_title_dropped", reason=reason)
             continue
@@ -363,7 +380,7 @@ def checked_titles(
         kept.append(candidate)
         if len(kept) == cap:
             break
-    return OpeningTitles(tuple(kept), strong, sentences[0] if sentences else None)
+    return OpeningTitles(tuple(kept), strong, sentences[0] if sentences else None, wanted)
 
 
 # ── The question ──────────────────────────────────────────────────────────────────────

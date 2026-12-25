@@ -59,6 +59,7 @@ from app.routes.generative_jobs import (
 )
 from app.schemas.edit_proposal import MAX_PROPOSAL_DURATION_S
 from app.schemas.editor_window import EDITOR_MIN_CLIP_S, below_editor_minimum
+from app.services import effect_groups
 from app.services.clip_facts import assignment_facts, facts_for_prompt
 from app.services.editor_limits import MAX_EDITOR_OPS, MOTION_FPS
 from app.services.kria_editor_ops_diff import (
@@ -3137,6 +3138,11 @@ def project_editor_draft(
         derived = derived_phone_overlays(job, projected)
         if derived is not None:
             projected["media_overlays"] = derived
+    if groups := effect_groups.standing(payload, projected):
+        rows = effect_groups.variant_rows(projected)
+        projected[effect_groups.KEY] = effect_groups.settled(groups, rows)
+    else:
+        projected.pop(effect_groups.KEY, None)
     if isinstance(payload.get("phone_timed_cards"), list):
         # The cards a photo placement turn wrote (an empty list is "no cards"), so the next turn
         # and an undo read the draft's cards, not the saved edit's.
@@ -3236,6 +3242,8 @@ _STATE_DROP_KEYS = frozenset(
         "retry_guided_revision",
         "guided_revision",
         "guided_revision_number",
+        # KRI-1817: a turn keeps the draft's own groups (`effect_groups.carried`).
+        "effect_groups",
     }
 )
 
@@ -3570,6 +3578,15 @@ def _rebased_on_head(
     )
 
 
+def _keeping_groups(base: EditorBase, job: Any, variant: dict[str, Any], head: Any) -> EditorBase:
+    """The phone's lanes never name the generated moments (KRI-1817): they stay the head's."""
+    fresh = fresh_editor_head_payload(head, variant, job)
+    prior = effect_groups.carried(base.prior_payload, fresh, variant)
+    if prior == base.prior_payload:
+        return base
+    return base._replace(projected=project_editor_draft(variant, prior, job), prior_payload=prior)
+
+
 def resolve_editor_base(
     job: Any,
     variant: dict[str, Any],
@@ -3616,9 +3633,10 @@ def resolve_editor_base(
         try:
             rebased = _rebased_on_head(job, variant, head, client_state, seen_draft)
             if rebased is not None:
-                return rebased
+                return _keeping_groups(rebased, job, variant, head)
             prior = client_state_payload(client_state)
-            return EditorBase(project_editor_draft(variant, prior, job), prior, "client_state")
+            base = EditorBase(project_editor_draft(variant, prior, job), prior, "client_state")
+            return _keeping_groups(base, job, variant, head)
         except EditorStateUnsavedEditsError:
             raise
         except Exception as exc:  # noqa: BLE001 - client state is untrusted input
