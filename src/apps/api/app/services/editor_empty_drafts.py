@@ -33,6 +33,7 @@ from app.kria.editor_head import (
     variant_baseline,
 )
 from app.models import CreationThread, CreatorEditDraft, Job, PlanItem
+from app.services import effect_groups
 from app.services.phone_editor import _StagedJob
 
 log = structlog.get_logger()
@@ -89,6 +90,7 @@ _DIRECT_SECTIONS = (
     "text_elements_materialized_from",
     "geometry_materialized_at_version",
     "ai_text_tombstones",
+    effect_groups.KEY,
 )
 
 
@@ -547,6 +549,7 @@ def prepare_empty_editor_sections(
         "guided_revision_number",
         "copilot_receipt_ids",
         "accepted_suggestion_ids",
+        effect_groups.KEY,
     ):
         relevant.pop(key, None)
     flags = {key: False for key in EditorCommitSections.model_fields}

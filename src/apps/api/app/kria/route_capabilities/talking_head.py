@@ -92,6 +92,7 @@ FIELD_HANDLING: dict[str, Handling] = {
     "direction": NotApplied(
         direction_line("fast_montage", "the video follows your speech", "video konuşmanı izliyor")
     ),
+    "on_camera_captions": NotApplied(lines.on_camera_only),
     "caption_style": NotApplied(lines.captions_always_on),
     "target_duration_s": NotApplied(
         stated_length("its length follows your speech", "uzunluğu konuşmanı takip ediyor")

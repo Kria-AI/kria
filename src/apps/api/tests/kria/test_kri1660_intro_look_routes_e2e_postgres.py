@@ -82,6 +82,7 @@ from app.services.creator_render_contract import CONTRACT_FIELD
 from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD
 from app.tasks import generative_build as gb
 from app.tasks.content_plan_build import dispatch_item_render_for
+from tests.kria.test_kri1660_intro_look_e2e_postgres import without_tile
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
 from tests.tasks.test_unified_montage_dispatch import harness  # noqa: F401 - pytest fixture
 from tests.tasks.test_user_song_montage_job import harness as _song_harness
@@ -572,12 +573,13 @@ def _video(job, variant_id: str = "narrated") -> tuple[dict, dict]:
     return variant, device_status(job, variant_id).request.recipe.model_dump(mode="json")
 
 
-@pytest.mark.parametrize("arm", ["just_the_title", "unanswered", "older_title"])
+@pytest.mark.parametrize("arm", ["just_the_title_without_a_tile", "unanswered", "older_title"])
 def test_every_other_answer_is_today_s_voiceover_video(monkeypatch, arm):
     user_id, thread_id, item_id, item = _seed("narrated")
     args = (monkeypatch, "narrated", user_id, thread_id, item)
-    if arm == "just_the_title":
+    if arm == "just_the_title_without_a_tile":
         chat = _run(_chat(*args, EN, pick_key=fit.PLAIN))
+        chat["strategy"] = without_tile(chat["strategy"])
     elif arm == "unanswered":
         chat = _run(_chat(*args, EN, pick_key=None))
         assert chat["asked"]["kind"] == CONFLICT_INTRO_LOOK
@@ -654,6 +656,9 @@ def test_the_voiceover_video_says_when_her_look_fit_nowhere(monkeypatch, arm):
     user_id, thread_id, item_id, item = _seed("narrated")
     tap = fit.PLAIN if arm == "just_the_title" else 0
     chat = _run(_chat(monkeypatch, "narrated", user_id, thread_id, item, EN, pick_key=tap))
+    if arm == "face_fills_the_frame":
+        # A look with a tile is drawn there whatever is behind it (KRI-1912's own tests).
+        chat["strategy"] = without_tile(chat["strategy"])
     plan, candidates, owner = _dispatch("narrated", item_id, thread_id, chat["strategy"])
     faces = (
         [{"box": (0.01, 0.01, 0.99, 0.99), "start_s": 0.0, "end_s": 60.0, "kind": "face"}]
@@ -674,26 +679,12 @@ def test_the_voiceover_video_says_when_her_look_fit_nowhere(monkeypatch, arm):
 # -- the montage writers -----------------------------------------------------------------------
 
 
-def _montage(
-    monkeypatch,
-    harness,  # noqa: F811
-    plan: dict,
-    candidates: dict,
-    owner,
-    faces=(),
-    frames=(),
-    title=None,
-    orientation="portrait",
-) -> object:
-    """The real unified planner and guided writer over the dispatched pins, ``faces`` (canvas
-    space) sampled on her clips."""
+def _sampled(monkeypatch, faces, frames) -> None:
+    """The guided writer's proxy sampler: ``faces`` (canvas space) and one grey frame."""
     from app.pipeline import phone_guided_text_placement as placement
     from app.pipeline import phone_text_background as background
     from app.pipeline.render_geometry import NormalizedBox, ProtectedRegion
-    from app.services import phone_text_styling as styling
 
-    job, _snapshot, session, _bindings, _plain = harness()
-    session.get = lambda *_a, **_k: SimpleNamespace(user_id=owner)
     regions = [ProtectedRegion(0.0, 60.0, NormalizedBox(*box), kind="face") for box in faces]
     moment = SimpleNamespace(output_start_s=0.0, output_end_s=60.0, source_crop=None)
 
@@ -709,6 +700,26 @@ def _montage(
     monkeypatch.setattr(
         background, "sample_background", lambda *_a, **_k: frames[0] if frames else None
     )
+
+
+def _montage(
+    monkeypatch,
+    harness,  # noqa: F811
+    plan: dict,
+    candidates: dict,
+    owner,
+    faces=(),
+    frames=(),
+    title=None,
+    orientation="portrait",
+) -> object:
+    """The real unified planner and guided writer over the dispatched pins, ``faces`` (canvas
+    space) sampled on her clips."""
+    from app.services import phone_text_styling as styling
+
+    job, _snapshot, session, _bindings, _plain = harness()
+    session.get = lambda *_a, **_k: SimpleNamespace(user_id=owner)
+    _sampled(monkeypatch, faces, frames)
     monkeypatch.setattr(styling, "select_fonts", lambda *_a, **_k: {})
     pins = {key: copy.deepcopy(plan[key]) for key in _PINS if key in plan}
     job.assembly_plan = {**job.assembly_plan, **pins}
@@ -819,13 +830,14 @@ def test_her_tapped_look_opens_the_montage(monkeypatch, harness, title, orientat
         output.write_text(json.dumps(fixture, indent=2) + "\n")
 
 
-@pytest.mark.parametrize("arm", ["just_the_title", "unanswered", "older_title"])
+@pytest.mark.parametrize("arm", ["just_the_title_without_a_tile", "unanswered", "older_title"])
 @pytest.mark.parametrize("orientation", ["portrait", "landscape"])
 def test_every_other_answer_is_today_s_montage(monkeypatch, harness, arm, orientation):  # noqa: F811
     user_id, thread_id, item_id, item = _seed("montage", orientation)
     args = (monkeypatch, "montage", user_id, thread_id, item)
-    if arm == "just_the_title":
+    if arm == "just_the_title_without_a_tile":
         chat = _run(_chat(*args, EN, pick_key=fit.PLAIN))
+        chat["strategy"] = without_tile(chat["strategy"])
     elif arm == "unanswered":
         chat = _run(_chat(*args, EN, pick_key=None))
         assert chat["asked"]["kind"] == CONFLICT_INTRO_LOOK
@@ -865,7 +877,11 @@ def test_a_face_that_fills_her_clips_keeps_the_montage_title_and_says_so(
     user_id, thread_id, item_id, item = _seed("montage", orientation)
     chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, EN, pick_key=0))
     plan, candidates, owner = _dispatch(
-        "montage", item_id, thread_id, chat["strategy"], orientation=orientation
+        "montage",
+        item_id,
+        thread_id,
+        without_tile(chat["strategy"]),
+        orientation=orientation,
     )
     job = _montage(
         monkeypatch,
@@ -923,14 +939,14 @@ def _lipsync(
     owner,
     sync="lipsync",
     orientation="portrait",
+    faces=(),
+    frames=(),
 ) -> object:
     """The real song planner (lip-sync, or ``sync="background"``: the unified planner on her
     song) and guided writer over the dispatched pins."""
     from contextlib import contextmanager
     from unittest.mock import Mock
 
-    from app.pipeline import phone_guided_text_placement as placement
-    from app.pipeline import phone_text_background as background
     from app.services import phone_text_styling as styling
     from tests.pipeline.user_song_helpers import confident
 
@@ -948,10 +964,7 @@ def _lipsync(
         yield session
 
     monkeypatch.setattr(gb, "_sync_session", sessions)
-    monkeypatch.setattr(
-        placement, "build_phone_face_sampler", lambda *_a, **_k: lambda *_b: ([], {})
-    )
-    monkeypatch.setattr(background, "sample_background", lambda *_a, **_k: None)
+    _sampled(monkeypatch, faces, frames)
     monkeypatch.setattr(styling, "select_fonts", lambda *_a, **_k: {})
     pins = {key: copy.deepcopy(plan[key]) for key in _PINS if key in plan}
     job.assembly_plan = {**job.assembly_plan, **pins}
@@ -993,10 +1006,12 @@ def test_her_tapped_look_opens_the_song_video(monkeypatch, song_harness, route, 
     assert " ".join(row["text"] for row in rows) == title
 
 
-def test_just_the_title_is_today_s_lip_sync_video(monkeypatch, song_harness):
+def test_just_the_title_without_a_tile_is_today_s_lip_sync_video(monkeypatch, song_harness):
     user_id, thread_id, item_id, item = _seed("lipsync")
     chat = _run(_chat(monkeypatch, "lipsync", user_id, thread_id, item, EN, pick_key=fit.PLAIN))
-    plan, candidates, owner = _dispatch("lipsync", item_id, thread_id, chat["strategy"])
+    plan, candidates, owner = _dispatch(
+        "lipsync", item_id, thread_id, without_tile(chat["strategy"])
+    )
     assert pick.INTRO_SCENE_ASK_FIELD not in plan
     control_plan, control_candidates, control_owner = _control(monkeypatch, "lipsync", EN)
     video = _video(_lipsync(monkeypatch, song_harness, plan, candidates, owner), "guided_story")

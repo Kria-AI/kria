@@ -419,6 +419,14 @@ class JourneyRegistryTests(unittest.TestCase):
     def test_offline_batch_covers_marked_steps_the_workflow_no_longer_names(self):
         workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
         self.assertIn("journey_registry.py offline-batch", workflow)
+        offline = workflow.split("\n  journey-offline:\n", 1)[1].split(
+            "\n  journey-offline-batch:\n", 1
+        )[0]
+        batch = workflow.split("\n  journey-offline-batch:\n", 1)[1].split(
+            "\n  journey-native:\n", 1
+        )[0]
+        self.assertNotIn("journey_registry.py offline-batch", offline)
+        self.assertIn("journey_registry.py offline-batch", batch)
         self.assertEqual(registry.check(), [])
         for step in (
             "kri-215-learning-loop",

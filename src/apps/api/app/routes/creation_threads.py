@@ -513,6 +513,8 @@ class CreationCapabilitiesOut(BaseModel):
     scene_previews: bool = False
     # KRI-1817: the app may offer generated clips over her words (`/plan-items/{id}/cutaways`).
     cutaways: bool = False
+    # KRI-1834: why not, when `cutaways` is false (`effect_routing.UnavailableReason`); else null.
+    cutaways_unavailable: str | None = None
     # KRI-443: plan_block events follow Create and cancel-render is available.
     live_plan_review_enabled: bool = False
     # KRI-439: 2 = structured payloads, GET /plan, scoped turns and undo; 1 = the feed only.
@@ -4489,6 +4491,7 @@ async def capabilities(
 ) -> dict[str, Any]:
     native_device_only = bool(native_client and settings.ios_native_device_only_enabled)
     phone_enabled = settings.phone_rendering_for(user.id) or native_device_only
+    clips_missing = cutaways.unavailable_to(user.id, native_client, client_protocol)
     song_available = _user_song_available(
         user.id, client_protocol, native_device_only=native_device_only
     )
@@ -4682,7 +4685,8 @@ async def capabilities(
         "scene_sets": scene_set.capability(user.id, native_client, client_protocol),
         "scene_previews": scene_set.capability(user.id, native_client, client_protocol)
         and scene_alpha_client_supported(),
-        "cutaways": cutaways.capability(user.id, native_client, client_protocol),
+        "cutaways": clips_missing is None,
+        "cutaways_unavailable": clips_missing,
         "live_plan_review_enabled": bool(settings.live_plan_review_enabled),
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),

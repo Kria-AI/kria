@@ -99,7 +99,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 16.0,
+         "stroke_width": 0.0,
          "blur_layers": [
           {
            "alpha_power": 1,
@@ -107,11 +107,23 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.6274509803921569
+            "alpha": 0.45098039215686275
            },
-           "sigma": 12.0,
+           "sigma": 14.0,
            "dx": 0.0,
-           "dy": 6.0
+           "dy": 8.0
+          },
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.7843137254901961
+           },
+           "sigma": 3.0,
+           "dx": 0.0,
+           "dy": 2.0
           }
          ]
         }
@@ -178,7 +190,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 16.0,
+         "stroke_width": 0.0,
          "blur_layers": [
           {
            "alpha_power": 1,
@@ -186,11 +198,23 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.6274509803921569
+            "alpha": 0.45098039215686275
            },
-           "sigma": 12.0,
+           "sigma": 14.0,
            "dx": 0.0,
-           "dy": 6.0
+           "dy": 8.0
+          },
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.7843137254901961
+           },
+           "sigma": 3.0,
+           "dx": 0.0,
+           "dy": 2.0
           }
          ]
         }
@@ -302,7 +326,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 16.0,
+         "stroke_width": 0.0,
          "blur_layers": [
           {
            "alpha_power": 1,
@@ -310,11 +334,23 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.6274509803921569
+            "alpha": 0.45098039215686275
            },
-           "sigma": 12.0,
+           "sigma": 14.0,
            "dx": 0.0,
-           "dy": 6.0
+           "dy": 8.0
+          },
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.7843137254901961
+           },
+           "sigma": 3.0,
+           "dx": 0.0,
+           "dy": 2.0
           }
          ]
         }
@@ -424,7 +460,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 14.0,
+         "stroke_width": 0.0,
          "blur_layers": [
           {
            "alpha_power": 1,
@@ -432,11 +468,23 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.6274509803921569
+            "alpha": 0.45098039215686275
            },
-           "sigma": 12.0,
+           "sigma": 14.0,
            "dx": 0.0,
-           "dy": 6.0
+           "dy": 8.0
+          },
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.7843137254901961
+           },
+           "sigma": 3.0,
+           "dx": 0.0,
+           "dy": 2.0
           }
          ]
         }
@@ -533,7 +581,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 14.0,
+         "stroke_width": 0.0,
          "blur_layers": [
           {
            "alpha_power": 1,
@@ -541,11 +589,23 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.6274509803921569
+            "alpha": 0.45098039215686275
            },
-           "sigma": 12.0,
+           "sigma": 14.0,
            "dx": 0.0,
-           "dy": 6.0
+           "dy": 8.0
+          },
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.7843137254901961
+           },
+           "sigma": 3.0,
+           "dx": 0.0,
+           "dy": 2.0
           }
          ]
         }
@@ -627,7 +687,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 14.0,
+         "stroke_width": 0.0,
          "blur_layers": [
           {
            "alpha_power": 1,
@@ -635,11 +695,23 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.6274509803921569
+            "alpha": 0.45098039215686275
            },
-           "sigma": 12.0,
+           "sigma": 14.0,
            "dx": 0.0,
-           "dy": 6.0
+           "dy": 8.0
+          },
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.7843137254901961
+           },
+           "sigma": 3.0,
+           "dx": 0.0,
+           "dy": 2.0
           }
          ]
         }
@@ -749,7 +821,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 16.0,
+         "stroke_width": 0.0,
          "blur_layers": [
           {
            "alpha_power": 1,
@@ -757,11 +829,23 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.6274509803921569
+            "alpha": 0.45098039215686275
            },
-           "sigma": 12.0,
+           "sigma": 14.0,
            "dx": 0.0,
-           "dy": 6.0
+           "dy": 8.0
+          },
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.7843137254901961
+           },
+           "sigma": 3.0,
+           "dx": 0.0,
+           "dy": 2.0
           }
          ]
         }
@@ -858,7 +942,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 16.0,
+         "stroke_width": 0.0,
          "blur_layers": [
           {
            "alpha_power": 1,
@@ -866,11 +950,23 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.6274509803921569
+            "alpha": 0.45098039215686275
            },
-           "sigma": 12.0,
+           "sigma": 14.0,
            "dx": 0.0,
-           "dy": 6.0
+           "dy": 8.0
+          },
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.7843137254901961
+           },
+           "sigma": 3.0,
+           "dx": 0.0,
+           "dy": 2.0
           }
          ]
         }
@@ -952,7 +1048,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 16.0,
+         "stroke_width": 0.0,
          "blur_layers": [
           {
            "alpha_power": 1,
@@ -960,11 +1056,23 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.6274509803921569
+            "alpha": 0.45098039215686275
            },
-           "sigma": 12.0,
+           "sigma": 14.0,
            "dx": 0.0,
-           "dy": 6.0
+           "dy": 8.0
+          },
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.7843137254901961
+           },
+           "sigma": 3.0,
+           "dx": 0.0,
+           "dy": 2.0
           }
          ]
         }
@@ -1017,7 +1125,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 12.0,
+         "stroke_width": 0.0,
          "blur_layers": []
         }
        ],
@@ -1033,7 +1141,13 @@
   ],
   "allow_free_text": false,
   "kind": "intro_look",
-  "input_digest": "3c8717393c84cee70f03a78b"
+  "input_digest": "3c8717393c84cee70f03a78b",
+  "treatment_pins": {
+   "serif_italic": "{\"canvas\":\"landscape\",\"language\":null}",
+   "grotesk_pen": "{\"canvas\":\"landscape\",\"language\":null}",
+   "script_serif": "{\"canvas\":\"landscape\",\"language\":null}",
+   "plain": "{\"asked\":{},\"canvas\":\"landscape\",\"language\":null,\"params\":{\"phone_text_style_version\":1},\"row\":{\"alignment\":\"left\",\"color\":\"#FFF8F0\",\"effect\":\"static\",\"font_family\":\"Alte Haas Grotesk\",\"glow_strength\":0,\"highlight_color\":\"#D9FF70\",\"max_width_frac\":0.68,\"position\":\"custom\",\"shadow_enabled\":false,\"shadow_style\":\"standard\",\"size_px\":76,\"stroke_width\":0,\"x_frac\":0.06,\"y_frac\":0.65833}}"
+  }
  },
  "text": "Your video opens with your title. Which look should it have?\n1. Serif + italic\n2. Bold + marker\n3. Serif + script\n4. Just the title\nTap an option, or tell me in your own words.",
  "editor_rows": {
@@ -1061,15 +1175,13 @@
       "line": 1,
       "lines": 3,
       "style": "intro_solid",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "serif_italic",
-       "font_pair": "serif_italic",
-       "entrance": "fade",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "oxblood",
+       "cream",
+       "butter",
+       "white"
+      ]
      }
     },
     "removed": false,
@@ -1098,15 +1210,13 @@
       "line": 2,
       "lines": 3,
       "style": "intro_accent",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "serif_italic",
-       "font_pair": "serif_italic",
-       "entrance": "fade",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "oxblood",
+       "cream",
+       "butter",
+       "white"
+      ]
      }
     },
     "removed": false,
@@ -1135,15 +1245,13 @@
       "line": 3,
       "lines": 3,
       "style": "intro_solid",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "serif_italic",
-       "font_pair": "serif_italic",
-       "entrance": "fade",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "oxblood",
+       "cream",
+       "butter",
+       "white"
+      ]
      }
     },
     "removed": false,
@@ -1175,15 +1283,13 @@
       "line": 1,
       "lines": 3,
       "style": "intro_solid",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "grotesk_pen",
-       "font_pair": "grotesk_pen",
-       "entrance": "pop",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "white",
+       "oxblood"
+      ]
      }
     },
     "removed": false,
@@ -1211,15 +1317,13 @@
       "line": 2,
       "lines": 3,
       "style": "intro_accent",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "grotesk_pen",
-       "font_pair": "grotesk_pen",
-       "entrance": "pop",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "white",
+       "oxblood"
+      ]
      }
     },
     "removed": false,
@@ -1249,15 +1353,13 @@
       "line": 3,
       "lines": 3,
       "style": "intro_solid",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "grotesk_pen",
-       "font_pair": "grotesk_pen",
-       "entrance": "pop",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "white",
+       "oxblood"
+      ]
      }
     },
     "removed": false,
@@ -1289,15 +1391,13 @@
       "lines": 3,
       "style": "intro_solid",
       "stack": "script_over_serif",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "script_serif",
-       "font_pair": "script_serif",
-       "entrance": "rise",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "oxblood",
+       "white"
+      ]
      }
     },
     "removed": false,
@@ -1327,15 +1427,13 @@
       "lines": 3,
       "style": "intro_accent",
       "stack": "script_over_serif",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "script_serif",
-       "font_pair": "script_serif",
-       "entrance": "rise",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "oxblood",
+       "white"
+      ]
      }
     },
     "removed": false,
@@ -1365,15 +1463,13 @@
       "lines": 3,
       "style": "intro_solid",
       "stack": "script_over_serif",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "script_serif",
-       "font_pair": "script_serif",
-       "entrance": "rise",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "oxblood",
+       "white"
+      ]
      }
     },
     "removed": false,

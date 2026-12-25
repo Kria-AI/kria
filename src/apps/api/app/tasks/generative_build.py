@@ -17327,6 +17327,21 @@ def _phone_talking_title_rows(
         if row is None:
             return [], None
         rows = [row]
+    from app.pipeline import intro_look_fit  # noqa: PLC0415
+
+    plain = intro_look_fit.pinned_plain_title(title_look_plan) if not look else None
+    picked = None
+    if plain is not None and settings.title_look_enabled:
+        # KRI-1912: "Just the title" as its tile showed it.
+        pin = plain[intro_look_fit.TREATMENT_PINNED]
+        picked = intro_look_fit.pinned_plain_row(
+            rows[0],
+            pin,
+            keep_spot=intro_look_fit.drawn_for(pin, canvas),
+            policy=current_phone_text_policy(),
+        )
+        if picked is not None:
+            rows = [picked]
     display_width, display_height = display_dims(binding.original)
     window = title_window(rows)
     common = {
@@ -17340,13 +17355,14 @@ def _phone_talking_title_rows(
         "avoid": caption_avoid(window) if caption_avoid else (),
         **_protected_placement_kwargs(protected),
     }
-    if look or (reserve_logo and settings.title_look_enabled):
+    if look or picked is not None or (reserve_logo and settings.title_look_enabled):
         from app.pipeline.phone_title_look import (  # noqa: PLC0415
             TITLE_LOOK_PARAM,
+            keep_title_look,
             place_title_look,
         )
 
-        if not look:
+        if not look and picked is None:
             # A one-line title under her logo keeps the spot that leaves the logo room: the
             # styling pass leaves look rows where they are.
             rows = [
@@ -17360,13 +17376,21 @@ def _phone_talking_title_rows(
             ]
         if not caption_avoid and look_caption_avoid:
             common["avoid"] = look_caption_avoid(window)
-        placed_rows, receipt = place_title_look(
-            rows,
-            position=position,
-            reserve_logo=reserve_logo,
-            logo_below_band=logo_below_band,
-            **common,
-        )
+        if (
+            picked is not None
+            and protected is None
+            and not reserve_logo
+            and intro_look_fit.drawn_for(pin, canvas)
+        ):
+            placed_rows, receipt = keep_title_look(rows, **common)
+        else:
+            placed_rows, receipt = place_title_look(
+                rows,
+                position=position,
+                reserve_logo=reserve_logo,
+                logo_below_band=logo_below_band,
+                **common,
+            )
     else:
         placed, receipt = place_talking_title(rows[0], **common)
         placed_rows = [placed]
@@ -17439,10 +17463,18 @@ def _intro_scene_title_rows(
     spoken_language: str | None,
 ) -> tuple[list[dict], dict[str, Any] | None] | None:
     """KRI-1611: the stamped intro scene (`intro_scene_pick`) as the opening title's rows, placed
-    with the real `place_title_look` and used only when that receipt is clean. ``None`` (today's
-    rows, byte-identical) when the job carries no stamp, she asked for a logo above the title,
-    a text rule is pinned, or no stamped candidate fits this footage. Read from the stamp, never
-    the flag; the same call serves the re-placement after the captions are cleared."""
+    with the real `place_title_look` and used only when that receipt is clean. A look picked from
+    its tile (KRI-1912) is that tile where it stands, unless the video has another shape or she
+    asked for a face or an object to be kept clear: then only its size and spot are fitted.
+    ``None`` (today's rows, byte-identical) when the job carries no stamp, she asked for a logo
+    above the title, a text rule is pinned, or no stamped candidate fits this footage. Read from
+    the stamp, never the flag; the same call serves the re-placement after the captions are
+    cleared."""
+    from app.pipeline.intro_look_fit import (  # noqa: PLC0415
+        TREATMENT_PINNED,
+        drawn_for,
+        pinned_look,
+    )
     from app.pipeline.intro_scene_pick import (  # noqa: PLC0415
         ask_for_fit,
         fit_intro_scene,
@@ -17474,14 +17506,18 @@ def _intro_scene_title_rows(
     try:
         from app.pipeline.phone_recipe_shared import display_dims, fit_transform  # noqa: PLC0415
         from app.pipeline.phone_subtitled_plan import _STORY_CANVAS  # noqa: PLC0415
-        from app.pipeline.phone_title_look import place_title_look  # noqa: PLC0415
+        from app.pipeline.phone_title_look import (  # noqa: PLC0415
+            _HOLD_S,
+            keep_title_look,
+            place_title_look,
+        )
         from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
 
         canvas = canvas if canvas is not None else _STORY_CANVAS
         display_width, display_height = display_dims(binding.original)
         scale = fit_transform(display_width, display_height, canvas, landscape_fit).scale
 
-        def place(rows: list[dict], position: str | None) -> tuple[list[dict], dict[str, Any]]:
+        def around(rows: list[dict]) -> dict[str, Any]:
             window = title_window(rows)
             common = {
                 "clip_path": clip_path,
@@ -17496,20 +17532,37 @@ def _intro_scene_title_rows(
             }
             if not caption_avoid and look_caption_avoid:
                 common["avoid"] = look_caption_avoid(window)
+            return common
+
+        def place(rows: list[dict], position: str | None) -> tuple[list[dict], dict[str, Any]]:
             return place_title_look(
-                rows, position=position, logo_below_band=logo_below_band, **common
+                rows, position=position, logo_below_band=logo_below_band, **around(rows)
             )
 
-        rows, receipt, info = fit_intro_scene(
-            ask,
-            opening_title,
-            canvas=canvas,
-            timeline_duration_s=timeline_s,
-            duration_s=duration_s,
-            language=language_of(opening_title, spoken_language),
-            place=place,
-            sound=_intro_scene_sound_open(title_look_plan),
-        )
+        pin = ask.get(TREATMENT_PINNED)
+        if pin is not None:
+            hold = float(duration_s) if duration_s is not None else float(_HOLD_S)
+            rows, info = pinned_look(
+                ask,
+                opening_title,
+                family="talking",
+                canvas=canvas,
+                window=(0.0, round(min(hold, float(timeline_s)), 3)),
+                refit=None if protected is None and drawn_for(pin, canvas) else place,
+                strict=protected is not None,
+            )
+            rows, receipt = keep_title_look(rows, **around(rows)) if rows else (None, None)
+        else:
+            rows, receipt, info = fit_intro_scene(
+                ask,
+                opening_title,
+                canvas=canvas,
+                timeline_duration_s=timeline_s,
+                duration_s=duration_s,
+                language=language_of(opening_title, spoken_language),
+                place=place,
+                sound=_intro_scene_sound_open(title_look_plan),
+            )
         info = {**info, **arm_info}
         try:
             record_pipeline_event("phone", "intro_scene", info)
@@ -21496,9 +21549,10 @@ def _creator_look_hook(
     phone draws them (default: this generation's). The compiler and the variant row ask for the
     same title, so each answer is kept. ``receipt`` fills in once the look was fitted. Without a
     creator stamp the hook is ``None`` and the route is untouched."""
+    from app.pipeline.intro_look_fit import is_pinned_row, pinned_plain_title  # noqa: PLC0415
     from app.pipeline.intro_scene_pick import draw_creator_look, pinned_intro_scene  # noqa: PLC0415
 
-    ask = pinned_intro_scene(snapshot)
+    ask = pinned_plain_title(snapshot) or pinned_intro_scene(snapshot)
     receipt: dict[str, Any] = {}
     if ask is None or ask.get("source") != "creator":
         return None, receipt
@@ -21519,13 +21573,18 @@ def _creator_look_hook(
             return None
 
     def answer(row: dict) -> list[dict] | None:
-        from app.services.phone_text_styling import register_title_legibility  # noqa: PLC0415
+        from app.services.phone_text_styling import (  # noqa: PLC0415
+            register_title_boxes,
+            register_title_legibility,
+        )
 
         key = json.dumps(row, sort_keys=True, default=str)
         if key in answers:
             # Building the plain row again re-registered ITS receipt; the look is what is drawn.
             rows, legible = answers[key]
             register_title_legibility(legible)
+            if rows and is_pinned_row(rows[0]):
+                register_title_boxes(rows, canvas=canvas)
             return rows
         from app.agents._schemas.text_element import TextElement  # noqa: PLC0415
         from app.kria.recipes import Canvas as RecipeCanvas  # noqa: PLC0415
@@ -21567,8 +21626,12 @@ def _creator_look_hook(
             receipt.update(fitted)
         legible = (current_phone_text_policy() or {}).get("_title_legibility_receipt")
         answers[key] = (rows, legible if rows else None)
+        if rows and is_pinned_row(rows[0]):
+            # KRI-1912: this title does not move, so what is styled after it keeps off it.
+            register_title_boxes(rows, canvas=canvas)
         return rows
 
+    hook.holds_its_spot = "treatment_pinned" in ask
     return hook, receipt
 
 
@@ -44757,6 +44820,8 @@ def _merge_speech_cut_prior_state(
         "visual_blocks",
         # KRI-589: freehand drawings are a creator-authored timed lane like the rest.
         "drawings",
+        # KRI-1817: the generated moments follow the rows above.
+        "effect_groups",
     ):
         if isinstance(prior.get(field), list):
             merged[field] = projected.get(field) or []
@@ -45941,6 +46006,8 @@ def _finalize_job_decision(
                     # a variant without any keeps a byte-identical row and a live drawing
                     # lane is never overwritten by an absent one).
                     **({"drawings": r["drawings"]} if r.get("drawings") else {}),
+                    # KRI-1817: the same rule for the generated moments.
+                    **({"effect_groups": r["effect_groups"]} if r.get("effect_groups") else {}),
                     # TextElement lane state — MUST survive finalization for any variant
                     # whose authored text is edited through PUT /text-elements.
                     "text_elements": r.get("text_elements"),

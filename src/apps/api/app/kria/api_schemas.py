@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from app.agents._schemas.visual_block import VisualBlock
 from app.kria.contracts import KriaProblem
@@ -91,6 +91,8 @@ class EditorStateIn(_StrictBody):
     client_state_id: str = Field(min_length=1, max_length=64)
     draft_revision: int | None = Field(default=None, ge=0)
     lanes: EditorStateLanes
+    # Server-side only, never on the wire: the turn waited behind another one (KRI-1883).
+    _queued: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
     def _bounded_and_save_free(self) -> EditorStateIn:
