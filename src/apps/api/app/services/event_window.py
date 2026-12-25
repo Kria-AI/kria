@@ -523,7 +523,16 @@ _LAST_SEASON = (
 _SEASON_YEAR = r"\b((?:19|20)\d{2})\s?[/-]\s?(?:\d{4}|\d{2})\b"
 _CUED_YEAR = (
     r"\b(?:in|of|during|year|jahre?s?)\s+((?:19|20)\d{2})\b"
-    r"|\b((?:19|20)\d{2})(?:\s+(?:yil|sene)\w*|'?[dt][ae](?:ki)?|\s+(?:haben?|hat|hatten?|war(?:en)?|wurden?))\b"
+    r"|\b((?:19|20)\d{2})(?:\s+(?:yil|sene)\w*|'?[dt][ae](?:ki)?|\s+(?:haben?|hat|hatten?|war(?:en)?|wurden?|fand))\b"
+)
+# "The 2025 final was on 26 December", "2025 finali 26 Aralık'taydı": an event named by its year
+# and told in the past tense. "The 2025 final is on ..." may still be to come.
+_PAST_EVENT_YEAR = (
+    r"\b((?:19|20)\d{2})(?:er)?\s+(?:\w+\s+){0,2}(?:"
+    r"(?:finals?|match|game|derby)\s+(?:was(?:\s+(?:played|held))?|took\s+place)(?=\s+on\b)"
+    r"|\w*(?:finale|spiel|derby)\s+(?:war|fand)(?=\s+am\b)"
+    r"|(?:final|mac|derbi)\w*"
+    r"(?=\s+\d{1,2}\s+[a-z]+(?:'?[dt]aydi|(?:'?[dt]a)?\s+(?:oynandi|yapildi))\b))"
 )
 _BARE_YEAR = r"(?<![\d.,])(?<!since )(?<!seit )\b((?:19|20)\d{2})\b"
 
@@ -551,6 +560,7 @@ _YEAR_CUES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str], date, int], in
     ),
     (re.compile(_SEASON_YEAR), lambda m, _today, month: _season_year(_named_year(m), month)),
     (re.compile(_CUED_YEAR), lambda m, _today, _month: _named_year(m)),
+    (re.compile(_PAST_EVENT_YEAR), lambda m, _today, _month: _named_year(m)),
     (re.compile(_BARE_YEAR), lambda m, _today, _month: _named_year(m)),
 )
 _SAME_CLAUSE = re.compile(r",?[^.,;:!?\n]*")
