@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.102.0] - 2026-12-25
+
+### Changed
+- test(api): close the database connections tests leave open (#2909) <!-- release-pr: 2909 -->
+
 ## [0.92.101.0] - 2026-12-25
 
 ### Changed
