@@ -156,7 +156,9 @@ cannot come to mean different things.
   made by hand is never overwritten later, and no override marker is stored.
 - **Not drawn yet.** A moment's framing and grade are saved, read back and undone, but no render lane
   reads them, so the exported video does not change. The switch must stay off for creators until one
-  does, or chat would say it changed something they cannot see.
+  does, or chat would say it changed something they cannot see. A card's own `source_crop` is drawn,
+  but it is measured on the 1080x1920 copy that plays, and `framing` on the provider's `original`.
+  Copying one onto the other would zoom twice, so nothing does.
 - `new_take` (what the picture shows) names the cutaway whose quote and approval make another
   version. No patch, decision or undo can reach the provider.
 - A sound is silenced with `gain: 0`. It has no `visible`. Captions, drawings and visual blocks keep

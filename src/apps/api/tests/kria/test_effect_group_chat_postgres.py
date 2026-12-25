@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import uuid
+from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import delete
 
 from app.config import settings
 from app.database import sync_session
-from app.models import Job
+from app.models import Job, MusicTrack
 from tests.kria import cutaway_chat_chain as chain
 from tests.kria import effect_group_chain as phone
 from tests.kria.test_effect_group_edits_postgres import (
@@ -84,18 +87,62 @@ def exported(world):  # noqa: ANN001, ANN201
 UNDO = {"op": "undo_last_edit"}
 
 
-def saved(world):  # noqa: ANN001, ANN201
-    answer = phone.save_edit(world, effect_groups=phone.sections(world)["effect_groups"])
+@pytest.fixture
+def song(monkeypatch):
+    """A published library song a talking video may play. Only its file is not read."""
+    from app.kria.render_assets import LibraryRenderAsset, RenderFingerprint
+
+    key = f"kri-1819-{uuid.uuid4().hex[:12]}"
+    asset = LibraryRenderAsset(
+        id=f"music-{key}",
+        catalog="music",
+        catalog_id=key,
+        generation="5",
+        fingerprint=RenderFingerprint(sha256="e" * 64, byte_count=4000),
+    )
+    monkeypatch.setattr("app.services.render_library.inspect_music_track", lambda *_: asset)
+    monkeypatch.setattr(settings, "talking_music_enabled", True)
+    monkeypatch.setattr(settings, "talking_library_music_enabled", True)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [*settings.phone_render_verified_features, "audioMix", "musicBed", "speechDuck"],
+    )
+    with sync_session() as db:
+        db.add(
+            MusicTrack(
+                id=key,
+                source_url=f"https://example.test/{key}",
+                title="Calm",
+                artist="Someone",
+                audio_gcs_path=f"music/{key}/audio.m4a",
+                duration_s=60.0,
+                analysis_status="ready",
+                published_at=datetime.now(UTC),
+            )
+        )
+        db.commit()
+    yield {"track_id": key, "start_s": 10.0, "end_s": 18.0, "gain_db": -18}
+    with sync_session() as db:
+        db.execute(delete(MusicTrack).where(MusicTrack.id == key))
+        db.commit()
+
+
+def saved(world, **lanes):  # noqa: ANN001, ANN003, ANN201
+    lanes["effect_groups"] = phone.sections(world)["effect_groups"]
+    answer = phone.save_edit(world, **lanes)
     assert answer.status_code == 200, answer.text
     video = exported(world)
     rendered(world)
     return video
 
 
-def test_a_title_moved_by_hand_stays_when_chat_changes_only_the_background(moments, chat):
+def test_a_title_moved_by_hand_stays_when_chat_changes_only_the_background(moments, chat, song):
     """The acceptance of KRI-1819: by hand, by chat, then Save, reopen and what is exported."""
     world, paid = moments, spent(moments)
-    untouched = saved(world)
+    untouched = saved(world, background_music=song)
+    [music] = [track for track in untouched.tracks if track.role == "music"]
+    assert music.clips[0].source_start == 10.0
     ok(patch(world, "opening/title", {"x_frac": 0.31, "y_frac": 0.22}))
     ok(patch(world, "opening/title", {"font_family": "Playfair Display", "size_px": 96}))
     before = everything(world)
