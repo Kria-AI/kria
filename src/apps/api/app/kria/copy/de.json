@@ -1391,6 +1391,7 @@
     "The text on screen doesn't match what you asked for. Want me to change it?": "Der Text auf dem Bildschirm passt nicht zu deiner Anfrage. Soll ich ihn ändern?",
     "The text {quoted} isn't in that edit.": "Der Text {quoted} ist nicht in diesem Edit.",
     "The title lands on a face; I couldn't find a spot clear of it": "Der Titel liegt auf einem Gesicht; ich habe keine freie Stelle gefunden",
+    "The title lands on a face; that is where the look you picked puts it": "Der Titel liegt auf einem Gesicht; genau dort platziert ihn der gewählte Look",
     "The video changed on your iPhone after I drafted that edit, so I left it as it was. Ask me again and I'll redo the change on the current version.": "Das Video hat sich auf deinem iPhone geändert, nachdem ich diese Änderung vorbereitet hatte, deshalb habe ich es so gelassen. Frag mich nochmal, dann mache ich die Änderung an der aktuellen Version.",
     "The video doesn't end on “{quote}”: the closing cut doesn't hold that line": "Das Video endet nicht mit „{quote}“: Der letzte Schnitt enthält diesen Satz nicht",
     "The video ends on that clip's whole spoken line, in its own sound": "Das Video endet mit dem ganzen gesprochenen Satz dieses Clips, mit seinem eigenen Ton",

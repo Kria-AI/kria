@@ -154,6 +154,7 @@ resolved in this module.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -1314,6 +1315,7 @@ def compile_phone_narrated_plan(
     from app.services.phone_text_styling import (
         current_phone_text_policy,
         register_generation_timeline,
+        restyle_row,
     )
 
     register_generation_timeline(clips)
@@ -1328,20 +1330,23 @@ def compile_phone_narrated_plan(
     # otherwise the captions are styled first and the title finds room around them.
     title_first = bool(opening_title and opening_title.strip()) and _readable_title()
     # KRI-1660: her chat-picked look is fitted clear of the captions, as Talking's title is.
+    # KRI-1912: one drawn as its tile does not move, so the captions come after it.
+    holds = getattr(intro_look, "holds_its_spot", False)
     captions_first = bool(current_phone_text_policy() and caption_cues) and (
-        not title_first or intro_look is not None
+        not (title_first or holds) or (intro_look is not None and not holds)
     )
     if captions_first:
         recipe = replace_narrated_captions(
             recipe, caption_cues=caption_cues, caption_style=caption_style, look=caption_look
         )
-    title = narrated_title_element(
+    plain_title = partial(
+        narrated_title_element,
         opening_title,
         end_s=opening_title_end_s,
         timeline_duration_s=timeline_end_s(clips),
         canvas=story_canvas,
-        entrance=title_entrance,
     )
+    title = plain_title(entrance=title_entrance)
     look = (
         intro_look(title.model_dump(mode="json", exclude_none=True))
         if intro_look is not None and title is not None and title_entrance is None
@@ -1352,6 +1357,14 @@ def compile_phone_narrated_plan(
 
         titles = [TextElement.model_validate(row) for row in look]
     else:
+        if holds and not title_first and current_phone_text_policy() and caption_cues:
+            # Her look could not be drawn after all: the plain title finds room around the captions.
+            captions_first = True
+            recipe = replace_narrated_captions(
+                recipe, caption_cues=caption_cues, caption_style=caption_style, look=caption_look
+            )
+            restyle_row(NARRATED_TITLE_ELEMENT_ID)
+            title = plain_title(entrance=title_entrance)
         titles = [title] if title is not None else []
     try:
         recipe = _with_opening_title(
@@ -1360,12 +1373,7 @@ def compile_phone_narrated_plan(
     except UnsupportedPhonePlan:
         if title_entrance is None:
             raise
-        plain = narrated_title_element(
-            opening_title,
-            end_s=opening_title_end_s,
-            timeline_duration_s=timeline_end_s(clips),
-            canvas=story_canvas,
-        )
+        plain = plain_title()
         recipe = _with_opening_title(
             recipe,
             [plain] if plain is not None else [],

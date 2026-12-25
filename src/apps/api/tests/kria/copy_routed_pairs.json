@@ -5077,6 +5077,11 @@
    "Bugün yapabileceğin tüm müzikleri yaptın. Yarın yeniden dene."
   ],
   [
+   "app/kria/brief_checks.py",
+   "The title lands on a face; that is where the look you picked puts it",
+   "Başlık bir yüzün üstüne denk geliyor; seçtiğin görünümde yeri orası"
+   ],
+   [
    "app/agents/editor_ops_v2/montage_captions.py",
    "Added captions to selected clips",
    "Seçilen kliplere altyazı eklendi"

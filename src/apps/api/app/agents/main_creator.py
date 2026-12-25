@@ -1663,6 +1663,15 @@ this message contradicts it or asks for that very thing. Record what the message
 usual."""
 
 
+# KRI-1912: only on the turn that taps a title look. The tap reaches the model as the bare label
+# ("Serif + script"), which it read as a font request it could only half keep.
+PICKED_INTRO_LOOK_SECTION = """PICKED TITLE LOOK
+The CURRENT USER MESSAGE is the label of an opening title look the creator just tapped on a card.
+The server draws that look exactly as the card showed it, two fonts together included. It is
+not a font request: do not set `font_family` or `text_color` from it, and do not say in any text
+that the title uses one font or that the look, or part of it, cannot be made."""
+
+
 _MONTAGE_EXTERNAL_VISUALS_SECTION = """EXTERNAL FOOTAGE IN MONTAGE (KRI-1691):
 - Read the creator's intent in their language, using their latest message, earlier creator
   messages, and the attached media. If they want you to obtain new clips or images elsewhere
@@ -1711,6 +1720,8 @@ class MainCreatorInput(BaseModel):
     # KRI-1360: this message answers the creator's "Change my request" tap. False => the prompt
     # is byte-identical and the field is left out of input dumps.
     changes_request: bool = Field(default=False, exclude_if=lambda v: not v)
+    # KRI-1912: this message is a tap on a title look. False => as `changes_request`.
+    picked_intro_look: bool = Field(default=False, exclude_if=lambda v: not v)
     # The runtime asks for this source distinction only when its uploaded-clip resolver can run.
     montage_external_visuals: bool = Field(default=False, exclude_if=lambda v: not v)
     # Prod thread b44103a6: without it the model called a creator's match date from last week
@@ -2043,6 +2054,8 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
             prompt = f"{prompt.rstrip(chr(10))}\n\nSERVER CHECK\n{input.server_note}\n"
         if input.changes_request and input.brief_enabled:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{CHANGED_REQUEST_SECTION}\n"
+        if input.picked_intro_look:
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{PICKED_INTRO_LOOK_SECTION}\n"
         if (
             input.montage_external_visuals
             and settings.clip_intents_enabled

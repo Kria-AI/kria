@@ -254,6 +254,7 @@ from app.services.choice_questions import (
     opening_title_offer_open,
     phone_media_clips_accepted,
     phone_media_clips_question,
+    picks_intro_look,
     resolve_choices,
     simpler_version_accepted,
     simpler_version_carried,
@@ -4233,6 +4234,8 @@ async def _load_creator_inputs(
         extra["changes_request"] = True
         # KRI-1594: the order the old request set goes with it (before a render).
         clip_order_ledger.note_restarted(clip_order_ledger.RESTART_CHANGE_REQUEST)
+    if picks_intro_look(thread_events):
+        extra["picked_intro_look"] = True
     compact_copy_state = [
         {
             "target": target,
