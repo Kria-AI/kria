@@ -1803,7 +1803,44 @@ enum EditorOpenIntent { case warm, open }
     /// best-effort (it retries internally and never throws), so it can never block a send.
     func exportEditorStateSyncingDraft(maxBytes: Int? = nil) async -> EditorStateRequest? {
         await synchronizePromptRevision()
+        guard await storeEffectGroups() else { return nil }
         return exportEditorState(maxBytes: maxBytes)
+    }
+
+    /// KRI-1817: a turn takes the generated moments of the draft head, never the phone's, so an edit that changed them
+    /// here (an Undo) is written there first. False when it could not be: the caller then saves before it sends.
+    private func storeEffectGroups() async -> Bool {
+        guard conversationRuntimeVersion == 2, loadState == .loaded, !isSaving, let groups = document.effectGroups,
+              let api, let threadID else { return true }
+        let identity = editorOperationIdentity
+        guard let head = try? await api.draft(threadID: threadID) else { return groups == cleanDocument.effectGroups }
+        let standing = (head.headCurrent == false ? nil : head.effectGroups) ?? cleanDocument.effectGroups
+        guard groups != standing ?? [] else { return true }
+        guard head.headCurrent != false, let stored = try? await api.writeDraft(threadID: threadID,
+            snapshot: head.snapshot(withEffectGroups: groups), expectedRevision: head.draftRevision, etag: head.etag) else { return false }
+        guard editorOperationIdentity == identity else { return false }
+        if document.effectGroups == groups { document.effectGroups = stored.effectGroups }
+        appliedChatDraftRevision = stored.draftRevision
+        refreshDirtyState()
+        return true
+    }
+
+    /// The server refused the moments as sent: its own are taken, in Undo and Redo too, so the next Save goes through.
+    private func adoptServerEffectGroups() async {
+        guard let api, let jobID, let variantKey else { return }
+        let identity = editorOperationIdentity
+        guard let variant = try? await api.editorVariant(jobID: jobID, variantID: variantKey) else { return }
+        var head: DraftSnapshot?
+        if conversationRuntimeVersion == 2, let threadID { head = try? await api.draft(threadID: threadID) }
+        guard editorOperationIdentity == identity else { return }
+        let saved = EditorDocument(snapshot: variant).effectGroups
+        let groups = (head?.headCurrent == false ? nil : head?.effectGroups) ?? saved
+        func taking(_ value: EditorDocument) -> EditorDocument { var next = value; next.effectGroups = groups; return next }
+        cleanDocument.effectGroups = saved
+        document = taking(document)
+        undoStack = undoStack.map(taking); redoStack = redoStack.map(taking)
+        mapOpenBaselines(taking)
+        refreshDirtyState()
     }
 
     /// The editor's current UNSAVED state for a chat turn, or nil when it cannot be
@@ -1824,6 +1861,8 @@ enum EditorOpenIntent { case warm, open }
         // Save-only: the server rejects these on a turn's editor state.
         lanes.guidedRevisionNumber = nil; lanes.guidedRevision = nil
         lanes.acceptedSuggestionIDs = nil; lanes.copilotReceiptIDs = []; lanes.retryGuidedRevision = false
+        // Never read from here: `storeEffectGroups` put them in the draft.
+        lanes.effectGroups = .omitted
         let request = EditorStateRequest(baseGeneration: generation, clientStateID: UUID().uuidString,
             draftRevision: appliedChatDraftRevision, lanes: lanes)
         if let maxBytes, let encoded = try? JSONEncoder().encode(request), encoded.count > maxBytes {
@@ -12382,6 +12421,11 @@ enum EditorOpenIntent { case warm, open }
             refreshDirtyState()
             songRemovalAlreadyApplied = true
             saveState = hasUnsavedChanges ? .idle : .saved
+        } catch let error as EditorSaveError where error.refusesEffectGroups {
+            guard saveHistory?.id == saveHistoryID, saveIdentityMatches(editorEpoch: saveEditorEpoch, itemID: saveItemID, jobID: saveJobID, variantKey: saveVariantKey, threadID: saveThreadID, documentGeneration: saveDocumentGeneration) else { return }
+            await adoptServerEffectGroups()
+            guard saveHistory?.id == saveHistoryID, saveIdentityMatches(editorEpoch: saveEditorEpoch, itemID: saveItemID, jobID: saveJobID, variantKey: saveVariantKey, threadID: saveThreadID, documentGeneration: saveDocumentGeneration) else { return }
+            saveState = .failed(error.localizedDescription)
         } catch {
             guard saveHistory?.id == saveHistoryID, saveIdentityMatches(editorEpoch: saveEditorEpoch, itemID: saveItemID, jobID: saveJobID, variantKey: saveVariantKey, threadID: saveThreadID, documentGeneration: saveDocumentGeneration) else { return }
             saveState = .failed(error.localizedDescription)
@@ -12538,10 +12582,12 @@ enum EditorOpenIntent { case warm, open }
     private func applyingVideoReplacement(_ target: ConvergeTarget, to local: EditorDocument) -> EditorDocument? {
         guard !target.isNewVersion, target.stagedSections.contains(.mediaOverlays) else { return nil }
         let previous = chatStagedDocument ?? target.base
-        guard target.stagedSections.subtracting([.mediaOverlays]).allSatisfy({
+        guard target.stagedSections.subtracting([.mediaOverlays, .effectGroups]).allSatisfy({
             lanesEqual($0, previous, target.latest)
         }) else { return nil }
-        return replacingVideo(from: previous.mediaOverlays, to: target.latest.mediaOverlays, in: local)
+        var updated = replacingVideo(from: previous.mediaOverlays, to: target.latest.mediaOverlays, in: local)
+        updated?.effectGroups = target.latest.effectGroups
+        return updated
     }
 
     /// `local` with the one video the server put on a card in place of another; nil when the server changed anything else.
@@ -13514,7 +13560,7 @@ enum EditorOpenIntent { case warm, open }
         // KRI-589: only the per-operation `drawings.*` capabilities open drawings.
         // KRI-1118: only the server's `speaker_background` capability opens the background.
         case .soundEffects, .mediaOverlays, .phoneTimedCards, .visualBlocks, .motionScenes, .cameraEffects, .drawings,
-             .speakerBackground, .carouselMoment, .lyrics, .title: return false
+             .speakerBackground, .effectGroups, .carouselMoment, .lyrics, .title: return false
         // KRI-306: the server capability decides; with no capability the section stays closed.
         case .orientation, .landscapeFit: return false
         // KRI-428: only the per-operation `user_song.*` capabilities open it.
@@ -13554,6 +13600,7 @@ enum EditorOpenIntent { case warm, open }
             case .cameraEffects: differs = document.cameraEffects != cleanDocument.cameraEffects
             case .drawings: differs = document.drawings != cleanDocument.drawings
             case .speakerBackground: differs = document.speakerBackground != cleanDocument.speakerBackground
+            case .effectGroups: differs = document.effectGroups != cleanDocument.effectGroups
             case .carouselMoment: differs = document.carouselMoment != cleanDocument.carouselMoment
             case .title: differs = document.title != cleanDocument.title
             case .userSong: differs = document.userSong != cleanDocument.userSong
@@ -13730,7 +13777,7 @@ enum EditorOpenIntent { case warm, open }
             // position field remains within its existing server contract.
             captionMeta?.removeValue(forKey: "y_frac")
         }
-        return EditorCommitRequest(
+        var request = EditorCommitRequest(
             timelineSlots: array("timeline_slots", .timeline).map(committedTimelineSlots),
             splitScreenSections: submittedSections.contains(.timeline) && (value["split_screen_sections"] != nil || !document.splitScreenSections.isEmpty || !cleanDocument.splitScreenSections.isEmpty) ? document.splitScreenSections.map(\.json) : nil,
             // A guided timeline commit always carries the rebased label lane, like the server's
@@ -13767,6 +13814,10 @@ enum EditorOpenIntent { case warm, open }
             deletions: document.deletions.isEmpty ? nil : document.deletions,
             baseGeneration: baseGeneration
         )
+        // Sent with every Save once they were read: the answer does not say which moments the server kept, so leaving
+        // them out could lose one whose layer an Undo just brought back.
+        if let groups = document.effectGroups { request.effectGroups = .replace(groups) }
+        return request
     }
 
     /// Older builds could leave video clock fields on a still in an unsaved edit. Save the
@@ -13824,6 +13875,8 @@ enum EditorOpenIntent { case warm, open }
         // KRI-428: a user_song the server accepted is saved even if it does not echo the section
         // (a rejected one answers 422 and never reaches here).
         if sections.userSong || submittedSections.contains(.userSong) { result.insert(.userSong) }
+        // The server does not echo these; a list it refuses answers 422.
+        result.insert(.effectGroups)
         return result.intersection(submittedSections)
     }
 
@@ -13919,6 +13972,7 @@ enum EditorOpenIntent { case warm, open }
         case .cameraEffects: baseline.cameraEffects = submitted.cameraEffects
         case .drawings: baseline.drawings = submitted.drawings
         case .speakerBackground: baseline.speakerBackground = submitted.speakerBackground
+        case .effectGroups: baseline.effectGroups = submitted.effectGroups
         case .carouselMoment: baseline.carouselMoment = submitted.carouselMoment
         case .title: baseline.title = submitted.title
         case .userSong: baseline.userSong = submitted.userSong

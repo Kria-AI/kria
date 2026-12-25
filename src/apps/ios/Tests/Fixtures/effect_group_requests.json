@@ -1,0 +1,1194 @@
+{
+ "opened": {
+  "effect_groups": [
+   {
+    "active_take_id": "@0@",
+    "children": [
+     {
+      "id": "picture",
+      "ref": {
+       "lane": "media_overlays",
+       "row_id": "@1@"
+      },
+      "role": "picture"
+     },
+     {
+      "id": "words",
+      "ref": {
+       "end_s": 10.8,
+       "lane": "caption_cues",
+       "start_s": 8.8
+      },
+      "role": "caption"
+     }
+    ],
+    "id": "goals",
+    "kind": "speech_overlay",
+    "placement": {
+     "end_s": 10.8,
+     "start_s": 8.8,
+     "type": "cover"
+    },
+    "sources": [
+     {
+      "end_s": 11.8,
+      "media_id": "clip-0",
+      "role": "speech",
+      "start_s": 9.8
+     }
+    ],
+    "takes": [
+     {
+      "approved_digest": "@2@",
+      "asset_id": "@3@",
+      "duration_s": 2.0,
+      "id": "@0@",
+      "input_sha256": [],
+      "model": "alibaba/happy-wan/prime/text-to-video",
+      "original": {
+       "duration_s": 3.0,
+       "fps": 24.0,
+       "height": 1280,
+       "sha256": "@4@",
+       "width": 720
+      },
+      "prompt_version": "cutaway-template.v1",
+      "provider": "fal",
+      "sha256": "@5@",
+      "state": "accepted"
+     }
+    ],
+    "version": 1
+   },
+   {
+    "active_take_id": "@6@",
+    "children": [
+     {
+      "framing": {
+       "landscape": {
+        "center_x": 0.55,
+        "center_y": 0.44,
+        "zoom": 1.24
+       },
+       "portrait": {
+        "center_x": 0.55,
+        "center_y": 0.52,
+        "zoom": 1.91
+       }
+      },
+      "id": "picture",
+      "ref": {
+       "lane": "media_overlays",
+       "row_id": "@7@"
+      },
+      "role": "picture"
+     },
+     {
+      "id": "title",
+      "ref": {
+       "lane": "text_elements",
+       "row_id": "title-1"
+      },
+      "role": "title",
+      "texts": {
+       "en": {
+        "text": "Lisboa"
+       },
+       "tr": {
+        "text": "Lizbon"
+       }
+      }
+     },
+     {
+      "id": "subtitle",
+      "ref": {
+       "lane": "text_elements",
+       "row_id": "subtitle-1"
+      },
+      "role": "subtitle",
+      "texts": {
+       "en": {
+        "size_px": 52.0,
+        "text": "THE GELATO RUN"
+       },
+       "tr": {
+        "text": "DONDURMA PEŞİNDE"
+       }
+      }
+     },
+     {
+      "id": "cue",
+      "ref": {
+       "lane": "sound_effects",
+       "row_id": "cue-1"
+      },
+      "role": "cue"
+     },
+     {
+      "grade": {
+       "brightness": 0.0,
+       "contrast": 0.1,
+       "saturation": 0.0,
+       "warmth": 0.2
+      },
+      "id": "grade",
+      "role": "grade"
+     }
+    ],
+    "id": "opening",
+    "kind": "illustrated_title",
+    "locale": "tr",
+    "placement": {
+     "end_s": 5.356,
+     "start_s": 3.356,
+     "type": "cover"
+    },
+    "sources": [
+     {
+      "end_s": 12.9,
+      "framing": {
+       "center_x": 0.55,
+       "center_y": 0.52,
+       "zoom": 1.91
+      },
+      "media_id": "clip-0",
+      "role": "start_frame",
+      "sha256": "@8@",
+      "start_s": 12.9
+     }
+    ],
+    "takes": [
+     {
+      "approved_digest": "@9@",
+      "asset_id": "@10@",
+      "duration_s": 2.0,
+      "id": "@6@",
+      "input_sha256": [],
+      "model": "alibaba/happy-wan/prime/text-to-video",
+      "original": {
+       "duration_s": 3.0,
+       "fps": 24.0,
+       "height": 1280,
+       "sha256": "@4@",
+       "width": 720
+      },
+      "prompt_version": "cutaway-template.v1",
+      "provider": "fal",
+      "sha256": "@5@",
+      "state": "accepted"
+     }
+    ],
+    "version": 1
+   }
+  ],
+  "media_overlays": [
+   {
+    "display_mode": "fullscreen",
+    "end_s": 18.5,
+    "entrance_token": "none",
+    "exit_token": "none",
+    "id": "card-fullscreen",
+    "kind": "image",
+    "position": "custom",
+    "scale": 0.35,
+    "source": "phone_lane",
+    "src_gcs_path": "users/@11@/plan/@12@/pool/photo-1.jpg",
+    "start_s": 17.0,
+    "x_frac": 0.5,
+    "y_frac": 0.4,
+    "z": 0
+   },
+   {
+    "display_mode": "pip",
+    "end_s": 2.0,
+    "entrance_token": "none",
+    "exit_token": "none",
+    "id": "card-pip",
+    "kind": "image",
+    "position": "custom",
+    "scale": 0.35,
+    "source": "phone_lane",
+    "src_gcs_path": "users/@11@/plan/@12@/pool/photo-1.jpg",
+    "start_s": 0.5,
+    "x_frac": 0.5,
+    "y_frac": 0.4,
+    "z": 0
+   },
+   {
+    "clip_trim_start_s": 0.0,
+    "display_mode": "fullscreen",
+    "end_s": 10.8,
+    "entrance_token": "none",
+    "exit_token": "none",
+    "id": "@1@",
+    "kind": "video",
+    "position": "custom",
+    "scale": 0.35,
+    "source": "phone_lane",
+    "src_gcs_path": "users/@11@/plan/@12@/pool/@0@/@5@.mp4",
+    "start_s": 8.8,
+    "x_frac": 0.5,
+    "y_frac": 0.4,
+    "z": 1
+   },
+   {
+    "clip_trim_start_s": 0.0,
+    "display_mode": "fullscreen",
+    "end_s": 5.356,
+    "entrance_token": "none",
+    "exit_token": "none",
+    "id": "@7@",
+    "kind": "video",
+    "position": "custom",
+    "scale": 0.35,
+    "source": "phone_lane",
+    "src_gcs_path": "users/@11@/plan/@12@/pool/@6@/@5@.mp4",
+    "start_s": 3.356,
+    "x_frac": 0.5,
+    "y_frac": 0.4,
+    "z": 2
+   }
+  ],
+  "sound_effects": [
+   {
+    "at_s": 0.4,
+    "duration_s": 0.6,
+    "gain": 0.8,
+    "id": "cue-1",
+    "label": "Bell",
+    "sound_effect_id": "@sound@",
+    "source": "phone_lane",
+    "src_gcs_path": "sound-effects/@sound@/bell.m4a"
+   }
+  ],
+  "text_elements": [
+   {
+    "alignment": "center",
+    "animation_phases": null,
+    "background_color": null,
+    "behind_subject": false,
+    "color": null,
+    "editor_preset": null,
+    "effect": "static",
+    "end_s": 2.9,
+    "fade_out_ms": null,
+    "font_family": null,
+    "glow_color": null,
+    "glow_strength": null,
+    "highlight_color": null,
+    "id": "title-1",
+    "letter_spacing": null,
+    "line_spacing": null,
+    "max_width_frac": null,
+    "motion": null,
+    "position": "middle",
+    "removed": false,
+    "reveal_s": null,
+    "role": "generative_intro",
+    "rotation_deg": null,
+    "shadow_color": null,
+    "shadow_enabled": null,
+    "shadow_opacity": null,
+    "shadow_style": null,
+    "size_class": null,
+    "size_px": 110.0,
+    "source_params": null,
+    "start_s": 0.4,
+    "stroke_color": null,
+    "stroke_width": null,
+    "text": "Lizbon",
+    "text_case": null,
+    "theme_transition": null,
+    "visual_block_id": null,
+    "word_timings": null,
+    "x_frac": 0.5,
+    "y_frac": 0.3,
+    "z": null
+   },
+   {
+    "alignment": "center",
+    "animation_phases": null,
+    "background_color": null,
+    "behind_subject": false,
+    "color": null,
+    "editor_preset": null,
+    "effect": "static",
+    "end_s": 2.9,
+    "fade_out_ms": null,
+    "font_family": null,
+    "glow_color": null,
+    "glow_strength": null,
+    "highlight_color": null,
+    "id": "subtitle-1",
+    "letter_spacing": null,
+    "line_spacing": null,
+    "max_width_frac": null,
+    "motion": null,
+    "position": "middle",
+    "removed": false,
+    "reveal_s": null,
+    "role": "generative_intro",
+    "rotation_deg": null,
+    "shadow_color": null,
+    "shadow_enabled": null,
+    "shadow_opacity": null,
+    "shadow_style": null,
+    "size_class": null,
+    "size_px": 48.0,
+    "source_params": null,
+    "start_s": 0.4,
+    "stroke_color": null,
+    "stroke_width": null,
+    "text": "DONDURMA PEŞİNDE",
+    "text_case": null,
+    "theme_transition": null,
+    "visual_block_id": null,
+    "word_timings": null,
+    "x_frac": 0.5,
+    "y_frac": 0.42,
+    "z": null
+   }
+  ]
+ },
+ "saves": {
+  "later_version": {
+   "base_generation": "g1",
+   "editor_state_version": 2,
+   "effect_groups": [
+    {
+     "id": "goals",
+     "layers": {
+      "new": [
+       "shape",
+       null,
+       0.1
+      ]
+     },
+     "version": 2
+    },
+    {
+     "active_take_id": "@6@",
+     "children": [
+      {
+       "framing": {
+        "landscape": {
+         "center_x": 0.55,
+         "center_y": 0.44,
+         "zoom": 1.24
+        },
+        "portrait": {
+         "center_x": 0.55,
+         "center_y": 0.52,
+         "zoom": 1.91
+        }
+       },
+       "id": "picture",
+       "ref": {
+        "lane": "media_overlays",
+        "row_id": "@7@"
+       },
+       "role": "picture"
+      },
+      {
+       "id": "title",
+       "ref": {
+        "lane": "text_elements",
+        "row_id": "title-1"
+       },
+       "role": "title",
+       "texts": {
+        "en": {
+         "text": "Lisboa"
+        },
+        "tr": {
+         "text": "Lizbon"
+        }
+       }
+      },
+      {
+       "id": "subtitle",
+       "ref": {
+        "lane": "text_elements",
+        "row_id": "subtitle-1"
+       },
+       "role": "subtitle",
+       "texts": {
+        "en": {
+         "size_px": 52,
+         "text": "THE GELATO RUN"
+        },
+        "tr": {
+         "text": "DONDURMA PEŞİNDE"
+        }
+       }
+      },
+      {
+       "id": "cue",
+       "ref": {
+        "lane": "sound_effects",
+        "row_id": "cue-1"
+       },
+       "role": "cue"
+      },
+      {
+       "grade": {
+        "brightness": 0,
+        "contrast": 0.1,
+        "saturation": 0,
+        "warmth": 0.2
+       },
+       "id": "grade",
+       "role": "grade"
+      }
+     ],
+     "id": "opening",
+     "kind": "illustrated_title",
+     "locale": "tr",
+     "placement": {
+      "end_s": 5.356,
+      "start_s": 3.356,
+      "type": "cover"
+     },
+     "sources": [
+      {
+       "end_s": 12.9,
+       "framing": {
+        "center_x": 0.55,
+        "center_y": 0.52,
+        "zoom": 1.91
+       },
+       "media_id": "clip-0",
+       "role": "start_frame",
+       "sha256": "@8@",
+       "start_s": 12.9
+      }
+     ],
+     "takes": [
+      {
+       "approved_digest": "@9@",
+       "asset_id": "@10@",
+       "duration_s": 2,
+       "id": "@6@",
+       "input_sha256": [],
+       "model": "alibaba/happy-wan/prime/text-to-video",
+       "original": {
+        "duration_s": 3,
+        "fps": 24,
+        "height": 1280,
+        "sha256": "@4@",
+        "width": 720
+       },
+       "prompt_version": "cutaway-template.v1",
+       "provider": "fal",
+       "sha256": "@5@",
+       "state": "accepted"
+      }
+     ],
+     "version": 1
+    }
+   ],
+   "remove_music": false,
+   "text_elements": [
+    {
+     "alignment": "center",
+     "animation_phases": null,
+     "background_color": null,
+     "behind_subject": false,
+     "color": null,
+     "editor_preset": null,
+     "effect": "static",
+     "end_s": 2.9,
+     "fade_out_ms": null,
+     "font_family": null,
+     "glow_color": null,
+     "glow_strength": null,
+     "highlight_color": null,
+     "id": "title-1",
+     "letter_spacing": null,
+     "line_spacing": null,
+     "max_width_frac": null,
+     "motion": null,
+     "position": "middle",
+     "removed": false,
+     "reveal_s": null,
+     "role": "generative_intro",
+     "rotation_deg": null,
+     "shadow_color": null,
+     "shadow_enabled": null,
+     "shadow_opacity": null,
+     "shadow_style": null,
+     "size_class": null,
+     "size_px": 110,
+     "source_params": null,
+     "start_s": 0.4,
+     "stroke_color": null,
+     "stroke_width": null,
+     "text": "Lizbon'da",
+     "text_case": null,
+     "theme_transition": null,
+     "visual_block_id": null,
+     "word_timings": null,
+     "wrap_lines": false,
+     "x_frac": 0.5,
+     "y_frac": 0.3,
+     "z": null
+    },
+    {
+     "alignment": "center",
+     "animation_phases": null,
+     "background_color": null,
+     "behind_subject": false,
+     "color": null,
+     "editor_preset": null,
+     "effect": "static",
+     "end_s": 2.9,
+     "fade_out_ms": null,
+     "font_family": null,
+     "glow_color": null,
+     "glow_strength": null,
+     "highlight_color": null,
+     "id": "subtitle-1",
+     "letter_spacing": null,
+     "line_spacing": null,
+     "max_width_frac": null,
+     "motion": null,
+     "position": "middle",
+     "removed": false,
+     "reveal_s": null,
+     "role": "generative_intro",
+     "rotation_deg": null,
+     "shadow_color": null,
+     "shadow_enabled": null,
+     "shadow_opacity": null,
+     "shadow_style": null,
+     "size_class": null,
+     "size_px": 48,
+     "source_params": null,
+     "start_s": 0.4,
+     "stroke_color": null,
+     "stroke_width": null,
+     "text": "DONDURMA PEŞİNDE",
+     "text_case": null,
+     "theme_transition": null,
+     "visual_block_id": null,
+     "word_timings": null,
+     "x_frac": 0.5,
+     "y_frac": 0.42,
+     "z": null
+    }
+   ]
+  },
+  "layer_deleted": {
+   "base_generation": "g1",
+   "deletions": [
+    {
+     "id": "@1@",
+     "kind": "media_overlay"
+    }
+   ],
+   "editor_state_version": 2,
+   "effect_groups": [
+    {
+     "active_take_id": "@0@",
+     "children": [
+      {
+       "id": "picture",
+       "ref": {
+        "lane": "media_overlays",
+        "row_id": "@1@"
+       },
+       "role": "picture"
+      },
+      {
+       "id": "words",
+       "ref": {
+        "end_s": 10.8,
+        "lane": "caption_cues",
+        "start_s": 8.8
+       },
+       "role": "caption"
+      }
+     ],
+     "id": "goals",
+     "kind": "speech_overlay",
+     "placement": {
+      "end_s": 10.8,
+      "start_s": 8.8,
+      "type": "cover"
+     },
+     "sources": [
+      {
+       "end_s": 11.8,
+       "media_id": "clip-0",
+       "role": "speech",
+       "start_s": 9.8
+      }
+     ],
+     "takes": [
+      {
+       "approved_digest": "@2@",
+       "asset_id": "@3@",
+       "duration_s": 2,
+       "id": "@0@",
+       "input_sha256": [],
+       "model": "alibaba/happy-wan/prime/text-to-video",
+       "original": {
+        "duration_s": 3,
+        "fps": 24,
+        "height": 1280,
+        "sha256": "@4@",
+        "width": 720
+       },
+       "prompt_version": "cutaway-template.v1",
+       "provider": "fal",
+       "sha256": "@5@",
+       "state": "accepted"
+      }
+     ],
+     "version": 1
+    },
+    {
+     "active_take_id": "@6@",
+     "children": [
+      {
+       "framing": {
+        "landscape": {
+         "center_x": 0.55,
+         "center_y": 0.44,
+         "zoom": 1.24
+        },
+        "portrait": {
+         "center_x": 0.55,
+         "center_y": 0.52,
+         "zoom": 1.91
+        }
+       },
+       "id": "picture",
+       "ref": {
+        "lane": "media_overlays",
+        "row_id": "@7@"
+       },
+       "role": "picture"
+      },
+      {
+       "id": "title",
+       "ref": {
+        "lane": "text_elements",
+        "row_id": "title-1"
+       },
+       "role": "title",
+       "texts": {
+        "en": {
+         "text": "Lisboa"
+        },
+        "tr": {
+         "text": "Lizbon"
+        }
+       }
+      },
+      {
+       "id": "subtitle",
+       "ref": {
+        "lane": "text_elements",
+        "row_id": "subtitle-1"
+       },
+       "role": "subtitle",
+       "texts": {
+        "en": {
+         "size_px": 52,
+         "text": "THE GELATO RUN"
+        },
+        "tr": {
+         "text": "DONDURMA PEŞİNDE"
+        }
+       }
+      },
+      {
+       "id": "cue",
+       "ref": {
+        "lane": "sound_effects",
+        "row_id": "cue-1"
+       },
+       "role": "cue"
+      },
+      {
+       "grade": {
+        "brightness": 0,
+        "contrast": 0.1,
+        "saturation": 0,
+        "warmth": 0.2
+       },
+       "id": "grade",
+       "role": "grade"
+      }
+     ],
+     "id": "opening",
+     "kind": "illustrated_title",
+     "locale": "tr",
+     "placement": {
+      "end_s": 5.356,
+      "start_s": 3.356,
+      "type": "cover"
+     },
+     "sources": [
+      {
+       "end_s": 12.9,
+       "framing": {
+        "center_x": 0.55,
+        "center_y": 0.52,
+        "zoom": 1.91
+       },
+       "media_id": "clip-0",
+       "role": "start_frame",
+       "sha256": "@8@",
+       "start_s": 12.9
+      }
+     ],
+     "takes": [
+      {
+       "approved_digest": "@9@",
+       "asset_id": "@10@",
+       "duration_s": 2,
+       "id": "@6@",
+       "input_sha256": [],
+       "model": "alibaba/happy-wan/prime/text-to-video",
+       "original": {
+        "duration_s": 3,
+        "fps": 24,
+        "height": 1280,
+        "sha256": "@4@",
+        "width": 720
+       },
+       "prompt_version": "cutaway-template.v1",
+       "provider": "fal",
+       "sha256": "@5@",
+       "state": "accepted"
+      }
+     ],
+     "version": 1
+    }
+   ],
+   "media_overlays": [
+    {
+     "display_mode": "fullscreen",
+     "end_s": 18.5,
+     "entrance_token": "none",
+     "exit_token": "none",
+     "id": "card-fullscreen",
+     "kind": "image",
+     "position": "custom",
+     "scale": 0.35,
+     "source": "phone_lane",
+     "src_gcs_path": "users/@11@/plan/@12@/pool/photo-1.jpg",
+     "start_s": 17,
+     "x_frac": 0.5,
+     "y_frac": 0.4,
+     "z": 0
+    },
+    {
+     "display_mode": "pip",
+     "end_s": 2,
+     "entrance_token": "none",
+     "exit_token": "none",
+     "id": "card-pip",
+     "kind": "image",
+     "position": "custom",
+     "scale": 0.35,
+     "source": "phone_lane",
+     "src_gcs_path": "users/@11@/plan/@12@/pool/photo-1.jpg",
+     "start_s": 0.5,
+     "x_frac": 0.5,
+     "y_frac": 0.4,
+     "z": 0
+    },
+    {
+     "clip_trim_start_s": 0,
+     "display_mode": "fullscreen",
+     "end_s": 5.356,
+     "entrance_token": "none",
+     "exit_token": "none",
+     "id": "@7@",
+     "kind": "video",
+     "position": "custom",
+     "scale": 0.35,
+     "source": "phone_lane",
+     "src_gcs_path": "users/@11@/plan/@12@/pool/@6@/@5@.mp4",
+     "start_s": 3.356,
+     "x_frac": 0.5,
+     "y_frac": 0.4,
+     "z": 2
+    }
+   ],
+   "remove_music": false
+  },
+  "no_moments": {
+   "base_generation": "g1",
+   "editor_state_version": 2,
+   "remove_music": false,
+   "text_elements": [
+    {
+     "alignment": "center",
+     "animation_phases": null,
+     "background_color": null,
+     "behind_subject": false,
+     "color": null,
+     "editor_preset": null,
+     "effect": "static",
+     "end_s": 2.9,
+     "fade_out_ms": null,
+     "font_family": null,
+     "glow_color": null,
+     "glow_strength": null,
+     "highlight_color": null,
+     "id": "title-1",
+     "letter_spacing": null,
+     "line_spacing": null,
+     "max_width_frac": null,
+     "motion": null,
+     "position": "middle",
+     "removed": false,
+     "reveal_s": null,
+     "role": "generative_intro",
+     "rotation_deg": null,
+     "shadow_color": null,
+     "shadow_enabled": null,
+     "shadow_opacity": null,
+     "shadow_style": null,
+     "size_class": null,
+     "size_px": 110,
+     "source_params": null,
+     "start_s": 0.4,
+     "stroke_color": null,
+     "stroke_width": null,
+     "text": "Lizbon'da",
+     "text_case": null,
+     "theme_transition": null,
+     "visual_block_id": null,
+     "word_timings": null,
+     "wrap_lines": false,
+     "x_frac": 0.5,
+     "y_frac": 0.3,
+     "z": null
+    },
+    {
+     "alignment": "center",
+     "animation_phases": null,
+     "background_color": null,
+     "behind_subject": false,
+     "color": null,
+     "editor_preset": null,
+     "effect": "static",
+     "end_s": 2.9,
+     "fade_out_ms": null,
+     "font_family": null,
+     "glow_color": null,
+     "glow_strength": null,
+     "highlight_color": null,
+     "id": "subtitle-1",
+     "letter_spacing": null,
+     "line_spacing": null,
+     "max_width_frac": null,
+     "motion": null,
+     "position": "middle",
+     "removed": false,
+     "reveal_s": null,
+     "role": "generative_intro",
+     "rotation_deg": null,
+     "shadow_color": null,
+     "shadow_enabled": null,
+     "shadow_opacity": null,
+     "shadow_style": null,
+     "size_class": null,
+     "size_px": 48,
+     "source_params": null,
+     "start_s": 0.4,
+     "stroke_color": null,
+     "stroke_width": null,
+     "text": "DONDURMA PEŞİNDE",
+     "text_case": null,
+     "theme_transition": null,
+     "visual_block_id": null,
+     "word_timings": null,
+     "x_frac": 0.5,
+     "y_frac": 0.42,
+     "z": null
+    }
+   ]
+  },
+  "title_changed": {
+   "base_generation": "g1",
+   "editor_state_version": 2,
+   "effect_groups": [
+    {
+     "active_take_id": "@0@",
+     "children": [
+      {
+       "id": "picture",
+       "ref": {
+        "lane": "media_overlays",
+        "row_id": "@1@"
+       },
+       "role": "picture"
+      },
+      {
+       "id": "words",
+       "ref": {
+        "end_s": 10.8,
+        "lane": "caption_cues",
+        "start_s": 8.8
+       },
+       "role": "caption"
+      }
+     ],
+     "id": "goals",
+     "kind": "speech_overlay",
+     "placement": {
+      "end_s": 10.8,
+      "start_s": 8.8,
+      "type": "cover"
+     },
+     "sources": [
+      {
+       "end_s": 11.8,
+       "media_id": "clip-0",
+       "role": "speech",
+       "start_s": 9.8
+      }
+     ],
+     "takes": [
+      {
+       "approved_digest": "@2@",
+       "asset_id": "@3@",
+       "duration_s": 2,
+       "id": "@0@",
+       "input_sha256": [],
+       "model": "alibaba/happy-wan/prime/text-to-video",
+       "original": {
+        "duration_s": 3,
+        "fps": 24,
+        "height": 1280,
+        "sha256": "@4@",
+        "width": 720
+       },
+       "prompt_version": "cutaway-template.v1",
+       "provider": "fal",
+       "sha256": "@5@",
+       "state": "accepted"
+      }
+     ],
+     "version": 1
+    },
+    {
+     "active_take_id": "@6@",
+     "children": [
+      {
+       "framing": {
+        "landscape": {
+         "center_x": 0.55,
+         "center_y": 0.44,
+         "zoom": 1.24
+        },
+        "portrait": {
+         "center_x": 0.55,
+         "center_y": 0.52,
+         "zoom": 1.91
+        }
+       },
+       "id": "picture",
+       "ref": {
+        "lane": "media_overlays",
+        "row_id": "@7@"
+       },
+       "role": "picture"
+      },
+      {
+       "id": "title",
+       "ref": {
+        "lane": "text_elements",
+        "row_id": "title-1"
+       },
+       "role": "title",
+       "texts": {
+        "en": {
+         "text": "Lisboa"
+        },
+        "tr": {
+         "text": "Lizbon"
+        }
+       }
+      },
+      {
+       "id": "subtitle",
+       "ref": {
+        "lane": "text_elements",
+        "row_id": "subtitle-1"
+       },
+       "role": "subtitle",
+       "texts": {
+        "en": {
+         "size_px": 52,
+         "text": "THE GELATO RUN"
+        },
+        "tr": {
+         "text": "DONDURMA PEŞİNDE"
+        }
+       }
+      },
+      {
+       "id": "cue",
+       "ref": {
+        "lane": "sound_effects",
+        "row_id": "cue-1"
+       },
+       "role": "cue"
+      },
+      {
+       "grade": {
+        "brightness": 0,
+        "contrast": 0.1,
+        "saturation": 0,
+        "warmth": 0.2
+       },
+       "id": "grade",
+       "role": "grade"
+      }
+     ],
+     "id": "opening",
+     "kind": "illustrated_title",
+     "locale": "tr",
+     "placement": {
+      "end_s": 5.356,
+      "start_s": 3.356,
+      "type": "cover"
+     },
+     "sources": [
+      {
+       "end_s": 12.9,
+       "framing": {
+        "center_x": 0.55,
+        "center_y": 0.52,
+        "zoom": 1.91
+       },
+       "media_id": "clip-0",
+       "role": "start_frame",
+       "sha256": "@8@",
+       "start_s": 12.9
+      }
+     ],
+     "takes": [
+      {
+       "approved_digest": "@9@",
+       "asset_id": "@10@",
+       "duration_s": 2,
+       "id": "@6@",
+       "input_sha256": [],
+       "model": "alibaba/happy-wan/prime/text-to-video",
+       "original": {
+        "duration_s": 3,
+        "fps": 24,
+        "height": 1280,
+        "sha256": "@4@",
+        "width": 720
+       },
+       "prompt_version": "cutaway-template.v1",
+       "provider": "fal",
+       "sha256": "@5@",
+       "state": "accepted"
+      }
+     ],
+     "version": 1
+    }
+   ],
+   "remove_music": false,
+   "text_elements": [
+    {
+     "alignment": "center",
+     "animation_phases": null,
+     "background_color": null,
+     "behind_subject": false,
+     "color": null,
+     "editor_preset": null,
+     "effect": "static",
+     "end_s": 2.9,
+     "fade_out_ms": null,
+     "font_family": null,
+     "glow_color": null,
+     "glow_strength": null,
+     "highlight_color": null,
+     "id": "title-1",
+     "letter_spacing": null,
+     "line_spacing": null,
+     "max_width_frac": null,
+     "motion": null,
+     "position": "middle",
+     "removed": false,
+     "reveal_s": null,
+     "role": "generative_intro",
+     "rotation_deg": null,
+     "shadow_color": null,
+     "shadow_enabled": null,
+     "shadow_opacity": null,
+     "shadow_style": null,
+     "size_class": null,
+     "size_px": 110,
+     "source_params": null,
+     "start_s": 0.4,
+     "stroke_color": null,
+     "stroke_width": null,
+     "text": "Lizbon'da",
+     "text_case": null,
+     "theme_transition": null,
+     "visual_block_id": null,
+     "word_timings": null,
+     "wrap_lines": false,
+     "x_frac": 0.5,
+     "y_frac": 0.3,
+     "z": null
+    },
+    {
+     "alignment": "center",
+     "animation_phases": null,
+     "background_color": null,
+     "behind_subject": false,
+     "color": null,
+     "editor_preset": null,
+     "effect": "static",
+     "end_s": 2.9,
+     "fade_out_ms": null,
+     "font_family": null,
+     "glow_color": null,
+     "glow_strength": null,
+     "highlight_color": null,
+     "id": "subtitle-1",
+     "letter_spacing": null,
+     "line_spacing": null,
+     "max_width_frac": null,
+     "motion": null,
+     "position": "middle",
+     "removed": false,
+     "reveal_s": null,
+     "role": "generative_intro",
+     "rotation_deg": null,
+     "shadow_color": null,
+     "shadow_enabled": null,
+     "shadow_opacity": null,
+     "shadow_style": null,
+     "size_class": null,
+     "size_px": 48,
+     "source_params": null,
+     "start_s": 0.4,
+     "stroke_color": null,
+     "stroke_width": null,
+     "text": "DONDURMA PEŞİNDE",
+     "text_case": null,
+     "theme_transition": null,
+     "visual_block_id": null,
+     "word_timings": null,
+     "x_frac": 0.5,
+     "y_frac": 0.42,
+     "z": null
+    }
+   ]
+  }
+ }
+}

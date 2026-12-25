@@ -46,7 +46,6 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
-from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1698,8 +1697,8 @@ class EditorCommitRequest(BaseModel):
     color_moments: EditorCommitColorMoments | None = None
     # KRI-1817: the edit's generated moments (`schemas/effect_group.py`). TRI-STATE like
     # `speaker_background`. Read by the Save route alone, and only from a build that names
-    # `effectGroups`; hidden from the published schema until the iPhone has it.
-    effect_groups: SkipJsonSchema[list[dict] | None] = None
+    # `effectGroups`.
+    effect_groups: list[dict] | None = None
     # Carousel-moment edit (Blossom carousel), staged as a batched-Save section —
     # reuses `CarouselMomentEditRequest` verbatim (do not fork). Tri-state at
     # THIS level, mirroring `EditVariantRequest.carousel_moment` /

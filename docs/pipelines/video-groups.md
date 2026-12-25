@@ -6,8 +6,8 @@ paid take fills the picture, so the moment can be opened again and changed one l
 long after the provider's link has expired.
 
 Off by default: `EFFECT_GROUPS_ENABLED` plus `EFFECT_GROUPS_USER_IDS`. Nothing on the server or the
-phone makes a group yet. Editing them is KRI-1819, the effect on a cut is KRI-1827, the illustrated
-opening is KRI-1828.
+phone makes a group yet; the phone keeps the ones it reads ("On the iPhone"). Editing them is
+KRI-1819, the effect on a cut is KRI-1827, the illustrated opening is KRI-1828.
 
 ## The shape, and the two that lost
 
@@ -165,3 +165,40 @@ Written before the code. `test_effect_groups_postgres.py` has the case for each 
 13. A link or a storage path gets into the record.
 14. One group's change or undo touches the other.
 15. The files of an accepted take are swept, or those of a rejected one never are.
+
+## On the iPhone
+
+The editor carries `effect_groups` as the raw JSON it read (`EditorDocument.effectGroups`), so a field
+or a version it does not know goes back unchanged. nil means the server said nothing about groups,
+and then no request names them.
+
+- **Reading.** The clean document has the saved video's groups. A chat draft's come from `sections`
+  first, and only from a head that is current for the video. A groups lane that differs is staged like
+  any other lane, in the same Undo step as its rows.
+- **Save.** Once groups were read, every Save sends the list next to the rows, so a group and its rows
+  always come from the same edit. The phone does not copy the rules of `settled`: the server settles
+  the record on the rows of the same Save, and drops a group whose rows are all gone.
+- **Chat.** A turn takes the groups of the draft head and ignores the phone's. When the phone's differ,
+  it writes them into the head (`PUT draft`) before the message goes. If that is refused, the edit is
+  saved first, as for every state a turn cannot carry.
+- **A newer version.** Groups merge one record at a time: a record the phone changed stays the
+  phone's, and any other is the newer version's. It is never a conflict, because the row decides.
+- **Refused.** On `effect_group_invalid`, `effect_group_version` or `effect_group_foreign_media` the
+  phone takes the server's groups, keeps every other edit unsaved, and says so. It never answers a
+  refusal by sending an empty list.
+
+What can go wrong, written before the code. `EffectGroupKeepingTests.swift` has the phone's side, and
+`test_effect_groups_iphone.py` sends the bodies that test pins to the real Save route.
+
+| # | What goes wrong | What must happen |
+| --- | --- | --- |
+| P1 | A Save sends rows without their groups, or Undo brings back a layer without its group | The list goes with the rows. Only the group whose rows are all gone is dropped |
+| P2 | A project that never had groups sends `null` or `[]` | The body, the chat state and the snapshot are byte for byte those of before |
+| P3 | A field or a version this build does not know is dropped or rounded | It goes back as it came |
+| P4 | A head from an older render replaces the saved groups | Its groups are not read |
+| P5 | A draft holds an old flat copy beside `sections` | `sections` wins |
+| P6 | The row is undone and its record is not, or the other way round | One Undo step holds both |
+| P7 | A message goes out while the phone's groups differ from the draft's, and the turn loses them | The draft is written first, or the edit is saved first |
+| P8 | A version swap on a card that belongs to a group reads as two competing edits | The swap lands with the group's new take, on the creator's own trim |
+| P9 | A newer version replaces the creator's edits only because a record was settled | The creator's rows stay and no notice claims otherwise |
+| P10 | The server refuses the groups and the creator can never save again | The server's groups are taken, the other edits stay, and the next Save goes through |

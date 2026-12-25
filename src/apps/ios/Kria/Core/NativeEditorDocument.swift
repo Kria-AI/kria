@@ -50,6 +50,8 @@ enum EditorSection: String, Codable, CaseIterable, Hashable, Sendable {
     case drawings
     /// KRI-1118 Talk-to-camera background: ONE photo or video behind the speaker for the whole edit. Not a list lane.
     case speakerBackground = "speaker_background"
+    /// KRI-1817: the generated moments, records that name rows of the lanes above. Kept as the JSON that was read.
+    case effectGroups = "effect_groups"
     /// The creator's own song (KRI-428): volume / start / remove. Lives in the commit request's
     /// `user_song`, not in the lane snapshot.
     case userSong = "user_song"
@@ -954,6 +956,8 @@ struct EditorDocument: Equatable, Sendable {
     var drawings: [EditorDrawing]
     /// KRI-1118: nil = no background. See `EditorSpeakerBackground`.
     var speakerBackground: EditorSpeakerBackground?
+    /// KRI-1817: the generated moments. nil = the server said nothing about them, so no request names them.
+    var effectGroups: [JSONValue]?
     /// KRI-1350: the server-owned colour-moments lane (`{moments, end_fade}`), written only by Kria chat. Read for
     /// the preview; never part of a Save (no `EditorSection`), so the server's copy stays authoritative.
     var colorMoments: JSONValue?
@@ -1046,7 +1050,7 @@ struct EditorDocument: Equatable, Sendable {
         let mix: [String: JSONValue]; let soundEffects: [EditorTimedEffect]; let mediaOverlays: [EditorTimedEffect]; let phoneTimedCards: [EditorTimedEffect]; let visualBlocks: [EditorVisualBlock]
         let motionScenes: [EditorMotionScene]; let motionRuntimeHash: String?; let cameraEffects: [EditorCameraEffect]; let drawings: [EditorDrawing]; let speakerBackground: EditorSpeakerBackground?; let carouselMoment: [String: JSONValue]?; let lyrics: [String: JSONValue]?
         let title: String?; let orientation: String?; let landscapeFit: String?; let capabilities: [String: EditorCapability]; let revision: EditorRevision
-        let editorState: String; let deletions: [EditorDeletion]
+        let editorState: String; let deletions: [EditorDeletion]; let effectGroups: [JSONValue]?
     }
 
     init(schemaVersion: Int = 2, kind: String = "editor", editFormat: String = "montage", clips: [EditorTimelineSlot] = [], tombstones: [EditorTimelineSlot] = [], textElements: [EditorTextElement] = [], captionMeta: [String: JSONValue] = [:], captionCues: [EditorCaptionCue] = [], music: EditorMusic? = nil, backgroundMusic: EditorBackgroundMusic? = nil, mix: [String: JSONValue] = [:], soundEffects: [EditorTimedEffect] = [], mediaOverlays: [EditorTimedEffect] = [], phoneTimedCards: [EditorTimedEffect] = [], visualBlocks: [EditorVisualBlock] = [], motionScenes: [EditorMotionScene] = [], motionRuntimeHash: String? = nil, cameraEffects: [EditorCameraEffect] = [], drawings: [EditorDrawing] = [], speakerBackground: EditorSpeakerBackground? = nil, carouselMoment: [String: JSONValue]? = nil, lyrics: [String: JSONValue]? = nil, title: String? = nil, orientation: String? = nil, landscapeFit: String? = nil, capabilities: [String: EditorCapability] = [:], revision: EditorRevision = EditorRevision(), editorState: String = "renderable", deletions: [EditorDeletion] = [], opaqueRecords: [EditorSection: [EditorOpaqueRecord]] = [:]) {
@@ -1120,6 +1124,7 @@ struct EditorDocument: Equatable, Sendable {
             document.speakerBackground = EditorSpeakerBackground(json: lane)
             document.unreadableSpeakerBackground = document.speakerBackground == nil
         }
+        document.effectGroups = array(sections["effect_groups"] ?? snapshot["effect_groups"])
         let clipAudioRows = array(sections["clip_audio"] ?? snapshot["clip_audio"]) ?? []
         document.clipAudio = clipAudioRows.compactMap { row in
             guard let o = object(row), let id = string(o["id"]), let index = integer(o["source_clip_index"]),
@@ -1171,6 +1176,7 @@ struct EditorDocument: Equatable, Sendable {
             if let speakerBackground { sections[EditorSection.speakerBackground.wireKey] = speakerBackground.json }
             else { sections[EditorSection.speakerBackground.wireKey] = .null }
         }
+        if sectionChanged(.effectGroups) { sections[EditorSection.effectGroups.wireKey] = effectGroups.map(JSONValue.array) }
         if sectionChanged(.carouselMoment) {
             if let carouselMoment { sections[EditorSection.carouselMoment.wireKey] = .object(carouselMoment) }
             else { sections[EditorSection.carouselMoment.wireKey] = .null }
@@ -1255,7 +1261,7 @@ struct EditorDocument: Equatable, Sendable {
     }
 
     private func currentState() -> LoadedState {
-        LoadedState(schemaVersion: schemaVersion, kind: kind, editFormat: editFormat, hasSplitScreenSections: rawSections["split_screen_sections"] != nil, clips: clips, splitScreenSections: splitScreenSections, tombstones: tombstones, textElements: textElements, captionMeta: captionMeta, captionCues: captionCues, music: music, backgroundMusic: backgroundMusic, mix: mix, soundEffects: soundEffects, mediaOverlays: mediaOverlays, phoneTimedCards: phoneTimedCards, visualBlocks: visualBlocks, motionScenes: motionScenes, motionRuntimeHash: motionRuntimeHash, cameraEffects: cameraEffects, drawings: drawings, speakerBackground: speakerBackground, carouselMoment: carouselMoment, lyrics: lyrics, title: title, orientation: orientation, landscapeFit: landscapeFit, capabilities: capabilities, revision: revision, editorState: editorState, deletions: deletions)
+        LoadedState(schemaVersion: schemaVersion, kind: kind, editFormat: editFormat, hasSplitScreenSections: rawSections["split_screen_sections"] != nil, clips: clips, splitScreenSections: splitScreenSections, tombstones: tombstones, textElements: textElements, captionMeta: captionMeta, captionCues: captionCues, music: music, backgroundMusic: backgroundMusic, mix: mix, soundEffects: soundEffects, mediaOverlays: mediaOverlays, phoneTimedCards: phoneTimedCards, visualBlocks: visualBlocks, motionScenes: motionScenes, motionRuntimeHash: motionRuntimeHash, cameraEffects: cameraEffects, drawings: drawings, speakerBackground: speakerBackground, carouselMoment: carouselMoment, lyrics: lyrics, title: title, orientation: orientation, landscapeFit: landscapeFit, capabilities: capabilities, revision: revision, editorState: editorState, deletions: deletions, effectGroups: effectGroups)
     }
 
     private mutating func makeOpaqueRecords(_ sections: [String: JSONValue]) -> [EditorSection: [EditorOpaqueRecord]] {
@@ -1278,7 +1284,7 @@ private enum NativeEditorMotionCodec {
 
 private extension EditorSection {
     var wireKey: String {
-        switch self { case .timeline: "timeline_slots"; case .text: "text_elements"; case .captions: "caption_cues"; case .captionMeta: "caption_meta"; case .mix: "mix"; case .music: "music"; case .backgroundMusic: "background_music"; case .lyrics: "lyrics"; case .orientation: "orientation"; case .landscapeFit: "landscape_fit"; case .soundEffects: "sound_effects"; case .mediaOverlays: "media_overlays"; case .phoneTimedCards: "phone_timed_cards"; case .visualBlocks: "visual_blocks"; case .motionScenes: "motion_scenes"; case .cameraEffects: "camera_effects"; case .carouselMoment: "carousel_moment"; case .title: "title"; case .userSong: "user_song"; case .drawings: "drawings"; case .speakerBackground: "speaker_background" }
+        switch self { case .timeline: "timeline_slots"; case .text: "text_elements"; case .captions: "caption_cues"; case .captionMeta: "caption_meta"; case .mix: "mix"; case .music: "music"; case .backgroundMusic: "background_music"; case .lyrics: "lyrics"; case .orientation: "orientation"; case .landscapeFit: "landscape_fit"; case .soundEffects: "sound_effects"; case .mediaOverlays: "media_overlays"; case .phoneTimedCards: "phone_timed_cards"; case .visualBlocks: "visual_blocks"; case .motionScenes: "motion_scenes"; case .cameraEffects: "camera_effects"; case .carouselMoment: "carousel_moment"; case .title: "title"; case .userSong: "user_song"; case .drawings: "drawings"; case .speakerBackground: "speaker_background"; case .effectGroups: "effect_groups" }
     }
 }
 
@@ -1311,6 +1317,7 @@ private extension EditorDocument {
         case .cameraEffects: return loadedState.cameraEffects != cameraEffects
         case .drawings: return loadedState.drawings != drawings
         case .speakerBackground: return loadedState.speakerBackground != speakerBackground
+        case .effectGroups: return loadedState.effectGroups != effectGroups
         case .carouselMoment: return loadedState.carouselMoment != carouselMoment
         case .lyrics: return loadedState.lyrics != lyrics
         case .title: return loadedState.title != title
