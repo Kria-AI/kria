@@ -3970,6 +3970,8 @@ class _DraftState:
     video_shape: dict[str, Any] | None = None
     # KRI-1394: `make_split_full_screen` ran: the timeline it planned and the time it lost.
     split_full_screen: dict[str, Any] | None = None
+    # KRI-1819: the generated moments. Reach the payload only when "effect_groups" is in `changed`.
+    effect_groups: list[dict[str, Any]] = field(default_factory=list)
 
     def text_bar(self, index: object) -> dict[str, Any]:
         row = self.text_bars[_require_index(self.text_bars, index, "Text")]
@@ -5003,6 +5005,7 @@ def compile_editor_ops(
         ),
     )
     state.pool_assets = dict(pool_assets or {})
+    state.effect_groups = copy.deepcopy(variant.get(effect_groups.KEY) or [])
     state.montage_captions = montage_captions or {}
     state.caption_spot_named = caption_spot_named
     state.caption_spot = caption_spot
@@ -5339,6 +5342,7 @@ def compile_editor_ops(
         media_overlays=state.media_overlays if "media_overlays" in changed else None,
         phone_timed_cards=state.phone_timed_cards if "phone_timed_cards" in changed else None,
         user_song=EditorCommitUserSong(**state.user_song) if "user_song" in changed else None,
+        **({effect_groups.KEY: state.effect_groups} if effect_groups.KEY in changed else {}),
         **(state.video_shape if "video_shape" in changed and state.video_shape else {}),
         **background_section,
     )

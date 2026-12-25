@@ -165,3 +165,22 @@ Written before the code. `test_effect_groups_postgres.py` has the case for each 
 13. A link or a storage path gets into the record.
 14. One group's change or undo touches the other.
 15. The files of an accepted take are swept, or those of a rejected one never are.
+
+Editing one part (KRI-1819). `test_effect_group_edits_postgres.py` has the case for each number.
+
+16. A patch moves, restyles or retimes a layer it did not name: another line of the same title, the
+    other group, the music.
+17. A field a layer does not have is dropped in silence and the answer says done.
+18. A patch, a take that comes back, or an undo pays for a clip.
+19. A finished take takes the place of a picture the creator has since moved, hidden or replaced.
+20. Accepting a take throws away the place, framing or wording set by hand.
+21. Two phones, or a phone and chat, change the same layer from the same revision and one is lost.
+22. They change different layers and the second is refused, or puts the first one back.
+23. A tap that is sent again after a lost answer writes twice, or undoes the undo.
+24. Undoing one group takes back the other group, or an unrelated edit made since.
+25. Undoing a group puts old seconds on a video whose cuts have moved since.
+26. A clip that must play whole is trimmed through a patch, a group's undo, a Save or chat.
+27. Chat says "undo that" after changing a grade or a framing, and only half of it comes back.
+28. The copilot's prompt changes for an account or a build without groups.
+29. A layer that was hidden cannot be shown again after a Save.
+30. The switch is off, or the build is old, and the routes still write.

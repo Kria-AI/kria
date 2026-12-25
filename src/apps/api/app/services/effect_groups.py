@@ -135,8 +135,12 @@ def _settled(group: Group, rows: Rows) -> Group:
         row = row_of(lane, ref)
         if child["role"] == "picture":
             _follow_picture(group, child, row)
-        elif row is not None and (wording := (child.get("texts") or {}).get(group.get("locale"))):
-            wording["text"] = str(row.get("text") or "")
+        elif row is not None:
+            child.pop("held", None)
+            if wording := (child.get("texts") or {}).get(group.get("locale")):
+                wording["text"] = str(row.get("text") or "")
+                if "size_px" in wording and row.get("size_px") is not None:
+                    wording["size_px"] = row["size_px"]
     return group
 
 
