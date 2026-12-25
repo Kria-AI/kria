@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.93.0] - 2026-12-25
+
+### Fixed
+- fix(intro): a picked look is drawn exactly as its tile (KRI-1912) (#2898) <!-- release-pr: 2898 -->
+
 ## [0.92.92.0] - 2026-12-25
 
 ### Changed
