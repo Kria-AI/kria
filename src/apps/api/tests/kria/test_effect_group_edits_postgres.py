@@ -130,7 +130,9 @@ def test_17_the_inspector_lists_every_field_of_every_part(moments):
     assert picture["image"]["edit"] == "new_take"
     assert picture["x_frac"]["reason"] == "full_screen"
     assert part(listed, "opening/cue")["fields"]["gain"]["value"] == 0.8
-    assert part(listed, "opening/grade")["fields"]["warmth"]["value"] == 0.2
+    assert part(listed, "opening/grade")["fields"]["warmth"] == {
+        **{"edit": "unavailable", "value": None, "reason": "not_drawn_yet"}
+    }
     opening = listed["groups"][1]
     assert [t["state"] for t in opening["takes"]] == ["active"]
     assert opening["new_take"]["cutaway_id"]
@@ -155,7 +157,6 @@ PATCHES = [
     ("opening/subtitle", {"start_s": 0.8, "end_s": 2.5}, {("text_elements", "subtitle-1")}),
     ("opening/cue", {"gain": 0.0}, {("sound_effects", "cue-1")}),
     ("opening/cue", {"at_s": 1.0}, {("sound_effects", "cue-1")}),
-    ("opening/grade", {"warmth": -0.5}, {("record", "opening/grade")}),
     (
         "opening/picture",
         {"framing": {"portrait": {"zoom": 2.5}}},
@@ -178,7 +179,7 @@ def test_16_18_a_change_moves_only_the_part_it_names_and_pays_nothing(moments, v
     subtitle = by_id(groups(world)["opening"]["children"])["subtitle"]["texts"]
     assert {key: wording["size_px"] for key, wording in subtitle.items()} == {"en": 52, "tr": 60}
     grade = by_id(groups(world)["opening"]["children"])["grade"]["grade"]
-    assert (grade["contrast"], grade["warmth"]) == (0.1, -0.5)
+    assert (grade["contrast"], grade["warmth"]) == (0.1, 0.2)
     framing = values(listing(world), "opening/picture")["framing"]
     assert framing["portrait"] == {"zoom": 2.5, "center_x": 0.55, "center_y": 0.52}
     assert framing["landscape"]["zoom"] == 1.24
@@ -222,7 +223,7 @@ def test_16_the_card_moves_and_its_neighbours_stay(moments):
         ("opening/title", {"visible": "no"}, "effect_group_value_invalid", ["visible"]),
         ("opening/title", {"texts": {"en": "Porto"}}, "effect_group_value_invalid", ["texts"]),
         ("opening/cue", {"gain": 9}, "effect_group_value_invalid", ["gain"]),
-        ("opening/grade", {"warmth": 2}, "effect_group_value_invalid", ["warmth"]),
+        ("opening/grade", {"warmth": 0.5}, "effect_group_field_unavailable", ["warmth"]),
         (
             "opening/picture",
             {"framing": {"portrait": {"zoom": 99}}},
@@ -399,7 +400,7 @@ def test_24_undo_of_one_moment_leaves_the_other_and_later_edits(moments):
 @pytest.mark.parametrize(
     ("name", "change"),
     [
-        ("opening/grade", {"warmth": 0.9}),
+        ("opening/picture", {"framing": {"portrait": {"zoom": 2.5}}}),
         ("opening/title", {"visible": False}),
         ("opening/picture", {"visible": False}),
         ("opening/title", {"texts": {"en": {"text": "Porto"}}}),

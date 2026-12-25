@@ -165,8 +165,8 @@ def test_a_title_moved_by_hand_stays_when_chat_changes_only_the_background(momen
     assert (title.anchor_x, title.anchor_y) == pytest.approx((0.31 * 1080, 0.22 * 1920))
     assert (title.start, title.end) == (0.4, 2.9)
     assert others == untouched.text_layers[1:]
-    # Known gap, pinned: the framing is saved, and no render lane draws a moment's framing or grade.
-    # When one does, only the picture's own clip may differ here.
+    # Known gap, pinned: a card's framing is saved, and no render lane draws it (an intro's is:
+    # test_illustrated_intro_postgres.py). When one does, only the picture's own clip may differ.
     assert (video.tracks, video.audio) == (untouched.tracks, untouched.audio)
     assert spent(world) == paid
 
@@ -208,6 +208,8 @@ def test_17_a_field_the_part_does_not_have_is_said_and_not_dropped(moments, chat
     before = everything(moments)
     answer = chat("make the bell red", op("opening/cue", {"color": "#FF0000"}))
     assert "cannot be changed that way" in answer["reply"]
+    answer = chat("make the opening warmer", op("opening/grade", {"warmth": 0.6}))
+    assert "cannot be changed that way" in answer["reply"]
     assert everything(moments) == before
 
 
@@ -216,7 +218,11 @@ def test_17_a_field_the_part_does_not_have_is_said_and_not_dropped(moments, chat
     [
         ("opening/title", {"color": "#FF0000"}, {("text_elements", "title-1")}),
         ("opening/cue", {"gain": 0.05}, {("sound_effects", "cue-1")}),
-        ("opening/grade", {"warmth": 0.6}, {("record", "opening/grade")}),
+        (
+            "opening/picture",
+            {"framing": {"portrait": {"zoom": 2.5}}},
+            {("record", "opening/picture")},
+        ),
         ("opening/title", {"texts": {"en": {"text": "LISBON"}}}, {("record", "opening/title")}),
         (
             "opening/picture",
@@ -246,8 +252,8 @@ def test_27_undo_that_puts_back_the_row_and_the_record(moments, chat, name, chan
 
 
 def test_27_undo_that_is_gone_once_the_moment_was_changed_by_hand(moments, chat):
-    chat("warmer", op("opening/grade", {"warmth": 0.6}))
-    ok(patch(moments, "opening/grade", {"warmth": 0.9}))
+    chat("closer", op("opening/picture", {"framing": {"portrait": {"zoom": 2.5}}}))
+    ok(patch(moments, "opening/picture", {"framing": {"portrait": {"zoom": 3}}}))
     before = everything(moments)
     chat("undo that", UNDO)
     assert everything(moments) == before

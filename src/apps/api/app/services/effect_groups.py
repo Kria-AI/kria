@@ -116,11 +116,27 @@ def put_on_variant(job: Any, variant_id: str, groups: list[Group]) -> None:
 def variant_rows(variant: dict[str, Any]) -> Rows:
     def rows(lane: str) -> list[Any] | None:
         if lane == "timeline_slots":
+            if (guided := _guided_clips(variant)) is not None:
+                return guided
             timeline = variant.get("user_timeline") or variant.get("ai_timeline") or {}
             return timeline.get("slots")
         return (variant.get(lane) or []) if lane in variant else None
 
     return rows
+
+
+def _guided_clips(variant: dict[str, Any]) -> list[Any] | None:
+    """A guided Montage keeps its clips in its revision, and a chat turn those of an unsaved draft
+    beside it. It has no timeline of its own; one from before says nothing."""
+    if (draft := variant.get("guided_draft_slots")) is not None:
+        return [{**row, "asset_id": row.get("media_id")} for row in draft]
+    revision = variant.get("guided_edit_revision")
+    if not revision or variant.get("editor_timeline_mode") == "authored":
+        return None
+    return [
+        {**segment, "slot_id": segment["segment_id"], "asset_id": segment["media_id"]}
+        for segment in revision["segments"]
+    ]
 
 
 def settled(groups: list[Group], rows: Rows) -> list[Group]:
@@ -162,8 +178,9 @@ def _follow_picture(group: Group, child: dict[str, Any], row: dict[str, Any] | N
         return
     child.pop("held", None)
     for edge in ("start_s", "end_s"):
-        if _is_time(row.get(edge)):
-            group["placement"][edge] = float(row[edge])
+        at = row.get(edge, row.get(f"output_{edge}"))  # a clip says when it plays, not its layer
+        if _is_time(at):
+            group["placement"][edge] = float(at)
     if (take := _take_shown(group, row)) is not None:
         take["state"] = "accepted"
         group["active_take_id"] = take["id"]
@@ -182,7 +199,9 @@ def _take_shown(group: Group, row: dict[str, Any]) -> dict[str, Any] | None:
     """The group's take whose file the row shows. None is the creator's own choice of picture."""
     folder = _TAKE_FOLDER.search(str(row.get("src_gcs_path") or ""))
     for take in group.get("takes") or []:
-        if (folder and folder[1] == take["id"]) or row.get("asset_id") == take["asset_id"]:
+        # The phone's clip rows name no Visual, but a generated clip's own id does.
+        clip = row.get("slot_id") == f"scene-{take['asset_id']}"
+        if clip or (folder and folder[1] == take["id"]) or row.get("asset_id") == take["asset_id"]:
             return take
     return None
 

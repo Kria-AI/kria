@@ -20,6 +20,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.config import settings
 from app.kria.reply_language import say
 from app.schemas.effect_group import EffectGroup, without_addresses
 from app.services import effect_groups
@@ -145,14 +146,19 @@ def fields(group: Group, child: dict[str, Any], rows: Rows) -> dict[str, dict[st
     if child["role"] == "picture":
         told["image"] = {"edit": NEW_TAKE, "value": group.get("active_take_id")}
     if child["role"] == "grade":
-        return {**told, **{key: _open(child["grade"].get(key, 0.0)) for key in GRADE}}
+        # No renderer can color one clip alone (KRI-1828), so no group offers it.
+        return {**told, **{key: _closed("not_drawn_yet") for key in GRADE}}
     if child.get("held") is not None:
         hidden = {field: _closed("hidden") for field in _of_lane(ref.get("lane"), child)}
         return {**told, **hidden, "visible": _open(False)}
     if ref and "row_id" in ref and row is None:
         return {**told, **{f: _closed("layer_missing") for f in _of_lane(ref["lane"], child)}}
     if child["role"] == "picture":
-        told["framing"] = _open(child.get("framing"))
+        drawn = (
+            ref.get("lane") not in _CROPPED
+            or "sourceCrop" in settings.phone_render_verified_features
+        )
+        told["framing"] = _open(child.get("framing")) if drawn else _closed("not_drawn_yet")
     lane = ref.get("lane")
     if lane == "text_elements":
         told.update(_text_fields(group, child, row))
@@ -269,7 +275,6 @@ def find(groups: list[Group], group_id: Any, child_id: Any) -> tuple[Group, dict
 
 def patch_child(state: Any, op: dict[str, Any]) -> None:
     """The compile handler of `OP`: all of ``patch`` or none of it."""
-    from app.config import settings  # noqa: PLC0415
 
     if not settings.effect_groups_for(getattr(state.job, "user_id", None)):
         raise ChildRefused("effect_groups_disabled")
@@ -282,6 +287,8 @@ def patch_child(state: Any, op: dict[str, Any]) -> None:
         "media_overlays": state.media_overlays,
         "sound_effects": state.sound_effects,
     }
+    if (picture_lane := (child.get("ref") or {}).get("lane")) in _CROPPED:
+        lanes[picture_lane] = _cropped_rows(state, picture_lane)
     told = fields(group, child, lambda lane: lanes.get(lane) or state.variant.get(lane))
     if told["image"]["edit"] == NEW_TAKE and "image" in patch:
         raise ChildRefused("effect_group_needs_new_take", ("image",))
@@ -426,7 +433,60 @@ def _write_sound(
     state.changed.add("sound_effects")
 
 
+# The lanes whose picture takes a crop of its own, and what a change of one is called there.
+_CROPPED = {"timeline_slots": "timeline", "visual_blocks": "visual_media"}
+
+
+def _cropped_rows(state: Any, lane: str) -> list[dict[str, Any]]:
+    from app.services.kria_editor_ops import _visual_media_rows  # noqa: PLC0415
+
+    if lane == "timeline_slots":
+        return state.slots
+    if state.visual_blocks is None:
+        state.visual_blocks = _visual_media_rows(state.job, state.variant)
+    return state.visual_blocks
+
+
+def _write_picture(
+    state: Any, group: Group, child: dict[str, Any], row: dict[str, Any], patch: dict[str, Any]
+) -> None:
+    """The framing drawn, by cutting the generated clip's own row. Her clips have other rows."""
+    if (crop := picture_crop(group)) is None:
+        row.pop("source_crop", None)
+    else:
+        row["source_crop"] = crop
+    state.changed.add(_CROPPED[child["ref"]["lane"]])
+
+
+def picture_crop(group: Group) -> dict[str, float] | None:
+    """The part of the stored copy that shows the picture's framing, or None for all of it.
+
+    A framing is measured on the provider's own file. Our copy is the middle of that file at the
+    video's shape, so a center is moved onto it, and the window is kept inside."""
+    take = next((t for t in group["takes"] if t["id"] == group.get("active_take_id")), None)
+    original = (take or {}).get("original") or {}
+    wide, high = original.get("width") or 9, original.get("height") or 16
+    side = "landscape" if wide > high else "portrait"
+    framing = (effect_groups.picture(group).get("framing") or {}).get(side)
+    if framing is None or framing["zoom"] <= 1:
+        return None
+    shape = (wide / high) / (16 / 9 if side == "landscape" else 9 / 16)
+    size = 1 / framing["zoom"]
+    left, top = (
+        min(max(0.5 + (framing[center] - 0.5) * stretch - size / 2, 0.0), 1 - size)
+        for center, stretch in (("center_x", max(1.0, shape)), ("center_y", max(1.0, 1 / shape)))
+    )
+    return {
+        "x": round(left, 6),
+        "y": round(top, 6),
+        "width": round(size, 6),
+        "height": round(size, 6),
+    }
+
+
 _WRITERS: dict[str, Callable[..., None]] = {
+    "timeline_slots": _write_picture,
+    "visual_blocks": _write_picture,
     "text_elements": _write_text,
     "media_overlays": _write_card,
     "sound_effects": _write_sound,
