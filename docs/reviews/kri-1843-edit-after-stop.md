@@ -135,3 +135,63 @@ Read from code and the thread's events, not reproduced.
 - Proposed: remember the `not_possible` verdict on the requirement (or read its last
   checked receipt) so the remake reports it as "couldn't", not as something to look at.
   Whether a refused ask stays in the brief at all is a product decision.
+
+## B in Montage: still refused on TestFlight 2240 (fixed in a follow-up PR)
+
+Retest 2026-12-18, Montage thread `d4b205f9…`: "Başlığı biraz büyüt" after a Stop was
+refused 2 of 2. Talk to Camera passed on the same build. Read from code and reproduced in
+a real-Postgres journey; no production read (no admin key in this session).
+
+### Cause
+
+Two writers set the session's `last_good`:
+
+- the runtime observer (`tasks/kria_runtime.py`) writes
+  `{job_id, variant_id, render_generation_id, draft_id}`;
+- the thread poll's ready branch (`reconcile_render_state`, `services/creator_sessions.py`)
+  wrote `{job_id, plan_hash}`, no variant.
+
+The fallback after a Stop (`planner._last_ready_render`) looks up the ready row by
+`last_good["variant_id"]`. When the poll had settled the earlier video last, that key was
+missing, the fallback found nothing, and the stopped job read as `no_render`. On the
+follow-up edit path (`plan_live_turn`, editor-eligible ask) any missing target other than a
+replaced take answers the recovery line ("Şu anki düzenlemeni açıp yerinde değiştiremedim…").
+
+In this thread the poll did run the ready branch on the earlier video right after the remake
+was approved: that is the early "Onayladığın video hazır" line of KRI-1863 (1.2 s after the
+tap). #2823 now holds that branch back while the approved render is not yet dispatched, which
+closes this route within its time bound. The ready branch still writes `last_good` whenever
+the poll settles a ready render before the observer, so the shape is fixed at the writer.
+
+The "Bu video tamamlanamadı" line after the creator's own Stop (part A in Montage) was the
+poll's failed branch; #2823 already skips it for `cancelled_by_user`.
+
+### Ways this could fail (written before the code)
+
+1. The poll settled the earlier video, then the remake was stopped while queued → the edit
+   must land on that video (the TestFlight 2240 shape).
+2. The observer settled it → unchanged (existing rows).
+3. A reader that expected `plan_hash` → kept.
+4. The poll settles a video whose session has no variant yet → `target_variant_id` was just
+   set from the ready row, so the keys are never empty here.
+
+### Change
+
+`reconcile_render_state` writes `variant_id` and `render_generation_id` into `last_good`,
+alongside `job_id` and `plan_hash`.
+
+### Checks
+
+`test_an_edit_after_stop_lands_on_the_video_the_thread_poll_settled` in
+`tests/kria/test_kri1365_last_ready_edit_postgres.py`: the real `reconcile_render_state`
+settles the ready video, the remake is the stopped (`cancelled_by_user`, no variant) job,
+then the real submit → worker → planner → draft commit runs the edit.
+
+| Run | Result |
+| --- | --- |
+| main, new test | 1 failed (`kria_editor_target_unavailable reason=no_render`) |
+| fix, whole file | 7 passed |
+| fix, every test file that names `last_good` or `reconcile_render_state`, plus `tests/services/test_creator_sessions.py` | 2,263 passed, 7 failed; the same 7 fail without the fix (`test_render_review_admission_postgres.py`, needs real storage) |
+
+Not covered: no phone has run this. The TestFlight check (Montage: approve a remake, Stop
+while it is queued, then ask for a change in chat) is owed after merge and deploy.
