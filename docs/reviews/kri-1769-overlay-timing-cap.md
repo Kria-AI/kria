@@ -41,4 +41,5 @@ cards with no known source length are unchanged.
 
 `Tests/KriaTests/NativeVisualTrimTests.swift`, three new tests. On the red commit (`3e0ff42ae`,
 actions run 51848471121) all three fail as expected (end left at 4.5 / 5 / 3 / 3.5 s instead of
-2.5 / 4 / 1 / 1.5 s). No phone has run this.
+2.5 / 4 / 1 / 1.5 s). On the fix (`babec19f0`, run 51852109230) all eight Visuals Trim tests
+pass twice each. No phone has run this.
