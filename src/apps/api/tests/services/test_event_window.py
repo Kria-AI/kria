@@ -71,7 +71,12 @@ r. A coming Turkish weekend, a coming date without a year, German day pairs (KRI
      again"), or taking "last year" from another clause, sentence or message for that date's;
    - reading that date as tomorrow, today or earlier this year instead of in the past year (a
      date may be a day ahead for the time zone);
-   - changing "geçen / bu hafta sonu" or a bare "hafta sonu".
+   - changing "geçen / bu hafta sonu" or a bare "hafta sonu";
+   - taking "gelecek" or "bir sonraki" before a month, year, season or match for a coming day;
+   - dropping a date whose past year is a number, "two years ago" or "last season", or reading it
+     in another year than the one she names;
+   - taking a year for that date's when it is this year, belongs to another date, only names a
+     team or thing ("2025 champions"), or starts a span ("since 2025").
 """
 
 from __future__ import annotations
@@ -601,6 +606,130 @@ def test_an_explicit_past_year_picks_that_year(
     ):
         assert window is not None
         assert (window.start, window.end, window.basis) == (expected, expected, "explicit")
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "20 Aralık gelecek ay",
+        "20 Aralık'ta gelecek ay konuşuruz",
+        "20 Aralık gelecek yıl",
+        "20 Aralık gelecek sezon",
+        "20 Aralık, bir sonraki maç",
+        "20 Aralık, önümüzdeki ay yine",
+        "Gelecek ay, 20 Aralık",
+    ],
+)
+def test_a_turkish_next_without_a_day_or_week_keeps_the_date(utterance: str) -> None:
+    window = resolve_relative_window(utterance, d(12, 10))
+    assert window is not None
+    assert (window.start, window.end) == (d(12, 20, 2025), d(12, 20, 2025))
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "20 Aralık gelecek hafta",
+        "20 Aralık'ta, haftaya",
+        "20 Aralık, önümüzdeki haftaki maç",
+        "bir sonraki hafta 20 Aralık'ta",
+        "20 Aralık gelecek hafta sonu",
+    ],
+)
+def test_a_turkish_coming_week_beside_a_date_still_gives_no_window(utterance: str) -> None:
+    assert resolve_relative_window(utterance, d(12, 10)) is None
+
+
+NAMED_YEAR_MESSAGES = [
+    (["in 2025 on 26 December, next Saturday again"], 2025),
+    (["In 2024 we won on 26 December, next Saturday again"], 2024),
+    (["Back in 2025, on 26 December, next Saturday again"], 2025),
+    (["On 26 December in 2024, next Saturday again"], 2024),
+    (["2025 yılında 26 Aralık, gelecek cumartesi yine"], 2025),
+    (["2025'te 26 Aralık, gelecek cumartesi yine"], 2025),
+    (["2024'teki maç 26 Aralık, haftaya cumartesi yine"], 2024),
+    (["im Jahr 2025 am 26. Dezember, nächsten Samstag wieder"], 2025),
+    (["2025 am 26. Dezember, nächsten Samstag wieder"], 2025),
+    (["2025 haben wir am 26. Dezember gewonnen, nächsten Samstag wieder"], 2025),
+    (["Am 26. Dezember im Jahr 2024, nächsten Samstag wieder"], 2024),
+    (["two years ago on 26 December, next Saturday again"], 2024),
+    (["26 December 2 years ago, next Saturday again"], 2024),
+    (["iki yıl önce 26 Aralık, gelecek cumartesi yine"], 2024),
+    (["3 sene önceki maç 26 Aralık, gelecek cumartesi yine"], 2023),
+    (["vor zwei Jahren am 26. Dezember, nächsten Samstag wieder"], 2024),
+    (["The year before last on 26 December, next Saturday again"], 2024),
+    (["Vorletztes Jahr am 26. Dezember, nächsten Samstag wieder"], 2024),
+    # No number of years: the most recent past one, as before.
+    (["A few years ago on 26 December, next Saturday again"], 2025),
+    (["Birkaç yıl önce 26 Aralık, gelecek cumartesi yine"], 2025),
+    (["Vor ein paar Jahren am 26. Dezember, nächsten Samstag wieder"], 2025),
+    (["Last season on 26 December, next Saturday again"], 2025),
+    (["Geçen sezon 26 Aralık, gelecek cumartesi yine"], 2025),
+    (["Letzte Saison am 26. Dezember, nächsten Samstag wieder"], 2025),
+    (["In the 2024/25 season on 26 December, next Saturday again"], 2024),
+    # The nearest year is the date's.
+    (["In 2023 we lost but in 2024 we won on 26 December, next Saturday again"], 2024),
+    # Two messages on one day.
+    (["in 2025 on 26 December", "next Saturday again"], 2025),
+    (["iki yıl önce 26 Aralık", "gelecek cumartesi yine"], 2024),
+]
+
+
+@pytest.mark.parametrize("today", [FRI, d(12, 25)], ids=["week before", "day before"])
+@pytest.mark.parametrize(("texts", "year"), NAMED_YEAR_MESSAGES)
+def test_a_date_stays_in_the_past_year_she_names(texts: list[str], year: int, today: date) -> None:
+    messages = [(text, today) for text in texts]
+    expected = d(12, 26, year)
+    for window in (
+        resolve_relative_window("\n".join(texts), today),
+        resolve_relative_window("\n".join(texts), today, dated_messages=messages),
+    ):
+        assert window is not None
+        assert (window.start, window.end, window.basis) == (expected, expected, "explicit")
+
+
+@pytest.mark.parametrize(
+    ("utterance", "today", "expected"),
+    [
+        ("in 2025 on 20 December, next Saturday again", d(12, 10), d(12, 20, 2025)),
+        # A season runs over new year.
+        ("Last season on 9 March we won", FRI, d(3, 9)),
+        ("Last season on 9 March we won", d(2, 1, 2027), d(3, 9)),
+        ("In the 2024/25 season on 9 March we won", FRI, d(3, 9, 2025)),
+        # A year that is not the date's leaves it as it was.
+        ("The 2025 champions played on 9 December", FRI, MATCH_DAY),
+        ("Since 2025 we film every match, 9 December was the best", FRI, MATCH_DAY),
+        ("In 2026 on 9 December we won", FRI, MATCH_DAY),
+    ],
+)
+def test_the_year_read_for_a_date(utterance: str, today: date, expected: date) -> None:
+    window = resolve_relative_window(utterance, today)
+    assert window is not None
+    assert (window.start, window.end, window.basis) == (expected, expected, "explicit")
+
+
+def test_another_dates_year_does_not_make_the_coming_date_past() -> None:
+    window = resolve_relative_window(
+        "On 9 December 2025 we won and on 26 December, next Saturday, we play again", FRI
+    )
+    assert window is not None
+    assert (window.start, window.end) == (d(12, 9, 2025), d(12, 9, 2025))
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "In 2026 on 26 December, next Saturday",
+        "In 2025 we lost, on 26 December, next Saturday, we play again",
+        "Two years ago we lost, next Saturday, 26 December, we play again",
+        "The 2025 champions play on 26 December, next Saturday",
+        "2025 yılında kaybettik, 26 Aralık gelecek cumartesi rövanş",
+        "Vor zwei Jahren verloren wir, am 26. Dezember, nächsten Samstag, spielen wir",
+        "Last season we lost, 26 December, next Saturday, we play again",
+    ],
+)
+def test_a_year_elsewhere_does_not_make_a_coming_date_past(utterance: str) -> None:
+    assert resolve_relative_window(utterance, FRI) is None
 
 
 @pytest.mark.parametrize(
