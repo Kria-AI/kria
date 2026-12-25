@@ -330,7 +330,7 @@ async def test_k5_a_look_that_cannot_be_judged_keeps_the_scene_unchecked(
 
 async def test_k6_k12_the_model_says_off_idea_while_the_pixels_pass(world, monkeypatch, ledger):
     looks = _paid_looks(monkeypatch, OFF_IDEA, PASS)
-    cc.set_language(world, "tr")
+    chain.take_record(world, "tr")  # KRI-1911: she speaks Turkish on the video; the chat is not
     set_id, row_id = await _picked(world)
 
     row = await _settled(world, set_id, row_id, ink_renderer())

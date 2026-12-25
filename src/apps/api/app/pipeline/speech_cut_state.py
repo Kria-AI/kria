@@ -18,6 +18,7 @@ from typing import Any
 
 from app.pipeline.cut_grid import frames_to_spans, output_time
 from app.pipeline.silence_cut import Removal
+from app.services import effect_groups
 
 SPEECH_CUT_STATE_VERSION = 1
 # Bounds for a persisted frame_grid read back from a stored summary: a row
@@ -538,6 +539,10 @@ def reproject_variant_timing(
         "director_revision",
     ):
         updated[field] = None
+    if updated.get(effect_groups.KEY):
+        updated[effect_groups.KEY] = effect_groups.settled(
+            updated[effect_groups.KEY], effect_groups.variant_rows(updated)
+        )
     return updated
 
 

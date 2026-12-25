@@ -7,6 +7,8 @@ no model call. Code: `app/services/reference_frames.py`,
 `tests/services/test_reference_frames.py`,
 `tests/services/test_effect_joins.py`.
 
+A chosen pair is kept with its post by `app/services/saved_joins.py` ("Saved joins" below).
+
 The iPhone editor does not call this yet. Full-quality phone capture stays a
 later client task; this module samples whatever file the caller supplies.
 
@@ -66,6 +68,27 @@ the join's original digest, `stale` and the replacement options clear.
 
 Title, grade and volume edits leave the dependency digest unchanged, so an
 in-flight result can still be accepted.
+
+## Saved joins
+
+`EffectJoinStore` reads local files, so it ends with its process. `save_join` keeps what it decided
+in `effect_joins` (migration 0151), one row per join, owned by a creator and a post. The two
+pictures are PNGs in `users/{owner}/plan/{post}/pool/{join}/`, named by their bytes. Deleting the
+post, persona or account queues that folder as it does a take's.
+
+- **Versions.** Each save, decision, removal or accepted take is a new version and names the one it
+  was made from. If another came first it is refused (`join_changed`). The last 100 stay on the
+  row. `restore_join` is Undo: it saves an earlier version again, with its frames, decision and
+  take, and costs nothing.
+- **Stale.** The rules are the store's. A join is stale while its dependency digest differs from the
+  one last decided. `clean_cut` and `keep_independent` settle it. `quote_replacement` buys nothing
+  and leaves it stale until a new take is accepted.
+- **A take that arrives** (`accept_join_take`) is used only if the digest, the decision and the take
+  in use are still those it was asked for. `chosen=True` is the creator's own pick: then only the
+  two pictures must match, so a take of another join can be used again.
+- **Buying** goes through `quote_join_take` and `submit_join_take`, on the paid path of
+  `generated-media-fal.md`, "Image-to-video". `find_admitted_take` comes first: it finds a finished
+  clip of the same post made from the same prompt, length, shape and pictures.
 
 ## Logs
 

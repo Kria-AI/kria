@@ -76,6 +76,8 @@ _NOT_LANES = frozenset(
         "deletions",
         "sections",
         "remove_music",
+        # The record follows its rows (`effect_groups.settled`): undoing a row undoes its part.
+        "effect_groups",
     }
 )
 _MISSING = object()

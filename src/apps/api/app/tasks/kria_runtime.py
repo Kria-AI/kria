@@ -185,7 +185,7 @@ from app.routes.generative_jobs import (
     prepare_editor_commit,
     variant_render_baseline,
 )
-from app.services import kria_editor_undo
+from app.services import effect_groups, kria_editor_undo
 from app.services.choice_questions import (
     CONFLICT_ORDER_BASIS,
     CONFLICT_SPEECH_OCCURRENCE,
@@ -7879,6 +7879,14 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                                 else None
                             ),
                         )
+                    effect_groups.put_on_variant(
+                        current_job,
+                        approval.target_variant_id,
+                        effect_groups.standing(
+                            document.editor_payload,
+                            _find_variant(current_job, approval.target_variant_id),
+                        ),
+                    )
                     from app.services.finished_style_learning import (
                         explicitly_temporary,
                         stage_prepared_style_edit_sync,
