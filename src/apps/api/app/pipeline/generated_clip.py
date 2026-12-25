@@ -53,9 +53,20 @@ def check_provider_clip(path: Path, seconds: int) -> None:
         raise UnusableClip("the clip is HDR, and our copy does no tone mapping")
 
 
-def make_phone_copy(source: Path, target: Path) -> None:
+def make_phone_copy(source: Path, target: Path, *, frames: int | None = None) -> None:
+    """``frames``: the copy has exactly that many, from the clip's first picture to its last. An
+    effect on a cut ends on the creator's own next frame, so it can neither be cut short nor held,
+    and a provider only sells whole seconds."""
+    timing, exactly = f"fps={SCENE_FPS},", ()
+    if frames is not None:
+        stretch = (frames - 1) / SCENE_FPS / _between_first_and_last(source)
+        timing = (
+            f"setpts=(PTS-STARTPTS)*{stretch:.9f},fps={SCENE_FPS}:round=near,"
+            "tpad=stop_mode=clone:stop=2,"
+        )
+        exactly = ("-frames:v", str(frames))
     picture = (
-        f"fps={SCENE_FPS},"
+        f"{timing}"
         f"scale={CANVAS_W}:{CANVAS_H}:force_original_aspect_ratio=increase:flags=lanczos"
         ":out_color_matrix=bt709:out_range=tv,"
         f"crop={CANVAS_W}:{CANVAS_H},setsar=1,format=yuv420p,"
@@ -63,6 +74,19 @@ def make_phone_copy(source: Path, target: Path) -> None:
     )
     command = [
         *("ffmpeg", "-v", "error", "-i", str(source), "-map", "0:v:0", "-an", "-vf", picture),
+        *exactly,
         *_encoding_args(str(target), preset="fast", crf="18", include_audio=False),
     ]
     subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
+
+
+def _between_first_and_last(source: Path) -> float:
+    command = [
+        *("ffprobe", "-v", "error", "-select_streams", "v:0"),
+        *("-show_entries", "frame=best_effort_timestamp_time", "-of", "json", str(source)),
+    ]
+    probed = subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
+    times = [
+        float(frame["best_effort_timestamp_time"]) for frame in json.loads(probed.stdout)["frames"]
+    ]
+    return times[-1] - times[0]

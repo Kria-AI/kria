@@ -12130,6 +12130,9 @@ def _stamp_editor_render_attempt(
     return task_id
 
 
+_NO_LANE_FIELDS = frozenset({"base_generation", "effect_groups", "editor_state_version"})
+
+
 def prepare_editor_commit(
     job: Job,
     variant_id: str,
@@ -12145,12 +12148,15 @@ def prepare_editor_commit(
     phone_sfx_catalog_paths: dict[str, str] | None = None,
     creator_brief_binding: dict | None = None,
     uploaded_song: Any | None = None,
+    cut_effects_changed: bool = False,
 ) -> dict:
     """Stage native saves through the same validators, then pin a complete recipe.
 
     ``phone_sfx_catalog_paths`` is the caller's `_phone_subtitled_sfx_paths`
     read for a phone Talking variant (the sync Save cannot query the catalog):
     the real audio object of every effect the Save carries over unchanged.
+    ``cut_effects_changed`` is `cut_effects.stage_save`'s answer: the video has to be made again
+    even when no lane changed.
     """
     arguments = dict(
         user_id=user_id,
@@ -12161,8 +12167,17 @@ def prepare_editor_commit(
         visual_assets=visual_assets,
         speech_cut_owner=speech_cut_owner,
         uploaded_song=uploaded_song,
+        cut_effects_changed=cut_effects_changed,
     )
     variant = _find_variant(job, variant_id)
+    if cut_effects_changed and payload.model_fields_set <= _NO_LANE_FIELDS:
+        # The draft of a group names no clips, so no revision of them. `base_generation` still says
+        # which video it was made for.
+        revision = _guided_v2_revision(job, variant or {})
+        if revision is not None:
+            payload = payload.model_copy(
+                update={"guided_revision_number": int(revision["revision_number"])}
+            )
     if variant is not None:
         from app.services.generated_scenes import require_scene_alpha_client
         from app.services.split_screen_editor import require_split_screen_commit
@@ -13344,6 +13359,7 @@ def _prepare_editor_commit(
     visual_assets: dict[str, dict] | None = None,
     speech_cut_owner: tuple[str, str] | None = None,
     uploaded_song: Any | None = None,
+    cut_effects_changed: bool = False,
 ) -> dict:
     """Validate ALL sections, compare the baseline, then stage ONE atomic write.
 
@@ -13533,6 +13549,7 @@ def _prepare_editor_commit(
         and "speaker_background" not in payload.model_fields_set
         and "color_moments" not in payload.model_fields_set
         and "effect_groups" not in payload.model_fields_set
+        and not cut_effects_changed
         and payload.guided_revision is None
         and payload.title is None
         and not payload.remove_music
@@ -14584,6 +14601,7 @@ def _prepare_editor_commit(
         or carousel_moment_touched
         or guided_timeline_commit
         or payload._lyric_line_suppressions is not None
+        or cut_effects_changed
     )
     if has_render_section and variant.get("resolved_archetype") == "slides":
         # KRI-750: the capability map closes every lane for a slide post, but Save is
