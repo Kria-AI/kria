@@ -9,6 +9,14 @@ Failure list:
   W6 Arda Güler and LeBron James never reach the stored prompt or the backup template.
   W8 a capitalised ordinary word in the quote does not reject a prompt that uses it (KRI-1920).
   W9 the backup template keeps places, days, teams and all-caps words as spoken (KRI-1920).
+
+Metaphor mode, a visual joke after a setup phrase (KRI-1826):
+  M1 one nonliteral object and one action, no people and no text, is kept with its pitch.
+  M2 a person in the prompt rejects it; "no people" does not.
+  M3 text or a logo rejects it.
+  M4 a writer failure or a rejected joke is no joke: never the literal template.
+  M5 EN and TR hand-written metaphor answers replay with a pitch.
+  M6 the metaphor instructions name the setup and forbid people and text.
 """
 
 from __future__ import annotations
@@ -21,8 +29,10 @@ from app.agents.cutaway_prompt import (
     CutawayPromptAgent,
     CutawayPromptInput,
     CutawayPromptOutput,
+    joke_for,
     prompt_for,
     sanitize_prompt,
+    write_joke,
     write_prompt,
 )
 from app.services.cutaways import template_prompt
@@ -195,3 +205,82 @@ def test_the_writer_prompt_names_the_quote_and_the_language():
         CutawayPromptInput(quote=QUOTE, idea="a dribble", language="tr")
     )
     assert QUOTE in prompt and "a dribble" in prompt and "tr" in prompt
+
+
+SETUP = "beyninin içinde ot olması"
+GRASS = (
+    "A small glass jar shaped like a head sits on a wooden table; bright green grass sprouts "
+    "out of its open top and sways. Static close shot, soft window light, vertical framing, "
+    "no people, no text."
+)
+
+
+def test_m1_a_clean_metaphor_is_kept_with_its_pitch():
+    joke = joke_for(SETUP, GRASS, "Kafa şeklinde bir kavanozdan çimen fışkırıyor.")
+    assert joke is not None
+    assert (joke.prompt, joke.pitch) == (GRASS, "Kafa şeklinde bir kavanozdan çimen fışkırıyor.")
+
+
+@pytest.mark.parametrize(
+    "who", ["a man", "a woman", "someone", "a young player", "two people", "his hand"]
+)
+def test_m2_a_person_rejects_the_joke(who):
+    prompt = (
+        f"Close shot of {who} next to a glass jar shaped like a head as grass sprouts from it, "
+        "soft window light, vertical framing, no text."
+    )
+    assert joke_for(SETUP, prompt, "pitch") is None
+
+
+def test_m3_text_or_a_logo_rejects_the_joke():
+    signed = GRASS.replace("no people, no text.", "no people, a title card reads BRAIN.")
+    assert joke_for(SETUP, signed, "pitch") is None
+    assert joke_for(SETUP, GRASS + " Nike logo on the jar.", "pitch") is None
+
+
+def test_m4_a_failed_or_rejected_joke_is_no_joke(monkeypatch):
+    def boom(*_a, **_k):  # noqa: ANN001
+        raise RuntimeError("no model")
+
+    monkeypatch.setattr("app.agents.cutaway_prompt.CutawayPromptAgent.run", boom)
+    assert write_joke(quote=SETUP) is None
+    monkeypatch.setattr(
+        "app.agents.cutaway_prompt.CutawayPromptAgent.run",
+        lambda self, input, ctx=None: CutawayPromptOutput(prompt="A man laughing.", pitch="x"),  # noqa: A002, ARG005
+    )
+    assert write_joke(quote=SETUP) is None
+
+
+def test_m4_the_writer_is_asked_for_a_metaphor(monkeypatch):
+    seen = {}
+
+    def capture(self, input, ctx=None):  # noqa: ANN001, A002
+        seen["mode"] = input.mode
+        return CutawayPromptOutput(prompt=GRASS, pitch="Çimen fışkıran bir kavanoz.")
+
+    monkeypatch.setattr("app.agents.cutaway_prompt.CutawayPromptAgent.run", capture)
+    joke = write_joke(quote=SETUP, language="tr")
+    assert seen == {"mode": "metaphor"}
+    assert joke is not None and joke.prompt == GRASS
+
+
+def test_m5_hand_written_metaphor_answers_replay_with_a_pitch():
+    metaphors = [p for p in FIXTURES if load_fixture(p).input.get("mode") == "metaphor"]
+    assert {p.stem for p in metaphors} == {"cutaway_metaphor_en", "cutaway_metaphor_tr"}
+    for path in metaphors:
+        fixture = load_fixture(path)
+        result = run_eval(fixture)
+        assert result.error is None, result.error
+        joke = joke_for(fixture.input["quote"], result.output["prompt"], result.output["pitch"])
+        assert joke is not None and joke.pitch
+
+
+def test_m6_the_metaphor_instructions_forbid_people_and_text():
+    prompt = CutawayPromptAgent(None).render_prompt(
+        CutawayPromptInput(quote=SETUP, idea="grass in the brain", language="tr", mode="metaphor")
+    )
+    assert SETUP in prompt and "grass in the brain" in prompt
+    assert "no people" in prompt.lower() and "no text" in prompt.lower()
+    assert "pitch" in prompt
+    cover = CutawayPromptAgent(None).render_prompt(CutawayPromptInput(quote=SETUP))
+    assert "pitch" not in cover

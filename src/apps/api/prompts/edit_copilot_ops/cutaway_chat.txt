@@ -3,9 +3,11 @@ GENERATED CLIPS FROM CHAT (Kria editor, iPhone Talking and Voiceover edits)
 Kria can offer a short silent clip over words the creator says. The clip is a muted full-screen overlay: the voice and the captions stay, and the take never pauses. Nothing is paid until she taps Make clip.
 - request_cutaway: {"op":"request_cutaway","quote":"<words the video says, exactly as spoken>","said_at_s":<optional second on the recording when those words were said more than once>,"idea":"<optional what the clip should show, in her own words>"}. Use it when she asks for a clip, cutaway or generated shot over a spoken passage ("show a clip when I say I scored 12 goals"). Quote the spoken words, never a paraphrase. A clip already in ASSET POOL that fits those words goes in with add_overlay instead.
 - Pick the words she named. When the same words were said twice, set said_at_s to the recording second listed under SPOKEN WORDS for the place she means, never the caption time on the cut video. When you cannot tell, ask which and still return request_cutaway for the words. Never invent a quote the captions do not hold.
+- A visual joke: when she asks for a funny or joke clip right after a setup line, so the clip lands on the punchline and her real reaction follows ("after I say X, show a joke clip"), add "mode":"punchline" and quote the setup words. The clip then plays after those words, not over them. Never add it for a plain clip over words.
 - This operation only starts the offer, and Kria writes the line about it. When it is all you return, reply with a short acknowledgement ("On it."); otherwise describe only the other operations.
 
 Examples:
 "show a clip when I say I scored 12 goals" -> {"op":"request_cutaway","quote":"I scored 12 goals"}
 "12 gol attım derken bir klip göster" -> {"op":"request_cutaway","quote":"12 gol attım"}
 "make a dribbling clip over I scored 12 goals" -> {"op":"request_cutaway","quote":"I scored 12 goals","idea":"a dribbling clip"}
+"after I say grass growing in my brain, show a funny clip of it" -> {"op":"request_cutaway","quote":"grass growing in my brain","mode":"punchline","idea":"grass growing out of a head"}

@@ -27,6 +27,15 @@ Failure list:
   H20 asking again keeps the newest prompt after a Postgres JSONB reload.
   H21 more than 20 offers keeps the 20 newest after a JSONB reload.
   H22 a cut-video second near another recording second still names the later word.
+
+A visual joke after a setup phrase (KRI-1826):
+  J1 a joke ask offers a clip after the setup; the pitch is posted for her tone review before
+     the card, and nothing is paid.
+  J2 the phone's card sends only the words and the second: the joke's window and prompt.
+  J3 she rejects the idea and asks for another: a new pitch, the newest prompt is quoted, and
+     nothing was paid.
+  J4 the writer finds no clean joke: no card, a sentence asking what to show.
+  J5 she speaks again too soon after the setup: a plain refusal, no card.
 """
 
 from __future__ import annotations
@@ -806,3 +815,174 @@ def test_h21_jsonb_reload_keeps_the_twenty_newest_offers(world):
     assert "offer-00" not in kept
     assert "offer-04" not in kept
     assert "a" in kept
+
+
+JOKE_SETUP = "beyninin içinde ot olması"
+JOKE_TAKE = [
+    (0.0, 2.4, "Merhaba arkadaşlar, bugün konumuz futbol."),
+    (2.6, 6.0, "Bu ay üst üste 3 maç kazandık."),
+    (6.2, 9.6, "Hocam dedi ki sorun beyninin içinde ot olması."),
+    (12.0, 15.2, "Ama yine de bu sezon 12 gol attım."),
+    (15.4, 16.8, "Pazartesi antrenman var."),
+    (17.0, 19.0, "Haftaya görüşürüz."),
+]
+GRASS = (
+    "A clear glass jar shaped like a head sits on a wooden table; green grass bursts out of its "
+    "open top and sways. Static close shot, soft light, vertical framing, no people, no text."
+)
+JOKE_ASK = {
+    "message": "beyninin içinde ot olması dediğim yerden sonra bir şaka klibi koy",
+    "language": "tr",
+    "copilot": {
+        "intent": "edit",
+        "confidence": 0.9,
+        "reply": "Tamam.",
+        "ops": [
+            {
+                "op": "request_cutaway",
+                "quote": JOKE_SETUP,
+                "mode": "punchline",
+                "idea": "beyninden çimen çıksın",
+            }
+        ],
+    },
+}
+
+
+@pytest.fixture
+def joke_world(monkeypatch):  # noqa: ANN001, ANN201
+    built = cutaway_chain.start(monkeypatch, sentences=JOKE_TAKE)
+    yield built
+    cutaway_chain.finish(built)
+
+
+@pytest.fixture
+def joke_rig(joke_world, monkeypatch):  # noqa: ANN001, ANN201
+    from app.agents.cutaway_prompt import Joke
+
+    rig = cc.install(joke_world, monkeypatch)
+    rig.jokes = []
+
+    def write_joke(**kwargs):  # noqa: ANN003, ANN202
+        rig.jokes.append(kwargs)
+        pitch = f"Kafa şeklinde bir kavanozdan çimen fışkırıyor ({len(rig.jokes)})."
+        return Joke(GRASS + f" Take {len(rig.jokes)}.", pitch)
+
+    monkeypatch.setattr(cutaway_chat, "write_joke", write_joke)
+    return rig
+
+
+def _status_lines(world) -> list[str]:  # noqa: ANN001
+    from sqlalchemy import select
+
+    from app.models import CreationThreadEvent
+
+    with sync_session() as db:
+        return list(
+            db.scalars(
+                select(CreationThreadEvent.content)
+                .where(
+                    CreationThreadEvent.thread_id == world.edit.thread_id,
+                    CreationThreadEvent.event_type == "status_update",
+                )
+                .order_by(CreationThreadEvent.sequence)
+            )
+        )
+
+
+def _phone_quote(world, event) -> dict:  # noqa: ANN001
+    sent = {"quote": event.payload["quote"], "said_at_s": event.payload["said_at_s"]}
+    return world.ok("/quote", sent)
+
+
+async def test_j1_a_joke_is_offered_after_the_setup_with_its_pitch(joke_world, joke_rig):
+    turn = await cc.chat(joke_world, joke_rig, JOKE_ASK)
+    assert turn["status"] == "completed", turn
+    assert turn["cutaway_actions"][0]["mode"] == "punchline"
+    assert "şaka" in (turn["reply"] or "")
+    assert await cc.run_enqueued(joke_rig) == [["offered"]]
+    assert joke_rig.jokes[0]["idea"] == "beyninden çimen çıksın"
+    (event,) = cc.events(joke_world)
+    (line,) = _status_lines(joke_world)
+    assert "çimen fışkırıyor (1)" in line and "Klip oluştur" in line
+    with sync_session() as db:
+        from app.models import CreationThreadEvent
+
+        pitch_at = min(
+            row.sequence
+            for row in db.query(CreationThreadEvent).filter_by(
+                thread_id=joke_world.edit.thread_id, event_type="status_update", content=line
+            )
+        )
+    assert pitch_at < event.sequence
+    stored = cutaways.newest_offer_for(
+        {"cutaway_offers": cc.offers(joke_world), "cutaway_offer_ids": []},
+        event.payload["cutaway_id"],
+    )
+    assert (stored["mode"], stored["prompt_version"]) == ("punchline", "cutaway-writer.v2")
+    assert stored["start_s"] == pytest.approx(8.6)
+    assert joke_world.fake.submits == []
+
+
+async def test_j2_the_phone_card_gets_the_jokes_window_and_prompt(joke_world, joke_rig):
+    await cc.chat(joke_world, joke_rig, JOKE_ASK)
+    await cc.run_enqueued(joke_rig)
+    (event,) = cc.events(joke_world)
+    offer = _phone_quote(joke_world, event)
+    assert offer["cutaway_id"] == event.payload["cutaway_id"]
+    assert (offer["start_s"], offer["length_s"]) == pytest.approx((8.6, 2.0))
+    joke_world.ok(
+        "", {"quote": offer["quote"], "said_at_s": offer["said_at_s"], "digest": offer["digest"]}
+    )
+    (request,) = joke_world.fake.submits
+    assert request["payload"]["prompt"].startswith(GRASS)
+
+
+async def test_j3_a_rejected_idea_buys_nothing_and_the_next_one_is_quoted(joke_world, joke_rig):
+    await cc.chat(joke_world, joke_rig, JOKE_ASK)
+    await cc.run_enqueued(joke_rig)
+    first = _phone_quote(joke_world, cc.events(joke_world)[0])
+    again = {
+        **JOKE_ASK,
+        "message": "hayır, bu çok tuhaf; kafadan çiçek açsın",
+        "copilot": {
+            **JOKE_ASK["copilot"],
+            "ops": [{**JOKE_ASK["copilot"]["ops"][0], "idea": "kafadan çiçek açsın"}],
+        },
+    }
+    await cc.chat(joke_world, joke_rig, again)
+    assert await cc.run_enqueued(joke_rig) == [["offered"]]
+    assert len(_status_lines(joke_world)) == 2 and "(2)" in _status_lines(joke_world)[1]
+    second = _phone_quote(joke_world, cc.events(joke_world)[1])
+    assert second["cutaway_id"] == first["cutaway_id"] and second["digest"] != first["digest"]
+    assert (
+        joke_world.refused(
+            "",
+            {"quote": first["quote"], "said_at_s": first["said_at_s"], "digest": first["digest"]},
+        )
+        == "quote_changed"
+    )
+    assert joke_world.fake.submits == [] and joke_world.operations() == []
+
+
+async def test_j4_no_clean_joke_offers_no_card(joke_world, joke_rig, monkeypatch):
+    monkeypatch.setattr(cutaway_chat, "write_joke", lambda **_k: None)
+    await cc.chat(joke_world, joke_rig, JOKE_ASK)
+    assert await cc.run_enqueued(joke_rig) == [["no_joke"]]
+    assert cc.events(joke_world) == []
+    (line,) = _status_lines(joke_world)
+    assert "şaka" in line
+    assert joke_world.fake.submits == []
+
+
+async def test_j5_a_short_pause_after_the_setup_is_refused(monkeypatch):
+    short = [*JOKE_TAKE[:3], (10.4, 13.6, JOKE_TAKE[3][2]), *JOKE_TAKE[4:]]
+    world = cutaway_chain.start(monkeypatch, sentences=short)
+    try:
+        rig = cc.install(world, monkeypatch)
+        turn = await cc.chat(world, rig, JOKE_ASK)
+        assert not turn["cutaway_actions"]
+        assert "duraklama" in (turn["reply"] or "")
+        assert cc.events(world) == [] and world.fake.submits == []
+    finally:
+        cutaway_chain.finish(world)

@@ -218,7 +218,10 @@ log = structlog.get_logger()
 # up" is never guessed as an absolute height. Printed only where the snapshot shows
 # `caption_line_placement: available`, so every other prompt is byte-identical.
 # v153: caption_clips selects complete sentences from the current picture cuts.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-24-v153"
+# v154 (KRI-1826): request_cutaway takes "mode":"punchline" for a visual joke right after a setup
+# line (GENERATED CLIPS FROM CHAT only), so every prompt without the cutaway family is
+# byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-25-v154"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

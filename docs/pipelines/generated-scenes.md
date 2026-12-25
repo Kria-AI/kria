@@ -1169,7 +1169,7 @@ waited for each other. Sending it again is safe: nothing is bought or undone twi
 app sends the same request again after `Retry-After` (1 s):
 `{"detail": "That project was being updated at the same time. Try again.", "code": "concurrent_update", "retryable": true, ...}`.
 
-The take's Visual is named by the quoted words. No route returns the prompt.
+The take's Visual is named by the quoted words. No route returns the prompt. A joke's pitch, one sentence the writer wrote about the same prompt, is shown in chat for her tone review ("A joke after the punchline").
 
 The scene routes (`/creation-threads/{id}/scene-cards/{card_id}/...`) answer 409 `not_a_scene` for
 a cutaway's card. Operation routes from before cutaways never return a take, because older apps
@@ -1406,7 +1406,24 @@ words and the second, needs no change. A joke and a cover over the same words ar
   caption cue, and a cue sound is a row of the edit's `sound_effects` lane. Changing either never
   changes the take on the card.
 
-Tests: `tests/services/test_cutaways_postgres.py`, "A visual joke timed to the punchline".
+**Asking for a joke in chat.** The copilot adds `"mode":"punchline"` to `request_cutaway` when she
+asks for a joke clip right after a setup line, and quotes the setup. The turn quotes the joke's
+window as above and refuses `punchline_too_short` in her language. After the commit the prompt
+writer runs in `metaphor` mode (`prompts/cutaway_metaphor.txt`, `cutaway-writer.v2`): one
+nonliteral object and one action, no people and no text, plus a one-sentence `pitch` in her
+language. A prompt that shows a person, text, a logo or a real name is rejected, and a failed or
+rejected joke is no joke: the literal template would illustrate the setup, not joke about it, so
+chat says it found no clean joke and posts no card. Otherwise chat posts the pitch as a status line
+("Here is the joke: ... If the tone is right, tap Make clip. If not, tell me what to change.")
+before the card. Rejecting the idea is asking again: the new offer's prompt is the one quoted, an
+older digest is `quote_changed`, and nothing is paid before Make clip.
+
+No cue sound is added by itself. A catalog sound needs `SOUND_EFFECTS_ENABLED` and a sound row the
+creator picks; she adds one in the editor or by asking chat (`add_sfx`), and mutes it there.
+
+Tests: `tests/services/test_cutaways_postgres.py`, "A visual joke timed to the punchline";
+`tests/kria/test_cutaway_chat_postgres.py` J1 to J5; `tests/agents/test_cutaway_prompt.py` M1 to
+M6; `tests/agents/test_cutaway_chat_ops.py` P6.
 
 | # | What goes wrong | What must happen | Submits |
 | --- | --- | --- | --- |
@@ -1421,3 +1438,5 @@ Tests: `tests/services/test_cutaways_postgres.py`, "A visual joke timed to the p
 | P10 | Another version of a joke | The same punchline window | 2 |
 | P11 | A pause cut before the setup | `said_at_s` on the recording, the window on the cut video | 0 |
 | P12 | Her caption over the joke changes, or a cue sound is muted | The same take stays on the card; no new take | 1 |
+| P13 | She rejects the idea at tone review and asks for another | A new pitch; the newest prompt is quoted; the older digest is `quote_changed` | 0 |
+| P14 | The writer's joke shows a person or text, or the writer fails | No card; chat asks what the clip should show | 0 |

@@ -1,7 +1,8 @@
 """Editor ops v2, generated clips from chat (KRI-1822).
 
-``request_cutaway {quote, said_at_s?, idea?}`` asks Kria to offer a silent clip over words the
-creator says. It is no draft edit: the parser keeps it out of ``ops`` (``SERVER_ACTIONS``) and
+``request_cutaway {quote, said_at_s?, idea?, mode?}`` asks Kria to offer a silent clip over words
+the creator says, or with ``mode: "punchline"`` a visual joke right after a setup phrase
+(KRI-1826). It is no draft edit: the parser keeps it out of ``ops`` (``SERVER_ACTIONS``) and
 the turn starts it through ``app.kria.cutaway_chat``. Offered only where ``cutaway_chat.view``
 opened the family ``cutaway`` and wrote ``snapshot["cutaways"]``.
 """
@@ -17,6 +18,7 @@ FAMILY = "cutaway"
 SERVER_ACTIONS = frozenset({"request_cutaway"})
 MAX_QUOTE_CHARS = 300
 MAX_IDEA_CHARS = 300
+MODES = frozenset({"cover", "punchline"})
 
 
 def offered(snapshot: Any) -> dict[str, Any] | None:
@@ -56,7 +58,8 @@ def _coerce_request_cutaway(name: str, payload: dict, snapshot: dict, state: Any
     parsed = _quote(payload.get("quote"))
     idea = payload.get("idea")
     said = _said_at(payload.get("said_at_s"))
-    if offered(snapshot) is None or parsed is None or said is False:
+    mode = payload.get("mode", "cover")
+    if offered(snapshot) is None or parsed is None or said is False or mode not in MODES:
         state.invalid_value()
         return None
     quote, too_long = parsed
@@ -66,6 +69,8 @@ def _coerce_request_cutaway(name: str, payload: dict, snapshot: dict, state: Any
         op["quote"] = quote[:MAX_QUOTE_CHARS]
     if said is not None:
         op["said_at_s"] = said
+    if mode != "cover":
+        op["mode"] = mode
     if idea is not None:
         cleaned = _clean(idea, MAX_IDEA_CHARS)
         if cleaned is None:
@@ -79,7 +84,7 @@ SPECS: list[OpSpec] = [
     OpSpec(
         name="request_cutaway",
         required=frozenset({"quote"}),
-        fields=frozenset({"quote", "said_at_s", "idea"}),
+        fields=frozenset({"quote", "said_at_s", "idea", "mode"}),
         family=frozenset({FAMILY}),
         coerce=_coerce_request_cutaway,
     ),

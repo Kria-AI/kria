@@ -5,6 +5,11 @@ English prompt: a passage-specific action, setting and framing. The caller rejec
 that names a title, a logo or a real person and falls back to the fixed template when the
 model fails or the prompt cannot be used. Tests replay a hand-written answer; nothing here
 calls fal.
+
+``metaphor`` mode (KRI-1826) writes a visual joke for after a setup phrase: one nonliteral
+object and one action, no people and no text, plus a one-sentence ``pitch`` in the creator's
+language for her tone review. A joke that fails or is rejected is no joke: the literal
+template would illustrate the setup, not joke about it.
 """
 
 from __future__ import annotations
@@ -12,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 from hashlib import sha256
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
@@ -24,7 +29,10 @@ from app.text_fold import loose_case
 MAX_QUOTE_CHARS = 300
 MAX_IDEA_CHARS = 300
 MAX_PROMPT_CHARS = 800
-PROMPT_VERSION = "cutaway-writer.v1"
+# v2 (KRI-1826): metaphor mode (prompts/cutaway_metaphor.txt) and the pitch; cover prompts are
+# byte-identical to v1.
+PROMPT_VERSION = "cutaway-writer.v2"
+MAX_PITCH_CHARS = 200
 
 _LOGO = re.compile(
     r"\b(logos?|watermarks?|brand names?|title cards?|on-screen text|jersey numbers?|"
@@ -42,6 +50,18 @@ _NEGATED = re.compile(
     r"\b(?:no|without|never|not)\s+(?:[\w'-]+\s+){0,3}"
     r"(?:logos?|watermarks?|brand names?|titles?|captions?|subtitles?|headlines?|"
     r"on-screen text|jersey numbers?|nike|adidas|puma|uefa|fifa)\b",
+    re.I,
+)
+# A metaphor shows no people (KRI-1826). "no people" and "no faces" are the instruction.
+_PERSON = re.compile(
+    r"\b(person|people|persons|man|men|woman|women|boy|girl|child|children|kid|kids|someone|"
+    r"somebody|player|players|crowd|he|she|his|her|him|they|face|faces|hand|hands|body|"
+    r"silhouette|figure)\b",
+    re.I,
+)
+_NO_PERSON = re.compile(
+    r"\b(?:no|without|never|not)\s+(?:[\w'-]+\s+){0,2}"
+    r"(?:person|people|persons|faces?|hands?|bod(?:y|ies)|silhouettes?|figures?|crowds?)\b",
     re.I,
 )
 _WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", re.UNICODE)
@@ -115,10 +135,19 @@ class CutawayPromptInput(BaseModel):
     quote: str = Field(min_length=1, max_length=MAX_QUOTE_CHARS)
     idea: str = Field(default="", max_length=MAX_IDEA_CHARS)
     language: str = Field(default="", max_length=8)
+    mode: Literal["cover", "metaphor"] = "cover"
 
 
 class CutawayPromptOutput(BaseModel):
     prompt: str = Field(default="", max_length=MAX_PROMPT_CHARS)
+    pitch: str = Field(default="", max_length=MAX_PITCH_CHARS)
+
+
+class Joke(NamedTuple):
+    """A visual joke ready to offer: the prompt fal gets and the sentence she reviews."""
+
+    prompt: str
+    pitch: str
 
 
 def _tokens(text: str) -> list[str]:
@@ -177,6 +206,15 @@ def sanitize_prompt(prompt: str, quote: str) -> str:
     return text[:MAX_PROMPT_CHARS]
 
 
+def joke_for(quote: str, written: str | None, pitch: str | None) -> Joke | None:
+    """The metaphor, or None when it names a title, a logo, a real person or shows anyone."""
+    cleaned = sanitize_prompt(written or "", quote)
+    if not cleaned or _PERSON.search(_NO_PERSON.sub(" ", cleaned)):
+        return None
+    told = " ".join((pitch or "").split())[:MAX_PITCH_CHARS]
+    return Joke(cleaned, told or cleaned)
+
+
 def prompt_for(quote: str, written: str | None) -> str:
     """The stored or written prompt, or the fixed template when the writer cannot be used."""
     cleaned = sanitize_prompt(written or "", quote)
@@ -226,7 +264,7 @@ class CutawayPromptAgent(Agent[CutawayPromptInput, CutawayPromptOutput]):
 
     def render_prompt(self, input: CutawayPromptInput) -> str:  # noqa: A002
         return load_prompt(
-            "cutaway_prompt",
+            "cutaway_metaphor" if input.mode == "metaphor" else "cutaway_prompt",
             quote=input.quote,
             idea=input.idea or "(none)",
             language=input.language or "unknown",
@@ -242,7 +280,11 @@ class CutawayPromptAgent(Agent[CutawayPromptInput, CutawayPromptOutput]):
         prompt = data.get("prompt")
         if not isinstance(prompt, str):
             raise SchemaError("cutaway_prompt: prompt must be a string")
-        return CutawayPromptOutput(prompt=" ".join(prompt.split())[:MAX_PROMPT_CHARS])
+        pitch = data.get("pitch")
+        return CutawayPromptOutput(
+            prompt=" ".join(prompt.split())[:MAX_PROMPT_CHARS],
+            pitch=" ".join(pitch.split())[:MAX_PITCH_CHARS] if isinstance(pitch, str) else "",
+        )
 
 
 def write_prompt(
@@ -266,3 +308,26 @@ def write_prompt(
         return prompt_for(quote, output.prompt)
     except Exception:  # noqa: BLE001 - the offer still goes out with the template
         return template_prompt(quote)
+
+
+def write_joke(
+    *,
+    quote: str,
+    idea: str = "",
+    language: str = "",
+    creator_id: str | None = None,
+    client: Any = None,
+) -> Joke | None:
+    """One metaphor call, checked, or None. Never raises into the offer path."""
+    from app.agents._model_client import default_client  # noqa: PLC0415
+    from app.agents._runtime import RunContext  # noqa: PLC0415
+
+    try:
+        agent = CutawayPromptAgent(client or default_client())
+        output = agent.run(
+            CutawayPromptInput(quote=quote, idea=idea, language=language, mode="metaphor"),
+            ctx=RunContext(creator_id=creator_id),
+        )
+        return joke_for(quote, output.prompt, output.pitch)
+    except Exception:  # noqa: BLE001 - no joke is offered; the chat says so
+        return None
