@@ -1339,8 +1339,11 @@ The turn never pays. It finds the quoted words on the recording clock (the snaps
 clip when uploaded footage shares a word, naming that footage. After the commit,
 `tasks.run_chat_cutaway_actions` writes a passage-specific prompt (a prompt that names a
 title, a logo or a real person is rejected and the fixed template is used), stores it so the
-later quote digest stays stable, and posts one `cutaway_offer` event. Asking again posts a
-new `offer_id`, so the app draws a new card:
+later quote digest stays stable, and posts one `cutaway_offer` event. The template repeats the
+spoken words and replaces only names on the known list, so places, days and teams stay. A
+written prompt is rejected for a capitalised name from the quote, with or without a suffix
+("Zidane's", "Zidane'nin"), never for letters inside another word. Asking again posts a new
+`offer_id`, so the app draws a new card:
 
 ```json
 {"event_type":"cutaway_offer","payload":{"v":1,"item_id":"...","offer_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}
