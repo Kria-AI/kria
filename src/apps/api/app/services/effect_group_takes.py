@@ -67,13 +67,17 @@ def take_receipt(operation: GeneratedMediaOperation) -> dict[str, Any]:
 
 def _finished(owner_id: uuid.UUID, item_id: uuid.UUID, ids: Iterable[str]) -> Any:
     """The finished takes of this creator's post among ``ids``."""
+    return _made(owner_id, item_id, ids).where(GeneratedMediaOperation.asset_id.is_not(None))
+
+
+def _made(owner_id: uuid.UUID, item_id: uuid.UUID, ids: Iterable[str]) -> Any:
+    """The same with those whose Visual the creator deleted since."""
     return select(GeneratedMediaOperation).where(
         GeneratedMediaOperation.id.in_(_uuids(ids)),
         GeneratedMediaOperation.user_id == owner_id,
         GeneratedMediaOperation.plan_item_id == item_id,
         GeneratedMediaOperation.capability == "video",
         GeneratedMediaOperation.state == "ready",
-        GeneratedMediaOperation.asset_id.is_not(None),
     )
 
 
@@ -136,10 +140,13 @@ async def admitted_groups(
         for take in group["takes"]
         if take["id"] not in _by_id(before.get(group["id"]))
     }
-    operations = await db.scalars(_finished(owner_id, item_id, new_takes)) if new_takes else ()
-    receipts = {str(operation.id): take_receipt(operation) for operation in operations}
+    operations = await db.scalars(_made(owner_id, item_id, new_takes)) if new_takes else ()
+    receipts = {
+        str(operation.id): take_receipt(operation) if operation.asset_id is not None else None
+        for operation in operations
+    }
     for group in changed:
-        group["takes"] = _own_takes(group["takes"], _by_id(before.get(group["id"])), receipts)
+        _own_takes(group, _by_id(before.get(group["id"])), receipts)
 
     unknown = {
         source["media_id"]
@@ -195,19 +202,36 @@ def _by_id(group: Group | None) -> dict[str, dict[str, Any]]:
 
 
 def _own_takes(
-    sent: list[dict[str, Any]],
+    group: Group,
     stored: dict[str, dict[str, Any]],
-    receipts: dict[str, dict[str, Any]],
-) -> list[dict[str, Any]]:
-    named = {take["id"]: take for take in sent}
-    own = {**stored, **{key: value for key, value in receipts.items() if key in named}}
-    for key, take in named.items():
-        if key not in own or any(own[key][fact] != take[fact] for fact in ("asset_id", "sha256")):
+    receipts: dict[str, dict[str, Any] | None],
+) -> None:
+    """The group's takes as the server knows them. A phone with an older copy may still name one
+    that was dropped from a full list, or whose Visual is gone: that one is left out."""
+    named = {take["id"]: take for take in group["takes"]}
+    active = group.get("active_take_id")
+    own = list(stored.values())
+    for key, sent in sorted(named.items(), key=lambda item: item[0] != active):
+        if key not in stored and key not in receipts:
             raise GroupRefused("effect_group_foreign_media")
-    return [
-        {**take, "state": named[key]["state"]} if key in named else take
-        for key, take in own.items()
+        take = stored.get(key) or receipts[key]
+        if take is None:
+            continue
+        if any(take[fact] != sent[fact] for fact in ("asset_id", "sha256")):
+            raise GroupRefused("effect_group_foreign_media")
+        if key in stored:
+            continue
+        if len(own) >= MAX_TAKES:
+            if key != active:
+                continue
+            _drop_oldest_rejected(own)
+        own.append(take)
+    group["takes"] = [
+        {**take, "state": named[take["id"]]["state"]} if take["id"] in named else take
+        for take in own
     ]
+    if active is not None and active not in {take["id"] for take in own}:
+        group.pop("active_take_id")
 
 
 def _media_ids(plan: Any) -> Iterator[str]:

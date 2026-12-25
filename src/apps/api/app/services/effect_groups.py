@@ -12,12 +12,11 @@ No key is written for an edit that never had a group, so older projects are stor
 from __future__ import annotations
 
 import copy
-import math
 import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from app.schemas.effect_group import VERSION
+from app.schemas.effect_group import MAX_SECONDS, VERSION
 
 KEY = "effect_groups"
 _TAKE_FOLDER = re.compile(r"/pool/([0-9a-f-]{36})/")
@@ -139,8 +138,12 @@ def _settled(group: Group, rows: Rows) -> Group:
             child.pop("held", None)
             if wording := (child.get("texts") or {}).get(group.get("locale")):
                 wording["text"] = str(row.get("text") or "")
-                if "size_px" in wording and row.get("size_px") is not None:
-                    wording["size_px"] = row["size_px"]
+                if (
+                    "size_px" in wording
+                    and _is_number(size := row.get("size_px"))
+                    and 0 < size <= 1_000
+                ):
+                    wording["size_px"] = size
     return group
 
 
@@ -159,7 +162,11 @@ def _follow_picture(group: Group, child: dict[str, Any], row: dict[str, Any] | N
 
 def _is_time(value: Any) -> bool:
     """The lane's own checks refuse a bad row. Until then the record keeps the time it had."""
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    return _is_number(value) and 0 <= value <= MAX_SECONDS
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def _take_shown(group: Group, row: dict[str, Any]) -> dict[str, Any] | None:

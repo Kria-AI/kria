@@ -679,7 +679,9 @@ def test_14_two_moments_cannot_name_the_same_row(moments):
     assert "effect_group_invalid" in answer.text
 
 
-@pytest.mark.parametrize("start", ["soon", True, float("nan"), None])
+@pytest.mark.parametrize(
+    "start", ["soon", True, float("nan"), None, float("inf"), 10**400, -1, 86_401]
+)
 def test_a_time_that_is_no_number_leaves_the_record_as_it_was(start):
     group = {
         "id": "g",
@@ -699,6 +701,67 @@ def test_a_time_that_is_no_number_leaves_the_record_as_it_was(start):
 
 
 # ── Takes ───────────────────────────────────────────────────────────────────────
+
+
+def _full(world) -> list[dict]:  # noqa: ANN001
+    """A list with no room left, over the moment's own take."""
+    own = world.goals
+    more = [{**own, "id": f"old-{n}", "asset_id": f"visual-{n}"} for n in range(39)]
+    return [own, *more]
+
+
+@pytest.mark.parametrize("gone", ["dropped from a full list", "its Visual was deleted"])
+def test_a_phone_with_an_older_copy_still_saves_when_a_take_is_gone(moments, gone):
+    world = moments
+    second = phone_take(world)
+    stored = _full(world) if gone == "dropped from a full list" else [world.goals]
+    if gone == "its Visual was deleted":
+        assert phone.delete_visual(world, second["asset_id"]).status_code < 300
+    _store_takes(world, stored)
+    old = groups(world)["goals"]
+    for state in ("rejected", "accepted"):
+        sent = [{**old, "takes": [*old["takes"][:39], {**second, "state": state}]}]
+        sent += [group for key, group in groups(world).items() if key != "goals"]
+        answer = phone.save_edit(world, effect_groups=sent)
+        assert answer.status_code == 200, answer.text
+        assert by_id(phone.variant(world)["effect_groups"])["goals"]["takes"] == old["takes"]
+
+
+def test_a_foreign_take_is_still_refused_when_the_list_is_full(moments):
+    world = moments
+    _store_takes(world, _full(world))
+    old = groups(world)["goals"]
+    stranger = {**world.goals, "id": str(uuid.uuid4()), "state": "rejected"}
+    answer = phone.save_edit(
+        world, effect_groups=[{**old, "takes": [*old["takes"][:39], stranger]}]
+    )
+    assert answer.status_code == 422, answer.text
+
+
+def phone_take(world) -> dict:  # noqa: ANN001
+    """The receipt of a second finished take for the first moment."""
+    with sync_session() as db:
+        operation = db.get(GeneratedMediaOperation, uuid.UUID(world.goals["id"]))
+        cutaway_id = operation.request_metadata["cutaway"]["id"]
+    known = {row["id"] for row in receipts(world)}
+    world.another(cutaway_id)
+    phone.posters(world)
+    return next(row for row in receipts(world) if row["id"] not in known)
+
+
+def _store_takes(world, listed: list[dict]) -> None:  # noqa: ANN001
+    with sync_session() as db:
+        head = db.scalar(
+            select(CreatorEditDraft).where(
+                CreatorEditDraft.item_id == world.edit.item_id, CreatorEditDraft.is_head.is_(True)
+            )
+        )
+        snapshot = copy.deepcopy(head.snapshot_json)
+        for group in effect_groups.payload_groups(snapshot["editor_payload"]):
+            if group["id"] == "goals":
+                group["takes"] = listed
+        head.snapshot_json = snapshot
+        db.commit()
 
 
 @pytest.mark.parametrize("state", ["rejected", "accepted"])
