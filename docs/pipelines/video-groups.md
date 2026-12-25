@@ -38,8 +38,11 @@ group only when none of its rows is left and nothing is set aside to restore.
 ## The record
 
 `effect_groups` is a list beside the other lanes: on the variant, and in a draft's
-`editor_payload.sections` (or flat in a payload that has no `sections`). The schema is
-[`effect_group.py`](../../src/apps/api/app/schemas/effect_group.py).
+`editor_payload.sections` (or flat in a payload that has no `sections`; a flat list beside `sections`
+is ignored). The schema is [`effect_group.py`](../../src/apps/api/app/schemas/effect_group.py).
+
+A draft chat wrote can hold a row's lane twice, flat and in `sections`. The record follows the flat
+one, because chat's projection and the phone both do.
 
 ```json
 {
@@ -103,7 +106,13 @@ manual edit. The lane that orders a take for a group passes
 
 [`effect_group_takes.py`](../../src/apps/api/app/services/effect_group_takes.py) has the moves:
 `accept_take` (also how an earlier or removed take comes back), `reject_take` and `remove_take`. Each
-writes one draft revision, so Undo takes it back, and none of them can reach the provider.
+writes one draft revision, so Undo takes it back, and none of them can reach the provider. A card
+longer than the take it gets is shortened to it.
+
+Not covered: a scene that plays as its own part of the video (`placement.type = "segment"`). The
+record is saved and follows its row, but `accept_take` and `remove_take` refuse it
+(`picture_unsupported`), since its place in the timeline is not a card's. Its own operations and Undo
+still work. Swapping a take there is part of KRI-1819.
 
 ## Who may write
 

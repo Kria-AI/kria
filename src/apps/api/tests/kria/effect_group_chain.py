@@ -117,7 +117,9 @@ def write(world: Cutaways, **lanes: Any) -> dict[str, Any]:
     """The phone stores its unsaved edit: the whole draft it read, with these lanes changed."""
     draft = read(world)
     snapshot = copy.deepcopy(draft["snapshot"])
-    snapshot["editor_payload"]["sections"].update(lanes)
+    payload = snapshot["editor_payload"]
+    payload["sections"].update(lanes)
+    payload.update({lane: rows for lane, rows in lanes.items() if lane in payload})
     answer = put(world, draft, snapshot)
     assert answer.status_code == 200, answer.text
     return answer.json()["snapshot"]["editor_payload"]["sections"]

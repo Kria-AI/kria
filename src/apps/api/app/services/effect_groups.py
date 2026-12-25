@@ -76,8 +76,15 @@ def settled_payload(payload: dict[str, Any]) -> dict[str, Any]:
     groups = payload_groups(payload)
     if not groups:
         return payload
-    home = payload["sections"] if isinstance(payload.get("sections"), dict) else payload
-    return with_groups(payload, settled(groups, home.get))
+    return with_groups(payload, settled(groups, _payload_rows(payload)))
+
+
+def _payload_rows(payload: dict[str, Any]) -> Rows:
+    """A draft chat wrote holds a lane flat and in `sections`. The flat one is the edit, as it is in
+    `project_editor_draft` and on the phone."""
+    sections = payload.get("sections")
+    nested = sections if isinstance(sections, dict) else {}
+    return lambda lane: payload[lane] if payload.get(lane) is not None else nested.get(lane)
 
 
 def put_on_variant(job: Any, variant_id: str, groups: list[Group]) -> None:

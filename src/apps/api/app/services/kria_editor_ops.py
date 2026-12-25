@@ -3139,7 +3139,8 @@ def project_editor_draft(
         if derived is not None:
             projected["media_overlays"] = derived
     if groups := effect_groups.standing(payload, projected):
-        projected[effect_groups.KEY] = copy.deepcopy(groups)
+        rows = effect_groups.variant_rows(projected)
+        projected[effect_groups.KEY] = effect_groups.settled(groups, rows)
     else:
         projected.pop(effect_groups.KEY, None)
     if isinstance(payload.get("phone_timed_cards"), list):

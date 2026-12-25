@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import GeneratedMediaOperation, PlanItemAsset
+from app.pipeline.phone_scene_segments import is_segment_row
 from app.schemas.effect_group import MAX_GROUPS, EffectGroup, Take, without_addresses
 from app.services import effect_groups
 from app.services.effect_groups import Group
@@ -30,7 +31,8 @@ class GroupRefused(ValueError):
     """``code``: ``effect_group_invalid``, ``effect_group_version`` (a newer server wrote it),
     ``effect_group_foreign_media`` (a take, checksum or footage that is not this post's),
     ``effect_group_missing``, ``effect_groups_disabled``, ``take_unavailable`` (not finished, or
-    deleted from Visuals), ``take_is_active`` or ``picture_unsupported``."""
+    deleted from Visuals), ``take_is_active`` or ``picture_unsupported`` (no card to swap: a scene
+    that is a part of the video, or a row of another lane)."""
 
     def __init__(self, code: str) -> None:
         self.code = code
@@ -229,14 +231,18 @@ class _Open:
         self.picture = effect_groups.picture(group)
 
     def cards(self) -> tuple[list[dict[str, Any]], int | None]:
-        """The edit's cards, and which one is the picture."""
+        """The edit's cards, and which one is the picture. A scene that is a part of the video
+        cannot be swapped where it is, so it is not taken out here either."""
         ref = self.picture["ref"]
-        if ref["lane"] != "media_overlays":
-            raise GroupRefused("picture_unsupported")
         cards = list(self.base.projected.get("media_overlays") or [])
-        return cards, next(
-            (i for i, card in enumerate(cards) if card.get("id") == ref["row_id"]), None
-        )
+        index = next((i for i, card in enumerate(cards) if card.get("id") == ref["row_id"]), None)
+        if (
+            ref["lane"] != "media_overlays"
+            or self.group["placement"]["type"] == "segment"
+            or (index is not None and is_segment_row(cards[index]))
+        ):
+            raise GroupRefused("picture_unsupported")
+        return cards, index
 
     def write(
         self, en: str, tr: str, ops: list[dict[str, Any]] | None = None, pool: Any = None
@@ -269,7 +275,8 @@ def accept_take(
 ) -> Literal["busy"] | None:
     """The group's picture is ``take_id``: a candidate, an earlier take or the one taken out. Its
     row keeps its id, place and layer, and comes back when it was gone. Every other layer, and
-    every other group, is left as it is."""
+    every other group, is left as it is. `scene_placement.PlacementRefused` when the editor cannot
+    show the card, for example where another full-screen card already plays."""
     opened = _Open(db, owner_id, item_id, group_id)
     group = opened.group
     take = _the_take(opened, take_id)

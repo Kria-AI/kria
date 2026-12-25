@@ -20,8 +20,9 @@ from app.database import sync_session
 from app.models import CreatorEditDraft, GeneratedMediaOperation, Job
 from app.schemas.effect_group import EffectGroup
 from app.services import effect_group_takes as takes
-from app.services import effect_groups
+from app.services import effect_groups, fal_transport
 from app.services.phone_sources import PHONE_SOURCES_FIELD
+from app.services.scene_placement import PlacementRefused
 from tests.fixtures.fake_fal import fake_clip
 from tests.kria import cutaway_chain
 from tests.kria import effect_group_chain as phone
@@ -441,6 +442,40 @@ def test_5_an_old_build_moves_a_card_and_rewrites_a_title(moments):
     assert after["opening"]["takes"] == stored["opening"]["takes"]
 
 
+@pytest.mark.parametrize("copies", [("flat",), ("sections",), ("flat", "sections")])
+def test_5_the_record_follows_the_row_the_editor_uses(moments, copies):
+    """A draft chat wrote holds a lane twice, and a writer may change one copy only. The chat's
+    projection is the judge: the record says what its row says."""
+    from app.services.kria_editor_ops import project_editor_draft
+    from tests.kria import scene_set_chain as chain
+
+    world = moments
+    draft = phone.read(world)
+    snapshot = copy.deepcopy(draft["snapshot"])
+    payload = snapshot["editor_payload"]
+    ref = effect_groups.picture(groups(world)["goals"])["ref"]
+    moved = copy.deepcopy(payload["media_overlays"])
+    effect_groups.row_of(moved, ref).update(start_s=9.0, end_s=10.5)
+    if "flat" in copies:
+        payload["media_overlays"] = moved
+    if "sections" in copies:
+        payload["sections"]["media_overlays"] = moved
+    assert phone.put(world, draft, snapshot).status_code == 200
+
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id)
+        head = chain.head(world.edit).snapshot_json["editor_payload"]
+        edit = project_editor_draft(job.assembly_plan["variants"][0], head, job)
+    card = effect_groups.row_of(edit["media_overlays"], ref)
+    assert card["start_s"] == (9.0 if "flat" in copies else 8.8)
+    for group in (by_id(edit["effect_groups"])["goals"], groups(world)["goals"]):
+        assert group["active_take_id"] == effect_groups.take_id_in(card["src_gcs_path"])
+        assert [group["placement"][edge] for edge in ("start_s", "end_s")] == [
+            card["start_s"],
+            card["end_s"],
+        ]
+
+
 def test_5_a_deleted_layer_returns_to_its_moment_with_undo(moments):
     world, stored = moments, groups(moments)
     card = effect_groups.picture(stored["goals"])["ref"]["row_id"]
@@ -668,6 +703,71 @@ def test_8_every_take_move_is_free_and_undoable(moments):
     assert spent(world) == paid
 
 
+def _stretch(world, end_s: float, **changes) -> None:  # noqa: ANN001, ANN003
+    """The creator makes the first moment's card longer."""
+    cards = phone.sections(world)["media_overlays"]
+    row = effect_groups.row_of(cards, effect_groups.picture(groups(world)["goals"])["ref"])
+    row.update(end_s=end_s, **changes)
+    phone.write(world, media_overlays=cards)
+
+
+def test_a_take_comes_back_after_its_card_was_deleted_by_hand(moments):
+    world, stored = moments, groups(moments)
+    card = effect_groups.picture(stored["goals"])["ref"]["row_id"]
+    world.edit_draft({"op": "remove_overlay", "overlay_index": world.card_index(card)})
+    assert move(world, takes.accept_take, group_id="goals", take_id=world.goals["id"]) is None
+    assert groups(world) == stored
+    back = rows(world, stored["goals"])["picture"]
+    assert back["display_mode"] == "fullscreen" and back["kind"] == "video"
+
+
+def test_a_take_shorter_than_its_card_shortens_the_card(moments):
+    world = moments
+    _stretch(world, 13.0)
+    assert move(world, takes.remove_take, group_id="goals") is None
+    assert move(world, takes.accept_take, group_id="goals", take_id=world.goals["id"]) is None
+    after = groups(world)["goals"]
+    assert after["placement"] == {"type": "cover", "start_s": 8.8, "end_s": 10.8}
+    assert rows(world, after)["picture"]["end_s"] == 10.8
+
+
+def test_no_take_moves_while_the_chat_is_busy(moments, monkeypatch):
+    world, drafts = moments, moments.drafts()
+    monkeypatch.setattr("app.services.intent_review_fence.thread_busy", lambda *_a, **_k: True)
+    assert move(world, takes.remove_take, group_id="goals") == "busy"
+    assert move(world, takes.reject_take, group_id="opening", take_id=world.goals["id"]) == "busy"
+    assert world.drafts() == drafts
+
+
+def test_a_scene_that_is_a_part_of_the_video_is_not_swapped_or_taken_out(moments):
+    """Its place in the timeline is not a card's, so `accept_take` could not bring it back."""
+    world = moments
+    _stretch(world, 10.8, display_mode="segment")
+    drafts = world.drafts()
+    for act, what in (
+        (takes.accept_take, {"take_id": world.opening["id"]}),
+        (takes.remove_take, {}),
+    ):
+        with pytest.raises(takes.GroupRefused) as refused:
+            move(world, act, group_id="goals", **what)
+        assert refused.value.code == "picture_unsupported"
+    assert world.drafts() == drafts
+
+
+def test_a_card_the_editor_cannot_show_changes_nothing(moments):
+    """Another full-screen card took the place while the take was out."""
+    world = moments
+    assert move(world, takes.remove_take, group_id="goals") is None
+    cards = phone.sections(world)["media_overlays"]
+    other = effect_groups.picture(groups(world)["opening"])["ref"]
+    effect_groups.row_of(cards, other).update(start_s=8.8, end_s=10.8)
+    phone.write(world, media_overlays=cards)
+    drafts = world.drafts()
+    with pytest.raises(PlacementRefused):
+        move(world, takes.accept_take, group_id="goals", take_id=world.goals["id"])
+    assert world.drafts() == drafts
+
+
 def test_14_one_moments_change_and_its_undo_leave_the_other_alone(moments):
     world, stored = moments, groups(moments)
     others = rows(world, stored["opening"])
@@ -686,7 +786,7 @@ def test_14_one_moments_change_and_its_undo_leave_the_other_alone(moments):
     assert after == {**others, "title": {**others["title"], "x_frac": 0.4}}
 
 
-def test_6_a_moment_is_rebuilt_after_the_providers_link_has_expired(moments):
+def test_6_a_moment_is_rebuilt_after_the_providers_link_has_expired(moments, monkeypatch):
     from app.services.generated_media_admission import cleanup_expired_generated_media
 
     world, stored = moments, groups(moments)
@@ -703,12 +803,14 @@ def test_6_a_moment_is_rebuilt_after_the_providers_link_has_expired(moments):
             operation.expires_at = datetime.now(UTC) - timedelta(days=30)
         db.commit()
         cleanup_expired_generated_media(db)
-    world.fake.expire = True
+    paid = spent(world)
+    monkeypatch.setattr(fal_transport, "_http_client", lambda: pytest.fail("asked the provider"))
     assert move(world, takes.remove_take, group_id="goals") is None
     assert move(world, takes.accept_take, group_id="goals", take_id=world.goals["id"]) is None
     assert groups(world) == stored
     shown = rows(world, stored["goals"])["picture"]["src_gcs_path"]
     assert shown in world.store.objects
+    assert spent(world) == paid
 
 
 def test_a_take_deleted_from_visuals_cannot_come_back(moments):
