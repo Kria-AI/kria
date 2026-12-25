@@ -48,6 +48,7 @@ from app.services.ai_cost_control import (
     reserve_paid_call,
 )
 from app.services.visual_pool_capacity import VisualsFull
+from tests.services import _fal_video_jobs_harness as fal
 from tests.services._fal_video_jobs_harness import (  # noqa: F401
     BOOT,
     MODEL,
@@ -61,7 +62,12 @@ from tests.services._fal_video_jobs_harness import (  # noqa: F401
     _wait_until_blocked,
 )
 
-pytest_plugins = ["tests.services._fal_video_jobs_harness"]
+clip, no_real_network, own_database, world = (
+    fal.clip,
+    fal.no_real_network,
+    fal.own_database,
+    fal.world,
+)
 
 # Row 1
 

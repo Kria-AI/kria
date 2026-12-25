@@ -36,6 +36,7 @@ from app.services.generated_media import (
 )
 from app.services.job_storage_paths import project_media_reference_lock_key
 from app.tasks.fal_video_jobs import poll_fal_video_job
+from tests.services import _fal_video_jobs_harness as fal
 from tests.services._fal_video_jobs_harness import (  # noqa: F401
     CANCEL_ANSWERS,
     SWEPT,
@@ -51,7 +52,12 @@ from tests.services._fal_video_jobs_harness import (  # noqa: F401
     _wait_until_blocked,
 )
 
-pytest_plugins = ["tests.services._fal_video_jobs_harness"]
+clip, no_real_network, own_database, world = (
+    fal.clip,
+    fal.no_real_network,
+    fal.own_database,
+    fal.world,
+)
 
 # Row 6
 

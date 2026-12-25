@@ -62,6 +62,7 @@ from tests.fixtures.fake_fal import (
     FAKE_FAL_KEY,
     FakeFal,
 )
+from tests.services import _fal_video_jobs_harness as fal
 from tests.services._fal_video_jobs_harness import (  # noqa: F401
     BOOT,
     MALFORMED,
@@ -88,7 +89,12 @@ from tests.services._fal_video_jobs_harness import (  # noqa: F401
 )
 from tests.services.test_generated_media_admission import png
 
-pytest_plugins = ["tests.services._fal_video_jobs_harness"]
+clip, no_real_network, own_database, world = (
+    fal.clip,
+    fal.no_real_network,
+    fal.own_database,
+    fal.world,
+)
 
 # Row 11
 
