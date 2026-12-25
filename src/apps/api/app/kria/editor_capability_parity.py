@@ -611,7 +611,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "retryDeviceRender retryPreview resumeFailedPreview retryPreviewRefresh rebaseCleanDraft "
         "applyPreviewVariant exportEditorState exportEditorStateSyncingDraft "
         "exportDisplayedSourcePreview exportSavedRecipe prepareVideoDownloadRoute handingOff "
-        "videoDownloadRoute showDeviceOutput useDeviceRendering "
+        "videoDownloadRoute videoDownloadRouteAfterReload showDeviceOutput useDeviceRendering "
         "useMediaUploads deviceRenderPresentationChanged installFinishedRenderPlayer "
         "handleMediaServicesReset handlePlayerItemFailure prepareSourcePreview "
         "prepareFixtureSourcePreview prepareGamedayFixture addGamedayFixtureClip "

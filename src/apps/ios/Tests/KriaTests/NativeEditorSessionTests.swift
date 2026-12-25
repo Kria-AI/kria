@@ -9618,6 +9618,445 @@ final class NativeEditorSessionTests: XCTestCase {
         await edit.renders.stopAll()
     }
 
+    // MARK: KRI-1913 — Save, then Share, with the editor open the whole time
+    //
+    // The server renames the edit's generation when the phone's video is published: the Save answers "commit-1", the
+    // published variant and the device-render record both say "attempt-1". Ways Share can end on "Save your changes and wait
+    // for the updated video" with nothing unsaved (written before the fix):
+    // 1. A read that began before the publication lands after it and puts the document back on the Save's generation.
+    // 2. A gesture or a tool opened before the publication is cancelled after it and restores a document on that generation.
+    // 3. The server moves to a newer finished video and a chat sync or a reload adopts it without its URL.
+    // 4. The server moves and nothing on the phone read it yet.
+    // 5. The finished video's address is replaced by one that is not the variant's (a retried link, a removed local file).
+    // 6. A chat sync around the publication, with a draft head still based on the older generation.
+    // 7. Leaving the editor's screen and coming back, or a poll that ran out, leaves the wait unfinished for ever.
+    // And ways a fix goes wrong:
+    // 8. Share hands over an older video: the old file while the new one renders, or the old address under the new generation.
+    // 9. Unsaved edits are exported away or replaced by the reload.
+    // 10. The reload runs more than once per tap when the server never agrees with itself.
+
+    /// A phone Talking edit with the preview kept through Save, saved, its phone render still to come.
+    private struct SavedTalkingEdit {
+        let session: NativeEditorSession, fake: EditorCommitSpy, renders: DeviceRenderSessions
+        let status: SessionTestStatus, key: DeviceRenderKey, request: DeviceRenderRequest, exports: SessionTestCounter
+        var firstVideo: String { "https://storage.example/device/first.mp4" }
+    }
+
+    private static func talkingVariant(_ base: [String: JSONValue], generation: String, status: String, video: String,
+                                       words: String = "mine") -> [String: JSONValue] {
+        var next = base
+        next["render_generation_id"] = .string(generation)
+        next["render_status"] = .string(status)
+        next["output_url"] = .string("https://storage.example/device/\(video).mp4?signature=\(UUID().uuidString)")
+        if case var .object(row) = textRow { row["text"] = .string(words); next["text_elements"] = .array([.object(row)]) }
+        return next
+    }
+
+    /// `start`: the phone may render at once. `lostRead`: while set, the phone's status reads are cancelled under it.
+    /// `offline`: while set, the attempt cannot reach the server. `interrupted`: while set, an export stops half way.
+    /// `uploaded`: once set, the server takes the phone's upload.
+    private func savedTalkingEdit(start: Bool = false, lostRead: SessionTestFlag? = nil, offline: SessionTestFlag? = nil,
+                                  waits: SessionTestWaits? = nil, interrupted: SessionTestFlag? = nil,
+                                  uploaded: SessionTestFlag? = nil) async throws -> SavedTalkingEdit {
+        let (fake, threadID, jobID) = try await Self.hydratedFixture(.phoneTalking)
+        let phone = PhoneRenderingCapabilities(enabled: true, recipeVersions: [1, 2], verifiedFeatures: MediaCapability.allCases.map(\.rawValue))
+        fake.phoneRenderingCapabilities = phone
+        fake.cachedCreationCapabilities = CreationCapabilities(formats: [], phoneRendering: phone, editorSourceIdentityCache: true, editorKeepPreviewOnSave: true)
+        fake.authoritativeVariant = Self.talkingVariant(try XCTUnwrap(fake.authoritativeVariant), generation: "generation-1", status: "ready", video: "first", words: "from the server")
+        let request = deviceRenderRequest(jobID: jobID, revision: 2, digest: "b")
+        // Held by the server's rollout switch until a test lets the phone render, so nothing publishes on its own.
+        let status = SessionTestStatus(DeviceRenderStatusResponse(phase: "awaiting_device", request: request, baseGeneration: "commit-1", phoneRenderingPaused: !start))
+        let exports = SessionTestCounter()
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: output) }
+        let renders = DeviceRenderSessions(fetch: { _, _ in
+            if await lostRead?.value == true { throw URLError(.cancelled) }
+            return await status.response
+        }, factory: { _, _ in
+            try DeviceRenderCoordinator(directory: output, exporter: SessionTestCountingExport(exports, interrupted: interrupted), sources: SessionTestSources(),
+                publisher: SessionTestReachablePublisher(offline: offline, uploaded: uploaded),
+                retryPolicy: DeviceRenderRetryPolicy(transientDelays: [], reportBackoffCap: .seconds(1), sleep: { try await Task.sleep(for: $0) }))
+        }, sleep: { await waits?.add($0); try await Task.sleep(for: $0) })
+        let session = NativeEditorSession()
+        session.useDeviceRendering(renders)
+        session.previewPollInterval = .seconds(600)
+        await session.load(api: fake, threadID: threadID)
+        XCTAssertEqual(session.sourcePreviewState, .ready, "setup: the live preview is built")
+        session.updateTextContent(id: "note", content: "mine")
+        XCTAssertTrue(session.hasUnsavedChanges, "setup")
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "commit-1",
+            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+            revisionNumber: 2, revisionHash: "h2", expectedDuration: nil)
+        // While the phone renders, the variant still carries the previous video.
+        fake.authoritativeVariant = Self.talkingVariant(try XCTUnwrap(fake.authoritativeVariant), generation: "commit-1", status: "awaiting_device", video: "first")
+        serve(fake, pool: "commit-1")
+        fake.deviceRenderResponse = await status.response
+        await session.save()
+        XCTAssertEqual(session.saveState, .previewPending, "setup: the Save committed and waits for its video")
+        XCTAssertFalse(session.hasUnsavedChanges, "setup")
+        return SavedTalkingEdit(session: session, fake: fake, renders: renders, status: status,
+                                key: DeviceRenderKey(projectID: threadID, jobID: jobID, variantID: "variant"), request: request, exports: exports)
+    }
+
+    private func serve(_ fake: EditorCommitSpy, pool generation: String) {
+        fake.sourcePoolResult = NativeEditorSourcePool(clips: fake.sourcePoolResult?.clips ?? [], baseGeneration: generation)
+    }
+
+    /// The server publishes `video` as `generation`, as `routes/device_render.py` does: every id becomes the attempt's.
+    private func publish(_ edit: SavedTalkingEdit, _ generation: String = "attempt-1", video: String = "second", words: String = "mine") async throws {
+        edit.fake.authoritativeVariant = Self.talkingVariant(try XCTUnwrap(edit.fake.authoritativeVariant), generation: generation, status: "ready", video: video, words: words)
+        serve(edit.fake, pool: generation)
+        let answer = DeviceRenderStatusResponse(phase: "published", request: edit.request, publishedGeneration: generation, baseGeneration: generation)
+        edit.fake.deviceRenderResponse = answer
+        await edit.status.set(answer)
+    }
+
+    /// The editor's own poll reads the publication.
+    private func pollAdopts(_ edit: SavedTalkingEdit, file: StaticString = #filePath, line: UInt = #line) async {
+        edit.session.previewPollInterval = .milliseconds(20)
+        edit.session.retryPreviewRefresh()
+        let saved = await waitUntil(timeout: .seconds(15)) { edit.session.saveState == .saved }
+        XCTAssertTrue(saved, "the poll follows the publication (\(edit.session.saveState))", file: file, line: line)
+    }
+
+    private enum Shared: Equatable { case video(String), failed(String) }
+
+    /// Taps Share as the editor's button does; every video the server holds downloads as its own path.
+    private func share(_ edit: SavedTalkingEdit) async throws -> Shared {
+        // The header shows a reason instead of the Share button until this holds.
+        let offered = await waitUntil(timeout: .seconds(15)) { edit.session.exportBlockReason == nil }
+        XCTAssertTrue(offered, "Share is offered (\(edit.session.exportBlockReason ?? "-"), \(edit.session.sourcePreviewState), \(edit.session.saveState))")
+        NativeEditorURLProtocol.handler = { (200, Data($0.url!.path.utf8)) }
+        defer { NativeEditorURLProtocol.handler = nil }
+        let exporter = NativeEditorExporter(downloader: NativeEditorVideoDownloader(session: NativeEditorTestSupport.session()))
+        await exporter.share(from: edit.session, api: edit.fake, deviceLocalFile: edit.renders.presentations[edit.key]?.localFile)
+        if case .failed(let message) = exporter.phase { return .failed(message) }
+        let file = try XCTUnwrap(exporter.sharedFile)
+        defer { exporter.removeSharedFile() }
+        return .video(try String(contentsOf: file, encoding: .utf8))
+    }
+
+    private let secondVideo = Shared.video("/device/second.mp4")
+
+    /// Control: nothing happens between the Save and its publication.
+    func testShareAfterAPublishedPhoneSaveHandsOverThatVideo() async throws {
+        let edit = try await savedTalkingEdit()
+        try await publish(edit)
+        await pollAdopts(edit)
+        XCTAssertEqual(edit.session.document.revision.baseGeneration, "attempt-1")
+        let shared = try await share(edit)
+        XCTAssertEqual(shared, secondVideo)
+        await edit.renders.stopAll()
+    }
+
+    /// 6: the chat syncs before, during and after the publication, its draft head still on the older generation.
+    func testShareWorksWhenAChatSyncRunsAroundThePublication() async throws {
+        for moment in ["before", "across", "after"] {
+            for head in ["generation-1", "commit-1", "attempt-1"] {
+                let edit = try await savedTalkingEdit()
+                let old = edit.fake.draftSnapshot
+                edit.fake.draftSnapshot = DraftSnapshot(draftID: "d2", itemID: old.itemID, variantKey: old.variantKey, draftRevision: 2,
+                    snapshotHash: "h2", etag: "e2", baseJobID: old.baseJobID, baseGenerationID: head, snapshot: [:], canUndo: false, createdAt: .now)
+                var sync: Task<Void, Never>?
+                if moment == "before" { await edit.session.synchronizePromptRevision() }
+                if moment == "across" {
+                    edit.fake.suspendNextDraft = true
+                    sync = Task { await edit.session.synchronizePromptRevision() }
+                    let held = await waitUntil(timeout: .seconds(5)) { edit.fake.draftIsSuspended }
+                    XCTAssertTrue(held, "setup")
+                }
+                try await publish(edit)
+                await pollAdopts(edit)
+                edit.fake.resumeDraft()
+                await sync?.value
+                if moment == "after" { await edit.session.synchronizePromptRevision() }
+                let shared = try await share(edit)
+                XCTAssertEqual(shared, secondVideo, "\(moment), head \(head)")
+                await edit.renders.stopAll()
+            }
+        }
+    }
+
+    /// 1: a chat sync read the variant while the phone was still rendering, and lands after the publication.
+    func testShareWorksWhenAnOlderVariantReadLandsAfterThePublication() async throws {
+        let edit = try await savedTalkingEdit()
+        let older = try XCTUnwrap(edit.fake.authoritativeVariant)
+        edit.fake.suspendNextEditorVariant = true
+        let sync = Task { await edit.session.synchronizePromptRevision() }
+        let held = await waitUntil(timeout: .seconds(5)) { edit.fake.editorVariantIsSuspended }
+        XCTAssertTrue(held, "setup")
+        try await publish(edit)
+        await pollAdopts(edit)
+        edit.fake.editorVariantScript = [.success(older)]
+        edit.fake.resumeEditorVariant()
+        await sync.value
+        let shared = try await share(edit)
+        XCTAssertEqual(shared, secondVideo)
+        await edit.renders.stopAll()
+    }
+
+    /// 1: a preview build met the server's older pool before the Save and asked for a reload; its reads began while the
+    /// phone rendered and land after the publication.
+    func testShareWorksWhenAReloadReadBeforeThePublicationLandsAfterIt() async throws {
+        let edit = try await savedTalkingEdit()
+        let older = try XCTUnwrap(edit.fake.authoritativeVariant)
+        try await publish(edit)
+        await pollAdopts(edit)
+        // The reload's read reached a server replica, or left the server, before the publication.
+        edit.fake.editorVariantScript = [.success(older)]
+        XCTAssertTrue(edit.session.reloadLatestAfterPreviewConflict(APIError.baselineConflict), "setup: the reload starts")
+        let read = await waitUntil(timeout: .seconds(15)) { edit.fake.editorVariantScript.isEmpty }
+        XCTAssertTrue(read, "setup")
+        try await Task.sleep(for: .milliseconds(500))
+        let shared = try await share(edit)
+        XCTAssertEqual(shared, secondVideo)
+        await edit.renders.stopAll()
+    }
+
+    /// 2: a tool opened while the phone rendered is closed after "Edit saved": with Cancel, or with Done and then Undo.
+    func testShareWorksWhenAToolOpenedBeforeThePublicationIsClosedAfterIt() async throws {
+        for closing in ["cancel", "done, undo"] {
+            let edit = try await savedTalkingEdit()
+            edit.session.beginTransaction()
+            try await publish(edit)
+            await pollAdopts(edit)
+            let ready = await waitUntil(timeout: .seconds(15)) { edit.session.sourcePreviewState == .ready }
+            XCTAssertTrue(ready, "\(closing): setup: the preview of the published video is up (\(edit.session.sourcePreviewState))")
+            let before = edit.session.document
+            if closing == "cancel" { edit.session.cancelTransaction() } else {
+                edit.session.endTransaction()
+                XCTAssertFalse(edit.session.canUndo, "a publication is not an edit to undo")
+                edit.session.undo()
+            }
+            XCTAssertEqual(edit.session.document, before, "\(closing): the published version stays as the editor had it")
+            XCTAssertFalse(edit.session.hasUnsavedChanges, "\(closing): nothing was edited")
+            let shared = try await share(edit)
+            XCTAssertEqual(shared, secondVideo, closing)
+            await edit.renders.stopAll()
+        }
+    }
+
+    /// 2, with an edit of hers on top: the drag or tool puts back her words, on the published version.
+    func testAFollowUpEditAndItsOpenToolMoveToThePublishedVersion() async throws {
+        let edit = try await savedTalkingEdit()
+        edit.session.updateTextContent(id: "note", content: "mine again")
+        edit.session.beginTransaction()
+        edit.session.updateTextContent(id: "note", content: "mine again, longer")
+        try await publish(edit)
+        await pollAdopts(edit)
+        edit.session.cancelTransaction()
+        XCTAssertEqual(edit.session.document.textElements.map(\.text), ["mine again"])
+        XCTAssertEqual(edit.session.document.revision.baseGeneration, "attempt-1")
+        XCTAssertTrue(edit.session.hasUnsavedChanges)
+        await edit.renders.stopAll()
+    }
+
+    /// 3: after "Edit saved" the server finishes a newer video, and the chat's sync moves the open editor onto it.
+    func testShareWorksWhenAChatSyncAdoptsANewerFinishedVideo() async throws {
+        for words in ["mine", "newer words"] {
+            let edit = try await savedTalkingEdit()
+            try await publish(edit)
+            await pollAdopts(edit)
+            try await publish(edit, "attempt-2", video: "third", words: words)
+            await edit.session.synchronizePromptRevision()
+            let shared = try await share(edit)
+            XCTAssertEqual(shared, .video("/device/third.mp4"), words)
+            await edit.renders.stopAll()
+        }
+    }
+
+    /// 4: the server finished a newer video and nothing on the phone has read it yet.
+    func testShareWorksWhenTheServerMovedAndNothingReadIt() async throws {
+        let edit = try await savedTalkingEdit()
+        try await publish(edit)
+        await pollAdopts(edit)
+        try await publish(edit, "attempt-2", video: "third")
+        let shared = try await share(edit)
+        XCTAssertEqual(shared, .video("/device/third.mp4"))
+        await edit.renders.stopAll()
+    }
+
+    /// 8, 10: the server moved to a version still rendering. It serves the previous video, which must not leave the phone as
+    /// the new version, whether or not the editor has adopted that version. The same tap works once it is finished.
+    func testShareNeverHandsOverThePreviousVideoWhileANewerVersionRenders() async throws {
+        for adopts in [false, true] {
+            let edit = try await savedTalkingEdit()
+            try await publish(edit)
+            await pollAdopts(edit)
+            edit.fake.authoritativeVariant = Self.talkingVariant(try XCTUnwrap(edit.fake.authoritativeVariant), generation: "commit-2", status: "awaiting_device", video: "second", words: "newer words")
+            serve(edit.fake, pool: "commit-2")
+            edit.fake.deviceRenderResponse = DeviceRenderStatusResponse(phase: "awaiting_device", request: edit.request, baseGeneration: "commit-2")
+            if adopts { await edit.session.synchronizePromptRevision() }
+            let reads = edit.fake.editorVariantCalls
+            let waiting = try await share(edit)
+            XCTAssertEqual(waiting, .failed(try XCTUnwrap(NativeEditorVideoDownloadError.rendering.errorDescription)), "adopted: \(adopts)")
+            XCTAssertLessThanOrEqual(edit.fake.editorVariantCalls - reads, 3, "one reload per tap, with its preview's own read")
+            try await publish(edit, "attempt-2", video: "third", words: "newer words")
+            let shared = try await share(edit)
+            XCTAssertEqual(shared, .video("/device/third.mp4"), "adopted: \(adopts)")
+            XCTAssertEqual(edit.session.document.textElements.map(\.text), ["newer words"], "the editor shows what was shared")
+            await edit.renders.stopAll()
+        }
+    }
+
+    /// 9: an edit made while Share is asking the server is kept, and no video of another version leaves the phone.
+    func testAnEditMadeWhileShareReloadsIsKept() async throws {
+        let edit = try await savedTalkingEdit()
+        try await publish(edit)
+        await pollAdopts(edit)
+        _ = await waitUntil(timeout: .seconds(15)) { edit.session.exportBlockReason == nil }
+        try await publish(edit, "attempt-2", video: "third")
+        let exporter = NativeEditorExporter(downloader: NativeEditorVideoDownloader(session: NativeEditorTestSupport.session()))
+        edit.fake.suspendNextEditorVariant = true
+        let sharing = Task { await exporter.share(from: edit.session, api: edit.fake, deviceLocalFile: nil) }
+        let held = await waitUntil(timeout: .seconds(5)) { edit.fake.editorVariantIsSuspended }
+        XCTAssertTrue(held, "setup")
+        edit.session.updateTextContent(id: "note", content: "hers")
+        edit.fake.resumeEditorVariant()
+        await sharing.value
+        XCTAssertEqual(exporter.phase, .failed(try XCTUnwrap(NativeEditorVideoDownloadError.rendering.errorDescription)))
+        XCTAssertEqual(edit.session.document.textElements.map(\.text), ["hers"])
+        XCTAssertTrue(edit.session.hasUnsavedChanges)
+        await edit.renders.stopAll()
+    }
+
+    /// 7: the editor's screen is covered while the phone renders, and the publication lands before it is back.
+    func testShareWorksAfterTheEditorWasCoveredDuringThePublication() async throws {
+        let edit = try await savedTalkingEdit()
+        edit.session.setObserversVisible(false)
+        try await publish(edit)
+        await edit.session.synchronizePromptRevision()
+        edit.session.previewPollInterval = .milliseconds(20)
+        edit.session.setObserversVisible(true)
+        let saved = await waitUntil(timeout: .seconds(15)) { edit.session.saveState == .saved }
+        XCTAssertTrue(saved, "\(edit.session.saveState)")
+        let shared = try await share(edit)
+        XCTAssertEqual(shared, secondVideo)
+        await edit.renders.stopAll()
+    }
+
+    // The wait before the phone starts (about 300 s in KRI-1913). Written before the fix:
+    // 11. The status read a Save makes is lost (cancelled under it) and nothing reads again.
+    // 12. The rollout hold is lifted, or the connection is back for an attempt parked before it began, and nothing looks
+    //     for up to 300 s, because only the chat's own poll does.
+    // 13. The poll outlived its budget and the publication then waits up to 300 s to be read.
+    // And ways that fix goes wrong: 14. a running attempt is started twice; 15. a creator's Stop is overridden.
+
+    private func pollQuickly(_ edit: SavedTalkingEdit) {
+        edit.session.previewPollInterval = .milliseconds(10)
+        edit.session.retryPreviewRefresh()
+    }
+
+    private func exportStarts(_ edit: SavedTalkingEdit, within timeout: Duration = .seconds(5)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if await edit.exports.value > 0 { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    /// 11, 14
+    func testTheEditorStartsTheRenderASaveMissedAndStartsItOnce() async throws {
+        let lost = SessionTestFlag(true)
+        let edit = try await savedTalkingEdit(start: true, lostRead: lost)
+        await lost.set(false)
+        pollQuickly(edit)
+        let started = await exportStarts(edit)
+        XCTAssertTrue(started, "the open editor starts the render the Save missed")
+        let polled = edit.fake.editorVariantCalls
+        _ = await waitUntil(timeout: .seconds(10)) { edit.fake.editorVariantCalls > polled + 40 }
+        let exports = await edit.exports.value
+        XCTAssertEqual(exports, 1, "a running attempt is not started again")
+        await edit.renders.stopAll()
+    }
+
+    /// 12
+    func testTheEditorStartsTheRenderWhenARolloutHoldIsLifted() async throws {
+        let edit = try await savedTalkingEdit()
+        pollQuickly(edit)
+        let early = await exportStarts(edit, within: .milliseconds(500))
+        XCTAssertFalse(early, "setup: held")
+        await edit.status.set(DeviceRenderStatusResponse(phase: "awaiting_device", request: edit.request, baseGeneration: "commit-1"))
+        let started = await exportStarts(edit)
+        XCTAssertTrue(started)
+        await edit.renders.stopAll()
+    }
+
+    /// 12
+    func testTheEditorResumesAnAttemptParkedBeforeItBegan() async throws {
+        let offline = SessionTestFlag(true), waits = SessionTestWaits()
+        let edit = try await savedTalkingEdit(start: true, offline: offline, waits: waits)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await waits.seconds.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let asked = await waits.seconds
+        XCTAssertEqual(asked, [300], "setup: on its own the parked attempt is looked at again after 300 s")
+        await offline.set(false)
+        pollQuickly(edit)
+        let started = await exportStarts(edit)
+        XCTAssertTrue(started)
+        await edit.renders.stopAll()
+    }
+
+    /// 15
+    func testTheEditorNeverRestartsARenderTheCreatorStopped() async throws {
+        let lost = SessionTestFlag(true)
+        let edit = try await savedTalkingEdit(start: true, lostRead: lost)
+        await lost.set(false)
+        await edit.status.set(DeviceRenderStatusResponse(phase: "awaiting_device", request: edit.request, baseGeneration: "commit-1", pausedByUser: true))
+        pollQuickly(edit)
+        let started = await exportStarts(edit, within: .seconds(1))
+        XCTAssertFalse(started, "a Stop holds until the creator resumes")
+        XCTAssertTrue(edit.renders.isPausedByCreator(edit.key))
+        await edit.renders.stopAll()
+    }
+
+    /// 12: an attempt interrupted during its export goes on, and is not shown as a failure.
+    func testTheEditorContinuesAnExportInterruptedHalfWay() async throws {
+        let interrupted = SessionTestFlag(true), waits = SessionTestWaits()
+        let edit = try await savedTalkingEdit(start: true, waits: waits, interrupted: interrupted)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await waits.seconds.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let first = await edit.exports.value
+        XCTAssertEqual(first, 1, "setup: interrupted once and parked")
+        await interrupted.set(false)
+        pollQuickly(edit)
+        let continued = await waitUntil(timeout: .seconds(5)) { edit.renders.presentations[edit.key]?.phase == .syncing }
+        XCTAssertTrue(continued, "\(String(describing: edit.renders.presentations[edit.key]))")
+        XCTAssertEqual(edit.session.saveState, .previewPending)
+        let exports = await edit.exports.value
+        XCTAssertEqual(exports, 2)
+        await edit.renders.stopAll()
+    }
+
+    /// 15: the creator's own Stop on this phone, before the server knows of it.
+    func testTheEditorLeavesAStopMadeOnThisPhone() async throws {
+        let edit = try await savedTalkingEdit()
+        await edit.renders.cancel(edit.key)
+        await edit.status.set(DeviceRenderStatusResponse(phase: "awaiting_device", request: edit.request, baseGeneration: "commit-1"))
+        pollQuickly(edit)
+        await edit.session.refreshDeviceRender(idleGeneration: "commit-1")
+        let started = await exportStarts(edit, within: .seconds(1))
+        XCTAssertFalse(started)
+        XCTAssertTrue(edit.renders.isPausedByCreator(edit.key))
+        await edit.renders.stopAll()
+    }
+
+    /// 13
+    func testAPublicationIsReadWhenItLandsAfterThePollRanOut() async throws {
+        let uploaded = SessionTestFlag(false)
+        let edit = try await savedTalkingEdit(start: true, uploaded: uploaded)
+        edit.session.previewPollBudget = 3
+        pollQuickly(edit)
+        let slow = await waitUntil(timeout: .seconds(5)) { if case .previewFailed = edit.session.saveState { true } else { false } }
+        XCTAssertTrue(slow, "setup: the poll's budget is spent (\(edit.session.saveState))")
+        try await publish(edit)
+        await uploaded.set(true)
+        let saved = await waitUntil(timeout: .seconds(5)) { edit.session.saveState == .saved }
+        XCTAssertTrue(saved, "\(edit.session.saveState)")
+        await edit.renders.stopAll()
+    }
+
     /// Failure mode: a change on top of the saved edit made the phone's file a different video.
     func testOwnRenderIsNotOfferedOnceTheCreatorChangesTheEdit() async throws {
         let edit = try await savedPhoneEditWithFinishedRender()
@@ -11685,9 +12124,11 @@ private actor SessionTestExport: LocalExporting {
 
 private struct SessionTestCountingExport: LocalExporting {
     let counter: SessionTestCounter
-    init(_ counter: SessionTestCounter) { self.counter = counter }
+    var interrupted: SessionTestFlag?
+    init(_ counter: SessionTestCounter, interrupted: SessionTestFlag? = nil) { self.counter = counter; self.interrupted = interrupted }
     func export(recipe: KriaMediaEngine.EditRecipe, assetURLs: [String: URL], outputURL: URL, exportID: String, progress: (@Sendable (Double) -> Void)?) async throws -> ExportCheckpoint {
         await counter.increment()
+        if await interrupted?.value == true { throw URLError(.networkConnectionLost) }
         try Data("fixture".utf8).write(to: outputURL)
         return ExportCheckpoint(exportID: exportID, status: .completed, progress: 1, outputURL: outputURL)
     }
@@ -11748,6 +12189,26 @@ private actor SessionTestHeldGate {
 private actor SessionTestCounter {
     private(set) var value = 0
     func increment() { value += 1 }
+}
+
+/// The waits a render session asked for, in seconds.
+private actor SessionTestWaits {
+    private(set) var seconds: [Int64] = []
+    func add(_ wait: Duration) { seconds.append(wait.components.seconds) }
+}
+
+/// Uploads finish only once `uploaded` is set; reaching the server at all fails while `offline` is set.
+private struct SessionTestReachablePublisher: DeviceRenderPublishing {
+    let offline: SessionTestFlag?
+    let uploaded: SessionTestFlag?
+    func isCurrent(_ identity: DeviceRenderIdentity) async throws -> Bool {
+        if await offline?.value == true { throw URLError(.networkConnectionLost) }
+        return true
+    }
+    func publish(file: URL, identity: DeviceRenderIdentity, attemptID: UUID, brandTail: String) async throws -> DevicePublication {
+        while await uploaded?.value != true { try await Task.sleep(for: .milliseconds(20)) }
+        return .published
+    }
 }
 
 private actor SessionTestFlag {
