@@ -255,9 +255,13 @@ def _in_the_way(take: SceneTake, passage: Passage) -> str:
 
 
 _KNOWN_PERSON = re.compile(
-    r"\b(messi|ronaldo|mbappe|mbappé|neymar|haaland|salah|kane|benzema|modric|"
-    r"lewandowski|de bruyne|vinicius|bellingham|lebron(?:\s+james)?|"
-    r"arda(?:\s+güler|\s+guler)?|güler|guler)\b",
+    r"\b(?:(?:lionel|leo|cristiano|kylian|erling|mohamed|mo|harry|karim|luka|robert|kevin|"
+    r"jude)\s+)?"
+    r"(?:messi|ronaldo|mbapp[eé]|neymar|haaland|salah|kane|benzema|modri[cć]|"
+    r"lewandowski|de bruyne|vin[ií]cius|bellingham|lebron(?:\s+james)?|"
+    r"arda(?:\s+g[uü]ler)?|g[uü]ler)"
+    # Turkish case endings written without the apostrophe ("Messiyi").
+    r"(?:[yn]?[ıiuüea]|[ıiuüea]?n[ıiuü]n|[dt][ea]n?|l[ea])?\b",
     re.I,
 )
 

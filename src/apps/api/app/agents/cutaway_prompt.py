@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from app.agents._runtime import Agent, AgentSpec, SchemaError
 from app.pipeline.prompt_loader import load_prompt
 from app.services.cutaways import template_prompt
+from app.text_fold import loose_case
 
 MAX_QUOTE_CHARS = 300
 MAX_IDEA_CHARS = 300
@@ -43,7 +44,10 @@ _NEGATED = re.compile(
     r"on-screen text|jersey numbers?|nike|adidas|puma|uefa|fifa)\b",
     re.I,
 )
-_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)?", re.UNICODE)
+_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", re.UNICODE)
+_APOSTROPHE = re.compile("'")
+_SUFFIX = re.compile("['-]")
+_POSSESSIVE = re.compile("'s$")
 _COMMON = frozenset(
     {
         "a",
@@ -121,6 +125,16 @@ def _tokens(text: str) -> list[str]:
     return _WORD.findall(text)
 
 
+def _name_keys(text: str, *, split: re.Pattern[str]) -> set[str]:
+    """Each capitalised word, whole and without its suffix, as compared with another name."""
+    keys: set[str] = set()
+    for word in _tokens(text):
+        if word[:1].isupper():
+            folded = loose_case(word).replace("’", "'")
+            keys.update((folded, split.split(folded)[0], _POSSESSIVE.sub("", folded)))
+    return {key for key in keys if len(key) >= 3 and key not in _COMMON}
+
+
 def person_names(text: str, *, quote: str = "") -> list[str]:
     """Real-person names in ``text``: known names, multi-word capitals, quote names."""
     found: list[str] = []
@@ -135,12 +149,8 @@ def person_names(text: str, *, quote: str = "") -> list[str]:
             and second.lower() not in _COMMON
         ):
             found.append(f"{first} {second}")
-    quote_names = {
-        word
-        for word in _tokens(quote)
-        if word[:1].isupper() and word.lower() not in _COMMON and len(word) >= 3
-    }
-    found.extend(quote_names.intersection(words))
+    names = _name_keys(quote, split=_APOSTROPHE) & _name_keys(text, split=_SUFFIX)
+    found.extend(sorted(names))
     return found
 
 
