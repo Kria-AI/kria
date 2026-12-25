@@ -1440,14 +1440,16 @@ written prompt is rejected for a capitalised name from the quote, with or withou
 **Her own footage first** (owner decision, 25 Dec 2026). Footage already shows a passage
 (`cutaway_chat.shows`) when it is a ready video the creator brought herself, never a generated
 one, and at least two different content words and three quarters of all the different content words
-of the quote stand in what Kria saw in the footage or in what the creator wrote about it. Small words
-("and", "bir", "und"), words under three letters and the file name do not count. Longer forms of a
-word do ("goals" for "goal"), but two forms are one word: words with the same first four letters count
-once. A talking video from Visuals that the edit already uses as a take is not footage here, for a
-weaker match either (`visual_talking_takes.without_adopted`). With an `idea`, the footage must show the idea, alone or together with
-the quote. The rule is strict on purpose: a miss only brings the footage and the offer together, as
-before, and a wrong hit costs the creator one more message. The words are compared as written, so
-a Turkish passage matches footage the creator described in Turkish, not Kria's English description.
+of the quote stand in what Kria saw in the footage or in what the creator wrote about it.
+Small words ("and", "bir", "und"), words under three letters and the file name do not count. Longer
+forms of a word do ("goals" for "goal"), but two forms are one word: found words with the same first
+four letters count once, and so does a missing word with its longer form. A talking video from
+Visuals that the edit already uses as a take is not footage here, for a weaker match either
+(`visual_talking_takes.without_adopted`). With an `idea`, the footage must show the idea, alone or
+together with the quote. The rule is strict on purpose: a miss only brings the footage and the offer
+together, as before, and a wrong hit costs the creator one more message. The words are compared as
+written, so a Turkish passage matches footage the creator described in Turkish, not Kria's English
+description.
 Accepted limit: only words are compared, not what the sentence says, so "I did not win the cup" counts
 as shown by "a man lifting a cup after a win". She gets the clip by asking again.
 

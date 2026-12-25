@@ -317,6 +317,17 @@ def test_j4_a_joke_follows_its_words_into_another_order(world, monkeypatch, quot
     assert not after["pending"] and _window(after) == (row["start_s"], row["end_s"])
 
 
+def test_j4_a_joke_whose_new_place_is_taken_gives_the_speaker_back(world, monkeypatch):
+    monkeypatch.setattr(settings, "phone_talking_range_edits_enabled", True)
+    card = world.add_cue(world.make_joke("üst üste 3 maç kazandık"))
+    world.save()
+    slots, sent = world.slots(arranged=True)[::-1], world.posted()
+    _, rows = world.save(timeline_slots=slots, editor_state_version=2, **sent)
+    photos = [r["id"] for r in sent["media_overlays"] if r["id"] != card["card_id"]]
+    assert photos and [r["id"] for r in rows["media_overlays"]] == photos
+    assert not rows["sound_effects"] and world.poll(card)["punchline"]["shows"] == "speaker"
+
+
 def _voice(recipe):  # noqa: ANN001, ANN202
     main = [t for t in recipe.tracks if t.id == "subtitled"]
     return [(c.source_start, c.source_duration, c.volume) for c in main[0].clips]

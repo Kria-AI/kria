@@ -318,7 +318,12 @@ def _different(words: set[str]) -> int:
 
 def _covers(wanted: set[str], shown: set[str]) -> bool:
     shared = _shared(wanted, shown)
-    found, missing = _different(shared), _different(wanted - shared)
+    found, rest = _different(shared), wanted - shared
+    # Only sure forms of one missing word count once: merging more would raise the share.
+    missing = sum(
+        not any(len(other) < len(word) and same_word(word, other) for other in rest)
+        for word in rest
+    )
     return found >= _MIN_SHOWN_WORDS and found >= _MIN_SHOWN_SHARE * (found + missing)
 
 

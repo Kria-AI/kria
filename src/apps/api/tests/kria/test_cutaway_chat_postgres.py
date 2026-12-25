@@ -309,6 +309,8 @@ def row(text: str) -> cutaway_chat.FootageRow:
         ("A goal and a trophy", "goals, a trophy and grass", "a goal on grass", False),
         # Three words of four: the repeated missing one does not make it three of five.
         ("A goal, a trophy, wet grass", "goal, trophy, grass, stadiums, stadium", "", True),
+        # Two missing words that begin alike are still two: three of five.
+        ("Cooking fresh pasta", "cooking fresh pasta, summer summit", "", False),
         ("Two goals at the stadium", "I scored goals", "a goal in the stadium", True),
         ("Takım stadyumda kupa kaldırıyor", "Takımımız stadyumda", "", True),
         ("Die Mannschaft hebt den Pokal", "Unsere Mannschaft, der Pokal", "Pokal", False),
