@@ -29,6 +29,7 @@ from app.models import (
     CreatorEditDraft,
     GeneratedMediaOperation,
     Job,
+    PlanItem,
     User,
 )
 from app.services import generated_scenes
@@ -277,6 +278,23 @@ def seed(monkeypatch, sentences: list[tuple[float, float, str]] = SENTENCES) -> 
     replay = Replay()
     scene_backend.register_backend(SceneSetBackend(client=replay))
     return World(seeded.user_id, seeded.thread_id, seeded.item_id, seeded.job_id, replay)
+
+
+def take_record(world: World, language: str | None) -> None:
+    """The take's stored clip record with the language heard in it (None: the record has none)."""
+    speech = {"has_speech": True, "transcript": "x"}
+    if language is not None:
+        speech["language"] = language
+    with sync_session() as db:
+        media_id = db.get(Job, world.job_id).assembly_plan[PHONE_SOURCES_FIELD][0]["media_id"]
+        db.get(PlanItem, world.item_id, with_for_update=True).clip_assignments = [
+            {
+                "media_id": media_id,
+                "kind": "video",
+                "analysis": {"duration_s": TAKE_S, "understanding": {"speech": speech}},
+            }
+        ]
+        db.commit()
 
 
 def _append(world: World, *, role: str, event_type: str, content: str, payload: dict) -> None:

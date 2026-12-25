@@ -16,7 +16,17 @@ Each test states the failure it would catch:
   real time;
 * her answer is not honoured: a tap on a title approves exactly its words, "No title" and the
   typed "başlık olmasın" skip it, and a typed title of her own needs no approval;
-* a failed model call leaves her with nothing: the older "do you have an idea?" question.
+* a failed model call leaves her with nothing: the older "do you have an idea?" question;
+* (KRI-1911) the chat is in English and the video in Turkish, and the titles model finds nothing:
+  the planner model's own English wording was offered instead. Wording clearly in another
+  language is not offered: she is told and asked. Wording in the video's language, or too short
+  to tell, is offered as before, so "Generate one" is not answered with the same question again;
+* (KRI-1911) that rule must not take away her own words, a title she asked for in another
+  language (whichever model read the ask), or the older fallback where nobody speaks;
+* (KRI-1911) the Main Creator is not told the video's language, so its opening and closing titles
+  come out in the chat's; or it is told when there is nothing to tell, which moves the prompt;
+* (KRI-1911) on a Voiceover edit the chatter in the clips decides the language instead of the
+  voiceover, or a language kept for another recording is used.
 """
 
 from __future__ import annotations
@@ -52,6 +62,7 @@ from app.models import (
     CreatorEditDraft,
     Job,
     PlanItem,
+    SpeechCleanupAnalysis,
 )
 from app.services import opening_titles
 from app.services.choice_questions import match_open_choice
@@ -965,3 +976,378 @@ def test_you_choose_on_the_titles_question_takes_the_recommended_title() -> None
         dependency_digest="d",
     )["opening_title"]
     assert (state.status, state.approved) == ("approved", GOOD_ONE)
+
+
+# ── The video's language (KRI-1911) ─────────────────────────────────────────────────────
+
+
+def _talk(language: str | None, rows=TALK, media_id="take-1"):  # noqa: ANN001, ANN202
+    speech = {
+        "has_speech": True,
+        "segments": [{"start_s": s, "end_s": e, "text": t} for s, e, t in rows],
+        **({"language": language} if language else {}),
+    }
+    return (media_id, {"speech": speech})
+
+
+async def _kria_writes(  # noqa: ANN202
+    monkeypatch, answer, *, talk, chat, wording, message="Generate one", voice=None, **decision
+):  # noqa: ANN001
+    """The planner model's wording for the opening title, on its way to her."""
+    from app.kria.reply_language import bind_reply_language, release_reply_language
+    from app.services.video_language import spoken_in_talk
+
+    asked = []
+    sentences = tuple(opening_titles.talk_sentences(talk))
+
+    def run(self, request, *, ctx=None):  # noqa: ANN001, ANN202
+        asked.append(request)
+        if isinstance(answer, Exception):
+            raise answer
+        return self.parse(json.dumps(answer), request)
+
+    monkeypatch.setattr(OpeningTitleAgent, "run", run)
+    monkeypatch.setattr("app.agents._model_client.default_client", lambda: object())
+    token = bind_reply_language(chat)
+    try:
+        turn = await planner._copy_question_turn(
+            CreativeCopyDecision(
+                target="opening_title",
+                status="delegated",
+                proposed_text=wording,
+                language=chat,
+                **decision,
+            ),
+            inputs=SimpleNamespace(
+                creative_copy_state={},
+                creative_copy_digest="d" * 24,
+                talk=sentences,
+                spoken=(voice,) if voice else tuple(spoken_in_talk(sentences)),
+            ),
+            creator_request=message,
+            manifest=SimpleNamespace(manifest_hash="a" * 64, context_hash="b" * 64),
+        )
+    finally:
+        release_reply_language(token)
+    return turn.plan, asked
+
+
+ENGLISH_WORDING = "The truth about black"
+NOTHING = {"opening_already_strong": False, "candidates": []}
+
+
+@pytest.mark.parametrize("answer", [NOTHING, RuntimeError("provider down")], ids=["none", "down"])
+async def test_wording_in_the_wrong_language_is_never_offered(monkeypatch, answer):
+    plan, asked = await _kria_writes(
+        monkeypatch, answer, talk=[_talk("tr")], chat="en", wording=ENGLISH_WORDING
+    )
+    assert [request.language for request in asked] == ["tr"]
+    assert plan.choice_question["kind"] == "creative_copy_authorship"
+    assert ENGLISH_WORDING not in json.dumps(plan.model_dump(mode="json"))
+    assert "couldn't write a title in your video's language" in plan.response
+    assert plan.choice_question["options"][0]["label"] == "I have an idea"
+
+
+@pytest.mark.parametrize(
+    ("talk", "chat", "wording"),
+    [
+        ([_talk("tr")], "en", "Siyah herkese yakışmaz"),
+        ([_talk("tr")], "en", "Renk Kavgası"),
+        # Too short to tell by its words (the incident's shape): only the Main Creator's prompt
+        # keeps such a title in the video's language.
+        ([_talk("tr")], "en", "Black: myth vs. truth"),
+        ([_talk("tr")], "tr", "Renk Kavgası"),
+        ([], "en", ENGLISH_WORDING),
+        # "ama" is a Turkish word too: the Turkish word list says nothing about these videos.
+        ([_talk("es")], "en", "Ella ama el negro"),
+        ([_talk("it")], "en", "Chi ama il nero"),
+    ],
+    ids=[
+        "right-language",
+        "right-short",
+        "cannot-tell",
+        "one-language",
+        "nobody-speaks",
+        "spanish",
+        "italian",
+    ],
+)
+async def test_wording_not_clearly_wrong_is_offered_as_before(monkeypatch, talk, chat, wording):
+    plan, _asked = await _kria_writes(monkeypatch, NOTHING, talk=talk, chat=chat, wording=wording)
+    assert plan.choice_question["kind"] == "creative_copy_wording"
+    assert plan.choice_question["candidate"] == wording
+
+
+ENGLISH_ASK = {"asked_language": "en", "asked_quote": "in English"}
+
+
+@pytest.mark.parametrize(
+    ("answer", "talk", "decision", "offered"),
+    [
+        ({**NOTHING, **ENGLISH_ASK}, [_talk("tr")], {}, True),
+        # The titles model never read her message: the Main Creator's own reading counts.
+        (RuntimeError("down"), [_talk("tr")], ENGLISH_ASK, True),
+        (NOTHING, [], ENGLISH_ASK, True),
+        (NOTHING, [], {"asked_language": "en", "asked_quote": "write it for me"}, False),
+        (NOTHING, [], {"asked_language": "en"}, False),
+    ],
+    ids=["titles-model", "titles-model-down", "silent-clips", "not-her-words", "no-quote"],
+)
+async def test_wording_in_a_language_she_asked_for_is_offered(
+    monkeypatch, answer, talk, decision, offered
+):
+    plan, _asked = await _kria_writes(
+        monkeypatch,
+        answer,
+        talk=talk,
+        voice="tr",
+        chat="en",
+        wording=ENGLISH_WORDING,
+        message="write the title in English",
+        **decision,
+    )
+    kind = "creative_copy_wording" if offered else "creative_copy_authorship"
+    assert plan.choice_question["kind"] == kind
+
+
+async def test_words_from_her_own_message_are_never_held_back(monkeypatch):
+    plan, _asked = await _kria_writes(
+        monkeypatch,
+        NOTHING,
+        talk=[_talk("tr")],
+        chat="en",
+        wording=ENGLISH_WORDING,
+        message=f"make it {ENGLISH_WORDING}",
+    )
+    assert plan.choice_question["candidate"] == ENGLISH_WORDING
+
+
+async def test_the_most_spoken_language_is_the_videos(monkeypatch):
+    english = [(0.0, 2.0, "Look at that."), (2.0, 4.0, "It is so good.")]
+    talk = [_talk("en", english, "aside"), _talk("tr")]
+    _plan, asked = await _kria_writes(
+        monkeypatch, NOTHING, talk=talk, chat="en", wording=ENGLISH_WORDING
+    )
+    assert asked[0].language == "tr"
+
+
+async def test_a_title_she_asks_for_in_another_language_is_offered_in_it(monkeypatch):
+    """The model reads the ask (no word list): it names the language and writes in it."""
+    english = {
+        "opening_already_strong": False,
+        "asked_language": "en",
+        "asked_quote": "İngilizce",
+        "candidates": [
+            {"text": "Black does not suit everyone", "first": 1, "last": 2, "why": "a claim"},
+            {"text": "7 colours I never wear", "first": 5, "last": 5, "why": "invented number"},
+        ],
+    }
+    plan, asked = await _kria_writes(
+        monkeypatch,
+        english,
+        talk=[_talk("tr")],
+        chat="tr",
+        wording="Renk Kavgası",
+        message="başlığı İngilizce yaz",
+    )
+    assert plan.choice_question["kind"] == "creative_copy_candidates"
+    labels = [option["label"] for option in plan.choice_question["options"]]
+    assert labels == ["Black does not suit everyone", "Başlık olmasın"]
+    assert '"asked_language"' in OpeningTitleAgent(None).render_prompt(asked[0])
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"asked_language": "en"},  # the language the message is in, with nothing asking for it
+        {"asked_language": "en", "asked_quote": "in English"},  # words she did not write
+        {"asked_language": "none", "asked_quote": "Generate one"},
+        {"asked_language": ["en"], "asked_quote": "Generate one"},
+    ],
+    ids=["no-quote", "not-her-words", "not-a-language", "not-text"],
+)
+async def test_a_language_she_did_not_ask_for_never_puts_english_on_a_turkish_video(
+    monkeypatch, asked
+):
+    candidate = {"text": "Black is not for you", "first": 1, "last": 2, "why": "a claim"}
+    answer = {"opening_already_strong": False, "candidates": [candidate], **asked}
+    plan, _asked = await _kria_writes(
+        monkeypatch, answer, talk=[_talk("tr")], chat="en", wording=ENGLISH_WORDING
+    )
+    assert plan.choice_question["kind"] == "creative_copy_authorship"
+    assert candidate["text"] not in json.dumps(plan.model_dump(mode="json"))
+
+
+# ── What the Main Creator is told (KRI-1911): a real turn, its answer scripted ─────────────
+
+
+def _planning(  # noqa: ANN202
+    *, clips="tr", chat="en", voice=None, voice_generation="9"
+):  # noqa: ANN001
+    """A chat before its first video: one clip spoken in ``clips``; ``voice`` is the language
+    kept for a recorded voiceover ("" = a voiceover with nothing kept yet)."""
+    case = _seed()
+    with sync_session() as db:
+        thread = db.get(CreationThread, case.thread_id)
+        thread.state = {**dict(thread.state or {}), "reply_language": chat}
+        session = db.get(CreatorAgentSession, thread.active_creator_agent_session_id)
+        session.target_job_id = session.target_variant_id = session.target_generation_id = None
+        session.last_good = None
+        item = db.get(PlanItem, case.item_id)
+        item.current_job_id = None
+        rows = copy.deepcopy(item.clip_assignments)
+        rows[0]["analysis"]["understanding"]["speech"]["language"] = clips
+        item.clip_assignments = rows
+        if voice is not None:
+            _voiceover(db, item, voice, voice_generation)
+        db.commit()
+    return case
+
+
+def _voiceover(db, item, language, generation="9"):  # noqa: ANN001, ANN202
+    item.audio_mode = "voiceover"
+    item.voiceover_gcs_path = f"voiceover-uploads/direct/{item.id}/v.m4a"
+    item.voiceover_generation = "9"
+    item.voiceover_duration_s = 12.0
+    if language:
+        db.add(
+            SpeechCleanupAnalysis(
+                plan_item_id=item.id,
+                source_kind="voiceover",
+                source_media_identity="voice",
+                source_storage_path=item.voiceover_gcs_path,
+                source_generation=generation,
+                source_policy_fingerprint=uuid.uuid4().hex,
+                engine_version="1",
+                detector_version="1",
+                status="no_findings",
+                analysis_payload={"language": language, "timed_words": []},
+            )
+        )
+
+
+async def _main_creator_turn(  # noqa: ANN202
+    monkeypatch, case, *, target, wording, message="Make a video and write me a title for it"
+):  # noqa: ANN001
+    from app.agents.main_creator import MainCreatorAgent
+
+    agents = _agents(monkeypatch, case, NOTHING)
+    told = []
+
+    class Creator(MainCreatorAgent):
+        def run(self, request, *, ctx=None):  # noqa: ANN001, ANN202
+            told.append(request)
+            return MainCreatorOutput(
+                action=AskUser(
+                    kind="ask_user",
+                    question=f"How about {wording}?",
+                    reason_code="hook_candidate",
+                ),
+                creative_decision=CreativeCopyDecision(
+                    target=target, status="candidate", proposed_text=wording
+                ),
+            )
+
+    monkeypatch.setattr(planner, "MainCreatorAgent", Creator)
+    _accepted, result = await _run(case, message)
+    assert result["status"] == "completed", result
+    [request] = told
+    return request, _question(case.thread_id)[1], agents
+
+
+@pytest.mark.parametrize(
+    ("project", "told"),
+    [
+        ({}, "tr"),
+        ({"clips": "en", "chat": "tr"}, "en"),
+        ({"chat": "tr"}, None),
+        ({"clips": "uzbek"}, None),
+        ({"clips": "en", "voice": "tr"}, "tr"),
+        ({"clips": "en", "voice": "turkish"}, "tr"),  # as whisper names it
+        ({"clips": "tr", "voice": "en"}, None),
+        ({"clips": "tr", "voice": ""}, None),
+        ({"clips": "en", "voice": "tr", "voice_generation": "8"}, None),
+    ],
+    ids=[
+        "turkish-video",
+        "english-video",
+        "one-language",
+        "no-name-for-it",
+        "voiceover",
+        "voiceover-named",
+        "voiceover-over-chatter",
+        "voiceover-nothing-kept",
+        "another-recording",
+    ],
+)
+async def test_the_main_creator_is_told_the_videos_language(monkeypatch, project, told):
+    case = _planning(**project)
+    wording = "Bu siyah kimseye yakışmaz"
+    request, question, _agents_ = await _main_creator_turn(
+        monkeypatch, case, target="closing_title", wording=wording
+    )
+    assert request.model_dump().get("video_language") == told
+    assert (question["creative_target"], question["candidate"]) == ("closing_title", wording)
+
+
+@pytest.mark.parametrize(
+    ("clips", "message", "told"),
+    [
+        ("en", "Make a video and write me a title for it", None),
+        ("en", "make it pop", None),
+        ("tr", "Make a video and write me a title for it", "tr"),
+        ("tr", "Bu videoya bir başlık yaz ve kapanış da ekle", None),
+        ("en", "Bu videoya bir başlık yaz ve kapanış da ekle", "en"),
+    ],
+)
+async def test_a_first_message_is_read_as_the_chats_language(monkeypatch, clips, message, told):
+    """A new chat has no language kept yet; one that matches the video adds nothing."""
+    case = _planning(clips=clips, chat=None)
+    request, _question_, _agents_ = await _main_creator_turn(
+        monkeypatch,
+        case,
+        target="closing_title",
+        wording="Bu siyah kimseye yakışmaz",
+        message=message,
+    )
+    assert request.model_dump().get("video_language") == told
+
+
+async def test_an_opening_title_on_a_voiceover_edit_is_in_the_voiceovers_language(monkeypatch):
+    """The clip's chatter is English and so is the chat; her recording is Turkish."""
+    asked = []
+    case = _planning(clips="en", voice="tr")
+    find = opening_titles.find_opening_titles
+
+    def spy(sentences, *, language, request):  # noqa: ANN001, ANN202
+        asked.append(language)
+        return find(sentences, language=language, request=request)
+
+    monkeypatch.setattr(opening_titles, "find_opening_titles", spy)
+    _request, question, _agents_ = await _main_creator_turn(
+        monkeypatch, case, target="opening_title", wording=ENGLISH_WORDING
+    )
+    assert asked == ["tr"]
+    assert question["kind"] == "creative_copy_authorship"
+
+
+async def test_a_title_asked_after_the_render_reads_the_voiceover_that_render_heard(monkeypatch):
+    case = _seed()
+    with sync_session() as db:
+        thread = db.get(CreationThread, case.thread_id)
+        thread.state = {**dict(thread.state or {}), "reply_language": "en"}
+        item = db.get(PlanItem, case.item_id)
+        _voiceover(db, item, None)
+        job = db.get(Job, item.current_job_id)
+        job.all_candidates = {
+            **job.all_candidates,
+            "voiceover_gcs_path": item.voiceover_gcs_path,
+        }
+        plan = copy.deepcopy(job.assembly_plan)
+        plan["variants"][0]["narration_language"] = "de"
+        job.assembly_plan = plan
+        db.commit()
+    agents = _agents(monkeypatch, case, NOTHING)
+    _accepted, result = await _run(case, "add a title")
+    assert result["status"] == "completed", result
+    assert ["CREATOR LANGUAGE: de" in prompt for prompt in agents.prompts] == [True]
