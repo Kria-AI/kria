@@ -123,10 +123,11 @@ def _project_manifest_owner(object_prefixes: list[str]) -> uuid.UUID | None:
     return None
 
 
-def _library_storage_owner(path: str) -> uuid.UUID | None:
-    """Identify the two durable namespaces allowed by library registration."""
+def _storage_owner(path: str) -> uuid.UUID | None:
+    """The owner a project key is stored under: `users/{owner}/` or the historical `{owner}/` root
+    (the two library registration allows), or a music take's `generated/{owner}/` (KRI-1866)."""
     parts = path.split("/")
-    candidate = parts[1] if len(parts) > 2 and parts[0] == "users" else parts[0]
+    candidate = parts[1] if len(parts) > 2 and parts[0] in {"users", "generated"} else parts[0]
     try:
         owner = uuid.UUID(candidate)
     except (TypeError, ValueError):
@@ -137,16 +138,18 @@ def _library_storage_owner(path: str) -> uuid.UUID | None:
 def _take_folder_waits(prefix: str, outbox_job_id: uuid.UUID, protected_paths: set[str]) -> bool:
     """Whether a deleted take's folder stays queued because an edit still shows a file in it.
 
-    Migration 0148 queues `users/{owner}/plan/{post}/pool/{take}/` under the take's own id. Its
-    cleanup ends only once the last edit lets go of the file (KRI-1866). Every other deletion
-    still leaves its protected files for good.
+    Migration 0148 queues `users/{owner}/plan/{post}/pool/{take}/`, and 0152 a music take's
+    `generated/{owner}/{post}/{take}/`, under the take's own id. Its cleanup ends only once the
+    last edit lets go of the file (KRI-1866). Every other deletion still leaves its protected files
+    for good.
     """
     parts = prefix.split("/")
+    take = str(outbox_job_id)
     is_take_folder = (
         len(parts) == 7
         and (parts[0], parts[2], parts[4], parts[6]) == ("users", "plan", "pool", "")
-        and parts[5] == str(outbox_job_id)
-    )
+        and parts[5] == take
+    ) or (len(parts) == 5 and (parts[0], parts[4]) == ("generated", "") and parts[3] == take)
     return is_take_folder and any(path.startswith(prefix) for path in protected_paths)
 
 
@@ -254,7 +257,7 @@ def _guard_project_storage_targets(
     owner_ids = {
         owner
         for target in [*object_paths, *object_prefixes]
-        if (owner := _library_storage_owner(target)) is not None
+        if (owner := _storage_owner(target)) is not None
     }
     if not owner_ids:
         yield object_paths, object_prefixes, set()
@@ -364,6 +367,7 @@ def purge_user_storage(
     Sweeps three target sets:
       - users/{user_id}/            (plan clips, plan-pool, seed batches — never
                                        lifecycle-swept, see infra/gcs-lifecycle.json)
+        and generated/{user_id}/    (generated music takes, KRI-1866)
       - every JOB_OUTPUT_PREFIXES entry plus the legacy
         {user_id}/{job_id}/ namespace for each captured owned job id
       - each job's raw_storage_path directly (covers legacy dev-user/ and
@@ -377,6 +381,7 @@ def purge_user_storage(
 
     canonical_user_id = str(uuid.UUID(user_id))
     user_deleted = delete_prefix_best_effort(f"users/{canonical_user_id}/")
+    user_deleted += delete_prefix_best_effort(f"generated/{canonical_user_id}/")
 
     job_deleted = 0
     valid_job_ids: list[str] = []

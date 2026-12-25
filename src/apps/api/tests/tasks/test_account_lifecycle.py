@@ -77,6 +77,8 @@ def test_purge_user_storage_covers_every_job_output_and_legacy_prefix() -> None:
 
     assert prefix_calls == [
         f"users/{user_id}/",
+        # Generated music takes (KRI-1866).
+        f"generated/{user_id}/",
         f"generative-jobs/{job_id}/",
         f"jobs/{job_id}/",
         f"music-jobs/{job_id}/",
@@ -88,7 +90,7 @@ def test_purge_user_storage_covers_every_job_output_and_legacy_prefix() -> None:
     ]
     assert object_calls == [raw_path]
     assert result == {
-        "user_prefix_objects_deleted": 1,
+        "user_prefix_objects_deleted": 2,
         "job_prefix_objects_deleted": 6,
         "raw_paths_deleted": 1,
     }

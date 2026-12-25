@@ -149,7 +149,11 @@ async def test_confirmed_account_erasure_cascades_library_and_owns_both_storage_
         assert db.get(User, owner_id) is None
         assert db.get(MediaAssetSource, source_id) is None
         outbox = db.get(JobStorageDeletion, dispatch.call_args.args[0])
-        assert outbox.object_prefixes == [f"users/{owner_id}/", f"{owner_id}/"]
+        assert outbox.object_prefixes == [
+            f"users/{owner_id}/",
+            f"{owner_id}/",
+            f"generated/{owner_id}/",
+        ]
         assert outbox.next_attempt_at > datetime.now(UTC) + timedelta(hours=24)
         db.delete(outbox)
         db.commit()
