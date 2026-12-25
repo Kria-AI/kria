@@ -52,16 +52,39 @@ _NEGATED = re.compile(
     r"on-screen text|jersey numbers?|nike|adidas|puma|uefa|fifa)\b",
     re.I,
 )
-# A metaphor shows no people (KRI-1826). "no people" and "no faces" are the instruction.
-_PERSON = re.compile(
-    r"\b(person|people|persons|man|men|woman|women|boy|girl|child|children|kid|kids|someone|"
-    r"somebody|player|players|crowd|he|she|his|her|him|they|face|faces|hand|hands|body|"
-    r"silhouette|figure)\b",
+# A metaphor shows no one and no writing (KRI-1826): no person, part of one, statue or character,
+# and no text in the picture. A negated list ("no person, face or hands, no text") is the
+# instruction itself; each later item of the list is bare, so "no people, a man waves" shows a man.
+_SOMEONE = (
+    r"person|people|persons|man|men|woman|women|boy|boys|girl|girls|child|children|kid|kids|"
+    r"someone|somebody|anyone|player|players|crowd|crowds|he|she|his|her|him|they|face|faces|"
+    r"hand|hands|finger|fingers|thumb|thumbs|arm|arms|leg|legs|foot|feet|mouth|mouths|lips|"
+    r"(?<!bird's )(?<!bird's-)eyes?(?![-\s]level)|body|bodies|silhouette|silhouettes|figure|"
+    r"figures|statue|statues|character|characters|humanoid|humanoids"
+)
+_WRITING = (
+    r"text|texts|letter|letters|lettering|word|words|writing|written|spell|spells|spelled|"
+    r"spelling|reads|sign|signs|signage|label|labels|banner|banners|speech bubbles?|typography|"
+    r"titles?|captions?|subtitles?|headlines?|logos?|watermarks?|brand names?|on-screen text"
+)
+_SHOWN = re.compile(rf"\b(?:{_SOMEONE}|{_WRITING})\b", re.I)
+_ITEM = rf"(?:{_SOMEONE}|{_WRITING})"
+_BARE = rf"(?:(?:human|visible|real|other)\s+)*{_ITEM}"
+_NEGATED_LIST = re.compile(
+    rf"\b(?:no|without|never|not|nor)\s+(?:(?:any|a|an|the)\s+)?{_BARE}"
+    rf"(?:\s*(?:,\s*(?:or|and|nor)?|\bor\b|\band\b|\bnor\b)\s*(?:no\s+)?{_BARE})*",
     re.I,
 )
-_NO_PERSON = re.compile(
-    r"\b(?:no|without|never|not)\s+(?:[\w'-]+\s+){0,2}"
-    r"(?:person|people|persons|faces?|hands?|bod(?:y|ies)|silhouettes?|figures?|crowds?)\b",
+# The same check for a pitch in the creator's language: Turkish and German words for someone or for
+# writing, with their endings. English is checked by `_SHOWN`.
+_SHOWN_ELSEWHERE = re.compile(
+    r"\b(?:adam\w*|kad[ıi]n\w*|erkek\w*|k[ıi]z(?:[ıi]|lar\w*)?|[çc]ocu\w*|ki[şs]i\w*|insan\w*|"
+    r"oyuncu\w*|y[üu]z(?:[üu]|[üu]n[üu]|ler\w*)?|el(?:i|ini|leri\w*)?|parma\w*|kol(?:u|lar\w*)?|"
+    r"bacak\w*|g[öo]z(?:[üu]|ler\w*)?|heykel\w*|karakter\w*|yaz[ıi]\w*|harf\w*|tabela\w*|"
+    r"logo\w*|marka\w*|kelime\w*|ba[şs]l[ıi][kğ]\w*|"
+    r"mann|m[äa]nner\w*|frau\w*|kind|kinder\w*|mensch\w*|person\w*|junge\w*|m[äa]dchen|"
+    r"spieler\w*|gesicht\w*|h[äa]nde?|finger\w*|arme?|beine?|auge\w*|k[öo]rper\w*|statue\w*|"
+    r"figur\w*|schrift\w*|buchstabe\w*|wort|w[öo]rter\w*|schild\w*|untertitel\w*|titel\w*)\b",
     re.I,
 )
 _WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", re.UNICODE)
@@ -206,15 +229,25 @@ def sanitize_prompt(prompt: str, quote: str) -> str:
     return text[:MAX_PROMPT_CHARS]
 
 
-def joke_for(quote: str, written: str | None, pitch: str | None) -> Joke | None:
-    """The metaphor, or None when it names a title, a logo, a real person or shows anyone."""
+def _shows_someone_or_writing(text: str, *, pitch: bool = False) -> bool:
+    kept = _NEGATED_LIST.sub(" ", text)
+    elsewhere = pitch and _SHOWN_ELSEWHERE.search(kept)
+    return bool(_SHOWN.search(kept) or elsewhere or _NAMED.search(kept))
+
+
+def joke_for(quote: str, written: str | None, pitch: str | None, language: str = "") -> Joke | None:
+    """The metaphor, or None when it names a title, a logo or a real person, or shows anyone or
+    any writing. She reviews what fal gets in her language: the prompt itself in English, else the
+    pitch, which passes the same checks; a pitch that fails them is no joke."""
     cleaned = sanitize_prompt(written or "", quote)
-    if not cleaned or _PERSON.search(_NO_PERSON.sub(" ", cleaned)):
+    if not cleaned or _shows_someone_or_writing(cleaned):
         return None
+    if language in ("", "en") or language.startswith("en-"):
+        return Joke(cleaned, cleaned)
     told = " ".join((pitch or "").split())[:MAX_PITCH_CHARS]
-    if _requested_mark(_LOGO, told) or _NAMED.search(told):
-        told = ""  # she reviews the prompt itself, not a pitch that names someone or a brand
-    return Joke(cleaned, told or cleaned)
+    if not told or _shows_someone_or_writing(told, pitch=True):
+        return None
+    return Joke(cleaned, told)
 
 
 def prompt_for(quote: str, written: str | None) -> str:
@@ -330,6 +363,6 @@ def write_joke(
             CutawayPromptInput(quote=quote, idea=idea, language=language, mode="metaphor"),
             ctx=RunContext(creator_id=creator_id),
         )
-        return joke_for(quote, output.prompt, output.pitch)
+        return joke_for(quote, output.prompt, output.pitch, language)
     except Exception:  # noqa: BLE001 - no joke is offered; the chat says so
         return None
