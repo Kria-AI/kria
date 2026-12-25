@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.100.0] - 2026-12-25
+
+### Changed
+- fix(api): a coming weekend, a coming date and German day pairs give no past search window (KRI-1915) (#2893) <!-- release-pr: 2893 -->
+
 ## [0.92.99.0] - 2026-12-25
 
 ### Fixed
