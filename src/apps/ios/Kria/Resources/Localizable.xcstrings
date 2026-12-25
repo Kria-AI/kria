@@ -4937,6 +4937,22 @@
         }
       }
     },
+    "A generated moment in this video couldn’t be saved, so its latest saved version is back. Your other edits are still here. Save again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ein generierter Moment in diesem Video konnte nicht gespeichert werden, deshalb ist seine zuletzt gespeicherte Version zurück. Deine anderen Änderungen sind noch da. Speichere noch einmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu videodaki oluşturulmuş bir an kaydedilemedi, bu yüzden son kaydedilen hâli geri geldi. Diğer düzenlemelerin duruyor. Tekrar kaydet."
+          }
+        }
+      }
+    },
     "A generated scene comes next, and it always starts with a hard cut." : {
       "localizations" : {
         "de" : {
