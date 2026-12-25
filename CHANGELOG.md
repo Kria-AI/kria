@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.103.0] - 2026-12-25
+
+### Fixed
+- fix(ios): leave failed uploads out of the chat's clip count (KRI-1916) (#2891) <!-- release-pr: 2891 -->
+
 ## [0.92.102.0] - 2026-12-25
 
 ### Changed
