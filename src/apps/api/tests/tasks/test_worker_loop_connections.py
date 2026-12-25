@@ -17,12 +17,14 @@ What would still fail, and what this test catches:
 
 The app pool has the same limit to respect. The per-test fixture abandons its
 connections, and only a full garbage collection closes them. What would still
-fail there, and what the last test catches:
+fail there, and what the last two tests catch:
 
 * nothing collects them: a worker that has loaded a whole shard can go minutes
   between full collections, and one connection per test is left open;
 * they are collected, but only after more have piled up than four workers can
-  afford on one Postgres.
+  afford on one Postgres;
+* every collection walks all the worker has loaded, so in a worker that holds
+  parsed source trees each one takes seconds, in the setup of whichever test is next.
 
 The caller's context is copied onto the worker loop the way ``asyncio.run``
 does, so the reply language set on the caller thread is the one the body sees,
@@ -55,6 +57,7 @@ from app.services.client_protocol import (
     unbind_sending_build,
 )
 from app.tasks import worker_loop
+from tests import conftest
 from tests.conftest import MAX_ABANDONED_CONNECTIONS, fresh_async_engine_pool
 from tests.postgres_required import postgres_required
 
@@ -258,4 +261,12 @@ def test_connections_left_on_the_app_pool_are_closed_before_they_pile_up():
             time.sleep(0.05)
     finally:
         gc.enable()
-        gc.collect()
+
+
+def test_closing_them_does_not_walk_everything_the_worker_has_loaded_again(monkeypatch):
+    """After a collection, what the worker holds is left out of the next one."""
+    loaded = [[] for _ in range(100_000)]
+    monkeypatch.setattr(conftest, "_abandoned_connections", MAX_ABANDONED_CONNECTIONS)
+    fresh_async_engine_pool()
+    assert conftest._abandoned_connections == 0
+    assert len(gc.get_objects()) < len(loaded)
