@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.99.0] - 2026-12-25
+
+### Fixed
+- fix(chat): words Kria writes on a video follow the video's language (KRI-1911) (#2899) <!-- release-pr: 2899 -->
+
 ## [0.92.98.0] - 2026-12-25
 
 ### Changed
