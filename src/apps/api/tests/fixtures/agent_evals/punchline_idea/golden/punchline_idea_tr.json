@@ -1,0 +1,22 @@
+{
+  "agent": "nova.plan.punchline_idea",
+  "prompt_version": "punchline-idea.v1",
+  "input": {
+    "quote": "beyninin içinde ot olması",
+    "context": "Futbolcu olmak demek beyninin içinde ot olması demek.",
+    "earlier": [],
+    "language": "tr"
+  },
+  "raw_text": "{\"object\": \"üzeri çimle kaplı minik bir beyin heykeli\", \"action\": \"çimler hızla uzayıp gürleşiyor\", \"object_en\": \"a little anatomical brain sculpture covered in short green pitch grass\", \"action_en\": \"fresh grass blades sprout upwards and thicken\"}",
+  "output": {
+    "object": "üzeri çimle kaplı minik bir beyin heykeli",
+    "action": "çimler hızla uzayıp gürleşiyor",
+    "object_en": "a little anatomical brain sculpture covered in short green pitch grass",
+    "action_en": "fresh grass blades sprout upwards and thicken"
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "TR joke idea. HAND-WRITTEN answer, not recorded model output (KRI-1826)."
+  },
+  "prompt_sha": "2c9534e2c4617e85"
+}

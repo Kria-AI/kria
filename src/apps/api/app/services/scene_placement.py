@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.db_locks import acquire_locked_rows_sync
 from app.models import CreationThread, CreatorAgentSession, CreatorEditDraft, Job, PlanItem
 from app.pipeline.phone_scene_segments import is_segment_row
+from app.services import punchline
 from app.services.scene_host import SceneHost, scene_host
 
 BUSY: Literal["busy"] = "busy"
@@ -265,6 +266,26 @@ def clock(ed: Editable, edit: dict[str, Any]) -> Clock:
     return Clock(keep=keep, pauses=tuple(edit_pauses(edit, rows)))
 
 
+def recording(ed: Editable, edit: dict[str, Any]) -> tuple[punchline.Piece, ...]:
+    """The parts of a Talking edit's recording the video plays, and when (KRI-1826)."""
+    from app.services.phone_sources import (  # noqa: PLC0415
+        PHONE_SOURCES_FIELD,
+        PhoneSourceBinding,
+    )
+    from app.services.phone_subtitled_editor import _pinned_recipe  # noqa: PLC0415
+
+    if ed.variant.get("editor_timeline_mode") == "authored":
+        plan = ed.job.assembly_plan or {}
+        recipe = _pinned_recipe(plan, ed.variant_key)
+        sources = plan.get(PHONE_SOURCES_FIELD) or []
+        if recipe is None or not sources:
+            return ()
+        speaker = PhoneSourceBinding.model_validate(sources[0]).render_asset().id
+        return punchline.pieces_of_track(recipe, speaker, "authored")
+    now = clock(ed, edit)
+    return punchline.pieces(now.keep, now.pauses)
+
+
 def _write(
     db: Session, ed: Editable, head: CreatorEditDraft | None, payload: dict, change: str
 ) -> None:
@@ -358,13 +379,16 @@ def place(
     end_s: float,
     segment: bool = False,
     clip: bool = False,
+    group: str | None = None,
     on_write: OnWrite | None = None,
 ) -> str | Literal["busy"]:
     """The id of the card that shows ``asset_id``: full screen over ``start_s``..``end_s``, or,
     with ``segment``, as its own part of the video with the take paused at ``start_s``
     (KRI-1715; `SegmentNotPossible` when the edit cannot pause for it). Both are seconds on the
     speech clock (`Clock`), the clock the scene's words were quoted and designed on. ``clip``: the
-    asset is a cutaway's take (`services.cutaways`), which chat's own pool does not offer."""
+    asset is a cutaway's take (`services.cutaways`), which chat's own pool does not offer.
+    ``group``: the take is a joke of that group (`services.punchline`), and both seconds are the
+    video's own."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
     from app.services import generated_overlay_pool  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
@@ -403,13 +427,15 @@ def place(
         op = {
             "op": "add_overlay",
             "asset_id": str(asset_id),
-            "start_s": on_video.to_video(start_s),
-            "end_s": on_video.to_video(end_s),
+            "start_s": start_s if group else on_video.to_video(start_s),
+            "end_s": end_s if group else on_video.to_video(end_s),
         }
         payload = _compile(ed, base, [op], pool)
     card = _card_showing(payload, asset.gcs_path)
     if card is None:
         raise PlacementRefused("placement_refused", "the editor did not place the scene")
+    if group:
+        card["effect_group_id"] = group
     label = (
         _thread_say(ed.thread, en="Added a clip", tr="Klip eklendi")
         if clip
@@ -579,6 +605,7 @@ def replace(
     clip: bool = False,
     from_path: str | None = None,
     trim_start_s: float | None = None,
+    group: str | None = None,
     on_write: OnWrite | None = None,
 ) -> str | Literal["busy"]:
     """The card ``card_id`` shows ``to_asset_id`` instead of ``from_asset_id`` in its own window
@@ -628,6 +655,8 @@ def replace(
             }
         )
     payload = _compile(ed, base, ops, pool)
+    if group:
+        payload["media_overlays"][index]["effect_group_id"] = group
     if clip:
         label = (
             _thread_say(ed.thread, en="Brought back the earlier clip", tr="Önceki klip geri geldi")
@@ -656,10 +685,11 @@ def remove(
     *,
     card_id: str,
     clip: bool = False,
+    group: str | None = None,
     on_write: OnWrite | None = None,
 ) -> None | Literal["busy"]:
-    """Take the card (on a Montage, the scene's clip) out of the draft. A card that is already
-    gone changes nothing."""
+    """Take the card (on a Montage, the scene's clip) out of the draft, with the cue sound of its
+    ``group``. A card that is already gone changes nothing."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
     from app.services.kria_editor_ops import _variant_slots  # noqa: PLC0415
@@ -687,7 +717,7 @@ def remove(
     if thread_busy(db, ed.thread.id):
         db.rollback()
         return BUSY
-    payload = _compile(ed, base, [op])
+    payload = _compile(ed, base, [op, *_without_cue(base.projected, group)])
     label = (
         _thread_say(ed.thread, en="Took the clip out", tr="Klip çıkarıldı")
         if clip
@@ -696,5 +726,100 @@ def remove(
     _write(db, ed, head, payload, label)
     if on_write is not None:
         on_write(None)
+    db.commit()
+    return None
+
+
+def _without_cue(edit: dict[str, Any], group: str | None) -> list[dict[str, Any]]:
+    """The ops that take out the sounds of ``group``, last first so no index moves."""
+    rows = edit.get("sound_effects") or []
+    return [
+        {"op": "remove_sfx", "sfx_index": i}
+        for i in reversed(range(len(rows)))
+        if group and rows[i].get("effect_group_id") == group
+    ]
+
+
+def set_cue(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    *,
+    group: str,
+    sound_effect_id: str | None,
+) -> None | Literal["busy"]:
+    """The cue sound of a joke's card, in place of the one it had; None takes it out. It is an
+    ordinary sound of the edit: the creator moves, mutes or removes it without touching the clip."""
+    from app.kria.runtime import _thread_say  # noqa: PLC0415
+    from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
+
+    ed = editable(db, owner_id, item_id, lock=True)
+    head = _head(db, ed, lock=True)
+    base = projected(db, ed, head)
+    ops = _without_cue(base.projected, group)
+    if sound_effect_id is not None:
+        card = next(
+            (
+                row
+                for row in base.projected.get("media_overlays") or []
+                if isinstance(row, dict) and row.get("effect_group_id") == group
+            ),
+            None,
+        )
+        if card is None:
+            raise PlacementRefused("scene_gone", "the clip is no longer in the edit")
+        ops.append(
+            {"op": "add_sfx", "effect_id": sound_effect_id, "at_s": card["start_s"], "gain": 1.0}
+        )
+    if not ops:
+        db.rollback()
+        return None
+    if thread_busy(db, ed.thread.id):
+        db.rollback()
+        return BUSY
+    payload = _compile(ed, base, ops)
+    if sound_effect_id is not None:
+        payload["sound_effects"][-1]["effect_group_id"] = group
+        label = _thread_say(ed.thread, en="Added a sound", tr="Ses eklendi")
+    else:
+        label = _thread_say(ed.thread, en="Took the sound out", tr="Ses çıkarıldı")
+    _write(db, ed, head, payload, label)
+    db.commit()
+    return None
+
+
+def settle_jokes(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> None | Literal["busy"]:
+    """Every joke of the draft inside its room, or out (`punchline.settle`), as a Save would leave
+    it. A draft with an unsaved cut waits for that Save: only it knows the new cut."""
+    from app.kria.runtime import _thread_say  # noqa: PLC0415
+    from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
+    from app.services.kria_editor_ops import merge_editor_draft  # noqa: PLC0415
+
+    ed = editable(db, owner_id, item_id, lock=True)
+    head = _head(db, ed, lock=True)
+    base = projected(db, ed, head)
+    edit = base.projected
+    if (base.prior_payload or {}).get("timeline_slots"):
+        db.rollback()
+        return None
+    overlays, sounds, changed = punchline.settle_rows(
+        edit.get("media_overlays") or [],
+        edit.get("sound_effects") or [],
+        anchors=(ed.job.assembly_plan or {}).get(punchline.FIELD) or {},
+        words=punchline.transcript(edit.get("overlay_transcript")),
+        cut=recording(ed, edit),
+    )
+    if not changed:
+        db.rollback()
+        return None
+    if thread_busy(db, ed.thread.id):
+        db.rollback()
+        return BUSY
+    lanes: dict[str, Any] = {"media_overlays": overlays}
+    if edit.get("sound_effects"):
+        lanes["sound_effects"] = sounds
+    payload = merge_editor_draft(base.prior_payload or {}, lanes)
+    label = _thread_say(ed.thread, en="Fitted the clip to the words", tr="Klip sözlere uyduruldu")
+    _write(db, ed, head, payload, label)
     db.commit()
     return None

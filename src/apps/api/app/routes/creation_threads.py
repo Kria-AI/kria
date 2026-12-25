@@ -3886,6 +3886,7 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop(overlay_set.STATE_KEY, None)
     public_state.pop(scene_set.STATE_KEY, None)
     public_state.pop(cutaway_chat.STATE_KEY, None)
+    public_state.pop(cutaways.IDEAS_STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)

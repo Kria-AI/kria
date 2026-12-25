@@ -47,6 +47,8 @@ CAPTION_PIECES_FEATURE = "captionPieces"
 STORY_CONTEXT_FEATURE = "storyContext"
 # KRI-1822: a build with the "Make clip" card and the editor's list of versions.
 GENERATED_CUTAWAYS_FEATURE = "generatedCutaways"
+# KRI-1826: the app shows a joke idea for approval, its reaction and its cue sound.
+PUNCHLINE_FEATURE = "punchlineClips"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26

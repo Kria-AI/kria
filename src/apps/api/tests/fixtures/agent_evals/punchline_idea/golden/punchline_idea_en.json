@@ -1,0 +1,22 @@
+{
+  "agent": "nova.plan.punchline_idea",
+  "prompt_version": "punchline-idea.v1",
+  "input": {
+    "quote": "my brain is a browser with forty tabs open",
+    "context": "Honestly my brain is a browser with forty tabs open.",
+    "earlier": [],
+    "language": "en"
+  },
+  "raw_text": "{\"object\": \"a small wooden filing cabinet\", \"action\": \"all its drawers slide open at once\", \"object_en\": \"a small wooden filing cabinet\", \"action_en\": \"all its drawers slide open at once\"}",
+  "output": {
+    "object": "a small wooden filing cabinet",
+    "action": "all its drawers slide open at once",
+    "object_en": "a small wooden filing cabinet",
+    "action_en": "all its drawers slide open at once"
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "EN joke idea. HAND-WRITTEN answer, not recorded model output (KRI-1826)."
+  },
+  "prompt_sha": "87ce32389aa3a958"
+}

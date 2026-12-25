@@ -1,0 +1,129 @@
+"""Where a joke may play (KRI-1826), without a database.
+
+P1 the clip ends at the reaction and never starts before its words.
+P2 a cut moves both ends; one that takes a word out, or leaves under 1.5 s, gives the speaker back.
+P3 a scene that pauses the video between the words and the reaction leaves only the later part.
+P4 a card moved out of the room comes back in; one inside is left exactly as it is.
+P5 the cue sound moves with its clip and goes with it; other cards and sounds are never touched.
+P6 a rejected or unknown joke is taken out.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import punchline
+from app.services.punchline import Card, pieces, room, settle
+
+QUOTE = "beyninin içinde ot olması"
+WORDS = [
+    {"text": "demek", "start_s": 44.9, "end_s": 45.3},
+    {"text": "beyninin", "start_s": 45.4, "end_s": 46.0},
+    {"text": "içinde", "start_s": 46.0, "end_s": 46.5},
+    {"text": "ot", "start_s": 46.5, "end_s": 46.8},
+    {"text": "olması.", "start_s": 46.8, "end_s": 47.5},
+    {"text": "Yani", "start_s": 48.6, "end_s": 48.9},
+]
+ANCHOR = {"quote": QUOTE, "said_at_s": 45.4, "reaction_s": 47.5}
+GROUP = punchline.group_of("one")
+WHOLE = pieces([(0.0, 60.0)], [])
+
+
+def _room(cut=WHOLE, words=WORDS, **anchor):  # noqa: ANN001, ANN003, ANN202
+    where = room({**ANCHOR, **anchor}, words, cut)
+    return where.reason or pytest.approx((where.earliest_s, where.latest_s))
+
+
+def _settle(cards, sounds=(), *, cut=WHOLE, anchors=None):  # noqa: ANN001, ANN202
+    anchors = {GROUP: ANCHOR} if anchors is None else anchors
+    return settle(cards, sounds, anchors=anchors, words=WORDS, cut=cut)
+
+
+def test_p1_the_reaction_is_the_end_of_the_phrase_and_the_silence_says_so():
+    assert punchline.phrase(WORDS, QUOTE, 45.4) == (1, 4)
+    assert punchline.reaction(WORDS, 4) == (47.5, "pause")
+    assert punchline.reaction(WORDS, 1) == (46.0, "words")
+    assert _room() == (45.4, 47.5)
+
+
+@pytest.mark.parametrize(
+    ("keep", "want"),
+    [
+        ([(0, 10), (20, 60)], (35.4, 37.5)),  # before the words
+        ([(0, 46.0), (46.3, 60)], (45.4, 47.2)),  # inside a word: both ends stay on it
+        ([(0, 47.3), (48.5, 60)], (45.4, 47.3)),  # the reaction frame itself
+        ([(0, 45.2), (45.9, 60)], (45.2, 46.8)),  # the start of the first word
+        ([(0, 46.0), (46.5, 60)], "words_changed"),  # a whole word
+        ([(0, 45.9), (46.1, 46.55), (47.1, 60)], "too_short"),
+        ([(0, 40), (50, 60)], "words_changed"),
+    ],
+)
+def test_p2_the_room_follows_the_cut(keep, want):
+    assert _room(pieces(keep, [])) == want
+
+
+def test_p2_new_words_or_the_same_words_elsewhere_are_not_the_phrase():
+    other = [{**w, "text": "kafamın"} if w["text"] == "beyninin" else w for w in WORDS]
+    assert _room(words=other) == "words_changed"
+    assert _room(said_at_s=20.0) == "words_changed"
+    assert _room(reaction_s=46.5) == "too_short"
+
+
+@pytest.mark.parametrize(
+    ("pause_at", "want"),
+    [(10.0, (48.4, 50.5)), (45.9, (48.9, 50.5)), (46.5, "too_short"), (47.5, (45.4, 47.5))],
+)
+def test_p3_a_scene_that_pauses_the_video(pause_at, want):
+    pause = SimpleNamespace(at_take_s=pause_at, duration_s=3.0)
+    assert _room(pieces([(0.0, 60.0)], [pause])) == want
+
+
+@pytest.mark.parametrize(
+    ("card", "want"),
+    [
+        ((45.5, 47.5), (45.5, 47.5)),
+        ((45.6, 46.4), (45.6, 46.4)),  # the creator's own short trim
+        ((44.0, 46.0), (45.4, 47.4)),
+        ((46.5, 48.5), (45.5, 47.5)),
+        ((45.0, 48.0), (45.4, 47.5)),
+        ((10.0, 12.0), (45.4, 47.4)),
+    ],
+)
+def test_p4_a_card_is_moved_only_as_far_as_it_must(card, want):
+    done = _settle([Card(*card, GROUP)])
+    assert done.cards == [pytest.approx(want)]
+    assert done.changed is (card != want)
+
+
+def test_p4_a_moved_card_keeps_clear_of_other_cards():
+    other = Card(45.0, 45.7, None)
+    assert _settle([other, Card(46.5, 48.5, GROUP)]).cards == [(45.0, 45.7), (45.7, 47.5)]
+    wide = Card(45.0, 46.9, None)
+    assert _settle([wide, Card(46.5, 48.5, GROUP)]).cards == [(45.0, 46.9), None]
+
+
+def test_p5_the_cue_follows_the_clip_and_nothing_else_moves():
+    cards = [Card(1.0, 3.0, None), Card(46.5, 48.5, GROUP)]
+    done = _settle(cards, [(2.0, None), (46.7, GROUP)])
+    assert (done.cards[0], done.sounds) == ((1.0, 3.0), [2.0, 45.7])
+    gone = _settle(cards[:1], [(2.0, None), (46.7, GROUP)])
+    assert gone.sounds == [2.0, None] and gone.changed
+    assert not _settle([cards[0]], [(2.0, None)]).changed
+
+
+@pytest.mark.parametrize("anchors", [{}, {GROUP: {**ANCHOR, "rejected": True}}])
+def test_p6_a_rejected_or_unknown_joke_goes_back_to_the_speaker(anchors):
+    done = _settle([Card(45.5, 47.5, GROUP)], [(45.5, GROUP)], anchors=anchors)
+    assert (done.cards, done.sounds) == ([None], [None])
+
+
+def test_p6_a_card_that_lost_its_group_is_known_by_its_file():
+    row = {"id": "a", "start_s": 46.5, "end_s": 48.5, "src_gcs_path": "clip.mp4"}
+    anchors = {GROUP: {**ANCHOR, "paths": ["clip.mp4"]}}
+    (card,), _, changed = punchline.settle_rows([row], [], anchors=anchors, words=WORDS, cut=WHOLE)
+    assert changed and card["effect_group_id"] == GROUP
+    assert (card["start_s"], card["end_s"]) == (45.5, 47.5)
+    plain = [{**row, "src_gcs_path": "photo.jpg"}]
+    assert punchline.settle_rows(plain, [], anchors=anchors, words=WORDS, cut=WHOLE)[0] == plain

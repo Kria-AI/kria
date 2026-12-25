@@ -11,32 +11,39 @@ describe, so a take can never be placed twice or be marked placed without its ca
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
 import re
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.agents._runtime import RunContext
 from app.config import settings
 from app.models import CreationThread, GeneratedMediaOperation, Job, PlanItem, User
-from app.services import scene_placement
+from app.services import punchline, scene_placement
 from app.services.client_protocol import (
     GENERATED_CUTAWAYS_FEATURE,
     GENERATED_CUTAWAYS_PROTOCOL,
+    PUNCHLINE_FEATURE,
     current_client_features,
     parse_client_features,
 )
 from app.services.effect_routing import (
+    EffectAsk,
+    EffectRoutingRefused,
+    TimeRange,
     UnavailableReason,
     budget_reason,
     family_unavailable,
     listed,
+    suggest_effect,
 )
 from app.services.fal_video_jobs import (
     HAPPY_WAN_PRIME_T2V,
@@ -47,19 +54,22 @@ from app.services.fal_video_jobs import (
 )
 from app.services.generated_media import owned_item, retry_generated_storage
 from app.services.generated_scenes import generated_scenes_available
+from app.services.punchline import spoken_runs
 from app.services.scene_placement import BUSY, PlacementRefused
 from app.services.scene_set_backend import SceneTake, load_take
 from app.services.visual_pool_capacity import VISUALS_FULL, VisualsFull, has_room_sync
-from app.text_fold import same_spoken_words, spoken_words, word_key
+from app.text_fold import word_key
 
 MIN_CUTAWAY_S = 1.5
 SHORTEST_CLIP_S = 2
 LONGEST_CLIP_S = 3
 SAME_PLACE_S = 1.0  # a word this far away on the recording was said another time
 PROMPT_VERSION = "cutaway-template.v1"
+JOKE_PROMPT_VERSION = "punchline-idea.v1"
 OFFERS_STATE_KEY = "cutaway_offers"
 OFFER_IDS_STATE_KEY = "cutaway_offer_ids"
 _NAMESPACE = uuid.UUID("3d1f0a52-6c1e-5f0b-9a37-52c5d3a7e911")
+IDEAS_STATE_KEY = "cutaway_ideas"
 _FIELD = "cutaway"
 _MAKING = frozenset({"pending", "submitting", "queued"})
 _NO_EDIT = frozenset({"not_editable", "no_video", "project_archived"})
@@ -70,6 +80,14 @@ _EPS = 1e-3
 # these routes make one kind of clip, so the two ids are one shared purchase switch. Listing either
 # opens new clips; only leaving both out closes them.
 CUTAWAY_EFFECTS = ("09", "10")
+JOKE_EFFECT = "10"
+# Why a joke has no place, as the creator is told it.
+_NO_JOKE_ROOM = {
+    "words_changed": "quote_not_found",
+    "too_short": "joke_too_short",
+    "idea_rejected": "idea_rejected",
+    "unknown": "idea_not_found",
+}
 
 
 class CutawayRefused(Exception):
@@ -114,6 +132,11 @@ def build_ok(protocol: int | None, features: object = None) -> bool:
         and protocol >= max(GENERATED_CUTAWAYS_PROTOCOL, settings.kria_minimum_client_protocol)
         and GENERATED_CUTAWAYS_FEATURE in declared
     )
+
+
+def jokes_ok() -> bool:
+    """Does the calling app show joke ideas? An older build shows a joke as an ordinary clip."""
+    return PUNCHLINE_FEATURE in current_client_features()
 
 
 def unavailable_to(
@@ -162,23 +185,7 @@ class CutawayQuote:
     job_id: uuid.UUID
     said_at_s: float
     replaces_card: bool
-
-
-def _spoken(word: str) -> str:
-    """One word to compare with `same_spoken_words`: "4-3-3," is "433"."""
-    return "".join(spoken_words(word))
-
-
-def _runs(quote: str, words: list[str]) -> list[tuple[int, int]]:
-    """First and last index in ``words`` of every place that says ``quote``."""
-    keys = [key for key in map(_spoken, quote.split()) if key]
-    said = [(i, key) for i, key in enumerate(map(_spoken, words)) if key]
-    size = len(keys)
-    return [
-        (said[at][0], said[at + size - 1][0])
-        for at in range(len(said) - size + 1)
-        if size and same_spoken_words([key for _, key in said[at : at + size]], keys)
-    ]
+    idea: dict[str, Any] | None = None  # KRI-1826: the approved joke this take shows
 
 
 def _find(
@@ -189,7 +196,7 @@ def _find(
         Passage(first["start_s"], last["end_s"], first.get("said_at_s", first["start_s"]))
         for first, last in (
             (take.words[a], take.words[b])
-            for a, b in _runs(quote, [word["text"] for word in take.words])
+            for a, b in spoken_runs(quote, [word["text"] for word in take.words])
         )
     ]
     if near_s is None:
@@ -203,7 +210,7 @@ def _places(take: SceneTake, quote: str) -> list[Passage]:
         Passage(first["start_s"], last["end_s"], first.get("said_at_s", first["start_s"]))
         for first, last in (
             (take.words[a], take.words[b])
-            for a, b in _runs(quote, [word["text"] for word in take.words])
+            for a, b in spoken_runs(quote, [word["text"] for word in take.words])
         )
     ]
 
@@ -218,7 +225,7 @@ def said_span(take: SceneTake, quote: str, said_at_s: float) -> tuple[float, flo
         (at(first), at(last) + float(last["end_s"]) - float(last["start_s"]))
         for first, last in (
             (take.words[a], take.words[b])
-            for a, b in _runs(quote, [word["text"] for word in take.words])
+            for a, b in spoken_runs(quote, [word["text"] for word in take.words])
         )
     ]
     return min(spans, key=lambda span: abs(span[0] - said_at_s), default=None)
@@ -497,16 +504,30 @@ def quote_cutaway(
     quote: str | None = None,
     said_at_s: float | None = None,
     cutaway_id: uuid.UUID | None = None,
+    idea_id: uuid.UUID | None = None,
 ) -> CutawayQuote:
     """What one tap would buy: the next take for ``quote`` (the place nearest ``said_at_s`` on the
-    recording), or for a cutaway she already has."""
+    recording), for a cutaway she already has, or for a joke idea she approved."""
     owned_item(db, owner_id, item_id)
     near_s, within_s = said_at_s, math.inf
+    first: dict[str, Any] = {}
     if cutaway_id is not None:
         first = _facts(_known_takes(db, owner_id, item_id, cutaway_id)[0])
         quote, near_s, within_s = first["quote"], first["said_at_s"], SAME_PLACE_S
-    quote = " ".join((quote or "").split())
+        idea_id = first.get("idea_id")
     scene = _scene(db, owner_id, item_id)
+    idea = None
+    if idea_id is not None:
+        idea = scene.ideas.get(str(idea_id))
+        if idea is None or idea["item_id"] != str(item_id):
+            raise CutawayRefused("idea_not_found")
+        if idea["status"] != "approved":
+            raise CutawayRefused(
+                "idea_rejected" if idea["status"] == "rejected" else "idea_not_approved"
+            )
+        quote, near_s, within_s = idea["quote"], idea["said_at_s"], SAME_PLACE_S
+        cutaway_id = uuid.UUID(idea["cutaway_id"])
+    quote = " ".join((quote or "").split())
     passage = _find(scene.take, quote, near_s, within_s=within_s)
     if passage is None:
         raise _not_found(scene.take)
@@ -520,11 +541,16 @@ def quote_cutaway(
         length_s = min(float(shown[1]["end_s"]) - start_s, LONGEST_CLIP_S)
         if length_s < MIN_CUTAWAY_S - _EPS:
             raise CutawayRefused("card_too_short")
+    elif idea is not None:
+        start_s, ends_s = scene.joke_window(
+            idea, _promised_places(_takes(db, owner_id, item_id), cutaway_id, scene)
+        )
+        length_s = ends_s - start_s
     else:
         start_s, length_s = scene.take.clock.to_video(passage.start_s), _window(scene.take, passage)
         if length_s is None:
             raise CutawayRefused(_in_the_way(scene.take, passage))
-        promised = _promised(_takes(db, owner_id, item_id), cutaway_id, scene.take)
+        promised = _promised(_takes(db, owner_id, item_id), cutaway_id, scene)
         length_s = _window(promised, passage)
         if length_s is None:
             raise CutawayRefused("take_in_progress")
@@ -532,9 +558,15 @@ def quote_cutaway(
         raise CutawayRefused("take_in_progress")
     if not has_room_sync(db, item_id):
         raise CutawayRefused(VISUALS_FULL)
+    if idea is not None:
+        _joke_routing(owner_id, scene, idea, start_s, start_s + length_s)
+        prompt = idea["prompt"]
+    else:
+        prompt = stored_prompt(db, owner_id, item_id, cutaway_id) or _prompt(quote)
+    short = idea is not None or length_s <= SHORTEST_CLIP_S
     payload = {
-        "prompt": stored_prompt(db, owner_id, item_id, cutaway_id) or _prompt(quote),
-        "duration": SHORTEST_CLIP_S if length_s <= SHORTEST_CLIP_S else LONGEST_CLIP_S,
+        "prompt": prompt,
+        "duration": SHORTEST_CLIP_S if short else LONGEST_CLIP_S,
         "resolution": "720p",
         "aspect_ratio": "9:16",
         "audio": False,
@@ -551,6 +583,8 @@ def quote_cutaway(
         "request": approved,
         "window": [start_s, length_s],
     }
+    if idea is not None:
+        names["joke"] = [idea["idea_id"], idea["reaction_s"]]
     digest = hashlib.sha256(json.dumps(names, sort_keys=True).encode()).hexdigest()
     return CutawayQuote(
         cutaway_id=cutaway_id,
@@ -563,13 +597,48 @@ def quote_cutaway(
         job_id=scene.take.job_id,
         said_at_s=passage.said_at_s,
         replaces_card=bool(shown),
+        idea=idea,
     )
 
 
+def _joke_routing(
+    owner_id: uuid.UUID, scene: _Scene, idea: dict[str, Any], start_s: float, end_s: float
+) -> None:
+    """The registry's own answer for a joke (KRI-1834): its effect must be open and be the one this
+    module buys. The prompt stays the approved one, never the registry's."""
+    ask = EffectAsk(
+        intent="cutaway",
+        source_ids=(str(scene.take.job_id),),
+        time_range=TimeRange(start_s, end_s),
+        visual_connection=f"{idea['object']}: {idea['action']}",
+        style="surreal miniature",
+        duration_s=SHORTEST_CLIP_S,
+        language=scene.take.language or "en",
+        brief="joke",
+        spoken_words=idea["quote"],
+    )
+    try:
+        effect = suggest_effect(owner_id, ask).effect_id
+    except EffectRoutingRefused as exc:
+        raise CutawayRefused("unavailable", exc.reason) from None
+    if effect != JOKE_EFFECT:
+        raise CutawayRefused("unavailable", UnavailableReason.EFFECT_OFF)
+
+
 def _promised(
-    takes: list[GeneratedMediaOperation], cutaway_id: uuid.UUID, take: SceneTake
+    takes: list[GeneratedMediaOperation], cutaway_id: uuid.UUID, scene: _Scene
 ) -> SceneTake:
     """The edit with the places of other cutaways' paid takes that are still to come."""
+    to_speech = scene.take.clock.to_speech
+    places = [(to_speech(a), to_speech(b)) for a, b in _promised_places(takes, cutaway_id, scene)]
+    return replace(scene.take, occupied=(*scene.take.occupied, *places))
+
+
+def _promised_places(
+    takes: list[GeneratedMediaOperation], cutaway_id: uuid.UUID, scene: _Scene
+) -> list[tuple[float, float]]:
+    """Where other cutaways' paid takes that are still to come will play, on the video."""
+    take = scene.take
     others: dict[str, list[GeneratedMediaOperation]] = {}
     for other in takes:
         if _facts(other)["id"] != str(cutaway_id):
@@ -580,10 +649,16 @@ def _promised(
         if wanted is None or wanted.state == "unknown":
             continue
         facts = _facts(wanted)
-        if passage := _find(take, facts["quote"], facts["said_at_s"]):
+        if joke := scene.ideas.get(facts.get("idea_id")):
+            try:
+                places.append(scene.joke_window(joke))
+            except CutawayRefused:
+                pass  # it will not be shown
+        elif passage := _find(take, facts["quote"], facts["said_at_s"]):
             if length_s := _window(take, passage):
-                places.append((passage.start_s, passage.start_s + length_s))
-    return replace(take, occupied=(*take.occupied, *places))
+                start_s = take.clock.to_video(passage.start_s)
+                places.append((start_s, start_s + length_s))
+    return places
 
 
 def approve_take(
@@ -595,6 +670,7 @@ def approve_take(
     quote: str | None = None,
     said_at_s: float | None = None,
     cutaway_id: uuid.UUID | None = None,
+    idea_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Buy the take ``digest`` names, once. The digest is also the take's key, so a repeated tap
     finds the take it already bought. Two taps take turns on the post's row, and the second sees
@@ -608,7 +684,13 @@ def approve_take(
         db.rollback()
         return poll_cutaway(db, owner_id, item_id, uuid.UUID(_facts(bought)["id"]))
     offer = quote_cutaway(
-        db, owner_id, item_id, quote=quote, said_at_s=said_at_s, cutaway_id=cutaway_id
+        db,
+        owner_id,
+        item_id,
+        quote=quote,
+        said_at_s=said_at_s,
+        cutaway_id=cutaway_id,
+        idea_id=idea_id,
     )
     if offer.digest != digest:
         raise CutawayRefused("quote_changed")
@@ -619,6 +701,9 @@ def approve_take(
         "replaces_card": offer.replaces_card,
         "prompt_version": _stored_prompt_version(db, owner_id, item_id, offer.cutaway_id),
     }
+    if offer.idea is not None:
+        facts |= {key: offer.idea[key] for key in ("idea_id", "object", "action")}
+        facts["prompt_version"] = JOKE_PROMPT_VERSION
     try:
         submit_video_job(
             db,
@@ -660,6 +745,45 @@ class _Scene:
     take: SceneTake
     cards: list[dict[str, Any]]
     cues: list[dict[str, Any]]
+    # KRI-1826, read only when the project has joke ideas: by id, with the recording's words and
+    # the parts of it the video plays. ``cut_pending``: the draft holds a cut only a Save knows.
+    ideas: dict[str, dict[str, Any]] = field(default_factory=dict)
+    said: list[dict[str, Any]] = field(default_factory=list)
+    cut: tuple[punchline.Piece, ...] = ()
+    sounds: list[dict[str, Any]] = field(default_factory=list)
+    cut_pending: bool = False
+
+    def room(self, idea: dict[str, Any]) -> punchline.Room:
+        return punchline.room(joke_anchor(idea), self.said, self.cut)
+
+    def joke_window(
+        self, idea: dict[str, Any], promised: list[tuple[float, float]] | None = None
+    ) -> tuple[float, float]:
+        """Where a joke plays on the video: two seconds that end as the speaker reacts."""
+        where = self.room(idea)
+        if where.reason is not None:
+            raise CutawayRefused(_NO_JOKE_ROOM[where.reason])
+        wanted = (max(where.earliest_s, where.latest_s - punchline.CLIP_S), where.latest_s)
+        cards = scene_placement.card_windows(self.take.edit or {})
+        window = punchline.fit(wanted, where, cards)
+        if window is not None and promised:
+            window = punchline.fit(wanted, where, [*cards, *promised])
+            if window is None:
+                raise CutawayRefused("take_in_progress")
+        if window is None:
+            raise CutawayRefused("no_room")
+        return window
+
+    def out_of_room(self, idea: dict[str, Any], card: dict[str, Any]) -> bool:
+        """Is a joke's card still to be moved or taken out (`scene_placement.settle_jokes`)?"""
+        if self.cut_pending:
+            return False
+        where = self.room(idea)
+        return (
+            where.reason is not None
+            or float(card["start_s"]) < where.earliest_s - _EPS
+            or float(card["end_s"]) > where.latest_s + _EPS
+        )
 
     def card_of(
         self, takes: list[GeneratedMediaOperation]
@@ -693,7 +817,7 @@ class _Scene:
         )
         return {
             "said": True,
-            "captioned": bool(_runs(facts["quote"], caption.split())),
+            "captioned": bool(spoken_runs(facts["quote"], caption.split())),
             "covered": float(card["start_s"]) - 0.1 <= start < float(card["end_s"]),
         }
 
@@ -704,7 +828,57 @@ def _scene(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> _Scene:
     def rows(lane: str) -> list[dict[str, Any]]:
         return [row for row in take.edit.get(lane) or [] if isinstance(row, dict)]
 
-    return _Scene(take, rows("media_overlays"), rows("caption_cues"))
+    scene = _Scene(take, rows("media_overlays"), rows("caption_cues"))
+    ideas = {i["idea_id"]: i for i in idea_records(db.get(CreationThread, take.thread_id))}
+    if not ideas or take.host != "talking":
+        return scene
+    ed = scene_placement.editable(db, owner_id, item_id, lock=False)
+    base = scene_placement.projected(db, ed)
+    return replace(
+        scene,
+        ideas=ideas,
+        said=punchline.transcript(take.edit.get("overlay_transcript")),
+        cut=scene_placement.recording(ed, base.projected),
+        sounds=rows("sound_effects"),
+        cut_pending=bool((base.prior_payload or {}).get("timeline_slots")),
+    )
+
+
+def idea_records(thread: CreationThread | None) -> list[dict[str, Any]]:
+    """The project's joke ideas, oldest first (`services.cutaway_ideas` writes them)."""
+    rows = (thread.state or {}).get(IDEAS_STATE_KEY) if thread is not None else None
+    return [row for row in rows or [] if isinstance(row, dict)]
+
+
+def joke_anchor(idea: dict[str, Any]) -> dict[str, Any]:
+    """What `punchline.room` needs of an idea. It is kept on the job as well, for the Save."""
+    return {
+        "quote": idea["quote"],
+        "said_at_s": idea["said_at_s"],
+        "reaction_s": idea["reaction_s"],
+        "rejected": idea["status"] == "rejected",
+    }
+
+
+def write_anchor(
+    db: Session,
+    item_id: uuid.UUID,
+    idea: dict[str, Any],
+    takes: list[GeneratedMediaOperation],
+) -> None:
+    """Under `_lock_video`, in the transaction of the move it describes. ``paths`` finds a joke's
+    card again when a client sent it back without its group."""
+    item = db.get(PlanItem, item_id)
+    job = db.get(Job, item.current_job_id) if item and item.current_job_id else None
+    if job is None:
+        return
+    plan = copy.deepcopy(job.assembly_plan or {})
+    plan.setdefault(punchline.FIELD, {})[punchline.group_of(idea["cutaway_id"])] = {
+        **joke_anchor(idea),
+        "paths": [t.output_path for t in takes if t.output_path],
+    }
+    job.assembly_plan = plan
+    flag_modified(job, "assembly_plan")
 
 
 _FAILED_AS = {
@@ -754,11 +928,16 @@ def _view(takes: list[GeneratedMediaOperation], scene: _Scene | None) -> dict[st
         now = scene.standing(facts, card)
         needs_review = any(was and not now[tie] for tie, was in facts.get("standing", {}).items())
         change = scene.newest_change(active)
+    joke = _joke_view(takes, scene, card)
+    if joke is not None:  # it is moved or taken out by itself, so there is nothing to look over
+        needs_review = False
     return {
         "cutaway": True,
         "cutaway_id": _facts(takes[0])["id"],
         "quote": _facts(takes[0])["quote"],
-        "pending": any(map(_is_making, takes)) or (scene is not None and _awaits_placement(takes)),
+        "pending": any(map(_is_making, takes))
+        or (scene is not None and _awaits_placement(takes))
+        or bool(joke and joke.pop("unsettled")),
         "needs_review": needs_review,
         "active_take_id": str(active.id) if active else None,
         "card_id": card["id"] if card else None,
@@ -766,6 +945,35 @@ def _view(takes: list[GeneratedMediaOperation], scene: _Scene | None) -> dict[st
         "end_s": card["end_s"] if card else None,
         "undo_change_id": change["id"] if change else None,
         "takes": [_take_view(take) for take in takes],
+        "punchline": joke,
+    }
+
+
+def _joke_view(
+    takes: list[GeneratedMediaOperation], scene: _Scene | None, card: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """What a joke clip is bound to (KRI-1826), or None for any other clip."""
+    facts = _facts(takes[0])
+    if not facts.get("idea_id"):
+        return None
+    idea = scene.ideas.get(facts["idea_id"]) if scene else None
+    where = scene.room(idea) if idea else punchline.Room(reason="unknown")
+    group = punchline.group_of(facts["id"])
+    sounds = scene.sounds if scene else []
+    cue = next((row for row in sounds if row.get("effect_group_id") == group), None)
+    allowed = where.reason is None
+    return {
+        "idea_id": facts["idea_id"],
+        "object": (idea or facts)["object"],
+        "action": (idea or facts)["action"],
+        "shows": "clip" if card else "speaker",
+        "reason": where.reason,
+        "earliest_start_s": where.earliest_s if allowed else None,
+        "reaction_at_s": where.latest_s if allowed else None,
+        "basis": idea["basis"] if idea else None,
+        "cue_id": cue["id"] if cue else None,
+        "cue_sound_effect_id": cue.get("sound_effect_id") if cue else None,
+        "unsettled": bool(idea and card and scene.out_of_room(idea, card)),
     }
 
 
@@ -834,6 +1042,13 @@ def poll_cutaway(
                 if still and exc.code not in _NO_EDIT:  # an edit may come back
                     _note(db, wanted, settled=True, refused=exc.code)
         db.commit()
+    seen = read_cutaway(db, owner_id, item_id, cutaway_id)
+    if seen["punchline"] is None or not seen["pending"] or seen["card_id"] is None:
+        return seen
+    try:
+        scene_placement.settle_jokes(db, owner_id, item_id)
+    except PlacementRefused:
+        db.rollback()
     return read_cutaway(db, owner_id, item_id, cutaway_id)
 
 
@@ -909,6 +1124,12 @@ def _show(
     was bought to replace a card does not bring one back ``by_itself``."""
     scene = _scene(db, owner_id, item_id)
     shown = scene.card_of(takes)
+    idea = scene.ideas.get(_facts(chosen).get("idea_id"))
+    if _facts(chosen).get("idea_id") and idea is None:
+        raise CutawayRefused("idea_not_found")
+    if idea is not None and idea["status"] == "rejected":
+        raise CutawayRefused("idea_rejected")
+    group = punchline.group_of(idea["cutaway_id"]) if idea else None
     if by_itself and not shown and _facts(chosen)["replaces_card"]:
         _settle(db, takes)
         return None
@@ -931,6 +1152,8 @@ def _show(
     def written(card: dict[str, Any]) -> None:
         _settle(db, takes)
         _leave(db, shown, left)
+        if idea is not None:
+            write_anchor(db, item_id, idea, takes)
         _note(
             db,
             chosen,
@@ -940,7 +1163,21 @@ def _show(
             standing=scene.standing(_facts(chosen), card),
         )
 
-    if shown is None:
+    if shown is None and idea is not None:
+        start_s, end_s = scene.joke_window(idea)
+        placed = _placement(
+            scene_placement.place,
+            db,
+            owner_id,
+            item_id,
+            asset_id=chosen.asset_id,
+            start_s=start_s,
+            end_s=end_s,
+            clip=True,
+            group=group,
+            on_write=written,
+        )
+    elif shown is None:
         facts = _facts(chosen)
         passage = _find(scene.take, facts["quote"], facts["said_at_s"])
         if passage is None:
@@ -972,6 +1209,7 @@ def _show(
             length_s=min(before_s, float(chosen.duration_s) - trim_s),
             trim_start_s=trim_s,
             clip=True,
+            group=group,
             on_write=written,
         )
     return BUSY if placed == BUSY else None
@@ -1027,6 +1265,7 @@ def undo_change(
         ]
         _note(db, take, changes=changes)
 
+    group = punchline.group_of(cutaway_id) if _facts(take).get("idea_id") else None
     earlier = next((t for t in takes if str(t.id) == change["from_take_id"]), None)
     if earlier is None or earlier.asset_id is None:  # nothing, or a take deleted from Visuals
         undone = _placement(
@@ -1036,6 +1275,7 @@ def undo_change(
             item_id,
             card_id=change["card_id"],
             clip=True,
+            group=group,
             on_write=written,
         )
     else:
@@ -1052,6 +1292,7 @@ def undo_change(
             trim_start_s=change["from_trim_s"],
             undo=True,
             clip=True,
+            group=group,
             on_write=written,
         )
     if undone == BUSY:
