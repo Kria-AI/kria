@@ -1,5 +1,6 @@
 import AVFoundation
 import KriaMediaEngine
+import os
 import SwiftUI
 import UIKit
 
@@ -52,6 +53,12 @@ actor KriaSourceFilmstripLoader {
     private var generatorOrder: [URL] = []
     private var idle: [Sample] = []
     private var idlePressure = 0
+    /// KRI-1895: a moving timeline drag holds tile decodes so the drag's preview renders get the device
+    /// (`TimelineThumbnailDragGate`). Set from the main actor without a hop (`dragMoved`, `dragReleased`), so a late
+    /// sample can never land after its release.
+    private nonisolated let dragGate = OSAllocatedUnfairLock(initialState: TimelineThumbnailDragGate())
+    /// How often a waiting pump looks at the gate again; a release is picked up within this.
+    private static let dragGatePoll: Duration = .milliseconds(25)
 
     init(store: TimelineThumbnailStore = .shared) { self.store = store }
 
@@ -68,8 +75,14 @@ actor KriaSourceFilmstripLoader {
     func resetForTesting() {
         stats = Stats(); decodedKeys = []; generators = [:]; generatorOrder = []; idle = []
         store.removeAll()
+        dragReleased()
     }
     #endif
+
+    /// KRI-1895: the editor's preview is following a timeline drag; call on every finger sample (`NativeEditorSession`).
+    nonisolated func dragMoved() { dragGate.withLock { $0.moved(at: .now) } }
+    /// The drag ended: held tiles decode at once. A release that never comes ends the hold by itself (`restGap`).
+    nonisolated func dragReleased() { dragGate.withLock { $0.released() } }
 
     /// KRI-1788: one decoder serves every timeline tile (the live preview has its own). A picture decoded once is kept
     /// in `store`, so a tile scrolling back in draws it on its first frame. Requests for the same picture share one
@@ -147,10 +160,23 @@ actor KriaSourceFilmstripLoader {
     private func pump() async {
         while true {
             let key: Sample
+            let now = ContinuousClock.now
+            let gate = dragGate.withLock { $0 }
             if let waiting = jobs.filter({ $0.key != running }).min(by: { lhs, rhs in
                 lhs.value.urgency != rhs.value.urgency ? lhs.value.urgency < rhs.value.urgency : lhs.value.order > rhs.value.order
-            })?.key {
-                key = waiting
+            }) {
+                // KRI-1895: during a moving drag the best waiting tile may have to wait; it is looked at again, and
+                // anything requested meanwhile joins the queue (the actor is free while the pump sleeps).
+                guard gate.mayDecode(waiting.value.urgency, at: now) else {
+                    try? await Task.sleep(for: Self.dragGatePoll)
+                    continue
+                }
+                key = waiting.key
+            } else if gate.isHeld(at: now) {
+                // The prefetch plan waits for the drag too, kept as it is for after release.
+                guard !idle.isEmpty else { break }
+                try? await Task.sleep(for: Self.dragGatePoll)
+                continue
             } else if let planned = await nextIdle() {
                 // A tile that asks for this picture meanwhile joins the decode instead of starting another.
                 key = planned
@@ -170,6 +196,7 @@ actor KriaSourceFilmstripLoader {
             let generation = store.generation(of: key.url)
             let posterVersion = store.posters.versionToKeep(key.url)
             let image = await decode(key, generation: generation)
+            dragGate.withLock { $0.finishedDecode(at: .now) }
             #if DEBUG
             if let afterDecode { await afterDecode(key) }
             #endif
@@ -268,6 +295,48 @@ actor KriaSourceFilmstripLoader {
             if order.count > capacity { cache[order.removeFirst()] = nil }
         }
         return result
+    }
+}
+
+/// KRI-1895: while a timeline drag is moving, the preview's renders go before thumbnail decodes. One decoder serves
+/// every tile, and on a device without spare decode capacity (software decode on the simulator) its decodes slowed the
+/// drag's preview renders enough that a turn right after a flick showed no new frame for up to a second.
+/// - Tiles off screen (`nearby`, the prefetch plan) wait until the drag ends or the finger rests.
+/// - A tile on screen decodes at most once per `visibleSpacing`, counted from the drag's start or the last decode's end,
+///   so a long drag still fills the screen, slowly.
+/// - The hold is a lease renewed by every finger sample: with no sample for `restGap` (a finger at rest, or a release
+///   that never arrived) it ends on its own, and every tile decodes again.
+/// The clock is passed in so the rule is tested without timing (`TimelineThumbnailDragGateTests`).
+struct TimelineThumbnailDragGate: Sendable {
+    static let restGap: Duration = .milliseconds(250)
+    static let visibleSpacing: Duration = .seconds(1)
+
+    private var lastMove: ContinuousClock.Instant?
+    private var holdBegan: ContinuousClock.Instant?
+    private var lastDecodeEnd: ContinuousClock.Instant?
+
+    func isHeld(at now: ContinuousClock.Instant) -> Bool {
+        guard let lastMove else { return false }
+        return now - lastMove < Self.restGap
+    }
+
+    mutating func moved(at now: ContinuousClock.Instant) {
+        if !isHeld(at: now) { holdBegan = now }
+        lastMove = now
+    }
+
+    mutating func released() {
+        lastMove = nil
+        holdBegan = nil
+    }
+
+    mutating func finishedDecode(at now: ContinuousClock.Instant) { lastDecodeEnd = now }
+
+    func mayDecode(_ urgency: KriaSourceFilmstripLoader.Urgency, at now: ContinuousClock.Instant) -> Bool {
+        guard isHeld(at: now) else { return true }
+        guard urgency == .visible, let holdBegan else { return false }
+        let since = lastDecodeEnd.map { max($0, holdBegan) } ?? holdBegan
+        return now - since >= Self.visibleSpacing
     }
 }
 

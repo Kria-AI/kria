@@ -601,6 +601,11 @@ enum EditorOpenIntent { case warm, open }
     private var scrubFrameGeneration = 0
     private var interactiveScrub = false
     private var scrubExactShown = false
+    #if DEBUG
+    /// Test seam (KRI-1861): while true a drag shows no new still (they are still rendered), the way a preview that
+    /// stopped following the finger looks. `TimelineScrubFollowTests` uses it to prove its back-and-forth rule can fail.
+    var withholdsScrubStillsForTesting = false
+    #endif
     /// A drag's renders (KRI-1788): composition frames by index on `scrubLaneCount` lanes of their own, and the stills
     /// they produced for the current composition, bounded by `scrubStillBudget`.
     private struct ScrubLane { let index: Int; let token: UInt64; let task: Task<Void, Never> }
@@ -6403,6 +6408,8 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func finishScrubbing() {
+        // KRI-1895: the timeline's tile decodes resume with the release, whatever the preview does next.
+        KriaSourceFilmstripLoader.shared.dragReleased()
         guard interactiveScrub else { return }
         positionPreview(to: currentTime)
     }
@@ -6465,12 +6472,16 @@ enum EditorOpenIntent { case warm, open }
                 scrubMotion = nil
                 scrubVelocity = 0
             }
+            // KRI-1895: the drag's renders go before timeline tile decodes while the finger moves (one shared tile
+            // decoder; on a device without spare decode capacity it delayed a turn's frames by up to a second).
+            KriaSourceFilmstripLoader.shared.dragMoved()
             followScrub(to: target, item: item, composition: composition)
             return true
         }
         if interactiveScrub {
             // Released: a lane already rendering the finger's frame finishes; the exact still follows it.
             interactiveScrub = false
+            KriaSourceFilmstripLoader.shared.dragReleased()
             pruneScrubLanes(keepingOnly: scrubIndex(target))
         }
         // The exact still has the decoder to itself; reading resumes around it once it lands.
@@ -6671,6 +6682,9 @@ enum EditorOpenIntent { case warm, open }
     /// between it and the frame on screen. After release only the finger's frame may show, and only until the exact
     /// still lands.
     private func showNearestScrubStill() {
+        #if DEBUG
+        if withholdsScrubStillsForTesting { return }
+        #endif
         let finger = scrubFinger, shown = shownScrubIndex
         var best: Int?
         if scrubStills[finger] != nil {
@@ -7005,6 +7019,7 @@ enum EditorOpenIntent { case warm, open }
 
     private func cancelScrubFrames(clearImage: Bool = true) {
         cancelExactScrubFrame()
+        if interactiveScrub { KriaSourceFilmstripLoader.shared.dragReleased() }
         interactiveScrub = false
         scrubFrameGenerator = nil
         scrubFramePlayerItem = nil

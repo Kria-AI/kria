@@ -192,6 +192,22 @@ and replay on a physical iPhone. The stricter rule waits for that fix.
 
 The candidate fix is commit 217ba704b on `claude/kri-1861-flaky-tests-b4be80`.
 
+KRI-1895 (2026-12-21) brings the stricter rule, its red control
+(`testTheBackAndForthRuleFailsWhenThePreviewStopsFollowing`) and the DEBUG withhold seam onto `main`, with the app fix:
+while a timeline drag moves, `KriaSourceFilmstripLoader` holds tile decodes (`TimelineThumbnailDragGate`). Tiles off
+screen wait for the release or a finger at rest (no sample for 250 ms); a tile on screen decodes at most once a second
+counted from the drag's start or the last decode's end; the hold lapses on its own if a release never arrives. The gate
+rule has its own clock-injected tests (`TimelineThumbnailDragGateTests`). The scrub test runs its drive with thumbnails
+off and then loading in one iteration, so one repeat dispatch measures both:
+
+```bash
+gh workflow run ios.yml --repo Kria-AI/kria --ref <branch> \
+  -f repeat_tests="KriaTests/TimelineScrubFollowTests/testPreviewFollowsDragsAndReversalsAndSettlesOnTheCutFrame" \
+  -f repeat_count=20 -f repeat_runners=2
+```
+
+Pass rates and a replay on a physical iPhone are recorded on the KRI-1895 PR.
+
 ### `NativeEditorSessionTests.testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne`
 
 Failure modes (written before editing):
