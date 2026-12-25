@@ -34,6 +34,8 @@ import warnings
 from functools import cache
 from pathlib import Path
 
+import pytest
+
 _API = Path(__file__).resolve().parents[2]
 _APP = _API / "app"
 _PROMPTS = _API / "prompts"
@@ -154,6 +156,14 @@ def _app_trees() -> tuple[tuple[str, ast.Module], ...]:
         for rel, source in sources
         if any(word in source for word in _RELEVANT)
     )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _release_app_trees():
+    """Kept for the rest of the worker's life, the trees made each later full garbage
+    collection there about ten times slower."""
+    yield
+    _app_trees.cache_clear()
 
 
 def _defaulted_language_fields(trees) -> dict[str, tuple[str, ...]]:
