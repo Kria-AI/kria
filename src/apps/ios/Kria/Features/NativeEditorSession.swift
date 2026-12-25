@@ -11638,7 +11638,26 @@ enum EditorOpenIntent { case warm, open }
         mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["lanes.overlays.timing", "overlays.timing", "media_overlays.timing", "lanes.overlays"]) { effect in
             if let startS { effect.startS = max(0, startS) }
             if let endS { effect.endS = max(effect.startS + minimumClipDuration, endS) }
+            // KRI-1769: like a visual block, a video card shows no longer than its trimmed source lasts at its speed;
+            // longer, the render holds the last frame (`NativeEditorRenderCompiler` `holdDuration`).
+            if let left = Self.overlaySourceSecondsLeft(effect.raw, timedCard: timedCard) {
+                effect.endS = min(effect.endS, effect.startS + max(minimumClipDuration, left))
+            }
         }
+    }
+    /// Timeline seconds a video card's source plays for after its trim start, at its speed; nil when unknown or a photo.
+    /// Keys as Trim writes them (`footageTrimTarget`).
+    static func overlaySourceSecondsLeft(_ raw: [String: JSONValue], timedCard: Bool) -> Double? {
+        guard (raw["media_kind"] ?? raw["kind"]) == .string("video"), raw["display_mode"]?.stringValue != "segment" else { return nil }
+        let keys = timedCard
+            ? (start: "source_start_s", end: "source_end_s", duration: "source_duration_s")
+            : (start: "clip_trim_start_s", end: "clip_trim_end_s", duration: "clip_duration_s")
+        func positive(_ key: String) -> Double? { raw[key]?.numberValue.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+        guard let end = positive(keys.end) ?? positive(keys.duration) else { return nil }
+        let start = max(0, raw[keys.start]?.numberValue ?? 0)
+        let rate = positive("playback_rate") ?? 1
+        guard end > start else { return nil }
+        return (end - start) / rate
     }
     func setMediaOverlayPosition(id: String, x: Double, y: Double) {
         let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
