@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.98.0] - 2026-12-25
+
+### Changed
+- feat(api): save a generated moment as an editable group (KRI-1817) (#2905) <!-- release-pr: 2905 -->
+
 ## [0.92.97.0] - 2026-12-25
 
 ### Changed
