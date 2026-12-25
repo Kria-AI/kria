@@ -16,9 +16,11 @@ What can go wrong, each a test below:
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sqlalchemy.orm.attributes import flag_modified
 
 from app import storage
 from app.config import settings
@@ -26,8 +28,8 @@ from app.database import sync_session
 from app.models import Job, PlanItem
 from app.routes import generative_jobs as gj
 from app.routes.generative_jobs import TimelineSlotEdit
+from app.services import editor_empty_drafts
 from app.services.device_render import device_status
-from app.services.editor_empty_drafts import editor_sections
 from tests.kria import cutaway_chain
 from tests.kria import effect_group_chain as phone
 from tests.routes import test_editor_commit as editor_commit
@@ -71,7 +73,12 @@ def world(monkeypatch):  # noqa: ANN001, ANN201
         built.edit, durations=montage._beat_durations(0.0, (4.0, 8.0, 12.0)), song_start=0.0
     )
     with sync_session() as db:
-        guided = db.get(Job, built.edit.job_id).assembly_plan["guided_edit"]
+        job = db.get(Job, built.edit.job_id)
+        guided = job.assembly_plan["guided_edit"]
+        # The server writes this on guided variants of current plans, and on a Save.
+        for variant in job.assembly_plan["variants"]:
+            variant["music_playback_mode"] = "reference_only"
+        flag_modified(job, "assembly_plan")
         db.get(PlanItem, built.edit.item_id).clip_assignments = [
             {"media_id": row["media_id"], "gcs_path": row["gcs_path"], "kind": "video"}
             for row in guided["media_identities"]
@@ -152,19 +159,38 @@ def new_half_deleted(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 EDITS = [list, reordered, split, new_half_deleted]
 
 
-def check(world: Any, wanted: list[tuple[Any, ...]]) -> None:
-    """The draft, the editor she reopens and the video all hold ``wanted``."""
-    assert picture(phone.sections(world)["timeline_slots"]) == wanted
-    assert picture(opened(world)) == wanted
-    assert rendered(world) == wanted
+def named(rows: list[dict[str, Any]]) -> list[str]:
+    return [row["slot_id"] for row in rows if not row.get("removed")]
+
+
+def check(world: Any, saved: list[dict[str, Any]]) -> None:
+    """The draft, the editor she reopens and the video all hold the clips she ``saved``."""
+    for rows in (phone.sections(world)["timeline_slots"], opened(world)):
+        assert (named(rows), picture(rows)) == (named(saved), picture(saved))
+    assert rendered(world) == picture(saved)
+
+
+def status(world: Any) -> dict[str, Any]:
+    """The variant as the phone's project read serves it."""
+    answer = world.http("GET", f"/creation-threads/{world.edit.thread_id}?projection=full")
+    assert answer.status_code == 200, answer.text
+    [shown] = answer.json()["job"]["variants"]
+    return shown
 
 
 @pytest.mark.parametrize("edit", EDITS, ids=["unchanged", "reorder", "split", "new_half_deleted"])
 def test_1_2_5_the_clips_she_saved_are_the_draft_the_editor_and_the_video(world, edit):
-    rows = edit(opened(world))
+    rows, before = edit(opened(world)), status(world)
     answer = send(world, timeline_slots=rows)
     assert answer.status_code == 200, answer.text
-    check(world, picture(rows))
+    check(world, rows)
+    after = status(world)
+    assert picture(after["user_timeline"]["slots"]) == picture(rows)
+    assert before["editor_capabilities"] == after["editor_capabilities"] != {}
+    # Her song still starts where it did and stops with the video.
+    length = sum(duration for _, _, duration in picture(rows))
+    song = {**before["user_song"], "window_end_s": pytest.approx(length, abs=0.002)}
+    assert after["user_song"] == song
 
 
 def test_3_each_save_builds_on_what_the_editor_reopened(world):
@@ -174,7 +200,7 @@ def test_3_each_save_builds_on_what_the_editor_reopened(world):
         assert picture(rows) == picture(edit(wanted))
         answer = send(world, timeline_slots=rows)
         assert answer.status_code == 200, answer.text
-        check(world, picture(rows))
+        check(world, rows)
         wanted = rows
 
 
@@ -183,7 +209,7 @@ def test_4_a_save_that_leaves_the_clips_alone_keeps_them(world):
     assert send(world, timeline_slots=rows).status_code == 200
     answer = send(world, text_elements=[])
     assert answer.status_code == 200, answer.text
-    check(world, picture(rows))
+    check(world, rows)
 
 
 def test_6_a_deleted_clip_is_refused_and_nothing_changes(world):
@@ -199,27 +225,48 @@ def test_6_a_deleted_clip_is_refused_and_nothing_changes(world):
     )
     assert answer.status_code == 422 and "your own song" in answer.json()["detail"]
     assert (phone.variant(world), phone.read(world)) == before
-    check(world, picture(rows))
+    check(world, rows)
 
 
-def test_7_a_narrated_guided_edit_pins_its_clips_too(monkeypatch):
+async def test_7_a_narrated_guided_edit_pins_its_clips_too(monkeypatch):
+    """Its draft took the first cut the server made, which holds fewer clips. Only the write to
+    the database is replaced."""
     editor_commit._arm(monkeypatch)
     monkeypatch.setattr(settings, "guided_story_editor_v2_enabled", True)
     job = editor_commit._narrated_guided_job()
     variant = job.assembly_plan["variants"][0]
-    shown = gj.editor_deletion_timeline(job, variant)
-    rows = [{k: v for k, v in row.items() if k in TimelineSlotEdit.model_fields} for row in shown]
-    rows[0]["duration_s"] = round(rows[0]["duration_s"] - 0.5, 3)
     revision = gj._guided_v2_revision(job, variant)
-    gj.prepare_editor_commit(
-        job,
-        variant["variant_id"],
-        gj.EditorCommitRequest(
-            base_generation=gj.variant_render_baseline(variant),
-            guided_revision_number=revision["revision_number"],
-            editor_state_version=2,
-            timeline_slots=rows,
-        ),
+    rows = reordered(
+        [
+            {key: value for key, value in row.items() if key in TimelineSlotEdit.model_fields}
+            for row in gj.editor_deletion_timeline(job, variant)
+        ][:3]
     )
-    pinned = editor_sections(job, variant["variant_id"])["timeline_slots"]
-    assert picture(pinned) == picture(rows)
+    body = gj.EditorCommitRequest(
+        base_generation=gj.variant_render_baseline(variant),
+        guided_revision_number=revision["revision_number"],
+        editor_state_version=2,
+        timeline_slots=rows,
+    )
+    gj.prepare_editor_commit(job, variant["variant_id"], body)
+    stored = []
+
+    async def target(*_args: Any, **_options: Any) -> Any:
+        return SimpleNamespace(generation_id="saved")
+
+    async def stage(*_args: Any, document: Any, **_options: Any) -> Any:
+        stored.append(document.editor_payload["sections"]["timeline_slots"])
+        return SimpleNamespace(draft_id="draft")
+
+    monkeypatch.setattr(editor_empty_drafts, "editor_variant_target", target)
+    monkeypatch.setattr(editor_empty_drafts, "stage_editor_variant_draft", stage)
+    await editor_empty_drafts.stage_prepared_editor_draft(
+        None,
+        item=SimpleNamespace(edit_format="montage"),
+        job=job,
+        variant_id=variant["variant_id"],
+        creator_id=None,
+        body=body,
+    )
+    [pinned] = stored
+    assert (named(pinned), picture(pinned)) == (named(rows), picture(rows))

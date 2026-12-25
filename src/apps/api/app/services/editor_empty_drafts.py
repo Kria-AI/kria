@@ -467,8 +467,8 @@ def editor_sections(job: Job, variant_id: str) -> dict[str, Any]:
         # The revision is authoritative even when the guided editor rollout is
         # disabled. Supply its read projection explicitly so approved labels
         # and pinned caption presentation survive the mode switch.
-        # Its clips too: a guided edit that a Save keeps guided (the creator's own song,
-        # a narration) has no `user_timeline`, so its clips stand only in the revision.
+        # Its clips too: a Save that keeps the edit guided (the creator's own song, a
+        # narration) writes them only there, never to `user_timeline` or `ai_timeline`.
         segment_layout, _ = _guided_v2_layouts(job, variant)
         sections["timeline_slots"] = _guided_v2_slot_rows(revision, segment_layout)
         guided_text = _guided_text_state_for_response(
