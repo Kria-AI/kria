@@ -266,6 +266,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Where a montage photo sits in the chat, by project then pool asset id. Kept with the order above so a relaunch
     /// draws the photo where it was chosen instead of at the end of the thread.
     @Published private(set) var montagePhotoAnchors: [String: [String: MontagePhotoAnchor]] = [:]
+    /// Where an upload that is not attached yet sits in its chat, by upload id (KRI-1924). After a relaunch the chat
+    /// sees these uploads before its transcript, too early to tell where they belong.
+    private var chatUploadAnchors: [UUID: ChatPendingUpload] = [:]
     /// Hands a thread the server just returned for a project-level change (the song's filming range, KRI-580) to
     /// the chat, exactly as an attach does: the workspace applies it through its stale-revision guard.
     func publishUpdatedThread(_ thread: CreationThread, projectID: UUID) {
@@ -381,7 +384,14 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         montageFootageOrder = UserDefaults.standard.object(forKey: defaultsKey + ".montage-footage-order") as? [String: [String]] ?? [:]
         montagePhotoAnchors = UserDefaults.standard.data(forKey: defaultsKey + ".montage-photo-anchors")
             .flatMap { try? JSONDecoder().decode([String: [String: MontagePhotoAnchor]].self, from: $0) } ?? [:]
-        pruneOrphanedClaims()
+        // Before KRI-1924 a photo could be saved above the chat's first message. Without a place it gets a new one.
+        montagePhotoAnchors = montagePhotoAnchors.mapValues { $0.filter { $0.value.afterSequence >= 0 } }
+        let live = liveUploadIDs()
+        pruneOrphanedClaims(live: live)
+        // Places of uploads that are gone are left out, and off the disk with the next one saved.
+        chatUploadAnchors = (UserDefaults.standard.data(forKey: chatUploadAnchorsKey)
+            .flatMap { try? JSONDecoder().decode([UUID: ChatPendingUpload].self, from: $0) } ?? [:])
+            .filter { live.contains($0.key) }
         let configuration = sessionConfiguration ?? URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         configuration.isDiscretionary = false
         configuration.sessionSendsLaunchEvents = true
@@ -1195,6 +1205,17 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         }
     }
 
+    private var chatUploadAnchorsKey: String { "\(defaultsKey).chat-upload-anchors" }
+
+    func chatUploadAnchor(_ id: UUID) -> ChatPendingUpload? { chatUploadAnchors[id] }
+
+    func rememberChatUploadAnchor(_ anchor: ChatPendingUpload) {
+        chatUploadAnchors[anchor.id] = anchor
+        if let data = try? JSONEncoder().encode(chatUploadAnchors) {
+            UserDefaults.standard.set(data, forKey: chatUploadAnchorsKey)
+        }
+    }
+
     private func bindMontageFootageOrder(record: UploadRecoveryRecord, to mediaID: String) {
         let project = record.projectID.uuidString
         guard var order = montageFootageOrder[project],
@@ -1338,10 +1359,14 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         persistPhotoSelections()
     }
 
+    /// Uploads that a relaunch can still carry on with: reserved ones, and ones that were being prepared.
+    private func liveUploadIDs() -> Set<UUID> {
+        Set(records.map(\.id)).union(Self.restorePreparingUploads(key: defaultsKey).map(\.id))
+    }
+
     /// A claim with no media id whose upload is gone (a crash mid-prepare that left nothing to
     /// resume) would preselect an asset that isn't on its way anywhere and block re-choosing it.
-    private func pruneOrphanedClaims() {
-        let live = Set(records.map(\.id)).union(Self.restorePreparingUploads(key: defaultsKey).map(\.id))
+    private func pruneOrphanedClaims(live: Set<UUID>) {
         var changed = false
         for (pid, var selection) in photoSelections {
             for (key, entry) in selection.entries where entry.mediaID == nil && !live.contains(entry.recordID) {

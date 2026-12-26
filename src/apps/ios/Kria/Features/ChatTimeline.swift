@@ -95,7 +95,8 @@ struct ChatTimelineStageAnchor {
     }
 }
 
-struct ChatPendingUpload: Identifiable {
+/// Where an upload that is not attached yet sits in the chat: after the newest event known when it was chosen.
+struct ChatPendingUpload: Identifiable, Codable {
     let id: UUID
     let afterSequence: Int
     let localOrder: Int
