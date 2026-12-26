@@ -12,12 +12,11 @@ No key is written for an edit that never had a group, so older projects are stor
 from __future__ import annotations
 
 import copy
-import math
 import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from app.schemas.effect_group import VERSION
+from app.schemas.effect_group import MAX_SECONDS, VERSION
 
 KEY = "effect_groups"
 _TAKE_FOLDER = re.compile(r"/pool/([0-9a-f-]{36})/")
@@ -88,6 +87,15 @@ def _payload_rows(payload: dict[str, Any]) -> Rows:
     return lambda lane: payload[lane] if payload.get(lane) is not None else nested.get(lane)
 
 
+def whole_edit(payload: dict[str, Any]) -> dict[str, Any]:
+    """A draft that holds moments, every lane flat, as `project_editor_draft` reads it: the phone
+    stores a lane in ``sections`` alone. Any other draft as it is."""
+    sections = payload.get("sections")
+    if not payload_groups(payload) or not isinstance(sections, dict):
+        return payload
+    return {**sections, **{key: value for key, value in payload.items() if value is not None}}
+
+
 def put_on_variant(job: Any, variant_id: str, groups: list[Group]) -> None:
     """The Save's groups, on the video it saved. A group whose rows are all gone goes with them."""
     plan = dict(job.assembly_plan or {})
@@ -151,8 +159,16 @@ def _settled(group: Group, rows: Rows) -> Group:
         row = row_of(lane, ref)
         if child["role"] == "picture":
             _follow_picture(group, child, row)
-        elif row is not None and (wording := (child.get("texts") or {}).get(group.get("locale"))):
-            wording["text"] = str(row.get("text") or "")
+        elif row is not None:
+            child.pop("held", None)
+            if wording := (child.get("texts") or {}).get(group.get("locale")):
+                wording["text"] = str(row.get("text") or "")
+                if (
+                    "size_px" in wording
+                    and _is_number(size := row.get("size_px"))
+                    and 0 < size <= 1_000
+                ):
+                    wording["size_px"] = size
     return group
 
 
@@ -162,8 +178,9 @@ def _follow_picture(group: Group, child: dict[str, Any], row: dict[str, Any] | N
         return
     child.pop("held", None)
     for edge in ("start_s", "end_s"):
-        if _is_time(row.get(edge)):
-            group["placement"][edge] = float(row[edge])
+        at = row.get(edge, row.get(f"output_{edge}"))  # a clip says when it plays, not its layer
+        if _is_time(at):
+            group["placement"][edge] = float(at)
     if (take := _take_shown(group, row)) is not None:
         take["state"] = "accepted"
         group["active_take_id"] = take["id"]
@@ -171,14 +188,20 @@ def _follow_picture(group: Group, child: dict[str, Any], row: dict[str, Any] | N
 
 def _is_time(value: Any) -> bool:
     """The lane's own checks refuse a bad row. Until then the record keeps the time it had."""
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    return _is_number(value) and 0 <= value <= MAX_SECONDS
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def _take_shown(group: Group, row: dict[str, Any]) -> dict[str, Any] | None:
     """The group's take whose file the row shows. None is the creator's own choice of picture."""
     folder = _TAKE_FOLDER.search(str(row.get("src_gcs_path") or ""))
     for take in group.get("takes") or []:
-        if (folder and folder[1] == take["id"]) or row.get("asset_id") == take["asset_id"]:
+        # The phone's clip rows name no Visual, but a generated clip's own id does.
+        clip = row.get("slot_id") == f"scene-{take['asset_id']}"
+        if clip or (folder and folder[1] == take["id"]) or row.get("asset_id") == take["asset_id"]:
             return take
     return None
 

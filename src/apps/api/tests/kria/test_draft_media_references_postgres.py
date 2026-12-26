@@ -228,9 +228,13 @@ def test_d10_the_sweep_reads_each_draft_once_however_many_files(world):
         with _guard_project_storage_targets(targets, []) as (_, _, held):
             assert operation.output_path in held
 
-    reads = [sql for sql, _ in _statements(sweep) if "creator_edit_drafts" in sql]
+    reads = [read for read in _statements(sweep) if "creator_edit_drafts" in read[0]]
     assert len(reads) == 1
-    assert reads[0].count("CAST(creator_edit_drafts.snapshot_json AS TEXT)") == 1
+    # What Postgres runs, not what was sent: without the fence it converts the body per file.
+    with sync_engine.connect() as connection:
+        plan = connection.exec_driver_sql(f"EXPLAIN (VERBOSE) {reads[0][0]}", reads[0][1])
+        steps = "\n".join(row[0] for row in plan)
+    assert steps.count("snapshot_json)::text") == 1, steps
 
 
 @pytest.mark.parametrize("on", [False, True])

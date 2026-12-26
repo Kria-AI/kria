@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import copy
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from pydantic import ValidationError
@@ -66,13 +67,17 @@ def take_receipt(operation: GeneratedMediaOperation) -> dict[str, Any]:
 
 def _finished(owner_id: uuid.UUID, item_id: uuid.UUID, ids: Iterable[str]) -> Any:
     """The finished takes of this creator's post among ``ids``."""
+    return _made(owner_id, item_id, ids).where(GeneratedMediaOperation.asset_id.is_not(None))
+
+
+def _made(owner_id: uuid.UUID, item_id: uuid.UUID, ids: Iterable[str]) -> Any:
+    """The same with those whose Visual the creator deleted since."""
     return select(GeneratedMediaOperation).where(
         GeneratedMediaOperation.id.in_(_uuids(ids)),
         GeneratedMediaOperation.user_id == owner_id,
         GeneratedMediaOperation.plan_item_id == item_id,
         GeneratedMediaOperation.capability == "video",
         GeneratedMediaOperation.state == "ready",
-        GeneratedMediaOperation.asset_id.is_not(None),
     )
 
 
@@ -135,10 +140,13 @@ async def admitted_groups(
         for take in group["takes"]
         if take["id"] not in _by_id(before.get(group["id"]))
     }
-    operations = await db.scalars(_finished(owner_id, item_id, new_takes)) if new_takes else ()
-    receipts = {str(operation.id): take_receipt(operation) for operation in operations}
+    operations = await db.scalars(_made(owner_id, item_id, new_takes)) if new_takes else ()
+    receipts = {
+        str(operation.id): take_receipt(operation) if operation.asset_id is not None else None
+        for operation in operations
+    }
     for group in changed:
-        group["takes"] = _own_takes(group["takes"], _by_id(before.get(group["id"])), receipts)
+        _own_takes(group, _by_id(before.get(group["id"])), receipts)
 
     unknown = {
         source["media_id"]
@@ -194,19 +202,36 @@ def _by_id(group: Group | None) -> dict[str, dict[str, Any]]:
 
 
 def _own_takes(
-    sent: list[dict[str, Any]],
+    group: Group,
     stored: dict[str, dict[str, Any]],
-    receipts: dict[str, dict[str, Any]],
-) -> list[dict[str, Any]]:
-    named = {take["id"]: take for take in sent}
-    own = {**stored, **{key: value for key, value in receipts.items() if key in named}}
-    for key, take in named.items():
-        if key not in own or any(own[key][fact] != take[fact] for fact in ("asset_id", "sha256")):
+    receipts: dict[str, dict[str, Any] | None],
+) -> None:
+    """The group's takes as the server knows them. A phone with an older copy may still name one
+    that was dropped from a full list, or whose Visual is gone: that one is left out."""
+    named = {take["id"]: take for take in group["takes"]}
+    active = group.get("active_take_id")
+    own = list(stored.values())
+    for key, sent in sorted(named.items(), key=lambda item: item[0] != active):
+        if key not in stored and key not in receipts:
             raise GroupRefused("effect_group_foreign_media")
-    return [
-        {**take, "state": named[key]["state"]} if key in named else take
-        for key, take in own.items()
+        take = stored.get(key) or receipts[key]
+        if take is None:
+            continue
+        if any(take[fact] != sent[fact] for fact in ("asset_id", "sha256")):
+            raise GroupRefused("effect_group_foreign_media")
+        if key in stored:
+            continue
+        if len(own) >= MAX_TAKES:
+            if key != active:
+                continue
+            _drop_oldest_rejected(own)
+        own.append(take)
+    group["takes"] = [
+        {**take, "state": named[take["id"]]["state"]} if take["id"] in named else take
+        for take in own
     ]
+    if active is not None and active not in {take["id"] for take in own}:
+        group.pop("active_take_id")
 
 
 def _media_ids(plan: Any) -> Iterator[str]:
@@ -224,6 +249,30 @@ def _media_ids(plan: Any) -> Iterator[str]:
 
 # ── The moves ───────────────────────────────────────────────────────────────────
 
+# Called with the locked edit before a move writes: a refusal when it was asked of another one.
+Check = Callable[["_Open"], None]
+
+
+def as_opened(edit: Any, draft: Any) -> Any:
+    """The edit with ``draft`` over it, as the editor opens it: a lane the phone stored in
+    ``sections`` alone counts too, which chat's own projection does not read."""
+    from app.services import scene_placement  # noqa: PLC0415
+
+    if draft is not None and draft.base_job_id != edit.job.id:
+        draft = None
+    base = scene_placement.edit_base(edit.job, edit.variant, draft, edit.host)
+    sections = base.prior_payload.get("sections")
+    if not isinstance(sections, dict):
+        return base
+    flat = {key: value for key, value in base.prior_payload.items() if value is not None}
+    whole = SimpleNamespace(
+        base_job_id=draft.base_job_id,
+        draft_revision=draft.draft_revision,
+        snapshot_json={**draft.snapshot_json, "editor_payload": {**sections, **flat}},
+    )
+    opened = scene_placement.edit_base(edit.job, edit.variant, whole, edit.host)
+    return opened._replace(prior_payload=base.prior_payload)
+
 
 class _Open:
     """The creator's edit, locked, with one of its groups to change."""
@@ -236,7 +285,7 @@ class _Open:
         self.db, self.owner_id, self.item_id = db, owner_id, item_id
         self.edit = scene_placement.editable(db, owner_id, item_id, lock=True)
         self.head = scene_placement._head(db, self.edit, lock=True)
-        self.base = scene_placement.projected(db, self.edit, self.head)
+        self.base = as_opened(self.edit, self.head)
         self.groups = copy.deepcopy(self.base.projected.get(effect_groups.KEY) or [])
         group = next((group for group in self.groups if group["id"] == group_id), None)
         if group is None:
@@ -261,8 +310,15 @@ class _Open:
         return cards, index
 
     def write(
-        self, en: str, tr: str, ops: list[dict[str, Any]] | None = None, pool: Any = None
+        self,
+        en: str,
+        tr: str,
+        ops: list[dict[str, Any]] | None = None,
+        pool: Any = None,
+        payload: dict[str, Any] | None = None,
     ) -> Literal["busy"] | None:
+        """One draft revision: ``ops`` over the edit, with the groups as they were changed here,
+        or ``payload``, which holds its own."""
         from app.kria.drafts import bootstrap_editor_payload  # noqa: PLC0415
         from app.kria.runtime import _thread_say  # noqa: PLC0415
         from app.routes.generative_jobs import variant_render_baseline  # noqa: PLC0415
@@ -273,13 +329,14 @@ class _Open:
         if thread_busy(self.db, edit.thread.id):
             self.db.rollback()
             return BUSY
-        if ops:
-            payload = scene_placement._compile(edit, self.base, ops, pool)
-        else:
-            payload = self.base.prior_payload or bootstrap_editor_payload(
-                edit.job, edit.variant_key, variant_render_baseline(edit.variant)
-            )
-        payload = effect_groups.with_groups(payload, self.groups, edit.variant)
+        if payload is None:
+            if ops:
+                payload = scene_placement._compile(edit, self.base, ops, pool)
+            else:
+                payload = self.base.prior_payload or bootstrap_editor_payload(
+                    edit.job, edit.variant_key, variant_render_baseline(edit.variant)
+                )
+            payload = effect_groups.with_groups(payload, self.groups, edit.variant)
         label = _thread_say(edit.thread, en=en, tr=tr)
         scene_placement._write(self.db, edit, self.head, payload, label)
         self.db.commit()
@@ -287,7 +344,13 @@ class _Open:
 
 
 def accept_take(
-    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, group_id: str, take_id: str
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    *,
+    group_id: str,
+    take_id: str,
+    check: Check | None = None,
 ) -> Literal["busy"] | None:
     """The group's picture is ``take_id``: a candidate, an earlier take or the one taken out. Its
     row keeps its id, place and layer, and comes back when it was gone. Every other layer, and
@@ -299,6 +362,8 @@ def accept_take(
     if group.get("active_take_id") == take_id:
         db.rollback()
         return None
+    if check is not None:
+        check(opened)
     take["state"] = "accepted"
     if opened.picture.get("ref") is None:
         group["active_take_id"] = take_id
@@ -338,12 +403,24 @@ def accept_take(
 
 
 def reject_take(
-    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, group_id: str, take_id: str
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    *,
+    group_id: str,
+    take_id: str,
+    check: Check | None = None,
 ) -> Literal["busy"] | None:
     opened = _Open(db, owner_id, item_id, group_id)
     if opened.group.get("active_take_id") == take_id:
         raise GroupRefused("take_is_active")
-    _the_take(opened, take_id)["state"] = "rejected"
+    take = _the_take(opened, take_id)
+    if take["state"] == "rejected":
+        db.rollback()
+        return None
+    if check is not None:
+        check(opened)
+    take["state"] = "rejected"
     return opened.write("Turned down a clip", "Bir klip reddedildi")
 
 
@@ -362,7 +439,7 @@ def remove_take(
     if index is None:
         db.rollback()
         return None
-    opened.picture["held"] = without_addresses(cards[index])
+    opened.picture["held"] = set_aside(opened.group, cards[index])
     ops = [{"op": "remove_overlay", "overlay_index": index}]
     return opened.write("Took the clip out", "Klip çıkarıldı", ops)
 
@@ -392,6 +469,13 @@ def _drop_oldest_rejected(takes: list[dict[str, Any]]) -> None:
     raise GroupRefused("too_many_takes")
 
 
+def set_aside(group: Group, card: dict[str, Any]) -> dict[str, Any]:
+    """The picture's row as the record keeps it, with the Visual of the take it showed."""
+    shown = next((t for t in group["takes"] if t["id"] == group.get("active_take_id")), None)
+    kept = without_addresses({key: value for key, value in card.items() if key != "asset_id"})
+    return {**kept, "asset_id": shown["asset_id"]} if shown else kept
+
+
 def _card_again(group: Group, picture: dict[str, Any]) -> dict[str, Any]:
     """The picture's row as it was set aside, or full screen where the group last played."""
     placement = group["placement"]
@@ -402,4 +486,5 @@ def _card_again(group: Group, picture: dict[str, Any]) -> dict[str, Any]:
         "start_s": placement["start_s"],
         "end_s": placement["end_s"],
     }
+    row = {key: value for key, value in row.items() if key != "asset_id"}
     return {**row, "id": picture["ref"]["row_id"], "kind": "video", "src_gcs_path": ""}

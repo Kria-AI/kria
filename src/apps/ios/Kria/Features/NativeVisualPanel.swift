@@ -16,6 +16,8 @@ struct NativeVisualPanel: View {
     @ObservedObject var panelDrafts: NativeEditorPanelDrafts
     var sceneSets: SceneSetCoordinator? = nil
     @ObservedObject var cutaways: CutawayCoordinator
+    /// KRI-1828: nil where no illustrated intro can be made and none is there.
+    var openIntro: (() -> Void)? = nil
     var chatRequest: [String: JSONValue]? = nil
     @State private var sceneSheet: VisualSceneSheet.Target?
     private var canCreateScene: Bool {
@@ -523,6 +525,21 @@ struct NativeVisualPanel: View {
         session.clipToOpen = nil
     }
 
+    /// Opening the editor starts its own read of the draft, which overtakes the one above and leaves it empty-handed: look
+    /// again until that read has put the clip in the timeline. The library cannot help, a clip is not one of its visuals.
+    private func openSceneClip(_ scene: SceneSet.Scene, scope: String) async {
+        for attempt in 0..<20 {
+            if let clip = scene.placementID.flatMap(session.sceneClipItem(slotID:)) {
+                session.select(clip)
+                return
+            }
+            if attempt > 0, attempt.isMultiple(of: 5) { await session.synchronizePromptRevision() }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, session.overlayPlanScope == scope else { return }
+        }
+        session.visualError = String(localized: "This visual is unavailable.")
+    }
+
     private func openChatScene(_ scene: SceneSet.Scene) async {
         guard let scope = session.overlayPlanScope, let itemID = session.visualItemID else { return }
         defer { if session.sceneToOpen == scene && !Task.isCancelled { session.sceneToOpen = nil } }
@@ -531,6 +548,10 @@ struct NativeVisualPanel: View {
         if let placement = scene.placementID,
            let item = session.timelineItems.first(where: { $0.id == placement }) {
             session.select(item)
+            return
+        }
+        if scene.mode == .clip {
+            await openSceneClip(scene, scope: scope)
             return
         }
         guard let operation = scene.operationID, let api = session.overlayGenerationAPI else {
@@ -577,6 +598,12 @@ struct NativeVisualPanel: View {
             NativeEditorDestinationRow(title: String(localized: "Create with Kria"), identifier: "native-editor-generate-media") {
                 adding = false
                 if canCreateScene { choosingCreation = true } else { createPicture() }
+            }
+        }
+        if let openIntro {
+            NativeEditorDestinationRow(title: String(localized: "Illustrated intro"), identifier: "native-editor-open-intro") {
+                adding = false
+                openIntro()
             }
         }
     }

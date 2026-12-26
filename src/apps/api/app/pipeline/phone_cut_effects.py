@@ -233,6 +233,10 @@ def fits(cut: ResolvedCut, visual: PhoneVisualBinding) -> bool:
     return _nearest((visual.duration_s or 0.0) * FPS) == cut.take_frames
 
 
+def clip_id(group_id: str) -> str:
+    return f"{TRACK_ID}-{hashlib.sha256(group_id.encode()).hexdigest()[:16]}"
+
+
 def with_takes(
     recipe: EditRecipeV2, played: Iterable[tuple[str, ResolvedCut, PhoneVisualBinding]]
 ) -> EditRecipeV2:
@@ -256,7 +260,7 @@ def with_takes(
         )
         clips.append(
             TimelineClip(
-                id=f"{TRACK_ID}-{hashlib.sha256(group_id.encode()).hexdigest()[:16]}",
+                id=clip_id(group_id),
                 source_asset_id=asset.id,
                 source_start=1 / FPS,
                 source_duration=cut.frames / FPS,

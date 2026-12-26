@@ -134,6 +134,22 @@ class ClipBackdrop(_RecipeModel):
         return result
 
 
+class ClipGrade(_RecipeModel):
+    """The colours of one clip's picture, 0 as they are. docs/pipelines/clip-grade.md has the
+    arithmetic ``KriaMediaEngine.ClipGrade`` draws."""
+
+    brightness: float = Field(default=0, ge=-1, le=1)
+    contrast: float = Field(default=0, ge=-1, le=1)
+    saturation: float = Field(default=0, ge=-1, le=1)
+    warmth: float = Field(default=0, ge=-1, le=1)
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> ClipGrade:
+        if not (self.brightness or self.contrast or self.saturation or self.warmth):
+            raise ValueError("a grade that changes nothing is left out")
+        return self
+
+
 class TimelineClip(_RecipeModel):
     speaker_frame_override: SpeakerFrameOverride | None = None
     split_screen: SplitScreenMembership | None = None
@@ -168,6 +184,9 @@ class TimelineClip(_RecipeModel):
     # ``1 - dim``, under every text, caption, sticker and drawing (``app.kria.clip_dim``).
     # Requires the ``clipDim`` capability.
     dim: float | None = Field(default=None, gt=0, le=1)
+    # KRI-1828: the colours of this clip alone, on the main track or a placed overlay.
+    # Requires the ``clipGrade`` capability.
+    grade: ClipGrade | None = None
     volume: float = Field(default=1, ge=0, le=2)
     # Seconds of linear gain ramp at this clip's audio start/end (KRI-139).
     # Replaces the device's ~25ms declick edge when longer: the music bed's
@@ -194,6 +213,7 @@ class TimelineClip(_RecipeModel):
             "source_crop",
             "backdrop",
             "dim",
+            "grade",
             "audio_fade_in",
             "audio_fade_out",
         ):
@@ -373,6 +393,8 @@ MediaCapability = Literal[
     "clipBackdropMedia",
     # A main-track clip's `dim`, drawn on device by `KriaMediaEngine`'s compositor.
     "clipDim",
+    # A clip's own `grade` (KRI-1828), on the main track or a placed overlay.
+    "clipGrade",
     # KRI-1192: a text run drawn in a script-fallback face (Noto Sans KR / Noto Sans Arabic),
     # bundled in the app from protocol 35. Derived from the run's font asset file.
     "scriptFonts",
@@ -467,6 +489,10 @@ class EditRecipeV1(_RecipeModel):
                     if track.kind != "video" or clip.visual_placement is not None:
                         raise ValueError("a dim requires a main-track clip without a placement")
                     self.required_capabilities |= {"clipDim"}
+                if clip.grade is not None:
+                    if track.kind != "video" and clip.visual_placement is None:
+                        raise ValueError("a grade requires a main-track clip or a placed overlay")
+                    self.required_capabilities |= {"clipGrade"}
                 if clip.backdrop is not None and clip.backdrop.kind == "media":
                     if self.schema_version != 2:
                         raise ValueError("a media backdrop requires a V2 recipe")

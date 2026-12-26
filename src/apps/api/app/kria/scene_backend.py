@@ -79,6 +79,9 @@ class SceneMade:
     frames: str | None = None
     frames_codes: tuple[str, ...] = ()
     waits_for_video: bool = False
+    # KRI-1741: placed as a clip of a Montage. A card's id does not say it: a Talking cover made
+    # before its video is ``scene-<id>`` too.
+    clip: bool = False
     previous_length_s: float | None = None
     # KRI-1870: where in its file the earlier scene started when a change replaced it (the
     # card's ``clip_trim_start_s``), for its Undo; None when it was never trimmed.

@@ -81,6 +81,7 @@ from app.pipeline.phone_subtitled_plan import (
 from app.pipeline.phone_talking_inserts import inserts_from_recipe
 from app.pipeline.phone_timed_cards import TIMED_CARDS_FIELD, timed_cards_from_rows
 from app.pipeline.phone_voiceover_cut import replace_voiceover_cut
+from app.services.clip_grades import with_clip_grades
 from app.services.creator_render_contract import (
     CONTRACT_FIELD,
     AudioChoiceError,
@@ -679,6 +680,7 @@ def _pin_with_cut_effects(
     from app.services import cut_effects  # noqa: PLC0415
 
     def pin(candidate: EditRecipeV2, *, allow_media: bool) -> None:
+        candidate = with_clip_grades(candidate, job.user_id, variant)
         validate_phone_pilot_recipe(candidate, allow_editor_media=allow_media)
         request = make_device_request(
             job_id=job.id,
@@ -2065,6 +2067,7 @@ def _compile_subtitled_editor_commit(
             recipe, receipts_by_source=processed_receipts
         )
     duck_receipt = sfx_duck_receipt(lanes, recipe)
+    recipe = with_clip_grades(recipe, staged.user_id, variant)
     validate_phone_pilot_recipe(
         recipe,
         allow_editor_media=bool(lanes.overlays or cutaways)
@@ -2816,6 +2819,7 @@ def _compile_narrated_editor_commit(
         recipe = _apply_original_level(recipe, variant, prep)
     recipe = with_drawings(recipe, variant.get("drawings"))
     recipe = with_color_moments(recipe, variant.get("color_moments"))
+    recipe = with_clip_grades(recipe, staged.user_id, variant)
     validate_phone_pilot_recipe(recipe, allow_editor_media=_voiceover_allows_editor_media(recipe))
     request = make_device_request(
         job_id=previous.identity.job_id,
@@ -2967,6 +2971,7 @@ def _compile_voiceover_montage_editor_commit(
         recipe = _apply_original_level(recipe, variant, prep)
     recipe = with_drawings(recipe, variant.get("drawings"))
     recipe = with_color_moments(recipe, variant.get("color_moments"))
+    recipe = with_clip_grades(recipe, staged.user_id, variant)
     validate_phone_pilot_recipe(recipe, allow_editor_media=_voiceover_allows_editor_media(recipe))
     request = make_device_request(
         job_id=previous.identity.job_id,

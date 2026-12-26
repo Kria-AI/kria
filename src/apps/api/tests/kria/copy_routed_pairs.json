@@ -5110,6 +5110,186 @@
    "app/kria/planner.py",
    "I kept your edit unchanged. Which clip should I caption first?",
    "Düzenlemeni değiştirmedim. Önce hangi klibe altyazı ekleyeyim?"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Changed a moment's words in another language",
+   "Bir anın başka dildeki yazısı değişti"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Changed how the picture of a moment is framed",
+   "Bir anın görselinin kadrajı değişti"
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Changed the colours of a moment",
+   "Bir anın renkleri değişti"
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Changed the picture of a moment",
+   "Bir anın görseli değişti"
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Changed the sound of a moment",
+   "Bir anın sesi değişti"
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Changed the words of a moment",
+   "Bir anın yazısı değişti"
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "That needs a new version of the picture. Open the moment and tap New version to see it before anything is made. Nothing was changed.",
+   "Bunun için görselin yeni bir sürümü gerekiyor. Anı aç ve Yeni sürüm'e dokun. Sen onaylamadan hiçbir şey hazırlanmaz. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "That value does not work for this part of the moment.",
+   "Bu değer anın bu parçası için uygun değil."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "The edit has changed. Open the moment again.",
+   "Video değişti. Anı yeniden aç."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "The video's cuts changed after that, so this moment cannot be put back on its own. Use Undo in the editor.",
+   "Videonun kesimleri o zamandan sonra değişti, bu yüzden an tek başına geri alınamıyor. Editördeki Geri Al'ı kullan."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "These moments cannot be changed right now.",
+   "Bu anlar şu anda değiştirilemiyor."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This moment has no change to undo.",
+   "Bu anda geri alınacak bir değişiklik yok."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This moment has too many versions. Reject one, then try again.",
+   "Bu anın çok fazla sürümü var. Birini reddedip yeniden dene."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This moment is no longer in the video.",
+   "Bu an artık videoda yok."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Kria can't change the framing or the colours of a moment yet. Nothing was changed.",
+   "Kria bir anın kadrajını veya renklerini henüz değiştiremiyor. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This part of the moment cannot be changed that way.",
+   "Anın bu parçası bu şekilde değiştirilemiyor."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This part of the moment changed since you opened it. Check it, then try again.",
+   "Anın bu parçası sen açtıktan sonra değişti. Kontrol edip yeniden dene."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This part of the moment is gone.",
+   "Anın bu parçası artık yok."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This picture is a part of the video itself, so it cannot be swapped here.",
+   "Bu görsel videonun kendi parçası, bu yüzden burada değiştirilemiyor."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This version is in the video. Pick another one first.",
+   "Bu sürüm videoda. Önce başka bir sürüm seç."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Update Kria to change this moment.",
+   "Bu anı değiştirmek için Kria'yı güncelle."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Added an intro",
+   "Giriş eklendi"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "An illustrated intro only works on a Montage.",
+   "Çizimli giriş yalnızca Montaj videolarında çalışır."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Another picture already plays at the start. Move it or take it out first.",
+   "Başlangıçta zaten başka bir görsel var. Önce onu taşı ya da çıkar."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Changed the language",
+   "Dil değiştirildi"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Drawings, timed cards and color moments cannot move with an intro. Cover the first clip instead.",
+   "Çizimler, zamanlı kartlar ve renk anları girişle birlikte kayamıyor. Bunun yerine ilk klibin üzerini kapat."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Kria cannot make an intro right now. Try again later.",
+   "Kria şu anda giriş hazırlayamıyor. Daha sonra yeniden dene."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Kria cannot use this picture. Pick another moment of the clip.",
+   "Kria bu görüntüyü kullanamıyor. Klipten başka bir an seç."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The first clip is too short to cover. Put the intro before it instead.",
+   "İlk klip üzerini kapatmak için çok kısa. Girişi onun önüne koy."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The intro has no words in this language yet.",
+   "Girişin bu dilde henüz yazısı yok."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The video has to open on one of your own video clips. Move one to the start, then try again.",
+   "Video kendi video kliplerinden biriyle açılmalı. Birini başa taşı, sonra yeniden dene."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The video or the price has changed. Check the price again.",
+   "Video ya da fiyat değişti. Fiyatı yeniden kontrol et."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "This sound is gone. Pick another one.",
+   "Bu ses artık yok. Başka bir ses seç."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "This version was made for another video shape. Make a new one.",
+   "Bu sürüm başka bir video biçimi için yapıldı. Yenisini yap."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Took the intro out",
+   "Giriş çıkarıldı"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Update Kria to add an illustrated intro.",
+   "Çizimli giriş eklemek için Kria'yı güncelle."
   ]
  ],
  "retired": [

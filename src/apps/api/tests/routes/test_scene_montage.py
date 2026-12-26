@@ -14,7 +14,8 @@ Failure list (written before the code; each row is a test below):
       scene's length, from its first frame, rate 1, silent, with hard cuts on both sides; her
       clips keep their windows and the video grows by the scenes' lengths. A Save plays the
       scenes on the story track at those places, muted. Undo takes exactly one clip out, in one
-      revision, and the video is back to her clips plus the other scene.
+      revision, and the video is back to her clips plus the other scene. A made row says
+      ``mode: clip``: its ``scene-`` id alone also names a Talking cover (KRI-1716).
   M2  a one-clip montage: the opening only. A second scene finds no room and is refused before
       it is designed, also when both are picked together (the first still rendering).
   M3  a transition at the insert point is forced to a hard cut on both sides; the video then
@@ -32,7 +33,8 @@ Failure list (written before the code; each row is a test below):
   M8  a Turkish own prompt: the design is asked in Turkish with her Turkish words; nothing reads a
       word list.
   M9  a build below ``scene_clips_min_client_protocol``, one that does not name ``sceneClips``,
-      or the scene switch off: a Montage is not offered scenes and no make designs.
+      or the scene switch off: a Montage is not offered scenes and no make designs. The editor's
+      capability map says ``scene_clips`` only while the open route would take the edit.
   M10 a lip-sync song montage, a montage with a voice over it and a montage the unified montage
       did not plan are not hosts.
   M11 the design input holds no clip analysis: a sentinel in her clips' records and in the
@@ -46,6 +48,10 @@ Failure list (written before the code; each row is a test below):
   M14 a Save under her bound render contract re-pins the clip order with the scenes in it and
       the new length.
   M15 the gate closes after a scene was placed: its Save and its Undo still work.
+  M18 a scene keeps hard cuts on both sides: a chat edit over all clips puts its transition on the
+      other cuts only, one that names only a scene's edge is refused, a move of a clip that has a
+      transition to a scene leaves a hard cut there (the move itself is allowed), and a Save with
+      a transition on a scene's edge is refused (``scene_hard_cut``).
   M16 a scene that would take the video past the editor's length limit is refused before it is
       designed.
   M17 (KRI-1911) someone speaks in her clips: the scene is written in that language, not the
@@ -369,6 +375,16 @@ def _variant(world: Any) -> dict[str, Any]:
         return dict(db.get(Job, world.job_id).assembly_plan["variants"][0])
 
 
+def _offers_clips(world: Any) -> bool:
+    from app.routes.generative_jobs import _editor_capabilities
+    from tests.e2e_suggestions.test_r9_place_generated_image import load_job
+
+    job = load_job(world)
+    capabilities = _editor_capabilities(job, job.assembly_plan["variants"][0])
+    assert capabilities.get("scene_clips") in (None, True), "absent for every other edit"
+    return "scene_clips" in capabilities
+
+
 def _scene_ids(world: Any) -> dict[int, str]:
     """Source index -> asset id of every admitted scene clip."""
     from app.services.phone_editor_sources import EDITOR_SOURCES_FIELD
@@ -443,6 +459,7 @@ async def test_m1_two_own_prompts_become_an_opening_clip_and_a_clip_between(worl
     revisions = chain.drafts(world)
     first = await _made(world, set_id, picked[0].id)
     assert first.state == "ready" and first.length_s == pytest.approx(3.0)
+    assert (picked[0].mode, first.mode) == ("cover", "clip")
     assert chain.drafts(world) == revisions + 1
     second = await _made(world, set_id, picked[1].id)
     assert second.state == "ready"
@@ -737,6 +754,11 @@ async def test_m7_a_save_or_a_chat_edit_that_changes_a_scene_clip_is_refused(wor
     rounded["timeline_slots"][0] = {**scene, "duration_s": scene["duration_s"] - FRAME / 2}
     assert _save(world, rounded).duration == pytest.approx(9.5, abs=FRAME)
 
+    # The iPhone editor's Undo takes the whole scene out, so its Save leaves the row out.
+    undone = copy.deepcopy(payload)
+    del undone["timeline_slots"][0]
+    assert _save(world, undone).duration == pytest.approx(9.5 - scene["duration_s"], abs=FRAME)
+
     job = load_job(world)
     chat = resolve_editor_base(job, job.assembly_plan["variants"][0], chain.head(world)).projected
     with pytest.raises(KriaEditorOpError, match="whole length"):
@@ -745,6 +767,71 @@ async def test_m7_a_save_or_a_chat_edit_that_changes_a_scene_clip_is_refused(wor
         )
     moved = compile_editor_ops(job, chat, [{"op": "reorder_clip", "from_index": 0, "to_index": 2}])
     assert moved.payload.timeline_slots[2].slot_id == scene["slot_id"], "a whole scene may move"
+
+
+# ── M18 ───────────────────────────────────────────────────────────────────────────
+
+
+async def test_m18_a_scene_clip_keeps_hard_cuts_on_both_sides(world):
+    from app.services.kria_editor_ops import (
+        KriaEditorOpError,
+        compile_editor_ops,
+        resolve_editor_base,
+    )
+    from tests.e2e_suggestions.test_r9_place_generated_image import load_job
+
+    set_id, picked = await _picked(world, *PROMPTS)
+    for scene in picked:
+        assert (await _made(world, set_id, scene.id)).state == "ready"
+    job = load_job(world)
+    chat = resolve_editor_base(job, job.assembly_plan["variants"][0], chain.head(world)).projected
+
+    def edit(*ops: dict[str, Any]) -> list[tuple[str, str]]:
+        payload = compile_editor_ops(job, chat, list(ops)).payload
+        return [(s.slot_id.split("-")[0], s.transition_after) for s in payload.timeline_slots]
+
+    def crossfade(selector: dict[str, Any]) -> dict[str, Any]:
+        patch = {"transition_after": "crossfade", "transition_duration_s": 0.3}
+        return {"op": "patch_slots", "selector": selector, "patch": patch}
+
+    # scene, cut-0, scene, cut-1, cut-2
+    assert edit(crossfade({"all": True})) == [
+        ("scene", "cut"),
+        ("cut", "cut"),
+        ("scene", "cut"),
+        ("cut", "crossfade"),
+        ("cut", "cut"),
+    ]
+    for edge in (0, 1, 2):
+        with pytest.raises(KriaEditorOpError, match="hard cut"):
+            edit(crossfade({"slot_indexes": [edge]}))
+        with pytest.raises(KriaEditorOpError, match="hard cut"):
+            edit({"op": "set_transition", "boundary_index": edge, "transition": "crossfade"})
+
+    moved = edit(
+        crossfade({"slot_indexes": [3]}), {"op": "reorder_clip", "from_index": 0, "to_index": 3}
+    )
+    assert moved == [
+        ("cut", "cut"),
+        ("scene", "cut"),
+        ("cut", "cut"),
+        ("scene", "cut"),
+        ("cut", "cut"),
+    ]
+
+    payload = _payload(world)
+    for edge in (0, 1, 2):
+        edited = copy.deepcopy(payload)
+        edited["timeline_slots"][edge].update(
+            transition_after="crossfade", transition_duration_s=0.3
+        )
+        with pytest.raises(HTTPException) as refused:
+            _save(world, edited)
+        assert refused.value.status_code == 422
+        assert "scene_hard_cut" in json.dumps(refused.value.detail)
+    between = copy.deepcopy(payload)
+    between["timeline_slots"][3].update(transition_after="crossfade", transition_duration_s=0.3)
+    assert _save(world, between).duration == pytest.approx(12.5 - 0.3)
 
 
 # ── M8 ────────────────────────────────────────────────────────────────────────────
@@ -770,12 +857,14 @@ async def test_m8_a_turkish_prompt_is_designed_in_turkish_from_her_words(world):
 @pytest.mark.parametrize("closed", ["old_build", "no_token", "scenes_off"])
 async def test_m9_an_old_build_or_the_switch_off_is_not_offered_scenes(world, monkeypatch, closed):
     set_id, picked = await _picked(world, PROMPTS[0])
+    assert _offers_clips(world)
     if closed == "old_build":
         monkeypatch.setattr(settings, "scene_clips_min_client_protocol", chain.PROTOCOL + 1)
     elif closed == "no_token":
         set_client_features([SCENE_SETS_FEATURE])
     else:
         monkeypatch.setattr(settings, "phone_subtitled_video_overlays_enabled", False)
+    assert not _offers_clips(world)
     with pytest.raises(HTTPException) as refused:
         await chain.open_set(world, uuid.uuid4())
     if closed == "scenes_off":

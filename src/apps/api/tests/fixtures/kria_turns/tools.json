@@ -2752,6 +2752,22 @@
               "default": null,
               "title": "Editor State Version"
             },
+            "effect_groups": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Effect Groups"
+            },
             "guided_revision": {
               "anyOf": [
                 {
