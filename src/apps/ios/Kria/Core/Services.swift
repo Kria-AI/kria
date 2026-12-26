@@ -3385,7 +3385,7 @@ extension DraftSnapshot {
                 document["editor_payload"] = .object(payload)
             }
             document["editor_capabilities"] = authoritativeVariant["editor_capabilities"]
-            return decodedEditorDraft(projectID: projectID, document: document)
+            return decodedEditorDraft(projectID: projectID, document: Self.namingPhoneTalking(document, variant: authoritativeVariant))
         }
         var document = snapshot
         if let authoritativeVariant {
@@ -3511,9 +3511,20 @@ extension DraftSnapshot {
             if let capabilities = authoritativeVariant["editor_capabilities"] {
                 document["editor_capabilities"] = capabilities
             }
+            document = Self.namingPhoneTalking(document, variant: authoritativeVariant)
         }
 
         return decodedEditorDraft(projectID: projectID, document: document)
+    }
+
+    /// A phone Talking video names itself only on the rendered variant (`resolved_archetype`), and an unnamed draft counts
+    /// as a montage. The preview splits long captions by this name, as the server's render does, so the draft has to say it
+    /// (KRI-1844 phone test: a caption the finished video shows in two pieces stood on one row in the Editor).
+    private static func namingPhoneTalking(_ document: [String: JSONValue], variant: [String: JSONValue]) -> [String: JSONValue] {
+        guard variant["render_destination"]?.stringValue == "device", variant["resolved_archetype"]?.stringValue == "subtitled" else { return document }
+        var document = document
+        document["edit_format"] = .string("subtitled")
+        return document
     }
 
     private func decodedEditorDraft(projectID: UUID, document: [String: JSONValue]) -> EditorDraft {
@@ -3697,7 +3708,7 @@ extension DraftSnapshot {
                     // the previous track's window creates an unrepresentable
                     // selected state when a later rebase validates typed output.
                     if removesMusic { candidate[key] = .null }
-                    else if let value = draftValue(key) { candidate[key] = value }
+                    else if let value = draftValue(key) { candidate[key] = key == "caption_meta" ? Self.mergedCaptionMeta(value, over: baseSections) : value }
                 }
             }
             let differs = lane.sectionKeys.contains { Self.strippingNulls(candidate[$0]) != Self.strippingNulls(saved($0)) }
@@ -3712,6 +3723,18 @@ extension DraftSnapshot {
         payload["sections"] = .object(sections)
         var next = base; next["editor_payload"] = .object(payload)
         return (changed, restored.subtracting(changed), next, userSong)
+    }
+
+    /// The chat's `caption_meta` holds only what it changed, and the server lays it over the saved look key by key when it
+    /// saves. Staged as it came, a new height alone would drop the saved width, colours and alignment from the Editor.
+    private static func mergedCaptionMeta(_ draft: JSONValue, over sections: [String: JSONValue]) -> JSONValue {
+        guard let edit = object(draft) else { return draft }
+        let saved = object(sections["caption_meta"]) ?? [:]
+        var merged = saved.merging(edit) { $1 }
+        if let look = object(edit["appearance"]) {
+            merged["appearance"] = .object((object(saved["appearance"] ?? sections["caption_editor_style"]) ?? [:]).merging(look) { $1 })
+        }
+        return .object(merged)
     }
 
     /// Merge chat `TimelineSlotEdit` rows (wire shape) onto the editor's richer
