@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-25-v154",
+  "prompt_version": "2026-12-26-v155",
   "input": {
     "utterance": "açılışın arka planını yakınlaştır, başlığa dokunma",
     "prior_turns": [],
@@ -405,5 +405,5 @@
     "source": "hand_written_not_recorded",
     "case": "TR one part of a moment. HAND-WRITTEN answer, not recorded model output (KRI-1819)."
   },
-  "prompt_sha": "71593ff9cc9defa0"
+  "prompt_sha": "d00323577d8de781"
 }
