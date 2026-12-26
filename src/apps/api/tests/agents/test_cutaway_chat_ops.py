@@ -8,6 +8,7 @@ Failure list:
      clip op on a snapshot without the cutaways section.
   P4 a clip op is no draft edit: the compile check never sees it.
   P5 hand-written EN and TR eval cases replay through the real parser.
+  P6 mode "punchline" is kept for a joke after the words; any other mode is refused (KRI-1826).
 """
 
 from __future__ import annotations
@@ -153,3 +154,15 @@ def test_p5_hand_written_cases_replay_through_the_parser(path):
     ops = result.output["ops"]
     asked = json.loads(fixture.raw_text)["ops"]
     assert [op["op"] for op in ops] == [op["op"] for op in asked]
+
+
+@pytest.mark.parametrize(
+    ("mode", "kept"), [("punchline", True), ("cover", True), ("joke", False), (1, False)]
+)
+def test_p6_a_joke_after_the_words_keeps_its_mode(monkeypatch, mode, kept):
+    snapshot = _snapshot(monkeypatch, {"chat_cutaways": OPEN})
+    raw = {"op": "request_cutaway", "quote": "I scored 12 goals", "mode": mode}
+    parsed = _parse_op(raw, snapshot, _ParseState(0.9))
+    assert (parsed is not None) is kept
+    if kept:
+        assert parsed.get("mode", "cover") == mode

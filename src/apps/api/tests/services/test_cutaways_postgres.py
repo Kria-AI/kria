@@ -1680,3 +1680,338 @@ def test_c59_a_malformed_trim_is_refused_and_nothing_moves(world, sent, route):
     answer = world.call(path, content=sent_raw, headers={"content-type": "application/json"})
     assert answer.status_code == 422, answer.text
     assert world.cards() == before
+
+
+# ── A visual joke timed to the punchline (KRI-1826) ──────────────────────────
+# Failure list: docs/pipelines/generated-scenes.md, "A joke after the punchline", rows P1 to P22.
+# A joke is offered by chat (`cutaway_chain.offer_joke` stores what chat stores); the phone's card
+# then sends the words, the second and its own cutaway id.
+
+SETUP = cutaway_chain.JOKE_SETUP
+JOKE = cutaway_chain.JOKE
+JOKE_WINDOW = cutaway_chain.JOKE_WINDOW
+
+
+def _sentences(*, next_at: float | None = 12.0) -> list[tuple[float, float, str]]:
+    """The joke take with her next words at ``next_at`` on the recording, or with none."""
+    if next_at is None:
+        return [*JOKE[:2], (8.0, 14.0, "Hocam dedi ki sorun beyninin içinde ot olması.")]
+    return [*JOKE[:3], (next_at, next_at + 3.2, JOKE[3][2]), *JOKE[4:]]
+
+
+@pytest.fixture
+def joke(monkeypatch, clip):  # noqa: ANN001, ANN201
+    built = cutaway_chain.start(monkeypatch, sentences=JOKE)
+    yield built
+    cutaway_chain.finish(built)
+
+
+def _card(sent: dict) -> dict:
+    """What the phone's card sends: the offer's words, its second and its own cutaway id."""
+    return {k: sent[k] for k in ("quote", "said_at_s", "cutaway_id")}
+
+
+def _joke_offer(world, **offer) -> dict:  # noqa: ANN001, ANN003
+    return world.ok("/quote", _card(cutaway_chain.offer_joke(world, **offer)))
+
+
+def _tap(world, offer: dict) -> dict:  # noqa: ANN001
+    return world.ok("", {**_card(offer), "digest": offer["digest"]})
+
+
+def _make_joke(world) -> dict:  # noqa: ANN001
+    card = _tap(world, _joke_offer(world))
+    world.work()
+    return world.poll(card)
+
+
+def test_p1_p8_p9_the_joke_starts_after_the_setup_and_leaves_the_smile(joke):
+    offer = _joke_offer(joke)
+    assert (offer["start_s"], offer["length_s"]) == pytest.approx((8.6, 2.0))
+    card = _make_joke(joke)
+    assert _window(card) == pytest.approx(JOKE_WINDOW)
+    assert not card["needs_review"]
+    (request,) = joke.fake.submits
+    assert request["payload"]["duration"] == 2
+    assert request["payload"]["prompt"] == cutaway_chain.JOKE_PROMPT
+    facts = joke.operations()[0].request_metadata["cutaway"]
+    assert (facts["mode"], facts["prompt_version"]) == ("punchline", "cutaway-writer.v2")
+    saved = chain.save_plays(joke.edit)
+    assert list(JOKE_WINDOW) in saved["windows"]
+
+
+def test_p7_a_joke_and_a_cover_on_the_same_words_are_two_clips(joke):
+    cover = joke.quote(SETUP)
+    punch = _joke_offer(joke)
+    assert cover["cutaway_id"] != punch["cutaway_id"]
+    assert cover["start_s"] < punch["start_s"]
+
+
+COVER_PROMPT = "A ball rolls slowly over wet grass at dusk, vertical framing, no text."
+
+
+@pytest.mark.parametrize(("first", "second"), [("cover", "punchline"), ("punchline", "cover")])
+def test_p7_a_card_buys_its_own_clip_after_chat_offers_the_other(joke, first, second):
+    prompts = {"cover": COVER_PROMPT, "punchline": cutaway_chain.JOKE_PROMPT}
+    card_sent = cutaway_chain.offer_joke(joke, mode=first, prompt=prompts[first])
+    cached = joke.ok("/quote", _card(card_sent))
+    newer = cutaway_chain.offer_joke(joke, mode=second, prompt=prompts[second])
+    assert newer["cutaway_id"] != card_sent["cutaway_id"]
+    assert joke.ok("/quote", _card(card_sent)) == cached
+    assert _tap(joke, cached)["cutaway_id"] == card_sent["cutaway_id"]
+    assert [r["payload"]["prompt"] for r in joke.fake.submits] == [prompts[first]]
+    (op,) = joke.operations()
+    assert op.request_metadata["cutaway"].get("mode", "cover") == first
+
+
+def test_p7_words_alone_never_buy_a_joke(joke):
+    sent = cutaway_chain.offer_joke(joke)
+    offer = joke.ok("/quote", {"quote": sent["quote"], "said_at_s": sent["said_at_s"]})
+    assert offer["cutaway_id"] != sent["cutaway_id"]
+    assert offer["start_s"] < JOKE_WINDOW[0]  # a clip over the words, not the joke after them
+
+
+def test_p7_a_card_id_that_is_not_these_words_is_refused(joke):
+    sent = cutaway_chain.offer_joke(joke)
+    assert joke.refused("/quote", {**_card(sent), "cutaway_id": str(uuid.uuid4())}) == (
+        "quote_changed"
+    )
+    assert joke.fake.submits == []
+
+
+@pytest.mark.parametrize("next_at", [10.6, 9.7])
+def test_p2_a_short_gap_keeps_the_speaker(monkeypatch, clip, next_at):
+    world = cutaway_chain.start(monkeypatch, sentences=_sentences(next_at=next_at))
+    try:
+        with pytest.raises(cutaways.CutawayRefused) as refused:
+            cutaway_chain.offer_joke(world)
+        assert refused.value.code == "punchline_too_short"
+        with reply_language_for("tr"):
+            assert "duraklama" in _message("punchline_too_short")
+        assert (world.fake.submits, world.drafts()) == ([], 0)
+    finally:
+        cutaway_chain.finish(world)
+
+
+def test_p6_with_no_word_after_the_setup_the_joke_still_ends_after_two_seconds(monkeypatch, clip):
+    world = cutaway_chain.start(monkeypatch, sentences=_sentences(next_at=None))
+    try:
+        offer = _joke_offer(world)
+        assert (offer["start_s"], offer["length_s"]) == pytest.approx((13.0, 2.0))
+    finally:
+        cutaway_chain.finish(world)
+
+
+def test_p3_a_setup_the_cut_removed_is_refused_and_a_ready_take_waits(joke):
+    offer = _joke_offer(joke)
+    card = _tap(joke, offer)
+    chain.pin_cut(joke.edit, [(0.0, 6.1), (7.1, 7.8), (9.7, chain.TAKE_S)], JOKE)
+    sent = {"quote": offer["quote"], "said_at_s": offer["said_at_s"]}
+    assert joke.refused("/quote", sent) == "quote_not_found"
+    joke.work()
+    card = joke.poll(card)
+    take = card["takes"][0]
+    assert (take["state"], take["code"], card["card_id"]) == ("ready", "quote_not_found", None)
+    assert len(joke.fake.submits) == 1
+
+
+def test_p4_a_revised_transcript_flags_the_joke_and_moves_nothing(joke):
+    _make_joke(joke)
+    cards = joke.cards()
+    # The revised words put the setup's end 1.4 s later, past where the joke starts.
+    moved = [
+        *JOKE[:2],
+        (6.2, 8.2, "Hocam dedi ki."),
+        (8.4, 11.0, "Sorun beyninin içinde ot olması."),
+        *JOKE[3:],
+    ]
+    chain.pin_cut(joke.edit, cutaway_chain.KEEP, moved)
+    card = joke.every_cutaway()[0]
+    assert card["needs_review"] and card["active_take_id"]
+    assert joke.cards() == cards
+    assert len(joke.fake.submits) == 1
+
+
+def test_p4_a_joke_the_creator_dragged_before_the_setup_needs_review(joke):
+    card = _make_joke(joke)
+    index = joke.card_index(card["card_id"])
+    joke.edit_draft(
+        {"op": "patch_overlay", "overlay_index": index, "patch": {"start_s": 7.6, "end_s": 9.6}}
+    )
+    assert joke.every_cutaway()[0]["needs_review"]
+
+
+def test_p16_a_cut_that_brings_her_next_word_under_the_joke_needs_review(joke):
+    _make_joke(joke)
+    # The cut takes 1.3 s of the smile out: she speaks again at 9.7 s, under the joke to 10.6 s.
+    chain.pin_cut(joke.edit, [(0.0, 6.1), (7.1, 9.9), (11.2, chain.TAKE_S)], JOKE)
+    card = joke.every_cutaway()[0]
+    assert card["needs_review"] and card["active_take_id"]
+    assert len(joke.fake.submits) == 1
+
+
+def test_p10_another_version_of_a_joke_keeps_the_window_and_the_prompt(joke):
+    card = _make_joke(joke)
+    with sync_session() as db:
+        from app.models import CreationThread
+
+        thread = db.get(CreationThread, joke.edit.thread_id)
+        thread.state = {}  # the offer was trimmed away
+        db.commit()
+    offer = joke.ok("/quote", {"cutaway_id": card["cutaway_id"]})
+    assert (offer["start_s"], offer["length_s"]) == pytest.approx((8.6, 2.0))
+    second = joke.another(card["cutaway_id"])
+    assert _window(second) == pytest.approx(JOKE_WINDOW)
+    assert [r["payload"]["prompt"] for r in joke.fake.submits] == [cutaway_chain.JOKE_PROMPT] * 2
+    facts = [op.request_metadata["cutaway"] for op in joke.operations()]
+    assert [(f["mode"], f["prompt_version"]) for f in facts] == [
+        ("punchline", "cutaway-writer.v2")
+    ] * 2
+
+
+def test_p15_a_joke_chat_never_wrote_buys_nothing(joke):
+    offer = _joke_offer(joke, prompt="")
+    assert offer["start_s"] == pytest.approx(8.6)
+    assert joke.refused("", {**_card(offer), "digest": offer["digest"]}) == "joke_not_written"
+    assert joke.fake.submits == [] and joke.operations() == []
+
+
+def test_p12_the_caption_and_a_cue_sound_change_without_a_new_take(joke):
+    card = _make_joke(joke)
+    shown = [c["src_gcs_path"] for c in joke.cards()]
+    cues = chain.cues(chain.cut_clock(JOKE))
+    at = next(i for i, cue in enumerate(cues) if SETUP in cue["text"])
+    joke.set_variant(
+        caption_cues=[
+            {**c, "text": "Hocam dedi ki sorun beyninin içinde ot olması!"} if i == at else c
+            for i, c in enumerate(cues)
+        ]
+    )
+    joke.edit_draft({"op": "add_sfx", "effect_id": "sfx_pop", "at_s": JOKE_WINDOW[0], "gain": 1.0})
+    joke.edit_draft({"op": "patch_sfx", "sfx_index": 0, "gain": 0.0})
+    after = joke.every_cutaway()[0]
+    assert [c["src_gcs_path"] for c in joke.cards()] == shown
+    assert (after["active_take_id"], after["needs_review"]) == (card["active_take_id"], False)
+    second = joke.another(card["cutaway_id"])
+    assert second["active_take_id"] != card["active_take_id"]
+    (cue,) = joke.draft_payload()["sound_effects"]
+    assert (cue["at_s"], cue["gain"]) == (JOKE_WINDOW[0], 0.0)
+    assert len(joke.fake.submits) == 2
+
+
+def test_p11_the_joke_follows_a_pause_cut_onto_the_video_clock(joke):
+    offer = _joke_offer(joke)
+    assert offer["said_at_s"] == pytest.approx(7.9, abs=0.01)  # on the recording, before the cut
+    assert offer["start_s"] == pytest.approx(8.6)  # on the cut video
+
+
+def _drag(world, card: dict, start_s: float, end_s: float) -> None:  # noqa: ANN001
+    index = world.card_index(card["card_id"])
+    world.edit_draft(
+        {
+            "op": "patch_overlay",
+            "overlay_index": index,
+            "patch": {"start_s": start_s, "end_s": end_s},
+        }
+    )
+
+
+def _long_smile() -> list[tuple[float, float, str]]:
+    """The joke take with her next words 4.4 s after the setup: a long smile."""
+    return [*JOKE[:3], (14.0, 17.2, JOKE[3][2]), (17.4, 18.8, JOKE[4][2]), (19.0, 21.0, JOKE[5][2])]
+
+
+def test_p17_a_cut_before_the_setup_flags_the_joke_it_leaves_behind(monkeypatch, clip):
+    sentences = _long_smile()
+    world = cutaway_chain.start(monkeypatch, sentences=sentences)
+    try:
+        card = _make_joke(world)
+        assert (_window(card), card["needs_review"]) == (pytest.approx(JOKE_WINDOW), False)
+        # 2 s out before the setup: the setup now ends at 6.6 s and the card still starts at 8.6 s.
+        chain.pin_cut(world.edit, [(0.0, 4.0), (6.0, 6.1), (7.1, chain.TAKE_S)], sentences)
+        after = world.every_cutaway()[0]
+        assert _window(after) == pytest.approx(JOKE_WINDOW)
+        assert after["needs_review"] and after["active_take_id"]
+        assert len(world.fake.submits) == 1
+    finally:
+        cutaway_chain.finish(world)
+
+
+@pytest.mark.parametrize(
+    ("window", "flagged"),
+    [
+        ((8.8, 10.8), False),  # a little later: the joke still lands on the punchline
+        ((9.0, 11.0), True),  # later than that, it no longer does
+        ((8.55, 10.55), True),  # a hair before the setup's last word ends
+    ],
+)
+def test_p18_where_the_creator_drags_the_joke_decides_its_review(joke, window, flagged):
+    card = _make_joke(joke)
+    _drag(joke, card, *window)
+    after = joke.every_cutaway()[0]
+    assert (_window(after), after["needs_review"]) == (pytest.approx(window), flagged)
+
+
+def test_p19_another_version_of_a_joke_out_of_place_buys_nothing(joke):
+    card = _make_joke(joke)
+    quoted = joke.ok("/quote", {"cutaway_id": card["cutaway_id"]})  # before she drags it
+    _drag(joke, card, 7.6, 9.6)
+    assert joke.every_cutaway()[0]["needs_review"]
+    assert joke.refused("/quote", {"cutaway_id": card["cutaway_id"]}) == "joke_out_of_place"
+    sent = {"digest": quoted["digest"]}
+    assert joke.refused(f"/{card['cutaway_id']}/takes", sent) == "joke_out_of_place"
+    with reply_language_for("tr"):
+        assert "sohbet" in _message("joke_out_of_place").casefold()
+    after = joke.every_cutaway()[0]
+    assert (_window(after), after["needs_review"]) == ((7.6, 9.6), True)
+    assert len(joke.fake.submits) == 1
+
+
+def test_p19_a_version_chosen_or_finished_after_the_drag_keeps_the_review(joke):
+    card = _make_joke(joke)
+    second = joke.another(card["cutaway_id"])
+    joke.start_another(second)  # a third version is being made
+    _drag(joke, second, 7.6, 9.6)
+    joke.work()
+    assert joke.poll(second)["needs_review"]  # the third version took the card
+    chosen = joke.choose(joke.every_cutaway()[0], 0)
+    assert chosen["active_take_id"] == card["active_take_id"]
+    assert chosen["needs_review"]
+    assert len(joke.fake.submits) == 3
+
+
+def test_p20_a_joke_card_whose_offer_was_trimmed_buys_nothing(joke):
+    sent = cutaway_chain.offer_joke(joke)
+    with sync_session() as db:
+        from app.models import CreationThread
+
+        thread = db.get(CreationThread, joke.edit.thread_id)
+        thread.state = {}  # 20 newer offers on other words trimmed it away
+        db.commit()
+    offer = joke.ok("/quote", _card(sent))
+    assert (offer["cutaway_id"], offer["start_s"]) == (sent["cutaway_id"], pytest.approx(8.6))
+    assert joke.refused("", {**_card(offer), "digest": offer["digest"]}) == "joke_not_written"
+    assert joke.fake.submits == [] and joke.operations() == []
+
+
+def test_p21_a_word_timed_over_the_setups_end_leaves_no_room_for_the_joke(monkeypatch, clip):
+    # Her next word starts 20 ms before the setup's last word ends (an overlapping transcript),
+    # and a long pause follows it.
+    sentences = [*JOKE[:3], (9.58, 9.9, "Ama."), *JOKE[3:]]
+    world = cutaway_chain.start(monkeypatch, sentences=sentences)
+    try:
+        with pytest.raises(cutaways.CutawayRefused) as refused:
+            cutaway_chain.offer_joke(world)
+        assert refused.value.code == "punchline_too_short"
+        assert (world.fake.submits, world.drafts()) == ([], 0)
+    finally:
+        cutaway_chain.finish(world)
+
+
+def test_p22_a_build_that_cannot_name_its_card_is_asked_to_update(joke):
+    from app.services.client_protocol import CUTAWAY_CARD_ID_PROTOCOL
+
+    sent = cutaway_chain.offer_joke(joke)
+    joke.protocol = CUTAWAY_CARD_ID_PROTOCOL - 1
+    assert joke.call("/quote", _card(sent)).status_code == 426
+    assert joke.fake.submits == []

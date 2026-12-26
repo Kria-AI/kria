@@ -62,13 +62,16 @@ SaidAt = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 class QuoteBody(_Body):
+    """The words and their second, or a cutaway she has. With the words, ``cutaway_id`` is the
+    card's own id (KRI-1826): the card buys only the clip it names."""
+
     quote: Quote | None = None
     said_at_s: SaidAt | None = None
     cutaway_id: uuid.UUID | None = None
 
     @model_validator(mode="after")
     def _one(self) -> QuoteBody:
-        if (self.quote is None) == (self.cutaway_id is None):
+        if self.quote is None and self.cutaway_id is None:
             raise ValueError("Send the words or the cutaway")
         if self.said_at_s is not None and self.quote is None:
             raise ValueError("A cutaway has its place already")
@@ -82,6 +85,7 @@ class TakeBody(_Body):
 class MakeBody(TakeBody):
     quote: Quote
     said_at_s: SaidAt | None = None
+    cutaway_id: uuid.UUID | None = None  # the card's own id, as in `QuoteBody`
 
 
 class MoveBody(_Body):
@@ -208,6 +212,22 @@ def _message(code: str, reason: str | None = None) -> str:
             "Move it, take it out, or pick other words.",
             tr="Başka bir kart, sahne ya da klip çok yakın. "
             "Onu taşı, çıkar ya da başka sözler seç.",
+        ),
+        "punchline_too_short": lambda: say(
+            en="You speak again too soon after these words for a joke clip. "
+            "Pick words with a pause after them.",
+            tr="Bu sözlerden hemen sonra yeniden konuşuyorsun, şaka klibine yer yok. "
+            "Ardından bir duraklama olan sözleri seç.",
+        ),
+        "joke_not_written": lambda: say(
+            en="Kria has no idea for this joke yet. Ask for it in chat again.",
+            tr="Kria'nın bu şaka için henüz bir fikri yok. Sohbette yeniden iste.",
+        ),
+        "joke_out_of_place": lambda: say(
+            en="The joke no longer starts right after its words. "
+            "Move it there, or ask for it in chat again.",
+            tr="Şaka artık sözlerinin hemen ardından başlamıyor. "
+            "Onu oraya taşı ya da sohbette yeniden iste.",
         ),
         "video_ends": lambda: say(
             en="These words are too close to the end. Pick earlier words.",
@@ -410,6 +430,7 @@ async def make_cutaway(
             digest=body.digest,
             quote=body.quote,
             said_at_s=body.said_at_s,
+            cutaway_id=body.cutaway_id,
         ),
         buys=True,
     )

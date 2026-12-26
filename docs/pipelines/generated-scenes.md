@@ -1054,8 +1054,8 @@ the prompt, the model and its settings. No response holds a price.
 | Route | Body | Answer |
 | --- | --- | --- |
 | `GET` (the base path) | | `{"cutaways": [Cutaway]}`, oldest first. Changes nothing. |
-| `POST /quote` | `{"quote": "...", "said_at_s": 9.8}` or `{"cutaway_id": "..."}` | `Quote`. Pays for nothing. |
-| `POST` (the base path) | `{"quote": "...", "said_at_s": 9.8, "digest": "..."}` | `Cutaway`. "Make clip". |
+| `POST /quote` | `{"quote": "...", "said_at_s": 9.8, "cutaway_id": "..."}` or `{"cutaway_id": "..."}` | `Quote`. Pays for nothing. With the words, `cutaway_id` is the card's own id (optional; KRI-1826). |
+| `POST` (the base path) | `{"quote": "...", "said_at_s": 9.8, "cutaway_id": "...", "digest": "..."}` | `Cutaway`. "Make clip". |
 | `POST /{cutaway_id}/takes` | `{"digest": "..."}` | `Cutaway`. "Try another version". |
 | `POST /{cutaway_id}/poll` | `{"left_take_id": "...", "left_trim_s": 0.4}`, or none | `Cutaway`. Places a finished take. Send it every 3 s while `pending`. |
 | `POST /{cutaway_id}/takes/{take_id}/choose` | `{"left_take_id": "...", "left_trim_s": 0.4}`, or none | `Cutaway`. Shows this take. Never pays. |
@@ -1169,7 +1169,7 @@ waited for each other. Sending it again is safe: nothing is bought or undone twi
 app sends the same request again after `Retry-After` (1 s):
 `{"detail": "That project was being updated at the same time. Try again.", "code": "concurrent_update", "retryable": true, ...}`.
 
-The take's Visual is named by the quoted words. No route returns the prompt.
+The take's Visual is named by the quoted words. No route returns the prompt. A joke's prompt is shown in chat for her tone review: the prompt itself in English, or the writer's checked pitch in her language ("A joke after the punchline").
 
 The scene routes (`/creation-threads/{id}/scene-cards/{card_id}/...`) answer 409 `not_a_scene` for
 a cutaway's card. Operation routes from before cutaways never return a take, because older apps
@@ -1325,6 +1325,7 @@ on the editor after each move, and keeps both for a relaunch (`KRIA_GENERATED_ME
 | D25 | She trimmed a version and did not save, then a choice, Undo or another version takes it off the card, and the app is closed | Each move says where the editor shows that version, read after the edit is settled (C58). A reopened editor starts each version where the server kept it; in one session her own trim comes first. A drag past the 0.3 s shortest window sends the trim the editor kept |
 | D26 | She has unsaved edits on the clip's card and taps its Undo | The earlier version comes back in her window, with her edits and the trim she left on it |
 | D27 | She trims the version on the card with its handle, does not save, picks the other version, and the app is closed | Opened again, picking her version, or Undo, brings it back where she trimmed it. Lost when: the editor never tells the clip which version it shows, the lookup reads the saved card instead of her drag, the card's file is not found in her Visuals, the start sent is the window's instead of the file's, the reopened editor shows its own card instead of the server's, or the other version takes her trim |
+| D28 | A joke card and a clip card sit on the same words (KRI-1826) | Each card quotes and buys with its own `cutaway_id`, so it gets the clip it shows |
 
 ### Asking in chat (KRI-1822)
 
@@ -1381,3 +1382,93 @@ Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_ch
 | H21 | More than 20 stored offers, JSONB reload | The 20 newest offers stay | 0 |
 | H22 | Cut-video second within 1s of another recording second | The later word keeps its recording second | 0 |
 | H23 | A legacy offer with no `cutaway_offer_ids` entry, plus a newer listed offer | The listed offer stays newest | 0 |
+
+### A joke after the punchline (KRI-1826)
+
+A cutaway can also play right after a setup phrase, as a visual joke, while her real reaction
+follows it. The quote is the setup. `mode` is `cover` (the clip plays over the words, as above) or
+`punchline`. Only chat offers a joke: the routes take no `mode`. A joke and a cover over the same
+words are two cutaways, and the cutaway id names the mode. The phone's card sends its own
+`cutaway_id` with the words and the second (`QuoteBody`, `MakeBody`, protocol 80,
+`CUTAWAY_CARD_ID_PROTOCOL`), so a card buys only the clip its id names, whichever chat offered last.
+An id that names neither mode for those words is 409 `quote_changed`. Words without an id are
+covered; a `cutaway_id` alone keeps the mode of its first take. The clip routes and chat clips need
+protocol 80: an older build is asked to update (426). A joke is bought only with the prompt chat
+wrote: its take keeps that prompt and its writer's version, so another version uses both after the
+offer is gone, and a joke card whose offer is gone and has no take is 409 `joke_not_written`.
+
+- **Window.** One rule, `JokeWindow`, says where a joke may sit; placement, `needs_review`,
+  another version and chat's offer all read it. It starts when the setup's last word ends and stops
+  at her next word, and the clip runs at most 2 s (`JOKE_S`), so a silent smile after a long pause
+  stays on screen. Her next word is the word after the setup's last one in the transcript; one timed
+  to start before the setup ends starts when it ends. Nothing marks her first reaction frame: there
+  is no smile or laugh detector, and Whisper's "(laughing)" and the silence cut's soundful gaps are
+  not stored on the take. With no word after the setup it stops at the end of the speech or the next
+  card.
+- **Refusals.** Less than 1.5 s before her next word is 409 `punchline_too_short`, and the speaker
+  keeps playing. A card in the way is `no_room`, the end of the video `video_ends`, a setup the cut
+  removed `quote_not_found`.
+- **After every cut.** The window is read from the words again at placement. Once placed, the card
+  must start between 0.02 s before and 0.25 s after the setup's last word ends (`JOKE_EARLY_S`,
+  `JOKE_LATE_S`) and end before her next word. `needs_review` is set when the setup's words are cut
+  or reworded or the card no longer sits there: a cut before the setup leaves the card behind it, a
+  cut can bring her next word closer, or she drags the card. Dragging it a little later (up to
+  0.25 s) keeps it standing; further is flagged, and the card and the speaker's audio stay as she
+  put them. Nothing moves by itself. For a joke the window is checked against the rule every time,
+  so no version chosen or finished out of place clears `needs_review`.
+- **Another version.** Out of place, "Try another version" is 409 `joke_out_of_place` at quote and
+  at approval, and nothing is paid: she moves the card back after the words, or asks chat again.
+- **Layers.** The take is silent and holds no text. Her caption over the joke is the edit's own
+  caption cue, and a cue sound is a row of the edit's `sound_effects` lane. Changing either never
+  changes the take on the card.
+
+**Asking for a joke in chat.** The copilot adds `"mode":"punchline"` to `request_cutaway` when she
+asks for a joke clip right after a setup line, and quotes the setup. The turn quotes the joke's
+window as above and refuses `punchline_too_short` in her language. After the commit the prompt
+writer runs in `metaphor` mode (`prompts/cutaway_metaphor.txt`, `cutaway-writer.v2`): one
+nonliteral object and one action, no people and no text, plus a one-sentence `pitch` in her
+language. The turn says only that a joke will be written. A prompt that shows a person or part of
+one (a hand, an eye), a statue or a character, any writing (a sign, a word, letters, a speech
+bubble), a logo or a real name is rejected (`cutaway_prompt.joke_for`); a negated list such as "no
+person, face or hands" is the instruction, not a person. A failed or rejected joke is no joke: the
+literal template would illustrate the setup, not joke about it, so chat says it found no clean joke
+and posts no card. Otherwise chat posts, before the card, a status line with what fal gets in her
+language ("Here is the joke: ... Tap Make clip if the tone fits, or tell me what to change."): the
+prompt itself for an English speaker, else the pitch. The pitch passes the same checks, with
+Turkish and German words for a person or for writing; a pitch that fails them is no joke, never the
+English prompt shown to her. The checks cannot prove the pitch says exactly what the prompt says:
+the writer is asked to describe the same object and action. Rejecting the idea is asking again: the
+new offer's prompt is the one quoted, an older digest is `quote_changed`, and nothing is paid
+before Make clip.
+
+No cue sound is added by itself. A catalog sound needs `SOUND_EFFECTS_ENABLED` and a sound row the
+creator picks; she adds one in the editor or by asking chat (`add_sfx`), and mutes it there.
+
+Tests: `tests/services/test_cutaways_postgres.py`, "A visual joke timed to the punchline";
+`tests/kria/test_cutaway_chat_postgres.py` J1 to J7; `tests/agents/test_cutaway_prompt.py` M1 to
+M10; `tests/agents/test_cutaway_chat_ops.py` P6. Live lane harness: `python -m app.cli.verify_cutaways
+--scenario punchline-tr`.
+
+| # | What goes wrong | What must happen | Submits |
+| --- | --- | --- | --- |
+| P1 | The joke would start before the setup's last word | It starts when that word ends, on the cut video's clock | 1 |
+| P2 | She speaks again less than 1.5 s after the setup | 409 `punchline_too_short`, at quote and at approval; the speaker plays on | 0 |
+| P3 | The cut removes the setup, before or while the take is made | `quote_not_found`; a ready take waits in the list with that code | 0 or 1 |
+| P4 | A revised transcript moves the setup, or she drags the joke before it | `needs_review`; nothing moves | 1 |
+| P6 | No word follows the setup | The joke runs up to 2 s, to the end of the speech or the next card | 0 |
+| P7 | A cover clip over the same words, offered before or after the joke | Two cutaways, two ids; each card buys the clip its id names; words alone are covered; an id that is not these words is `quote_changed` | 0 or 1 |
+| P8 | A long smile after the setup | The joke is 2 s; the smile follows it | 1 |
+| P9 | The phone sends the words, the second and its card's id | That card's mode and the chat offer's prompt are used | 1 |
+| P10 | Another version of a joke, after the offer is gone | The same punchline window, prompt and writer version | 2 |
+| P11 | A pause cut before the setup | `said_at_s` on the recording, the window on the cut video | 0 |
+| P12 | Her caption over the joke changes, or a cue sound is muted | The same take stays on the card; no new take | 1 |
+| P13 | She rejects the idea at tone review and asks for another | A new pitch; the newest prompt is quoted; the older digest is `quote_changed` | 0 |
+| P14 | The writer's joke shows a person or text, or the writer fails | No card; chat asks what the clip should show | 0 |
+| P15 | A joke with no prompt from chat reaches Make clip | 409 `joke_not_written`; nothing is paid | 0 |
+| P16 | A later cut brings her next word under the joke | `needs_review`; nothing moves | 1 |
+| P17 | A cut before the setup leaves the placed joke behind it | `needs_review`; nothing moves | 1 |
+| P18 | She drags the joke 0.2 s later, 0.4 s later, or 0.05 s before the setup ends | Stands; `needs_review`; `needs_review` | 1 |
+| P19 | "Try another version" on a joke out of place, or a version chosen or finished there | 409 `joke_out_of_place` at quote and approval, nothing paid; `needs_review` stays | 1 or 3 |
+| P20 | A joke card whose offer was trimmed (20 newer offers) | 409 `joke_not_written` at Make clip; never a cover with the template | 0 |
+| P21 | Her next word is timed to start before the setup ends | 409 `punchline_too_short` | 0 |
+| P22 | A build before protocol 80 asks for a clip | 426 | 0 |

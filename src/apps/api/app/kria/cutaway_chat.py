@@ -13,6 +13,13 @@ The ask is no draft edit and never pays. A turn only starts an offer:
    the later quote digest stays stable, and posts one ``cutaway_offer`` event. Make clip is
    still the paid step.
 
+A joke (``mode: "punchline"``, KRI-1826) quotes the setup phrase and plays after it. The turn
+says a joke will be written; ``run`` asks the writer for a metaphor and posts, before the card, a
+status line for her tone review with what fal gets in her language (``cutaway_prompt.joke_for``:
+the prompt itself in English, else its checked pitch). A writer that finds no clean joke posts a
+sentence and no card. Rejecting the idea is asking again: the newest offer's prompt is the one
+quoted, and nothing is paid before Make clip.
+
 Gate (``view``): ``cutaways.available``, a Talking or Voiceover host, and ``cutaways.build_ok``
 on the sending build. Closed: no ``cutaway`` family and no ``cutaways`` section, so the
 copilot's prompt is what it was.
@@ -25,14 +32,15 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.cutaway_prompt import prompt_for, write_prompt
+from app.agents.cutaway_prompt import PROMPT_VERSION as WRITER_VERSION
+from app.agents.cutaway_prompt import prompt_for, write_joke, write_prompt
 from app.agents.editor_ops_v2.cutaway_chat import MAX_QUOTE_CHARS
 from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS, KriaTurnPlan
 from app.kria.reply_language import say
@@ -93,6 +101,7 @@ class OfferCutaway(BaseModel):
     said_at_s: float
     start_s: float
     idea: str = ""
+    mode: Literal["cover", "punchline"] = "cover"
 
 
 _ACTIONS = TypeAdapter(list[OfferCutaway])
@@ -341,7 +350,11 @@ def _footage_line(asset: FootageRow | PlanItemAsset) -> str:
 
 
 def _quote_sync(
-    owner_id: uuid.UUID, item_id: uuid.UUID, quote: str, said_at_s: float | None
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    quote: str,
+    said_at_s: float | None,
+    mode: str = "cover",
 ) -> Any:  # noqa: ANN401
     from app.database import sync_session  # noqa: PLC0415
 
@@ -354,7 +367,7 @@ def _quote_sync(
                 take = None
             if take is not None:
                 aligned = align_said_at(take, quote, said_at_s)
-        return quote_cutaway(db, owner_id, item_id, quote=quote, said_at_s=aligned)
+        return quote_cutaway(db, owner_id, item_id, quote=quote, said_at_s=aligned, mode=mode)
 
 
 def _too_long() -> str:
@@ -405,7 +418,7 @@ async def check(
         return CutawayTurn((), ())
     actions: list[OfferCutaway] = []
     sentences: list[str] = []
-    seen_quotes: set[tuple[str, float | None]] = set()
+    seen_quotes: set[tuple[str, float | None, str]] = set()
     for index, ask in enumerate(asks):
         if ask.get("op") != "request_cutaway":
             continue
@@ -414,14 +427,15 @@ async def check(
             sentences.append(_too_long())
             continue
         idea = ask.get("idea") or ""
-        key = (" ".join(str(quote).split()), ask.get("said_at_s"))
+        mode = ask.get("mode") or "cover"
+        key = (" ".join(str(quote).split()), ask.get("said_at_s"), mode)
         if key in seen_quotes:
             continue
         seen_quotes.add(key)
         footage = matching_footage(assets, quote, idea)
         try:
             offer = await asyncio.to_thread(
-                _quote_sync, owner_id, item_id, quote, ask.get("said_at_s")
+                _quote_sync, owner_id, item_id, quote, ask.get("said_at_s"), mode
             )
         except CutawayRefused as exc:
             sentences.append(_refusal(exc.code))
@@ -434,10 +448,19 @@ async def check(
                 said_at_s=offer.said_at_s,
                 start_s=offer.start_s,
                 idea=idea,
+                mode=mode,
             )
         )
         if footage is not None:
             sentences.append(_footage_line(footage))
+        if mode == "punchline":
+            sentences.append(
+                say(
+                    en="I'll write a joke clip for right after those words.",
+                    tr="Bu sözlerden hemen sonrası için bir şaka klibi yazacağım.",
+                )
+            )
+            continue
         sentences.append(
             say(
                 en="I can make a clip for those words. Tap Make clip when you want it.",
@@ -536,19 +559,33 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
                 await db.rollback()
                 continue
             await db.rollback()
-            written = await asyncio.to_thread(
-                write_prompt,
-                quote=action.quote,
-                idea=action.idea,
-                language=written_in,
-                creator_id=str(owner_id),
-            )
-            prompt = prompt_for(action.quote, written)
-            version = (
-                "cutaway-writer.v1"
-                if prompt != template_prompt(action.quote)
-                else "cutaway-template.v1"
-            )
+            pitch = None
+            if action.mode == "punchline":
+                joke = await asyncio.to_thread(
+                    write_joke,
+                    quote=action.quote,
+                    idea=action.idea,
+                    language=language,
+                    creator_id=str(owner_id),
+                )
+                if joke is None:
+                    outcomes.append(await _no_joke(db, thread_id, owner_id, action))
+                    continue
+                prompt, pitch, version = joke.prompt, joke.pitch, WRITER_VERSION
+            else:
+                written = await asyncio.to_thread(
+                    write_prompt,
+                    quote=action.quote,
+                    idea=action.idea,
+                    language=written_in,
+                    creator_id=str(owner_id),
+                )
+                prompt = prompt_for(action.quote, written)
+                version = (
+                    WRITER_VERSION
+                    if prompt != template_prompt(action.quote)
+                    else "cutaway-template.v1"
+                )
             rec = {
                 "offer_id": str(action.offer_id),
                 "cutaway_id": str(action.cutaway_id),
@@ -559,6 +596,7 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
                 "prompt": prompt,
                 "prompt_version": version,
                 "idea": action.idea,
+                **({"mode": action.mode, "pitch": pitch} if action.mode != "cover" else {}),
             }
             locked = (
                 await db.execute(
@@ -588,6 +626,21 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
                 STATE_KEY: offers,
                 STARTED_KEY: _trim_started(started_ids),
             }
+            if pitch is not None:
+                await _append_event(
+                    db,
+                    locked,
+                    role="assistant",
+                    event_type="status_update",
+                    content=say(
+                        en="Here is the joke: {pitch} Tap Make clip if the tone fits, "
+                        "or tell me what to change.",
+                        tr="Şaka şöyle: {pitch} Ton uyuyorsa Klip oluştur'a dokun, "
+                        "uymuyorsa neyi değiştireyim söyle.",
+                        pitch=pitch,
+                    ),
+                    client_event_id=f"cutaway_pitch:{action.offer_id}",
+                )
             await _append_event(
                 db,
                 locked,
@@ -608,3 +661,40 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
             outcomes.append("offered")
     log.info("cutaway_chat_actions", turn_id=str(turn_id), outcomes=outcomes)
     return outcomes
+
+
+async def _no_joke(
+    db: AsyncSession, thread_id: uuid.UUID, owner_id: uuid.UUID, action: OfferCutaway
+) -> str:
+    """The writer found no clean joke: say so once, and offer no card."""
+    from app.kria.runtime import _append_event  # noqa: PLC0415
+
+    locked = (
+        await db.execute(
+            select(CreationThread)
+            .where(CreationThread.id == thread_id, CreationThread.creator_id == owner_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if locked is None:
+        return "gone"
+    started_ids = [str(item) for item in ((locked.state or {}).get(STARTED_KEY) or [])]
+    if str(action.offer_id) in started_ids:
+        await db.rollback()
+        return "exists"
+    started_ids.append(str(action.offer_id))
+    locked.state = {**(locked.state or {}), STARTED_KEY: _trim_started(started_ids)}
+    await _append_event(
+        db,
+        locked,
+        role="assistant",
+        event_type="status_update",
+        content=say(
+            en="I could not find a clean joke for those words. Tell me what the clip should show.",
+            tr="Bu sözler için temiz bir şaka bulamadım. Klipte ne görünsün, söyle.",
+        ),
+        client_event_id=f"cutaway_pitch:{action.offer_id}",
+    )
+    await db.commit()
+    return "no_joke"

@@ -324,12 +324,18 @@ def _append(world: World, *, role: str, event_type: str, content: str, payload: 
         db.commit()
 
 
-def pin_cut(world: World, keep_segments: list[tuple[float, float]]) -> None:
+def pin_cut(
+    world: World,
+    keep_segments: list[tuple[float, float]],
+    sentences: list[tuple[float, float, str]] = SENTENCES,
+) -> None:
     """The finished video after a cleanup cut kept only ``keep_segments`` of the take: the pinned
     recipe plays them back to back, so every card on it is on the cut video's clock."""
     with sync_session() as db:
         job = db.get(Job, world.job_id, with_for_update=True)
-        job.assembly_plan = _pinned_plan(world.job_id, world.user_id, world.item_id, keep_segments)
+        job.assembly_plan = _pinned_plan(
+            world.job_id, world.user_id, world.item_id, keep_segments, sentences=sentences
+        )
         db.commit()
 
 

@@ -85,7 +85,7 @@ from tests.tasks.test_phone_subtitled_narrated_dispatch import _enable_beats, _s
 from tests.tasks.test_qendresa_caption_shape_worker import Q1_CAPTIONS, Q1_PROMPT, Q2_CAPTIONS
 
 CANVAS_RATIO = 1080.0 / 1920.0
-TALK_S = 80.0
+TALK_S = 80.0  # protocol-literal-ok: seconds of talk, not a protocol
 PROTOCOL = 40
 OVERLAY_TRACK = "subtitled-overlays"
 

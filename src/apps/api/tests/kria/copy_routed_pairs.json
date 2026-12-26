@@ -5080,13 +5080,13 @@
    "app/kria/brief_checks.py",
    "The title lands on a face; that is where the look you picked puts it",
    "Başlık bir yüzün üstüne denk geliyor; seçtiğin görünümde yeri orası"
-   ],
-   [
+  ],
+  [
    "app/kria/planner.py",
    "I couldn't write a title in your video's language just now. Type your own, or ask me to try again.",
    "Şu an videonun dilinde bir başlık yazamadım. Kendin yazabilir ya da tekrar denememi isteyebilirsin."
-   ],
-   [
+  ],
+  [
    "app/agents/editor_ops_v2/montage_captions.py",
    "Added captions to selected clips",
    "Seçilen kliplere altyazı eklendi"
@@ -5110,6 +5110,36 @@
    "app/kria/planner.py",
    "I kept your edit unchanged. Which clip should I caption first?",
    "Düzenlemeni değiştirmedim. Önce hangi klibe altyazı ekleyeyim?"
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "I'll write a joke clip for right after those words.",
+   "Bu sözlerden hemen sonrası için bir şaka klibi yazacağım."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "Here is the joke: {pitch} Tap Make clip if the tone fits, or tell me what to change.",
+   "Şaka şöyle: {pitch} Ton uyuyorsa Klip oluştur'a dokun, uymuyorsa neyi değiştireyim söyle."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "I could not find a clean joke for those words. Tell me what the clip should show.",
+   "Bu sözler için temiz bir şaka bulamadım. Klipte ne görünsün, söyle."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "You speak again too soon after these words for a joke clip. Pick words with a pause after them.",
+   "Bu sözlerden hemen sonra yeniden konuşuyorsun, şaka klibine yer yok. Ardından bir duraklama olan sözleri seç."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria has no idea for this joke yet. Ask for it in chat again.",
+   "Kria'nın bu şaka için henüz bir fikri yok. Sohbette yeniden iste."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The joke no longer starts right after its words. Move it there, or ask for it in chat again.",
+   "Şaka artık sözlerinin hemen ardından başlamıyor. Onu oraya taşı ya da sohbette yeniden iste."
   ]
  ],
  "retired": [

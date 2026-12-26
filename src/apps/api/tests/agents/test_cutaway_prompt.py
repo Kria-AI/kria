@@ -9,6 +9,21 @@ Failure list:
   W6 Arda Güler and LeBron James never reach the stored prompt or the backup template.
   W8 a capitalised ordinary word in the quote does not reject a prompt that uses it (KRI-1920).
   W9 the backup template keeps places, days, teams and all-caps words as spoken (KRI-1920).
+
+Metaphor mode, a visual joke after a setup phrase (KRI-1826):
+  M1 one nonliteral object and one action, no people and no text, is kept with its pitch.
+  M2 a person in the prompt rejects it; "no people" does not.
+  M3 text or a logo rejects it.
+  M4 a writer failure or a rejected joke is no joke: never the literal template.
+  M5 EN and TR hand-written metaphor answers replay with a pitch.
+  M6 the metaphor instructions name the setup and forbid people and text.
+  M7 the tone review shows what fal gets in her language: the prompt itself in English, else
+     the pitch, which passes the same checks as the prompt; an unusable pitch is no joke, never
+     the English prompt shown to a Turkish or German speaker.
+  M8 shown text rejects the joke: a sign, a word, letters, a subtitle, a speech bubble.
+  M9 a body part, a statue or a cartoon character rejects the joke; a head-shaped object does not.
+  M10 a negated list ("no person, face or hands", "without any human figures") is the
+      instruction, not a person; "no people, a man waves" still shows a man.
 """
 
 from __future__ import annotations
@@ -21,8 +36,10 @@ from app.agents.cutaway_prompt import (
     CutawayPromptAgent,
     CutawayPromptInput,
     CutawayPromptOutput,
+    joke_for,
     prompt_for,
     sanitize_prompt,
+    write_joke,
     write_prompt,
 )
 from app.services.cutaways import template_prompt
@@ -195,3 +212,187 @@ def test_the_writer_prompt_names_the_quote_and_the_language():
         CutawayPromptInput(quote=QUOTE, idea="a dribble", language="tr")
     )
     assert QUOTE in prompt and "a dribble" in prompt and "tr" in prompt
+
+
+SETUP = "beyninin içinde ot olması"
+GRASS = (
+    "A small glass jar shaped like a head sits on a wooden table; bright green grass sprouts "
+    "out of its open top and sways. Static close shot, soft window light, vertical framing, "
+    "no people, no text."
+)
+
+
+def test_m1_a_clean_metaphor_is_kept_with_its_pitch():
+    joke = joke_for(SETUP, GRASS, "Kafa şeklinde bir kavanozdan çimen fışkırıyor.", "tr")
+    assert joke is not None
+    assert (joke.prompt, joke.pitch) == (GRASS, "Kafa şeklinde bir kavanozdan çimen fışkırıyor.")
+
+
+@pytest.mark.parametrize(
+    "who", ["a man", "a woman", "someone", "a young player", "two people", "his hand"]
+)
+def test_m2_a_person_rejects_the_joke(who):
+    prompt = (
+        f"Close shot of {who} next to a glass jar shaped like a head as grass sprouts from it, "
+        "soft window light, vertical framing, no text."
+    )
+    assert joke_for(SETUP, prompt, "pitch") is None
+
+
+def test_m3_text_or_a_logo_rejects_the_joke():
+    signed = GRASS.replace("no people, no text.", "no people, a title card reads BRAIN.")
+    assert joke_for(SETUP, signed, "pitch") is None
+    assert joke_for(SETUP, GRASS + " Nike logo on the jar.", "pitch") is None
+
+
+def test_m4_a_failed_or_rejected_joke_is_no_joke(monkeypatch):
+    def boom(*_a, **_k):  # noqa: ANN001
+        raise RuntimeError("no model")
+
+    monkeypatch.setattr("app.agents.cutaway_prompt.CutawayPromptAgent.run", boom)
+    assert write_joke(quote=SETUP) is None
+    monkeypatch.setattr(
+        "app.agents.cutaway_prompt.CutawayPromptAgent.run",
+        lambda self, input, ctx=None: CutawayPromptOutput(prompt="A man laughing.", pitch="x"),  # noqa: A002, ARG005
+    )
+    assert write_joke(quote=SETUP) is None
+
+
+def test_m4_the_writer_is_asked_for_a_metaphor(monkeypatch):
+    seen = {}
+
+    def capture(self, input, ctx=None):  # noqa: ANN001, A002
+        seen["mode"] = input.mode
+        return CutawayPromptOutput(prompt=GRASS, pitch="Çimen fışkıran bir kavanoz.")
+
+    monkeypatch.setattr("app.agents.cutaway_prompt.CutawayPromptAgent.run", capture)
+    joke = write_joke(quote=SETUP, language="tr")
+    assert seen == {"mode": "metaphor"}
+    assert joke is not None and joke.prompt == GRASS
+
+
+def test_m5_hand_written_metaphor_answers_replay_with_a_pitch():
+    metaphors = [p for p in FIXTURES if load_fixture(p).input.get("mode") == "metaphor"]
+    assert {p.stem for p in metaphors} == {"cutaway_metaphor_en", "cutaway_metaphor_tr"}
+    for path in metaphors:
+        fixture = load_fixture(path)
+        result = run_eval(fixture)
+        assert result.error is None, result.error
+        out, language = result.output, fixture.input["language"]
+        joke = joke_for(fixture.input["quote"], out["prompt"], out["pitch"], language)
+        assert joke is not None and joke.pitch
+
+
+def test_m6_the_metaphor_instructions_forbid_people_and_text():
+    prompt = CutawayPromptAgent(None).render_prompt(
+        CutawayPromptInput(quote=SETUP, idea="grass in the brain", language="tr", mode="metaphor")
+    )
+    assert SETUP in prompt and "grass in the brain" in prompt
+    assert "no people" in prompt.lower() and "no text" in prompt.lower()
+    assert "pitch" in prompt
+    cover = CutawayPromptAgent(None).render_prompt(CutawayPromptInput(quote=SETUP))
+    assert "pitch" not in cover
+
+
+@pytest.mark.parametrize(
+    "pitch",
+    [
+        "Messi'nin kafasından çimen çıkıyor.",
+        "Nike logolu bir kavanozdan çimen çıkıyor.",
+        "Bir adamın kafasından çimen çıkıyor.",
+        "Kavanozun üstünde BEYİN yazısı parlıyor.",
+        "",
+    ],
+)
+def test_m7_an_unusable_pitch_is_no_joke_for_a_turkish_speaker(pitch):
+    assert joke_for(SETUP, GRASS, pitch, "tr") is None
+
+
+@pytest.mark.parametrize(
+    "pitch", ["Ein Mann gießt ein Glas voller Gras.", "Auf dem Glas steht das Wort GRAS."]
+)
+def test_m7_an_unusable_pitch_is_no_joke_for_a_german_speaker(pitch):
+    assert joke_for(SETUP, GRASS, pitch, "de") is None
+
+
+@pytest.mark.parametrize(
+    ("language", "pitch"),
+    [
+        ("tr", "Masadaki kafa şeklinde cam bir kavanozdan yemyeşil çimenler fışkırıyor."),
+        ("de", "Aus einem Glas in Kopfform auf dem Tisch sprießt grünes Gras."),
+    ],
+)
+def test_m7_a_clean_pitch_in_her_language_is_what_she_reviews(language, pitch):
+    joke = joke_for(SETUP, GRASS, pitch, language)
+    assert joke is not None and (joke.prompt, joke.pitch) == (GRASS, pitch)
+
+
+@pytest.mark.parametrize("language", ["en", "en-US", ""])
+def test_m7_an_english_speaker_reviews_the_prompt_fal_gets(language):
+    joke = joke_for(SETUP, GRASS, "A jar with Messi's hair.", language)
+    assert joke is not None and joke.pitch == GRASS == joke.prompt
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        "A neon sign spelling BRAIN glows behind it, no people.",
+        "The word GRASS is written on the jar, no people.",
+        "Big letters on the jar read OT, no people.",
+        "A subtitle at the bottom says 'ot', no people.",
+        "A speech bubble pops up with words, no people.",
+        "A label with text on the jar, no people.",
+    ],
+)
+def test_m8_text_in_the_picture_rejects_the_joke(shown):
+    base = GRASS.replace(" no people, no text.", "")
+    assert joke_for(SETUP, f"{base} {shown}", "pitch") is None
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Fingers tap a glass jar full of grass, no text.",
+        "An arm reaches in and waters a jar of grass, no text.",
+        "A giant eye blinks inside a grass jar, no text.",
+        "A marble statue of a thinker with grass sprouting from its head, no text.",
+        "A cartoon character with grass for hair, no text.",
+        "Close shot of a jar of grass, a man waves behind it, no people, no text.",
+        "A jar of grass on a table, no people, a man waves behind it, no text.",
+    ],
+)
+def test_m9_a_body_part_statue_or_character_rejects_the_joke(prompt):
+    assert joke_for(SETUP, prompt, "pitch") is None
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "no people, no text.",
+        "no person, face or hands, no text.",
+        "no person, face, body, hand or silhouette, no text.",
+        "no people or faces, no text.",
+        "without any human figures, no text.",
+        "eye-level shot, no people, no text.",
+    ],
+)
+def test_m10_a_negated_list_is_the_instruction_not_a_person(ending):
+    base = GRASS.replace("no people, no text.", ending)
+    joke = joke_for(SETUP, base, "pitch")
+    assert joke is not None and joke.prompt == base
+
+
+def test_m10_the_golden_metaphors_and_the_prompt_files_own_example_are_kept():
+    example = (
+        "A head-shaped glass jar with grass sprouting out of it sways on a table. One continuous "
+        "vertical shot, simple background, no people, no text."
+    )
+    assert joke_for(SETUP, example, "pitch") is not None
+    for path in FIXTURES:
+        fixture = load_fixture(path)
+        if fixture.input.get("mode") == "metaphor":
+            out = fixture.output
+            joke = joke_for(
+                fixture.input["quote"], out["prompt"], out["pitch"], fixture.input["language"]
+            )
+            assert joke is not None, path.stem

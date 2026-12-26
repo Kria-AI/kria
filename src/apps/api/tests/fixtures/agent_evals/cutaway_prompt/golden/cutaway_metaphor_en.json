@@ -1,0 +1,20 @@
+{
+  "agent": "nova.plan.cutaway_prompt",
+  "prompt_version": "cutaway-writer.v2",
+  "input": {
+    "quote": "grass growing inside your brain",
+    "idea": "a lawn in a head",
+    "language": "en",
+    "mode": "metaphor"
+  },
+  "raw_text": "{\"prompt\": \"A clear glass jar shaped like a human head stands on a white table; a small green lawn sprouts out of its open top and grows taller. Static close shot, soft daylight, plain background, vertical framing, no people, no text.\", \"pitch\": \"A head-shaped glass jar on a table sprouts a small lawn that keeps growing.\"}",
+  "output": {
+    "prompt": "A clear glass jar shaped like a human head stands on a white table; a small green lawn sprouts out of its open top and grows taller. Static close shot, soft daylight, plain background, vertical framing, no people, no text.",
+    "pitch": "A head-shaped glass jar on a table sprouts a small lawn that keeps growing."
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "EN visual joke after a setup phrase. HAND-WRITTEN answer, not recorded model output (KRI-1826)."
+  },
+  "prompt_sha": "b0ebd4c6ff0cc4b7"
+}

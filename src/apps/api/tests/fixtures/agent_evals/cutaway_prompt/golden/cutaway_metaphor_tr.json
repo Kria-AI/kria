@@ -1,0 +1,20 @@
+{
+  "agent": "nova.plan.cutaway_prompt",
+  "prompt_version": "cutaway-writer.v2",
+  "input": {
+    "quote": "beyninin içinde ot olması",
+    "idea": "beyninden çimen çıksın",
+    "language": "tr",
+    "mode": "metaphor"
+  },
+  "raw_text": "{\"prompt\": \"A clear glass jar shaped like a human head sits on a wooden table; bright green grass bursts out of its open top and sways. Static close shot, soft window light, plain background, vertical framing, no people, no text.\", \"pitch\": \"Masadaki kafa şeklinde cam bir kavanozun içinden yemyeşil çimenler fışkırıyor.\"}",
+  "output": {
+    "prompt": "A clear glass jar shaped like a human head sits on a wooden table; bright green grass bursts out of its open top and sways. Static close shot, soft window light, plain background, vertical framing, no people, no text.",
+    "pitch": "Masadaki kafa şeklinde cam bir kavanozun içinden yemyeşil çimenler fışkırıyor."
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "TR visual joke after a setup phrase. HAND-WRITTEN answer, not recorded model output (KRI-1826)."
+  },
+  "prompt_sha": "147b945de9bbd27e"
+}
