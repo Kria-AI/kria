@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.106.0] - 2026-12-26
+
+### Changed
+- fix(ios): a Save that rebuilds the editor preview holds the last frame (KRI-1849) (#2834) <!-- release-pr: 2834 -->
+
 ## [0.92.105.0] - 2026-12-25
 
 ### Fixed
