@@ -98,6 +98,7 @@ from app.routes.waitlist import get_real_ip
 from app.schemas.clip_understanding import SpeechSegment
 from app.schemas.edit_proposal import MAX_PROPOSAL_DURATION_S
 from app.schemas.guided_edit_revision import (
+    CLIP_SOUND_FIELDS,
     GUIDED_EDITOR_LANES,
     MAX_GUIDED_EDITOR_TEXT_ELEMENTS,
     MAX_GUIDED_EDITOR_TOMBSTONES,
@@ -10588,6 +10589,7 @@ def _guided_v2_slot_rows(
                     else {}
                 ),
                 **({"muted": True} if segment.get("source_audio_muted") else {}),
+                **{key: segment[key] for key in CLIP_SOUND_FIELDS if segment.get(key) is not None},
                 # KRI-828: the slot's last frame holds for these seconds (inside duration_s).
                 # ``freeze_frame_s`` is that frame's source time: editor trims never rewrite
                 # it, so the preview holds the same frame Save keeps (the hold absorbs a trim
@@ -12052,7 +12054,13 @@ def require_guided_story_editor_commit(
             )
         wants_camera_audio = (
             payload.mix is not None and payload.mix.original_level is not None
-        ) or any(slot.muted for slot in payload.timeline_slots or [])
+        ) or any(
+            slot.muted
+            or slot.source_audio_volume not in (None, 1)
+            or slot.audio_fade_in
+            or slot.audio_fade_out
+            for slot in payload.timeline_slots or []
+        )
         if wants_camera_audio and variant.get("render_destination") != "device":
             # Only the phone compiler plays the footage's sound at a creator-set level;
             # a cloud render would accept the Save and silently ignore it.

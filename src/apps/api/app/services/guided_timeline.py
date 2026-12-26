@@ -18,7 +18,7 @@ from typing import Any
 
 from app.agents._schemas.text_element import CAPTION_CUE_SOURCE
 from app.schemas.editor_window import below_editor_minimum, snap_to_editor_minimum
-from app.schemas.guided_edit_revision import MAX_GUIDED_EDITOR_TOMBSTONES
+from app.schemas.guided_edit_revision import CLIP_SOUND_FIELDS, MAX_GUIDED_EDITOR_TOMBSTONES
 from app.services.editor_limits import MOTION_FPS
 
 GUIDED_FPS = float(MOTION_FPS)
@@ -273,6 +273,15 @@ def build_guided_segments(
             )
         if muted:
             segment["source_audio_muted"] = True
+        # Volume and fades follow the creator's own timeline (`phone_authored_timeline`), not
+        # the mute above: the row says all of it, and a key it leaves out is the default. The
+        # phone's Undo restores the row as it was, without the keys, so keeping the saved
+        # value here would bring back the edit she took back. A photo has no sound.
+        if source.get("kind") == "video":
+            for key in CLIP_SOUND_FIELDS:
+                value = getattr(slot, key, None)
+                if value is not None:
+                    segment[key] = float(value)
         if freeze_hold and playback_rate == 1.0 and not preserve_window:
             segment["freeze_hold_s"] = freeze_hold
         elif freeze_hold:

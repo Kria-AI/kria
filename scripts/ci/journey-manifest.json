@@ -5098,6 +5098,15 @@
         "src/apps/api/app/services/editor_empty_drafts.py",
         "src/apps/api/tests/kria/test_guided_own_song_save_postgres.py"
       ]
+    },
+    {
+      "id": "guided-own-song-clip-sound",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_guided_own_song_clip_sound_postgres.py",
+      "paths": [
+        "src/apps/api/app/services/guided_timeline.py",
+        "src/apps/api/tests/kria/test_guided_own_song_clip_sound_postgres.py"
+      ]
     }
   ]
 }

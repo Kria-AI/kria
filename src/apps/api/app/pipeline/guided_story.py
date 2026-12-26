@@ -243,6 +243,17 @@ class GuidedStoryMoment(BaseModel):
     # The creator silenced this moment's own (camera) sound in the editor. Omitted when
     # unset so every stored plan keeps its exact dump. Honoured by the phone compiler.
     source_audio_muted: bool | None = Field(default=None, exclude_if=lambda value: not value)
+    # How loud this moment's own sound is (0 is silent, a real value) and its fades in seconds.
+    # Omitted when unset so every stored plan keeps its exact dump.
+    source_audio_volume: float | None = Field(
+        default=None, ge=0, le=2, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
+    audio_fade_in: float | None = Field(
+        default=None, ge=0, le=60, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
+    audio_fade_out: float | None = Field(
+        default=None, ge=0, le=60, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
     # KRI-942: parts of this moment's own sound the creator turned off in chat ("no sound from
     # 5 to 8 seconds"), as (start, end) in the clip's SOURCE seconds, so a later trim keeps the
     # same footage silent. The phone compiler turns them into recipe mute windows. Omitted when
@@ -3649,6 +3660,7 @@ def compile_guided_runtime_plan(
     """
 
     from app.schemas.guided_edit_revision import (
+        CLIP_SOUND_FIELDS,
         GuidedEditorSource,
         normalize_guided_editor_revision,
     )
@@ -3811,6 +3823,7 @@ def compile_guided_runtime_plan(
                         else {}
                     ),
                     **({"source_audio_muted": True} if segment.get("source_audio_muted") else {}),
+                    **{key: segment.get(key) for key in CLIP_SOUND_FIELDS},
                     # KRI-828: the segment owns its freeze; never inherit a base moment's.
                     "freeze_hold_s": (
                         float(segment["freeze_hold_s"]) if segment.get("freeze_hold_s") else None
