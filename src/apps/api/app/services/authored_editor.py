@@ -580,7 +580,7 @@ def resolve_authored_phone_slots(
             except (ValueError, AttributeError):
                 client_occurrence_id = False
             # The server names a scene clip after its Visual when it places one in a draft.
-            if 0 <= slot.clip_index < len(catalog):
+            if slot.clip_index is not None and 0 <= slot.clip_index < len(catalog):
                 media_id = catalog[slot.clip_index].get("media_id")
                 client_occurrence_id |= media_id in scene_sources(
                     variant
