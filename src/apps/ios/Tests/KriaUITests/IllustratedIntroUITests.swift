@@ -6,11 +6,11 @@ import XCTest
 final class IllustratedIntroUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    private func launch(_ environment: [String: String] = ["KRIA_EDITOR_INTRO": "1"], language: String? = nil, textSize: String? = nil) -> XCUIApplication {
+    private func launch(language: String? = nil, textSize: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-scene-trim"]
         if let language { app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", "\(language)_\(language.uppercased())"] }
-        app.launchEnvironment = ["UI_TEST_REDUCE_MOTION": "1"].merging(environment) { $1 }
+        app.launchEnvironment = ["UI_TEST_REDUCE_MOTION": "1", "KRIA_EDITOR_INTRO": "1"]
         if let textSize { app.launchEnvironment["UI_TEST_DYNAMIC_TYPE_SIZE"] = textSize }
         app.launch()
         return app
@@ -85,14 +85,6 @@ final class IllustratedIntroUITests: XCTestCase {
             type(title, into: "title", in: app)
             type(subtitle, into: "subtitle", in: app)
         }
-    }
-
-    /// P12: without the server's yes there is no way to an intro.
-    func testP12WithoutTheServersYesNothingIsOffered() {
-        let app = launch([:])
-        openVisuals(app)
-        XCTAssertFalse(app.buttons["native-editor-open-intro"].exists)
-        shot(app, "intro-off")
     }
 
     /// P2, P7, P10: she chooses the place, sees the price before the button that pays, adds the finished clip herself, and

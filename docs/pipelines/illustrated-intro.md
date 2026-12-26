@@ -125,8 +125,8 @@ talks to the routes and `IllustratedIntroPanel` shows them. The panel opens from
 intro") and from the intro's own moment ("Intro settings"). Title, subtitle, stars, sound, framing and
 colors are changed in the moment ([`video-groups.md`](video-groups.md), "The inspector").
 
-What can go wrong, written before its tests. `IllustratedIntroTests` has the case for P1 to P9,
-`IllustratedIntroUITests` for P10 to P12.
+What can go wrong, written before its tests. `IllustratedIntroTests` has the case for P1 to P10 and
+P12, `IllustratedIntroUITests` for P2, P7, P10 and P11 on the screen.
 
 - **P1.** The app sends a body the server does not take, or cannot read an answer.
 - **P2.** A clip is ordered before its price was on screen, or at the price of an earlier request.

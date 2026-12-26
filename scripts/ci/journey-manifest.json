@@ -5119,7 +5119,6 @@
         "KriaTests/IllustratedIntroTests/testTheFirstPictureIsCutAsTheServerCutsIt",
         "KriaTests/IllustratedIntroTests/testP9TheColorsBelongToTheRowTheServerColored",
         "KriaTests/IllustratedIntroTests/testP9OnlyTheIntroIsColoredInTheExportedVideo",
-        "KriaUITests/IllustratedIntroUITests/testP12WithoutTheServersYesNothingIsOffered",
         "KriaUITests/IllustratedIntroUITests/testP2P7P10AnIntroIsPricedMadeAddedAndSwitched",
         "KriaUITests/IllustratedIntroUITests/testP11TheLargestTurkishTextKeepsEveryActionReachable"
       ],
