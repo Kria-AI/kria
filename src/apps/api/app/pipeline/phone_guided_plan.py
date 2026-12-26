@@ -917,7 +917,15 @@ def compile_phone_guided_plan(
                 dim=row_dim(moment),
                 # The creator silenced this occurrence's own sound; a default clip stays
                 # byte-identical (volume unset).
-                **({"volume": 0.0} if moment.source_audio_muted else {}),
+                **(
+                    {"volume": 0.0}
+                    if moment.source_audio_muted
+                    else {"volume": moment.source_audio_volume}
+                    if moment.source_audio_volume is not None
+                    else {}
+                ),
+                audio_fade_in=moment.audio_fade_in,
+                audio_fade_out=moment.audio_fade_out,
             )
         )
         cursor = moment.output_end_s
