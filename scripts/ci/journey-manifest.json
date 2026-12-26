@@ -5080,6 +5080,27 @@
       ]
     },
     {
+      "id": "kri-1828-clip-grade",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_clip_grades_postgres.py tests/kria/test_capability_matrix.py",
+      "xctests": [
+        "KriaTests/ClipGradeCompositionTests/test3And4EveryGradeDrawsTheFixtureColours",
+        "KriaTests/ClipGradeCompositionTests/test2And3OnlyTheGradedClipChangesInThePreviewAndInTheExport",
+        "KriaTests/ClipGradeCompositionTests/test1AnUngradedClipRendersAndEncodesAsBefore",
+        "KriaTests/ClipGradeCompositionTests/test5AGradedSpeakerKeepsTheirCutOut",
+        "KriaTests/ClipGradeCompositionTests/test6ALivePreviewTakesAGradeWithoutARebuild",
+        "KriaTests/ClipGradeCompositionTests/testAGradeOutOfRangeOrThatChangesNothingIsRefused"
+      ],
+      "paths": [
+        "docs/pipelines/clip-grade.md",
+        "src/apps/api/app/services/clip_grades.py",
+        "src/apps/api/tests/kria/test_clip_grades_postgres.py",
+        "src/apps/api/tests/fixtures/clip_grade_v1.json",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/ClipGrade.swift",
+        "src/apps/ios/Tests/KriaTests/ClipGradeCompositionTests.swift"
+      ]
+    },
+    {
       "id": "kri-1827-cut-effect",
       "needs_native": false,
       "api_tests": "tests/kria/test_cut_effects_postgres.py",
