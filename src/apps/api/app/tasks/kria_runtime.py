@@ -3072,6 +3072,18 @@ def _complete_draft_turn(
                     if generated_overlay_pool.enabled_for(variant, thread.creator_id)
                     else []
                 )
+            if any(op.get("op") == "patch_group_child" for op in arguments.operations):
+                from app.services import effect_group_inspector  # noqa: PLC0415
+
+                pool_assets = {
+                    **(pool_assets or {}),
+                    **effect_group_inspector.hidden_pool(
+                        db,
+                        thread.creator_id,
+                        item.id,
+                        editor_base.projected.get("effect_groups") or [],
+                    ),
+                }
             compiled = compile_editor_ops(
                 job,
                 editor_base.projected,

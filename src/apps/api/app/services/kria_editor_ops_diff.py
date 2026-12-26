@@ -279,6 +279,7 @@ class BeforeState(NamedTuple):
     sfx: list[dict[str, Any]]
     overlays: list[dict[str, Any]] = []  # noqa: RUF012 - NamedTuple default, never mutated
     split_screen_sections: tuple[dict[str, Any], ...] = ()
+    effect_groups: tuple[dict[str, Any], ...] = ()
 
 
 def _slot_key(row: dict[str, Any]) -> str:
@@ -311,7 +312,37 @@ def snapshot_before(state: Any) -> BeforeState:
             ]
         ),
         split_screen_sections=tuple(copy.deepcopy(getattr(state, "split_screen_sections", []))),
+        effect_groups=tuple(copy.deepcopy(getattr(state, "effect_groups", []))),
     )
+
+
+def _moment_entries(
+    before: Iterable[dict[str, Any]], after: Iterable[dict[str, Any]]
+) -> list[DiffEntry]:
+    """What changed in a moment's record and in none of its rows (KRI-1819). A row's own change is
+    announced by its lane."""
+
+    def parts(groups: Iterable[dict[str, Any]]) -> dict[tuple[str, str], Any]:
+        told = {}
+        for group in groups:
+            for child in group.get("children") or []:
+                name = f"{group['id']}/{child['id']}"
+                others = {
+                    key: words
+                    for key, words in (child.get("texts") or {}).items()
+                    if key != group.get("locale")
+                }
+                told[name, "grade"] = child.get("grade")
+                told[name, "framing"] = child.get("framing")
+                told[name, "texts"] = others or None
+        return told
+
+    was, now = parts(before), parts(after)
+    return [
+        DiffEntry("moment", key, (DiffTarget(name, "moment", None, "", was[name, key], value),))
+        for (name, key), value in now.items()
+        if (name, key) in was and was[name, key] != value
+    ]
 
 
 # ---------------------------------------------------------------------------- diff
@@ -915,6 +946,10 @@ def diff_compiled_state(
         ),
         ("speaker_background", lambda: _background_entries(job, variant, state)),
         ("color_moments", lambda: _color_moment_entries(state)),
+        (
+            "effect_groups",
+            lambda: _moment_entries(before.effect_groups, getattr(state, "effect_groups", [])),
+        ),
     ]
     for name, build in lanes:
         try:
@@ -1380,6 +1415,15 @@ _LANE_WORDS = {
     "user_song.window": ("Changed where your song plays", "Şarkının çalan kısmı değişti"),
     "layers.order": ("Changed which picture is on top", "Hangi görselin üstte olduğu değişti"),
     "color_moments.changed": ("Changed the colour moments", "Renk anları değişti"),
+    "moment.grade": ("Changed the colours of a moment", "Bir anın renkleri değişti"),
+    "moment.framing": (
+        "Changed how the picture of a moment is framed",
+        "Bir anın görselinin kadrajı değişti",
+    ),
+    "moment.texts": (
+        "Changed a moment's words in another language",
+        "Bir anın başka dildeki yazısı değişti",
+    ),
     "video.orientation": ("Changed the video's shape", "Videonun biçimi değişti"),
     "video.landscape_fit": (
         "Changed how sideways clips fill the frame",

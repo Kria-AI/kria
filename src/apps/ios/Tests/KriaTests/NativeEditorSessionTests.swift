@@ -9890,6 +9890,9 @@ final class NativeEditorSessionTests: XCTestCase {
         let older = try XCTUnwrap(edit.fake.authoritativeVariant)
         try await publish(edit)
         await pollAdopts(edit)
+        // A reload gives way to a newer preview build, so the one the publication started has to be up first.
+        let ready = await waitUntil(timeout: .seconds(15)) { edit.session.sourcePreviewState == .ready }
+        XCTAssertTrue(ready, "setup: the preview of the published video is up (\(edit.session.sourcePreviewState))")
         // The reload's read reached a server replica, or left the server, before the publication.
         edit.fake.editorVariantScript = [.success(older)]
         XCTAssertTrue(edit.session.reloadLatestAfterPreviewConflict(APIError.baselineConflict), "setup: the reload starts")
@@ -12479,7 +12482,19 @@ final class EditorCommitSpy: KriaAPIClient {
         if let draftError { throw draftError }
         return draftSnapshot
     }
-    func writeDraft(threadID: UUID, snapshot: [String: JSONValue], expectedRevision: Int, etag: String) async throws -> DraftSnapshot { throw APIError.unsupported }
+    /// KRI-1817: true stores a written draft as the next head, as the server does.
+    var storesDrafts = false
+    private(set) var writtenDrafts: [[String: JSONValue]] = []
+    func writeDraft(threadID: UUID, snapshot: [String: JSONValue], expectedRevision: Int, etag: String) async throws -> DraftSnapshot {
+        guard storesDrafts else { throw APIError.unsupported }
+        guard expectedRevision == draftSnapshot.draftRevision, etag == draftSnapshot.etag else { throw APIError.conflict }
+        writtenDrafts.append(snapshot)
+        let head = draftSnapshot
+        draftSnapshot = DraftSnapshot(draftID: head.draftID + "+", itemID: head.itemID, variantKey: head.variantKey, draftRevision: head.draftRevision + 1,
+            snapshotHash: head.snapshotHash + "+", etag: head.etag + "+", baseJobID: head.baseJobID, baseGenerationID: head.baseGenerationID,
+            snapshot: snapshot, canUndo: true, createdAt: .now, headCurrent: head.headCurrent)
+        return draftSnapshot
+    }
     func openJobInEditor(jobID: UUID) async throws -> OpenInEditorResponse {
         openCallCount += 1
         openedJobID = jobID

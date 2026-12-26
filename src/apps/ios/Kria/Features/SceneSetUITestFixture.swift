@@ -95,7 +95,7 @@ enum SceneSetUITestFixture {
             for key in ["paid", "attempt", "polls", "changes", "sent", "words", "asked"] { shown.removeValue(forKey: key) }
             return shown
         }
-        return ["v": 1, "set_id": setID, "phase": phase(rec), "origin": "server", "request": "", "max_scenes": maxScenes, "skipped": NSNull(),
+        return ["v": 1, "set_id": setID, "phase": phase(rec), "origin": rec["origin"] ?? "server", "request": "", "max_scenes": maxScenes, "skipped": rec["skipped"] ?? NSNull(),
                 "max_pictures": maxPictures, "picture_price_usd": 0.04, "pictures_agreed": (rec["pictures"] as? Int ?? 0) > 0,
                 "scenes": rows, "scene_ids": rows.filter { $0["state"] as? String == "ready" }.compactMap { $0["id"] }]
     }
@@ -114,7 +114,8 @@ enum SceneSetUITestFixture {
     static func openIfVideoReady(thread: inout [String: Any]) -> [String: Any]? {
         let approval = (thread["events"] as? [[String: Any]] ?? []).contains { $0["event_type"] as? String == "approval_requested" }
         let opens = planned ? approval && !videoReady(thread) : videoReady(thread)
-        guard isEnabled, thread["scene_fixture"] == nil, opens else { return nil }
+        // The server open writes nothing on a Montage that takes scenes as clips: it has no ideas (KRI-1741).
+        guard isEnabled, !SceneClipUITestFixture.isEnabled, thread["scene_fixture"] == nil, opens else { return nil }
         let setID = UUID().uuidString.lowercased()
         let rec: [String: Any] = ["answer": NSNull(), "scenes": ideas.map {
             row(id: UUID().uuidString.lowercased(), title: $0.title, shows: $0.shows, quote: $0.quote, start: $0.start, length: $0.length, own: false,
@@ -122,6 +123,24 @@ enum SceneSetUITestFixture {
         }]
         thread["scene_fixture"] = ["set_id": setID, "rec": rec]
         return payload(setID, rec)
+    }
+
+    /// `POST .../scene-sets` on a Montage (KRI-1741): a set with no rows for a build that names `sceneClips`, and the
+    /// closed gate's 502 for any other.
+    private static func open(body: [String: Any], features: String?, thread: inout [String: Any]) -> (Int, Any) {
+        guard SceneClipUITestFixture.offersClips(features) else { return (502, ["detail": "Could not find scene ideas right now"]) }
+        guard let setID = body["set_id"] as? String, UUID(uuidString: setID) != nil else { return (422, ["detail": "Invalid set_id"]) }
+        if let fixture = thread["scene_fixture"] as? [String: Any], fixture["set_id"] as? String == setID,
+           let rec = fixture["rec"] as? [String: Any] { return (200, payload(setID, rec)) }
+        let rec: [String: Any] = ["answer": NSNull(), "scenes": [[String: Any]](), "origin": "creator", "skipped": "no_speech"]
+        let value = payload(setID, rec), revision = (thread["revision"] as? Int ?? 0) + 1
+        var events = thread["events"] as? [[String: Any]] ?? []
+        events.append(["id": UUID().uuidString, "sequence": events.count, "revision": revision, "role": "assistant", "event_type": "scene_set",
+                       "content": "", "payload": value, "created_at": "2026-12-01T10:00:00Z"])
+        thread["scene_fixture"] = ["set_id": setID, "rec": rec]
+        thread["events"] = events
+        thread["revision"] = revision
+        return (200, value)
     }
 
     /// `scene_set_open.settle_planned`: once the video is ready, every scene that waited for it is placed, or nil.
@@ -144,6 +163,7 @@ enum SceneSetUITestFixture {
 
     /// Answers one scene-set route, or nil when `parts` is not one. Writes the event it publishes into `thread`.
     static func respond(method: String?, parts: [String], body: [String: Any], features: String?, thread: inout [String: Any]) -> (Int, Any)? {
+        if isEnabled, method == "POST", parts.count == 3, parts[2] == "scene-sets" { return open(body: body, features: features, thread: &thread) }
         guard isEnabled, parts.count >= 4, ["scene-sets", "scene-cards"].contains(parts[2]) else { return nil }
         guard method == "POST" || parts[2] == "scene-cards" else { return nil }
         guard (features ?? "").split(separator: ",").contains("sceneSets") else { return (426, ["detail": "Update Kria to continue"]) }
@@ -229,6 +249,7 @@ enum SceneSetUITestFixture {
         case ("make", "making"):
             break
         case ("undo", "ready"):
+            if SceneClipUITestFixture.isEnabled { SceneClipUITestFixture.remove(scenes[index]["placement_id"] as? String ?? "") }
             update { $0["state"] = "undone" }
             return (200, publish())
         case ("undo", "undone"):
@@ -257,6 +278,13 @@ enum SceneSetUITestFixture {
         if held || scenes[index]["polls"] as? Int ?? 0 < 2 { return (200, started ? publish() : payload(setID, rec)) }
         if environment["KRIA_CHAT_SCENE_FAIL"] == "first", index == picked.first, attempt == 0 {
             update { $0["state"] = "failed"; $0["error_code"] = "provider_rejected"; $0["retryable"] = true }
+        } else if SceneClipUITestFixture.isEnabled {
+            let clip = SceneClipUITestFixture.place()
+            update {
+                $0["state"] = clip == nil ? "failed" : "ready"
+                $0["error_code"] = clip == nil ? "placement_refused" as Any : NSNull()
+                if let clip { $0["mode"] = "clip"; $0["placement_id"] = clip.id; $0["start_s"] = clip.start; $0["length_s"] = clip.length }
+            }
         } else {
             // Like `scene_set_backend._pause_at`: a segment idea pauses the video only for a build naming `sceneSegments`.
             let pauses = scenes[index]["mode"] as? String == "segment" && (features ?? "").split(separator: ",").contains("sceneSegments")

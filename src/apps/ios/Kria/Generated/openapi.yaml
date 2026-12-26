@@ -4581,6 +4581,16 @@
             "title": "Editor State Version",
             "type": "integer"
           },
+          "effect_groups": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "nullable": true,
+            "title": "Effect Groups",
+            "type": "array"
+          },
           "guided_revision": {
             "additionalProperties": true,
             "default": null,
@@ -5495,6 +5505,16 @@
             "nullable": true,
             "title": "Editor State Version",
             "type": "integer"
+          },
+          "effect_groups": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "nullable": true,
+            "title": "Effect Groups",
+            "type": "array"
           },
           "guided_revision": {
             "additionalProperties": true,
