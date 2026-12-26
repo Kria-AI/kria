@@ -393,8 +393,11 @@ import XCTest
     }
 
     nonisolated private static func answer(_ request: URLRequest, with answer: Data, recordingInto bodies: CutawaySentBodies) -> (Int, Data) {
-        let sent = (try? JSONSerialization.jsonObject(with: NativeEditorTestSupport.bodyData(request))) as? [String: Any]
-        bodies.append(sent.map { fields in fields.keys.sorted().map { "\($0)=\(fields[$0] ?? "")" }.joined(separator: " ") } ?? "unreadable")
+        // `NSNumber` prints the wire's 9.8 as 9.800000000000001; `Double` prints it as sent.
+        let sent = try? JSONDecoder().decode([String: JSONValue].self, from: NativeEditorTestSupport.bodyData(request))
+        bodies.append(sent.map { fields in
+            fields.keys.sorted().map { key in "\(key)=\(fields[key].flatMap { $0.stringValue ?? $0.numberValue.map { "\($0)" } } ?? "?")" }.joined(separator: " ")
+        } ?? "unreadable")
         return (200, answer)
     }
 
