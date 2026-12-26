@@ -20,6 +20,7 @@ struct NativeEditorView: View {
     private let cutaways: CutawayCoordinator?
     @StateObject private var ownCutaways = CutawayCoordinator()
     @State private var moments = SavedMomentCoordinator()
+    @State private var intro = IllustratedIntroCoordinator()
     /// The row whose own tool was opened from its moment, so its next selection does not lead back there.
     @State private var toolOutsideMoment: EditorSelection?
     @EnvironmentObject private var auth: AuthStore
@@ -392,7 +393,8 @@ struct NativeEditorView: View {
             #endif
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports(); await (cutaways ?? ownCutaways).watch() }
             // KRI-1819: a video without moments asks for nothing and shows nothing.
-            .task(id: session.document.effectGroups) { await loadMoments() }
+            .task(id: session.document.effectGroups) { await loadMoments(); await loadIntro() }
+            .task(id: session.visualItemID) { await loadIntro() }
             // KRI-1888: each move of a clip says which version its card shows and where in its file it starts.
             .onAppear { (cutaways ?? ownCutaways).shownVersion = { [weak session] in session?.shownVersion(of: $0) } }
             // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
@@ -887,7 +889,8 @@ struct NativeEditorView: View {
             NativeCaptionTranslationPanel(session: session) { changePanel(to: nil) }
         case .visuals:
             NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets,
-                              cutaways: cutaways ?? ownCutaways) { changePanel(to: nil) }
+                              cutaways: cutaways ?? ownCutaways,
+                              openIntro: intro.isOffered ? { changePanel(to: .intro) } : nil) { changePanel(to: nil) }
                 .task(id: session.visualItemID) { await loadOwnCutaways() }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
@@ -921,7 +924,11 @@ struct NativeEditorView: View {
             }) { changePanel(to: nil) }
         case .moment(let id):
             MomentPanel(session: session, moments: moments, clips: cutaways ?? ownCutaways, momentID: id,
-                        openTool: openOwnTool) { changePanel(to: nil) }.id(id)
+                        openTool: openOwnTool,
+                        openIntro: intro.intro?.groupID == id ? { changePanel(to: .intro) } : nil) { changePanel(to: nil) }.id(id)
+        case .intro:
+            IllustratedIntroPanel(session: session, intro: intro,
+                                  openParts: { changePanel(to: .moment($0)) }) { changePanel(to: nil) }
         case nil:
             EmptyView()
         }
@@ -958,7 +965,7 @@ struct NativeEditorView: View {
             // An empty draft returns nil and the pending-text observer closes the panel.
             if let selection = session.finishTextCreation() { textCreated(selection) }
         case .text: textEditingDone()
-        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles, .music, .carousel, .backgroundBar, .clip, .moment: changePanel(to: nil)
+        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles, .music, .carousel, .backgroundBar, .clip, .moment, .intro: changePanel(to: nil)
         case .speaker:
             if session.selection?.kind == .speaker { session.select(nil, seekToStart: false) }
             changePanel(to: nil)
@@ -1273,6 +1280,21 @@ struct NativeEditorView: View {
         moments.configure(.init(client: model.api, itemID: itemID, settle: { [weak session] in await session?.storeMomentLanes() ?? false },
                                 draftChanged: { [weak session] in await session?.synchronizePromptRevision() }))
         await moments.load()
+    }
+
+    /// KRI-1828: only a build and an account that may make an intro, or an edit that has one, sees anything of it.
+    private func loadIntro() async {
+        #if DEBUG
+        if let server = IllustratedIntroUITestFixture.server {
+            intro.configure(.init(client: server, itemID: "fixture", consent: { .granted }, settle: { true }, draftChanged: {}))
+            return await intro.load()
+        }
+        #endif
+        guard let itemID = session.visualItemID else { return intro.clear() }
+        intro.configure(.init(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                              settle: { [weak session] in await session?.storeForIntro() ?? false },
+                              draftChanged: { [weak session] in await session?.synchronizePromptRevision() }))
+        await intro.load()
     }
 
     private func loadEditor() async {

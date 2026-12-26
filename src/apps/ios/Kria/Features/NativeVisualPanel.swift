@@ -16,6 +16,8 @@ struct NativeVisualPanel: View {
     @ObservedObject var panelDrafts: NativeEditorPanelDrafts
     var sceneSets: SceneSetCoordinator? = nil
     @ObservedObject var cutaways: CutawayCoordinator
+    /// KRI-1828: nil where no illustrated intro can be made and none is there.
+    var openIntro: (() -> Void)? = nil
     var chatRequest: [String: JSONValue]? = nil
     @State private var sceneSheet: VisualSceneSheet.Target?
     private var canCreateScene: Bool {
@@ -596,6 +598,12 @@ struct NativeVisualPanel: View {
             NativeEditorDestinationRow(title: String(localized: "Create with Kria"), identifier: "native-editor-generate-media") {
                 adding = false
                 if canCreateScene { choosingCreation = true } else { createPicture() }
+            }
+        }
+        if let openIntro {
+            NativeEditorDestinationRow(title: String(localized: "Illustrated intro"), identifier: "native-editor-open-intro") {
+                adding = false
+                openIntro()
             }
         }
     }

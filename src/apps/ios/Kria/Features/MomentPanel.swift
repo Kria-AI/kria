@@ -89,6 +89,8 @@ struct MomentPanel: View {
     @ObservedObject var clips: CutawayCoordinator
     let momentID: String
     let openTool: (EditorSelection) -> Void
+    /// KRI-1828: this moment is the video's illustrated intro, whose place and language have their own screen.
+    var openIntro: (() -> Void)? = nil
     let onDone: () -> Void
     @State private var tab = Tab.moment
 
@@ -120,6 +122,11 @@ struct MomentPanel: View {
         let isBusy = moments.sending != nil || session.isSaving
         let versions = MomentVersions(moment: moment, library: session.visualLibrary, sending: moments.sending?.change, isBusy: isBusy,
                                       refresh: { await session.refreshVisualLibrary() }, send: send)
+        if let openIntro {
+            Button("Intro settings", action: openIntro)
+                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
+                .accessibilityIdentifier("moment-open-intro")
+        }
         if !moment.candidates.isEmpty { versions }
         ForEach(moment.parts) { part in
             MomentPartFields(part: part, locale: moment.locale, duration: session.duration, isBusy: isBusy,
@@ -421,7 +428,7 @@ private struct MomentField: View {
     }
 }
 
-private struct MomentSlider: View {
+struct MomentSlider: View {
     let title: String
     let id: String
     let value: Double

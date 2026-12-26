@@ -112,6 +112,12 @@ class IntroOut(BaseModel):
 
 class IntroAnswer(BaseModel):
     intro: IntroOut | None
+    # False: this app or this server cannot make one, so the phone does not offer it.
+    can_make: bool
+
+
+def _answer(db: Session, user_id: uuid.UUID, item_id: uuid.UUID) -> dict[str, Any]:
+    return {"intro": intro.read(db, user_id, item_id), "can_make": intro.can_make(user_id)}
 
 
 async def _run(
@@ -152,7 +158,7 @@ async def read_intro(
         item_id,
         native_client,
         client_protocol,
-        lambda db: {"intro": intro.read(db, user.id, item_id)},
+        lambda db: _answer(db, user.id, item_id),
     )
 
 
@@ -235,7 +241,7 @@ async def place_intro(
             locale=body.locale,
             sound_effect_id=body.sound_effect_id,
         )
-        return BUSY if placed == BUSY else {"intro": intro.read(db, user.id, item_id)}
+        return BUSY if placed == BUSY else _answer(db, user.id, item_id)
 
     return await _run(user, item_id, native_client, client_protocol, act)
 
@@ -250,7 +256,7 @@ async def switch_intro_locale(
 ) -> IntroAnswer:
     def act(db: Session) -> Any:
         switched = intro.switch_locale(db, user.id, item_id, locale=body.locale)
-        return BUSY if switched == BUSY else {"intro": intro.read(db, user.id, item_id)}
+        return BUSY if switched == BUSY else _answer(db, user.id, item_id)
 
     return await _run(user, item_id, native_client, client_protocol, act)
 
@@ -263,6 +269,6 @@ async def remove_intro(
     client_protocol: KriaClientProtocol = None,
 ) -> IntroAnswer:
     def act(db: Session) -> Any:
-        return intro.remove(db, user.id, item_id) or {"intro": None}
+        return intro.remove(db, user.id, item_id) or _answer(db, user.id, item_id)
 
     return await _run(user, item_id, native_client, client_protocol, act)

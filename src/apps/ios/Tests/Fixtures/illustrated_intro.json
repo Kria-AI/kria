@@ -1,0 +1,180 @@
+{
+ "making": {
+  "answer": {
+   "state": "making",
+   "take_id": "@take@"
+  },
+  "body": null,
+  "method": "GET",
+  "path": "/takes/@take@",
+  "status": 200
+ },
+ "moved": {
+  "answer": {
+   "can_make": true,
+   "intro": {
+    "ends_on_opening": false,
+    "group_id": "@intro@",
+    "locale": "tr",
+    "locales": [
+     "en",
+     "tr"
+    ],
+    "placement": "cover",
+    "take_id": "@take@"
+   }
+  },
+  "body": {
+   "locale": "tr",
+   "placement": "cover",
+   "take_id": "@take@",
+   "words": {}
+  },
+  "method": "POST",
+  "path": "",
+  "status": 200
+ },
+ "none": {
+  "answer": {
+   "can_make": true,
+   "intro": null
+  },
+  "body": null,
+  "method": "GET",
+  "path": "",
+  "status": 200
+ },
+ "ordered": {
+  "answer": {
+   "state": "making",
+   "take_id": "@take@"
+  },
+  "body": {
+   "approved_digest": "@digest@",
+   "attempt": 0,
+   "look": {
+    "destination": "a steep Lisbon street",
+    "medium": "loose blue ink lines",
+    "source_object": "the gelato cup",
+    "texture": "melting swirl"
+   },
+   "placement": "insert",
+   "start": {
+    "center_x": 0.55,
+    "center_y": 0.52,
+    "media_id": "clip-1",
+    "source_s": 2.0,
+    "zoom": 1.91
+   },
+   "version": 1
+  },
+  "method": "POST",
+  "path": "/takes",
+  "status": 200
+ },
+ "placed": {
+  "answer": {
+   "can_make": true,
+   "intro": {
+    "ends_on_opening": true,
+    "group_id": "@intro@",
+    "locale": "en",
+    "locales": [
+     "en",
+     "tr"
+    ],
+    "placement": "insert",
+    "take_id": "@take@"
+   }
+  },
+  "body": {
+   "locale": "en",
+   "placement": "insert",
+   "take_id": "@take@",
+   "words": {
+    "en": {
+     "subtitle": "THE GELATO RUN",
+     "title": "Lisboa"
+    },
+    "tr": {
+     "subtitle": "DONDURMA PEŞİNDE",
+     "title": "Lizbon"
+    }
+   }
+  },
+  "method": "POST",
+  "path": "",
+  "status": 200
+ },
+ "quoted": {
+  "answer": {
+   "approved_digest": "@digest@",
+   "attempt": 0,
+   "estimate_usd": 0.3,
+   "seconds": 3,
+   "take_id": null,
+   "version": 1
+  },
+  "body": {
+   "look": {
+    "destination": "a steep Lisbon street",
+    "medium": "loose blue ink lines",
+    "source_object": "the gelato cup",
+    "texture": "melting swirl"
+   },
+   "placement": "insert",
+   "start": {
+    "center_x": 0.55,
+    "center_y": 0.52,
+    "media_id": "clip-1",
+    "source_s": 2.0,
+    "zoom": 1.91
+   }
+  },
+  "method": "POST",
+  "path": "/quote",
+  "status": 200
+ },
+ "ready": {
+  "answer": {
+   "state": "ready",
+   "take_id": "@take@"
+  },
+  "body": null,
+  "method": "GET",
+  "path": "/takes/@take@",
+  "status": 200
+ },
+ "removed": {
+  "answer": {
+   "can_make": true,
+   "intro": null
+  },
+  "body": null,
+  "method": "DELETE",
+  "path": "",
+  "status": 200
+ },
+ "switched": {
+  "answer": {
+   "can_make": true,
+   "intro": {
+    "ends_on_opening": true,
+    "group_id": "@intro@",
+    "locale": "tr",
+    "locales": [
+     "en",
+     "tr"
+    ],
+    "placement": "insert",
+    "take_id": "@take@"
+   }
+  },
+  "body": {
+   "locale": "tr"
+  },
+  "method": "POST",
+  "path": "/locale",
+  "status": 200
+ }
+}

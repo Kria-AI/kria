@@ -200,6 +200,15 @@ def _may_buy(user_id: uuid.UUID) -> None:
         raise GroupRefused("intro_unavailable")
 
 
+def can_make(user_id: uuid.UUID) -> bool:
+    """Whether this app may offer her a new intro. Reading and removing one never need it."""
+    try:
+        _may_buy(user_id)
+    except GroupRefused:
+        return False
+    return True
+
+
 def _montage(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, lock: bool) -> Editable:
     try:
         owned_item(db, owner_id, item_id)

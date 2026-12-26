@@ -1846,6 +1846,25 @@ enum EditorOpenIntent { case warm, open }
         return true
     }
 
+    /// KRI-1828: the intro ends on the first clip and shares its lanes with it, so an unsaved change of the clips or the
+    /// visuals is saved first. Anything else goes into the draft, as for a moment. False when it could not be.
+    func storeForIntro() async -> Bool {
+        let held = chatStagedDocument ?? cleanDocument
+        guard [EditorSection.timeline, .visualBlocks].contains(where: { !lanesEqual($0, document, held) }) else { return await storeMomentLanes() }
+        await save()
+        return !hasUnsavedChanges
+    }
+
+    /// KRI-1828: her own videos in this edit, for the first picture of an intro. A generated clip is not one of them.
+    var introSources: [IllustratedIntroSource] {
+        let generated = Set(document.clips.filter(\.isSceneClip).map(\.clipIndex))
+        return (sourcePool?.clips ?? []).compactMap { clip in
+            guard let source = clip.nativeSource, clip.kind != "image", !generated.contains(clip.clipIndex),
+                  let resolved = resolvedSources?[clip.clipIndex], let length = resolved.asset.duration, length > 0 else { return nil }
+            return IllustratedIntroSource(mediaID: source.mediaID, url: resolved.url, duration: length)
+        }
+    }
+
     /// The server refused the moments as sent: its own are taken, in Undo and Redo too, so the next Save goes through.
     private func adoptServerEffectGroups() async {
         guard let api, let jobID, let variantKey else { return }

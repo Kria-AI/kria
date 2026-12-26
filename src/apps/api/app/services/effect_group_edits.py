@@ -171,8 +171,14 @@ def refused_for(told: dict[str, dict[str, Any]], patch: dict[str, Any]) -> str |
 
 def _drawn(child: dict[str, Any]) -> frozenset[str]:
     """Those of `NOT_DRAWN` the video does show for this layer."""
+    from app.services.phone_rollout import clip_grade_client_supported  # noqa: PLC0415
+
+    verified = settings.phone_render_verified_features
+    if child["role"] == "grade":
+        drawn = "clipGrade" in verified and clip_grade_client_supported()
+        return frozenset(GRADE) if drawn else frozenset()
     lane = (child.get("ref") or {}).get("lane")
-    crops = lane in _CROPPED and "sourceCrop" in settings.phone_render_verified_features
+    crops = lane in _CROPPED and "sourceCrop" in verified
     return frozenset({"framing"}) if crops else frozenset()
 
 

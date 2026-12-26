@@ -23,9 +23,11 @@ from app.models import Job, PlanItem
 from app.routes.generative_jobs import TimelineSlotEdit
 from app.schemas import edit_proposal
 from app.services import effect_group_edits, effect_groups, illustrated_intro
+from app.services.client_protocol import CLIP_GRADE_PROTOCOL
 from app.services.device_render import device_status
 from tests.kria import cutaway_chain
 from tests.kria import effect_group_chain as phone
+from tests.kria.test_clip_grades_postgres import draws_grades
 from tests.routes import test_scene_montage as montage
 from tests.services.scene_harness import require_test_database
 
@@ -635,7 +637,66 @@ def test_13_a_color_no_renderer_draws_is_not_offered(world):
     assert phone.read(world)["draft_revision"] == before
 
 
+@pytest.fixture
+def colors(world, monkeypatch):  # noqa: ANN001, ANN201
+    """`clipGrade` is verified, and the app sends its protocol number as the real one does."""
+    world.protocol = max(world.protocol, CLIP_GRADE_PROTOCOL)
+    return draws_grades(world, monkeypatch)
+
+
+@pytest.mark.parametrize("placement", ["insert", "cover"])
+def test_13_a_color_changes_the_intro_and_nothing_else(colors, placement):
+    world = colors
+    place(world, make(world, placement), placement)
+    plain, before, bought = save(world), parts(world), paid(world)
+    ok(patch(world, "grade", warmth=0.4, saturation=-0.2))
+    after = parts(world)
+    assert after["grade"]["fields"]["warmth"] == {"edit": "local", "value": 0.4, "reason": None}
+    assert {k: v for k, v in after.items() if k != "grade"} == {
+        k: v for k, v in before.items() if k != "grade"
+    }
+    warm = save(world)
+    assert intro_clip(warm).grade.model_dump() == {
+        **{"brightness": 0.0, "contrast": 0.0, "saturation": -0.2, "warmth": 0.4}
+    }
+    assert hers(warm) == hers(plain)
+    assert (warm.text_layers, warm.audio, warm.duration) == (
+        *(plain.text_layers, plain.audio),
+        plain.duration,
+    )
+    assert paid(world) == bought
+
+    # The words change over it, in the other language too, and the color stays.
+    ok(ask(world, "/locale", {"locale": "tr"}))
+    ok(patch(world, "title", text="Lizbon!"))
+    assert intro_clip(save(world)).grade == intro_clip(warm).grade
+    assert paid(world) == bought
+
+
+def test_13_an_app_that_cannot_draw_a_color_is_not_offered_one(colors):
+    place(colors, make(colors))
+    colors.protocol = CLIP_GRADE_PROTOCOL - 1
+    assert parts(colors)["grade"]["fields"]["warmth"]["reason"] == "not_drawn"
+    assert refused(patch(colors, "grade", warmth=0.4)) == "effect_group_not_drawn"
+
+
 # ── 14 to 17: who and when ──────────────────────────────────────────────────────
+
+
+def test_14_the_app_is_told_when_it_may_offer_an_intro(world, monkeypatch):
+    def told() -> bool:
+        return ok(ask(world, method="GET"))["can_make"]
+
+    assert told() is True
+    with monkeypatch.context() as off:
+        off.setattr(settings, "scene_clips_min_client_protocol", world.protocol + 1)
+        assert told() is False
+    with monkeypatch.context() as off:
+        off.setattr(settings, "generated_effects_enabled_ids", ["01"])
+        assert told() is False
+    place(world, make(world))
+    assert told() is True
+    assert ok(ask(world, method="DELETE")) == {"intro": None, "can_make": True}
 
 
 @pytest.mark.parametrize("features", [phone.OLD_BUILD, phone.NEW_BUILD])
