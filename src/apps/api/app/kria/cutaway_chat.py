@@ -187,7 +187,13 @@ def visible_events(rows: list[Any]) -> list[Any]:
 
 
 async def _sending_build_ok(db: AsyncSession) -> bool:
-    """The message this turn answers came from a build that draws clips (its stamp)."""
+    """The message this turn answers came from a build that draws clips."""
+    return build_ok(*await sending_build(db))
+
+
+async def sending_build(db: AsyncSession) -> tuple[int | None, frozenset[str]]:
+    """The protocol and features of the build the message this turn answers came from (its
+    stamp)."""
     from app.services.client_protocol import parse_client_features  # noqa: PLC0415
     from app.services.phone_rollout import stamped_client_protocol  # noqa: PLC0415
     from app.services.turn_checkpoint import turn_run_id  # noqa: PLC0415
@@ -200,7 +206,7 @@ async def _sending_build_ok(db: AsyncSession) -> bool:
         else None
     )
     stamp = source.payload if source is not None and isinstance(source.payload, dict) else {}
-    return build_ok(
+    return (
         stamped_client_protocol(stamp.get("client_protocol")),
         parse_client_features(stamp.get("client_features")),
     )
