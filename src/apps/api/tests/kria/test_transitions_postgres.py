@@ -175,6 +175,31 @@ def test_1_a_cropped_and_shrunk_clip_is_drawn_so_and_priced_anew(world, monkeypa
     assert quote(world, group_id)["digest"] != before
 
 
+def test_1_a_dimmed_shrunk_and_turned_clip_is_drawn_from_what_the_app_saved(world, monkeypatch):
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        sorted({*settings.phone_render_verified_features, "clipDim", "clipTilt"}),
+    )
+    monkeypatch.setattr(settings, "clip_dim_enabled", True)
+    monkeypatch.setattr(settings, "media_tilt_enabled", True)
+    world.features = f"{phone.NEW_BUILD},clipDim"
+    group_id = added(world)
+    plain = boundary(world, group_id)[0]
+    rows = slots(world)
+    rows[0]["dim"] = 0.5
+    rows[0]["media_transform"] = {"scale": 0.5, "rotation_degrees": 90.0}
+    groups = phone.sections(world)["effect_groups"]
+    made = save(world, timeline_slots=rows, effect_groups=groups)
+    first = min(made.tracks[0].clips, key=lambda clip: clip.timeline_start)
+    assert (first.dim, first.transform.scale, first.transform.rotation_degrees) == (0.5, 0.5, 90.0)
+    shown = boundary(world, group_id)[0]
+    # Turned at half size it leaves black above, and what is left is half as bright.
+    assert shown[:300].max() <= 2 and far(shown, plain) > 10
+    middle = shown[600:680, 330:390].mean()
+    assert middle < 0.6 * 200
+
+
 # ── 3: options ──────────────────────────────────────────────────────────────────
 
 
