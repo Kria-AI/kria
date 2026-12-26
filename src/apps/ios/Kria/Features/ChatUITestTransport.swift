@@ -40,12 +40,15 @@ enum ChatUITestTransport {
     /// path (reserve, upload, replace) runs without a network. Nil for every other fixture: the background session stays.
     static func uploadSessionConfiguration() -> URLSessionConfiguration? {
         guard CreationChatFixture.rerecordMode != nil || CreationChatFixture.uploadsLand else { return nil }
-        // Every launch starts with no leftover uploads, except a relaunch that is testing recovery.
-        if ProcessInfo.processInfo.environment["KRIA_RERECORD_KEEP_UPLOADS"] != "1" {
-            for suffix in ["", ".preparing", ".photo-selection", ".editor-source-placements", ".montage-footage-order"] {
-                UserDefaults.standard.removeObject(forKey: "kria.rerecord-ui-fixture.uploads" + suffix)
-            }
+        // Every launch starts with no leftover uploads, except a relaunch that is testing recovery (`1`), also of uploads
+        // saved by a version that did not keep their place in the chat yet (`without-places`, KRI-1924).
+        let places = [".montage-photo-anchors", ".chat-upload-anchors"]
+        let forgotten = switch ProcessInfo.processInfo.environment["KRIA_RERECORD_KEEP_UPLOADS"] {
+        case "1": [String]()
+        case "without-places": places
+        default: ["", ".preparing", ".photo-selection", ".editor-source-placements", ".montage-footage-order"] + places
         }
+        for suffix in forgotten { UserDefaults.standard.removeObject(forKey: "kria.rerecord-ui-fixture.uploads" + suffix) }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ChatUITestURLProtocol.self]
         return configuration
@@ -897,6 +900,12 @@ final class CreationChatFixture: @unchecked Sendable {
                     (seededEvents, seededState) = HeldDraftReplayFixture.seededThread()
                 } else if let shape = PerfFixture.mixedHistory {
                     (seededEvents, seededState) = Self.mixedHistory(shape)
+                } else if ProcessInfo.processInfo.environment["KRIA_CHAT_FORMAT_PROMPT"] == "1" {
+                    // The server's own first two events. Without them the format question has no place in the transcript.
+                    seededEvents = [("thread_created", "system", ""), ("format_prompt", "assistant", "What are we making?")].enumerated().map { index, event in
+                        ["id": UUID().uuidString, "sequence": index, "revision": index + 1, "role": event.1, "event_type": event.0,
+                         "content": event.2, "payload": [String: String](), "created_at": "2026-09-10T10:00:00Z"]
+                    }
                 }
                 let thread: [String: Any] = ["id": id, "title": "Untitled project", "status": "active", "revision": seededEvents.count, "runtime_version": runtime, "state": seededState, "events": seededEvents, "active_plan_item_id": id, "updated_at": "2026-09-10T10:00:00Z"]
                 threads[id] = thread

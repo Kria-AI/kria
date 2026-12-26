@@ -2502,13 +2502,31 @@ private struct CreationWorkspaceView: View {
         openAttachments(launch: isFull ? nil : launch)
     }
 
-    private func rememberUploadAnchors() {
-        let newIDs = activeUploadIDs.subtracting(uploadAnchors.keys)
-        for id in newIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
-            nextLocalOrder += 1
-            uploadAnchors[id] = ChatPendingUpload(id: id, afterSequence: afterSequence, localOrder: nextLocalOrder)
+    /// An upload keeps the place it was chosen at, also after a relaunch (KRI-1924). One seen before the transcript,
+    /// without a saved place, is placed for good once the transcript is there (`advanceAfterSequence`).
+    private func rememberUploadAnchors(after newest: Int? = nil) {
+        let place = newest ?? afterSequence
+        let unplaced = activeUploadIDs.filter { (uploadAnchors[$0]?.afterSequence ?? -1) < 0 }
+        for id in unplaced.sorted(by: { $0.uuidString < $1.uuidString }) {
+            if let saved = model.uploads.chatUploadAnchor(id) {
+                nextLocalOrder = max(nextLocalOrder, saved.localOrder)
+                uploadAnchors[id] = saved
+            } else if uploadAnchors[id] == nil || place >= 0 {
+                nextLocalOrder += 1
+                let anchor = ChatPendingUpload(id: id, afterSequence: place, localOrder: nextLocalOrder)
+                uploadAnchors[id] = anchor
+                if place >= 0 { model.uploads.rememberChatUploadAnchor(anchor) }
+            }
         }
         rememberPhotoAnchors()
+    }
+
+    /// Moves on to the newest event the chat has merged. Uploads waiting for the transcript get their place in the same
+    /// redraw, so they never show above the first message: with the footage attached last, or else at the end.
+    private func advanceAfterSequence(response: Int? = nil) {
+        let isFirst = afterSequence < 0
+        afterSequence = ChatTranscriptHistory.nextAfterSequence(current: afterSequence, response: response ?? afterSequence, events: events)
+        if isFirst { rememberUploadAnchors(after: events.last { $0.eventType == "media_added" }?.sequence) }
     }
 
     private var showsMontagePhotos: Bool {
@@ -2527,7 +2545,7 @@ private struct CreationWorkspaceView: View {
         let order = Set(montagePickedOrder)
         for record in uploadRecords where record.projectID == project.id && record.role == .visual {
             guard let assetID = record.visualReservationID, order.contains(record.id.uuidString) || order.contains(assetID),
-                  let anchor = uploadAnchors[record.id] else { continue }
+                  let anchor = uploadAnchors[record.id], anchor.afterSequence >= 0 else { continue }
             model.uploads.rememberMontagePhotoAnchor(
                 MontagePhotoAnchor(rowID: "upload-\(record.id.uuidString)", afterSequence: anchor.afterSequence, localOrder: anchor.localOrder),
                 assetID: assetID, projectID: project.id)
@@ -4451,7 +4469,7 @@ private struct CreationWorkspaceView: View {
         // The server's first projection is still the baseline: a reply that landed while the app was closed must
         // not fire a reveal or haptic as if it had just arrived.
         hasHistoryBaseline = false
-        afterSequence = ChatTranscriptHistory.nextAfterSequence(current: afterSequence, response: afterSequence, events: events)
+        advanceAfterSequence()
         transcriptIsFresh = false
         initialConversationLoaded = true
         markTranscriptVisible(source: "cache")
@@ -4520,11 +4538,7 @@ private struct CreationWorkspaceView: View {
         eventLog.merge(thread.events)
         observeResponses()
 
-        afterSequence = ChatTranscriptHistory.nextAfterSequence(
-            current: afterSequence,
-            response: afterSequence,
-            events: events
-        )
+        advanceAfterSequence()
         reconcilePendingMessages()
         // Before the stale-revision guard: a reply delivered by an out-of-order projection still counts.
         settleThinking()
@@ -4605,11 +4619,7 @@ private struct CreationWorkspaceView: View {
             applyApproval(arrivingApproval)
         }
         observeResponses()
-        afterSequence = ChatTranscriptHistory.nextAfterSequence(
-            current: afterSequence,
-            response: delta.nextAfterSequence,
-            events: events
-        )
+        advanceAfterSequence(response: delta.nextAfterSequence)
         if let latestFormat = events.reversed().compactMap({ CreationFormat(event: $0) }).first {
             selectedFormat = latestFormat
         }

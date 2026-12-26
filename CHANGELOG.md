@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.111.0] - 2026-12-26
+
+### Fixed
+- fix(ios): failed uploads keep their place in the chat after a relaunch (KRI-1924) (#2927) <!-- release-pr: 2927 -->
+
 ## [0.92.110.0] - 2026-12-26
 
 ### Changed
