@@ -25,7 +25,6 @@
     "GamedayAddClipUITests": "editor",
     "GeneratedMediaConsentUITests": "projects",
     "GeneratedMediaUITests": "creation",
-    "IllustratedIntroUITests": "editor",
     "IntroLookAskUITests": "creation",
     "IntroStylesUITests": "editor",
     "LongApprovalCardUITests": "creation",
@@ -329,6 +328,7 @@
     "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift": "creation"
   },
   "journey_only": {
+    "IllustratedIntroUITests": "kri-1828-illustrated-intro",
     "SceneChangeExportUITests": "kri-1713-scene-change-export"
   }
 }
