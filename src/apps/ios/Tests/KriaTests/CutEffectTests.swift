@@ -164,7 +164,10 @@ final class CutEffectTests: XCTestCase {
         _ = await (first, second)
         XCTAssertEqual(server.moves.count, 3)
         XCTAssertNotNil(effects.offer(for: Self.cut, Self.idea), "an approval without an answer is kept")
-        server.outcomes = [.success(.effect(try effect(takes: take("t1", "making", canChoose: false), pending: true)))]
+        let making = try effect(takes: take("t1", "making", canChoose: false), pending: true)
+        server.outcomes = [.success(.effect(making))]
+        // The read after an approval finds the version too.
+        server.listed = [making]
         await effects.make(Self.cut, Self.idea)
         XCTAssertEqual(Set(server.moves.map { move -> String in if case .make(_, _, _, let digest) = move { digest } else { "" } }), ["d1"])
         XCTAssertTrue(effects.isMaking)
