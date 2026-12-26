@@ -224,7 +224,8 @@ log = structlog.get_logger()
 # v155 (KRI-1819): patch_group_child changes one part of a generated moment (GENERATED MOMENTS,
 # prompts/edit_copilot_ops/effect_groups.txt), printed only where the snapshot offers the
 # `effect_group` family, so every other prompt is byte-identical.
-# v156 (KRI-1828): the framing of a moment's picture and its colours are fields to send, in the same block.
+# v156 (KRI-1828): the framing of a moment's picture and its colours are fields to send, in
+# the same block.
 EDIT_COPILOT_PROMPT_VERSION = "2026-12-26-v156"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
