@@ -2089,6 +2089,11 @@
           "phone_rendering": {
             "$ref": "#/components/schemas/DeviceRenderCapabilities"
           },
+          "plan_hide_undo": {
+            "default": false,
+            "title": "Plan Hide Undo",
+            "type": "boolean"
+          },
           "protected_region_marks": {
             "default": false,
             "title": "Protected Region Marks",

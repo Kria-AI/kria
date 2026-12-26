@@ -521,6 +521,99 @@ final class ClipOrderUITests: XCTestCase {
         attach(app, "The create card is back")
     }
 
+    /// KRI-1862 follow-up: "I don’t want this plan" leaves "Plan hidden" with Undo in the card's place; Undo brings the
+    /// same card back with its button, and the line goes once it is back.
+    func testUndoAfterIDontWantThisPlanBringsTheCreateCardBack() {
+        let app = launch(mode: "reissue")
+        waitForStrip(app, count: 4)
+        let stage = element(app, "direction-stage")
+        XCTAssertTrue(stage.waitForExistence(timeout: 20))
+        let change = app.buttons["I don’t want this plan"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 5))
+        bringIntoView(change, in: app)
+        change.tap()
+        XCTAssertTrue(wait("exists == false", on: stage, timeout: 10), "the create card closes")
+        let hidden = element(app, "plan-hidden")
+        XCTAssertTrue(hidden.waitForExistence(timeout: 10), "one line takes its place")
+        XCTAssertTrue(app.staticTexts["Plan hidden"].exists)
+        let undo = app.buttons["plan-hidden-undo"]
+        XCTAssertTrue(undo.exists)
+        XCTAssertEqual(undo.label, "Undo")
+        attach(app, "Plan hidden with Undo")
+        bringIntoView(undo, in: app)
+        undo.tap()
+        XCTAssertTrue(stage.waitForExistence(timeout: 20), "Undo brings the create card back")
+        XCTAssertTrue(app.buttons["Create this video"].waitForExistence(timeout: 5), "with its button to make the video")
+        XCTAssertTrue(wait("exists == false", on: hidden, timeout: 5), "and the line goes")
+        attach(app, "The create card is back after Undo")
+    }
+
+    /// KRI-1862 review follow-up: leaving the chat and coming back keeps the way back to the hidden plan (the line is
+    /// read from the thread's events, not only from the screen), and Undo there brings the same card back.
+    func testAHiddenPlanCanStillComeBackAfterLeavingAndReopeningTheChat() {
+        let app = launch(mode: "reissue")
+        hidePlan(in: app)
+        app.buttons["workspace-menu-toggle"].tap()
+        let newChat = app.buttons["drawer-new-chat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 5))
+        newChat.tap()
+        XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 20), "another chat is open")
+        XCTAssertFalse(element(app, "plan-hidden").exists)
+        app.buttons["workspace-menu-toggle"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Untitled project")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        XCTAssertTrue(app.buttons["drawer-new-chat"].waitForNonExistence(timeout: 5))
+        let hidden = element(app, "plan-hidden")
+        XCTAssertTrue(hidden.waitForExistence(timeout: 20), "the reopened chat still offers the hidden plan")
+        attach(app, "Plan hidden after reopening the chat")
+        let undo = app.buttons["plan-hidden-undo"]
+        bringIntoView(undo, in: app)
+        undo.tap()
+        XCTAssertTrue(element(app, "direction-stage").waitForExistence(timeout: 20), "Undo brings the create card back")
+        XCTAssertTrue(app.buttons["Create this video"].waitForExistence(timeout: 5))
+        XCTAssertTrue(wait("exists == false", on: hidden, timeout: 5))
+    }
+
+    /// KRI-1862 review follow-up: Undo's answer is lost after the server applied it. The creator can tap Undo again
+    /// (or the next refresh shows the card): the same plan comes back once, with no new turn.
+    func testALostUndoAnswerStillBringsTheSamePlanBackOnce() {
+        let app = launch(mode: "reissue", extra: ["KRIA_CHAT_UNDO_LOST": "1"])
+        let hidden = hidePlan(in: app)
+        let undo = app.buttons["plan-hidden-undo"]
+        bringIntoView(undo, in: app)
+        undo.tap()
+        let stage = element(app, "direction-stage")
+        if !stage.waitForExistence(timeout: 10) {
+            XCTAssertTrue(app.staticTexts["Kria couldn’t bring the plan back. Try again."].waitForExistence(timeout: 10),
+                          "a lost answer says so, and Undo stays")
+            attach(app, "Undo answer lost")
+            XCTAssertTrue(wait("enabled == true", on: undo, timeout: 10))
+            bringIntoView(undo, in: app)
+            undo.tap()
+        }
+        XCTAssertTrue(stage.waitForExistence(timeout: 20), "the same card comes back")
+        XCTAssertTrue(app.buttons["Create this video"].waitForExistence(timeout: 5))
+        XCTAssertTrue(wait("exists == false", on: hidden, timeout: 5))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "direction-stage").count, 1, "one card, not two")
+        attach(app, "The create card is back after a lost Undo answer")
+    }
+
+    @discardableResult
+    private func hidePlan(in app: XCUIApplication) -> XCUIElement {
+        waitForStrip(app, count: 4)
+        let stage = element(app, "direction-stage")
+        XCTAssertTrue(stage.waitForExistence(timeout: 20))
+        let change = app.buttons["I don’t want this plan"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 5))
+        bringIntoView(change, in: app)
+        change.tap()
+        XCTAssertTrue(wait("exists == false", on: stage, timeout: 10), "the create card closes")
+        let hidden = element(app, "plan-hidden")
+        XCTAssertTrue(hidden.waitForExistence(timeout: 10))
+        return hidden
+    }
+
     /// The two buttons never race: while "Use this order" is on its way "I don’t want this plan" waits, and while a decision
     /// on the create card is on its way the strip's buttons wait.
     func testChangeDirectionAndTheOrderButtonsWaitForEachOther() {
