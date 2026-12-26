@@ -228,10 +228,16 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   render, or the turn carries a rebuild verdict. Otherwise `editor_ops`. No
   wording decides a rebuild (KRI-1392): the brief extractor's `request_scope`
   does where it runs, and the copilot answers every other rendered turn with
-  ops, a question, or a refusal that offers a fresh version. Replying with the
-  word that offer quotes ("redo", "yeniden yap", "nochmal") re-plans; an
-  editor target that cannot be opened never re-plans, and its reply carries the
-  same offer. Evidence: `docs/reviews/kri-1384/routing-cues.md`. With a render present the Main Creator runs first (it
+  ops, a question, or a refusal that offers a fresh version. The word that offer
+  quotes ("redo", "yeniden yap", "nochmal") as the whole message re-plans in any
+  chat with a video, offered or not (KRI-1864). One exception: when the newest
+  change is an undo, the word may mean the undone change, so the model reads it
+  and any reply that is not a plan names the word again. The Main Creator is told
+  what the bare word means (`fresh_version`), and a question it answers with is
+  looked at once more. Any other message on an editor target that cannot be
+  opened never re-plans, and its reply carries the same offer. Evidence:
+  `docs/reviews/kri-1384/routing-cues.md`. A re-plan of a chat with scenes Kria
+  made: `docs/pipelines/scene-sets.md`, "A new version of the video". With a render present the Main Creator runs first (it
   extracts the requirements) and the copilot only when the router says
   `editor_ops`. `_validate_draft_plan` rejects an editor-ops-only plan when the
   route is `replan`.

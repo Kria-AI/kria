@@ -4,8 +4,8 @@ Written from the failure list before the code (docs/reviews/kri-1384/routing-cue
 * with the brief flag off the copilot reads every rendered turn and cannot rebuild, so its
   refusal offers a fresh version; replying with the quoted word must re-plan (it went back to
   the copilot, which refused again: a dead end);
-* the same word in a chat that never offered it, or after an undo ("undo that", then "redo"), is
-  not a re-plan (KRI-1864: any earlier offer counts, not only the newest reply's);
+* the same word after an undo ("undo that", then "redo") is not a re-plan (KRI-1864: with a video
+  in the chat it re-plans everywhere else, whether or not a reply ever offered it);
 * an unopenable draft must never become a silent re-plan, whatever the wording, and its reply
   must carry the way to a fresh version;
 * with the brief flag on, an accepted offer re-plans without asking the extractor again.
@@ -102,28 +102,28 @@ async def test_replying_with_the_offered_word_replans_without_the_copilot(
         monkeypatch, brief_on=False, last_reply=_REFUSAL + offer, editor_plan=_ops_plan("x")
     )
     await _ask(db, item, creator_id, reply)
-    assert len(runs) == 1
+    # The stand-in only asks questions, and one on the bare word is looked at once more.
+    assert [run.fresh_version for run in runs] == [True, True]
     copilot.assert_not_awaited()
 
 
-@pytest.mark.parametrize(
-    ("reply_kind", "last_reply"),
-    [
-        # KRI-1864: the offer stands after later replies, so the word is the copilot's to read
-        # only in a chat that never offered it (and after an undo, see
-        # `test_kri1864_redo_word_postgres`).
-        ("assistant_response", "Your video is ready."),
-        ("draft_applied", "I undid my last change (Colour on the title)."),
-    ],
-)
-async def test_the_word_in_a_chat_that_never_offered_it_is_the_copilots_to_read(
-    monkeypatch, reply_kind, last_reply
-) -> None:
+async def test_the_word_needs_no_offer_in_a_chat_with_a_video(monkeypatch) -> None:
+    """KRI-1864, prod thread f952536f: she sent it on her own and was asked "redo what?"."""
+    db, item, creator_id, copilot, runs = _wire(
+        monkeypatch, brief_on=False, last_reply="Your video is ready.", editor_plan=_ops_plan("x")
+    )
+    await _ask(db, item, creator_id, "redo")
+    assert runs and all(run.fresh_version for run in runs)
+    copilot.assert_not_awaited()
+
+
+async def test_the_word_right_after_an_undo_is_the_copilots_to_read(monkeypatch) -> None:
+    """It may mean the undone change (see `test_kri1864_redo_word_postgres`)."""
     db, item, creator_id, copilot, runs = _wire(
         monkeypatch,
         brief_on=False,
-        last_reply=last_reply,
-        reply_kind=reply_kind,
+        last_reply="I undid my last change (Colour on the title).",
+        reply_kind="draft_applied",
         editor_plan=_ops_plan("patch_text_style"),
     )
     result = await _ask(db, item, creator_id, "redo")
@@ -154,14 +154,14 @@ async def test_an_accepted_offer_replans_without_reading_the_word_again(monkeypa
     extractor = AsyncMock(side_effect=AssertionError("the offer word needs no extraction"))
     monkeypatch.setattr(planner, "_call_brief_extractor", extractor)
     result = await _ask(db, item, creator_id, "redo")
-    assert len(runs) == 1
+    assert runs and all(run.fresh_version for run in runs)
     assert result.brief_route == "replan"
     copilot.assert_not_awaited()
 
 
 def test_the_routing_replay_never_replans_without_the_creators_word() -> None:
-    """scripts/kria/score_kri1392_routing.py over its authored corpus (EN, TR, DE, ES): on an
-    unopenable draft nothing re-plans, and after the offer only the offered word does."""
+    """scripts/kria/score_kri1392_routing.py over its authored corpus (EN, TR, DE, ES): only
+    our own word re-plans, offered or not (KRI-1864), whether or not the draft opens."""
     import asyncio
     import importlib.util
     from pathlib import Path
@@ -176,5 +176,6 @@ def test_the_routing_replay_never_replans_without_the_creators_word() -> None:
         rows = asyncio.run(replay.score(Path.cwd(), recorded=False))
     words = {"redo", "yeniden yap", "nochmal"}
     for row in rows.values():
-        assert row["paths"]["missing"] == "recovery+offer", row
-        assert (row["paths"]["offer"] == "main_creator") == (row["message"] in words), row
+        ours = row["message"] in words
+        assert row["paths"]["missing"] == ("main_creator" if ours else "recovery+offer"), row
+        assert (row["paths"]["offer"] == "main_creator") == ours, row

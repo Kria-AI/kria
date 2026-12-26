@@ -364,6 +364,28 @@ parser). Replay: `make kria-replay FIXTURE=kri1730_scene_chat` (writes
   made, and Undo takes it out. An ask that names a scene writes two sets, so the eight kept sets
   fill faster.
 
+## A new version of the video (KRI-1864)
+
+A re-plan ("redo", or a message read as a rebuild) makes the whole video again, and every render
+path skips Kria-made scenes (`generated_scenes.not_a_scene`), so the new version has none. In
+production the Main Creator read the old scene ask as missing footage and asked for an upload
+("I can't make scenes here"), and a plan would have been held on that ask at approval.
+`scene_chat.for_remake` gives a re-plan three things:
+
+- **What Kria made.** The scenes in the current edit, as the Main Creator's `made_scenes` section:
+  it asks for no upload, claims nothing about scenes and leaves them out of its plan. An upload ask
+  it still answers with is looked at once more.
+- **The answered scene asks come off the request.** An ask is linked by turn, never by its words: a
+  requirement recorded by a turn whose whole answer was starting scene asks (`scene_actions` with
+  no `scene_reply`). They are removed as the server's own removal, and only when a new version is
+  drafted: a turn that ends in a question leaves them.
+- **One sentence on the plan** (`scene_reply`): the scene is not in this version, is still in her
+  Visuals and can be put back; or, with no scene in the video now, that she can ask again.
+
+Not covered: a message that asked for a scene AND something else. Its requirements all stay, because
+which one is the scene is not known, so the new version is held on the scene ask as before. Keeping
+a placed scene in the new version is an open product question.
+
 ## The iPhone card (KRI-1711)
 
 `Kria/Core/SceneSetThread.swift` reads the events, `Kria/Core/SceneSetCoordinator.swift` makes the

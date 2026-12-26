@@ -891,6 +891,7 @@ def _complete_response_turn(
     conversation_language: str | None = None,
     clip_order_entries: Sequence[Mapping[str, Any]] = (),
     client_protocol: int | None = None,
+    server_removed_ids: Collection[str] = (),
 ) -> _Completion:
     """``clip_order_entries`` are the ledger entries a plain reply turn carries (a hand reorder the
     turn found; `clip_order_ledger`); ``client_protocol`` is the sending build, for the order card
@@ -981,6 +982,7 @@ def _complete_response_turn(
                 updates=brief_updates,
                 record_empty=brief_delegated,
                 delegation_read_event_ids=brief_delegation_read_ids,
+                server_removed_ids=server_removed_ids,
             )
         if requirement_receipts and persisted_brief is not None:
             # A response/recovery has no produced output generation.  Pin its
@@ -3360,6 +3362,7 @@ def _complete_draft_turn(
                 # delegated request instead of a missing extraction.
                 record_empty=planned.brief_delegated,
                 delegation_read_event_ids=planned.brief_delegation_read_ids,
+                server_removed_ids=planned.server_removed_ids,
             )
             if brief is not None and effective_brief_updates != planned.brief_updates:
                 current_ids = [req.id for req in brief.live()]
@@ -4357,6 +4360,7 @@ def _complete_draft_turn(
                 ),
                 brief_delegated=planned.brief_delegated,
                 brief_delegation_read_ids=planned.brief_delegation_read_ids,
+                server_removed_ids=planned.server_removed_ids,
                 requirement_receipts=_refusal_receipts(planned, requirement_receipts),
                 brief_coverage={
                     **(planned.brief_coverage or {}),
@@ -4496,6 +4500,7 @@ def _complete_draft_turn(
                 brief_updates=_refusal_brief_updates(planned, planned.brief_updates),
                 brief_delegated=planned.brief_delegated,
                 brief_delegation_read_ids=planned.brief_delegation_read_ids,
+                server_removed_ids=planned.server_removed_ids,
                 requirement_receipts=_refusal_receipts(
                     planned, _held_receipts(requirement_receipts, readiness_report)
                 ),
@@ -4609,6 +4614,7 @@ def _complete_draft_turn(
                     ),
                     brief_delegated=planned.brief_delegated,
                     brief_delegation_read_ids=planned.brief_delegation_read_ids,
+                    server_removed_ids=planned.server_removed_ids,
                     requirement_receipts=_refusal_receipts(planned, requirement_receipts),
                     brief_coverage={
                         **(planned.brief_coverage or {}),
