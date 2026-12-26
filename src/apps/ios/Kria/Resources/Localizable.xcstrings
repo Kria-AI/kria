@@ -21051,6 +21051,55 @@
         }
       }
     },
+    "Kria couldn’t bring the plan back. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria konnte den Plan nicht zurückholen. Versuch es noch einmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria planı geri getiremedi. Tekrar dene."
+          }
+        }
+      }
+    },
+    "Plan hidden" : {
+      "comment" : "After the creator closed Kria's plan card",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plan ausgeblendet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plan gizlendi"
+          }
+        }
+      }
+    },
+    "This plan can’t come back now. Ask Kria for a new one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Plan kann jetzt nicht zurückkommen. Bitte Kria um einen neuen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu plan artık geri gelemez. Kria’dan yeni bir plan iste."
+          }
+        }
+      }
+    },
     "I guessed %@" : {
       "localizations" : {
         "de" : {

@@ -595,6 +595,8 @@ private struct CreationWorkspaceView: View {
     /// KRI-306: the creator's pending video-shape pick for the approval / plan on screen.
     @State private var renderShapePick = RenderShapePickerState()
     @State private var approvalNotice: String?
+    /// KRI-1862: "I don’t want this plan" closed the create card; Undo brings it back.
+    @State private var hiddenPlan: HiddenPlanLine?
     @State private var selectedFormat: CreationFormat?
     @State private var availableFormats: [CreationFormat] = []
     @State private var capabilities: CreationCapabilities?
@@ -1880,6 +1882,9 @@ private struct CreationWorkspaceView: View {
             if streamingThoughtSummaries.isEmpty && !hasCompletedThoughtForActiveRequest { ThinkingRow().id("thinking") }
         }
         if let approvalNotice { Text(approvalNotice).font(KriaFont.body(13)) }
+        if let hiddenPlan, approval == nil {
+            HiddenPlanRow(line: hiddenPlan, undo: undoPlanHide).id("plan-hidden")
+        }
         if let failure {
             RecoveryCard(failure: failure) {
                 Task {
@@ -2811,6 +2816,8 @@ private struct CreationWorkspaceView: View {
             }
         }
         .onChange(of: renderShapeScope) { _, scope in renderShapePick.reset(scope: scope) }
+        // KRI-1862: once a create card is back (Undo, or any newer card), the "Plan hidden" line goes.
+        .onChange(of: approval?.approvalID) { _, id in if id != nil { hiddenPlan = nil } }
         .task {
             Perf.begin("chat.open", id: project.id.uuidString)
             Perf.begin("chat.toPixels", id: project.id.uuidString)
@@ -3905,6 +3912,8 @@ private struct CreationWorkspaceView: View {
             pendingMessages.append(optimistic)
         }
         if !keepsDraft { prompt = "" }
+        // KRI-1862: a new message asks past the hidden plan; its Undo goes.
+        hiddenPlan = nil
         answeringQuestion = nil
         scrollRequest += 1
         // Edits staged from a chat draft already live in the server's draft head;
@@ -4858,6 +4867,36 @@ private struct CreationWorkspaceView: View {
         ))
     }
 
+    /// KRI-1862: Undo "I don’t want this plan". The server brings the same card back (no model call); when it cannot,
+    /// the line says so in one sentence and offers no Undo.
+    private func undoPlanHide() {
+        guard let line = hiddenPlan, line.note == nil, !line.isUndoing, !isActing else { return }
+        hiddenPlan?.isUndoing = true
+        Task {
+            do {
+                try await model.api.undoPlanHide(threadID: project.id, approvalID: line.approvalID)
+            } catch let error as APIError where error == .conflict {
+                logCreationAction("plan-undo", "returned:unavailable", "code:\(error.conflictCode ?? "none");")
+                hiddenPlan = HiddenPlanLine(approvalID: line.approvalID, note: HiddenPlanLine.unavailableNote)
+                await refreshNow()
+                return
+            } catch {
+                logCreationAction("plan-undo", "returned:request-failed", "error:\(creationActionFailure(error));")
+                hiddenPlan?.isUndoing = false
+                failure = ChatFailure(String(localized: "Kria couldn’t bring the plan back. Try again."), error: error)
+                return
+            }
+            failure = await acceptedMutationRefreshError(
+                String(localized: "Kria recorded that decision, but the conversation couldn’t refresh."),
+                refresh: { try await refreshDelta() }
+            )
+            let cardBack = approval != nil
+            if cardBack { hiddenPlan = nil } else { hiddenPlan?.isUndoing = false }
+            scrollRequest += 1
+            logCreationAction("plan-undo", cardBack ? "returned:card-back" : "returned:accepted", "")
+        }
+    }
+
     private func decide(_ decision: String, cleanupChoice: String? = nil, analysisID: String? = nil) {
         logCreationAction("decide", "called", "decision:\(decision);cleanup:\(cleanupChoice ?? "none");isActing:\(isActing);hasApproval:\(approval != nil);")
         // Silent no-op only for a double tap (`isActing`); every other refusal
@@ -4963,6 +5002,9 @@ private struct CreationWorkspaceView: View {
                 return
             }
             self.approval = nil
+            if decision == "deny", approval.retryOfExecutionID == nil, capabilities?.planHideUndoEnabled == true {
+                hiddenPlan = HiddenPlanLine(approvalID: identifier)
+            }
             thinkingAnchor = decision == "approve" ? afterSequence : nil
             thinkingTurnID = decision == "approve" ? approval.turnID : nil
             thinkingSettlesOnJobStatus = decision == "approve"

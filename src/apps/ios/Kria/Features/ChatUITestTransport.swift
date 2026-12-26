@@ -723,6 +723,7 @@ final class CreationChatFixture: @unchecked Sendable {
             let heldSend = ProcessInfo.processInfo.environment["KRIA_CHAT_HELD_SEND"]
                 ?? (ProcessInfo.processInfo.environment["KRIA_FIXTURE_UPLOAD_BENCH"] == "1" ? "1" : "0")
             if heldSend == "1" { capabilities["held_send"] = true }
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_ORDER"] == "reissue" { capabilities["plan_hide_undo"] = true }
             // KRI-1682: `KRIA_CHAT_DELTA_CARRY=1` offers `delta_carries_state` and carries the state (`DeltaCarryFixture`);
             // `omit` offers it but the delta never carries anything, as from a server whose flag is off for the account.
             if ["1", "omit"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_DELTA_CARRY"] ?? "") {
@@ -2128,6 +2129,28 @@ final class CreationChatFixture: @unchecked Sendable {
                     "plan_hash": "fixture-plan-\(version)"
                 ])
             }
+        } else if parts.contains("hidden-plans"), parts.last == "undo" {
+            // KRI-1862: Undo after "I don’t want this plan" re-issues the denied card (`runtime.undo_plan_hide`); a
+            // second tap answers with the card the first brought back; anything else is `plan_undo_unavailable`.
+            let lastDecision = events.last { ($0["event_type"] as? String ?? "").hasPrefix("approval_") }
+            let denied = events.last(where: { $0["event_type"] as? String == "approval_denied" })?["payload"] as? [String: Any]
+            if lastDecision?["event_type"] as? String == "approval_requested",
+               (lastDecision?["payload"] as? [String: Any])?["reissued_from_approval_id"] != nil {
+                return response(["approval_id": Self.reissuedApprovalID, "turn_id": denied?["turn_id"] ?? id,
+                                 "thread_revision": revision, "replayed": true])
+            }
+            guard lastDecision?["event_type"] as? String == "approval_denied", let denied,
+                  !events.contains(where: { $0["role"] as? String == "user" && ($0["sequence"] as? Int ?? 0) > (lastDecision?["sequence"] as? Int ?? 0) }) else {
+                return response(["detail": ["code": "plan_undo_unavailable",
+                                            "message": "This plan can't come back now. Ask Kria for a new one."]], status: 409)
+            }
+            append("approval_requested", role: "system", payload: [
+                "approval_id": Self.reissuedApprovalID, "turn_id": denied["turn_id"] ?? id,
+                "draft_id": denied["draft_id"] ?? id, "draft_revision": denied["draft_revision"] ?? 1,
+                "reissued_from_approval_id": denied["approval_id"] ?? approvalID])
+            thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
+            return response(["approval_id": Self.reissuedApprovalID, "turn_id": denied["turn_id"] ?? id,
+                             "thread_revision": revision, "replayed": false])
         } else if parts.contains("approvals"), steerMode != nil {
             // Steer now: the card names its own approval (the first turn's, or the waiting message's after a Steer).
             let approvalKey = parts.count >= 4 ? parts[3] : approvalID

@@ -1640,6 +1640,19 @@ reads no approval and writes byte-identical events (`test_fm_r9_…`). Logs:
 fly secret + restart api. Guards: `test_fm_r1_…` to `test_fm_r9_…` in
 `tests/kria/test_clip_order_card_turns_postgres.py` (the failure-mode list is above them).
 
+**Undo after "I don't want this plan" (same switch, KRI-1862 follow-up).** The iPhone shows "Plan hidden"
+with Undo where the closed card was (capability `plan_hide_undo`). Undo calls
+`POST /creation-threads/{id}/hidden-plans/{approval_id}/undo` (`runtime.undo_plan_hide`), which takes the
+locks in the order above and brings the card back through `_reissue_closed_approval`, with every check that
+function makes. No model call and no worker. Undo adds one rule of its own: no user event after the
+`approval_denied` event. A message sent after the hide, finished or not, means the creator has moved past
+the plan. Only a `denied` card can be undone; a timed-out card stays closed. A second tap answers with the
+card the first one brought back (`replayed: true`). Every other case is a 409 `plan_undo_unavailable`, and
+the app then says "This plan can't come back now." with no Undo. Switch off = 409 `plan_undo_disabled` and
+the capability reads false. Logs: `kria_plan_undo` / `kria_plan_undo_refused` (with the reason). Guards:
+`tests/kria/test_plan_hide_undo_postgres.py` (U1–U9) and
+`ClipOrderUITests.testUndoAfterIDontWantThisPlanBringsTheCreateCardBack`.
+
 **Reading the thread.** The card event has its own type, so it closes no open question; its user event is
 `inert` with no content. `request_digest`
 excludes `clip_order_ops` when absent (every existing digest holds), duplicate-send and the simpler-version

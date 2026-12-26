@@ -1891,3 +1891,40 @@ struct BundledPosterImage: View {
         }
     }
 }
+
+
+/// KRI-1862: what stands in the create card's place after "I don’t want this plan".
+struct HiddenPlanLine: Equatable {
+    let approvalID: UUID
+    /// Set when the plan can no longer come back: the line says so and offers no Undo.
+    var note: String? = nil
+    var isUndoing = false
+
+    static var unavailableNote: String { String(localized: "This plan can’t come back now. Ask Kria for a new one.") }
+}
+
+/// "Plan hidden" with Undo, one line where the create card was (KRI-1862).
+struct HiddenPlanRow: View {
+    let line: HiddenPlanLine
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(line.note ?? String(localized: "Plan hidden", comment: "After the creator closed Kria's plan card"))
+                .kriaType(.label).foregroundStyle(KriaColor.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if line.note == nil {
+                Button(String(localized: "Undo"), action: undo)
+                    .buttonStyle(.plain)
+                    .kriaType(.label)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                    .disabled(line.isUndoing)
+                    .accessibilityIdentifier("plan-hidden-undo")
+            }
+        }
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("plan-hidden")
+    }
+}
