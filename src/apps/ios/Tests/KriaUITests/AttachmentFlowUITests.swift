@@ -169,6 +169,52 @@ final class AttachmentFlowUITests: XCTestCase {
         capture(app, "07-mixed-photos-in-chat")
     }
 
+    /// KRI-1924 for a montage photo. Two picks: one photo is added, the other is turned down and waits for Retry.
+    /// Failure modes: the failed photo moves above the first message when Kria is opened again, without a connection or
+    /// with one; the added photo leaves its place.
+    func testFailedPhotoKeepsItsPlaceWhenKriaIsClosedAndReopened() {
+        continueAfterFailure = false
+        XCUIApplication().resetAuthorizationStatus(for: .photos)
+        let app = openMontageMediaSheets(mixedImport: true, keptAcrossLaunches: UUID().uuidString)
+        app.buttons["attachment-back"].tap()
+        XCTAssertTrue(app.buttons["montage-footage-upload"].waitForExistence(timeout: 10)); app.buttons["montage-footage-upload"].tap()
+        XCTAssertTrue(app.buttons["upload-source-photos"].waitForExistence(timeout: 10)); app.buttons["upload-source-photos"].tap()
+        let confirm = app.buttons["photos-picker-done"]
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        let end = Date().addingTimeInterval(40)
+        while !confirm.exists, Date() < end {
+            if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        let photos = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "gallery-tile-", "Photo"))
+        XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 10))
+        photos.element(boundBy: 0).tap(); photos.element(boundBy: 1).tap()
+        XCTAssertEqual(confirm.label, "Add 2 items")
+        confirm.tap()
+        let footage = app.scrollViews["attachment-step-footage"]
+        XCTAssertTrue(footage.buttons["Retry"].waitForExistence(timeout: 35), app.debugDescription)
+        XCTAssertTrue(app.buttons["Remove audit-good.png"].waitForExistence(timeout: 20))
+        app.buttons["attachment-close"].tap()
+        XCTAssertTrue(footage.waitForNonExistence(timeout: 10))
+
+        let failed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "media-strip-retry-"))
+        XCTAssertTrue(failed.firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+        let before = app.settledChatOrder(), tile = failed.firstMatch.identifier
+        capture(app, "photo-before-closing")
+        XCTAssertEqual(before, ["Kria: What are we making?", "You: Let’s make a montage", "2 clips · 1 video, 1 photo"])
+
+        continueAfterFailure = true
+        for offline in [true, false] {
+            app.reopen(offline: offline)
+            XCTAssertTrue(failed.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+            let after = app.settledChatOrder()
+            capture(app, "photo-reopened-\(offline ? "offline" : "online")")
+            // Without a connection the chat does not know the edit's photos, so the added one is not counted (as today).
+            XCTAssertEqual(after, before.dropLast() + [offline ? "1 clip · 1 video" : "2 clips · 1 video, 1 photo"], "offline: \(offline)")
+            XCTAssertEqual(failed.allElementsBoundByIndex.map(\.identifier), [tile], "offline: \(offline)")
+        }
+    }
+
     func testMontageSongUploadOpensAudioSources() {
         let app = openMontageMediaSheets(attachedSong: false)
         XCTAssertTrue(app.staticTexts["From Files"].exists)
@@ -179,7 +225,7 @@ final class AttachmentFlowUITests: XCTestCase {
         XCTAssertFalse(app.buttons["upload-source-photos"].exists)
     }
 
-    private func openMontageMediaSheets(mixedImport: Bool = false, attachedSong: Bool = true, brokenSavedPhoto: Bool = false, unreadableFile: Bool = false) -> XCUIApplication {
+    private func openMontageMediaSheets(mixedImport: Bool = false, attachedSong: Bool = true, brokenSavedPhoto: Bool = false, unreadableFile: Bool = false, keptAcrossLaunches server: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"] + (mixedImport ? ["-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos", "-ui-testing-mixed-montage-photos"] : [])
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
@@ -196,6 +242,12 @@ final class AttachmentFlowUITests: XCTestCase {
             app.launchEnvironment["KRIA_CHAT_UPLOADS_LAND"] = "1"
             app.launchEnvironment["KRIA_CHAT_MONTAGE_MAX_CLIPS"] = "2"
             app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "2"
+        }
+        if let server {
+            app.launchArguments.append("-perf-reset")
+            app.launchEnvironment["KRIA_PERF_DISK_STORE"] = "1"
+            app.launchEnvironment["KRIA_GENERATED_MEDIA_PERSIST"] = server
+            app.launchEnvironment["KRIA_CHAT_FORMAT_PROMPT"] = "1"
         }
         app.launch()
         let projects = app.buttons["Open projects"]
