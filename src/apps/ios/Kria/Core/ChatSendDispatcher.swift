@@ -415,6 +415,9 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
         if conflict || ChatSendReceipt.isRejected(error) {
             resendTimers.removeValue(forKey: projectID)?.cancel()
             resendStates[projectID] = nil
+            if let context = receipt.responseContext, let error = error as? APIError {
+                refusedAnswers[projectID] = RefusedAnswer(context: context, error: error)
+            }
             if giveBack(receipt, projectID: projectID) {
                 problems[projectID] = conflict
                     ? String(localized: "This conversation changed. Your message is still here; review the latest direction and send again.")

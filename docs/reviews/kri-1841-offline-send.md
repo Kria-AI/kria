@@ -84,3 +84,31 @@ Tests: FM1–FM6, FM11, FM13 in `ChatSendDispatcherTests`; D4 in `ChatWorkspaceT
 `CreationUITests` (the fixture's `KRIA_CHAT_OFFLINE` makes the phone read offline after the first
 lost send). `testUnconfirmedSubmissionSurvivesAppRelaunch` now expects the launch sweep to send the
 message without a tap.
+
+## Follow-up: regressions after #2809 (2026-12-26)
+
+**A. Retry on a refused song-range answer reset the card with no reason.** Nightly run 51861447440 (main 8c65fbcc6)
+failed `SongRangeQuestionUITests.testUnconfirmedRangeRetryKeepsTheRejectionOnTheCard` 3 of 3. Before #2809 the screen
+re-sent the answer itself and its 422 `song_range_invalid` catch set `songRangeProblem`. #2809 moved every re-send to
+`ChatSendDispatcher`, whose refusal path clears the receipt and, for a card answer, puts nothing in the composer and
+sets no problem, so the card came back empty.
+
+Failure modes, before the change:
+- A re-sent song-range answer is refused with 422 `song_range_invalid` -> the card shows the server's reason, the
+  composer stays empty, Retry goes | `ChatSendDispatcherTests.testARefusedCardAnswerKeepsItsReasonForTheCard`,
+  `SongRangeQuestionUITests.testUnconfirmedRangeRetryKeepsTheRejectionOnTheCard`
+- A re-sent song-range answer meets 409 `song_range_stale` -> the card closes, no alert (as Send) | handled in
+  `showRefusedAnswer`; not separately tested
+- A re-sent moments or mark answer is refused -> its card says why (as Send) | handled in `showRefusedAnswer`; not
+  separately tested
+- A refused composer message -> unchanged: text back in the box with a line |
+  `ChatSendDispatcherTests.testStaleRevisionGivesTheTextBack`
+
+Change: the dispatcher records the refusal of a card answer (`refusedAnswers`, taken once); the open chat shows it on
+the card exactly as the Send path does.
+
+**B. `CreationUITests.testOtherChatsSendWhileOneMessageWaitsForTheConnection`** failed on #2696 (ui-2, 2 of 3
+iterations: Send off in Chat 2 right after typing) and passed in the nightly. The code read did not show which term
+holds Send off in a chat with nothing stored. The Send button now carries, in UI tests only, the composer's
+release-log line of `canSend` terms as its accessibility value, and the check waits up to 3 s and prints it. The
+iteration that failed first also shows a typing flake (`"Waiting for the connec"`), which is the test runner's.
