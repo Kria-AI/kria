@@ -5107,6 +5107,17 @@
       ]
     },
     {
+      "id": "kri-1831-loop",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_loops_postgres.py",
+      "paths": [
+        "src/apps/api/app/routes/loops.py",
+        "src/apps/api/app/services/loops.py",
+        "src/apps/api/tests/fixtures/play_recipe.py",
+        "src/apps/api/tests/kria/test_loops_postgres.py"
+      ]
+    },
+    {
       "id": "guided-own-song-save",
       "needs_native": false,
       "api_tests": "tests/kria/test_guided_own_song_save_postgres.py",

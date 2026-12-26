@@ -37,9 +37,9 @@ from app.kria.recipes_v2 import EditRecipeV2
 from app.models import EffectJoin, GeneratedMediaOperation, PlanItem, PlanItemAsset
 from app.pipeline import boundary_pictures, transition_frames
 from app.pipeline.boundary_pictures import PictureUnsupported
-from app.pipeline.phone_cut_effects import FPS, Anchor, CutBlocked, ResolvedCut, resolve_cut
-from app.services import cut_effects, effect_group_takes
-from app.services.cut_effects import CutEffectState, _Edit
+from app.pipeline.phone_cut_effects import FPS, Anchor, CutBlocked, ResolvedCut, resolve
+from app.services import cut_effects, effect_group_takes, effect_groups
+from app.services.cut_effects import Compiled, CutEffectState, _Edit
 from app.services.cutaways import _has_failed, _is_making, _lock
 from app.services.effect_groups import Group
 from app.services.effect_joins import JoinRecord, dependency_digest
@@ -87,8 +87,8 @@ _LETTERING = re.compile(
 )
 
 
-def buying_closed() -> bool:
-    return listed(EFFECT_IDS) is not None
+def buying_closed(effect_ids: tuple[str, ...] = EFFECT_IDS) -> bool:
+    return listed(effect_ids) is not None
 
 
 # ── What is asked for ───────────────────────────────────────────────────────────
@@ -275,7 +275,7 @@ def _cut_of(
 ) -> ResolvedCut:
     rows = {"text_elements": edit.base.projected.get("text_elements")}
     dialogue = cut_effects._captioned_lines(rows, plain)
-    return resolve_cut(plain, placement, taken=taken, dialogue=dialogue)
+    return resolve(plain, placement, taken=taken, dialogue=dialogue)
 
 
 def transition_options(
@@ -290,29 +290,40 @@ def transition_options(
     """Where a transition could sit on this cut, the best connected first. Costs nothing and
     changes nothing. ``recommended`` is ``plain_cut`` when no place connects."""
     edit = _open(db, owner_id, item_id, supported=supported)
-    pair = (left_slot_id, right_slot_id)
-    compiled = edit.dry_save(edit.groups)
+    pair = {"left_slot_id": left_slot_id, "right_slot_id": right_slot_id}
+    placements = [
+        {"type": "cut", **pair, "duration_s": duration_s, "balance": balance}
+        for duration_s in _DURATIONS
+        for balance in _BALANCES
+    ]
+    return ranked_places(db, edit, edit.dry_save(edit.groups), placements, otherwise="plain_cut")
+
+
+def ranked_places(
+    db: Session,
+    edit: _Edit,
+    compiled: Compiled,
+    placements: list[dict[str, Any]],
+    *,
+    otherwise: str,
+) -> dict[str, Any]:
+    """``placements`` for one effect, best connected first. ``otherwise`` is what to recommend when
+    none connects. Ends the transaction."""
+    named = ("type", "left_slot_id", "right_slot_id")
     own = {
         group["id"]
         for group in cut_effects.cut_groups(edit.groups)
-        if (group["placement"]["left_slot_id"], group["placement"]["right_slot_id"]) == pair
+        if [group["placement"][key] for key in named] == [placements[0][key] for key in named]
     }
     taken = [state.cut for state in compiled.states if state.cut and state.group_id not in own]
     places, blocked = [], None
-    for duration_s in _DURATIONS:
-        for balance in _BALANCES:
-            placement = {
-                "left_slot_id": left_slot_id,
-                "right_slot_id": right_slot_id,
-                "duration_s": duration_s,
-                "balance": balance,
-            }
-            try:
-                cut = _cut_of(edit, compiled.plain, placement, taken)
-            except CutBlocked as exc:
-                blocked = blocked or exc.code
-                continue
-            places.append((duration_s, balance, cut))
+    for placement in placements:
+        try:
+            cut = _cut_of(edit, compiled.plain, placement, taken)
+        except CutBlocked as exc:
+            blocked = blocked or exc.code
+            continue
+        places.append((placement["duration_s"], placement.get("balance", 1.0), cut))
     if not places:
         raise TransitionRefused(blocked, edit.language)
     still = []
@@ -343,7 +354,9 @@ def transition_options(
     connects = ranked[0][0].connects
     code = "connection" if connects else "no_connection"
     return {
-        "recommended": "transition" if connects else "plain_cut",
+        "recommended": ("loop" if placements[0]["type"] == "loop" else "transition")
+        if connects
+        else otherwise,
         "code": code,
         "message": words(code, edit.language),
         "options": [
@@ -756,7 +769,7 @@ def _view(
         "left_slot_id": placement["left_slot_id"],
         "right_slot_id": placement["right_slot_id"],
         "duration_s": placement["duration_s"],
-        "balance": placement["balance"],
+        "balance": placement.get("balance", 1.0),
         "bypassed": placement["bypassed"],
         "active_take_id": group.get("active_take_id"),
         "pending": any(map(_is_making, takes)),
@@ -770,8 +783,10 @@ def _view(
 def list_transitions(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, supported: bool
 ) -> list[dict[str, Any]]:
+    """The effects on a cut. The loop has its own answer (`services/loops.py`)."""
     edit = _open(db, owner_id, item_id, supported=supported)
-    return _views(db, edit, owner_id, item_id)
+    cuts = {group["id"] for group in edit.groups if effect_groups.placed(group) == "cut"}
+    return [view for view in _views(db, edit, owner_id, item_id) if view["group_id"] in cuts]
 
 
 def read_transition(

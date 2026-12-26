@@ -114,7 +114,7 @@ class StarterOut(BaseModel):
 
 
 class OptionsOut(BaseModel):
-    recommended: Literal["transition", "plain_cut"]
+    recommended: Literal["transition", "plain_cut", "loop", "original_end"]
     code: str
     message: str
     options: list[OptionOut]
@@ -177,11 +177,14 @@ async def _run(
     client_protocol: int | None,
     action: Callable[[Session], _T],
     *,
-    buys: bool = False,
+    buys: tuple[str, ...] = (),
 ) -> _T:
-    """``buys``: the route asks for a price or a version, so the effect list gates it too."""
+    """``buys``: the tested requests of a route that asks for a price or a version, which the
+    effect list gates too."""
     _native(native_client, client_protocol)
-    closed = not settings.effect_groups_for(user.id) or (buys and transitions.buying_closed())
+    closed = not settings.effect_groups_for(user.id) or (
+        bool(buys) and transitions.buying_closed(buys)
+    )
     if not closed and EFFECT_GROUPS_FEATURE not in current_client_features():
         raise HTTPException(426, "Update Kria to continue")
 
@@ -345,7 +348,7 @@ async def quote_transition(
         lambda db: transitions.quote_transition(
             db, user.id, item_id, group_id=group_id, idea=body.idea.idea(), supported=True
         ).view(),
-        buys=True,
+        buys=transitions.EFFECT_IDS,
     )
 
 
@@ -372,7 +375,7 @@ async def make_take(
             digest=body.digest,
             supported=True,
         ),
-        buys=True,
+        buys=transitions.EFFECT_IDS,
     )
 
 
