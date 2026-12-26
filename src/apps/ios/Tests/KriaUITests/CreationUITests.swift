@@ -1069,6 +1069,88 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed is unchanged\n\(now.report)")
     }
 
+    /// KRI-1924: the uploads that failed stay where they were when Kria is closed and opened again. Five picks: three
+    /// attach, two fail. A message and Kria's reply come after them, so "where they were" is neither the top nor the end.
+    /// Uploads saved by an older Kria have no place; they join the clips that are attached.
+    /// Failure modes: the failed clips are drawn above Kria's first message, or below the last one; they leave the strip
+    /// with the attached clips; their strip says "0 clips"; the place is lost only offline (saved chat), only online, only
+    /// on the second reopening, after an update, or when another chat was open in between.
+    func testFailedUploadsKeepTheirPlaceWhenKriaIsClosedAndReopened() {
+        continueAfterFailure = false
+        let app = launchTalkingChatWithFailingUploads(videos: 5, keptAcrossLaunches: UUID().uuidString)
+        addVideos(0..<5, in: app)
+        let tiles = waitForThreeAttachedAndTwoFailed(in: app)
+        replaceSubmissionText("Cut the pauses", in: app.textFields["Message Kria"], app: app)
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30), app.debugDescription)
+        let before = app.settledChatOrder()
+        log("before closing", before.joined(separator: "\n"), in: app)
+        XCTAssertEqual(before, ["Kria: What are we making?", "You: Let’s make a talk to camera video", "3 clips · 3 videos",
+                                "You: Cut the pauses", "Kria: Got it. suggestion[none/none]"])
+
+        // Each reopening reports on its own.
+        continueAfterFailure = true
+        for (name, offline, places) in [("offline", true, true), ("online", false, true), ("saved without places", false, false)] {
+            app.reopen(offline: offline, withPlaces: places)
+            XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30), app.debugDescription)
+            let after = app.settledChatOrder()
+            log("reopened \(name)", after.joined(separator: "\n"), in: app)
+            XCTAssertEqual(after, before, "reopened \(name)")
+            XCTAssertEqual(UploadStrip(of: app).tiles, tiles, "reopened \(name)")
+        }
+
+        // The same without closing Kria: another chat is opened, then this one again.
+        createFreshChat(in: app)
+        app.buttons["Open projects"].tap()
+        let thisChat = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND selected == NO", "Untitled video")).firstMatch
+        XCTAssertTrue(thisChat.waitForExistence(timeout: 10), app.debugDescription)
+        thisChat.tap()
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30), app.debugDescription)
+        let after = app.settledChatOrder()
+        log("back from another chat", after.joined(separator: "\n"), in: app)
+        XCTAssertEqual(after, before, "back from another chat")
+        XCTAssertEqual(UploadStrip(of: app).tiles, tiles, "back from another chat")
+    }
+
+    /// KRI-1924, as reported: no message after the clips, and one failed clip is sent again after Kria was reopened.
+    /// Failure modes: as above, and the clip that is on its way or attached leaves the strip.
+    func testRetryAfterReopeningKriaAttachesTheClipInTheSameStrip() {
+        continueAfterFailure = false
+        let app = launchTalkingChatWithFailingUploads(videos: 5, keptAcrossLaunches: UUID().uuidString)
+        addVideos(0..<5, in: app)
+        let tiles = waitForThreeAttachedAndTwoFailed(in: app)
+        let before = app.settledChatOrder()
+        log("before closing", before.joined(separator: "\n"), in: app)
+        XCTAssertEqual(before.last, "3 clips · 3 videos")
+
+        app.reopen(offline: false)
+        XCTAssertTrue(app.descendants(matching: .any)["footage-ready-count"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+        let after = app.settledChatOrder()
+        log("reopened", after.joined(separator: "\n"), in: app)
+        XCTAssertEqual(after, before)
+
+        let tapped = tiles.retryable.sorted()[0]
+        let retry = app.buttons["media-strip-retry-\(tapped)"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10), app.debugDescription)
+        retry.tap()
+        var now = UploadStrip()
+        XCTAssertTrue(eventually(timeout: 90) { now = UploadStrip(of: app); return now.attached.count == 4 }, now.report)
+        let retried = app.settledChatOrder()
+        log("after Retry", retried.joined(separator: "\n"), in: app)
+        XCTAssertEqual(retried, before.dropLast() + ["4 clips · 4 videos"])
+        XCTAssertEqual(now.retryable, tiles.retryable.subtracting([tapped]), now.report)
+    }
+
+    private func waitForThreeAttachedAndTwoFailed(in app: XCUIApplication) -> UploadStrip.Tiles {
+        var now = UploadStrip()
+        XCTAssertTrue(eventually(timeout: 90) {
+            now = UploadStrip(of: app)
+            return now.files.count == 5 && now.files("attached").count == 3 && now.attached.count == 3
+                && now.files("failed uploadFailed") == now.retryable && now.retryable.count == 2
+        }, "three files attached, two failed on the way\n\(now.report)")
+        return now.tiles
+    }
+
     /// One look at the chat: the strip's tiles, its count and the app's own list of the picked files, all from the same
     /// moment. Two queries in a row fell on either side of a clip failing, and the count was then checked with one clip
     /// still uploading: "4 clips" (run 51409594701). A tile with Retry is a button that still holds the tile named after
@@ -1077,6 +1159,8 @@ final class CreationUITests: XCTestCase {
         var attached = Set<String>(), retryable = Set<String>(), failed = Set<String>()
         var count = "", files = [String]()
         var stuck: Set<String> { failed.subtracting(retryable) }
+        struct Tiles: Equatable { var attached = Set<String>(), retryable = Set<String>() }
+        var tiles: Tiles { Tiles(attached: attached, retryable: retryable) }
         func files(_ state: String) -> Set<String> {
             Set(files.filter { $0.hasSuffix(" " + state) }.map { String($0.dropLast(state.count + 1)) })
         }
@@ -1160,8 +1244,9 @@ final class CreationUITests: XCTestCase {
     }
 
     /// A Talking chat (KRI-1916) where the first three uploads attach and every later one fails until it is retried by
-    /// hand. The third one to fail loses its server ID, so it cannot be resumed.
-    private func launchTalkingChatWithFailingUploads(videos: Int) -> XCUIApplication {
+    /// hand. The third one to fail loses its server ID, so it cannot be resumed. With `keptAcrossLaunches` the phone and
+    /// the fake server under that name keep the chat for `XCUIApplication.reopen`, and a message gets a short reply.
+    private func launchTalkingChatWithFailingUploads(videos: Int, keptAcrossLaunches server: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .photos)
         app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
@@ -1170,6 +1255,14 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_PARTIAL_UPLOADS"] = "1"
         app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "unresumable"
         app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "\(videos)"
+        if let server {
+            app.launchArguments.append("-perf-reset")
+            app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
+            app.launchEnvironment["KRIA_SUGGESTION_CHIPS_ECHO"] = "1"
+            app.launchEnvironment["KRIA_PERF_DISK_STORE"] = "1"
+            app.launchEnvironment["KRIA_GENERATED_MEDIA_PERSIST"] = server
+            app.launchEnvironment["KRIA_CHAT_FORMAT_PROMPT"] = "1"
+        }
         app.launch()
         createFreshChat(in: app)
         app.chooseFormat("talking_to_camera")
