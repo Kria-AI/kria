@@ -89,7 +89,8 @@ returned a result, the row and the admin view say that the charge is an estimate
 **Erasure.** A database trigger (migration 0145) copies the fal request id of every deleted video
 operation to `fal_request_deletions`, whether a post, a persona or the account was deleted. A second
 trigger (migration 0148, KRI-1866) queues the take's storage folder in `job_storage_deletions` for
-video, scene, image and image-edit takes, with a first try 15 minutes later, longer than a storing
+video, scene, image and image-edit takes, and a third (migration 0152) a music take's
+`generated/{owner}/{post}/{take}/` (below), with a first try 15 minutes later, longer than a storing
 task may run. `tasks.sweep_job_storage_deletions` (every 5 minutes) deletes it under the same
 reference guard as a deleted chat, so a file a kept finished video lists in its clip paths, a file
 any kept edit's plan shows (an overlay card's `src_gcs_path`, a pinned phone visual's `gcs_path`;
@@ -132,6 +133,42 @@ new approval. A failed take leaves the original audio in the mix.
 
 **Budgets.** `AI_FAL_MUSIC_BUDGET_USD` (100) sits inside `AI_FAL_MONTHLY_BUDGET_USD`. Migration
 0147 lets a `music` take use the same fal columns and erasure trigger as a video take.
+
+**Stored files after deletion (KRI-1866).** A take's MP3 is stored at
+`generated/{owner}/{post}/{take}/instrumental-{sha256}.mp3`, outside the `users/{owner}/` root.
+Deleting the post or resetting the taste profile deletes the take's row by cascade, and migration
+0152's trigger queues that folder in `job_storage_deletions` like 0148 does for a video take: first
+try 15 minutes later (the storing task's `time_limit` is 270 s), deleted through the same reference
+guard, which reads the owner from a `generated/` key. A file a kept edit names stays, and the
+folder's deletion waits and checks again once a day (`_TAKE_FOLDER_RECHECK`) until the last edit
+lets go. Account erasure sweeps `generated/{owner}/` at once (`purge_user_storage`) and again after
+the late-upload wait (the account's `job_storage_deletions` row). The switch is not involved:
+cleanup runs whether `GENERATED_INSTRUMENTALS_ENABLED` is on or off. Tests:
+`tests/services/test_fal_music_jobs_postgres.py` (real Postgres, real routes, a bucket in memory).
+
+Today no kept edit or render names a music file (`mix_current` has no caller yet). When music is
+wired into an edit, the field that names the file must be one the guard reads (`gcs_path`,
+`src_gcs_path`, `source_gcs_path`, a clip path), or the guard must learn the new field; otherwise
+deleting the post deletes a file that edit still plays.
+
+What can go wrong, written before the code:
+
+| # | Failure | Guard |
+|---|---|---|
+| M1 | A deleted post leaves the music file (0148 fires only for video, scene, image, image_edit) | 0152's trigger for `music` |
+| M2 | The trigger queues a folder the file is not in, so the sweep completes and deletes nothing | The queued folder is the one `admit_music_job` stores in; the test stores through it and checks the bucket is empty |
+| M3 | A take that stored its file and died before the row named it keeps the file | The folder comes from the row's ids, not its paths |
+| M4 | The guard skips `generated/` keys (no owner lock, no references), so a file a kept edit names is deleted | `_storage_owner` reads `generated/{owner}/` |
+| M5 | The folder's cleanup ends while an edit names the file, so the file stays after the edit lets go | `_take_folder_waits` matches `generated/{owner}/{post}/{take}/` under the row's own id |
+| M6 | The wait matches too much: the account sweep or another deletion rechecks daily instead of ending | Only the five-part folder whose `{take}` is the row's own id waits |
+| M7 | A file an admission stores after the row went lands after the sweep | First try 15 minutes out, longer than `time_limit=270` |
+| M8 | A repeated id fails the post's delete | `ON CONFLICT (job_id) DO NOTHING`, as 0148 |
+| M9 | Video, scene, image or narration cleanup changes | 0148 is untouched; its suites still pass |
+| M10 | Account erasure leaves music, including a file whose row went earlier | `purge_user_storage` and the delayed account sweep both name `generated/{owner}/` |
+| M11 | Erasing one account deletes another's music | The prefix is `generated/{owner uuid}/` with its slash |
+| M12 | The migration holds a long lock, or its downgrade breaks 0148 | `lock_timeout = 5s`; its own function and trigger; downgrade drops only those |
+| M13 | Two Alembic heads | `test_single_alembic_head` |
+| M14 | Cleanup depends on the music switch | The trigger reads no setting; the switch stays off by default |
 
 ## Per-effect access and reasons (KRI-1834)
 
