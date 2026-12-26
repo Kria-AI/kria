@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.113.0] - 2026-12-26
+
+### Changed
+- fix(ios): a chat edit reaches the open Editor after a lost read (KRI-1926) (#2933) <!-- release-pr: 2933 -->
+
+## [0.92.112.0] - 2026-12-26
+
+### Changed
+- fix(ios): the Editor splits a Talking video's captions like the finished video (KRI-1925) (#2932) <!-- release-pr: 2932 -->
+
+## [0.92.111.0] - 2026-12-26
+
+### Fixed
+- fix(ios): failed uploads keep their place in the chat after a relaunch (KRI-1924) (#2927) <!-- release-pr: 2927 -->
+
 ## [0.92.110.0] - 2026-12-26
 
 ### Changed
