@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-25-v154",
+  "prompt_version": "2026-12-26-v156",
   "input": {
     "utterance": "end the background of the opening at two seconds, leave the title alone",
     "prior_turns": [],
@@ -408,5 +408,5 @@
     "source": "hand_written_not_recorded",
     "case": "EN one part of a moment. HAND-WRITTEN answer, not recorded model output (KRI-1819)."
   },
-  "prompt_sha": "6342094d69f25b5c"
+  "prompt_sha": "869098fa718545d1"
 }

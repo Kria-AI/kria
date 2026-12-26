@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.109.0] - 2026-12-26
+
+### Changed
+- fix(editor-chat): "no, not that, do X" undoes the last change on a Montage too (KRI-1848) (#2928) <!-- release-pr: 2928 -->
+
 ## [0.92.108.0] - 2026-12-26
 
 ### Changed
