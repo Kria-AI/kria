@@ -67,6 +67,13 @@ final class SceneClipUITests: XCTestCase {
         XCTAssertEqual(Array(clipLengths(app).prefix(expected.count)), expected, message)
     }
 
+    /// The playhead's second.
+    private func currentSecond(_ app: XCUIApplication) -> Double {
+        let time = element(app, "native-editor-current-time")
+        let parts = (time.value as? String ?? time.label).split(separator: ":").compactMap { Double($0) }
+        return parts.count == 2 ? parts[0] * 60 + parts[1] : .infinity
+    }
+
     /// Mean red, green and blue of the preview, 0-255.
     private func previewColor(_ app: XCUIApplication) -> [Double] {
         let image = app.screenshot().image, frame = element(app, "native-editor-preview").frame, scale = image.scale
@@ -140,9 +147,16 @@ final class SceneClipUITests: XCTestCase {
         shot(app, "4 the locked clip", language)
 
         // Whole move: past her next clip.
+        let second = first.frame.width / 6
         let grip = first.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
         grip.press(forDuration: 0.8, thenDragTo: grip.withOffset(CGVector(dx: first.frame.width * 0.75, dy: 0)), withVelocity: 60, thenHoldForDuration: 0.4)
         waitForLengths(app, ["2.000", "6.000"], "the scene moved whole")
+        // On a narrow phone the drag reaches the screen's edge, which scrolls the timeline on to the scene: go back 1 s.
+        if currentSecond(app) >= 2 {
+            let playhead = element(app, "native-editor-playhead").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            playhead.press(forDuration: 0.05, thenDragTo: playhead.withOffset(CGVector(dx: second, dy: 0)), withVelocity: 20, thenHoldForDuration: 0.3)
+        }
+        XCTAssertLessThan(currentSecond(app), 2, "the playhead is on her own clip")
         let redrawn = NSPredicate { _, _ in zip(sceneColor, self.previewColor(app)).contains { abs($0 - $1) > 15 } }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: redrawn, object: nil)], timeout: 30), .completed,
                        "her own clip is under the playhead now, so the live preview draws the edit and not an old picture")
@@ -205,7 +219,11 @@ final class SceneClipUITests: XCTestCase {
         let save = app.buttons["native-editor-save"]
         XCTAssertFalse(save.isEnabled, "the edit is the saved one again")
         element(app, "native-editor-clip-2").tap()
-        element(app, "native-editor-delete").tap()
+        let delete = app.buttons["native-editor-delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        let tools = app.scrollViews.containing(.button, identifier: "native-editor-delete").firstMatch
+        for _ in 0..<3 where !delete.isHittable { tools.swipeLeft() }
+        delete.tap()
         waitForLengths(app, ["2.000"], "her next edit")
         XCTAssertTrue(save.isEnabled)
         save.tap()

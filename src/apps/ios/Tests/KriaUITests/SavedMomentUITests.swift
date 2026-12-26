@@ -77,6 +77,8 @@ final class SavedMomentUITests: XCTestCase {
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 10), "the new text was taken")
         XCTAssertEqual(text.value as? String, typed)
+        // The panel moves while the keyboard leaves, and a tap in that moment lands beside the switch.
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         let visible = app.switches["moment-field-visible"].firstMatch
         for _ in 0..<8 where !visible.isHittable { scroll(app, from: 0.62, to: 0.8) }
         visible.switches.firstMatch.exists ? visible.switches.firstMatch.tap() : visible.tap()
