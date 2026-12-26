@@ -30,6 +30,7 @@ from app.kria.api_schemas import (
     ApprovalSnapshotOut,
     DeltaEvent,
     MomentOrderAnswerIn,
+    PlanHideUndoOut,
     ProtectedRegionIn,
     SubmitTurnBody,
     ThreadDeltaOut,
@@ -1183,6 +1184,168 @@ async def _reissue_closed_approval(
         closed_status=approval.status,
     )
     return renewal
+
+
+#: The one plain sentence an Undo that cannot bring the plan back answers with (KRI-1862).
+PLAN_UNDO_UNAVAILABLE_MESSAGE = "This plan can't come back now. Ask Kria for a new one."
+
+
+async def undo_plan_hide(
+    db: AsyncSession, *, thread_id: uuid.UUID, approval_id: uuid.UUID, creator_id: uuid.UUID
+) -> PlanHideUndoOut:
+    """Undo "I don't want this plan": the same create card comes back (KRI-1862).
+
+    The card the creator denied, on its own turn, draft, render and words with a fresh expiry, the
+    way "use this order" brings it back (`_reissue_closed_approval`, which redoes every check under
+    the locks). No model call and no worker. Refused with ``plan_undo_unavailable`` when the plan
+    cannot come back: a newer card, a turn running or queued, or any message sent after the hide
+    (the creator has asked past it), or a card that was not hidden by a deny (a time-out, still
+    pending, approved). A second tap answers with the card the first one brought back.
+    """
+    if not settings.kria_order_confirm_reissues_approval_enabled:
+        raise RuntimeFailure(
+            409, "plan_undo_disabled", PLAN_UNDO_UNAVAILABLE_MESSAGE, phase="approval"
+        )
+    ref = (
+        await db.execute(
+            select(CreatorAgentApproval).where(
+                CreatorAgentApproval.id == approval_id,
+                CreatorAgentApproval.thread_id == thread_id,
+                CreatorAgentApproval.creator_id == creator_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if ref is None:
+        raise RuntimeFailure(404, "approval_not_found", "Approval not found", phase="approval")
+
+    def unavailable(reason: str, revision: int | None = None) -> RuntimeFailure:
+        log.info(
+            "kria_plan_undo_refused",
+            thread_id=str(thread_id),
+            approval_id=str(approval_id),
+            reason=reason,
+        )
+        return RuntimeFailure(
+            409,
+            "plan_undo_unavailable",
+            PLAN_UNDO_UNAVAILABLE_MESSAGE,
+            phase="approval",
+            recovery="refresh_replan",
+            current_revision=revision,
+        )
+
+    execution_id = _optional_uuid(ref.execution_ids[0]) if ref.execution_ids else None
+    if ref.draft_id is None or execution_id is None:
+        raise unavailable("no_render")
+    # The lock order `submit_turn` uses for "use this order": item, job and session KEY SHARE,
+    # then Turn, Draft, Approval, Execution FOR UPDATE, then the thread.
+    parents = (
+        await db.execute(
+            select(
+                CreationThread.active_plan_item_id,
+                CreationThread.active_job_id,
+                CreationThread.active_creator_agent_session_id,
+            ).where(CreationThread.id == thread_id, CreationThread.creator_id == creator_id)
+        )
+    ).first()
+    if parents is None:
+        raise RuntimeFailure(404, "thread_not_found", "Creation thread not found")
+    await acquire_key_share_rows(
+        db,
+        {
+            PlanItem: parents.active_plan_item_id,
+            Job: parents.active_job_id,
+            CreatorAgentSession: parents.active_creator_agent_session_id,
+        },
+    )
+    rows = await acquire_locked_rows(
+        db,
+        {
+            CreatorAgentTurn: ref.turn_id,
+            CreatorEditDraft: ref.draft_id,
+            CreatorAgentApproval: ref.id,
+            CreatorAgentExecution: execution_id,
+        },
+        populate_existing=True,
+    )
+    thread = await _owned_thread(db, thread_id=thread_id, creator_id=creator_id, lock=True)
+    revision = int(thread.revision)
+    approval = rows[CreatorAgentApproval]
+    if approval is None or approval.status != "denied":
+        raise unavailable("not_hidden", revision)
+    renewed_id = (
+        await db.execute(
+            select(CreationThreadEvent.payload["approval_id"].astext)
+            .where(
+                CreationThreadEvent.thread_id == thread.id,
+                CreationThreadEvent.event_type == "approval_requested",
+                CreationThreadEvent.payload["reissued_from_approval_id"].astext == str(approval.id),
+            )
+            .order_by(CreationThreadEvent.sequence.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    brought_back = (
+        await db.get(CreatorAgentApproval, _optional_uuid(renewed_id), populate_existing=True)
+        if _optional_uuid(renewed_id) is not None
+        else None
+    )
+    if brought_back is not None and brought_back.status != "pending":
+        brought_back = None
+    if brought_back is not None:
+        out = PlanHideUndoOut(
+            approval_id=str(brought_back.id),
+            turn_id=str(brought_back.turn_id),
+            thread_revision=revision,
+            replayed=True,
+        )
+        await db.rollback()
+        return out
+    hidden_at = (
+        await db.execute(
+            select(func.max(CreationThreadEvent.sequence)).where(
+                CreationThreadEvent.thread_id == thread.id,
+                CreationThreadEvent.event_type == "approval_denied",
+                CreationThreadEvent.payload["approval_id"].astext == str(approval.id),
+            )
+        )
+    ).scalar_one_or_none()
+    if hidden_at is None:
+        raise unavailable("no_hide_event", revision)
+    if (
+        await db.execute(
+            select(CreationThreadEvent.id)
+            .where(
+                CreationThreadEvent.thread_id == thread.id,
+                CreationThreadEvent.role == "user",
+                CreationThreadEvent.sequence > hidden_at,
+            )
+            .limit(1)
+        )
+    ).first() is not None:
+        raise unavailable("message_after_hide", revision)
+    turn, draft, execution = (
+        rows[CreatorAgentTurn],
+        rows[CreatorEditDraft],
+        rows[CreatorAgentExecution],
+    )
+    if turn is None or draft is None or execution is None:
+        raise unavailable("rows_missing", revision)
+    renewal = await _reissue_closed_approval(
+        db,
+        thread=thread,
+        closed=_ClosedApproval(approval=approval, turn=turn, draft=draft, execution=execution),
+    )
+    if renewal is None:
+        raise unavailable("reissue_refused", revision)
+    out = PlanHideUndoOut(
+        approval_id=str(renewal.id),
+        turn_id=str(renewal.turn_id),
+        thread_revision=int(thread.revision),
+    )
+    await db.commit()
+    log.info("kria_plan_undo", thread_id=str(thread_id), approval_id=out.approval_id)
+    return out
 
 
 async def _submit_clip_order_turn(

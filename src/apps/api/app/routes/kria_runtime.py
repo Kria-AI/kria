@@ -23,6 +23,7 @@ from app.kria.api_schemas import (
     DraftUndoBody,
     DraftWriteBody,
     KriaProblemOut,
+    PlanHideUndoOut,
     RenderRetryBody,
     RenderRetryOut,
     SubmitTurnBody,
@@ -46,6 +47,7 @@ from app.kria.runtime import (
     read_creative_brief,
     read_delta,
     submit_turn,
+    undo_plan_hide,
 )
 from app.limiter import limiter
 from app.services.ios_device_admission import creation_mutation_admission
@@ -389,6 +391,41 @@ async def cancel_runtime_render(
             turn_id=_uuid(turn_id, code="turn_not_found", message="Kria turn not found"),
             creator_id=user.id,
             expected_thread_revision=body.expected_thread_revision,
+        )
+    except RuntimeFailure as failure:
+        await db.rollback()
+        return _problem(request, failure)
+
+
+@router.post(
+    "/{thread_id}/hidden-plans/{approval_id}/undo",
+    response_model=PlanHideUndoOut,
+    responses={404: {"model": KriaProblemOut}, 409: {"model": KriaProblemOut}},
+)
+@limiter.limit("30/minute")
+async def undo_runtime_plan_hide(
+    request: Request,
+    thread_id: str,
+    approval_id: str,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> PlanHideUndoOut | JSONResponse:
+    """KRI-1862: Undo "I don't want this plan". No model call, no worker."""
+    if rejected := creation_mutation_admission(
+        request, native_client=native_client, client_protocol=client_protocol
+    ):
+        return rejected
+    try:
+        _runtime_enabled(user)
+        return await undo_plan_hide(
+            db,
+            thread_id=_uuid(
+                thread_id, code="thread_not_found", message="Creation thread not found"
+            ),
+            approval_id=_uuid(approval_id, code="approval_not_found", message="Approval not found"),
+            creator_id=user.id,
         )
     except RuntimeFailure as failure:
         await db.rollback()

@@ -46,8 +46,13 @@ from tests.kria.test_clip_order_card_turns_postgres import (
     _seed,
     _submit,
     _turn_status,
-    bound,  # noqa: F401 - fixture
 )
+
+
+@pytest.fixture
+def bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The draft carries a brief binding, as in production (the reissue tests' fixture)."""
+    monkeypatch.setattr(settings, "kria_brief_binding_enabled", True)
 
 
 async def _undo(user_id: uuid.UUID, thread_id: uuid.UUID, approval_id: uuid.UUID):  # noqa: ANN202

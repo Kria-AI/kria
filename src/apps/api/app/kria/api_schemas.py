@@ -359,6 +359,16 @@ class ApprovalDecisionOut(BaseModel):
     render_dispatched: Literal[False] = False
 
 
+class PlanHideUndoOut(BaseModel):
+    """KRI-1862: the create card "I don't want this plan" closed, brought back by Undo."""
+
+    approval_id: str
+    turn_id: str
+    thread_revision: int
+    #: A second tap answered with the card the first one brought back.
+    replayed: bool = False
+
+
 class ApprovalSnapshotOut(BaseModel):
     automatic_repair_limit: Literal[0, 2] = 0
     approval_id: str

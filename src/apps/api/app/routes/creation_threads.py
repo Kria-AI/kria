@@ -529,6 +529,9 @@ class CreationCapabilitiesOut(BaseModel):
     # KRI-1676: Send stays live while footage uploads; the app holds the message and posts it once
     # every clip has attached (KRIA_HELD_SEND_ENABLED + its user-id list). iOS only.
     held_send: bool = False
+    # KRI-1862: POST /kria-runtime/threads/{id}/hidden-plans/{approval_id}/undo brings back a create
+    # card "I don't want this plan" closed (the same switch as "use this order"'s re-issue).
+    plan_hide_undo: bool = False
     # KRI-1682: `/delta?carry=...` carries the projection, approval and draft head the app
     # would read after a delta with events (KRIA_DELTA_CARRIES_STATE_ENABLED + its id list).
     delta_carries_state: bool = False
@@ -4198,6 +4201,11 @@ class SongAudioOut(BaseModel):
 _SONG_AUDIO_URL_TTL_MIN = 15
 
 
+def plan_hide_undo_capability() -> bool:
+    """KRI-1862: the app may offer Undo after "I don't want this plan"."""
+    return bool(settings.kria_order_confirm_reissues_approval_enabled)
+
+
 @router.get("/{thread_id}/song-audio", response_model=SongAudioOut)
 @limiter.limit("30/minute")
 async def get_song_audio(
@@ -4692,6 +4700,7 @@ async def capabilities(
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),
         "steer_now": bool(settings.steer_now_for(user.id)),
         "held_send": bool(settings.held_send_for(user.id)),
+        "plan_hide_undo": plan_hide_undo_capability(),
         "delta_carries_state": bool(settings.delta_carries_state_for(user.id)),
         "request_outcome_context": True,
         "voiceover_script_cards": bool(settings.kria_voiceover_script_enabled),
