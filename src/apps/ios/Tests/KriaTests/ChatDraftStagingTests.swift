@@ -2055,6 +2055,98 @@ extension ChatDraftStagingTests {
         XCTAssertEqual(session.refreshSync, .idle)
     }
 
+    // MARK: KRI-1844 phone test: a chat edit that never reached the open editor
+    //
+    // The chat moved the captions while the Editor was open or opening on a weak connection. The Editor kept the old
+    // place, with nothing to save, until the project was closed and opened again. Failure modes, one test each; in every
+    // one the chat brings no further event, so nothing else asks the Editor to read again:
+    // 1. the open showed the edit but could not read the chat's draft with it;
+    // 2. the read arrived while a Save was in flight;
+    // 3. the view that started the read went away, and took the read with it;
+    // 4. a drag, or text being typed, owned the document when the answer came;
+    // 5. the connection failed in a way other than plain offline (a broken TLS handshake).
+    // The open from the phone's own copy has its test beside the other disk-first ones (`NativeEditorSessionTests`).
+
+    private func lands(_ text: String, in session: NativeEditorSession, _ message: String, file: StaticString = #filePath, line: UInt = #line) async {
+        let landed = await settle { session.document.textElements.first?.text == text }
+        XCTAssertTrue(landed, message, file: file, line: line)
+        XCTAssertTrue(session.hasUnsavedChanges, "the chat's edit is there to save", file: file, line: line)
+    }
+
+    func testAChatEditTheOpenCouldNotReadArrivesWithoutReopening() async throws {
+        for failure in [APIError.offline, .requestFailed(status: 503)] {
+            let project = threadProject(UUID(), revision: 5)
+            let fake = EditorCommitSpy(draftSnapshot: Self.textDraft(revision: 2, texts: [("t1", "from chat")]), draftError: failure,
+                                       authoritativeVariant: Self.variant())
+            let session = NativeEditorSession(project: project)
+            session.refreshRetryDelays = [.milliseconds(20)]
+            await session.load(project: project, api: fake)
+            XCTAssertEqual(session.loadState, .loaded, "the failed draft read never blocks the open")
+            XCTAssertEqual(session.document.textElements.first?.text, "hello")
+            fake.draftError = nil
+            await lands("from chat", in: session, "\(failure): the open reads the draft again on its own")
+        }
+    }
+
+    func testAChatEditThatArrivesDuringASaveIsStagedAfterIt() async throws {
+        let (session, fake) = await loaded(Self.bootstrapSnapshot())
+        session.refreshRetryDelays = [.milliseconds(20)]
+        session.setClipTiming(clipID: "s1", durationS: 1.1)
+        fake.suspendNextCommit = true
+        let saving = Task { await session.save() }
+        let suspended = await settle { fake.commitIsSuspended }
+        XCTAssertTrue(suspended, "the commit gate did not suspend in time")
+        // The server put the chat's edit on top of the version this Save made.
+        fake.authoritativeVariant = Self.variant(generation: "g2")
+        fake.draftSnapshot = Self.chatSnapshot(base: "g2", textOnly: true, shape: .flatOnly)
+        await session.synchronizePromptRevision()
+        fake.resumeCommit()
+        await saving.value
+        await lands("changed", in: session, "the read the Save held off runs after it")
+    }
+
+    func testAChatEditWhoseReadWasCutShortStillArrives() async throws {
+        let (session, fake) = await loaded(Self.bootstrapSnapshot())
+        session.refreshRetryDelays = [.milliseconds(20)]
+        fake.draftSnapshot = Self.textDraft(revision: 2, texts: [("t1", "from chat")])
+        fake.suspendNextDraft = true
+        let reading = Task { await session.synchronizePromptRevision() }
+        let held = await settle { fake.draftIsSuspended }
+        XCTAssertTrue(held)
+        reading.cancel()  // the chat screen that polled went away
+        fake.resumeDraft()
+        await reading.value
+        await lands("from chat", in: session, "the editor outlives the view that asked, so it reads again")
+    }
+
+    func testAChatEditThatArrivesDuringAGestureOrTypingLandsOnceItEnds() async throws {
+        for busy in ["gesture", "typing"] {
+            let (session, fake) = await loaded(Self.bootstrapSnapshot())
+            session.refreshRetryDelays = [.milliseconds(20)]
+            if busy == "gesture" { session.beginTransaction() } else { session.beginTextCreation() }
+            fake.draftSnapshot = Self.textDraft(revision: 2, texts: [("t1", "from chat")])
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(session.document.textElements.first?.text, "hello", "\(busy): the chat's edit waits")
+            let reads = fake.draftCallCount
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(fake.draftCallCount, reads, "\(busy): and asks the server nothing meanwhile")
+            if busy == "gesture" { session.endTransaction() } else { session.cancelTextCreation() }
+            await lands("from chat", in: session, "\(busy): it lands on its own afterwards")
+        }
+    }
+
+    func testABrokenConnectionOfAnyKindIsRetried() async throws {
+        for code in [URLError.Code.secureConnectionFailed, .badServerResponse, .cannotParseResponse] {
+            let (session, fake) = await loaded(Self.bootstrapSnapshot())
+            session.refreshRetryDelays = [.milliseconds(20)]
+            fake.draftSnapshot = Self.textDraft(revision: 2, texts: [("t1", "from chat")])
+            fake.editorVariantThrow = URLError(code)
+            await session.synchronizePromptRevision()
+            fake.editorVariantThrow = nil
+            await lands("from chat", in: session, "\(code): no answer from the server means ask again")
+        }
+    }
+
     func testServerRetryAfterIsHonouredBeforeTheNextTry() async throws {
         let (session, fake) = await loaded(Self.bootstrapSnapshot())
         session.refreshRetryDelays = [.milliseconds(10)]

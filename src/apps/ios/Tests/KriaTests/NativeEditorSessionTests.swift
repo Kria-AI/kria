@@ -4708,6 +4708,33 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(kept, "generation-2", "the next open starts from the newer cut")
     }
 
+    /// KRI-1844 phone test: the open from the phone read the saved video again but not the chat's draft, and nobody asked for
+    /// it a second time. The chat's edit has to arrive on its own once that read works.
+    func testAChatEditTheRevalidationCouldNotReadArrivesWithoutReopening() async throws {
+        let c = try await Self.diskCandidate(wording: true)
+        await c.open(c.newSession())
+        // The chat then changed the words, in its draft only: nothing was rendered.
+        var row = try XCTUnwrap(Self.textRow.objectValue)
+        row["text"] = .string("from chat")
+        let generation = try XCTUnwrap(c.fake.authoritativeVariant?["render_generation_id"])
+        c.fake.draftSnapshot = DraftSnapshot(draftID: "chat", itemID: "item", variantKey: "variant", draftRevision: 2, snapshotHash: "chat", etag: "chat",
+            baseJobID: c.jobID.uuidString, baseGenerationID: generation.stringValue,
+            snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": generation, "text_elements": .array([.object(row)])])],
+            canUndo: true, createdAt: .now)
+        c.fake.draftError = .offline
+        let reopened = c.newSession(bound: .milliseconds(100))
+        reopened.refreshRetryDelays = [.milliseconds(100)]
+        let draftsBefore = c.fake.draftCallCount
+        await c.open(reopened)
+        XCTAssertEqual(reopened.document.textElements.map(\.text), ["from the server"], "the open shows the video the phone had")
+        let refused = await waitUntil(timeout: .seconds(10)) { c.fake.draftCallCount > draftsBefore }
+        XCTAssertTrue(refused, "the revalidation asked for the chat's draft: \(c.requestsByRoute)")
+        c.fake.draftError = nil
+        let landed = await waitUntil(timeout: .seconds(10)) { reopened.document.textElements.map(\.text) == ["from chat"] }
+        XCTAssertTrue(landed, "the chat's edit arrives without reopening: \(c.requestsByRoute)")
+        XCTAssertTrue(reopened.hasUnsavedChanges, "and is there to save")
+    }
+
     func testDiskFirstOpenOfflineRevalidatesWhenTheServerAnswers() async throws {
         let c = try await Self.diskCandidate()
         await c.open(c.newSession())
