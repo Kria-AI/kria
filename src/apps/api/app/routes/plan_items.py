@@ -192,7 +192,7 @@ from app.schemas.slide_post import (
     sticker_asset_ids,
 )
 from app.schemas.slide_post_generation import SlidePostGenerationReceiptOut
-from app.services import effect_groups
+from app.services import cut_effects, effect_groups
 from app.services.ai_usage_headers import paid_call_headers
 from app.services.authored_editor import USER_SONG_CLIP_EDIT_UNSUPPORTED
 from app.services.client_protocol import EFFECT_GROUPS_FEATURE, current_client_features
@@ -8683,6 +8683,14 @@ async def _editor_commit_item(
         # the sound lane untouched still persists its effects' real paths.
         "phone_sfx_catalog_paths": await _phone_subtitled_sfx_paths(
             db, locked_job, _find_variant(locked_job, variant_id) or {}
+        ),
+        # KRI-1827: the effects on cuts are compiled into the recipe, so they are staged first.
+        "cut_effects_changed": cut_effects.stage_save(
+            draft_baseline or locked_job,
+            variant_id,
+            groups,
+            await cut_effects.visuals_of(db, user.id, item.id, groups),
+            supported=EFFECT_GROUPS_FEATURE in current_client_features(),
         ),
     }
     if draft_baseline is None:
