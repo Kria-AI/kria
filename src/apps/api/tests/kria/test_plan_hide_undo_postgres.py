@@ -15,6 +15,16 @@ Failure modes, written before the code (real Postgres, real submit / worker / de
 - U8 Another creator's card -> 404, nothing changes.
 - U9 Switch off (``KRIA_ORDER_CONFIRM_REISSUES_APPROVAL_ENABLED=false``) -> refused before any
   row is read; the capability says false.
+
+Review follow-up (Tadic, #prs 2026-12-26), written before the client change:
+
+- U10 Leaving and reopening the chat (or relaunching the app) loses the screen's "Plan hidden"
+  line. The thread's own events must still say the plan can come back: the deny of a create card
+  (not a retry card) is the newest card event and nothing the creator sent follows it. Undo from
+  the reopened chat brings the same card back.
+- U11 Undo's answer is lost after the server applied it, and the creator taps Undo again: the
+  retry answers with the card the first tap brought back, makes no model call, starts no turn
+  and publishes no worker. A reopened chat sees that card in the events.
 """
 
 from __future__ import annotations
@@ -24,6 +34,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import func, select
 
 from app.config import settings
 from app.database import AsyncSessionLocal, sync_session
@@ -276,5 +287,76 @@ async def test_u9_switch_off_refuses_and_the_capability_says_so(
         assert plan_hide_undo_capability() is False
         monkeypatch.setattr(settings, "kria_order_confirm_reissues_approval_enabled", True)
         assert plan_hide_undo_capability() is True
+    finally:
+        await async_engine.dispose()
+
+
+def _turn_count(thread_id: uuid.UUID) -> int:
+    with sync_session() as db:
+        return db.execute(
+            select(func.count())
+            .select_from(CreatorAgentTurn)
+            .where(CreatorAgentTurn.thread_id == thread_id)
+        ).scalar_one()
+
+
+def _reopenable(thread_id: uuid.UUID) -> str | None:
+    """What a reopened chat reads from the events (`HiddenPlanLine.reopenable` on iOS)."""
+    events = _events(thread_id)
+    cards = (
+        "approval_requested",
+        "approval_approved",
+        "approval_denied",
+        "approval_cancelled",
+        "approval_expired",
+    )
+    last_card = next((e for e in reversed(events) if e.event_type in cards), None)
+    if last_card is None or last_card.event_type != "approval_denied":
+        return None
+    if any(e.sequence > last_card.sequence and e.role == "user" for e in events):
+        return None
+    hidden = last_card.payload["approval_id"]
+    request = next(
+        e
+        for e in reversed(events)
+        if e.event_type == "approval_requested" and e.payload.get("approval_id") == hidden
+    )
+    return None if request.payload.get("retry_of_execution_id") else hidden
+
+
+@pytest.mark.asyncio
+async def test_u10_a_reopened_chat_can_still_bring_the_hidden_plan_back(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    user_id, thread_id = _seed()
+    try:
+        closed = await _hidden(user_id, thread_id, monkeypatch)
+        assert _reopenable(thread_id) == str(closed.id), "the events alone name the hidden card"
+        _no_model(monkeypatch)
+        await _undo(user_id, thread_id, closed.id)
+        _assert_back(thread_id, closed)
+        assert _reopenable(thread_id) is None, "once it is back the card shows, not the line"
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_u11_a_lost_undo_answer_retried_brings_the_same_card_back_without_a_new_turn(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    user_id, thread_id = _seed()
+    try:
+        closed = await _hidden(user_id, thread_id, monkeypatch)
+        turns = _turn_count(thread_id)
+        _no_model(monkeypatch)
+        await _undo(user_id, thread_id, closed.id)  # applied; the phone never hears the answer
+        again = _assert_back(thread_id, closed)
+        retry = await _undo(user_id, thread_id, closed.id)
+        assert retry.approval_id == str(again.id) and retry.replayed is True
+        assert retry.turn_id == str(closed.turn_id)
+        assert _turn_count(thread_id) == turns, "no new turn"
+        assert [a.status for a in _approvals(thread_id)] == ["denied", "pending"]
+        requested = [e for e in _events(thread_id) if e.event_type == "approval_requested"]
+        assert requested[-1].payload["approval_id"] == str(again.id)
     finally:
         await async_engine.dispose()

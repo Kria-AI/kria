@@ -490,6 +490,7 @@ final class CreationChatFixture: @unchecked Sendable {
     private var clipOrderSeen: [String: String] = [:]
     private var researchSelection = ResearchSelectionUITestFixture()
     private var clipOrderLostOnce = false
+    private var undoLostOnce = false
     private var clipOrderLostKey: String?
     private var clipOrderLostDigest: String?
     /// `KRIA_CHAT_TURN_STAMPS=1`: approvals and finished renders carry their turn and job, as the server writes them
@@ -2149,6 +2150,11 @@ final class CreationChatFixture: @unchecked Sendable {
                 "draft_id": denied["draft_id"] ?? id, "draft_revision": denied["draft_revision"] ?? 1,
                 "reissued_from_approval_id": denied["approval_id"] ?? approvalID])
             thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
+            // `KRIA_CHAT_UNDO_LOST`: the first Undo is applied but its answer never arrives (the network dropped it).
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_UNDO_LOST"] == "1", !undoLostOnce {
+                undoLostOnce = true
+                return nil
+            }
             return response(["approval_id": Self.reissuedApprovalID, "turn_id": denied["turn_id"] ?? id,
                              "thread_revision": revision, "replayed": false])
         } else if parts.contains("approvals"), steerMode != nil {
