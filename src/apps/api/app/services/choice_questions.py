@@ -2423,7 +2423,7 @@ def _look_ask_target(
     if target is None:
         return None
     policy = asked_text_policy(
-        dict(strategy), cap.creator_request, client_protocol=cap.client_protocol
+        dict(strategy), cap.creator_request, client_protocol=cap.client_protocol, brief=brief
     )
     if not pick.intro_look_applies(
         route=target.family,
@@ -2562,7 +2562,7 @@ def _editorial_choices(strategy, brief, rows, cap) -> list[UnresolvedChoice]:
     from app.services.phone_text_styling import requested_style
 
     choices = []
-    requested = requested_style(strategy, cap.creator_request)
+    requested = requested_style(strategy, cap.creator_request, brief=brief)
     for role in looks.roles(strategy):
         if (
             not settings.phone_text_styling_enabled
