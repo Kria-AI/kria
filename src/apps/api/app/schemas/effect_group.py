@@ -16,10 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 VERSION = 1
 MAX_GROUPS = 40
 MAX_TAKES = 40
+MAX_SECONDS = 86_400
 
 Id = Annotated[str, Field(min_length=1, max_length=160, pattern=r"^\S+$")]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-Seconds = Annotated[float, Field(ge=0, le=86_400)]
+Seconds = Annotated[float, Field(ge=0, le=MAX_SECONDS)]
 Share = Annotated[float, Field(ge=0, le=1)]
 Amount = Annotated[float, Field(ge=-1, le=1)]
 Locale = Annotated[str, Field(pattern=r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")]
@@ -121,8 +122,12 @@ class Child(_Part):
             raise ValueError("a grade child, and only that, holds a grade")
         if (self.ref is None) != (self.role == "grade") and self.role != "picture":
             raise ValueError("a layer names its row")
-        if self.role != "picture" and (self.framing is not None or self.held is not None):
-            raise ValueError("only the picture is framed or set aside")
+        if self.role != "picture" and self.framing is not None:
+            raise ValueError("only the picture is framed")
+        if self.held is not None and not (
+            self.role == "picture" or (self.ref is not None and self.ref.lane == "text_elements")
+        ):
+            raise ValueError("only the picture and a line of text are set aside")
         if self.held is not None and any(_addresses(self.held)):
             raise ValueError("a held row has no link or path")
         return self

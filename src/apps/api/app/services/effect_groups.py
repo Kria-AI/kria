@@ -12,12 +12,11 @@ No key is written for an edit that never had a group, so older projects are stor
 from __future__ import annotations
 
 import copy
-import math
 import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from app.schemas.effect_group import VERSION
+from app.schemas.effect_group import MAX_SECONDS, VERSION
 
 KEY = "effect_groups"
 _TAKE_FOLDER = re.compile(r"/pool/([0-9a-f-]{36})/")
@@ -88,6 +87,15 @@ def _payload_rows(payload: dict[str, Any]) -> Rows:
     return lambda lane: payload[lane] if payload.get(lane) is not None else nested.get(lane)
 
 
+def whole_edit(payload: dict[str, Any]) -> dict[str, Any]:
+    """A draft that holds moments, every lane flat, as `project_editor_draft` reads it: the phone
+    stores a lane in ``sections`` alone. Any other draft as it is."""
+    sections = payload.get("sections")
+    if not payload_groups(payload) or not isinstance(sections, dict):
+        return payload
+    return {**sections, **{key: value for key, value in payload.items() if value is not None}}
+
+
 def put_on_variant(job: Any, variant_id: str, groups: list[Group]) -> None:
     """The Save's groups, on the video it saved. A group whose rows are all gone goes with them."""
     plan = dict(job.assembly_plan or {})
@@ -108,11 +116,27 @@ def put_on_variant(job: Any, variant_id: str, groups: list[Group]) -> None:
 def variant_rows(variant: dict[str, Any]) -> Rows:
     def rows(lane: str) -> list[Any] | None:
         if lane == "timeline_slots":
+            if (guided := _guided_clips(variant)) is not None:
+                return guided
             timeline = variant.get("user_timeline") or variant.get("ai_timeline") or {}
             return timeline.get("slots")
         return (variant.get(lane) or []) if lane in variant else None
 
     return rows
+
+
+def _guided_clips(variant: dict[str, Any]) -> list[Any] | None:
+    """A guided Montage keeps its clips in its revision, and a chat turn those of an unsaved draft
+    beside it. It has no timeline of its own; one from before says nothing."""
+    if (draft := variant.get("guided_draft_slots")) is not None:
+        return [{**row, "asset_id": row.get("media_id")} for row in draft]
+    revision = variant.get("guided_edit_revision")
+    if not revision or variant.get("editor_timeline_mode") == "authored":
+        return None
+    return [
+        {**segment, "slot_id": segment["segment_id"], "asset_id": segment["media_id"]}
+        for segment in revision["segments"]
+    ]
 
 
 def settled(groups: list[Group], rows: Rows) -> list[Group]:
@@ -135,8 +159,16 @@ def _settled(group: Group, rows: Rows) -> Group:
         row = row_of(lane, ref)
         if child["role"] == "picture":
             _follow_picture(group, child, row)
-        elif row is not None and (wording := (child.get("texts") or {}).get(group.get("locale"))):
-            wording["text"] = str(row.get("text") or "")
+        elif row is not None:
+            child.pop("held", None)
+            if wording := (child.get("texts") or {}).get(group.get("locale")):
+                wording["text"] = str(row.get("text") or "")
+                if (
+                    "size_px" in wording
+                    and _is_number(size := row.get("size_px"))
+                    and 0 < size <= 1_000
+                ):
+                    wording["size_px"] = size
     return group
 
 
@@ -155,7 +187,11 @@ def _follow_picture(group: Group, child: dict[str, Any], row: dict[str, Any] | N
 
 def _is_time(value: Any) -> bool:
     """The lane's own checks refuse a bad row. Until then the record keeps the time it had."""
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    return _is_number(value) and 0 <= value <= MAX_SECONDS
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def _take_shown(group: Group, row: dict[str, Any]) -> dict[str, Any] | None:
@@ -180,8 +216,15 @@ def row_of(lane: list[Any], ref: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _has_a_layer(group: Group, rows: Rows) -> bool:
-    if not known(group) or group["placement"]["type"] == "cut":
+    if not known(group):
         return True
+    if group["placement"]["type"] == "cut":
+        # One clip can find its neighbour again. Without both, no cut is left to come back to.
+        sides = (group["placement"]["left_slot_id"], group["placement"]["right_slot_id"])
+        lane = rows("timeline_slots")
+        return lane is None or any(
+            row_of(lane, {"lane": "timeline_slots", "row_id": side}) for side in sides
+        )
     refs = [ref for child in group["children"] if "row_id" in (ref := child.get("ref") or {})]
     return any(child.get("held") for child in group["children"]) or any(
         (lane := rows(ref["lane"])) is None or row_of(lane, ref) is not None for ref in refs

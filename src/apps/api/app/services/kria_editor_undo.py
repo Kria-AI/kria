@@ -35,6 +35,7 @@ from app.kria import plan_review
 from app.kria.plan_contract import SCOPABLE_SECTIONS
 from app.kria.reply_language import say
 from app.routes.generative_jobs import EditorCommitRequest, variant_render_baseline
+from app.services import effect_groups
 from app.services.kria_editor_ops import (
     CompiledEditorDraft,
     EditorStateReplyError,
@@ -76,8 +77,8 @@ _NOT_LANES = frozenset(
         "deletions",
         "sections",
         "remove_music",
-        # The record follows its rows (`effect_groups.settled`): undoing a row undoes its part.
-        "effect_groups",
+        # A record is kept whole under the mark (`seal`), not lane by lane.
+        effect_groups.KEY,
     }
 )
 _MISSING = object()
@@ -202,6 +203,8 @@ def _replay(
         draft[lane] = value
         if isinstance(draft.get("sections"), dict) and lane in draft["sections"]:
             draft["sections"] = {**draft["sections"], lane: copy.deepcopy(value)}
+    if groups := (record.get(MARK) or {}).get("groups"):
+        draft = effect_groups.with_groups(draft, copy.deepcopy(groups))
     return request, draft
 
 
@@ -230,9 +233,20 @@ def _same(lane: str, want: Any, got: Any) -> bool:  # noqa: ANN401
     return _canon(lane, want) == _canon(lane, got)
 
 
+def _groups(job: Any, saved: dict[str, Any], payload: dict[str, Any]) -> list[Any]:  # noqa: ANN401
+    """The moments of the edit whose draft is ``payload``, as its rows tell them."""
+    if not effect_groups.standing(payload, saved):
+        return []
+    edit = project_editor_draft(saved, effect_groups.whole_edit(payload), job)
+    return _norm(
+        effect_groups.settled(edit.get(effect_groups.KEY) or [], effect_groups.variant_rows(edit))
+    )
+
+
 def _visible(job: Any, saved: dict[str, Any], payload: dict[str, Any]) -> Any:  # noqa: ANN401
     """The editor as the copilot sees it with ``payload`` over the saved variant."""
-    return _norm(build_editor_snapshot(job, project_editor_draft(saved, payload, job)))
+    edit = project_editor_draft(saved, effect_groups.whole_edit(payload), job)
+    return _norm(build_editor_snapshot(job, edit))
 
 
 def chat_record(
@@ -279,7 +293,14 @@ def seal(
     the Save would persist it, and the editor as the copilot sees it, to equal what the creator
     had before. A turn that changed no lane has nothing to undo.
     """
-    if not isinstance(record, dict) or not plan_review.record_sections(record):
+    if not isinstance(record, dict):
+        return None
+    try:
+        groups = _groups(job, saved, prior)
+        moment = groups != _groups(job, saved, written)
+    except Exception:  # noqa: BLE001 - undo is optional; the chat edit must never fail on it
+        return None
+    if not (moment or plan_review.record_sections(record)):
         return None
     lanes = _edit_lanes(
         {
@@ -288,14 +309,19 @@ def seal(
             if k not in prior or _norm(prior[k]) != _norm(v) or k == "remove_music"
         }
     )
-    if all(_same(lane, _pre_turn(lane, prior, before), _lane(written, lane)) for lane in lanes):
+    if not moment and all(
+        _same(lane, _pre_turn(lane, prior, before), _lane(written, lane)) for lane in lanes
+    ):
         return None
     order = {
         lane: [str(row.get("id")) for row in pre if isinstance(row, dict)]
         for lane in _ROW_LANES
         if lane in lanes and isinstance(pre := _pre_turn(lane, prior, before), list)
     }
-    marked = {**record, MARK: {"v": 1, "changes": list(changes)[:3], "order": order}}
+    mark = {"v": 1, "changes": list(changes)[:3], "order": order}
+    if moment:
+        mark["groups"] = copy.deepcopy(effect_groups.standing(prior, saved))
+    marked = {**record, MARK: mark}
     try:
         _, undone = _replay(marked, written, str(written.get("base_generation") or ""))
     except Exception:  # noqa: BLE001 - an unreplayable record is simply not offered
@@ -305,6 +331,8 @@ def seal(
     try:
         if _visible(job, saved, undone) != _visible(job, saved, prior):
             return None
+        if moment and _groups(job, saved, undone) != groups:
+            return None
     except Exception:  # noqa: BLE001
         return None
     return marked
@@ -312,6 +340,10 @@ def seal(
 
 def _untouched(record: dict[str, Any], current: dict[str, Any], written: dict[str, Any]) -> bool:
     """Every lane and row the undo would restore still holds what the chat turn wrote."""
+    if (record.get(MARK) or {}).get("groups") and _norm(
+        effect_groups.payload_groups(current)
+    ) != _norm(effect_groups.payload_groups(written)):
+        return False
     for lanes in (record.get("sections") or {}).values():
         for lane, spec in lanes.items():
             if "rows" in spec:
@@ -414,6 +446,7 @@ def _state(job: Any, projected: dict[str, Any]) -> _DraftState:  # noqa: ANN401
         media_overlays=rows("media_overlays"),
         phone_timed_cards=rows("phone_timed_cards"),
         split_screen_sections=_variant_split_sections(projected),
+        effect_groups=copy.deepcopy(projected.get(effect_groups.KEY) or []),
     )
 
 
@@ -422,11 +455,13 @@ def _diff(
     variant: dict[str, Any],
     data: dict[str, Any],
     request: EditorCommitRequest,
+    draft: dict[str, Any],
 ) -> tuple[EditorDiff, list[dict[str, Any]]]:
     from app.services.kria_editor_ops_text import compute_text_diff  # noqa: PLC0415
 
     after = _state(job, project_editor_draft(variant, data, job))
     after.changed = set(_edit_lanes(data))
+    after.effect_groups = copy.deepcopy(effect_groups.standing(draft, variant))
     if request.mix is not None:
         after.mix_level = request.mix.music_level
         after.original_level = request.mix.original_level
@@ -473,9 +508,9 @@ def compile_undo(
     request, draft = _replay(point["record"], point["current"], variant_render_baseline(variant))
     data = editor_payload_dump(request)
     lanes = sorted(_edit_lanes(data))
-    if not lanes:
+    if not lanes and not point["record"][MARK].get("groups"):
         raise ChatUndoUnavailable(unavailable_reply())
-    diff, text_diff = _diff(job, variant, data, request)
+    diff, text_diff = _diff(job, variant, data, request, draft)
     undone = "; ".join(point.get("changes") or []) or say(
         en="your last change", tr="son değişikliğin"
     )
@@ -491,7 +526,7 @@ def compile_undo(
         )
     # The rest compile on the editor as the undo leaves it; a refusal there refuses the turn.
     undone_variant = project_editor_draft(
-        {k: v for k, v in variant.items() if k != POINT_KEY}, draft, job
+        {k: v for k, v in variant.items() if k != POINT_KEY}, effect_groups.whole_edit(draft), job
     )
     then = compile_editor_ops(
         job, undone_variant, rest, preserve_text=preserve_text, pool_assets=pool_assets
@@ -511,7 +546,7 @@ def compile_undo(
     # sections overlay is draft bookkeeping, not part of the commit.
     combined.pop("sections", None)
     payload = EditorCommitRequest.model_validate(combined)
-    total, total_text = _diff(job, variant, editor_payload_dump(payload), payload)
+    total, total_text = _diff(job, variant, editor_payload_dump(payload), payload, written)
     return CompiledUndo(
         payload=payload,
         changes=[*changes, *then.changes],

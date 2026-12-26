@@ -1,0 +1,409 @@
+{
+  "agent": "nova.edit.copilot",
+  "prompt_version": "2026-12-25-v154",
+  "input": {
+    "utterance": "make the background of the opening a night scene",
+    "prior_turns": [],
+    "variant_snapshot": {
+      "allowed_op_families": [
+        "caption",
+        "overlay",
+        "text",
+        "title",
+        "video_shape",
+        "effect_group"
+      ],
+      "base_generation": "first",
+      "has_narrated_captions": true,
+      "max_duration_s": 240,
+      "remaining_duration_s": 230.0,
+      "slots": [
+        {
+          "key": "clip-0",
+          "slot_id": "clip-0",
+          "parent_segment_id": null,
+          "clip_index": 0,
+          "in_s": 0.0,
+          "duration_s": 10.0,
+          "duration_beats": null,
+          "source_duration_s": 10.0,
+          "output_start_s": 0.0,
+          "output_end_s": 10.0,
+          "removed": false,
+          "transition_after": "cut",
+          "transition_duration_s": null,
+          "look_preset": "none",
+          "media_kind": "video",
+          "media_id": "clip-0",
+          "read_only": true
+        }
+      ],
+      "text_bars": [],
+      "total_duration_s": 10.0,
+      "spoken_edit": true,
+      "editor_limits": {
+        "max_timeline_slots": 120
+      },
+      "captions": {
+        "cues": [
+          {
+            "text": "Merhaba arkadaşlar",
+            "start_s": 0.0,
+            "end_s": 1.5
+          },
+          {
+            "text": "Bu sezon 12 gol attım",
+            "start_s": 8.8,
+            "end_s": 10.0
+          }
+        ],
+        "cues_editable": true,
+        "meta": {
+          "enabled": true,
+          "style": "sentence",
+          "font": null,
+          "y_frac": null,
+          "size_px": null,
+          "color": null,
+          "highlight_color": null,
+          "stroke_width": null,
+          "shadow_enabled": null,
+          "appearance": null
+        },
+        "total_cues": 2,
+        "truncated": false
+      },
+      "editor_ops_version": 2,
+      "effect_groups": [
+        {
+          "group_id": "opening",
+          "kind": "illustrated_title",
+          "start_s": 0.0,
+          "end_s": 3.0,
+          "locale": "en",
+          "children": [
+            {
+              "child_id": "picture",
+              "role": "picture",
+              "fields": {
+                "image": {
+                  "edit": "new_take",
+                  "value": "take-1"
+                },
+                "framing": {
+                  "edit": "unavailable",
+                  "reason": "not_drawn",
+                  "value": null
+                },
+                "visible": {
+                  "edit": "local",
+                  "value": true
+                },
+                "text": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "texts": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "x_frac": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "y_frac": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "scale": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "size_px": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "color": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "font_family": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "start_s": {
+                  "edit": "local",
+                  "value": 0.0
+                },
+                "end_s": {
+                  "edit": "local",
+                  "value": 3.0
+                },
+                "at_s": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "gain": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "brightness": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "contrast": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "saturation": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "warmth": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                }
+              }
+            },
+            {
+              "child_id": "title",
+              "role": "title",
+              "fields": {
+                "image": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "framing": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "visible": {
+                  "edit": "local",
+                  "value": true
+                },
+                "text": {
+                  "edit": "local",
+                  "value": "Lisbon"
+                },
+                "texts": {
+                  "edit": "local",
+                  "value": {
+                    "en": {
+                      "text": "Lisbon"
+                    }
+                  }
+                },
+                "x_frac": {
+                  "edit": "local",
+                  "value": 0.5
+                },
+                "y_frac": {
+                  "edit": "local",
+                  "value": 0.3
+                },
+                "scale": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "size_px": {
+                  "edit": "local",
+                  "value": 110
+                },
+                "color": {
+                  "edit": "local",
+                  "value": "#FFFFFF"
+                },
+                "font_family": {
+                  "edit": "local",
+                  "value": "Inter"
+                },
+                "start_s": {
+                  "edit": "local",
+                  "value": 0.4
+                },
+                "end_s": {
+                  "edit": "local",
+                  "value": 2.9
+                },
+                "at_s": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "gain": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "brightness": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "contrast": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "saturation": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "warmth": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                }
+              }
+            },
+            {
+              "child_id": "cue",
+              "role": "cue",
+              "fields": {
+                "image": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "framing": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "visible": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "text": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "texts": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "x_frac": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "y_frac": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "scale": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "size_px": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "color": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "font_family": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "start_s": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "end_s": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "at_s": {
+                  "edit": "local",
+                  "value": 0.4
+                },
+                "gain": {
+                  "edit": "local",
+                  "value": 0.2
+                },
+                "brightness": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "contrast": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "saturation": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                },
+                "warmth": {
+                  "edit": "unavailable",
+                  "reason": "not_this_layer",
+                  "value": null
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "original_request": null
+  },
+  "raw_text": "{\"intent\": \"edit\", \"confidence\": 0.9, \"reply\": \"On it.\", \"claimed_ops\": [], \"ops\": [{\"op\": \"patch_group_child\", \"group_id\": \"opening\", \"child_id\": \"picture\", \"patch\": {\"image\": \"a night scene\"}}]}",
+  "output": {
+    "intent": "edit",
+    "ops": [],
+    "confidence": 0.9,
+    "reply": "That needs a new version of the picture. Open the moment and tap New version to see it before anything is made. Nothing was changed.",
+    "suggestions": [],
+    "needs_clarification": false,
+    "outcome": "unsupported",
+    "rejection_reasons": [
+      {
+        "op": "patch_group_child",
+        "reason": "capability_unavailable",
+        "detail": "That needs a new version of the picture. Open the moment and tap New version to see it before anything is made. Nothing was changed."
+      }
+    ],
+    "clarification_context": null,
+    "pending_actions": [],
+    "unmet_requests": [],
+    "reply_notes": "That needs a new version of the picture. Open the moment and tap New version to see it before anything is made. Nothing was changed.",
+    "claimed_ops": null
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "EN one part of a moment. HAND-WRITTEN answer, not recorded model output (KRI-1819)."
+  },
+  "prompt_sha": "878a32f4dc2bbb5d"
+}
