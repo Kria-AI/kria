@@ -243,10 +243,24 @@ def _groups(job: Any, saved: dict[str, Any], payload: dict[str, Any]) -> list[An
     )
 
 
-def _visible(job: Any, saved: dict[str, Any], payload: dict[str, Any]) -> Any:  # noqa: ANN401
-    """The editor as the copilot sees it with ``payload`` over the saved variant."""
+def _visible(
+    job: Any,  # noqa: ANN401
+    saved: dict[str, Any],
+    payload: dict[str, Any],
+    *,
+    clock: bool = True,
+) -> Any:  # noqa: ANN401
+    """The editor as the copilot sees it with ``payload`` over the saved variant; without
+    ``clock``, everything but when each clip plays and how long the video is."""
     edit = project_editor_draft(saved, effect_groups.whole_edit(payload), job)
-    return _norm(build_editor_snapshot(job, edit))
+    seen = build_editor_snapshot(job, edit)
+    if not clock:
+        for key in ("total_duration_s", "remaining_duration_s"):
+            seen.pop(key, None)
+        for slot in seen["slots"]:
+            slot.pop("output_start_s", None)
+            slot.pop("output_end_s", None)
+    return _norm(seen)
 
 
 def chat_record(
@@ -328,14 +342,39 @@ def seal(
         return None
     if not all(_same(lane, _pre_turn(lane, prior, before), _lane(undone, lane)) for lane in lanes):
         return None
+    # KRI-1848: clips nobody has edited have no rows in the draft, so their times and the length
+    # are read off the finished video (planned seconds, the end logo counted). The undo writes the
+    # same clips out as rows, which are timed on the frame grid. The rows are compared above; the
+    # two clocks never agree, and that is not a difference the creator can see.
+    clock = "timeline_slots" not in lanes or prior.get("timeline_slots") is not None
     try:
-        if _visible(job, saved, undone) != _visible(job, saved, prior):
+        if _visible(job, saved, undone, clock=clock) != _visible(job, saved, prior, clock=clock):
             return None
         if moment and _groups(job, saved, undone) != groups:
             return None
     except Exception:  # noqa: BLE001
         return None
     return marked
+
+
+def _unedited(lane: str, current: dict[str, Any], written: dict[str, Any]) -> bool:
+    """``lane`` still holds what the chat turn wrote, as the phone sends it back.
+
+    KRI-1848: the phone lays the chat's clip rows over its own and lists removed clips after the
+    ones that play, so they return with file facts on them (``source_duration_s``) and maybe in
+    another order. Neither is an edit, so clip rows compare as the Save would persist them, with
+    defaults filled in: a flash set back to a cut by hand is an edit.
+    """
+    mine, wrote = _lane(current, lane), _lane(written, lane)
+    if _norm(mine) == _norm(wrote):
+        return True
+    if lane != "timeline_slots" or not (isinstance(mine, list) and isinstance(wrote, list)):
+        return False
+    return _canon(lane, _removed_last(mine)) == _canon(lane, _removed_last(wrote))
+
+
+def _removed_last(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(rows, key=lambda row: bool(row.get("removed")))
 
 
 def _untouched(record: dict[str, Any], current: dict[str, Any], written: dict[str, Any]) -> bool:
@@ -357,7 +396,7 @@ def _untouched(record: dict[str, Any], current: dict[str, Any], written: dict[st
                 mine, wrote = current.get(lane) or {}, written.get(lane) or {}
                 if any(_norm(mine.get(k)) != _norm(wrote.get(k)) for k in spec["value"]):
                     return False
-            elif _norm(_lane(current, lane)) != _norm(_lane(written, lane)):
+            elif not _unedited(lane, current, written):
                 return False
     return True
 
