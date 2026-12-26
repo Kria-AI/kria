@@ -1062,7 +1062,9 @@ def _slot_moments(job: Any, variant: dict[str, Any], rows: list[dict[str, Any]])
 
 def _visual_media_rows(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]]:
     """Use story-native desired state when present, including an explicitly empty lane."""
-    guided = _guided_v2_revision(job, variant)
+    # An authored edit keeps its lanes itself. The revision it came from is older.
+    authored = variant.get("editor_timeline_mode") == "authored" and "visual_blocks" in variant
+    guided = None if authored else _guided_v2_revision(job, variant)
     owner = guided if guided is not None else variant
     return copy.deepcopy(owner.get("visual_blocks") or [])
 

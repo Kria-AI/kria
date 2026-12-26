@@ -5215,6 +5215,81 @@
    "app/services/effect_group_edits.py",
    "Update Kria to change this moment.",
    "Bu anı değiştirmek için Kria'yı güncelle."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Added an intro",
+   "Giriş eklendi"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "An illustrated intro only works on a Montage.",
+   "Çizimli giriş yalnızca Montaj videolarında çalışır."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Another picture already plays at the start. Move it or take it out first.",
+   "Başlangıçta zaten başka bir görsel var. Önce onu taşı ya da çıkar."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Changed the language",
+   "Dil değiştirildi"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Drawings, timed cards and color moments cannot move with an intro. Cover the first clip instead.",
+   "Çizimler, zamanlı kartlar ve renk anları girişle birlikte kayamıyor. Bunun yerine ilk klibin üzerini kapat."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Kria cannot make an intro right now. Try again later.",
+   "Kria şu anda giriş hazırlayamıyor. Daha sonra yeniden dene."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Kria cannot use this picture. Pick another moment of the clip.",
+   "Kria bu görüntüyü kullanamıyor. Klipten başka bir an seç."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The first clip is too short to cover. Put the intro before it instead.",
+   "İlk klip üzerini kapatmak için çok kısa. Girişi onun önüne koy."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The intro has no words in this language yet.",
+   "Girişin bu dilde henüz yazısı yok."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The video has to open on one of your own video clips. Move one to the start, then try again.",
+   "Video kendi video kliplerinden biriyle açılmalı. Birini başa taşı, sonra yeniden dene."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The video or the price has changed. Check the price again.",
+   "Video ya da fiyat değişti. Fiyatı yeniden kontrol et."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "This sound is gone. Pick another one.",
+   "Bu ses artık yok. Başka bir ses seç."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "This version was made for another video shape. Make a new one.",
+   "Bu sürüm başka bir video biçimi için yapıldı. Yenisini yap."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Took the intro out",
+   "Giriş çıkarıldı"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Update Kria to add an illustrated intro.",
+   "Çizimli giriş eklemek için Kria'yı güncelle."
   ]
  ],
  "retired": [

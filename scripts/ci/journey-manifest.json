@@ -5102,6 +5102,17 @@
       ]
     },
     {
+      "id": "kri-1828-illustrated-intro",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_illustrated_intro_postgres.py tests/pipeline/test_generated_clip_conform.py",
+      "paths": [
+        "src/apps/api/app/routes/illustrated_intro.py",
+        "src/apps/api/app/services/illustrated_intro.py",
+        "src/apps/api/tests/kria/test_illustrated_intro_postgres.py",
+        "src/apps/api/tests/pipeline/test_generated_clip_conform.py"
+      ]
+    },
+    {
       "id": "kri-1827-cut-effect",
       "needs_native": false,
       "api_tests": "tests/kria/test_cut_effects_postgres.py",

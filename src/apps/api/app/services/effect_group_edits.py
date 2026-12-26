@@ -20,6 +20,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.config import settings
 from app.kria.reply_language import say
 from app.schemas.effect_group import EffectGroup, without_addresses
 from app.services import effect_groups
@@ -30,8 +31,8 @@ OP = "patch_group_child"
 LOCAL, NEW_TAKE, UNAVAILABLE = "local", "new_take", "unavailable"
 GRADE = ("brightness", "contrast", "saturation", "warmth")
 ON_SCREEN = ("x_frac", "y_frac", "scale")
-# Saved and undone with the moment, but no render lane draws them, so the video would not change.
-# A lane that starts to draw one takes it out of here.
+# Saved and undone with the moment, but not drawn, so the video would not change. `_drawn` has the
+# lanes that do draw one.
 NOT_DRAWN = frozenset({"framing", *GRADE})
 FIELDS = (
     "image",
@@ -149,7 +150,7 @@ def fields(group: Group, child: dict[str, Any], rows: Rows) -> dict[str, dict[st
     or needs a paid ``new_take``, or why it is ``unavailable``."""
     told = _fields(group, child, rows)
     stored = {"framing": child.get("framing"), **(child.get("grade") or {})}
-    for field in NOT_DRAWN:
+    for field in NOT_DRAWN - _drawn(child):
         if told[field].get("reason") != "not_this_layer":
             told[field] = {**_closed("not_drawn"), "value": stored.get(field)}
     return told
@@ -166,6 +167,13 @@ def refused_for(told: dict[str, dict[str, Any]], patch: dict[str, Any]) -> str |
     if all(field.get("reason") == "not_drawn" for field in shut):
         return "effect_group_not_drawn"
     return "effect_group_field_unavailable"
+
+
+def _drawn(child: dict[str, Any]) -> frozenset[str]:
+    """Those of `NOT_DRAWN` the video does show for this layer."""
+    lane = (child.get("ref") or {}).get("lane")
+    crops = lane in _CROPPED and "sourceCrop" in settings.phone_render_verified_features
+    return frozenset({"framing"}) if crops else frozenset()
 
 
 def _fields(group: Group, child: dict[str, Any], rows: Rows) -> dict[str, dict[str, Any]]:
@@ -299,7 +307,6 @@ def find(groups: list[Group], group_id: Any, child_id: Any) -> tuple[Group, dict
 
 def patch_child(state: Any, op: dict[str, Any]) -> None:
     """The compile handler of `OP`: all of ``patch`` or none of it."""
-    from app.config import settings  # noqa: PLC0415
 
     if not settings.effect_groups_for(getattr(state.job, "user_id", None)):
         raise ChildRefused("effect_groups_disabled")
@@ -312,6 +319,8 @@ def patch_child(state: Any, op: dict[str, Any]) -> None:
         "media_overlays": state.media_overlays,
         "sound_effects": state.sound_effects,
     }
+    if (picture_lane := (child.get("ref") or {}).get("lane")) in _CROPPED:
+        lanes[picture_lane] = _cropped_rows(state, picture_lane)
     told = fields(group, child, lambda lane: lanes.get(lane) or state.variant.get(lane))
     if code := refused_for(told, patch):
         shut = tuple(sorted(key for key in patch if told.get(key, {}).get("edit") != LOCAL))
@@ -454,7 +463,60 @@ def _write_sound(
     state.changed.add("sound_effects")
 
 
+# The lanes whose picture takes a crop of its own, and what a change of one is called there.
+_CROPPED = {"timeline_slots": "timeline", "visual_blocks": "visual_media"}
+
+
+def _cropped_rows(state: Any, lane: str) -> list[dict[str, Any]]:
+    from app.services.kria_editor_ops import _visual_media_rows  # noqa: PLC0415
+
+    if lane == "timeline_slots":
+        return state.slots
+    if state.visual_blocks is None:
+        state.visual_blocks = _visual_media_rows(state.job, state.variant)
+    return state.visual_blocks
+
+
+def _write_picture(
+    state: Any, group: Group, child: dict[str, Any], row: dict[str, Any], patch: dict[str, Any]
+) -> None:
+    """The framing drawn, by cutting the generated clip's own row. Her clips have other rows."""
+    if (crop := picture_crop(group)) is None:
+        row.pop("source_crop", None)
+    else:
+        row["source_crop"] = crop
+    state.changed.add(_CROPPED[child["ref"]["lane"]])
+
+
+def picture_crop(group: Group) -> dict[str, float] | None:
+    """The part of the stored copy that shows the picture's framing, or None for all of it.
+
+    A framing is measured on the provider's own file. Our copy is the middle of that file at the
+    video's shape, so a center is moved onto it, and the window is kept inside."""
+    take = next((t for t in group["takes"] if t["id"] == group.get("active_take_id")), None)
+    original = (take or {}).get("original") or {}
+    wide, high = original.get("width") or 9, original.get("height") or 16
+    side = "landscape" if wide > high else "portrait"
+    framing = (effect_groups.picture(group).get("framing") or {}).get(side)
+    if framing is None or framing["zoom"] <= 1:
+        return None
+    shape = (wide / high) / (16 / 9 if side == "landscape" else 9 / 16)
+    size = 1 / framing["zoom"]
+    left, top = (
+        min(max(0.5 + (framing[center] - 0.5) * stretch - size / 2, 0.0), 1 - size)
+        for center, stretch in (("center_x", max(1.0, shape)), ("center_y", max(1.0, 1 / shape)))
+    )
+    return {
+        "x": round(left, 6),
+        "y": round(top, 6),
+        "width": round(size, 6),
+        "height": round(size, 6),
+    }
+
+
 _WRITERS: dict[str, Callable[..., None]] = {
+    "timeline_slots": _write_picture,
+    "visual_blocks": _write_picture,
     "text_elements": _write_text,
     "media_overlays": _write_card,
     "sound_effects": _write_sound,

@@ -8,7 +8,7 @@ A moment under GENERATED MOMENTS is a picture Kria made together with what belon
   sound: gain (0 is silent), at_s.
 - "The background", "the picture" or "the clip" of a moment is its picture part. Never move, restyle or retime its title to answer a request about the picture.
 - What the picture shows (another place, night instead of day, no people) needs a new version, which costs money and is hers to start. Send patch {"image":"<what she wants to see>"}: Kria answers with where to start it, and nothing is made or changed.
-- How the picture is framed (zoom in, move it inside the frame) and the colours of a moment (warmer, more contrast) cannot be changed yet. Send the operation anyway, with patch {"framing":{"portrait":{"zoom":1.3}}} on its picture or {"warmth":0.3} on its grade: Kria answers that it cannot, and nothing is changed. Never use another operation or a new version as if it were the same.
+- How the picture is framed (zoom in, move it inside the frame) is framing on its picture: {"framing":{"portrait":{"zoom":1.3,"center_x":0.5,"center_y":0.5}}}, zoom 1 to 10, "landscape" for a wide picture. The colours of a moment (warmer, more contrast) are {"warmth":0.3} on its grade. Where a part does not list the field, send the operation anyway: Kria answers that it cannot, and nothing is changed. Never use another operation or a new version as if it were the same.
 - For a part of a moment use this operation, not the text, overlay or sound operations.
 
 Examples:

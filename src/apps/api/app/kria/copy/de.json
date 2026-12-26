@@ -2546,6 +2546,21 @@
     "This part of the moment is gone.": "Diesen Teil des Moments gibt es nicht mehr.",
     "This picture is a part of the video itself, so it cannot be swapped here.": "Dieses Bild gehört zum Video selbst und lässt sich hier nicht austauschen.",
     "This version is in the video. Pick another one first.": "Diese Version ist im Video. Wähle zuerst eine andere.",
-    "Update Kria to change this moment.": "Aktualisiere Kria, um diesen Moment zu ändern."
+    "Update Kria to change this moment.": "Aktualisiere Kria, um diesen Moment zu ändern.",
+    "Added an intro": "Intro hinzugefügt",
+    "An illustrated intro only works on a Montage.": "Ein gezeichnetes Intro geht nur bei einer Montage.",
+    "Another picture already plays at the start. Move it or take it out first.": "Am Anfang läuft schon ein anderes Bild. Verschiebe es oder nimm es zuerst heraus.",
+    "Changed the language": "Sprache geändert",
+    "Drawings, timed cards and color moments cannot move with an intro. Cover the first clip instead.": "Zeichnungen, zeitlich gesetzte Karten und Farbmomente können nicht mit einem Intro mitwandern. Leg das Intro stattdessen über den ersten Clip.",
+    "Kria cannot make an intro right now. Try again later.": "Kria kann gerade kein Intro erstellen. Versuche es später noch einmal.",
+    "Kria cannot use this picture. Pick another moment of the clip.": "Kria kann dieses Bild nicht verwenden. Wähle eine andere Stelle im Clip.",
+    "The first clip is too short to cover. Put the intro before it instead.": "Der erste Clip ist zu kurz, um ihn zu überdecken. Setz das Intro stattdessen davor.",
+    "The intro has no words in this language yet.": "Das Intro hat in dieser Sprache noch keinen Text.",
+    "The video has to open on one of your own video clips. Move one to the start, then try again.": "Das Video muss mit einem deiner eigenen Videoclips beginnen. Setz einen an den Anfang und versuche es noch einmal.",
+    "The video or the price has changed. Check the price again.": "Das Video oder der Preis hat sich geändert. Prüfe den Preis noch einmal.",
+    "This sound is gone. Pick another one.": "Dieser Sound ist nicht mehr da. Wähle einen anderen.",
+    "This version was made for another video shape. Make a new one.": "Diese Version wurde für ein anderes Videoformat erstellt. Erstelle eine neue.",
+    "Took the intro out": "Intro entfernt",
+    "Update Kria to add an illustrated intro.": "Aktualisiere Kria, um ein gezeichnetes Intro hinzuzufügen."
   }
 }
