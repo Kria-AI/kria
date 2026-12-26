@@ -14,9 +14,10 @@ import XCTest
 /// as a PNG and a `report.json`.
 @MainActor
 final class ClipDimRenderTests: XCTestCase {
-    private let width = 180, height = 320, grey: CGFloat = 0.5
+    static let width = 180, height = 320
+    private let width = ClipDimRenderTests.width, height = ClipDimRenderTests.height, grey: CGFloat = 0.5
 
-    private struct Frame {
+    struct Frame {
         let bytes: [UInt8], width: Int
         var height: Int { bytes.count / 4 / width }
         func luma(_ x: Int, _ y: Int) -> Double {
@@ -31,7 +32,7 @@ final class ClipDimRenderTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let video = directory.appendingPathComponent("grey.mp4")
-        try await writeGreyVideo(video, seconds: 2)
+        try await Self.writeVideo(video, seconds: 2, red: grey, green: grey, blue: grey)
         let duration = try await AVURLAsset(url: video).load(.duration).seconds
         let source = ResolvedEditorSource(clipIndex: 0, mediaID: "grey",
             asset: MediaAsset(id: "grey", relativePath: video.lastPathComponent, fingerprint: try SHA256Fingerprinter().fingerprint(file: video),
@@ -45,7 +46,7 @@ final class ClipDimRenderTests: XCTestCase {
         return Fixture(directory: directory, video: video, source: source, sticker: sticker)
     }
 
-    private func writeGreyVideo(_ url: URL, seconds: Int) async throws {
+    static func writeVideo(_ url: URL, seconds: Int, red: CGFloat, green: CGFloat, blue: CGFloat) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height])
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
@@ -58,7 +59,7 @@ final class ClipDimRenderTests: XCTestCase {
             let pixel = try XCTUnwrap(buffer); CVPixelBufferLockBaseAddress(pixel, [])
             let context = try XCTUnwrap(CGContext(data: CVPixelBufferGetBaseAddress(pixel), width: width, height: height, bitsPerComponent: 8,
                 bytesPerRow: CVPixelBufferGetBytesPerRow(pixel), space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue))
-            context.setFillColor(CGColor(srgbRed: grey, green: grey, blue: grey, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
             CVPixelBufferUnlockBaseAddress(pixel, [])
             XCTAssertTrue(adaptor.append(pixel, withPresentationTime: CMTime(value: Int64(index), timescale: 30)))
         }
@@ -114,13 +115,19 @@ final class ClipDimRenderTests: XCTestCase {
         let output = fixture.directory.appendingPathComponent("\(name).mp4")
         _ = try await AVFoundationLocalExporter(stateStore: FileExportStateStore(directory: fixture.directory.appendingPathComponent("state-\(name)")), branding: .none)
             .export(recipe: program.recipe, assetURLs: program.assetURLs, outputURL: output)
-        let asset = AVURLAsset(url: output)
+        let frame = try await Self.frame(of: output, at: 0.75)
+        try keep(frame, as: name)
+        return frame
+    }
+
+    static func frame(of video: URL, at seconds: Double) async throws -> Frame {
+        let asset = AVURLAsset(url: video)
         let reader = try AVAssetReader(asset: asset)
         let tracks = try await asset.loadTracks(withMediaType: .video)
         let track = try XCTUnwrap(tracks.first)
         let trackOutput = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         reader.add(trackOutput)
-        reader.timeRange = CMTimeRange(start: CMTime(seconds: 0.75, preferredTimescale: 600), duration: CMTime(seconds: 0.2, preferredTimescale: 600))
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: seconds, preferredTimescale: 600), duration: CMTime(seconds: 0.2, preferredTimescale: 600))
         XCTAssertTrue(reader.startReading(), "\(String(describing: reader.error))")
         let sample = try XCTUnwrap(trackOutput.copyNextSampleBuffer())
         let buffer = try XCTUnwrap(CMSampleBufferGetImageBuffer(sample))
@@ -129,9 +136,7 @@ final class ClipDimRenderTests: XCTestCase {
         let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer)).assumingMemoryBound(to: UInt8.self)
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         for row in 0..<h { bytes.withUnsafeMutableBufferPointer { $0.baseAddress!.advanced(by: row * w * 4).update(from: base.advanced(by: row * stride), count: w * 4) } }
-        let frame = Frame(bytes: bytes, width: w)
-        try keep(frame, as: name)
-        return frame
+        return Frame(bytes: bytes, width: w)
     }
 
     private func keep(_ frame: Frame, as name: String) throws {

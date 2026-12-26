@@ -157,7 +157,7 @@ private struct CutawayCheckAgainButton: View {
     }
 }
 
-private struct CutawayAnotherButton: View {
+struct CutawayAnotherButton: View {
     let id: String
     @ObservedObject var clips: CutawayCoordinator
     var fullWidth = false

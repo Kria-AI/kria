@@ -58,6 +58,7 @@
     "ResearchPreviewApprovalUITests": "creation",
     "ResearchSelectionUITests": "creation",
     "ResearchSourcesUITests": "editor",
+    "SavedMomentUITests": "editor",
     "SavedUploadsUITests": "creation",
     "SceneChatUITests": "creation",
     "SceneClipUITests": "creation",

@@ -23,6 +23,8 @@ enum NativeEditorPanel: Equatable {
     case backgroundBar(String)
     /// The selected clip's Edit / Speed / Transition / Sound controls, opened from the context strip. No rail tool owns it, so none lights up.
     case clip
+    /// KRI-1819: one generated moment (its id), opened by any of its rows.
+    case moment(String)
 
     var tool: NativeEditorTool? {
         switch self {
@@ -33,7 +35,7 @@ enum NativeEditorPanel: Equatable {
         case .sounds, .music: return .sounds
         case .drawing: return .draw
         case .split: return .split
-        case .clip: return nil
+        case .clip, .moment: return nil
         }
     }
 }

@@ -202,3 +202,30 @@ What can go wrong, written before the code. `EffectGroupKeepingTests.swift` has 
 | P8 | A version swap on a card that belongs to a group reads as two competing edits | The swap lands with the group's new take, on the creator's own trim |
 | P9 | A newer version replaces the creator's edits only because a record was settled | The creator's rows stay and no notice claims otherwise |
 | P10 | The server refuses the groups and the creator can never save again | The server's groups are taken, the other edits stay, and the next Save goes through |
+
+### The inspector (KRI-1819)
+
+Tapping any row of a moment opens its panel (`MomentPanel.swift`). `SavedMomentCoordinator` asks the
+routes of "Changing one part" for the moments. It draws every field as the server lists it: a `local`
+field gets a control, an `unavailable` one its reason, and `new_take` the clip's own price and
+approval. The phone has no copy of the rules. An edit without moments sends no request.
+
+The routes write the draft, so what the phone has not stored goes into the draft first
+(`storeMomentLanes`), and the editor reads the draft again afterwards.
+
+`SavedMomentTests.swift` holds the unit tests and `SavedMomentUITests.swift` the screens.
+`test_effect_group_inspector_iphone.py` records what the real routes answer to the same steps.
+
+| # | What goes wrong | What must happen |
+| --- | --- | --- |
+| I1 | The switch is off, or the edit has no moment | No request, no new control. A tap opens the layer's own tool, as before |
+| I2 | A newer server adds a field, a reason, a layer or a state | It is shown closed or left out. The list still opens |
+| I3 | A field the server closes is offered, or closes without a word | No control, and the reason in the creator's language |
+| I4 | A change is sent while an edit made by hand is not in the draft | The edit is stored first and stays. If that fails, nothing is sent |
+| I5 | The part changed elsewhere since the creator saw it | Nothing is written over it. The panel shows the newer value and says so |
+| I6 | An answer is lost and the tap is sent again | The change lands once |
+| I7 | A finished version is not noticed, or replaces the picture by itself | A card in the editor leads to it. Nothing changes until the creator uses it |
+| I8 | Using, refusing or bringing back a version costs money | Only the clip's own quote and approval can reach the provider |
+| I9 | Undo of one moment changes another one, the music or a later edit | The server's undo of that moment is what the editor shows |
+| I10 | An old answer arrives after a newer one, or after another video was opened | It is dropped |
+| I11 | The largest text, German or VoiceOver hides an action | Every control has a name and is reachable |

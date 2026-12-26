@@ -355,6 +355,7 @@ struct NativeEditorNoticeCard: View {
                     Text(title)
                         .kriaType(.button)
                         .foregroundStyle(KriaColor.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                 }
                 Text(message)

@@ -1243,6 +1243,13 @@ struct EditorDocument: Equatable, Sendable {
         return validation.encodeSnapshot()
     }
 
+    /// What an inspector of a moment reads again when it changes: every lane a moment can have a row in.
+    var momentRows: MomentRows { MomentRows(text: textElements, overlays: mediaOverlays, sounds: soundEffects, groups: effectGroups) }
+
+    struct MomentRows: Equatable {
+        let text: [EditorTextElement], overlays: [EditorTimedEffect], sounds: [EditorTimedEffect], groups: [JSONValue]?
+    }
+
     func snapshot(for section: EditorSection) -> JSONValue? {
         let encoded = encodeSnapshot(); let payload = Self.object(encoded["editor_payload"]); let sections = Self.object(payload?["sections"])
         if section == .timeline, !splitScreenSections.isEmpty || sections?["split_screen_sections"] != nil {
@@ -1282,7 +1289,7 @@ private enum NativeEditorMotionCodec {
     static let fps = Double(EditorLimits.outputFPS)
 }
 
-private extension EditorSection {
+extension EditorSection {
     var wireKey: String {
         switch self { case .timeline: "timeline_slots"; case .text: "text_elements"; case .captions: "caption_cues"; case .captionMeta: "caption_meta"; case .mix: "mix"; case .music: "music"; case .backgroundMusic: "background_music"; case .lyrics: "lyrics"; case .orientation: "orientation"; case .landscapeFit: "landscape_fit"; case .soundEffects: "sound_effects"; case .mediaOverlays: "media_overlays"; case .phoneTimedCards: "phone_timed_cards"; case .visualBlocks: "visual_blocks"; case .motionScenes: "motion_scenes"; case .cameraEffects: "camera_effects"; case .carouselMoment: "carousel_moment"; case .title: "title"; case .userSong: "user_song"; case .drawings: "drawings"; case .speakerBackground: "speaker_background"; case .effectGroups: "effect_groups" }
     }

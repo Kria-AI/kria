@@ -1825,6 +1825,27 @@ enum EditorOpenIntent { case warm, open }
         return true
     }
 
+    /// KRI-1819: what changes one part of a moment writes the draft, so the lanes a moment has rows in are stored there
+    /// first when they are not what the draft holds: an unsaved edit, or an Undo of a change the draft still has. Nothing
+    /// is saved or rendered. False when it could not be.
+    func storeMomentLanes() async -> Bool {
+        await synchronizePromptRevision()
+        guard conversationRuntimeVersion == 2, loadState == .loaded, !isSaving, let api, let threadID else { return false }
+        let identity = editorOperationIdentity
+        let held = chatStagedDocument ?? cleanDocument
+        let sent = document
+        let lanes = [EditorSection.text, .mediaOverlays, .soundEffects, .effectGroups].filter { !lanesEqual($0, sent, held) }
+        guard !lanes.isEmpty else { return true }
+        guard let head = try? await api.draft(threadID: threadID), head.headCurrent != false,
+              let stored = try? await api.writeDraft(threadID: threadID,
+                snapshot: head.snapshot(with: Dictionary(uniqueKeysWithValues: lanes.map { ($0.wireKey, sent.snapshot(for: $0) ?? .array([])) })),
+                expectedRevision: head.draftRevision, etag: head.etag), editorOperationIdentity == identity else { return false }
+        appliedChatDraftRevision = stored.draftRevision
+        chatStagedDocument = sent
+        chatStagedSections = changedSections
+        return true
+    }
+
     /// The server refused the moments as sent: its own are taken, in Undo and Redo too, so the next Save goes through.
     private func adoptServerEffectGroups() async {
         guard let api, let jobID, let variantKey else { return }
@@ -12662,6 +12683,13 @@ enum EditorOpenIntent { case warm, open }
             card.raw["clip_trim_start_s"] = .number(fromS)
         }
         return next
+    }
+
+    /// KRI-1819: the offline server wrote a moment's title into the draft, and the editor reads it.
+    func showFixtureMoment(_ rows: [JSONValue]) {
+        let read = EditorDocument(snapshot: ["editor_payload": .object(["sections": .object(["text_elements": .array(rows)])])])
+        cleanDocument.textElements = read.textElements
+        document.textElements = read.textElements
     }
 
     /// A move changed the clip's card in the offline server's draft: the editor reads it again, as `synchronizePromptRevision`

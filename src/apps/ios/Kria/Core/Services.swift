@@ -165,7 +165,7 @@ extension ReviewPlanTransport {
     func decideReviewApproval(threadID: UUID, approvalID: UUID, expectedThreadRevision: Int, expectedDraftRevision: Int, fingerprint: String, expectedOwner: String) async throws { throw APIError.unsupported }
 }
 
-protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, GeneratedMediaConsentClient, Sendable {
+protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, SavedMomentClient, GeneratedMediaConsentClient, Sendable {
     func editorialTaste() async throws -> EditorialTasteProfile
     func saveEditorialTaste(_ body: EditorialTasteWrite) async throws -> EditorialTasteProfile
     func forgetEditorialTaste(revision: Int, eventID: String) async throws -> EditorialTasteProfile
@@ -3641,14 +3641,20 @@ extension DraftSnapshot {
     }
 
     /// This head's snapshot with `groups` as its generated moments.
-    func snapshot(withEffectGroups groups: [JSONValue]) -> [String: JSONValue] {
+    func snapshot(withEffectGroups groups: [JSONValue]) -> [String: JSONValue] { snapshot(with: [Self.effectGroupsKey: .array(groups)]) }
+
+    /// This head's snapshot with these lanes. A flat copy of a lane is read before `sections`, so it changes too.
+    func snapshot(with lanes: [String: JSONValue]) -> [String: JSONValue] {
         var next = snapshot
         var payload = Self.object(snapshot["editor_payload"]) ?? [:]
         if var sections = Self.object(payload["sections"]) {
-            sections[Self.effectGroupsKey] = .array(groups)
+            for (key, value) in lanes {
+                sections[key] = value
+                if payload[key] != nil { payload[key] = value }
+            }
             payload["sections"] = .object(sections)
         } else {
-            payload[Self.effectGroupsKey] = .array(groups)
+            payload.merge(lanes) { $1 }
         }
         next["editor_payload"] = .object(payload)
         return next
