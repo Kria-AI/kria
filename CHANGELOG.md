@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.107.0] - 2026-12-26
+
+### Fixed
+- fix(api): saving clips of a Montage with the creator's own song no longer crashes (#2908) <!-- release-pr: 2908 -->
+
 ## [0.92.106.0] - 2026-12-26
 
 ### Changed
