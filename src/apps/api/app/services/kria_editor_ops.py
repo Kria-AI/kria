@@ -3461,14 +3461,18 @@ def _strip_none(value: Any) -> Any:
 
 def _lane_values(lanes: dict[str, Any], group: tuple[str, ...]) -> dict[str, Any]:
     """``group``'s lanes as the phone re-encodes them: through the state schema, with
-    defaults and nulls (``role: null`` on a row it decoded without one) dropped."""
+    defaults and nulls (``role: null`` on a row it decoded without one) dropped, and removed
+    clips after the ones that play (it keeps them in a list of their own, KRI-1848)."""
     from app.kria.api_schemas import EditorStateLanes  # noqa: PLC0415 - import cycle
 
     part = {key: lanes[key] for key in group if lanes.get(key) is not None}
     dumped = EditorStateLanes.model_validate(part).model_dump(
         mode="json", exclude_none=True, exclude_defaults=True
     )
-    return _strip_none({key: dumped[key] for key in group if key in dumped})
+    values = _strip_none({key: dumped[key] for key in group if key in dumped})
+    if "timeline_slots" in values:
+        values["timeline_slots"].sort(key=lambda row: bool(row.get("removed")))
+    return values
 
 
 def _lanes_untouched(

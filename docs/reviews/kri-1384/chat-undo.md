@@ -50,6 +50,12 @@ head lock at commit):
    lane and row the undo would restore still holds what the chat wrote. Other rows and lanes may
    differ; the undo keeps them.
 
+"Still holds what the chat wrote" allows for how the phone writes a lane back (KRI-1848). It lays
+the chat's clip rows over its own richer ones, so they return with file facts on them
+(`source_duration_s`, media id and kind), and it lists removed clips after the ones that play. A
+lane whose raw values differ is compared the way KRI-1883 compares a queued message's lanes
+(`_lanes_untouched`). A trim, a reorder, a restored clip or another cut still counts as a hand edit.
+
 Which turns seal is pinned by `src/apps/api/tests/kria/test_chat_undo_seal_table.py`. It compiles
 every phone probe of the parity guard (114 probes; the 7 in groups a phone cannot run are skipped)
 and seals each record over a clean editor the way `kria_runtime` does.
@@ -110,6 +116,16 @@ in the seal comparison, not in the undo rule.
   only the restored lanes, so the creator's section is also what it should put back there.
 - **A turn that changed nothing.** If no lane the turn wrote differs from what the creator had,
   `seal` returns None, so the receipt never claims an undo that put nothing back.
+
+- **The first clip edit of a Montage** (KRI-1848, thread `8e71ddd0`). Clips nobody has edited have
+  no rows in the draft, so the copilot's view reads their times and the video's length off the
+  finished render: planned seconds, the end logo counted (16.6 s). The undo writes the same clips
+  out as rows, and rows are timed on the frame grid without the logo (15.0 s). The view check
+  called that a difference, so no first clip edit of any Montage could be undone from chat. When
+  the pre-turn draft had no clip rows, `seal` now leaves the clock (each clip's output times, the
+  length) out of the view check. The rows themselves are still compared, and so is everything else
+  the copilot sees. The seal table missed it because its one never-edited Montage has whole-frame clips and no
+  end logo.
 
 The iPhone needs no change for most of these lanes. `caption_meta`, `visual_blocks`,
 `orientation`, `landscape_fit` and `title` are in `DraftSnapshot.stagedLaneKeys`. A newer head at
@@ -193,6 +209,18 @@ The gaps closed after #2311 add these, in `src/apps/api/tests/kria/test_chat_und
 | U12 | The restored draft drops the flat `user_song` key the phone reads | `test_a_song_undo_leaves_the_flat_section_the_phone_reads_as_put_back` (`{removed: false}`, all four cases) |
 | U13 | The undo loses the creator's own song edit from before the turn | `test_a_song_undo_keeps_the_song_edit_the_creator_had_before_the_turn` |
 | U14 | A hand edit to the song after the turn is overwritten | `test_a_hand_edit_after_the_chat_turn_takes_the_undo_away`, the four song cases |
+
+A correction on a rendered Montage (KRI-1848) adds these, in
+`src/apps/api/tests/kria/test_kri1848_montage_undo_postgres.py`:
+
+| Id | Failure mode | Covered by |
+| --- | --- | --- |
+| M1 | The first clip edit of a Montage stores no undo record | `test_the_first_clip_edit_of_a_montage_is_undone_exactly` (five edits) |
+| M2 | The clip rows the phone sends back read as a hand edit | `test_the_rejected_change_is_undone_and_the_title_made_red_in_one_turn` |
+| M3 | Removed clips sent last read as a reorder | `test_the_first_clip_edit_of_a_montage_is_undone_exactly[remove]` |
+| M4 | A real hand edit of a clip is overwritten | `test_a_clip_edited_by_hand_since_takes_the_whole_correction_away` |
+| M5 | An undo that loses something is offered | `test_an_undo_that_would_lose_something_is_still_not_offered` |
+| M6 | With no undo on offer, the rejected change stays without a word | `test_the_prompt_never_keeps_a_rejected_change_silently`; the parse's refusal in the M4 test |
 
 Photo placement (KRI-1799) adds these. The compiler recorded the timeline's pre-turn cuts but not
 the card lane (`phone_timed_cards`), so the record had no value to put back and `seal` refused
