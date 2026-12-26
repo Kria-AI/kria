@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-26-v154",
+  "prompt_version": "2026-12-26-v155",
   "input": {
     "utterance": "beyninin içinde ot olması derken komik bir klip koy",
     "prior_turns": [],
@@ -108,5 +108,5 @@
     "source": "hand_written_not_recorded",
     "case": "TR ask for a joke clip over a figurative phrase. HAND-WRITTEN answer, not recorded model output (KRI-1826)."
   },
-  "prompt_sha": "fc81796d88d6145a"
+  "prompt_sha": "4a08482dfa03a5a4"
 }

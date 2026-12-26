@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-26-v154",
+  "prompt_version": "2026-12-26-v155",
   "input": {
     "utterance": "make a joke clip when I say there is grass in my brain",
     "prior_turns": [],
@@ -108,5 +108,5 @@
     "source": "hand_written_not_recorded",
     "case": "EN ask for a joke clip over a figurative phrase. HAND-WRITTEN answer, not recorded model output (KRI-1826)."
   },
-  "prompt_sha": "2f78270aabc82a38"
+  "prompt_sha": "8d4f29f084529b1d"
 }
