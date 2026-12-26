@@ -75,6 +75,10 @@ final class EditorChatSheetUITests: XCTestCase {
         print("KRI-1846 back from the editor: main viewport=\(after["chat.main.viewport"] ?? -1) bottomInset=\(after["chat.main.bottomInset"] ?? -1) scrollToEnd+\((after["chat.scrollToEnd"] ?? 0) - (before["chat.scrollToEnd"] ?? 0)) visibleRows=\(after["chat.visibleRows"] ?? -1)")
         let blank = (after["chat.blankViewport"] ?? 0) - (before["chat.blankViewport"] ?? 0)
         XCTAssertEqual(blank, 0, "the transcript reported itself blank \(blank) times (KRI-1846 detector)")
+        XCTAssertFalse(after.isEmpty, "the app's counters can be read: a missing one counts as 0 below")
+        for surface in ["main", "editor-sheet"] {
+            XCTAssertEqual(after["chat.\(surface).coverOverRows"] ?? 0, 0, "the paper behind the \(surface) composer lay over the rows (pt)")
+        }
     }
 
     /// KRI-1849: a creator applied a chat edit in the editor, tapped its Chat tab, and the app closed (twice). On that
