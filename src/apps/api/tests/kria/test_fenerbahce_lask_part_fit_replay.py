@@ -36,6 +36,7 @@ CHECKS = (
     "a_review_past_the_floor_keeps_the_topic",
     "a_late_score_hook_leaves_the_opening_bare",
     "a_repeated_bad_hook_costs_only_the_hook",
+    "a_dropped_line_is_never_pinned_to_the_approval",
     "a_late_match_line_defect_still_fails",
     "nothing_usable_still_fails",
     "time_for_a_correction_still_corrects",

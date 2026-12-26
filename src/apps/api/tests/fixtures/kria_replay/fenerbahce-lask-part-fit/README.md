@@ -25,7 +25,7 @@ part-research scorecard's plan and `prepare`: the real worker plan of
 | `expected` | Each part's query on main and now, words that must never reach a search, the Konditorei photo's span. | Answer key. |
 | `late_reject` | Live run `kri-1901-part-fit-2026-12-23` ($0.3843): its deadline (130 s), when the writer answered (91.7 s), each search's and the writer's latency, the part receipts and the failed result (a colon hook, no time for a correction, no text at all). | Recorded (report and agent_run log lines), except the review latency (the slowest prod review of the thread; this run never reached one) and the hook's words (stubs: the report kept no answer). |
 
-Failure modes 13-24 replay `late_reject`: a writer answer refused with less of the deadline left
+Failure modes 13-25 replay `late_reject`: a writer answer refused with less of the deadline left
 than a correction needs (`_CORRECTION_MIN_S`). `--red-control late` reproduces the failed result
 on main.
 

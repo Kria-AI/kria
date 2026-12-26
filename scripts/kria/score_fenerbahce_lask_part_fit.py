@@ -68,12 +68,15 @@ modes (written before the fix):
     reason, never ``ready`` and empty.
 19. Exactly 70 s left, or 100 s: the writer is still asked again and its corrected hook renders.
 20. The review runs the turn past the floor and rejects a part line: the match's lines are lost.
-21. A dropped line leaves no trace: the receipt must name it, where it played and why.
+21. A dropped line leaves no trace: the receipt must name it, where it played and why. It lives
+    on the result (cache, logs), never in the approval's pin.
 22. Switch off: a late colon hook must still fail exactly as before, at once and after a
     correction (topic-only stays as it was).
 23. A late hook gives the 2-2 away over Salzburg with no time to ask again: it renders over
     footage it is not about, or it costs the other lines.
 24. The corrected answer repeats the colon hook: every line is lost, or the hook stays.
+25. The receipt is pinned to the approval: the previous release's ``PreparedResearch`` (extra
+    fields forbidden) cannot read an approved job during a rolling deploy or a rollback.
 
 ``--red-control`` runs the same checks and exits 0 only when the recorded answer reproduces the
 live placements and the checks that encode the live run's wrong placements fail: run it on
@@ -180,6 +183,7 @@ LATE_RED = (
     "a_review_past_the_floor_keeps_the_topic",
     "a_late_score_hook_leaves_the_opening_bare",
     "a_repeated_bad_hook_costs_only_the_hook",
+    "a_dropped_line_is_never_pinned_to_the_approval",
 )
 LATE_GUARDS = (
     "a_late_match_line_defect_still_fails",
@@ -1268,6 +1272,67 @@ def _late_checks(
         )
 
     checks.append(sc._guarded(LATE_RED[4], repeated_hook))
+
+    def never_pinned() -> dict:
+        from dataclasses import field, make_dataclass
+        from types import SimpleNamespace
+        from uuid import uuid4
+
+        from pydantic import ConfigDict, create_model
+
+        from app.schemas.research import PreparedResearch
+
+        # make_dataclass: a ``@dataclass`` body reads its module from sys.modules, which the
+        # replay CLI's by-path import never fills.
+        Planned = make_dataclass(
+            "Planned",
+            [
+                ("prepared_research", Any, field(default=None)),
+                ("prepared_research_terms", Any, field(default=None)),
+            ],
+            frozen=True,
+        )
+
+        # The previous release's model: this one without the late-refusal field.
+        previous = create_model(
+            "PreviousPreparedResearch",
+            __config__=ConfigDict(extra="forbid"),
+            **{
+                name: (field.annotation, field)
+                for name, field in PreparedResearch.model_fields.items()
+                if name != "dropped_lines"
+            },
+        )
+        run = run_late(_late_writer(late, live_left, hook=hooks["en"]))
+        prepared = run.prepared
+        if not getattr(prepared, "dropped_lines", None):
+            return sc._check(
+                LATE_RED[5], f"no dropped line to pin: {_outcome(run)}", {"rows": []}
+            )
+        monkeypatch.setattr(research_preview, "anchor_clear", lambda _turn_id: None)
+        attached = research_preview._attached(
+            Planned(),
+            SimpleNamespace(thread_id=uuid4(), terms=()),
+            prepared,
+            uuid4(),
+        )
+        pinned = attached.prepared_research
+        problems = []
+        if "dropped_lines" in pinned:
+            problems.append("the approval's pin carries dropped_lines")
+        try:
+            previous.model_validate(pinned)
+        except ValueError as exc:
+            problems.append(f"the previous release cannot read the pin: {exc}")
+        if not json.loads(prepared.model_dump_json()).get("dropped_lines"):
+            problems.append("the cached result lost its receipt")
+        return sc._check(
+            LATE_RED[5],
+            "; ".join(problems) or None,
+            {"pinned_keys": sorted(pinned), "dropped": _dropped(run)},
+        )
+
+    checks.append(sc._guarded(LATE_RED[5], never_pinned))
 
     def match_line_defect() -> dict:
         run = run_late(_late_writer(late, live_left, edit=_colon_line))

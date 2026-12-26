@@ -275,8 +275,10 @@ class PreparedResearch(BaseModel):
     part_searches: list[PartSearch] = Field(
         default_factory=list, max_length=12, exclude_if=lambda value: not value
     )
-    # The lines dropped because no round was left to correct them. Omitted when empty, so every
-    # earlier result keeps its digest.
+    # The lines dropped because no round was left to correct them. Kept on the cached result and
+    # in logs only, never pinned to an approval (`research_preview._NOT_PINNED`): the previous
+    # release's model forbids the field. Omitted when empty, so every earlier result keeps its
+    # digest.
     dropped_lines: list[DroppedLine] = Field(
         default_factory=list, max_length=MAX_DROPPED_LINES, exclude_if=lambda value: not value
     )

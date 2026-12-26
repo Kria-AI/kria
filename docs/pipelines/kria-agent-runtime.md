@@ -2009,6 +2009,27 @@ Konditorei photo (1.2 s) is too short for a line of its own, so its facts stay u
 fit is by setting, not by name (a fact about Getreidegasse fits any shopping street), and a fact
 naming no setting in the table (Linz's LEDs) fits nothing.
 
+**Late refusal (KRI-1919).** The drop rules above ran only on the last correction round, so a
+first answer with less than `_CORRECTION_MIN_S` (70 s) left was "correctable" but could not be
+corrected: one refused hook failed the whole prepare (live run `kri-1901-part-fit-2026-12-23`,
+writer at 91.7 s of 130 s; prod's 150 s leaves 58.3 s, the same). With a part's facts offered and
+no time to correct, the last round's rules now apply at once (`placed_dropping`, a refusal names
+its row with `_refusing`): a refused hook or part-window line is dropped alone, the opening or its
+window stays bare, and a match line or "nothing left" still fails with its own reason. Time for a
+correction (70 s or more) still asks again; switch off or topic-only is unchanged.
+
+**Where the dropped-line receipt lives.** `PreparedResearch.dropped_lines` (`DroppedLine`: level,
+part, heading, text, failure, reason) is on the result `prepare` returns and the cache keeps, and
+in the `kria_research_preview` log line. It is never pinned to the approval: `_attached` dumps the
+result with `exclude=_NOT_PINNED`. `PreparedResearch` forbids extra fields, so a pinned receipt
+would fail `model_validate` in `generative_build._approved_research` on any worker of the previous
+release (rolling deploy) or after a rollback. Guard:
+`tests/evals/request_following/test_kri1919_dropped_lines_old_reader.py` (real turn, stored
+binding read by the previous release's model) and the part-fit scorecard's
+`a_dropped_line_is_never_pinned_to_the_approval`. The creator is not shown the receipt. A result
+that dropped nothing pins byte for byte as before. `part_searches` is pinned (KRI-1859, #2838),
+already read by the release before this one.
+
 **The hook.** When the hook plays over clips a part's facts fit (above), it is that part's
 opening line, written only from those facts (sent back once when there is time; a second answer
 renders as written). Otherwise the hook over a part before the topic names the occasion, without the score

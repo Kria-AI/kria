@@ -1508,6 +1508,13 @@ def with_research(
     return _attached(planned, inputs, prepared, turn_id, cache=True)
 
 
+# Fields of the result the approval never pins. ``PreparedResearch`` forbids extra fields, so a
+# pinned field the previous release lacks makes its worker fail ``model_validate`` on an approved
+# job during a rolling deploy or a rollback (KRI-1919). They stay on the cached result and in the
+# log line above, where support reads them.
+_NOT_PINNED = frozenset({"dropped_lines"})
+
+
 def _attached(
     planned: Any,
     inputs: ResearchInputs,
@@ -1526,10 +1533,19 @@ def _attached(
         failure=prepared.failure,
         explanations=len(prepared.texts),
         layers=len(prepared.layers),
+        dropped_lines=[
+            {
+                "level": line.level,
+                "part_id": line.part_id,
+                "failure": line.failure.value,
+                "reason": line.reason,
+            }
+            for line in prepared.dropped_lines
+        ],
     )
     return replace(
         planned,
-        prepared_research=prepared.model_dump(mode="json"),
+        prepared_research=prepared.model_dump(mode="json", exclude=_NOT_PINNED),
         prepared_research_terms=inputs.terms,
     )
 
