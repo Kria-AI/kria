@@ -25,9 +25,11 @@ import math
 import re
 import unicodedata
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from app.kria.spoken_text_ask import SPOKEN_TEXT_ELEMENT_PREFIX
+from app.pipeline.title_family import is_asked_title, mark_asked_title, title_family_of
 from app.schemas.guided_edit_revision import MAX_GUIDED_EDITOR_TEXT_ELEMENTS
 from app.services.editor_limits import FRAME_S, MIN_TEXT_PIECE_S, TEXT_PIECE_TOLERANCE_S
 from app.services.kria_editor_ops import (
@@ -262,6 +264,12 @@ def _number(value: object) -> float | None:
     return float(value)
 
 
+def title_facts(row: Mapping[str, Any]) -> dict[str, Any]:
+    """What ``classify`` needs to know a title added in chat (KRI-1928), from a stored row or
+    its snapshot bar. Every bar descriptor carries these, so no reader can disagree."""
+    return {"asked_title": is_asked_title(row), "position": row.get("position")}
+
+
 def bars_from_snapshot(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     """Descriptors for the snapshot's ``text_bars`` (what the model was shown)."""
     out: list[dict[str, Any]] = []
@@ -287,6 +295,7 @@ def bars_from_snapshot(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 "removed": bool(row.get("removed")),
                 "start_s": _number(row.get("start_s")),
                 "caption": row.get("caption_cue") is True,
+                **title_facts(row),
             }
         )
     return out
@@ -320,26 +329,74 @@ def bars_from_variant(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]]
                     "removed": bool(row.get("removed")),
                     "start_s": _number(row.get("start_s")),
                     "caption": is_caption_text_bar(row),
+                    **title_facts(row),
                 }
             )
         index += 1
     return out
 
 
+# The id of a text chat added to a video, or of a word-by-word piece of one. A slide post's free
+# text is ``kria-<slide>:<text>`` (`slide_post_chat_edit`) and never the title.
+_CHAT_TEXT_ID = re.compile(r"kria-[^:]+(?:::sequence-\d+)*")
+_OPENING_S = 0.5
+
+
+def _is_label_bar(bar: dict[str, Any]) -> bool:
+    return bool(bar["clip_id"]) or str(bar["id"]).startswith(_CLIP_LABEL_BAR_PREFIX)
+
+
+def _lineage(bar: dict[str, Any]) -> str:
+    return bar.get("sequence_source_id") or bar["id"]
+
+
+def _asked_title_id(live: list[dict[str, Any]]) -> str | None:
+    """The text the creator asked for as the title (KRI-1928): the earliest marked one, wherever
+    she moved it since. A second one stays a text: a video has one title."""
+    asked = [
+        bar
+        for bar in live
+        if bar.get("asked_title")
+        and not _is_label_bar(bar)
+        and not bar.get("caption")
+        and bar["role"] != "lyric_line"
+        and not str(bar["id"]).startswith(SPOKEN_TEXT_ELEMENT_PREFIX)
+    ]
+    if not asked:
+        return None
+    return min(asked, key=lambda bar: (bar["start_s"] is None, bar["start_s"] or 0.0))["id"]
+
+
+def _lone_opening_text_id(live: list[dict[str, Any]]) -> str | None:
+    """The title among chat-added texts nobody marked: rows from before KRI-1928, or a turn
+    whose model forgot the mark. Only the one text she added, on an opening with no other free
+    text, still in the middle, where a new text goes when no place was asked for. So a corner
+    text, a line at the bottom, a closing text and one of several captions stay texts."""
+    free = [
+        bar
+        for bar in live
+        if not _is_label_bar(bar) and not bar.get("caption") and bar["role"] != "lyric_line"
+    ]
+    added = [bar for bar in free if _CHAT_TEXT_ID.fullmatch(str(bar["id"]))]
+    opening = [bar for bar in free if bar["start_s"] is not None and bar["start_s"] <= _OPENING_S]
+    if not opening or {_lineage(bar) for bar in added} != {_lineage(bar) for bar in opening}:
+        return None
+    first = min(opening, key=lambda bar: bar["start_s"])
+    alone = len({_lineage(bar) for bar in added}) == 1
+    return first["id"] if alone and first.get("position") == "middle" else None
+
+
 def classify(bars: list[dict[str, Any]]) -> dict[str, str]:
     """Bar id -> "title" | "label" | "text".
 
     Labels are linked to clips. Explicit title bars and opening intro bars form
-    a group, including stacked titles. For older untyped/sequence-only edits,
+    a group, including stacked titles. A title the creator asked chat for comes next, before
+    an opening text that is only a guess. For older untyped/sequence-only edits,
     fall back to the earliest opening bar. Sequence children inherit the group
     from their source, so later word-by-word fragments remain selectable.
     """
-    from app.pipeline.title_family import title_family_of  # noqa: PLC0415
-
     live = [bar for bar in bars if not bar["removed"]]
-
-    def is_label(bar: dict[str, Any]) -> bool:
-        return bool(bar["clip_id"]) or str(bar["id"]).startswith(_CLIP_LABEL_BAR_PREFIX)
+    is_label = _is_label_bar
 
     title_ids = {
         bar["id"]
@@ -355,10 +412,16 @@ def classify(bars: list[dict[str, Any]]) -> dict[str, str]:
                     ("kria-", "guided-pinned-", SPOKEN_TEXT_ELEMENT_PREFIX)
                 )
                 and bar["start_s"] is not None
-                and bar["start_s"] <= 0.5
+                and bar["start_s"] <= _OPENING_S
             )
         )
     }
+    asked = _asked_title_id(live)
+    if asked is not None and not any(
+        bar["id"] in title_ids and (title_family_of(bar["id"]) or bar["role"] == "title")
+        for bar in live
+    ):
+        title_ids = {asked}
     if not title_ids:
         candidates = [
             bar
@@ -373,17 +436,17 @@ def classify(bars: list[dict[str, Any]]) -> dict[str, str]:
                 )
             )
             and bar["start_s"] is not None
-            and bar["start_s"] <= 0.5
+            and bar["start_s"] <= _OPENING_S
         ]
         if candidates:
             title_ids.add(min(candidates, key=lambda bar: bar["start_s"])["id"])
+        elif (opening := _lone_opening_text_id(live)) is not None:
+            title_ids.add(opening)
     # KRI-1618: a stacked title's accent line may enter after the 0.5 s opening window (or be
     # line 1), but it is still a line of that title.
     title_families = {title_family_of(bar_id) for bar_id in title_ids} - {None}
     title_ids.update(bar["id"] for bar in live if title_family_of(bar["id"]) in title_families)
-    title_lineages = {
-        bar.get("sequence_source_id") or bar["id"] for bar in live if bar["id"] in title_ids
-    }
+    title_lineages = {_lineage(bar) for bar in live if bar["id"] in title_ids}
     return {
         bar["id"]: (
             "label"
@@ -426,6 +489,18 @@ def resolve_selector(bars: list[dict[str, Any]], selector: dict[str, Any]) -> li
     group = selector.get("group")
     contains = fold(selector["contains"]) if selector.get("contains") else None
     equals = fold(selector["equals"]) if selector.get("equals") else None
+    # KRI-1928: an unmarked chat text is only a guess at the title. It may be the one caption
+    # she added, so it still answers to every name a chat text had before.
+    texts = {
+        bar["id"]
+        for bar in bars
+        if kinds[bar["id"]] == "text"
+        or (
+            kinds[bar["id"]] == "title"
+            and _CHAT_TEXT_ID.fullmatch(str(bar["id"]))
+            and not bar.get("asked_title")
+        )
+    }
     matched: list[str] = []
     for bar in bars:
         # Lyric lines are timing-locked to the song; the lyrics editor owns them.
@@ -439,7 +514,7 @@ def resolve_selector(bars: list[dict[str, Any]], selector: dict[str, Any]) -> li
             continue
         if group == "labels" and kind != "label":
             continue
-        if group == "free" and kind != "text":
+        if group == "free" and bar["id"] not in texts:
             continue
         if "clip_ids" in selector and bar["clip_id"] not in clips:
             continue
@@ -459,7 +534,7 @@ def resolve_selector(bars: list[dict[str, Any]], selector: dict[str, Any]) -> li
             if not bar["removed"]
             and not bar.get("caption")
             and bar["role"] != "lyric_line"
-            and kinds[bar["id"]] == "text"
+            and bar["id"] in texts
             and str(bar["id"]).startswith("kria-")
         ]
     return matched
@@ -563,8 +638,7 @@ def describe_selector(selector: dict[str, Any], *, find: str | None = None) -> s
 
 
 def _describe_selector_tr(selector: dict[str, Any], *, find: str | None = None) -> str:
-    """``describe_selector`` in Turkish word order (qualifiers before the noun), capitalized
-    because it opens the sentence."""
+    """``describe_selector`` in Turkish word order (qualifiers before the noun)."""
     if selector.get("ids"):
         noun = "o yazıyı"
     else:
@@ -582,9 +656,7 @@ def _describe_selector_tr(selector: dict[str, Any], *, find: str | None = None) 
         qualifiers.append(f"tam olarak “{selector['equals']}” olan")
     if find:
         qualifiers.append(f"“{find}” içeren")
-    phrase = " ".join([*qualifiers, noun])
-    # KRI-781: Turkish-aware first letter ("ilk" -> "İlk").
-    return capitalize(phrase, "tr")
+    return " ".join([*qualifiers, noun])
 
 
 def zero_match_message(selector: dict[str, Any], *, find: str | None = None) -> str:
@@ -600,7 +672,23 @@ def zero_match_message(selector: dict[str, Any], *, find: str | None = None) -> 
             "değiştirmedim. Hangi yazıyı kastettin?"
         ),
         describe_selector_selector=describe_selector(selector, find=find),
-        describe_selector_tr_selector=_describe_selector_tr(selector, find=find),
+        # KRI-781: Turkish-aware first letter ("ilk" -> "İlk"): it opens the sentence.
+        describe_selector_tr_selector=capitalize(_describe_selector_tr(selector, find=find), "tr"),
+    )
+
+
+def zero_match_reason(selector: dict[str, Any], *, find: str | None = None) -> str:
+    """Why one step of a larger edit changed nothing (KRI-1928); it follows "I couldn't change
+    the text: " while the other steps apply."""
+    from app.kria.reply_language import say  # noqa: PLC0415
+
+    if selector.get("ids"):
+        return say(en="that text isn't in this edit", tr="o yazı bu düzenlemede yok")
+    return say(
+        en="there isn't {wanted} in this edit",
+        tr="bu düzenlemede {wanted_tr} yok",
+        wanted=describe_selector(selector, find=find),
+        wanted_tr=_describe_selector_tr(selector, find=find),
     )
 
 
@@ -629,6 +717,8 @@ def compute_text_diff(
         and not row.get("removed")
         and row.get("role") != "lyric_line"
     }
+    # KRI-1928: an added row is what the next turn will call it.
+    added_kinds = classify(bars_from_variant(job, {**variant, "text_elements": new_rows}))
     diff: list[dict[str, Any]] = []
     for bar_id, bar in before.items():
         row = after.get(bar_id)
@@ -663,7 +753,9 @@ def compute_text_diff(
             {
                 "id": bar_id,
                 "clip_id": clip,
-                "role": "label" if label else "text",
+                "role": (
+                    "label" if label else "title" if added_kinds.get(bar_id) == "title" else "text"
+                ),
                 "before": None,
                 "after": str(row.get("text") or ""),
             }
@@ -700,7 +792,17 @@ def _targets(state: _DraftState, op: dict[str, Any], *, find: str | None = None)
         if row is None or id(row) in state.removed_text_bars:
             raise KriaEditorOpError(_DRIFT)
         rows.append(row)
+    if selector.get("group") == "title":
+        _keep_asked_title(rows)
     return rows
+
+
+def _keep_asked_title(rows: list[dict[str, Any]]) -> None:
+    """A title request that reached an unmarked chat text marks it, so the text stays the title
+    after this edit moves it off the opening or the middle (`_lone_opening_text_id`)."""
+    for row in rows:
+        if _CHAT_TEXT_ID.fullmatch(str(row.get("id"))) and not is_asked_title(row):
+            mark_asked_title(row)
 
 
 def _plural(count: int, noun: str) -> str:
@@ -1481,6 +1583,8 @@ def add_text_v2(state: _DraftState, op: dict[str, Any]) -> None:
     mark_default_fields(
         row, defaults, (getattr(state, "variant", None) or {}).get("phone_text_style")
     )
+    if op.get("as_title") is True and not clip_id:
+        mark_asked_title(row)
     if isinstance(op.get("research"), dict):
         row["source_params"] = {**(row.get("source_params") or {}), "research": op["research"]}
         if op["research"].get("text_language"):

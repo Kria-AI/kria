@@ -221,7 +221,10 @@ log = structlog.get_logger()
 # v154 (KRI-1848): CORRECTIONS — a rejected change of the preceding turn never stays in silence:
 # with no undo on offer the copilot still leads with undo_last_edit (the parse refuses the pair
 # whole, `correction_no_undo`) unless the new ask replaces all of that change.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-26-v154"
+# v155 (KRI-1928): add_text takes "as_title" (the creator asked for the video's title), so the
+# next request about the title finds the text; TEXT SELECTOR OPS says a step whose selector
+# matches nothing is left out and named when other steps apply.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-26-v155"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -3160,9 +3163,12 @@ class _ParseState:
         self.current_note = ""
         self.current_rejected = False
         self.rejected_ops: list[RejectedOp] = []
-        # KRI-219: a v2 selector op that matched nothing sets this; parse() turns
-        # it into an honest clarification (never a silent no-op).
+        # KRI-219: a v2 op that needs an answer first sets this; parse() turns it into an
+        # honest clarification (never a silent no-op).
         self.selector_clarification: str | None = None
+        # KRI-1928: ops whose selector matched no text, each with the question that asks which
+        # one she meant. `parse` asks it only when no other step of the answer survives.
+        self.selector_misses: list[tuple[str, RejectedOp]] = []
         # A server-computed operation can be already satisfied while a sibling
         # operation remains valid. Keep that distinction so the sibling is not
         # discarded, while standalone no-op requests explain that nothing changed.
@@ -3210,6 +3216,18 @@ class _ParseState:
                 raw=self.current_raw,
             )
         )
+
+    def selector_miss(self, *, question: str, why: str) -> None:
+        """The op being parsed addresses a text this edit doesn't have."""
+        raw = self.current_raw or {}
+        missed = RejectedOp(
+            op=str(raw.get("op") or raw.get("type") or ""),
+            reason="stale_target",
+            detail="no text in this edit matches its selector",
+            note=why,
+            raw=self.current_raw,
+        )
+        self.selector_misses.append((question, missed))
 
     def end_op(self) -> None:
         self.current_raw, self.current_note, self.current_rejected = None, "", False
@@ -4646,11 +4664,21 @@ def _drop_normalized_no_effect_ops(
 
 
 def _guided_title_index(snapshot: dict) -> int | None:
-    """Return the semantic guided title bar, if this snapshot exposes one."""
-    for index, bar in enumerate(_snapshot_list(snapshot, _TEXT_INDEX_KEYS)):
-        if isinstance(bar, dict) and str(bar.get("id") or "") == "guided-title":
-            return index
-    return None
+    """Return the semantic guided title bar, if this snapshot exposes one, or the title the
+    creator asked chat for (KRI-1928) while it is one text."""
+    from app.services.kria_editor_ops_text import title_bar_ids  # noqa: PLC0415
+
+    bars = [
+        (index, str(bar.get("id") or ""))
+        for index, bar in enumerate(_snapshot_list(snapshot, _TEXT_INDEX_KEYS))
+        if isinstance(bar, dict)
+    ]
+    guided = next((index for index, bar_id in bars if bar_id == "guided-title"), None)
+    if guided is not None or not any(bar_id.startswith("kria-") for _, bar_id in bars):
+        return guided
+    titles = title_bar_ids(snapshot)
+    asked = [index for index, bar_id in bars if bar_id in titles and bar_id.startswith("kria-")]
+    return asked[0] if len(asked) == len(titles) == 1 else None
 
 
 def _guided_revision_identity(snapshot: dict) -> tuple[int, str] | None:
@@ -5112,6 +5140,14 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
         )
         if capacity_reply is None and state.selector_clarification:
             capacity_reply = state.selector_clarification
+        misses = state.selector_misses
+        if (
+            capacity_reply is None
+            and misses
+            and (not ops or "undo_last_edit" in _asked_names(raw_ops))
+        ):
+            # Nothing else to do, or a correction, which is all or nothing: ask which text.
+            capacity_reply = misses[-1][0]
         if capacity_reply is None and not ops and state.no_effect_clarifications:
             no_effect_reply = no_effect_reply or state.no_effect_clarifications[-1]
         capacity_pending_actions: list[dict[str, Any]] = []
@@ -5152,6 +5188,14 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 )
             )
             ops = self._compiled_ops(ops, state)
+        if ops and misses:
+            # KRI-1928: "make it more fun" must not change nothing because one step of it aims
+            # at a title the video doesn't have. The rest applies; the reply names this one.
+            state.rejected_ops.extend(missed for _, missed in misses)
+            state.rejection_reasons.extend(
+                {"op": missed.op, "reason": missed.reason, "detail": missed.detail}
+                for _, missed in misses
+            )
         if repair is not None:
             # A rejected op the answer neither corrected nor declared unmet stays not done.
             leftover = [
@@ -5707,6 +5751,7 @@ def _parse_op(raw_op: object, snapshot: dict, state: _ParseState) -> dict | None
             return None
 
     clarification_before = state.selector_clarification
+    misses_before = len(state.selector_misses)
     no_effect_count_before = len(state.no_effect_clarifications)
     rejections_before = len(state.rejection_reasons)
     invalid_before = state.invalid_values
@@ -5719,7 +5764,10 @@ def _parse_op(raw_op: object, snapshot: dict, state: _ParseState) -> dict | None
     if parsed is None:
         if len(state.rejection_reasons) > rejections_before:
             return None  # the coercer already recorded why
-        if state.selector_clarification not in (None, clarification_before):
+        if (
+            state.selector_clarification not in (None, clarification_before)
+            or len(state.selector_misses) > misses_before
+        ):
             # A selector that matched nothing already asked the creator which
             # text they meant. It is a clarification, not a failed value: a
             # spurious invalid_value here made `_honest_outcome` report

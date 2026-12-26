@@ -258,6 +258,7 @@ def _copilot_operations(tilt: dict | None = None):
         "muted",
         "remove",
         "removed",
+        "as_title",
     }
     numbers = {
         "at_s",
