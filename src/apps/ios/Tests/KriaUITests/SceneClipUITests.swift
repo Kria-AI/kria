@@ -132,7 +132,9 @@ final class SceneClipUITests: XCTestCase {
         first.pinch(withScale: 0.3, velocity: -1)
         shot(app, "4 the locked clip", language)
         waitForLengths(app, ["6.000", "2.000"], "the scene opens the video at its own 6 s, not a photo's 3 s")
-        XCTAssertEqual(element(app, "native-editor-duration").value as? String, "0:11.6", "6 s of scene, her 4 s and the 1.6 s Kria ending")
+        // The clips are laid out before the preview is built, and the length follows the preview.
+        let length = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0:11.6"), object: element(app, "native-editor-duration"))
+        XCTAssertEqual(XCTWaiter.wait(for: [length], timeout: 40), .completed, "6 s of scene, her 4 s and the 1.6 s Kria ending")
         XCTAssertTrue(first.isSelected, "Open lands on the scene")
         let strip = element(app, "native-editor-scene-clip-strip")
         XCTAssertTrue(strip.waitForExistence(timeout: 5), "the strip says why there are no tools")
@@ -143,6 +145,7 @@ final class SceneClipUITests: XCTestCase {
         XCTAssertEqual(strip.label, localized("This scene plays as its own clip, so it keeps its whole length. You can move it. To take it out, use Undo or ask Kria.", language))
         XCTAssertTrue(element(app, "native-editor-previous-preview-status").waitForNonExistence(timeout: 40), "the preview caught up with the edit")
         XCTAssertFalse(element(app, "native-editor-preview-fallback").exists)
+        XCTAssertTrue(app.staticTexts[localized("Applying your edit", language)].waitForNonExistence(timeout: 40), "the preview is drawn, so its colour is the scene's")
         let sceneColor = previewColor(app)
         shot(app, "4 the locked clip", language)
 
