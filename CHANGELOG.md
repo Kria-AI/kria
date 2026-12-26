@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.110.0] - 2026-12-26
+
+### Changed
+- fix(editor-chat): a correction Kria can't undo says hand edits are kept and how to go on (KRI-1848) (#2929) <!-- release-pr: 2929 -->
+
 ## [0.92.109.0] - 2026-12-26
 
 ### Changed

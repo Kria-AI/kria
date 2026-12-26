@@ -4998,8 +4998,8 @@
   ],
   [
    "app/routes/_copilot.py",
-   "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.",
-   "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
+   "I can't undo my last change from chat right now, so I left everything as it was, your own edits included, and didn't make the new change either. Tell me what to put back and what to change, and I'll do just that.",
+   "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden senin düzenlemelerin dahil her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi eski haline getireyim, neyi değiştireyim, söyle; yalnızca onları yapayım."
   ],
   [
    "app/kria/planner.py",
@@ -6587,6 +6587,11 @@
    "app/services/kria_editor_undo.py",
    "Undo has to be its own request. Nothing was changed.",
    "Geri alma ayrı bir istek olmalı. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.",
+   "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
   ]
  ]
 }
