@@ -4533,6 +4533,12 @@
         "KriaTests/CutawayTests/testD10WithNoConnectionTheChecksEnd",
         "KriaTests/CutawayTests/testD22TheChecksEndWithTheLastScreenAndGoOnWhenOneComesBack",
         "KriaTests/CutawayTests/testD22AScreenThatGoesAwayLetsItsClipsGo",
+        "KriaTests/CutawayTests/testP1P2AnIdeaHasNoPriceUntilOneYesAndItsClipIsMadeFromTheIdea",
+        "KriaTests/CutawayTests/testP3HerOwnWordsDropThePriceUntilSheSaysYesAgain",
+        "KriaTests/CutawayTests/testP4AnIdeaThatIsGoneSaysSoAndSpinsNoMore",
+        "KriaTests/CutawayTests/testP6TheCueSoundChangesNoVersion",
+        "KriaTests/CutawayTests/testP7TheReasonIsSaidOnlyWhileTheSpeakerShows",
+        "KriaTests/CutawayTests/testP8OnlyAWholeIdeaEventIsDrawn",
         "KriaTests/NativeEditorSessionTests/testB1ASavedVersionGoesOnPlayingItsOwnFileAndTheEarlierOneItsOwn",
         "KriaTests/NativeEditorSessionTests/testB1AReplacedPictureGoesOnPlayingAfterSave",
         "KriaTests/NativeEditorSessionTests/testB1TheSavedVersionPlaysOnceItsVideoIsFinished",
@@ -4555,7 +4561,10 @@
         "KriaUITests/CutawayUITests/testD11D15VersionsAreChosenMadeCheckedAndUndoneWithoutASceneAction",
         "KriaUITests/CutawayUITests/testD24AClipWhoseListCannotBeReadOffersNoSceneAction",
         "KriaUITests/CutawayUITests/testD11AClipsEdgeStopsAtItsLastFrameAndSaysClip",
-        "KriaUITests/CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed"
+        "KriaUITests/CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed",
+        "KriaUITests/CutawayUITests/testP1P3AJokeIsApprovedChangedAndApprovedAgainBeforeItsClipIsMade",
+        "KriaUITests/CutawayUITests/testP6TheJokeSoundIsChosenAndRemovedAndTheVersionStays",
+        "KriaUITests/CutawayUITests/testP9TheLargestTextInGermanKeepsEveryJokeActionNamed"
       ],
       "paths": [
         "src/apps/api/app/services/cutaways.py",
@@ -4564,8 +4573,10 @@
         "src/apps/api/tests/services/test_cutaways_postgres.py",
         "src/apps/ios/Kria/Core/Cutaway.swift",
         "src/apps/ios/Kria/Core/CutawayCoordinator.swift",
+        "src/apps/ios/Kria/Core/JokeIdea.swift",
         "src/apps/ios/Kria/Features/CutawayCards.swift",
         "src/apps/ios/Kria/Features/CutawayUITestFixture.swift",
+        "src/apps/ios/Kria/Features/JokeCards.swift",
         "src/apps/ios/Tests/KriaTests/CutawayTests.swift",
         "src/apps/ios/Tests/KriaUITests/CutawayUITests.swift"
       ]
@@ -5044,7 +5055,7 @@
     {
       "id": "kri-1822-cutaway-chat",
       "needs_native": false,
-      "api_tests": "tests/kria/test_cutaway_chat_postgres.py tests/agents/test_cutaway_chat_ops.py tests/agents/test_cutaway_prompt.py tests/services/test_cutaways_postgres.py",
+      "api_tests": "tests/kria/test_cutaway_chat_postgres.py tests/kria/test_joke_chat_postgres.py tests/kria/test_cutaway_footage_words.py tests/agents/test_cutaway_chat_ops.py tests/agents/test_cutaway_prompt.py tests/services/test_cutaways_postgres.py tests/agents/test_punchline_idea.py tests/services/test_punchline.py tests/services/test_punchline_clips_postgres.py",
       "paths": [
         "src/apps/api/app/kria/cutaway_chat.py",
         "src/apps/api/app/agents/cutaway_prompt.py",
@@ -5060,9 +5071,25 @@
         "src/apps/api/tests/agents/test_cutaway_prompt.py",
         "src/apps/api/tests/kria/cutaway_chat_chain.py",
         "src/apps/api/tests/kria/test_cutaway_chat_postgres.py",
+        "src/apps/api/app/services/word_forms.py",
+        "src/apps/api/tests/kria/test_cutaway_footage_words.py",
+        "src/apps/api/tests/kria/test_joke_chat_postgres.py",
+        "src/apps/api/prompts/edit_copilot_ops/cutaway_joke.txt",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_joke_en.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_joke_tr.json",
+        "src/apps/api/tests/fixtures/cutaway_chat/",
         "src/apps/api/tests/fixtures/agent_evals/cutaway_prompt/",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_en.json",
-        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_tr.json"
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_tr.json",
+        "src/apps/api/app/agents/punchline_idea.py",
+        "src/apps/api/app/services/cutaway_ideas.py",
+        "src/apps/api/app/services/punchline.py",
+        "src/apps/api/prompts/punchline_idea.txt",
+        "src/apps/api/tests/agents/test_punchline_idea.py",
+        "src/apps/api/tests/fixtures/agent_evals/punchline_idea/",
+        "src/apps/api/tests/kria/cutaway_chain.py",
+        "src/apps/api/tests/services/test_punchline.py",
+        "src/apps/api/tests/services/test_punchline_clips_postgres.py"
       ]
     },
     {

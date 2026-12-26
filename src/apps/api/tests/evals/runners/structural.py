@@ -3470,4 +3470,9 @@ def run_structural(
     if agent_name == "nova.plan.cutaway_prompt":
         prompt = getattr(output, "prompt", "")
         return [] if isinstance(prompt, str) and prompt.strip() else ["empty cutaway prompt"]
+    if agent_name == "nova.plan.punchline_idea":
+        fields = [
+            getattr(output, key, "") for key in ("object", "action", "object_en", "action_en")
+        ]
+        return [] if all(isinstance(f, str) and f.strip() for f in fields) else ["empty joke idea"]
     raise ValueError(f"no structural checks registered for agent {agent_name!r}")

@@ -115,6 +115,8 @@
     "CutawayUITests/testD11D15VersionsAreChosenMadeCheckedAndUndoneWithoutASceneAction": "editor",
     "CutawayUITests/testD24AClipWhoseListCannotBeReadOffersNoSceneAction": "editor",
     "CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed": "editor",
+    "CutawayUITests/testP6TheJokeSoundIsChosenAndRemovedAndTheVersionStays": "editor",
+    "CutawayUITests/testP9TheLargestTextInGermanKeepsEveryJokeActionNamed": "editor",
     "CutawayUITests/testTheCouldNotLoadNoteInGermanPutsRetryUnderItsSentence": "editor",
     "SceneChatUITests/testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne": "editor",
     "SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes": "editor",

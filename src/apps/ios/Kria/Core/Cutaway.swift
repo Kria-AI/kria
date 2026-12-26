@@ -23,6 +23,21 @@ struct Cutaway: Decodable, Equatable, Sendable, Identifiable {
         enum CodingKeys: String, CodingKey { case id = "take_id", state, canChoose = "can_choose", assetID = "asset_id", message }
     }
 
+    /// What a joke clip shows and why it may be out of the video (KRI-1826).
+    struct Joke: Decodable, Equatable, Sendable {
+        let ideaID: String
+        let object: String
+        let action: String
+        /// Why the speaker shows instead of the clip: a code, nil while the clip may play.
+        let reason: String?
+        let cueID: String?
+        let cueSoundID: String?
+
+        enum CodingKeys: String, CodingKey {
+            case ideaID = "idea_id", object, action, reason, cueID = "cue_id", cueSoundID = "cue_sound_effect_id"
+        }
+    }
+
     let id: String
     let quote: String
     /// Poll again: a version is being made, or a chat turn holds the edit.
@@ -34,10 +49,12 @@ struct Cutaway: Decodable, Equatable, Sendable, Identifiable {
     let end: Double?
     let undoChangeID: String?
     let takes: [Take]
+    /// Only a joke clip has one. An older server sends none.
+    let joke: Joke?
 
     enum CodingKeys: String, CodingKey {
         case id = "cutaway_id", quote, pending, needsReview = "needs_review", activeTakeID = "active_take_id", cardID = "card_id"
-        case start = "start_s", end = "end_s", undoChangeID = "undo_change_id", takes
+        case start = "start_s", end = "end_s", undoChangeID = "undo_change_id", takes, joke = "punchline"
     }
 
     var isMaking: Bool { takes.contains { $0.state == .making } }
@@ -74,11 +91,13 @@ struct CutawayLeaving: Equatable, Sendable {
 enum CutawayAsk: Equatable, Sendable {
     case words(String, saidAt: Double)
     case cutaway(String)
+    case joke(ideaID: String)
 }
 
-/// The chat's offer to make a clip (`cutaway_offer`).
+/// The chat's offer to make a clip (`cutaway_offer`), or its joke idea to approve first (`cutaway_idea`, KRI-1826).
 struct CutawayOffer: Equatable, Sendable, Identifiable {
     static let eventType = "cutaway_offer"
+    static let ideaEventType = "cutaway_idea"
 
     let itemID: String
     let offerID: String
@@ -86,6 +105,8 @@ struct CutawayOffer: Equatable, Sendable, Identifiable {
     let quote: String
     let saidAt: Double
     let sequence: Int
+    /// The joke idea this card asks about. Its clip can be made once she approves it.
+    var ideaID: String? = nil
 
     var id: String { "cutaway-\(offerID.isEmpty ? cutawayID : offerID)" }
 
@@ -94,16 +115,20 @@ struct CutawayOffer: Equatable, Sendable, Identifiable {
     static func offers(in events: [ThreadEvent], itemID: String?) -> [Self] {
         guard let itemID else { return [] }
         var seen: Set<String> = []
-        return events.filter { $0.eventType == eventType }.sorted { $0.sequence < $1.sequence }.compactMap { event in
+        return events.filter { $0.eventType == eventType || $0.eventType == ideaEventType }.sorted { $0.sequence < $1.sequence }.compactMap { event in
             guard let payload = event.payload, payload["v"]?.numberValue == 1,
                   let item = payload["item_id"]?.stringValue, item.caseInsensitiveCompare(itemID) == .orderedSame,
                   let cutawayID = payload["cutaway_id"]?.stringValue, !cutawayID.isEmpty,
                   let quote = payload["quote"]?.stringValue, !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   let saidAt = payload["said_at_s"]?.numberValue else { return nil }
-            let offerID = payload["offer_id"]?.stringValue ?? ""
+            let ideaID = payload["idea_id"]?.stringValue ?? ""
+            let isIdea = event.eventType == ideaEventType
+            guard !isIdea || !ideaID.isEmpty else { return nil }
+            let offerID = isIdea ? ideaID : payload["offer_id"]?.stringValue ?? ""
             let key = offerID.isEmpty ? cutawayID : offerID
             guard seen.insert(key).inserted else { return nil }
-            return Self(itemID: item, offerID: offerID, cutawayID: cutawayID, quote: quote, saidAt: saidAt, sequence: event.sequence)
+            return Self(itemID: item, offerID: offerID, cutawayID: cutawayID, quote: quote, saidAt: saidAt, sequence: event.sequence,
+                        ideaID: isIdea ? ideaID : nil)
         }
     }
 }
@@ -145,7 +170,7 @@ enum CutawayProblem: Error, Equatable, Sendable {
     }
 }
 
-protocol CutawayClient: Sendable {
+protocol CutawayClient: JokeClient {
     func cutaways(itemID: String) async throws -> [Cutaway]
     func quoteCutaway(itemID: String, _ ask: CutawayAsk) async throws -> CutawayQuote
     func makeCutaway(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway
@@ -177,6 +202,7 @@ extension KriaAPI {
         let body: [String: JSONValue] = switch ask {
         case .words(let quote, let saidAt): ["quote": .string(quote), "said_at_s": .number(saidAt)]
         case .cutaway(let id): ["cutaway_id": .string(id)]
+        case .joke(let ideaID): ["idea_id": .string(ideaID)]
         }
         return try await cutaway(itemID, "/quote", body)
     }
