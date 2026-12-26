@@ -47,7 +47,6 @@ the effect comes back when the reason is gone. It never moves to another cut.
 | `transition`, `scene_clip`, `full_screen_visual`, `timed_card`, `other_cut_effect` | Something is there already |
 | `clip_too_short` | One frame of each clip has to stay visible |
 | `protected_dialogue` | A sentence the creator chose to show is being said. Other speech is still heard, and is not a reason |
-| `landscape` | Takes are 9:16 |
 | `not_supported` | The phone's own recipe checks refuse it |
 | `take_stale`, `take_length`, `take_unavailable` | There is a take and it cannot be used. `needs_review` is true |
 
@@ -80,7 +79,10 @@ turn in flight.
 `boundary_frames` names each picture by file, source second and crop; it does not draw it. It gives
 whole seconds and does not check them against what a model sells.
 
-To order a take, pass `boundary_frames(...).metadata` as `metadata={"effect_group": ...}` to
+[transitions.md](transitions.md) is the flow the app uses: pictures, price, order, check and choice.
+In a landscape video the take is ordered and played at 16:9.
+
+To order a take from other code, pass `boundary_frames(...).metadata` as `metadata={"effect_group": ...}` to
 `submit_video_job` and pay for `seconds`. Without the digest a take is stale at once.
 
 `_cut_effects_v1` on the variant is private: the take's file, whether the app that saved can show the
