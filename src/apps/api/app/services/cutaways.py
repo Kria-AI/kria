@@ -738,6 +738,15 @@ def _lock(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> None:
 # ── What the edit shows ───────────────────────────────────────────────────────
 
 
+def _joke_seconds(where: punchline.Room) -> tuple[float, float]:
+    return max(where.earliest_s, where.latest_s - punchline.CLIP_S), where.latest_s
+
+
+def _placed_cards(takes: list[GeneratedMediaOperation]) -> list[str]:
+    """Every card Kria placed for these takes. Another card with their file is the creator's."""
+    return sorted({c["card_id"] for take in takes for c in _facts(take).get("changes", [])})
+
+
 @dataclass(frozen=True)
 class _Scene:
     """The edit as one read: its words, and its cards and captions on the video's clock."""
@@ -763,7 +772,7 @@ class _Scene:
         where = self.room(idea)
         if where.reason is not None:
             raise CutawayRefused(_NO_JOKE_ROOM[where.reason])
-        wanted = (max(where.earliest_s, where.latest_s - punchline.CLIP_S), where.latest_s)
+        wanted = _joke_seconds(where)
         cards = scene_placement.card_windows(self.take.edit or {})
         window = punchline.fit(wanted, where, cards)
         if window is not None and promised:
@@ -774,23 +783,44 @@ class _Scene:
             raise CutawayRefused("no_room")
         return window
 
-    def out_of_room(self, idea: dict[str, Any], card: dict[str, Any]) -> bool:
-        """Is a joke's card still to be moved or taken out (`scene_placement.settle_jokes`)?"""
+    def place_taken(self, idea: dict[str, Any]) -> bool:
+        """Do her other cards leave a joke no place, though there is room for it?"""
+        where = self.room(idea)
+        cards = scene_placement.card_windows(self.take.edit or {})
+        return where.reason is None and punchline.fit(_joke_seconds(where), where, cards) is None
+
+    def out_of_room(
+        self, idea: dict[str, Any], card: dict[str, Any], cue: dict[str, Any] | None
+    ) -> bool:
+        """Is a joke's card or its cue still to be moved or taken out
+        (`scene_placement.settle_jokes`)?"""
         if self.cut_pending:
             return False
         where = self.room(idea)
+        group = punchline.group_of(idea["cutaway_id"])
+        clips = [
+            (float(c["start_s"]), float(c["end_s"]))
+            for c in self.cards
+            if c is card or c.get("effect_group_id") == group
+        ]
         return (
             where.reason is not None
             or float(card["start_s"]) < where.earliest_s - _EPS
             or float(card["end_s"]) > where.latest_s + _EPS
+            or bool(cue)
+            and not any(punchline.starts_in(float(cue["at_s"]), clip) for clip in clips)
         )
 
     def card_of(
         self, takes: list[GeneratedMediaOperation]
     ) -> tuple[GeneratedMediaOperation, dict[str, Any]] | None:
         by_path = {t.output_path: t for t in takes if t.output_path}
+        joke = any(_facts(t).get("idea_id") for t in takes)
+        placed = _placed_cards(takes) if joke else ()
         for card in self.cards:
-            if shown := by_path.get(card.get("src_gcs_path")):
+            if (shown := by_path.get(card.get("src_gcs_path"))) and (
+                not joke or card["id"] in placed or punchline.is_group(card.get("effect_group_id"))
+            ):
                 return shown, card
         return None
 
@@ -866,8 +896,8 @@ def write_anchor(
     idea: dict[str, Any],
     takes: list[GeneratedMediaOperation],
 ) -> None:
-    """Under `_lock_video`, in the transaction of the move it describes. ``paths`` finds a joke's
-    card again when a client sent it back without its group."""
+    """Under `_lock_video`, in the transaction of the move it describes and after its `_note`.
+    ``paths`` and ``cards`` find a joke's card again when a client sent it without its group."""
     item = db.get(PlanItem, item_id)
     job = db.get(Job, item.current_job_id) if item and item.current_job_id else None
     if job is None:
@@ -878,6 +908,7 @@ def write_anchor(
         **anchors.get(group, {}),
         **joke_anchor(idea),
         "paths": [t.output_path for t in takes if t.output_path],
+        "cards": _placed_cards(takes),
     }
     job.assembly_plan = plan
     flag_modified(job, "assembly_plan")
@@ -967,19 +998,21 @@ def _joke_view(
     group = punchline.group_of(facts["id"])
     sounds = scene.sounds if scene else []
     cue = next((row for row in sounds if row.get("effect_group_id") == group), None)
-    allowed = where.reason is None
+    allowed, reason = where.reason is None, where.reason
+    if idea and allowed and card is None and _placed_cards(takes) and scene.place_taken(idea):
+        reason = punchline.PLACE_TAKEN
     return {
         "idea_id": facts["idea_id"],
         "object": _facts(told)["object"],
         "action": _facts(told)["action"],
         "shows": "clip" if card else "speaker",
-        "reason": where.reason,
+        "reason": reason,
         "earliest_start_s": where.earliest_s if allowed else None,
         "reaction_at_s": where.latest_s if allowed else None,
         "basis": idea["basis"] if idea else None,
         "cue_id": cue["id"] if cue else None,
         "cue_sound_effect_id": cue.get("sound_effect_id") if cue else None,
-        "unsettled": bool(idea and card and scene.out_of_room(idea, card)),
+        "unsettled": bool(idea and card and scene.out_of_room(idea, card, cue)),
     }
 
 
@@ -1158,8 +1191,6 @@ def _show(
     def written(card: dict[str, Any]) -> None:
         _settle(db, takes)
         _leave(db, shown, left)
-        if idea is not None:
-            write_anchor(db, item_id, idea, takes)
         _note(
             db,
             chosen,
@@ -1168,6 +1199,8 @@ def _show(
             changes=[*_facts(chosen).get("changes", []), {**change, "card_id": str(card["id"])}],
             standing=scene.standing(_facts(chosen), card),
         )
+        if idea is not None:
+            write_anchor(db, item_id, idea, takes)
 
     if shown is None and idea is not None:
         start_s, end_s = scene.joke_window(idea)

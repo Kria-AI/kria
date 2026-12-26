@@ -1354,7 +1354,8 @@ is room, ending at the reaction. The phrase and the reaction are stored as secon
 (`assembly_plan.punchlines`), and both are resolved again on every Save (all three Talking compile
 paths) and every read of the clip. A card outside comes back in; her own shorter trim inside stays.
 On an open timeline the clip follows its words when she puts the parts in another order; when the
-words no longer play in one go, it uses the part that runs into the reaction. The card and its cue
+words no longer play in one go, it uses the part that runs into the reaction, and of two such parts
+the one that plays more of the words. The card and its cue
 leave, and the speaker shows, with `punchline.reason`:
 
 | `reason` | When |
@@ -1362,16 +1363,20 @@ leave, and the speaker shows, with `punchline.reason`:
 | `too_short` | Less than 1.5 s is left between the words and the reaction |
 | `words_changed` | The transcript no longer has the phrase there, or a cut took a word out |
 | `idea_rejected` | She said no to the idea |
+| `place_taken` | There is room, but another card of hers plays there. Once that one is away, choosing the take puts the clip back |
 
 Her voice and the recording are never touched, and the paid takes stay in the list. Editing a caption is
 not a change to the transcript.
 
 **The cue sound.** `POST /{item}/cutaways/{id}/cue` `{sound_effect_id}` puts one catalog sound at the clip's
-start as an ordinary `sound_effects` row; null takes it out. The card and the sound share
+start as an ordinary `sound_effects` row; null takes it out. She can move it inside the clip. When it
+is outside, for example because she dragged only the card, a Save or the next read of the clip puts it
+back at the clip's start. The card and the sound share
 `effect_group_id = "punchline:<cutaway_id>"`. Muting or removing the sound leaves the clip and its media
-id. Removing the clip removes the sound. The job keeps the clip's files and the cue's row ids
-(`assembly_plan.punchlines`, `paths` and `cues`), so both are still known when a phone sends them back
-without the group. A sound she added herself has another id and stays, also when it is the same one.
+id. Removing the clip removes the sound. The job keeps the clip's files and the row ids of its cards
+and cues (`assembly_plan.punchlines`, `paths`, `cards` and `cues`), so both are still known when a
+phone sends them back without the group. A card or a sound she added herself has another id and stays,
+also when it is the same clip or sound. After a no, no card may show the clip, hers included (J9).
 
 | # | Failure | What must happen |
 | --- | --- | --- |
@@ -1381,6 +1386,7 @@ without the group. A sound she added herself has another id and stays, also when
 | J2c | A no and Make clip at the same time; more than 20 ideas | They take turns, so a refused idea is never bought; a bought idea is never dropped |
 | J3 | Another version, or an idea naming someone | The same prompt; `idea_not_allowed` |
 | J4 | The card is moved or trimmed, or a cut or another order of the parts moves the words (rebuilt cut, Range, open timeline) | The clip stays between the words and the reaction |
+| J4b | She drags only the card, and the cue is left outside it | The cue plays at the clip's start |
 | J5 | Revised words, short interval, rejected idea, also while the clip is still being made | The speaker shows, voice untouched, the paid take kept. Approving again allows it back |
 | J6 | Caption edited and cue muted, saved, reopened, saved again | The same media id and window |
 | J7 | The clip or the cue is removed, also after a phone dropped the group of both | The clip takes its cue along; the cue leaves the clip |
@@ -1391,6 +1397,7 @@ without the group. A sound she added herself has another id and stays, also when
 | J12 | The ideas, the clips, the project or the project list is read | No prompt in any answer (chat's stored offers included) |
 | J13 | A chat turn holds the draft while she says no or adds a cue | `busy`, and nothing changes |
 | J14 | An app with clips but without `punchlineClips` opens an edit with a joke | It reads and polls it like any clip |
+| J15 | She places the joke's clip a second time herself | Her card stays where it is, and no answer takes it for the joke's own. After a no both go |
 
 An idea is `{idea_id, cutaway_id, quote, said_at_s, object, action, status, by, basis, starts_at_s, reaction_at_s,
 reason}`. Every cutaway answer has `punchline`, null for an ordinary clip: `{idea_id, object, action, shows: "clip" |
@@ -1441,9 +1448,13 @@ written prompt is rejected for a capitalised name from the quote, with or withou
 (`cutaway_chat.shows`) when it is a ready video the creator brought herself, never a generated
 one, and at least two different content words and three quarters of all the different content words
 of the quote stand in what Kria saw in the footage or in what the creator wrote about it.
-Small words ("and", "bir", "und"), words under three letters and the file name do not count. Longer
-forms of a word do ("goals" for "goal"), but two forms are one word: found words with the same first
-four letters count once, and so does a missing word with its longer form. A talking video from
+Small words ("and", "bir", "und"), words under three letters and the file name do not count. Neither
+do words for how a picture is filmed ("slow motion", "yakın çekim", "Zeitlupe"): they are left out of
+both sides, and a word that may be either ("portrait", "camera") counts as missing. Forms of a word
+are one word, hers and the footage's together ("moved" and "moving", "şehir" and "şehrin", "Haus" and
+"Häuser"), and words that only begin alike are not ("star" and "start"). `services/word_forms.py`
+knows the endings of English, Turkish and German; the small words tell the language.
+A talking video from
 Visuals that the edit already uses as a take is not footage here, for a weaker match either
 (`visual_talking_takes.without_adopted`). With an `idea`, the footage must show the idea, alone or
 together with the quote. The rule is strict on purpose: a miss only brings the footage and the offer
@@ -1451,7 +1462,10 @@ together, as before, and a wrong hit costs the creator one more message. The wor
 written, so a Turkish passage matches footage the creator described in Turkish, not Kria's English
 description.
 Accepted limit: only words are compared, not what the sentence says, so "I did not win the cup" counts
-as shown by "a man lifting a cup after a win". She gets the clip by asking again.
+as shown by "a man lifting a cup after a win", and three words of four are enough, so "şarkı
+söylerken sahneden düştüm" (I fell off the stage while singing) counts as shown by a girl who sings on
+a stage. She gets the clip by asking again. `tests/fixtures/cutaway_chat/footage_pairs.json` holds labelled pairs in the three languages;
+measure both kinds of error on it before changing the rule.
 
 The reply repeats the spoken words, names the footage and says that asking again brings a new clip.
 Nothing is started or stored but the passage itself, on the turn's own plan
@@ -1465,8 +1479,8 @@ Once she has asked again, the clip stays on offer for that passage.
 `cutaways.build_ok` refuses. Make clip is still the paid step. The clip is a muted overlay;
 captions and the original audio stay.
 
-Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_chat_ops.py`,
-`tests/agents/test_cutaway_prompt.py`.
+Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/kria/test_cutaway_footage_words.py`,
+`tests/agents/test_cutaway_chat_ops.py`, `tests/agents/test_cutaway_prompt.py`.
 
 | # | What goes wrong | What must happen | Submits |
 | --- | --- | --- | --- |

@@ -57,9 +57,10 @@ from app.services.cutaways import (
     template_prompt,
 )
 from app.services.generated_scenes import is_generated_scene, not_a_scene
-from app.services.named_moments import match_words, same_word
 from app.services.scene_set_backend import load_take
 from app.services.visual_talking_takes import without_adopted
+from app.services.word_forms import same_word
+from app.text_fold import loose_words
 
 log = structlog.get_logger()
 
@@ -69,26 +70,73 @@ STARTED_KEY = "cutaway_offer_ids"
 CHAT_NAMESPACE = uuid.UUID("9c2a7e14-5b80-4d31-a6f2-1e8c0b4d7a95")
 MAX_STORED_OFFERS = 20
 MAX_STARTED_IDS = 40
-# Words that say nothing about a picture, folded without marks (`match_words`), three letters up.
-_STOP = frozenset(
+# Words that say nothing about a picture, folded without marks (`loose_text`). They also tell which
+# language a text is in, so the short ones are here too.
+_SMALL_WORDS = {
+    "en": frozenset(
+        (
+            "the and but for with this that these those from when then than are was were been "
+            "being has have had did does not you your yours our ours they them their his her hers "
+            "its who what where which there here into onto over about just really very some all "
+            "can could will would should also like because got get "
+            "while even only every each still always never again during "
+            "show shows showing clip clips video videos shot shots scene footage "
+            "an of on in to by at it is my we he she"
+        ).split()
+    ),
+    "tr": frozenset(
+        (
+            "bir ile icin ama fakat gibi daha cok ben sen biz siz bana sana bunu sunu onu benim "
+            "senin bizim onun bunun olan olarak oldu olmak var yok ise diye sonra once simdi "
+            "goster klip klibi "
+            "iken bile hep hala sadece artik kadar "
+            "ve bu su da de ne ki"
+        ).split()
+    ),
+    "de": frozenset(
+        (
+            "der die das den dem des ein eine einen einem einer und oder aber mit von vom zum zur "
+            "fur auf aus bei ich wir ihr sie ist sind war waren habe haben hat hatte nicht mich "
+            "mir uns mein meine dein deine sehr auch dann wenn zeig zeige "
+            "wahrend nur noch schon immer eines "
+            "im am an in es er du zu"
+        ).split()
+    ),
+}
+_STOP = frozenset().union(*_SMALL_WORDS.values())
+# How a picture is filmed, not what it shows. A trailing "*" takes any ending.
+_FILMED_AS = tuple(
+    tuple(phrase.split())
+    for phrase in (
+        "slow motion, slow mo, slowmo, slomo, close up*, closeup*, black and white, time lapse*, "
+        "timelapse*, hyperlapse*, wide angle*, wide shot*, medium shot*, long shot*, low angle*, "
+        "high angle*, drone shot*, drone view, drone footage, aerial shot*, aerial view, "
+        "aerial drone, bird s eye view, birds eye view, top down, point of view, pov, "
+        "depth of field, extreme close, extreme wide, tracking shot*, cinematic*, handheld, "
+        "zoom*, bokeh, macro shot*, "
+        "agir cekim*, yakin cekim*, yakin plan*, genis aci*, genis plan*, siyah beyaz*, "
+        "zaman atlamali*, hizlandirilmis cekim*, hizlandirilmis, kus bakisi*, drone cekim*, "
+        "drone goruntu*, havadan cekim*, sinematik*, alan derinligi*, "
+        "zeitlupe*, zeitraffer*, nahaufnahme*, grossaufnahme*, detailaufnahme*, "
+        "schwarz weiss*, schwarzweiss*, weitwinkel*, luftaufnahme*, drohnenaufnahme*, "
+        "drohnenflug*, drohnenvideo*, vogelperspektive, filmisch*, kinoreif*, halbtotale*, "
+        "scharfentiefe, tiefenscharfe"
+    ).split(", ")
+)
+# Things that may be the picture or the filming ("a portrait of a dog"). Footage never shows them.
+_FILMING_THINGS = frozenset(
     (
-        "the and but for with this that these those from when then than are was were been being "
-        "has have had did does not you your yours our ours they them their his her hers its who "
-        "what where which there here into onto over about just really very some all can could "
-        "will would should also like because got get "
-        "show shows showing clip clips video videos shot shots scene footage "
-        "bir ile icin ama fakat gibi daha cok ben sen biz siz bana sana bunu sunu onu benim senin "
-        "bizim onun bunun olan olarak oldu olmak var yok ise diye sonra once simdi goster klip "
-        "klibi "
-        "der die das den dem des ein eine einen einem einer und oder aber mit von vom zum zur "
-        "fur auf aus bei ich wir ihr sie ist sind war waren habe haben hat hatte nicht mich mir "
-        "uns mein meine dein deine sehr auch dann wenn zeig zeige"
+        "camera cameras lens portrait portraits photo photos picture image background foreground "
+        "footage angle aerial drone view blurred lighting "
+        "kamera kamerayi kameraya portre portresi fotograf fotografi goruntu goruntusu cekim "
+        "cekimi arka plan planda isik isikla "
+        "portrat portrats foto fotos bild aufnahme hintergrund vordergrund drohne licht"
     ).split()
 )
+_MIN_LETTERS = 3
 # How much of what she said her own footage must show before chat offers no clip.
 _MIN_SHOWN_WORDS = 2
 _MIN_SHOWN_SHARE = 0.75
-_STEM_LETTERS = 4
 
 
 class OfferCutaway(BaseModel):
@@ -298,32 +346,49 @@ def _refusal(code: str) -> str:
         )
 
 
-def _content_words(text: str) -> set[str]:
-    return match_words(text) - _STOP
-
-
-def _shared(wanted: set[str], shown: set[str]) -> set[str]:
-    return {word for word in wanted if any(same_word(word, other) for other in shown)}
-
-
-def _different(words: set[str]) -> int:
-    """How many different words these are. Words that begin alike count once ("goal", "goals";
-    "stadyumda", "stadyumun"), so no two of them can stand on one word of the footage."""
-    kept: list[str] = []
-    for word in sorted(words, key=len):
-        if not any(word.startswith(other[:_STEM_LETTERS]) for other in kept):
-            kept.append(word)
-    return len(kept)
-
-
-def _covers(wanted: set[str], shown: set[str]) -> bool:
-    shared = _shared(wanted, shown)
-    found, rest = _different(shared), wanted - shared
-    # Only sure forms of one missing word count once: merging more would raise the share.
-    missing = sum(
-        not any(len(other) < len(word) and same_word(word, other) for other in rest)
-        for word in rest
+def _begins(words: list[str], phrase: tuple[str, ...]) -> bool:
+    return len(words) >= len(phrase) and all(
+        word.startswith(part[:-1]) if part.endswith("*") else word == part
+        for word, part in zip(words, phrase, strict=False)
     )
+
+
+def _content_words(text: str) -> set[str]:
+    words, kept = loose_words(text), []
+    while words:
+        filmed = max((len(p) for p in _FILMED_AS if _begins(words, p)), default=0)
+        if not filmed:
+            kept.append(words[0])
+        words = words[filmed or 1 :]
+    return {word for word in kept if len(word) >= _MIN_LETTERS} - _STOP
+
+
+def _languages(*texts: str) -> tuple[str, ...]:
+    """The language the first text with small words has the most of; all of them when none tells."""
+    for text in texts:
+        words = loose_words(text)
+        hits = {name: sum(w in small for w in words) for name, small in _SMALL_WORDS.items()}
+        if most := max(hits.values()):
+            return tuple(name for name, count in hits.items() if count == most)
+    return tuple(_SMALL_WORDS)
+
+
+def _found_and_missing(
+    wanted: set[str], shown: set[str], languages: tuple[str, ...]
+) -> tuple[int, int]:
+    """How many different things she named are in the footage, and how many are not. All forms of a
+    word, hers and the footage's, are one thing, so two of them never count twice."""
+    things: list[set[str]] = []
+    for word in sorted(wanted | shown):
+        same = [t for t in things if any(same_word(word, other, languages) for other in t)]
+        things = [t for t in things if t not in same] + [{word}.union(*same)]
+    named = [thing for thing in things if thing & wanted]
+    found = sum(bool(thing & shown) for thing in named)
+    return found, len(named) - found
+
+
+def _covers(wanted: set[str], shown: set[str], languages: tuple[str, ...]) -> bool:
+    found, missing = _found_and_missing(wanted, shown, languages)
     return found >= _MIN_SHOWN_WORDS and found >= _MIN_SHOWN_SHARE * (found + missing)
 
 
@@ -349,11 +414,11 @@ def _usable(asset: FootageRow | PlanItemAsset) -> bool:
     )
 
 
-def _described(asset: FootageRow | PlanItemAsset) -> set[str]:
+def _description(asset: FootageRow | PlanItemAsset) -> str:
     """What Kria saw in the footage and what the creator wrote about it."""
     analysis = asset.analysis if isinstance(asset.analysis, dict) else {}
     parts = (analysis.get("subject"), analysis.get("description"), asset.user_context)
-    return _content_words(" ".join(str(part) for part in parts if part))
+    return " ".join(str(part) for part in parts if part)
 
 
 def matching_footage(
@@ -364,8 +429,9 @@ def matching_footage(
     wanted = _content_words(f"{quote} {idea}")
     best: tuple[int, FootageRow | PlanItemAsset] | None = None
     for asset in filter(_usable, assets):
-        shown = _described(asset) | _content_words(asset.source_filename or "")
-        score = _different(_shared(wanted, shown))
+        seen = _description(asset)
+        shown = _content_words(f"{seen} {asset.source_filename or ''}") - _FILMING_THINGS
+        score, _ = _found_and_missing(wanted, shown, _languages(f"{quote} {idea}", seen))
         if score and (best is None or score > best[0]):
             best = (score, asset)
     return best[1] if best else None
@@ -376,9 +442,11 @@ def shows(asset: FootageRow | PlanItemAsset, quote: str, idea: str = "") -> bool
     different content words, and three quarters of them, stand in what Kria saw or what she wrote
     about the footage. A file name is no proof. With an idea, the footage must show the idea too
     (or the whole idea by itself), since that is the picture she asked for."""
-    seen = _described(asset)
+    seen = _description(asset)
+    languages = _languages(f"{quote} {idea}", seen)
+    shown = _content_words(seen) - _FILMING_THINGS
     said, pictured = _content_words(quote), _content_words(idea)
-    return _covers(pictured or said, seen) or _covers(said | pictured, seen)
+    return _covers(pictured or said, shown, languages) or _covers(said | pictured, shown, languages)
 
 
 def _footage_name(asset: FootageRow | PlanItemAsset) -> str:

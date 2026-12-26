@@ -15,14 +15,18 @@ J8  the creator's own reaction moves the clip and is held to its bounds.
 J9  a phone that posts an old card after a rejection does not bring the joke back.
 J10 other accounts, old builds and a closed effect 10 get nothing; Voiceover and an archived
     project say why.
-J11 a plain clip has no joke fields and its card has no group.
+J11 a plain clip has no joke fields and its card has no group; with the switch off a Save and its
+    answers are byte for byte what they are without the joke rules.
 J12 no answer returns the prompt: not the ideas, the clips, the project or the project list.
 J13 a chat turn that holds the draft refuses a no and a cue, and nothing changes.
 J14 an app that knows clips but not jokes reads and polls one like any clip.
+J15 a second card with the joke's clip that she placed herself stays while the joke is approved.
 """
 
 from __future__ import annotations
 
+import copy
+import json
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -325,7 +329,95 @@ def test_j4_a_joke_whose_new_place_is_taken_gives_the_speaker_back(world, monkey
     _, rows = world.save(timeline_slots=slots, editor_state_version=2, **sent)
     photos = [r["id"] for r in sent["media_overlays"] if r["id"] != card["card_id"]]
     assert photos and [r["id"] for r in rows["media_overlays"]] == photos
-    assert not rows["sound_effects"] and world.poll(card)["punchline"]["shows"] == "speaker"
+    after = world.poll(card)["punchline"]
+    assert not rows["sound_effects"] and after["shows"] == "speaker"
+    assert after["reason"] == "place_taken"
+    assert world.poll(card)["takes"][0]["can_choose"]
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_j4_a_cue_left_behind_by_a_dragged_card_comes_back_into_the_clip(world, saved):
+    card = world.add_cue(world.make_joke())
+    rows = world.posted()
+    (row,) = [r for r in rows["media_overlays"] if r["id"] == card["card_id"]]
+    row["start_s"], row["end_s"] = row["start_s"] - 0.1, row["end_s"] - 0.6
+    rows["sound_effects"][0]["at_s"] = row["end_s"] + 0.2
+    if saved:
+        _, rows = world.save(**rows)
+    else:  # moved on the draft, which the next read puts right
+        world.put_back({**world.draft_payload(), **rows})
+        assert world.every_cutaway()[0]["pending"]
+        assert not world.poll(card)["pending"]
+        rows = world.posted()
+    (mine,) = [r for r in rows["media_overlays"] if r["id"] == card["card_id"]]
+    (cue,) = rows["sound_effects"]
+    assert cue["at_s"] == pytest.approx(mine["start_s"])
+
+
+def test_j15_a_copy_she_placed_herself_is_hers(world):
+    """It stays where she put it over two Saves, the answer is about the joke's own card, and a no
+    takes both (J9)."""
+    card = world.make_joke()
+    rows = world.posted()
+    (mine,) = [r for r in rows["media_overlays"] if r["id"] == card["card_id"]]
+    second = {**mine, "id": "her-copy", "start_s": 4.0, "end_s": 5.5}
+    second.pop("effect_group_id")
+    rows["media_overlays"].insert(0, second)
+    for _ in range(2):
+        _, saved = world.save(**rows)
+        windows = {r["id"]: _window(r) for r in saved["media_overlays"]}
+        assert windows["her-copy"] == (4.0, 5.5)
+        assert windows[card["card_id"]] == pytest.approx(_window(card))
+        rows = world.posted()
+    seen = world.poll(card)
+    assert (seen["card_id"], seen["pending"]) == (card["card_id"], False)
+    # Without the joke's own card the copy is not taken for it.
+    _, saved = world.save(
+        media_overlays=[r for r in rows["media_overlays"] if r["id"] != card["card_id"]],
+        sound_effects=[],
+    )
+    assert {r["id"]: _window(r) for r in saved["media_overlays"]}["her-copy"] == (4.0, 5.5)
+    seen = world.poll(card)
+    assert (seen["card_id"], seen["pending"], seen["punchline"]["shows"]) == (
+        None,
+        False,
+        "speaker",
+    )
+    world.ok(f"/ideas/{card['punchline']['idea_id']}/reject")
+    _, saved = world.save(**rows)
+    assert not {"her-copy", card["card_id"]} & {r["id"] for r in saved["media_overlays"]}
+
+
+@pytest.mark.parametrize("arranged", [False, True])
+def test_j11_an_edit_without_a_joke_saves_and_reads_byte_for_byte_the_same(
+    world, monkeypatch, arranged
+):
+    """The clip switch is off, as in production: what the joke rules do to a Save is nothing."""
+    monkeypatch.setattr(settings, "generated_cutaways_enabled", False)
+    monkeypatch.setattr(settings, "phone_talking_range_edits_enabled", True)
+    rows = world.posted()
+    photo = rows["media_overlays"][0]
+    rows["media_overlays"][0] = {**photo, "effect_group_id": "fx-1"}
+    if arranged:
+        rows |= {"timeline_slots": world.slots(arranged=True), "editor_state_version": 2}
+    with sync_session() as db:
+        before = db.get(Job, world.edit.job_id).assembly_plan
+    made = []
+    for rules in (True, False):
+        if not rules:
+            monkeypatch.setattr(punchline, "settle_lanes", lambda lanes, **_: lanes)
+            monkeypatch.setattr(
+                punchline, "settle_rows", lambda cards, sounds, **_: (cards, sounds, False)
+            )
+        with sync_session() as db:
+            db.get(Job, world.edit.job_id).assembly_plan = before
+            db.commit()
+        recipe, saved = world.save(**copy.deepcopy(rows))
+        for new_each_time in ("editor_render_attempt", "render_generation_id", "render_started_at"):
+            saved.pop(new_each_time)
+        made.append((recipe.model_dump_json(), json.dumps(saved, sort_keys=True, default=str)))
+    assert made[0] == made[1]
+    assert world.refused("", method="GET") == "unavailable"
 
 
 def _voice(recipe):  # noqa: ANN001, ANN202

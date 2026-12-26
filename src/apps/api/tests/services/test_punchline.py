@@ -5,8 +5,10 @@ P2 a cut moves both ends; one that takes a word out, or leaves under 1.5 s, give
    Parts in another order take the room along with the words.
 P3 a scene that pauses the video between the words and the reaction leaves only the later part.
 P4 a card moved out of the room comes back in; one inside is left exactly as it is.
-P5 the cue sound moves with its clip and goes with it; other cards and sounds are never touched.
+P5 the cue sound starts inside its clip, moves with it and goes with it; other cards and sounds are
+   never touched.
 P6 a rejected or unknown joke is taken out.
+P7 a second card with the same file is hers and stays, until she says no to the joke.
 """
 
 from __future__ import annotations
@@ -89,6 +91,8 @@ def test_p3_a_scene_that_pauses_the_video(pause_at, want):
         ([(45.7, 60), (0, 45.7)], (0.0, 1.8)),  # only the part that runs into the reaction
         ([(0, 60), (0, 60)], (45.4, 47.5)),  # said twice: the first time, not all in between
         ([(46.5, 60), (0, 60)], (58.9, 61.0)),  # the whole phrase, not its end alone
+        # Both reach the reaction from the first word; the first one has a second cut out of it.
+        ([(45.0, 45.6), (46.6, 60), (0, 60)], (59.4, 61.5)),
     ],
 )
 def test_p2_parts_in_another_order_keep_the_room_on_the_words(order, want):
@@ -132,6 +136,27 @@ def test_p5_the_cue_follows_the_clip_and_nothing_else_moves():
     assert not _settle([cards[0]], [(2.0, None)]).changed
 
 
+@pytest.mark.parametrize(
+    ("card", "at", "want"),
+    [
+        ((45.4, 47.0), 47.3, 45.4),  # only the card was dragged: the sound was left behind it
+        ((45.4, 47.0), 47.0, 45.4),  # the second the speaker is back
+        ((45.8, 47.5), 45.5, 45.8),  # and before it
+        ((45.4, 47.0), 46.2, 46.2),  # her own place for it inside the clip
+        ((46.5, 48.5), 48.4, 47.4),  # it moves with the clip
+    ],
+)
+def test_p5_the_cue_starts_inside_its_clip(card, at, want):
+    done = _settle([Card(*card, GROUP)], [(at, GROUP)])
+    assert done.sounds == [pytest.approx(want)]
+    assert done.changed is (at != want)
+
+
+def test_p5_the_cue_of_a_clip_in_two_parts_may_start_in_either():
+    parts = [Card(45.4, 46.2, GROUP), Card(46.2, 47.4, GROUP)]
+    assert _settle(parts, [(46.8, GROUP)]).sounds == [46.8]
+
+
 @pytest.mark.parametrize("anchors", [{}, {GROUP: {**ANCHOR, "rejected": True}}])
 def test_p6_a_rejected_or_unknown_joke_goes_back_to_the_speaker(anchors):
     done = _settle([Card(45.5, 47.5, GROUP)], [(45.5, GROUP)], anchors=anchors)
@@ -157,3 +182,31 @@ def test_p6_a_cue_that_lost_its_group_is_known_by_its_id_and_her_own_sound_stays
     _, sounds, _ = punchline.settle_rows([card], [cue, hers], **where)
     assert sounds == [{**cue, "at_s": 45.7, "effect_group_id": GROUP}, hers]
     assert punchline.settle_rows([], [cue, hers], **where) == ([], [hers], True)
+
+
+HERS = {"id": "hers", "start_s": 20.0, "end_s": 22.0, "src_gcs_path": "clip.mp4"}
+KNOWN = {**ANCHOR, "paths": ["clip.mp4"], "cards": ["joke"]}
+
+
+@pytest.mark.parametrize("grouped", [True, False], ids=["group", "phone dropped the group"])
+def test_p7_a_copy_she_placed_herself_stays_while_the_joke_is_approved(grouped):
+    joke = {**HERS, "id": "joke", "start_s": 45.5, "end_s": 47.5}
+    where = {"words": WORDS, "cut": WHOLE}
+    sent = {**joke, "effect_group_id": GROUP} if grouped else joke
+    rows, _, changed = punchline.settle_rows([HERS, sent], [], anchors={GROUP: KNOWN}, **where)
+    assert rows == [HERS, {**joke, "effect_group_id": GROUP}]
+    assert changed is not grouped
+    alone = punchline.settle_rows([HERS], [], anchors={GROUP: KNOWN}, **where)
+    assert alone == ([HERS], [], False)
+    changed_words = [{**w, "text": "kafamın"} if w["text"] == "beyninin" else w for w in WORDS]
+    gone = punchline.settle_rows(
+        [HERS, sent], [], anchors={GROUP: KNOWN}, words=changed_words, cut=WHOLE
+    )
+    assert gone[0] == [HERS]
+
+
+def test_p7_after_a_rejection_no_copy_of_the_clip_stays():
+    no = {GROUP: {**KNOWN, "rejected": True}}
+    photo = {**HERS, "id": "joke", "src_gcs_path": "photo.jpg"}
+    rows, _, changed = punchline.settle_rows([HERS, photo], [], anchors=no, words=WORDS, cut=WHOLE)
+    assert changed and rows == [photo]

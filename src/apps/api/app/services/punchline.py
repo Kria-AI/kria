@@ -3,7 +3,7 @@
 A joke's card carries ``effect_group_id`` = ``punchline:<cutaway id>``, and so does its cue sound.
 The anchor of that group is on the job, ``assembly_plan["punchlines"]``: the approved words, and the
 second of the recording where the reaction starts, with the files and sound ids that are the joke's
-(``paths``, ``cues``). Everything here is pure. It reads the anchor, the
+(``paths``, ``cards``, ``cues``). Everything here is pure. It reads the anchor, the
 transcript and the cut as they are now, so the same answer holds on the draft and at a Save.
 """
 
@@ -27,6 +27,7 @@ MIN_S = 1.5
 SAME_PLACE_S = 1.0  # a word this far away on the recording was said another time
 PAUSE_S = 0.3
 LATEST_REACTION_S = 3.0  # after the last word
+PLACE_TAKEN = "place_taken"  # there is room for the clip, but her other cards fill it
 _EPS = 1e-3
 _SEAM_S = 0.05  # an arranged clip's length is rounded to a frame
 
@@ -168,7 +169,13 @@ def room(
     if not runs:
         return Room(reason="too_short")
     # Only the one that runs into the reaction is left; of two, the one with more of the words.
-    run = max(runs, key=lambda r: (min(react_s, r[-1].end_s), -max(start_s, r[0].start_s)))
+    run = max(
+        runs,
+        key=lambda r: (
+            min(react_s, r[-1].end_s),
+            round(sum(min(react_s, p.end_s) - max(start_s, p.start_s) for p in r), 3),
+        ),
+    )
     opens, closes = run[0], run[-1]
     earliest = opens.video_s + max(0.0, start_s - opens.start_s)
     latest = closes.video_s + min(react_s, closes.end_s) - closes.start_s
@@ -207,6 +214,10 @@ def fit(
     return round(-start, 3), round(-start + length, 3)
 
 
+def starts_in(at_s: float, window: tuple[float, float]) -> bool:
+    return window[0] - _EPS <= at_s < window[1] - _EPS
+
+
 class Card(NamedTuple):
     start_s: float
     end_s: float
@@ -230,12 +241,12 @@ def settle(
     words: Sequence[Mapping[str, Any]],
     cut: Sequence[Piece],
 ) -> Settled:
-    """Every joke inside its own room, or out so the speaker shows. A cue sound follows its clip,
-    and goes with it. No other card or sound is touched."""
+    """Every joke inside its own room, or out so the speaker shows. A cue sound starts inside its
+    clip, follows it, and goes with it. No other card or sound is touched."""
     windows: list[tuple[float, float] | None] = [(c.start_s, c.end_s) for c in cards]
     others = [(c.start_s, c.end_s) for c in cards if c.group is None]
     rooms: dict[str, Room] = {}
-    moved: dict[str, float] = {}
+    played: dict[str, list[tuple[Card, tuple[float, float]]]] = {}
     placed: list[tuple[float, float]] = []
     for i, card in enumerate(cards):
         if card.group is None:
@@ -251,41 +262,52 @@ def settle(
                 else fit(now, where, [*others, *placed])
             )
         if window is None:
-            log.warning("punchline_back_to_speaker", group=card.group, reason=where.reason)
+            log.warning(
+                "punchline_back_to_speaker", group=card.group, reason=where.reason or PLACE_TAKEN
+            )
         else:
             placed.append(window)
-            moved.setdefault(card.group, window[0] - card.start_s)
+            played.setdefault(card.group, []).append((card, window))
         windows[i] = window
     times: list[float | None] = [at for at, _ in sounds]
     for i, (at, group) in enumerate(sounds):
         if group is None:
             continue
-        if group not in moved:
+        clips = played.get(group)
+        if clips is None:
             times[i] = None
             continue
-        where = rooms[group]
-        times[i] = round(min(max(at + moved[group], where.earliest_s), where.latest_s), 3)
+        card, window = next((c for c in clips if starts_in(at, c[0][:2])), clips[0])
+        at += window[0] - card.start_s
+        times[i] = round(at if starts_in(at, window) else window[0], 3)
     changed = any(w != (c.start_s, c.end_s) for w, c in zip(windows, cards, strict=True)) or any(
         t is None or abs(t - at) > _EPS for t, (at, _) in zip(times, sounds, strict=True)
     )
     return Settled(windows, times, changed)
 
 
-def card_group(group: object, path: object, anchors: Mapping[str, Any]) -> str | None:
-    """The joke a card belongs to. A client that dropped the group is still known by its file."""
-    return _known(group, path, anchors, "paths")
+def card_group(
+    group: object, path: object, card_id: object, anchors: Mapping[str, Any]
+) -> str | None:
+    """The joke a card belongs to. A client that dropped the group is still known by the clip's file
+    on a card Kria placed. Any other card with that file is the creator's own copy, until she says
+    no to the joke: then no card shows it."""
+    if is_group(group):
+        return str(group)
+    for key, anchor in anchors.items():
+        if path in (anchor.get("paths") or ()) and (
+            anchor.get("rejected") or card_id in anchor.get("cards", (card_id,))
+        ):
+            return key
+    return None
 
 
 def cue_group(group: object, sound_id: object, anchors: Mapping[str, Any]) -> str | None:
     """The joke a sound belongs to. Without the group only the id Kria gave the cue says so, never
     the catalog sound: the creator may use the same one herself."""
-    return _known(group, sound_id, anchors, "cues")
-
-
-def _known(group: object, mark: object, anchors: Mapping[str, Any], marks: str) -> str | None:
     if is_group(group):
         return str(group)
-    return next((key for key, a in anchors.items() if mark in (a.get(marks) or ())), None)
+    return next((key for key, a in anchors.items() if sound_id in (a.get("cues") or ())), None)
 
 
 def settle_rows(
@@ -299,7 +321,8 @@ def settle_rows(
     """`settle` for the editor's own rows, with each joke's group written back on its rows. The
     last value says whether any row is different now."""
     groups = [
-        card_group(row.get("effect_group_id"), row.get("src_gcs_path"), anchors) for row in overlays
+        card_group(row.get("effect_group_id"), row.get("src_gcs_path"), row.get("id"), anchors)
+        for row in overlays
     ]
     cues = [cue_group(row.get("effect_group_id"), row.get("id"), anchors) for row in sounds]
     if not any(groups) and not any(cues):
@@ -338,7 +361,7 @@ def settle_lanes(
 ) -> Any:
     """`settle` for a Save's lanes (`PhoneSubtitledLanes`)."""
     cards, effects = lanes.overlays, lanes.sound_effects
-    groups = [card_group(c.effect_group_id, c.gcs_path, anchors) for c in cards]
+    groups = [card_group(c.effect_group_id, c.gcs_path, c.id, anchors) for c in cards]
     cues = [cue_group(e.request.effect_group_id, e.request.id, anchors) for e in effects]
     if not any(groups) and not any(cues):
         return lanes
