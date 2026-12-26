@@ -5087,7 +5087,7 @@
         "docs/pipelines/clip-grade.md",
         "src/apps/api/app/services/clip_grades.py",
         "src/apps/api/tests/kria/test_clip_grades_postgres.py",
-        "src/apps/api/tests/fixtures/clip-grade/v1.json",
+        "src/apps/api/tests/fixtures/clip_grade_v1.json",
         "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/ClipGrade.swift",
         "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/ClipGradeCompositionTests.swift"
       ]

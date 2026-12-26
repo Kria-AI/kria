@@ -18,7 +18,7 @@ final class ClipGradeCompositionTests: XCTestCase {
 
     private func fixture() throws -> [Fixture.Case] {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../api/tests/fixtures/clip-grade/v1.json").standardizedFileURL
+            .appendingPathComponent("../../../../../api/tests/fixtures/clip_grade_v1.json").standardizedFileURL
         return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url)).cases
     }
 

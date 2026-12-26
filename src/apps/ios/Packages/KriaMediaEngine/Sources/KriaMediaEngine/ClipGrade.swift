@@ -4,7 +4,7 @@ import CoreImage
 #endif
 
 /// The colours of one clip, each -1...1 with 0 as they are (KRI-1828). `docs/pipelines/clip-grade.md` has the arithmetic,
-/// and `tests/fixtures/clip-grade/v1.json` in the API holds colours in and out. A grade that changes nothing is nil on the clip.
+/// and `tests/fixtures/clip_grade_v1.json` in the API holds colours in and out. A grade that changes nothing is nil on the clip.
 public struct ClipGrade: Codable, Equatable, Sendable {
     public var brightness: Double, contrast: Double, saturation: Double, warmth: Double
 
