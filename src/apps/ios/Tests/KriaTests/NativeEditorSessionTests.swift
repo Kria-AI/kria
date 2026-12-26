@@ -3743,6 +3743,49 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertFalse(session.timelineItems.contains { $0.id == "opening-title" })
     }
 
+    /// KRI-1844 phone test (TestFlight 2273): the chat moved a Talking video's captions up, and the Editor then drew
+    /// "Ne önemli, ne önemli?" on one row where the finished video shows "Ne önemli, ne" and then "önemli?". The words, the
+    /// look and the chat's draft are that video's; the times are squeezed into the test take's one second. The preview must
+    /// show the saved video's pieces as it opens, once the chat's edit is staged, and after the Save.
+    func testAPhoneTalkingPreviewShowsTheSavedVideosCaptionPiecesThroughAChatEditAndASave() async throws {
+        func word(_ text: String, _ start: Double, _ end: Double) -> JSONValue {
+            .object(["text": .string(text), "start_s": .number(start), "end_s": .number(end)])
+        }
+        let look: [String: JSONValue] = ["alignment": .string("center"), "stroke_color": .string("#000000"),
+            "max_width_frac": .number(0.68), "position_x_frac": .number(0.5), "position_y_frac": .number(0.86)]
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, captions: [
+            "caption_cues": .array([.object(["id": .string("native-caption-5"), "text": .string("Ne önemli, ne önemli?"),
+                "start_s": .number(0.1), "end_s": .number(0.9),
+                "words": .array([word("Ne", 0.1, 0.25), word("önemli,", 0.25, 0.47), word("ne", 0.56, 0.65), word("önemli?", 0.65, 0.9)])])]),
+            "caption_editor_style": .object(look), "caption_size_px": .number(78), "caption_stroke_width": .number(6),
+            "voiceover_caption_font": .string("TikTok Sans Bold"), "voiceover_caption_style": .string("sentence"),
+        ])
+        func pieces() -> [String] {
+            (session.displayedSourcePreviewRecipe?.textLayers ?? []).filter { $0.id.hasPrefix("caption-") }
+                .sorted { $0.start < $1.start }.map { $0.runs.map(\.text).joined(separator: " ") }
+        }
+        let saved = ["Ne önemli, ne", "önemli?"]
+        XCTAssertEqual(pieces(), saved, "as the Editor opens")
+
+        // The server's draft for "Altyazıları biraz yukarı taşı" holds only the key the chat changed (`patch_caption_line`).
+        fake.draftSnapshot = DraftSnapshot(draftID: "d2", itemID: "item", variantKey: "variant", draftRevision: 2, snapshotHash: "h2", etag: "e2",
+            baseJobID: fake.draftSnapshot.baseJobID, baseGenerationID: "generation-1",
+            snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": .string("generation-1"),
+                "caption_meta": .object(["appearance": .object(["position_y_frac": .number(0.81)])])])],
+            canUndo: true, createdAt: .now)
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(session.document.captionMeta["appearance"], .object(look.merging(["position_y_frac": .number(0.81)]) { $1 }),
+                       "only the height changes, as the Save merges it")
+        XCTAssertEqual(pieces(), saved, "with the chat's edit staged")
+
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
+            sections: EditorCommitSections(textElements: false, captionMeta: true, timeline: false, mix: false),
+            revisionNumber: nil, revisionHash: nil, expectedDuration: nil)
+        await session.save()
+        XCTAssertEqual(fake.commitCount, 1)
+        XCTAssertEqual(pieces(), saved, "after the Save")
+    }
+
     /// `talkingCutaways`: KRI-719 receipt `cutaways` rows; the footage clip "street" (istanbul.mp4) joins the pool
     /// as clip 1 and the variant carries a `phone_talking_multi_clip` receipt with "source" as the one speaker.
     /// `visualPhotos` (KRI-1615): her Visuals library, one ready photo per storage path; a `true` photo's bytes are on
@@ -3760,7 +3803,8 @@ final class NativeEditorSessionTests: XCTestCase {
                                             visualScenes: [String] = [],
                                             sceneLengths: [Double]? = nil,
                                             cutout: Bool = false,
-                                            takeColor: UIColor? = nil) async throws -> (NativeEditorSession, EditorCommitSpy) {
+                                            takeColor: UIColor? = nil,
+                                            captions: [String: JSONValue] = [:]) async throws -> (NativeEditorSession, EditorCommitSpy) {
         let threadID = UUID(), jobID = UUID()
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
         var visuals: [CreationVisual] = []
@@ -3852,6 +3896,7 @@ final class NativeEditorSessionTests: XCTestCase {
                 "overlays": .bool(lanesEditable), "sfx": .bool(lanesEditable)].merging(introStyles ? ["intro_styles": .bool(true)] : [:]) { $1 }),
             "caption_cues": .array([.object(["text": .string("Number three"), "start_s": .number(0.2), "end_s": .number(0.9)])]),
         ]
+        variant.merge(captions) { $1 }
         if title {
             // As the status route serves it: the title row, then the caption mirrors.
             variant["text_elements"] = .array([

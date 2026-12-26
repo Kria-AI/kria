@@ -18,35 +18,69 @@ import KriaMediaEngine
 ///  (a) the preview groups a cue differently from the saved video (another size, box width or measure);
 ///  (b) a piece is drawn on two rows, or below the chosen size although it fits;
 ///  (c) a piece starts or ends at another time than the saved video's, so captions jump on Save;
-///  (d) a landscape or square canvas, or a dragged box, is fitted with the portrait centre box.
+///  (d) a landscape or square canvas, or a dragged box, is fitted with the portrait centre box;
+///  (e) an edit opened from its render is not recognised as Talking, so its cues are not split at all (KRI-1844).
 @MainActor final class OneLineCaptionParityTests: XCTestCase {
     func testThePreviewShowsTheSavedVideosOneRowPieces() throws {
+        try assertThePreviewShowsTheSavedVideosPieces { document, cues in
+            let meta: [String: JSONValue] = [
+                "style": .string("sentence"), "font": .string(try XCTUnwrap(document["font_family"] as? String)),
+                "size_px": .number(try XCTUnwrap(document["size_px"] as? Double)),
+                "appearance": .object(try Self.json([String: JSONValue].self, document["caption_editor_style"])),
+            ]
+            return EditorDocument(editFormat: "subtitled", captionMeta: meta, captionCues: cues, orientation: document["orientation"] as? String)
+        }
+    }
+
+    /// KRI-1844 phone test: a project with a finished video opens from that video's variant, which names no edit format
+    /// (`resolved_archetype: subtitled`, `render_destination: device`). The preview must split those captions too.
+    func testAnEditOpenedFromItsRenderShowsTheSavedVideosOneRowPieces() throws {
+        try assertThePreviewShowsTheSavedVideosPieces { document, cues in
+            let variant: [String: JSONValue] = [
+                "variant_id": .string("original_text"), "render_generation_id": .string("g1"), "render_status": .string("ready"),
+                "render_destination": .string("device"), "resolved_archetype": .string("subtitled"),
+                "voiceover_caption_style": .string("sentence"),
+                "voiceover_caption_font": .string(try XCTUnwrap(document["font_family"] as? String)),
+                "caption_size_px": .number(try XCTUnwrap(document["size_px"] as? Double)),
+                "caption_editor_style": try Self.json(JSONValue.self, document["caption_editor_style"]),
+                "caption_cues": try Self.json(JSONValue.self, document["cues"]),
+                "orientation": .string(try XCTUnwrap(document["orientation"] as? String)),
+            ]
+            // As `NativeEditorSession` opens a project that has a finished video.
+            let draft = DraftSnapshot(draftID: "variant", itemID: "item", variantKey: "original_text", draftRevision: 0, snapshotHash: "",
+                etag: "", baseJobID: nil, baseGenerationID: "g1", snapshot: [:], canUndo: false, createdAt: .now)
+            let opened = EditorDocument(snapshot: draft.editorDraft(projectID: UUID(), authoritativeVariant: variant).serverSnapshot)
+            XCTAssertEqual(opened.captionCues.map(\.text), cues.map(\.text))
+            return opened
+        }
+    }
+
+    private static func json<T: Decodable>(_ type: T.Type, _ value: Any?) throws -> T {
+        try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(value)))
+    }
+
+    /// Compiles every shared Talking edit, as `make` opens it, with the preview compiler and compares it with the server's layers.
+    private func assertThePreviewShowsTheSavedVideosPieces(
+        _ make: (_ document: [String: Any], _ cues: [EditorCaptionCue]) throws -> EditorDocument) throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Fixtures/KRI1778OneLineCaptions.json")
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let documents = try XCTUnwrap(object["documents"] as? [[String: Any]])
-        XCTAssertGreaterThanOrEqual(documents.count, 7)
+        XCTAssertGreaterThanOrEqual(documents.count, 8)
         let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
-        func json<T: Decodable>(_ type: T.Type, _ value: Any?) throws -> T {
-            try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(value)))
-        }
         for document in documents {
             let name = try XCTUnwrap(document["name"] as? String)
-            let canvas = try json([String: Int].self, document["canvas"])
+            let canvas = try Self.json([String: Int].self, document["canvas"])
             let size = try XCTUnwrap(document["size_px"] as? Double)
             let cues = try XCTUnwrap(document["cues"] as? [[String: Any]]).enumerated().map { index, cue in
                 var raw: [String: JSONValue] = [:]
-                if let words = cue["words"] { raw["words"] = try json(JSONValue.self, words) }
+                if let words = cue["words"] { raw["words"] = try Self.json(JSONValue.self, words) }
                 return EditorCaptionCue(id: "cue-\(index)", startS: try XCTUnwrap(cue["start_s"] as? Double),
                                         endS: try XCTUnwrap(cue["end_s"] as? Double), text: try XCTUnwrap(cue["text"] as? String), raw: raw)
             }
-            let meta: [String: JSONValue] = [
-                "style": .string("sentence"), "font": .string(try XCTUnwrap(document["font_family"] as? String)),
-                "size_px": .number(size), "appearance": .object(try json([String: JSONValue].self, document["caption_editor_style"])),
-            ]
             let duration = (cues.map(\.endS).max() ?? 0) + 1
-            let editorDocument = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: duration)],
-                                                captionMeta: meta, captionCues: cues, orientation: document["orientation"] as? String)
+            var editorDocument = try make(document, cues)
+            editorDocument.clips = [.init(id: "slot", clipIndex: 0, inS: 0, durationS: duration)]
             XCTAssertEqual(NativeEditorRenderCompiler.canvas(for: editorDocument),
                            Canvas(width: try XCTUnwrap(canvas["width"]), height: try XCTUnwrap(canvas["height"])), name)
             let source = ResolvedEditorSource(clipIndex: 0, mediaID: "original",
@@ -54,7 +88,9 @@ import KriaMediaEngine
                 url: URL(fileURLWithPath: "/fixture/original.mp4"))
             let clip = EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: 0, start: 0, end: duration,
                                   trimIn: 0, trimOut: duration, sourceDuration: duration, slotID: "slot")
-            let items = cues.map { NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: $0.id), start: $0.startS, end: $0.endS) }
+            let items = editorDocument.captionCues.map {
+                NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: $0.id), start: $0.startS, end: $0.endS)
+            }
             let preview = try compiler.compile(document: editorDocument, clips: [clip], items: items, sources: [0: source], deviceCaptions: true)
                 .recipe.textLayers.filter { $0.id.hasPrefix("caption-") }.sorted { $0.start < $1.start }
             let saved = try XCTUnwrap(document["layers"] as? [[String: Any]])
