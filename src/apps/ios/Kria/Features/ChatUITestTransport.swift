@@ -2302,7 +2302,7 @@ final class CreationChatFixture: @unchecked Sendable {
         }
         if let ideas = SceneSetUITestFixture.openIfVideoReady(thread: &thread) { append("scene_set", payload: ideas) }
         if let placed = SceneSetUITestFixture.settleIfVideoReady(thread: &thread) { append("scene_set", payload: placed) }
-        if let offer = CutawayUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(CutawayOffer.eventType, payload: offer) }
+        if let offer = CutawayUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(CutawayUITestFixture.eventType, payload: offer) }
         thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
         if reviewEnabled, parts.count == 3, parts[2] == "plan" {
             // First render still deciding = planning; once the staged feed has finished, the plan is ready to review.

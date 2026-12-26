@@ -1406,6 +1406,27 @@ reason}`. Every cutaway answer has `punchline`, null for an ordinary clip: `{ide
 others: `idea_not_found`, `idea_not_approved`, `idea_rejected`, `idea_not_allowed`, `idea_unavailable`,
 `too_many_ideas`, `needs_speaker`, `joke_too_short`, `reaction_out_of_range`, `cue_needs_clip`, `sound_unavailable`.
 
+**On the iPhone.** `Kria/Core/JokeIdea.swift` (the idea and its routes) and `Kria/Features/JokeCards.swift`
+(the screens); `CutawayCoordinator` holds the ideas next to the clips. The chat's `cutaway_idea` event draws
+the clip card with the idea on it. "Use this joke" approves, and only then does the card ask for a price and
+offer "Make clip". "Change joke" edits the object and the action, which drops the price until she says yes again.
+In the editor a joke's versions also show the idea, "End the joke at the playhead" (`reaction_at_s`) and the
+sound: one from the sound catalog, or none. Its volume is in the Sounds panel, like any sound effect. Unsaved
+edits are saved before each of these, because the server writes into the saved edit. Where the speaker shows,
+the chat card says why. Failure list, written before the code (`CutawayTests`, `CutawayUITests`):
+
+| # | What goes wrong | What must happen |
+| --- | --- | --- |
+| P1 | "Make clip" shows before she approved the idea | Only the idea and her answers show, and no price is asked for |
+| P2 | "Use this joke" is tapped twice | One approval, then one price, for the idea and not for the words alone |
+| P3 | She changes the joke after her yes | The old price is gone and the idea waits for a new yes |
+| P4 | The idea is gone or cannot be read | A sentence and "Try again", never an endless spinner |
+| P5 | The app is closed after her yes | The card comes back with its price and asks for no second yes |
+| P6 | A sound is chosen or removed, also over an edit that cannot be saved | The versions stay the same; nothing is written over her unsaved edit |
+| P7 | The speaker shows instead of the clip | The card says why, also for a reason this app does not know |
+| P8 | An ordinary clip, or an event without its idea | No joke control, no card |
+| P9 | The largest text in German | Every action is on screen and named |
+
 An open timeline with more than one source knows only the
 first take's words, so a joke on a later take goes back to the speaker at that Save.
 

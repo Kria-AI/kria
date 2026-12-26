@@ -4533,6 +4533,12 @@
         "KriaTests/CutawayTests/testD10WithNoConnectionTheChecksEnd",
         "KriaTests/CutawayTests/testD22TheChecksEndWithTheLastScreenAndGoOnWhenOneComesBack",
         "KriaTests/CutawayTests/testD22AScreenThatGoesAwayLetsItsClipsGo",
+        "KriaTests/CutawayTests/testP1P2AnIdeaHasNoPriceUntilOneYesAndItsClipIsMadeFromTheIdea",
+        "KriaTests/CutawayTests/testP3HerOwnWordsDropThePriceUntilSheSaysYesAgain",
+        "KriaTests/CutawayTests/testP4AnIdeaThatIsGoneSaysSoAndSpinsNoMore",
+        "KriaTests/CutawayTests/testP6TheCueSoundChangesNoVersion",
+        "KriaTests/CutawayTests/testP7TheReasonIsSaidOnlyWhileTheSpeakerShows",
+        "KriaTests/CutawayTests/testP8OnlyAWholeIdeaEventIsDrawn",
         "KriaTests/NativeEditorSessionTests/testB1ASavedVersionGoesOnPlayingItsOwnFileAndTheEarlierOneItsOwn",
         "KriaTests/NativeEditorSessionTests/testB1AReplacedPictureGoesOnPlayingAfterSave",
         "KriaTests/NativeEditorSessionTests/testB1TheSavedVersionPlaysOnceItsVideoIsFinished",
@@ -4555,7 +4561,10 @@
         "KriaUITests/CutawayUITests/testD11D15VersionsAreChosenMadeCheckedAndUndoneWithoutASceneAction",
         "KriaUITests/CutawayUITests/testD24AClipWhoseListCannotBeReadOffersNoSceneAction",
         "KriaUITests/CutawayUITests/testD11AClipsEdgeStopsAtItsLastFrameAndSaysClip",
-        "KriaUITests/CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed"
+        "KriaUITests/CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed",
+        "KriaUITests/CutawayUITests/testP1P3AJokeIsApprovedChangedAndApprovedAgainBeforeItsClipIsMade",
+        "KriaUITests/CutawayUITests/testP6TheJokeSoundIsChosenAndRemovedAndTheVersionStays",
+        "KriaUITests/CutawayUITests/testP9TheLargestTextInGermanKeepsEveryJokeActionNamed"
       ],
       "paths": [
         "src/apps/api/app/services/cutaways.py",
@@ -4564,8 +4573,10 @@
         "src/apps/api/tests/services/test_cutaways_postgres.py",
         "src/apps/ios/Kria/Core/Cutaway.swift",
         "src/apps/ios/Kria/Core/CutawayCoordinator.swift",
+        "src/apps/ios/Kria/Core/JokeIdea.swift",
         "src/apps/ios/Kria/Features/CutawayCards.swift",
         "src/apps/ios/Kria/Features/CutawayUITestFixture.swift",
+        "src/apps/ios/Kria/Features/JokeCards.swift",
         "src/apps/ios/Tests/KriaTests/CutawayTests.swift",
         "src/apps/ios/Tests/KriaUITests/CutawayUITests.swift"
       ]
