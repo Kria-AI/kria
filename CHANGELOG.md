@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.113.0] - 2026-12-26
+
+### Changed
+- fix(ios): a chat edit reaches the open Editor after a lost read (KRI-1926) (#2933) <!-- release-pr: 2933 -->
+
 ## [0.92.112.0] - 2026-12-26
 
 ### Changed
