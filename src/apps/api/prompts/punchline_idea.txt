@@ -13,6 +13,9 @@ $context
 === Ideas already shown (propose something different) ===
 $earlier
 
+=== What the creator asked to see (may be empty) ===
+$wish
+
 === Creator's language ===
 $language
 
@@ -25,6 +28,8 @@ Write JSON only:
 Rules:
 - Take the metaphor literally as a small physical object, for example a miniature brain sculpture
   covered in grass for "grass inside your brain". The object stands for the phrase, not for a person.
+- When the creator asked to see something, build the idea on it. Leave out any part of it that
+  breaks a rule below.
 - One object only, and one simple movement it can make by itself.
 - Never show the creator, a real or named person, a face, a body part that is alive, or a hand.
 - Never show an event as if it had happened. It is a playful picture, not footage of anything.

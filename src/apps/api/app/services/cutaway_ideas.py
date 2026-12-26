@@ -8,7 +8,7 @@ project (``thread.state["cutaway_ideas"]``); the clip an idea becomes is an ordi
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy.orm import Session
 
@@ -48,20 +48,21 @@ def _view(scene: Any, idea: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def propose_idea(
-    db: Session,
-    owner_id: uuid.UUID,
-    item_id: uuid.UUID,
-    *,
-    quote: str,
-    said_at_s: float | None = None,
-    own: tuple[str, str] | None = None,
-    another: bool = False,
-) -> dict[str, Any]:
-    """An idea to approve: the one already open for these words, the creator's own object and action
-    (``own``), or a new one from the writer. The writer runs with no transaction open."""
-    owned_item(db, owner_id, item_id)
-    quote = " ".join(quote.split())
+class Place(NamedTuple):
+    """Where a joke for the quoted words would go. ``said`` is their first and last word."""
+
+    scene: Any
+    words: list[dict[str, Any]]
+    said: tuple[int, int]
+    said_at_s: float
+    reaction_s: float
+    basis: str
+
+
+def joke_place(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, quote: str, said_at_s: float | None
+) -> Place:
+    """The words and the reaction after them, or the reason no joke fits. Asks no model."""
     scene = cutaways._scene(db, owner_id, item_id)
     if scene.take.host != "talking":
         raise CutawayRefused("needs_speaker")
@@ -79,11 +80,38 @@ def propose_idea(
     anchor = {"quote": quote, "said_at_s": passage.said_at_s, "reaction_s": reaction_s}
     if (reason := punchline.room(anchor, words, cut).reason) is not None:
         raise CutawayRefused(cutaways._NO_JOKE_ROOM[reason])
+    return Place(scene, words, said, passage.said_at_s, reaction_s, basis)
+
+
+def propose_idea(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    *,
+    quote: str,
+    said_at_s: float | None = None,
+    own: tuple[str, str] | None = None,
+    another: bool = False,
+    wish: str = "",
+    idea_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """An idea to approve: the one already open for these words, the creator's own object and action
+    (``own``), or a new one from the writer, who reads what she asked to see (``wish``). The writer
+    runs with no transaction open. A caller that may run twice names ``idea_id``: the idea it stored
+    the first time is the answer."""
+    owned_item(db, owner_id, item_id)
+    quote = " ".join(quote.split())
+    kept = _kept(cutaways._scene(db, owner_id, item_id), idea_id) if idea_id else None
+    if kept is not None:
+        return kept
+    scene, words, said, at_s, reaction_s, basis = joke_place(
+        db, owner_id, item_id, quote, said_at_s
+    )
 
     def same_words(idea: dict[str, Any]) -> bool:
         return (
             idea["item_id"] == str(item_id)
-            and abs(idea["said_at_s"] - passage.said_at_s) < 0.01
+            and abs(idea["said_at_s"] - at_s) < 0.01
             and len(punchline.spoken_runs(quote, idea["quote"].split())) == 1
             and len(quote.split()) == len(idea["quote"].split())
         )
@@ -105,6 +133,7 @@ def propose_idea(
             quote=quote,
             context=context,
             earlier=[f"{i['object']}: {i['action']}" for i in earlier],
+            wish=wish,
             language=language,
             creator_id=str(owner_id),
         )
@@ -115,13 +144,13 @@ def propose_idea(
             "action": written.action,
             "prompt": joke_prompt(written.object_en, written.action_en),
         }
-    idea_id = uuid.uuid4()
+    idea_id = idea_id or uuid.uuid4()
     idea = {
         "idea_id": str(idea_id),
         "item_id": str(item_id),
         "cutaway_id": str(uuid.uuid5(cutaways._NAMESPACE, f"{item_id}:idea:{idea_id}")),
         "quote": quote,
-        "said_at_s": passage.said_at_s,
+        "said_at_s": at_s,
         "reaction_s": reaction_s,
         "basis": basis,
         "by": "creator" if own is not None else "kria",
@@ -130,6 +159,9 @@ def propose_idea(
     }
     thread = _thread(db, thread_id)
     rows = idea_records(thread)
+    if any(i["idea_id"] == str(idea_id) for i in rows):  # the other run stored it first
+        db.rollback()
+        return _kept(cutaways._scene(db, owner_id, item_id), idea_id)
     bought = {cutaways._facts(t).get("idea_id") for t in cutaways._takes(db, owner_id, item_id)}
     while len(rows) >= MAX_IDEAS:
         spare = next((i for i in rows if i["idea_id"] not in bought), None)
@@ -139,6 +171,11 @@ def propose_idea(
     _keep(thread, [*rows, idea])
     db.commit()
     return _view(cutaways._scene(db, owner_id, item_id), idea)
+
+
+def _kept(scene: Any, idea_id: uuid.UUID) -> dict[str, Any] | None:
+    idea = scene.ideas.get(str(idea_id))
+    return _view(scene, idea) if idea is not None else None
 
 
 def _own(quote: str, thing: str, action: str) -> tuple[str, str]:

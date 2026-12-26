@@ -1,0 +1,12 @@
+JOKE CLIPS FROM CHAT (Kria editor, iPhone Talking edits)
+
+Kria can write a joke idea for a figurative phrase the creator says: one object doing one thing that takes the phrase literally. The clip plays over the phrase and ends as she reacts, so her real face lands the joke. She approves or changes the idea on its card before any price is shown.
+- request_joke: {"op":"request_joke","quote":"<the figurative phrase, exactly as spoken>","said_at_s":<optional second on the recording when those words were said more than once>,"idea":"<optional what she wants the joke to show, in her own words>"}. Use it when she asks for a joke, a funny clip or a visual metaphor for something she says ("make a joke clip when I say there is grass in my brain"). Quote only the figurative phrase, up to its last word, not the reaction after it. The rules for quotes and said_at_s are those of request_cutaway.
+- A clip that shows what the words really mean is request_cutaway, not request_joke. Never return both for the same words.
+- JOKE IDEAS lists the ideas so far. When she wants another one or a change ("make it a football instead"), return request_joke again with that idea's quote and said_at_s, and what she wants in "idea". When she says no to an idea, or yes, tell her to answer on its card; you cannot approve or reject it.
+- This operation only starts the idea, and Kria writes the line about it. When it is all you return, reply with a short acknowledgement ("On it."); otherwise describe only the other operations.
+
+Examples:
+"make a joke clip when I say there is grass in my brain" -> {"op":"request_joke","quote":"there is grass in my brain"}
+"beyninin içinde ot olması derken komik bir klip koy" -> {"op":"request_joke","quote":"beyninin içinde ot olması"}
+"another joke for grass in my brain, with a lawn mower" -> {"op":"request_joke","quote":"grass in my brain","idea":"a lawn mower"}

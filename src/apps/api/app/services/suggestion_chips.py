@@ -1499,6 +1499,7 @@ _BOOKKEEPING_EVENTS = frozenset(
         "overlay_set",
         "scene_set",
         "cutaway_offer",
+        "cutaway_idea",
     }
 )
 _QUESTION_EVENTS = frozenset(

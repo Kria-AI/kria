@@ -1,6 +1,6 @@
 {
   "agent": "nova.plan.punchline_idea",
-  "prompt_version": "punchline-idea.v1",
+  "prompt_version": "punchline-idea.v2",
   "input": {
     "quote": "beyninin içinde ot olması",
     "context": "Futbolcu olmak demek beyninin içinde ot olması demek.",
@@ -18,5 +18,5 @@
     "source": "hand_written_not_recorded",
     "case": "TR joke idea. HAND-WRITTEN answer, not recorded model output (KRI-1826)."
   },
-  "prompt_sha": "2c9534e2c4617e85"
+  "prompt_sha": "ac35781ce7ca6f74"
 }

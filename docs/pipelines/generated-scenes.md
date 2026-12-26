@@ -1406,7 +1406,7 @@ reason}`. Every cutaway answer has `punchline`, null for an ordinary clip: `{ide
 others: `idea_not_found`, `idea_not_approved`, `idea_rejected`, `idea_not_allowed`, `idea_unavailable`,
 `too_many_ideas`, `needs_speaker`, `joke_too_short`, `reaction_out_of_range`, `cue_needs_clip`, `sound_unavailable`.
 
-Not built: chat does not propose jokes yet. An open timeline with more than one source knows only the
+An open timeline with more than one source knows only the
 first take's words, so a joke on a later take goes back to the speaker at that Save.
 
 Accepted limit, rollback: code from before this feature refuses a saved lane row that has
@@ -1443,6 +1443,23 @@ written prompt is rejected for a capitalised name from the quote, with or withou
 ```json
 {"event_type":"cutaway_offer","payload":{"v":1,"item_id":"...","offer_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}
 ```
+
+**Joke ideas from chat** (KRI-1826). `request_joke {quote, said_at_s?, idea?}` is offered only on a
+Talking edit and to a build that also names `punchlineClips`: the `cutaways` section then lists `jokes`
+(the project's ideas), which opens the family `cutaway_joke` and its own fragment
+(`prompts/edit_copilot_ops/cutaway_joke.txt`). Every other prompt is byte-identical. The turn checks that
+the phrase leaves room for a clip and says that an idea is coming. After the commit the same task writes one
+idea through `cutaway_ideas.propose_idea`, with what she asked to see (`wish`), and posts:
+
+```json
+{"event_type":"cutaway_idea","payload":{"v":1,"item_id":"...","idea_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}
+```
+
+The card reads the idea from `GET .../cutaways/ideas`, because she may change it. The price comes only
+after she approves it there; chat cannot approve or reject. Asking again writes a new idea and leaves the
+earlier ones. The idea's id comes from the turn, so a task that runs twice stores one idea and one card. If the
+writer has no idea, chat says so once. Footage of hers that shows the phrase is named beside the idea,
+which costs nothing. Failure list: `tests/kria/test_joke_chat_postgres.py`.
 
 **Her own footage first** (owner decision, 25 Dec 2026). Footage already shows a passage
 (`cutaway_chat.shows`) when it is a ready video the creator brought herself, never a generated

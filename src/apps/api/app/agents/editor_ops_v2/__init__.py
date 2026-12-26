@@ -92,6 +92,8 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     # KRI-1822: offer a generated clip over speech, only where chat clips are open for this
     # account, its build and this edit (`app.kria.cutaway_chat.view`).
     "cutaway": "cutaway_chat.txt",
+    # KRI-1826: a joke idea for a figurative phrase, only where the sending build shows them too.
+    "cutaway_joke": "cutaway_joke.txt",
     # KRI-1784: place and size uploaded pictures, only on an edit that has some to move.
     "visual_media": "visual_layout.txt",
 }

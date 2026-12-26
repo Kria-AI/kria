@@ -1,6 +1,6 @@
 {
   "agent": "nova.plan.punchline_idea",
-  "prompt_version": "punchline-idea.v1",
+  "prompt_version": "punchline-idea.v2",
   "input": {
     "quote": "my brain is a browser with forty tabs open",
     "context": "Honestly my brain is a browser with forty tabs open.",
@@ -18,5 +18,5 @@
     "source": "hand_written_not_recorded",
     "case": "EN joke idea. HAND-WRITTEN answer, not recorded model output (KRI-1826)."
   },
-  "prompt_sha": "87ce32389aa3a958"
+  "prompt_sha": "de00cef87fe18e3e"
 }

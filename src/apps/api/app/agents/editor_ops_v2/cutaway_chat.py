@@ -4,6 +4,10 @@
 creator says. It is no draft edit: the parser keeps it out of ``ops`` (``SERVER_ACTIONS``) and
 the turn starts it through ``app.kria.cutaway_chat``. Offered only where ``cutaway_chat.view``
 opened the family ``cutaway`` and wrote ``snapshot["cutaways"]``.
+
+``request_joke`` (KRI-1826) takes the same fields and asks for a joke idea: a picture that plays
+over a figurative phrase and ends as she reacts. Offered only where the section also lists
+``jokes``, which opens the family ``cutaway_joke``, so every other prompt stays as it was.
 """
 
 from __future__ import annotations
@@ -14,7 +18,8 @@ from typing import Any
 from app.agents.editor_ops_v2 import OpSpec
 
 FAMILY = "cutaway"
-SERVER_ACTIONS = frozenset({"request_cutaway"})
+JOKE_FAMILY = "cutaway_joke"
+SERVER_ACTIONS = frozenset({"request_cutaway", "request_joke"})
 MAX_QUOTE_CHARS = 300
 MAX_IDEA_CHARS = 300
 
@@ -23,6 +28,12 @@ def offered(snapshot: Any) -> dict[str, Any] | None:
     """The cutaway section chat may use; None when the snapshot offers no clips."""
     section = snapshot.get("cutaways") if isinstance(snapshot, dict) else None
     return section if isinstance(section, dict) else None
+
+
+def jokes_offered(snapshot: Any) -> list[Any] | None:
+    """The project's joke ideas; None when the snapshot offers no jokes."""
+    ideas = (offered(snapshot) or {}).get("jokes")
+    return ideas if isinstance(ideas, list) else None
 
 
 def _clean(value: object, limit: int) -> str | None:
@@ -75,6 +86,13 @@ def _coerce_request_cutaway(name: str, payload: dict, snapshot: dict, state: Any
     return op
 
 
+def _coerce_request_joke(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None:
+    if jokes_offered(snapshot) is None:
+        state.invalid_value()
+        return None
+    return _coerce_request_cutaway(name, payload, snapshot, state)
+
+
 SPECS: list[OpSpec] = [
     OpSpec(
         name="request_cutaway",
@@ -82,6 +100,13 @@ SPECS: list[OpSpec] = [
         fields=frozenset({"quote", "said_at_s", "idea"}),
         family=frozenset({FAMILY}),
         coerce=_coerce_request_cutaway,
+    ),
+    OpSpec(
+        name="request_joke",
+        required=frozenset({"quote"}),
+        fields=frozenset({"quote", "said_at_s", "idea"}),
+        family=frozenset({JOKE_FAMILY}),
+        coerce=_coerce_request_joke,
     ),
 ]
 

@@ -19,13 +19,16 @@ from app.pipeline.prompt_loader import load_prompt
 
 MAX_QUOTE_CHARS = 300
 MAX_FIELD_CHARS = 120
-PROMPT_VERSION = "punchline-idea.v1"
+MAX_WISH_CHARS = 300
+# v2: the writer reads what the creator asked to see, from chat.
+PROMPT_VERSION = "punchline-idea.v2"
 
 
 class PunchlineIdeaInput(BaseModel):
     quote: str = Field(min_length=1, max_length=MAX_QUOTE_CHARS)
     context: str = Field(default="", max_length=1200)
     earlier: list[str] = Field(default_factory=list, max_length=20)
+    wish: str = Field(default="", max_length=MAX_WISH_CHARS)
     language: str = Field(default="", max_length=8)
 
 
@@ -95,6 +98,7 @@ class PunchlineIdeaAgent(Agent[PunchlineIdeaInput, PunchlineIdeaOutput]):
             quote=input.quote,
             context=input.context or "(none)",
             earlier="\n".join(input.earlier) or "(none)",
+            wish=input.wish or "(none)",
             language=input.language or "unknown",
         )
 
@@ -119,6 +123,7 @@ def write_idea(
     quote: str,
     context: str = "",
     earlier: list[str] | None = None,
+    wish: str = "",
     language: str = "",
     creator_id: str | None = None,
     client: Any = None,
@@ -130,7 +135,11 @@ def write_idea(
     try:
         return PunchlineIdeaAgent(client or default_client()).run(
             PunchlineIdeaInput(
-                quote=quote, context=context[:1200], earlier=earlier or [], language=language
+                quote=quote,
+                context=context[:1200],
+                earlier=earlier or [],
+                wish=wish[:MAX_WISH_CHARS],
+                language=language,
             ),
             ctx=RunContext(creator_id=creator_id),
         )

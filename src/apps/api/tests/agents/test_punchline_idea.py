@@ -77,10 +77,12 @@ def test_i3_the_prompt_is_the_approved_fields_and_never_a_person():
     assert JOKE_PROMPT_VERSION == PROMPT_VERSION
 
 
-def test_i3_the_writer_reads_the_words_the_language_and_the_ideas_already_shown():
-    asked = PunchlineIdeaInput(quote=QUOTE, context="around", earlier=["bir top"], language="tr")
+def test_i3_the_writer_reads_the_words_the_wish_and_the_ideas_already_shown():
+    asked = PunchlineIdeaInput(
+        quote=QUOTE, context="around", earlier=["bir top"], wish="bir makine", language="tr"
+    )
     prompt = PunchlineIdeaAgent(None).render_prompt(asked)
-    assert all(part in prompt for part in (QUOTE, "around", "bir top", "tr"))
+    assert all(part in prompt for part in (QUOTE, "around", "bir top", "bir makine", "tr"))
 
 
 def test_i4_a_failure_gives_no_idea(monkeypatch):

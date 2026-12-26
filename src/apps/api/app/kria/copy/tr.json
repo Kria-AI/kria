@@ -895,6 +895,7 @@
     "I'm still stuck on the same thing. Tell me what to change or leave out, and I'll try again.": "Hâlâ aynı yere takıldım. Neyi değiştireyim ya da neyi çıkarayım söyle, yeniden deneyeyim.",
     "I'm using the one at {clock_pin_approx_s} in your take.": "Çekimindeki {clock_pin_approx_s} anındakini kullanıyorum.",
     "I'm using the order you added the clips.": "Klipleri eklediğin sırayla kullanıyorum.",
+    "I'm writing a joke idea for those words. No clip is made until you approve it.": "Bu sözler için bir şaka fikri yazıyorum. Sen onaylamadan klip yapılmaz.",
     "If Clean up speech is offered when you approve, choose it and every pause is cut down to about 0.3 s": "Onaylarken “Konuşmayı temizle” çıkarsa onu seç, her duraklama yaklaşık 0,3 sn'ye kadar kısalır",
     "If Clean up speech is offered when you approve, choose it to cut the long pauses": "Onaylarken “Konuşmayı temizle” çıkarsa, uzun duraklamaları kesmek için onu seç",
     "If Clean up speech is offered when you approve, choose it: every pause is cut to about 0.3 s unless a take is noisy": "Onaylarken “Konuşmayı temizle” çıkarsa onu seç, her duraklama yaklaşık 0,3 sn'ye kadar kısalır (gürültülü çekimler hariç)",

@@ -65,7 +65,7 @@ SHORTEST_CLIP_S = 2
 LONGEST_CLIP_S = 3
 SAME_PLACE_S = 1.0  # a word this far away on the recording was said another time
 PROMPT_VERSION = "cutaway-template.v1"
-JOKE_PROMPT_VERSION = "punchline-idea.v1"
+JOKE_PROMPT_VERSION = "punchline-idea.v2"
 OFFERS_STATE_KEY = "cutaway_offers"
 OFFER_IDS_STATE_KEY = "cutaway_offer_ids"
 _NAMESPACE = uuid.UUID("3d1f0a52-6c1e-5f0b-9a37-52c5d3a7e911")
@@ -134,9 +134,11 @@ def build_ok(protocol: int | None, features: object = None) -> bool:
     )
 
 
-def jokes_ok() -> bool:
-    """Does the calling app show joke ideas? An older build shows a joke as an ordinary clip."""
-    return PUNCHLINE_FEATURE in current_client_features()
+def jokes_ok(features: object = None) -> bool:
+    """Does the calling app show joke ideas? An older build shows a joke as an ordinary clip.
+    ``features`` as in `build_ok`."""
+    declared = current_client_features() if features is None else parse_client_features(features)
+    return PUNCHLINE_FEATURE in declared
 
 
 def unavailable_to(

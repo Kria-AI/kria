@@ -5117,6 +5117,11 @@
    "“{quote}” sözlerini gösteren bir görüntün zaten var: {name}. Orada onu kullan. Yine de bu sözler için yeni bir klip istersen bana tekrar söyle."
   ],
   [
+   "app/kria/cutaway_chat.py",
+   "I'm writing a joke idea for those words. No clip is made until you approve it.",
+   "Bu sözler için bir şaka fikri yazıyorum. Sen onaylamadan klip yapılmaz."
+  ],
+  [
    "app/routes/cutaways.py",
    "This joke idea is gone. Ask for a new one.",
    "Bu şaka fikri artık yok. Yenisini iste."
