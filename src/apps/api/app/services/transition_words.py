@@ -154,6 +154,46 @@ _WORDS: dict[str, tuple[str, str, str]] = {
 }
 
 
+def _at_the_end(told: tuple[str, str, str]) -> tuple[str, str, str]:
+    en, tr, de = told
+    tr = tr.replace("normal kesme", "özgün son").replace("Normal kesme", "Özgün son")
+    de = de.replace("Der normale Schnitt", "Das ursprüngliche Ende")
+    return en.replace("normal cut", "original end"), tr, de
+
+
+# The same answers about the end of the video (KRI-1831).
+_LOOP_WORDS = {
+    code: _at_the_end(told)
+    for code, told in _WORDS.items()
+    if code.startswith("take_") or code == "clip_failed"
+} | {
+    "no_connection": (
+        "The last and the first shot have nothing in common to travel through. The original end "
+        "works better here.",
+        "Son ve ilk çekimin arasında geçiş kurulacak ortak bir şey yok. Burada özgün son daha iyi.",
+        "Die letzte und die erste Aufnahme haben nichts gemeinsam. Das ursprüngliche Ende passt "
+        "hier besser.",
+    ),
+    "take_stale": (
+        "The first or the last picture changed. Make the loop again to use it.",
+        "İlk ya da son görüntü değişti. Kullanmak için döngüyü yeniden oluştur.",
+        "Das erste oder letzte Bild hat sich geändert. Erstelle die Schleife neu.",
+    ),
+    "not_supported": (
+        "This video can't show the loop right now, so it keeps its original end.",
+        "Bu video şu anda döngüyü gösteremiyor, bu yüzden özgün sonunu koruyor.",
+        "Dieses Video kann die Schleife gerade nicht zeigen und behält sein ursprüngliches Ende.",
+    ),
+}
+
+
+def loop_words(code: str, language: str | None) -> str:
+    told = _LOOP_WORDS.get(code)
+    if told is None:
+        return words(code, language)
+    return {"tr": told[1], "de": told[2]}.get(language or "en", told[0])
+
+
 def words(code: str, language: str | None) -> str:
     if code not in _WORDS:
         return cut_effects.words(code, language)

@@ -114,7 +114,7 @@ class StarterOut(BaseModel):
 
 
 class OptionsOut(BaseModel):
-    recommended: Literal["transition", "plain_cut", "loop", "original_end"]
+    recommended: Literal["transition", "plain_cut"]
     code: str
     message: str
     options: list[OptionOut]
@@ -213,6 +213,16 @@ async def _run(
     return await run_in_threadpool(run)
 
 
+def _on_a_cut(
+    user_id: uuid.UUID, item_id: uuid.UUID, group_id: str, action: Callable[[Session], _T]
+) -> Callable[[Session], _T]:
+    def act(db: Session) -> _T:
+        transitions.refuse_loop(db, user_id, item_id, group_id=group_id, supported=True)
+        return action(db)
+
+    return act
+
+
 def _moved(
     db: Session, user_id: uuid.UUID, item_id: uuid.UUID, group_id: str | None, answer: object
 ) -> dict:
@@ -292,7 +302,9 @@ async def change_transition(
         )
         return _moved(db, user.id, item_id, group_id, changed)
 
-    return await _run(user, item_id, native_client, client_protocol, change)
+    return await _run(
+        user, item_id, native_client, client_protocol, _on_a_cut(user.id, item_id, group_id, change)
+    )
 
 
 @router.delete("/{item_id}/transitions/{group_id}", status_code=204)
@@ -308,7 +320,9 @@ async def remove_transition(
         if cut_effects.remove_cut_effect(db, user.id, item_id, group_id=group_id, supported=True):
             raise TransitionRefused("busy", _language(db, user.id, item_id))
 
-    await _run(user, item_id, native_client, client_protocol, remove)
+    await _run(
+        user, item_id, native_client, client_protocol, _on_a_cut(user.id, item_id, group_id, remove)
+    )
 
 
 @router.get("/{item_id}/transitions/{group_id}")
@@ -325,8 +339,13 @@ async def read_transition(
         item_id,
         native_client,
         client_protocol,
-        lambda db: transitions.read_transition(
-            db, user.id, item_id, group_id=group_id, supported=True
+        _on_a_cut(
+            user.id,
+            item_id,
+            group_id,
+            lambda db: transitions.read_transition(
+                db, user.id, item_id, group_id=group_id, supported=True
+            ),
         ),
     )
 
@@ -345,9 +364,14 @@ async def quote_transition(
         item_id,
         native_client,
         client_protocol,
-        lambda db: transitions.quote_transition(
-            db, user.id, item_id, group_id=group_id, idea=body.idea.idea(), supported=True
-        ).view(),
+        _on_a_cut(
+            user.id,
+            item_id,
+            group_id,
+            lambda db: transitions.quote_transition(
+                db, user.id, item_id, group_id=group_id, idea=body.idea.idea(), supported=True
+            ).view(),
+        ),
         buys=transitions.EFFECT_IDS,
     )
 
@@ -366,14 +390,19 @@ async def make_take(
         item_id,
         native_client,
         client_protocol,
-        lambda db: transitions.approve_transition(
-            db,
+        _on_a_cut(
             user.id,
             item_id,
-            group_id=group_id,
-            idea=body.idea.idea(),
-            digest=body.digest,
-            supported=True,
+            group_id,
+            lambda db: transitions.approve_transition(
+                db,
+                user.id,
+                item_id,
+                group_id=group_id,
+                idea=body.idea.idea(),
+                digest=body.digest,
+                supported=True,
+            ),
         ),
         buys=transitions.EFFECT_IDS,
     )
@@ -393,7 +422,12 @@ async def choose_take(
         item_id,
         native_client,
         client_protocol,
-        lambda db: transitions.choose_take(
-            db, user.id, item_id, group_id=group_id, take_id=take_id, supported=True
+        _on_a_cut(
+            user.id,
+            item_id,
+            group_id,
+            lambda db: transitions.choose_take(
+                db, user.id, item_id, group_id=group_id, take_id=take_id, supported=True
+            ),
         ),
     )

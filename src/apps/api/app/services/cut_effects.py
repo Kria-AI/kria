@@ -37,11 +37,10 @@ from app.pipeline.phone_cut_effects import (
     CutBlocked,
     ResolvedCut,
     fits,
-    resolve,
-    with_music_faded,
     with_takes,
     without_takes,
 )
+from app.pipeline.phone_loops import resolve, with_music_faded
 from app.pipeline.scene_doc import CANVAS_H, CANVAS_W
 from app.schemas.effect_group import MAX_GROUPS, VERSION, EffectGroup
 from app.services import effect_groups, scene_placement

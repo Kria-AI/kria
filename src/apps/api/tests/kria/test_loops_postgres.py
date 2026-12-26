@@ -36,7 +36,8 @@ from app import storage
 from app.config import settings
 from app.database import sync_session
 from app.models import CreatorEditDraft
-from app.pipeline.phone_cut_effects import CutBlocked, resolve_loop
+from app.pipeline.phone_cut_effects import CutBlocked
+from app.pipeline.phone_loops import resolve_loop
 from app.routes import generative_jobs
 from app.services import effect_groups, loops, transitions
 from app.services.effect_routing import EFFECTS
@@ -55,11 +56,12 @@ from tests.kria.test_cut_effects_postgres import (
     whole,
 )
 from tests.kria.test_cut_effects_postgres import world as cut_world  # noqa: F401
-from tests.kria.test_transitions_postgres import IDEA
 from tests.kria.test_transitions_postgres import world as transition_world  # noqa: F401
 from tests.services.scene_harness import require_test_database
 
 require_test_database()
+
+IDEA = {"detail": "light", "motif": "its warm glow"}
 
 # Each test draws, encodes and reads real clips.
 pytestmark = pytest.mark.timeout(120)
@@ -96,7 +98,7 @@ def boundary(world: Any) -> list[np.ndarray]:
             db,
             *ids,
             group_id=loops.loop_id(db, *ids, supported=True),
-            idea=transitions.Idea(**IDEA),
+            idea=loops.LoopIdea(**IDEA),
             supported=True,
         )
     return [np.asarray(Image.open(io.BytesIO(png))) for png in offer.pictures]
@@ -287,6 +289,50 @@ def test_3_an_opening_that_does_not_join_them_is_only_in_the_way(world):
     assert refused(world, "POST", "", {"duration_s": 2.0}) == (409, "full_screen_visual")
 
 
+def test_3_the_loop_has_its_own_prompt_words_and_switch(world):
+    options = ok(world, "POST", "/options")
+    assert options["starters"][0].keys() == {"id", "detail", "motif"}
+    ok(world, "POST", "", {"duration_s": 2.0})
+    lettering = {"idea": {**IDEA, "motif": "a big title"}}
+    assert refused(world, "POST", "/quote", lettering) == (409, "idea_asks_for_words")
+    world.fake.media = clips.arch(*boundary(world))
+    take = bought(world)
+    [sent] = world.fake.submits
+    assert sent["payload"]["prompt"] == (
+        "Travel from the closing light through its warm glow and resolve into the exact first "
+        "shot. Match its perspective and direction of motion. One continuous shot, no cuts, no "
+        "titles."
+    )
+    assert take["state"] == "rejected" and "original end stays" in take["message"]
+    answer = http(world, "POST", f"/takes/{take['take_id']}/choose").json()["detail"]
+    assert answer["code"] == "take_jump" and "original end stays" in answer["message"]
+    assert overlay(save(world)) == [] and world.fake.seen("submit") == 1
+    # The routes of a cut do not reach it, so they cannot buy it past its own switch.
+    group_id = ok(world, "GET")["loop"]["group_id"]
+    base = f"/plan-items/{world.edit.item_id}/transitions"
+    idea = {"idea": {"detail": "a", "opening": "b", "reveal": "c"}}
+    for method, path, body in (
+        ("GET", "", None),
+        ("POST", "", {"bypassed": True}),
+        ("POST", "/quote", idea),
+        ("POST", "/takes", {**idea, "digest": "0" * 64}),
+        ("POST", f"/takes/{take['take_id']}/choose", None),
+        ("DELETE", "", None),
+    ):
+        answer = world.http(method, f"{base}/{group_id}{path}", json=body)
+        assert answer.status_code == 404, (method, path, answer.text)
+    assert world.http("GET", base).json() == {"transitions": []}
+
+
+def test_3_no_word_about_a_loop_speaks_of_a_cut():
+    from app.services.transition_words import _LOOP_WORDS
+
+    for code, told in _LOOP_WORDS.items():
+        assert len({*told}) == 3, code
+        said = " ".join(told).lower()
+        assert not any(cut in said for cut in ("normal cut", "kesme", "schnitt")), code
+
+
 # ── 4: only a safe end, and only when asked ─────────────────────────────────────
 
 
@@ -297,6 +343,7 @@ def test_4_nothing_loops_by_itself_and_unlike_shots_prefer_the_original_end(worl
     world.kinds = ("sun", "lamp", "fence")
     options = ok(world, "POST", "/options")
     assert (options["recommended"], options["code"]) == ("original_end", "no_connection")
+    assert "original end" in options["message"]
     assert whole(save(world)) == whole(plain) and ok(world, "GET")["loop"] is None
     ok(world, "POST", "", {"duration_s": 2.0})
     assert whole(save(world)) == whole(plain)

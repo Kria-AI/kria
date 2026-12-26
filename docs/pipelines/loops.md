@@ -58,15 +58,19 @@ All but `options` and `quote` answer with the same body.
 | Route | Does |
 | --- | --- |
 | `GET ""` | `{loop, opening_closes, has_music, preview}`. Poll while `loop.pending` |
-| `POST /options` | Lengths, best connected first, and `recommended` |
+| `POST /options` | Lengths, best connected first, `recommended` (`loop` or `original_end`), and starters |
 | `POST ""` `{duration_s}` | Adds the loop, or moves it to the clips that are first and last now |
 | `POST /change` `{duration_s?, bypassed?, sound?}` | `bypassed` true is the original end exactly |
 | `DELETE ""` | Takes it out |
-| `POST /quote`, `POST /takes`, `POST /takes/{take_id}/choose` | As for a transition |
+| `POST /quote` `{idea: {detail, motif}}`, `POST /takes` `{idea, digest}`, `POST /takes/{take_id}/choose` | As for a transition |
 
 `preview` is `{passes: 2, pass_s, wraps_at_s, look_from_s, look_to_s}`: play the edit twice, back to
 back, and show from `look_from_s` to `look_to_s` on that joined clock. The title enters again on the
 second pass, because it is a layer of the video. It is never part of a take.
+
+The prompt is `Travel from the closing {detail} through {motif} and resolve into the exact first shot.
+Match its perspective and direction of motion. One continuous shot, no cuts, no titles.` The routes of
+a transition answer 404 for the loop, so it is only bought here, under its own effect id.
 
 ## What is checked
 

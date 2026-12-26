@@ -20,10 +20,10 @@ import re
 import tempfile
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar, Protocol
 
 from google.api_core.exceptions import NotFound
 from PIL import Image
@@ -37,7 +37,8 @@ from app.kria.recipes_v2 import EditRecipeV2
 from app.models import EffectJoin, GeneratedMediaOperation, PlanItem, PlanItemAsset
 from app.pipeline import boundary_pictures, transition_frames
 from app.pipeline.boundary_pictures import PictureUnsupported
-from app.pipeline.phone_cut_effects import FPS, Anchor, CutBlocked, ResolvedCut, resolve
+from app.pipeline.phone_cut_effects import FPS, Anchor, CutBlocked, ResolvedCut
+from app.pipeline.phone_loops import resolve
 from app.services import cut_effects, effect_group_takes, effect_groups
 from app.services.cut_effects import Compiled, CutEffectState, _Edit
 from app.services.cutaways import _has_failed, _is_making, _lock
@@ -69,7 +70,6 @@ from app.services.transition_checks import FIELD, INSPECTION, failed_check
 from app.services.transition_words import TransitionRefused, words
 from app.services.visual_pool_capacity import VISUALS_FULL, VisualsFull, has_room_sync
 
-PROMPT_VERSION = "transition/1"
 # The tested requests of this family. GENERATED_EFFECTS_ENABLED_IDS without them stops new orders.
 EFFECT_IDS = ("05", "06", "07", "03", "02")
 _NAMESPACE = uuid.UUID("5b0a4f0e-6b43-4d3a-9d15-9d0f0b6f1830")
@@ -102,6 +102,7 @@ class Idea:
     detail: str
     opening: str
     reveal: str
+    version: ClassVar[str] = "transition/1"
 
     def prompt(self) -> str:
         return (
@@ -111,12 +112,24 @@ class Idea:
         )
 
     def checked(self, language: str | None) -> Idea:
-        parts = [
-            " ".join(part.split()).rstrip(" .") for part in (self.detail, self.opening, self.reveal)
-        ]
-        if any(_LETTERING.search(part) for part in parts):
-            raise TransitionRefused("idea_asks_for_words", language)
-        return Idea(*parts)
+        return Idea(*plain_parts((self.detail, self.opening, self.reveal), language))
+
+
+def plain_parts(parts: Iterable[str], language: str | None) -> list[str]:
+    parts = [" ".join(part.split()).rstrip(" .") for part in parts]
+    if any(_LETTERING.search(part) for part in parts):
+        raise TransitionRefused("idea_asks_for_words", language)
+    return parts
+
+
+class Request(Protocol):
+    """What a version is asked for: `Idea`, `loops.LoopIdea` or `TestedRequest`."""
+
+    version: ClassVar[str]
+
+    def prompt(self) -> str: ...
+
+    def checked(self, language: str | None) -> Request: ...
 
 
 @dataclass(frozen=True)
@@ -124,6 +137,7 @@ class TestedRequest:
     """One of the ticket's own requests, word for word. No route takes one."""
 
     effect_id: str
+    version: ClassVar[str] = "tested/1"
 
     def prompt(self) -> str:
         return EFFECTS[self.effect_id].prompt
@@ -296,7 +310,12 @@ def transition_options(
         for duration_s in _DURATIONS
         for balance in _BALANCES
     ]
-    return ranked_places(db, edit, edit.dry_save(edit.groups), placements, otherwise="plain_cut")
+    found = ranked_places(db, edit, edit.dry_save(edit.groups), placements)
+    return {
+        **found,
+        "recommended": "transition" if found["connects"] else "plain_cut",
+        "starters": [{"id": name, **asdict(idea)} for name, idea in STARTERS],
+    }
 
 
 def ranked_places(
@@ -304,11 +323,8 @@ def ranked_places(
     edit: _Edit,
     compiled: Compiled,
     placements: list[dict[str, Any]],
-    *,
-    otherwise: str,
 ) -> dict[str, Any]:
-    """``placements`` for one effect, best connected first. ``otherwise`` is what to recommend when
-    none connects. Ends the transaction."""
+    """``placements`` for one effect, best connected first. Ends the transaction."""
     named = ("type", "left_slot_id", "right_slot_id")
     own = {
         group["id"]
@@ -354,9 +370,7 @@ def ranked_places(
     connects = ranked[0][0].connects
     code = "connection" if connects else "no_connection"
     return {
-        "recommended": ("loop" if placements[0]["type"] == "loop" else "transition")
-        if connects
-        else otherwise,
+        "connects": connects,
         "code": code,
         "message": words(code, edit.language),
         "options": [
@@ -369,10 +383,6 @@ def ranked_places(
                 "connection": connection.view(),
             }
             for connection, duration_s, balance, cut in ranked[:_SHOWN_OPTIONS]
-        ],
-        "starters": [
-            {"id": name, "detail": idea.detail, "opening": idea.opening, "reveal": idea.reveal}
-            for name, idea in STARTERS
         ],
         "note": words("baked_motion", edit.language),
     }
@@ -402,6 +412,7 @@ class Offer:
     seconds: int
     window: dict[str, float]
     prompt: str
+    prompt_version: str
     language: str | None
     reuse_take_id: uuid.UUID | None
     """A finished version made from exactly this. Using it costs nothing."""
@@ -429,7 +440,7 @@ def quote_transition(
     item_id: uuid.UUID,
     *,
     group_id: str,
-    idea: Idea | TestedRequest,
+    idea: Request,
     supported: bool,
 ) -> Offer:
     """What one tap would buy for this cut and ``idea``. Draws the two pictures, stores nothing."""
@@ -494,6 +505,7 @@ def quote_transition(
         seconds=seconds,
         window=_window(cut),
         prompt=payload["prompt"],
+        prompt_version=idea.version,
         language=language,
         reuse_take_id=made.id if reuse else None,
         approved_digest=quoted.approved_digest,
@@ -516,7 +528,7 @@ def approve_transition(
     item_id: uuid.UUID,
     *,
     group_id: str,
-    idea: Idea | TestedRequest,
+    idea: Request,
     digest: str,
     supported: bool,
 ) -> dict[str, Any]:
@@ -561,7 +573,7 @@ def approve_transition(
                     "id": group_id,
                     "input_sha256": [offer.cut.digest],
                     "frames": offer.cut.take_frames,
-                    "prompt_version": PROMPT_VERSION,
+                    "prompt_version": offer.prompt_version,
                     "parent_revision": offer.revision,
                 },
                 FIELD: {"version": 1},
@@ -797,6 +809,15 @@ def read_transition(
         if view["group_id"] == group_id:
             return view
     raise TransitionRefused("not_found", edit.language)
+
+
+def refuse_loop(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, group_id: str, supported: bool
+) -> None:
+    """The loop is priced, bought and moved through `services/loops.py`, under its own switch."""
+    edit = _open(db, owner_id, item_id, supported=supported)
+    if any(g["id"] == group_id and effect_groups.placed(g) == "loop" for g in edit.groups):
+        raise TransitionRefused("not_found", edit.language)
 
 
 # ── Moves ───────────────────────────────────────────────────────────────────────

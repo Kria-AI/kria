@@ -2,7 +2,7 @@
 
 One record of its own (`schemas.effect_group.Loop`) names the last and the first clip. Everything
 about its pictures, price, versions and choice is `transitions.py`, and how it plays is
-`phone_cut_effects.resolve_loop`. An opening that already leads from the last shot to the first is
+`phone_loops.resolve_loop`. An opening that already leads from the last shot to the first is
 the loop, and then nothing is offered for sale. docs/pipelines/loops.md has the failure list.
 """
 
@@ -10,23 +10,53 @@ from __future__ import annotations
 
 import math
 import uuid
-from typing import Any, Literal
+from dataclasses import asdict, dataclass
+from typing import Any, ClassVar, Literal
 
 from sqlalchemy.orm import Session
 
 from app.kria.recipes_v2 import EditRecipeV2
-from app.pipeline.phone_cut_effects import FPS, CutBlocked, _anchor, _covered, loop_ends
+from app.pipeline.phone_cut_effects import FPS, CutBlocked, _anchor, _covered
+from app.pipeline.phone_loops import loop_ends
 from app.schemas.effect_group import LOOP_VERSION, MAX_GROUPS
 from app.services import effect_groups, transitions
 from app.services.cut_effects import CutEffectState, _Edit
 from app.services.effect_groups import Group
 from app.services.generated_media import owned_item
 from app.services.scene_clips import SLOT_PREFIX
+from app.services.transition_words import loop_words
 
 EFFECT_IDS = ("08",)
 _DURATIONS = (2.0, 1.5, 1.0, 3.0)
 # How far past the last picture of the video its opening may start and still go on from it.
 _NEXT_FRAMES = 3
+
+
+@dataclass(frozen=True)
+class LoopIdea:
+    """What of the last shot to leave from, and what to travel through to the first."""
+
+    detail: str
+    motif: str
+    version: ClassVar[str] = "loop/1"
+
+    def prompt(self) -> str:
+        return (
+            f"Travel from the closing {self.detail} through {self.motif} and resolve into the "
+            "exact first shot. Match its perspective and direction of motion. One continuous shot, "
+            "no cuts, no titles."
+        )
+
+    def checked(self, language: str | None) -> LoopIdea:
+        return LoopIdea(*transitions.plain_parts((self.detail, self.motif), language))
+
+
+STARTERS: tuple[tuple[str, LoopIdea], ...] = (
+    ("light", LoopIdea("light", "its warm glow")),
+    ("water", LoopIdea("water", "rising bubbles")),
+    ("fabric", LoopIdea("shirt", "its woven fabric")),
+    ("sky", LoopIdea("sky", "thin drifting clouds")),
+)
 
 
 def the_loop(groups: list[Group]) -> Group | None:
@@ -104,7 +134,13 @@ def loop_options(
     compiled = edit.dry_save(edit.groups)
     sides = _sides(edit, compiled.plain)
     placements = [{"type": "loop", **sides, "duration_s": length} for length in _DURATIONS]
-    return transitions.ranked_places(db, edit, compiled, placements, otherwise="original_end")
+    found = transitions.ranked_places(db, edit, compiled, placements)
+    return {
+        **found,
+        "message": loop_words(found["code"], edit.language),
+        "recommended": "loop" if found["connects"] else "original_end",
+        "starters": [{"id": name, **asdict(idea)} for name, idea in STARTERS],
+    }
 
 
 def put_loop(
@@ -190,6 +226,9 @@ def read_loop(
             db, owner_id, item_id, group_id=group["id"], supported=supported
         )
         view["sound"] = group["placement"]["sound"]
+        for told in (view, *view["takes"]):
+            if told["code"]:
+                told["message"] = loop_words(told["code"], edit.language)
     length_s = compiled.plain.duration
     begins_s = view["start_s"] if view and view["start_s"] is not None else length_s
     return {
