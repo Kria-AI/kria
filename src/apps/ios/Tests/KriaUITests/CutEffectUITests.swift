@@ -4,7 +4,10 @@ import XCTest
 /// (`CutEffectUITestFixture`). The T numbers are those of docs/pipelines/cut-effects-iphone.md.
 @MainActor
 final class CutEffectUITests: XCTestCase {
-    override func setUp() { continueAfterFailure = false }
+    override func setUp() {
+        continueAfterFailure = false
+        executionTimeAllowance = 300
+    }
 
     private func launch(_ flags: [String] = [], enabled: Bool = true, language: String? = nil, textSize: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
@@ -21,30 +24,46 @@ final class CutEffectUITests: XCTestCase {
 
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
-    /// Selects the clip and opens its Transition tab.
+    /// Selects the clip and opens its Transition tab. The timeline leaves out clips past its edge, so it is zoomed out first.
     private func openTransition(_ app: XCUIApplication, clip: Int) {
-        let wanted = element(app, "native-editor-clip-\(clip + 1)")
-        XCTAssertTrue(wanted.waitForExistence(timeout: 30))
-        for _ in 0..<8 where !wanted.isHittable { element(app, "native-editor-clip-1").swipeLeft() }
+        let first = element(app, "native-editor-clip-1"), wanted = element(app, "native-editor-clip-\(clip + 1)")
+        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        for _ in 0..<3 where !wanted.exists { first.pinch(withScale: 0.3, velocity: -1) }
+        XCTAssertTrue(wanted.waitForExistence(timeout: 5), "clip \(clip + 1) is on the timeline")
         wanted.tap()
         let button = app.buttons["native-editor-clip-transition"]
         XCTAssertTrue(button.waitForExistence(timeout: 10))
+        let tools = app.scrollViews.containing(.button, identifier: "native-editor-clip-transition").firstMatch
+        // Asking whether a button past the screen's edge can be tapped fails the test, so its frame is compared.
+        for _ in 0..<5 where !app.windows.firstMatch.frame.contains(button.frame) { tools.swipeLeft() }
         button.tap()
         XCTAssertTrue(element(app, "native-editor-clip-transition-cut").waitForExistence(timeout: 10))
     }
 
-    private func reveal(_ element: XCUIElement, in app: XCUIApplication, up: Bool = false) {
-        for _ in 0..<30 where !(element.exists && element.isHittable) {
-            app.coordinate(withNormalizedOffset: .init(dx: 0.04, dy: up ? 0.62 : 0.8))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.04, dy: up ? 0.8 : 0.62)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    /// Scrolls the panel until the middle of the element is in view. The drag stays at the panel's left edge, off its buttons
+    /// and switches, but inside the scroll view: the margin beside it scrolls nothing.
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(element.waitForExistence(timeout: 10), "\(element) is in the panel")
+        let panel = app.scrollViews["native-editor-clip-scroll"].firstMatch
+        for _ in 0..<20 {
+            let view = panel.frame, away = element.frame.midY - view.midY
+            if abs(away) < view.height * 0.35 { break }
+            let step = min(abs(away), view.height * 0.6) / view.height * (away > 0 ? 1 : -1)
+            let before = element.frame.midY
+            panel.coordinate(withNormalizedOffset: .init(dx: 0.02, dy: 0.5 + step / 2))
+                .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: .init(dx: 0.02, dy: 0.5 - step / 2)),
+                       withVelocity: .slow, thenHoldForDuration: 0.2)
+            // The end of the panel: the first or last rows never reach its middle.
+            if abs(element.frame.midY - before) < 2 { break }
         }
-        XCTAssertTrue(element.exists && element.isHittable, "\(element) is reachable")
+        XCTAssertTrue(element.isHittable, "\(element) is reachable")
     }
 
-    private func tap(_ id: String, in app: XCUIApplication, up: Bool = false) {
+    private func tap(_ id: String, in app: XCUIApplication) {
         let button = element(app, id)
-        _ = button.waitForExistence(timeout: 5)
-        reveal(button, in: app, up: up)
+        reveal(button, in: app)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, "\(id) can be tapped")
         button.tap()
     }
 
@@ -87,15 +106,15 @@ final class CutEffectUITests: XCTestCase {
         makeVersion(app)
         let use = element(app, "cut-effect-use")
         XCTAssertTrue(use.waitForExistence(timeout: 20), "a finished version waits to be used")
-        tap("cut-effect-compare", in: app, up: true)
+        tap("cut-effect-compare", in: app)
         XCTAssertTrue(element(app, "cut-effect-compare-video").waitForExistence(timeout: 20))
         shot(app, "cut-effect-compare-version")
         app.segmentedControls.buttons["Normal cut"].tap()
         let normal = NSPredicate(format: "identifier == 'cut-effect-compare-video' AND label == 'Normal cut'")
         XCTAssertTrue(app.descendants(matching: .any).matching(normal).firstMatch.waitForExistence(timeout: 20))
         XCTAssertFalse(element(app, "cut-effect-compare-failed").exists)
-        app.buttons["Close"].tap()
-        tap("cut-effect-use", in: app, up: true)
+        app.buttons["Close"].firstMatch.tap()
+        tap("cut-effect-use", in: app)
         XCTAssertTrue(use.waitForNonExistence(timeout: 10))
         shot(app, "cut-effect-used")
         reveal(app.switches["cut-effect-on"].firstMatch, in: app)
@@ -117,7 +136,7 @@ final class CutEffectUITests: XCTestCase {
         openTransition(app, clip: 2)
         makeVersion(app)
         XCTAssertTrue(element(app, "cut-effect-use").waitForExistence(timeout: 20))
-        tap("cut-effect-compare", in: app, up: true)
+        tap("cut-effect-compare", in: app)
         let video = element(app, "cut-effect-compare-video")
         XCTAssertTrue(video.waitForExistence(timeout: 30))
         let round = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -142,7 +161,7 @@ final class CutEffectUITests: XCTestCase {
         XCTAssertTrue(element(app, "cut-effect-make").waitForExistence(timeout: 10))
         tap("cut-effect-make", in: app)
         XCTAssertTrue(element(app, "cut-effect-use").waitForExistence(timeout: 20))
-        reveal(element(app, "cut-effect-use"), in: app, up: true)
+        reveal(element(app, "cut-effect-use"), in: app)
         shot(app, "cut-effect-german-large")
         reveal(element(app, "cut-effect-remove"), in: app)
     }
