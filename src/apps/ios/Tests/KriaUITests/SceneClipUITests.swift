@@ -154,7 +154,7 @@ final class SceneClipUITests: XCTestCase {
         // On a narrow phone the drag reaches the screen's edge, which scrolls the timeline on to the scene: go back 1 s.
         if currentSecond(app) >= 2 {
             let playhead = element(app, "native-editor-playhead").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            playhead.press(forDuration: 0.05, thenDragTo: playhead.withOffset(CGVector(dx: second, dy: 0)), withVelocity: 20, thenHoldForDuration: 0.3)
+            playhead.press(forDuration: 0.05, thenDragTo: playhead.withOffset(CGVector(dx: -second, dy: 0)), withVelocity: 20, thenHoldForDuration: 0.3)
         }
         XCTAssertLessThan(currentSecond(app), 2, "the playhead is on her own clip")
         let redrawn = NSPredicate { _, _ in zip(sceneColor, self.previewColor(app)).contains { abs($0 - $1) > 15 } }
@@ -222,7 +222,8 @@ final class SceneClipUITests: XCTestCase {
         let delete = app.buttons["native-editor-delete"]
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         let tools = app.scrollViews.containing(.button, identifier: "native-editor-delete").firstMatch
-        for _ in 0..<3 where !delete.isHittable { tools.swipeLeft() }
+        // Asking whether a button past the screen's edge can be tapped fails the test, so its frame is compared.
+        for _ in 0..<3 where !app.windows.firstMatch.frame.contains(delete.frame) { tools.swipeLeft() }
         delete.tap()
         waitForLengths(app, ["2.000"], "her next edit")
         XCTAssertTrue(save.isEnabled)
