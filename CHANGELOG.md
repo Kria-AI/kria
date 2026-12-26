@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.112.0] - 2026-12-26
+
+### Changed
+- fix(ios): the Editor splits a Talking video's captions like the finished video (KRI-1925) (#2932) <!-- release-pr: 2932 -->
+
 ## [0.92.111.0] - 2026-12-26
 
 ### Fixed
