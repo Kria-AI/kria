@@ -245,7 +245,6 @@ private final class RequestLog: @unchecked Sendable { var urls: [String] = [] }
             for layer in recipe.textLayers {
                 for run in layer.runs {
                     XCTAssertEqual(run.strokeWidth, 0, caseID)
-                    XCTAssertTrue(run.blurLayers.isEmpty, caseID)
                 }
             }
         }

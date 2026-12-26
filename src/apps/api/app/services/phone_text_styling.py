@@ -820,12 +820,29 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
         raise _style_decline(
             "The eligible fonts cannot draw all caption text. Choose another font."
         )
+    from app.pipeline.caption_legibility import LIGHT_INK_MIN_LUMINANCE, relative_luminance
+
+    fill = rule.get("color", "#FFFFFF")
+    outline_asked = "stroke_width" in rule
+    shadow_asked = "shadow_enabled" in rule
+    hybrid_default = (
+        relative_luminance(fill) >= LIGHT_INK_MIN_LUMINANCE
+        and not outline_asked
+        and not shadow_asked
+        and not (ask is not None and ask.box is not None)
+    )
+    legacy_outline = relative_luminance(fill) < LIGHT_INK_MIN_LUMINANCE or (
+        ask is not None and ask.box is not None
+    )
     resolved = replace(
         PhoneCaptionLook(),
         font_family=font,
-        outline_px=rule.get("stroke_width", DEFAULT_STROKE_WIDTH),
-        shadow_enabled=rule.get("shadow_enabled", DEFAULT_SHADOW_ENABLED),
-        text_color=rule.get("color", "#FFFFFF"),
+        outline_px=rule.get("stroke_width", 4 if legacy_outline else DEFAULT_STROKE_WIDTH),
+        shadow_enabled=(
+            True if hybrid_default else rule.get("shadow_enabled", DEFAULT_SHADOW_ENABLED)
+        ),
+        shadow_style="caption_hybrid_f_mid" if hybrid_default else None,
+        text_color=fill,
         max_width_frac=0.68,
         shape_text=True,
     )
@@ -869,7 +886,13 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
                 size_px=resolved.text_size_px,
                 color=resolved.text_color,
                 stroke_width=resolved.outline_px,
-                shadow_enabled=resolved.shadow_enabled,
+                # Placement measures the glyph block. Treatment F's bloom is paint, not a
+                # keep-out, so an unasked caption stays centred and low beside a corner face.
+                shadow_enabled=(
+                    False
+                    if str(resolved.shadow_style or "").startswith("caption_hybrid_f_")
+                    else resolved.shadow_enabled
+                ),
                 max_width_frac=0.68,
                 effect="pop-in",
                 source_params={
@@ -966,6 +989,17 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
                 }
                 if policy.get("_background_frames"):
                     resolved = _auto_caption_colour(resolved, policy)
+                    if (
+                        relative_luminance(resolved.text_color) < LIGHT_INK_MIN_LUMINANCE
+                        and resolved.shadow_style
+                        and str(resolved.shadow_style).startswith("caption_hybrid_f_")
+                    ):
+                        resolved = replace(
+                            resolved,
+                            shadow_style=None,
+                            shadow_enabled=DEFAULT_SHADOW_ENABLED,
+                            scrim=None,
+                        )
             if ask is not None:
                 over_face = _caption_over_face(row, rows, policy.get("_face_boxes") or [], canvas)
     resolved, over_face = _apply_caption_shape(resolved, ask, over_face, cues, canvas)
@@ -1329,6 +1363,12 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
     # 2. Every drawn line, where it is finally drawn, against what is behind it while it is up.
     contrast: float | None = None
     measured = 0
+    cue_luma: list[
+        tuple[int, dict, tuple[float, float, float, float], float | None, float | None]
+    ] = []
+    track_means: list[float] = []
+    track_p75: float | None = None
+    luma_samples = 0
     for index, cue in enumerate(legibility.visible_cues(out_cues)):
         if not str(cue.get("text") or "").strip():
             continue
@@ -1349,6 +1389,15 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
         if value is not None:
             measured += 1
             contrast = value if contrast is None else min(contrast, value)
+        luma = legibility.mean_and_p75_luminance(box, under)
+        mean_luma = p75_luma = None
+        if luma is not None:
+            mean_luma, p75_luma = luma
+            luma_samples += 1
+            track_means.append(mean_luma)
+            track_p75 = p75_luma if track_p75 is None else max(track_p75, p75_luma)
+        cue_luma.append((index, cue, box, mean_luma, p75_luma))
+    track_mean = (sum(track_means) / len(track_means)) if track_means else None
     # 3. The treatment the worst line needs.
     explicit = policy.get("_caption_explicit") or {}
     treatment = legibility.choose_treatment(
@@ -1360,10 +1409,80 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
         contrast=contrast,
         outline_asked=bool(explicit.get("outline")),
         shadow_asked=bool(explicit.get("shadow")),
+        mean_luma=track_mean,
+        p75_luma=track_p75,
     )
     treated = base
     after = contrast
-    if treatment.kind == "outline":
+    cue_tiers: list[dict] = []
+    if treatment.kind == "shadow_hybrid_f":
+        previous_tier = None
+        stamped = []
+        by_id = {id(cue): i for i, cue in enumerate(out_cues)}
+        for index, cue, box, mean_luma, p75_luma in cue_luma:
+            if mean_luma is None:
+                tier = "mid"
+            else:
+                tier = legibility.classify_luma_tier(
+                    mean_luma, p75_luma or mean_luma, previous_tier
+                )
+            previous_tier = tier
+            y_frac = (box[1] + box[3]) / 2
+            scrim = legibility.caption_hybrid_f_scrim(y_frac) if tier == "bright" else None
+            cue_id = cue.get("id") if isinstance(cue.get("id"), str) else f"native-caption-{index}"
+            stamped_cue = {
+                **cue,
+                "id": cue_id,
+                "shadow_style": f"caption_hybrid_f_{tier}",
+                "stroke_width": 0,
+            }
+            if scrim is not None:
+                stamped_cue["scrim"] = scrim
+            else:
+                stamped_cue.pop("scrim", None)
+            cue_tiers.append(
+                {
+                    "cue": cue_id,
+                    "shadow_tier": tier,
+                    "scrim_enabled": scrim is not None,
+                    "mean_luma": None if mean_luma is None else round(mean_luma, 3),
+                    "p75_luma": None if p75_luma is None else round(p75_luma, 3),
+                }
+            )
+            # Match the original cue in out_cues (visible_cues may split hidden spans).
+            replaced = False
+            for out_index, original in enumerate(out_cues):
+                same_id = original.get("id") == cue.get("id") and cue.get("id") is not None
+                same_span = (
+                    original.get("text") == cue.get("text")
+                    and float(original.get("start_s", 0)) == float(cue.get("start_s", 0))
+                    and float(original.get("end_s", 0)) == float(cue.get("end_s", 0))
+                )
+                if same_id or same_span:
+                    out_cues[out_index] = {**original, **stamped_cue}
+                    replaced = True
+                    break
+            if not replaced:
+                stamped.append(stamped_cue)
+        del by_id, stamped
+        track_tier = treatment.shadow_tier or "mid"
+        cue_tier_names = {row["shadow_tier"] for row in cue_tiers}
+        # Persist a track scrim only when every measured cue is bright. Mixed
+        # tracks keep scrim on the bright cues alone so dark/mid lines stay clear.
+        track_scrim = (
+            legibility.caption_hybrid_f_scrim(base.position_y_frac)
+            if cue_tier_names == {"bright"}
+            else None
+        )
+        treated = replace(
+            base,
+            outline_px=0,
+            stroke_color=None,
+            shadow_enabled=True,
+            shadow_style=f"caption_hybrid_f_{track_tier}",
+            scrim=track_scrim,
+        )
+    elif treatment.kind == "outline":
         treated = replace(
             base, outline_px=treatment.outline_px, stroke_color=treatment.stroke_color
         )
@@ -1377,6 +1496,8 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
             shadow_enabled=True,
             shadow_color=treatment.shadow_color,
             shadow_opacity=treatment.shadow_opacity,
+            shadow_style=None,
+            scrim=None,
         )
     if overrides != (base.line_overrides or {}):
         treated = replace(treated, line_overrides=overrides)
@@ -1386,8 +1507,14 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
         "contrast_before": None if contrast is None else round(contrast, 2),
         "contrast_after": None if after is None else round(after, 2),
         "treatment": treatment.kind,
+        "shadow_tier": treatment.shadow_tier,
+        "scrim_enabled": treatment.scrim_enabled,
+        "mean_luma": None if track_mean is None else round(track_mean, 3),
+        "p75_luma": None if track_p75 is None else round(track_p75, 3),
+        "cue_tiers": cue_tiers,
         "frames": len(frames),
         "lines_measured": measured,
+        "luma_samples": luma_samples,
         "pictures": len(pictures),
         "moved": moved,
         "hidden": hidden,
@@ -1396,6 +1523,7 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
         record_pipeline_event("text", "caption_legibility", receipt)
     policy["_caption_legibility_receipt"] = receipt
     policy["caption_look"] = policy["_caption_look_treated"] = treated
+    policy["_caption_treated_cues"] = out_cues
     return treated, out_cues
 
 
@@ -1426,13 +1554,18 @@ def _apply_caption_shape(resolved, ask, over_face: bool, cues: list[dict], canva
     if ask.box is not None:
         # No colour asked: black or white, whichever reads on her box (black on light grey).
         fill = ask.color or _readable_on(ask.box)
-        updates.update(text_color=fill, outline_px=0, shadow_enabled=False, box_color=ask.box)
+        updates.update(
+            text_color=fill,
+            outline_px=0,
+            shadow_enabled=False,
+            shadow_style=None,
+            scrim=None,
+            box_color=ask.box,
+        )
         if _contrast(fill, ask.box) < _CAPTION_BOX_MIN_CONTRAST:
             # Her colour stays hers (KRI-1177) but would vanish into her box ("white captions in
             # a light grey box"): an outline in the ink that reads on the box keeps it legible.
-            from app.pipeline.phone_captions import _CAPTION_OUTLINE_PX
-
-            updates.update(outline_px=_CAPTION_OUTLINE_PX, stroke_color=_readable_on(ask.box))
+            updates.update(outline_px=4, stroke_color=_readable_on(ask.box))
         if ask.size is None:
             updates["text_size_px"] = 64
         policy["_caption_shape"] = {"words": words, "box": ask.box}
@@ -1725,14 +1858,34 @@ def generation_persisted_cues(cues: list[dict]) -> list[dict]:
     switch off, no dense picture): ``cues`` itself, unchanged."""
     policy = _POLICY.get() or {}
     hidden = policy.get("_caption_hidden") or {}
-    if not hidden:
+    treated = {
+        cue["id"]: cue
+        for cue in policy.get("_caption_treated_cues") or []
+        if isinstance(cue, dict) and isinstance(cue.get("id"), str)
+    }
+    if not hidden and not treated:
         return cues
-    return [
-        {**cue, "hidden_spans": hidden[cue["id"]]}
-        if isinstance(cue, dict) and isinstance(cue.get("id"), str) and cue["id"] in hidden
-        else cue
-        for cue in cues
-    ]
+    persisted = []
+    for cue in cues:
+        if not isinstance(cue, dict):
+            persisted.append(cue)
+            continue
+        row = dict(cue)
+        cue_id = row.get("id") if isinstance(row.get("id"), str) else None
+        source = treated.get(cue_id) if cue_id else None
+        if source is not None:
+            if source.get("shadow_style") is not None:
+                row["shadow_style"] = source["shadow_style"]
+            if source.get("stroke_width") is not None:
+                row["stroke_width"] = source["stroke_width"]
+            if source.get("scrim") is not None:
+                row["scrim"] = source["scrim"]
+            elif "scrim" in row and source.get("shadow_style"):
+                row.pop("scrim", None)
+        if cue_id and cue_id in hidden:
+            row["hidden_spans"] = hidden[cue_id]
+        persisted.append(row)
+    return persisted
 
 
 def generation_caption_cues(cues: list[dict], *, language: str | None = None) -> list[dict]:
@@ -1837,7 +1990,13 @@ def remember_caption_bounds(layers, *, canvas):
                             "font_family": look.font_family,
                             "text": " ".join(run.text for run in layer.runs),
                             "stroke_width": look.outline_px,
-                            "shadow_enabled": look.shadow_enabled,
+                            "shadow_enabled": (
+                                False
+                                if str(getattr(look, "shadow_style", None) or "").startswith(
+                                    "caption_hybrid_f_"
+                                )
+                                else look.shadow_enabled
+                            ),
                         },
                         (
                             min(b[0] for b in ink) / canvas.width,
@@ -2784,6 +2943,8 @@ def generation_style_fields() -> dict:
                     if look.shadow_opacity is not None
                     else {}
                 ),
+                **({"shadow_style": look.shadow_style} if look.shadow_style is not None else {}),
+                **({"scrim": look.scrim} if look.scrim is not None else {}),
                 **({"line_overrides": look.line_overrides} if look.line_overrides else {}),
             },
         )

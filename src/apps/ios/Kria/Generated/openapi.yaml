@@ -4052,6 +4052,13 @@
             "title": "Rhythm Layout",
             "type": "object"
           },
+          "scrim": {
+            "additionalProperties": true,
+            "default": null,
+            "nullable": true,
+            "title": "Scrim",
+            "type": "object"
+          },
           "shadow_color": {
             "default": null,
             "nullable": true,
@@ -4065,6 +4072,13 @@
             "nullable": true,
             "title": "Shadow Opacity",
             "type": "number"
+          },
+          "shadow_style": {
+            "default": null,
+            "maxLength": 40,
+            "nullable": true,
+            "title": "Shadow Style",
+            "type": "string"
           },
           "stroke_color": {
             "default": null,

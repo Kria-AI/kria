@@ -669,6 +669,9 @@ import KriaMediaEngine
         let left = layer.runs.map(\.x).min() ?? 0
         XCTAssertEqual(left - box.left, 0.40 * size, accuracy: 0.001, "padding x")
         XCTAssertEqual(layer.runs.first?.fill, TextInk(red: 0, green: 0, blue: 0, alpha: 1))
+        XCTAssertEqual(layer.runs.first?.strokeWidth, 8, "boxed captions keep the previous editor stroke fallback")
+        XCTAssertNil(layer.scrim)
+        XCTAssertNotEqual(layer.srgbBlend, true)
         let plain = try shapedCaptionLayers(shape: nil, appearance: ["highlight_spoken_word": .bool(false)])
         XCTAssertNil(plain[0].background)
     }
@@ -2265,5 +2268,158 @@ import KriaMediaEngine
         let enlarged = try compiler.compile(document: session.document, clips: session.timelineClips,
             items: session.timelineItems, sources: [2: source])
         XCTAssertEqual(enlarged.recipe.textLayers.first?.runs.first?.fontSize, 1200)
+    }
+
+    func testDefaultCaptionsUseTreatmentFZeroStrokeAndThreeLayerShadows() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence")], captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "One more game")])
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let layer = try XCTUnwrap(try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers.first)
+        let run = try XCTUnwrap(layer.runs.first)
+        XCTAssertEqual(run.strokeWidth, 0)
+        XCTAssertEqual(run.blurLayers.count, 3)
+        XCTAssertEqual(run.blurLayers[0].sigma, 28)
+        XCTAssertEqual(run.blurLayers[1].sigma, 10)
+        XCTAssertEqual(run.blurLayers[2].sigma, 2.2)
+        XCTAssertEqual(layer.srgbBlend, true)
+        XCTAssertNil(layer.scrim)
+    }
+
+    func testBrightCaptionCueGetsTheMirroredBottomScrim() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence"), "appearance": .object([
+                "position_y_frac": .number(0.78),
+                "shadow_style": .string("caption_hybrid_f_bright"),
+            ])],
+            captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "Snow light", raw: [
+                "shadow_style": .string("caption_hybrid_f_bright"),
+            ])])
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let layer = try XCTUnwrap(try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers.first)
+        XCTAssertEqual(layer.srgbBlend, true)
+        let scrim = try XCTUnwrap(layer.scrim)
+        XCTAssertEqual(scrim.top, 0.60 * 1920, accuracy: 0.5)
+        XCTAssertEqual(scrim.height, 0.40 * 1920, accuracy: 0.5)
+        XCTAssertEqual(scrim.stops.last?.color.alpha ?? -1, 0.18, accuracy: 0.001)
+        XCTAssertEqual(layer.runs.first?.blurLayers.first?.color.alpha ?? 0, 77.0 / 255, accuracy: 0.001)
+    }
+
+    func testExplicitCaptionStrokeIsKept() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence"), "stroke_width": .number(4)],
+            captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "One more game")])
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let run = try XCTUnwrap(try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers.first?.runs.first)
+        XCTAssertEqual(run.strokeWidth, 8)
+    }
+
+    func testDarkInkCaptionsKeepThePreviousStrokeFallback() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence"), "color": .string("#000000")],
+            captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "One more game")])
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let layer = try XCTUnwrap(try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers.first)
+        let run = try XCTUnwrap(layer.runs.first)
+        XCTAssertEqual(run.strokeWidth, 8)
+        XCTAssertEqual(run.blurLayers.count, 1)
+        XCTAssertNil(layer.scrim)
+        XCTAssertNotEqual(layer.srgbBlend, true)
+    }
+
+    func testMixedCueTiersKeepTheBrightScrimOffDarkAndMidCues() throws {
+        let (source, clip) = talkingSource(duration: 6)
+        let brightScrim: JSONValue = .object([
+            "top_frac": .number(0.60),
+            "bottom_frac": .number(1.0),
+            "color": .string("#0B0E12"),
+            "opacity": .number(0.18),
+            "stops": .array([
+                .array([.number(0), .number(0)]),
+                .array([.number(0.5), .number(0.12)]),
+                .array([.number(1), .number(0.18)]),
+            ]),
+        ])
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 6)],
+            captionMeta: ["style": .string("sentence"), "appearance": .object([
+                "position_y_frac": .number(0.78),
+                "shadow_style": .string("caption_hybrid_f_bright"),
+                "scrim": brightScrim,
+            ])],
+            captionCues: [
+                .init(id: "dark", startS: 0.2, endS: 1.8, text: "Night street", raw: [
+                    "shadow_style": .string("caption_hybrid_f_dark"),
+                ]),
+                .init(id: "mid", startS: 1.8, endS: 3.4, text: "Busy crowd", raw: [
+                    "shadow_style": .string("caption_hybrid_f_mid"),
+                ]),
+                .init(id: "bright", startS: 3.4, endS: 5.0, text: "Bright sky", raw: [
+                    "shadow_style": .string("caption_hybrid_f_bright"),
+                    "scrim": brightScrim,
+                ]),
+            ])
+        let items = [
+            NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "dark"), start: 0.2, end: 1.8),
+            NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "mid"), start: 1.8, end: 3.4),
+            NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "bright"), start: 3.4, end: 5.0),
+        ]
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let layers = try compiler.compile(document: document, clips: [clip], items: items, sources: [0: source], deviceCaptions: true).recipe.textLayers
+            .filter { $0.id.hasPrefix("caption-") }
+        XCTAssertEqual(layers.count, 3)
+        XCTAssertNil(layers[0].scrim)
+        XCTAssertNil(layers[1].scrim)
+        let scrim = try XCTUnwrap(layers[2].scrim)
+        XCTAssertEqual(scrim.stops.last?.color.alpha ?? -1, 0.18, accuracy: 0.001)
+        XCTAssertEqual(layers[0].runs.first?.blurLayers.first?.sigma ?? 0, 24, accuracy: 0.001)
+        XCTAssertEqual(layers[1].runs.first?.blurLayers.first?.sigma ?? 0, 28, accuracy: 0.001)
+        XCTAssertTrue(layers.allSatisfy { $0.srgbBlend == true })
+    }
+
+    func testShadowOffCaptionsSkipTreatmentF() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence"), "shadow_enabled": .bool(false), "appearance": .object([
+                "shadow_style": .string("caption_hybrid_f_bright"),
+            ])],
+            captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "One more game")])
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let layer = try XCTUnwrap(try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers.first)
+        XCTAssertTrue(layer.runs.first?.blurLayers.isEmpty ?? false)
+        XCTAssertNil(layer.scrim)
+        XCTAssertNotEqual(layer.srgbBlend, true)
+    }
+
+    func testTreatmentFShadowsScaleWithCanvasWidth() throws {
+        let cases: [(Double, Double)] = [(720, 720.0 / 1080.0), (1080, 1), (2160, 2), (1920, 1920.0 / 1080.0)]
+        for (width, scale) in cases {
+            let mid = NativeEditorRenderCompiler.captionHybridFShadows(tier: "mid", canvasWidth: width)
+            XCTAssertEqual(mid[0].sigma, 28 * scale, accuracy: 0.001)
+            XCTAssertEqual(mid[1].sigma, 10 * scale, accuracy: 0.001)
+            XCTAssertEqual(mid[2].sigma, 2.2 * scale, accuracy: 0.001)
+            XCTAssertEqual(mid[0].dy, 4 * scale, accuracy: 0.001)
+            XCTAssertEqual(mid[1].dy, 2 * scale, accuracy: 0.001)
+            XCTAssertEqual(mid[2].dy, 1 * scale, accuracy: 0.001)
+            XCTAssertEqual(mid[0].dx, 0, accuracy: 0.001)
+        }
+
+        let (source, clip) = talkingSource(duration: 4)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence")], captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "One more game")],
+            orientation: "landscape")
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let run = try XCTUnwrap(try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers.first?.runs.first)
+        let landscapeScale = 1920.0 / 1080.0
+        XCTAssertEqual(run.blurLayers[0].sigma, 28 * landscapeScale, accuracy: 0.001)
+        XCTAssertEqual(run.blurLayers[0].dy, 4 * landscapeScale, accuracy: 0.001)
     }
 }
