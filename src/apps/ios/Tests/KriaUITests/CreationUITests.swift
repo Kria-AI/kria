@@ -4508,7 +4508,10 @@ final class CreationUITests: XCTestCase {
         openSubmissionChat("Chat 2", in: app)
         let second = "Another chat still sends \(Int.random(in: 100000...999999))"
         replaceSubmissionText(second, in: composer, app: app)
-        XCTAssertTrue(app.buttons["chat-send-message"].isEnabled, "another chat's Send stays on")
+        // A chat with nothing waiting sends; when it does not, the button's UI-test value names the term holding it.
+        let otherSend = app.buttons["chat-send-message"]
+        XCTAssertTrue(eventually(timeout: 3) { otherSend.isEnabled },
+                      "another chat's Send stays on; held by: \(otherSend.value as? String ?? "?")")
         // Back online: the waiting message goes on its own, once.
         XCUIDevice.shared.press(.home)
         app.activate()

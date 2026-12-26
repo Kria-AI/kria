@@ -192,6 +192,14 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     /// A held post the server refused or never confirmed, for the chat to explain.
     @Published private(set) var problems: [UUID: String] = [:]
 
+    /// A card answer (song range, moments, mark) the server refused on a re-send: the card says why, as Send does.
+    struct RefusedAnswer: Equatable {
+        let context: ChatSendResponseContext
+        let error: APIError
+    }
+    /// KRI-1841 follow-up: before this, Retry on a refused song-range answer reset the card with no reason.
+    @Published private(set) var refusedAnswers: [UUID: RefusedAnswer] = [:]
+
     private let drafts: ChatDraftStore
     private let uploads: HeldSendUploads
     private let api: KriaAPIClient
@@ -253,6 +261,8 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     }
 
     func takeProblem(projectID: UUID) -> String? { problems.removeValue(forKey: projectID) }
+
+    func takeRefusedAnswer(projectID: UUID) -> RefusedAnswer? { refusedAnswers.removeValue(forKey: projectID) }
 
     /// Saves `receipt` as held on the uploads now pending for `projectID`. Nothing is posted until they are in.
     @discardableResult
