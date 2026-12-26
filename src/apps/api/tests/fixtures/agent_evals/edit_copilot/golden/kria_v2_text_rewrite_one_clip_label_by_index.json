@@ -230,5 +230,5 @@
     "case": "rewrite_one_clip_label_by_index",
     "lane": "kria_v2_text"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "1d71de70ea6ed934"
 }

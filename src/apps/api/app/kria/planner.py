@@ -1617,6 +1617,32 @@ def adapt_creator_action(
     )
 
 
+def _pin_glossary_asks(
+    strategy: dict[str, Any],
+    creator_text: str | None,
+    thread_events: Sequence[Any],
+) -> dict[str, Any]:
+    """Pin the creator's burst and transition asks onto the strategy before approval."""
+
+    from app.pipeline.transitions import creator_turn_text, glossary_pins_from_turns
+
+    turns = [text for event in thread_events if (text := creator_turn_text(event))]
+    if creator_text:
+        turns.append(creator_text)
+    asked, burst = glossary_pins_from_turns(turns)
+    pinned = dict(strategy)
+    # A re-plan that does not restate the ask keeps the pin already on the strategy.
+    if burst is True or (burst is None and strategy.get("pacing_curve") == "clustered_burst"):
+        pinned["pacing_curve"] = "clustered_burst"
+    elif burst is False:
+        pinned.pop("pacing_curve", None)
+    if asked is True or (asked is None and strategy.get("transition_creator_asked") is True):
+        pinned["transition_creator_asked"] = True
+    elif asked is False:
+        pinned.pop("transition_creator_asked", None)
+    return pinned
+
+
 def _full_creator_request(rows: list[CreationThreadEvent], *, current_message: str) -> str | None:
     """Return complete chronological user instruction text or fail closed.
 
@@ -9071,6 +9097,9 @@ async def _gate_unresolved_choices(
         strategy = {**strategy, "skipped_title_asks": list(skipped_title_asks)}
     elif "skipped_title_asks" in strategy:
         strategy = {key: value for key, value in strategy.items() if key != "skipped_title_asks"}
+    pinned = _pin_glossary_asks(strategy, creator_text, thread_events)
+    if pinned != strategy:
+        strategy = pinned
     if approved_copy or strategy != arguments.get("strategy"):
         strategy = {**strategy, **approved_copy}
         apply_intent = apply_intent.model_copy(

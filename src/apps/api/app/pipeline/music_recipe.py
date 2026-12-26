@@ -215,6 +215,9 @@ def generate_music_recipe(
         "interstitials": [],
         "required_clips_min": req_min,
         "required_clips_max": req_max,
+        "glossary": __import__(
+            "app.pipeline.glossary", fromlist=["glossary_stamp"]
+        ).glossary_stamp(),
     }
     return recipe
 

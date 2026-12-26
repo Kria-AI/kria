@@ -49,5 +49,5 @@
     "source": "hand_authored_golden",
     "case": "set_text_timing one-bound patch"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "3c6f53b18ceb56fb"
 }

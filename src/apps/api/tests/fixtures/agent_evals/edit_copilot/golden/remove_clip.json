@@ -60,5 +60,5 @@
     "source": "hand_authored_golden",
     "case": "remove_clip by ordinal and moment"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "ff64c65084c64600"
 }

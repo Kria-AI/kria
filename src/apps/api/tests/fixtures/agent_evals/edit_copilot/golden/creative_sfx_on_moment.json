@@ -86,5 +86,5 @@
     "source": "hand_authored_golden",
     "case": "SFX chosen from catalog by slot moment, placed on the matching beat mark"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "49e4545472ee858c"
 }

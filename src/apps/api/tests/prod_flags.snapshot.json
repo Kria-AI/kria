@@ -525,6 +525,10 @@
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
     },
+    "glossary_pacing_curves_enabled": {
+      "source": "default",
+      "value": true
+    },
     "guided_auto_design_enabled": {
       "source": "default",
       "value": true

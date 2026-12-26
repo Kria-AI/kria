@@ -164,6 +164,7 @@ def test_prompt_without_a_song_preserves_base_under_editorial_skills(
 
     prompt = _render(_input().model_copy(update={"brief_enabled": brief}))
 
+    glossary = load_skill("design-glossary-montage") + "\n\n"
     skills = (
         load_skill("edit-story")
         + "\n\n"
@@ -172,10 +173,10 @@ def test_prompt_without_a_song_preserves_base_under_editorial_skills(
         + load_skill("meaningful-moment")
         + "\n\n"
     )
-    assert prompt.startswith(skills)
+    assert prompt.startswith(glossary + skills)
     # The chat-language line (model-owned reply language) follows the unchanged base.
     line = conversation_language_line(None)
-    base_prompt = prompt.removeprefix(skills).removesuffix(f"\n\n{line}\n") + "\n"
+    base_prompt = prompt.removeprefix(glossary + skills).removesuffix(f"\n\n{line}\n") + "\n"
     assert (
         hashlib.sha256(base_prompt.encode()).hexdigest()
         == PRE_CHANGE_PROMPT_SHA[(clip_intents, brief)]

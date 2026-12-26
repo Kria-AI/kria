@@ -43,12 +43,12 @@ def test_valid_id_kept() -> None:
 def test_hallucinated_id_falls_back_to_default() -> None:
     raw = json.dumps({"style_set_id": "totally-made-up", "rationale": "x"})
     out = _agent().parse(raw, _input())
-    assert out.style_set_id == "default"
+    assert out.style_set_id == "kria_clean"
 
 
 def test_empty_id_falls_back() -> None:
     out = _agent().parse(json.dumps({"style_set_id": ""}), _input())
-    assert out.style_set_id == "default"
+    assert out.style_set_id == "kria_clean"
 
 
 def test_invalid_json_raises() -> None:

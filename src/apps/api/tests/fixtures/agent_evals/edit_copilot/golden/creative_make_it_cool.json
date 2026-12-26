@@ -152,5 +152,5 @@
     "source": "hand_authored_golden",
     "case": "9-op creative bundle (exercises the raised 12-op cap): beat-timed text + moment-matched SFX, no clip mutations mixed in"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "8c9fec5e58fbc79f"
 }

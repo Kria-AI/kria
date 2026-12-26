@@ -25,7 +25,7 @@ from app.agents._runtime import Agent, AgentSpec, SchemaError
 from app.pipeline.prompt_loader import load_prompt
 from app.pipeline.style_sets import list_style_sets
 
-_DEFAULT_SET_ID = "default"
+_DEFAULT_SET_ID = "kria_clean"
 
 # The candidate set lines default to every agentic set in the style-sets file.
 AGENTIC_STYLE_SELECTOR_PROMPT_SOURCES: tuple[str, ...] = (

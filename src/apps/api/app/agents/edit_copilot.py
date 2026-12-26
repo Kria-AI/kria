@@ -203,22 +203,32 @@ log = structlog.get_logger()
 # (both directions, one or many photos) and the TIMED OVERLAY block prints timed_overlay_photos;
 # only where the snapshot offers the `timed_overlay` family, so every other prompt is
 # byte-identical.
+# v148: the format's design-glossary skill is appended to rules_prompt.
 # v148 (KRI-1822): request_cutaway {quote, said_at_s?, idea?} offers a silent clip over quoted
 # words (GENERATED CLIPS FROM CHAT, prompts/edit_copilot_ops/cutaway_chat.txt), printed only
 # where the snapshot offers the `cutaway` family, so every other prompt is byte-identical.
+# v149 combines the glossary skill with the cutaway offer.
 # v149 (KRI-1848): CLIP SLOTS lists the clips on screen as `position=k/N slot_index=i
 # [last=true]` and names removed rows once, so every prompt with clips changes.
-# v150 (KRI-1848 PR C): CORRECTIONS — undo_last_edit may lead an ops list ("no, not that, do X"),
-# only when the creator clearly rejects the change just made and can_undo_last_turn is true.
-# v151 (KRI-1891): SPOKEN WORDS lists recording seconds for chat clips, so a repeated
+# v150 combines the glossary skill, the cutaway offer, and CLIP SLOTS.
+# v150 on main (KRI-1848 PR C): CORRECTIONS — undo_last_edit may lead an ops list
+# ("no, not that, do X"), only when the creator clearly rejects the change just made
+# and can_undo_last_turn is true.
+# v151 combines the glossary skill, the cutaway offer, CLIP SLOTS, and CORRECTIONS.
+# v151 on main (KRI-1891): SPOKEN WORDS lists recording seconds for chat clips, so a repeated
 # passage after a pause cut is timed on the recording, not the cut-video caption clock.
-# v151 combines KRI-1848 PR C and KRI-1891.
-# v152 (KRI-1844): CAPTION LINE SIZE AND PLACE teaches patch_caption_line "position_y_delta" (a
-# step from where the captions sit, -0.30..0.30, up negative; "a little" = 0.05), so "a little
-# up" is never guessed as an absolute height. Printed only where the snapshot shows
-# `caption_line_placement: available`, so every other prompt is byte-identical.
-# v153: caption_clips selects complete sentences from the current picture cuts.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-24-v153"
+# v152 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS, and SPOKEN WORDS.
+# v152 on main (KRI-1844): CAPTION LINE SIZE AND PLACE teaches patch_caption_line
+# "position_y_delta" (a step from where the captions sit, -0.30..0.30, up negative;
+# "a little" = 0.05), so "a little up" is never guessed as an absolute height.
+# Printed only where the snapshot shows `caption_line_placement: available`,
+# so every other prompt is byte-identical.
+# v153 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS,
+# SPOKEN WORDS, and the caption step.
+# v153 on main: caption_clips selects complete sentences from the current picture cuts.
+# v154 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS,
+# SPOKEN WORDS, the caption step, and caption_clips.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-24-v154"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -4793,6 +4803,11 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 "inventing details. Do not research, add, stage, save or render anything, "
                 "and do not claim that you did.\n"
             )
+        from app.agents._skills import load_skill  # noqa: PLC0415
+        from app.pipeline.glossary import glossary_available, skill_for_context  # noqa: PLC0415
+
+        if glossary_available():
+            prompt += "\n\n" + load_skill(skill_for_context(input.variant_snapshot))
         return prompt
 
     def turn_prompt(self, input: EditCopilotInput) -> str:  # noqa: A002

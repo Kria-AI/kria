@@ -502,6 +502,9 @@ def title_look_rows(
     for index, text in enumerate(lines):
         kind, look = _line_look(index, text, ask)
         base = narrated_title_placement(text, canvas=canvas, explicit=True)
+        # The title look names its own face and asks for the high-visibility
+        # shadow. Drop the default shadow-off so that named face keeps it.
+        base.pop("shadow_enabled", None)
         element = TextElement(
             id=title_mod.TALKING_TITLE_ELEMENT_ID
             if index == 0

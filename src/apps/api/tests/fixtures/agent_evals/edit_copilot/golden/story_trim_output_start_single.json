@@ -36,5 +36,5 @@
     "source": "hand_authored_golden",
     "case": "unqualified single-clip language uses assembled output trim"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "d1ed3989e834dbf7"
 }

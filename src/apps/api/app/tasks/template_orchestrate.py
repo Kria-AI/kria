@@ -3672,7 +3672,10 @@ def _build_single_pass_spec(
     Unknown vocabulary falls back to "none" — silent degrade to hard-cut
     is the right failure mode here (matches multi-pass behavior).
     """
-    from app.pipeline.transitions import translate_transition  # noqa: PLC0415
+    from app.pipeline.transitions import (  # noqa: PLC0415
+        coerce_recipe_transition,
+        translate_transition,
+    )
 
     inputs: list[SinglePassInput] = []
     # ``transitions`` is appended alongside ``inputs`` so the invariant
@@ -3696,7 +3699,10 @@ def _build_single_pass_spec(
                 transitions.append("none")
                 transition_durations_s.append(None)
             else:
-                raw_transition = str(step.slot.get("transition_in", "none"))
+                raw_transition = coerce_recipe_transition(
+                    str(step.slot.get("transition_in", "none")),
+                    creator_asked=bool(step.slot.get("transition_creator_asked")),
+                )
                 transitions.append(translate_transition(raw_transition))
                 raw_duration = step.slot.get("transition_duration_s")
                 transition_durations_s.append(
@@ -3797,6 +3803,79 @@ def _build_single_pass_spec(
     )
 
 
+def _job_transition_creator_asked(job_id: str | None) -> bool:
+    """Read the transition ask the planner pinned on the job's strategy."""
+    if not job_id:
+        return False
+    raw_id = str(job_id).split("#", 1)[0]
+    try:
+        job_uuid = uuid.UUID(raw_id)
+    except (ValueError, TypeError, AttributeError):
+        return False
+    try:
+        with _sync_session() as db:
+            job = db.get(Job, job_uuid)
+            candidates = (job.all_candidates or {}) if job is not None else {}
+    except Exception:
+        log.warning("transition_ask_lookup_failed", job_id=raw_id)
+        return False
+    if candidates.get("transition_creator_asked") is True:
+        return True
+    strategy = candidates.get("creator_strategy")
+    if isinstance(strategy, dict) and strategy.get("transition_creator_asked") is True:
+        return True
+    # Standalone template jobs have no chat strategy. Their input values are
+    # place and subject fields, not creator transition asks.
+    from app.pipeline.transitions import creator_turn_text
+
+    # Chat jobs can reach this renderer without the pin copied onto the row.
+    # The owning thread still has the creator's words.
+    try:
+        from sqlalchemy import select
+
+        from app.models import CreationThread, CreationThreadEvent
+
+        with _sync_session() as db:
+            thread = db.execute(
+                select(CreationThread).where(CreationThread.active_job_id == job_uuid)
+            ).scalar_one_or_none()
+            if thread is None:
+                return False
+            rows = (
+                db.execute(
+                    select(CreationThreadEvent)
+                    .where(
+                        CreationThreadEvent.thread_id == thread.id,
+                        CreationThreadEvent.role == "user",
+                    )
+                    .order_by(CreationThreadEvent.sequence)
+                )
+                .scalars()
+                .all()
+            )
+    except Exception:
+        log.warning("transition_ask_thread_lookup_failed", job_id=raw_id)
+        return False
+    from app.pipeline.transitions import glossary_pins_from_turns
+
+    turns = [
+        text
+        for row in rows
+        if (text := creator_turn_text(("user", row.payload or {}, row.event_type, row.content)))
+    ]
+    asked, _burst = glossary_pins_from_turns(turns)
+    return asked is True
+
+
+def _stamp_transition_ask(steps: list, job_id: str | None) -> None:
+    if not _job_transition_creator_asked(job_id):
+        return
+    for step in steps:
+        slot = getattr(step, "slot", None)
+        if isinstance(slot, dict):
+            slot["transition_creator_asked"] = True
+
+
 def _assemble_clips(
     steps: list,
     clip_id_to_local: dict[str, str],
@@ -3843,7 +3922,10 @@ def _assemble_clips(
 
     When EVAL_HARNESS_ENABLED, preserves per-slot .mp4 files in GCS for visual QA.
     """
-    from app.pipeline.transitions import translate_transition  # noqa: PLC0415
+    from app.pipeline.transitions import (  # noqa: PLC0415
+        coerce_recipe_transition,
+        translate_transition,
+    )
 
     beats = beat_timestamps_s or []
 
@@ -3857,6 +3939,8 @@ def _assemble_clips(
     subject = user_subject
     if subject:
         log.info("subject_resolved", subject=subject, source="user")
+
+    _stamp_transition_ask(steps, job_id)
 
     # Build lookup of interstitials by after_slot position
     interstitial_map: dict[int, dict] = {}
@@ -4150,7 +4234,10 @@ def _assemble_clips(
                 transition_types.append("none")
                 transition_durations_s.append(None)
             else:
-                raw_transition = str(step.slot.get("transition_in", "none"))
+                raw_transition = coerce_recipe_transition(
+                    str(step.slot.get("transition_in", "none")),
+                    creator_asked=bool(step.slot.get("transition_creator_asked")),
+                )
                 transition_types.append(translate_transition(raw_transition))
                 raw_duration = step.slot.get("transition_duration_s")
                 transition_durations_s.append(

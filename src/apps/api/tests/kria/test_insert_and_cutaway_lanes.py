@@ -159,6 +159,13 @@ def _stable(prompt: str) -> str:
 
 
 def _sha(prompt: str) -> str:
+    from app.agents._skills import load_skill
+    from app.pipeline.glossary import skill_for_context
+
+    # The glossary skill is prepended for every format. The lane pins are the bytes after it.
+    glossary = load_skill(skill_for_context(manifest=_manifest())) + "\n\n"
+    if prompt.startswith(glossary):
+        prompt = prompt.removeprefix(glossary)
     return hashlib.sha256(_stable(prompt).encode()).hexdigest()
 
 

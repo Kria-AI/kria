@@ -231,5 +231,5 @@
     "case": "replace_everywhere_istanbul",
     "lane": "kria_v2_text"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "1ac3442fec42367e"
 }

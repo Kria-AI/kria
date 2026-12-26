@@ -431,7 +431,9 @@ def test_08_draft_receipt_for_a_label_with_a_planned_sequence(monkeypatch):
 # values every time. If these change, flag-off output changed. The whole recipe's digest is not
 # frozen: its text geometry differs between this Mac and CI's Linux, so the recipe is compared
 # within one run instead (`test_09`).
-TODAY_TEXT_ELEMENTS_SHA = "f9423740063d4648215a3e57eabc5ebfcac610bcbf5048f3b44906e1f775ec0a"
+# Flag-off rows are the opening title only. The glossary default face is Inter
+# with shadow off, so this digest moved from the earlier Playfair title.
+TODAY_TEXT_ELEMENTS_SHA = "ea34c3d17d366c621f9db51b968dba1df1d4b5abf6f2ae75f4de1cf449c636f4"
 TODAY_RECEIPTS_SHA = "0d637b0d2774c1365fbb35ab5ce7b142c95ca9b2365b72e2738aa941a5148572"
 
 

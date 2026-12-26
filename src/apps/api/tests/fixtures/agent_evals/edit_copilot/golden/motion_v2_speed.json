@@ -101,5 +101,5 @@
     "source": "hand_authored_golden",
     "case": "Creator Block Motion v2 speed control uses catalog-backed bounds and existing normalized motion state"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "1613c19ba112fa18"
 }

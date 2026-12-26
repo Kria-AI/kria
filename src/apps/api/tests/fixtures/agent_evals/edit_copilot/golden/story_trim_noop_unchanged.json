@@ -32,5 +32,5 @@
     "source": "hand_authored_golden",
     "case": "truthful no-op keeps the draft unchanged"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "a34cf0d5c527c1a7"
 }

@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-20-v148",
+  "prompt_version": "2026-12-24-v154",
   "input": {
     "utterance": "show a clip when I say I scored 12 goals",
     "prior_turns": [],
@@ -106,5 +106,5 @@
     "source": "hand_written_not_recorded",
     "case": "EN ask for a clip over quoted words. HAND-WRITTEN answer, not recorded model output (KRI-1822)."
   },
-  "prompt_sha": "d621ee563d2a84a5"
+  "prompt_sha": "7659d1bfee123b45"
 }

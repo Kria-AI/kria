@@ -123,6 +123,9 @@ _STYLE_KEYS: tuple[str, ...] = (
     # honor this field (Skia: GradientShader, Pillow: numpy image composite).
     # Parity test: test_both_renderers_honor_text_gradient.
     "text_gradient",
+    # Explicit shadow switch. False is a value (the kria_clean default); a missing
+    # key still means the renderer decides. Both Pillow and Skia already read it.
+    "shadow_enabled",
 )
 
 # Role fallback chains: when a set doesn't define the requested role, try the
@@ -139,7 +142,7 @@ _ROLE_FALLBACK: dict[str, tuple[str, ...]] = {
     "lyric_word_pop": ("lyric_line", "lyric_karaoke", "body"),
 }
 
-_DEFAULT_SET_ID = "default"
+_DEFAULT_SET_ID = "kria_clean"
 
 # ── Hardcoded fallback (mirrors text_overlay._FALLBACK_STYLE_MAP) ────────────
 # A bad/missing JSON must never hard-fail a render. This minimal `default` set

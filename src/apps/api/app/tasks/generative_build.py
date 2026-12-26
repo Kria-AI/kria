@@ -30558,7 +30558,7 @@ def _run_regenerate_variant(
             existing_style_set_id = next(
                 (v.get("style_set_id") for v in variants if v.get("style_set_id")), None
             )
-    resolved_style_set_id = style_set_id or existing_style_set_id or "default"
+    resolved_style_set_id = style_set_id or existing_style_set_id or "kria_clean"
 
     # Style override precedence: explicit request > previously pinned > nothing.
     # These persist across later swap-song/retext re-renders (same lifecycle as
@@ -33553,10 +33553,10 @@ def _select_generative_style_set(clip_metas: list, agent_text, *, job_id: str) -
             ),
             ctx=RunContext(job_id=job_id),
         )
-        return out.style_set_id or "default"
+        return out.style_set_id or "kria_clean"
     except Exception as exc:  # noqa: BLE001 — selection is best-effort
         log.warning("generative_style_set_select_failed", job_id=job_id, error=str(exc))
-        return "default"
+        return "kria_clean"
 
 
 def _match_best_track(
