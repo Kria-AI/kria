@@ -1,4 +1,5 @@
 import Foundation
+import KriaMediaEngine
 
 /// The effect groups on a cut (KRI-1830) or a loop (KRI-1831), as the edit holds them.
 struct PlacedCutEffect: Equatable, Sendable {
@@ -97,7 +98,7 @@ struct CutEffectReading: Equatable {
     func cards(in document: EditorDocument, library: [CreationVisual], trial: (effect: String, take: String?)? = nil) -> [CutEffectCard] {
         document.placedCutEffects.compactMap { placed in
             let tried = trial.flatMap { $0.effect == placed.id ? $0 : nil }
-            guard tried != nil || !placed.bypassed, let take = take(tried.map { $0.take } ?? placed.activeTakeID, for: placed, in: document),
+            guard tried != nil || !placed.bypassed, let take = self.take(tried.map { $0.take } ?? placed.activeTakeID, for: placed, in: document),
                   let file = library.first(where: { $0.id == take.assetID && $0.kind == "video" && $0.status == "ready" })?.gcsPath,
                   let frames = placed.frames(in: document) else { return nil }
             return CutEffectCard(take: take.id, file: file, frames: frames)
@@ -107,7 +108,7 @@ struct CutEffectReading: Equatable {
     /// Files the preview needs and her Visuals do not list yet.
     func isMissingFile(in document: EditorDocument, library: [CreationVisual]) -> Bool {
         document.placedCutEffects.contains { placed in
-            guard !placed.bypassed, let take = take(placed.activeTakeID, for: placed, in: document) else { return false }
+            guard !placed.bypassed, let take = self.take(placed.activeTakeID, for: placed, in: document) else { return false }
             return !library.contains { $0.id == take.assetID }
         }
     }

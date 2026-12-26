@@ -121,7 +121,7 @@ final class CutEffectUITests: XCTestCase {
         let video = element(app, "cut-effect-compare-video")
         XCTAssertTrue(video.waitForExistence(timeout: 30))
         let round = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            MainActor.assumeIsolated { (Int(video.value as? String ?? "") ?? 0) >= 3 }
+            (Int(video.value as? String ?? "") ?? 0) >= 3
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [round], timeout: 40), .completed)
         shot(app, "cut-effect-loop")

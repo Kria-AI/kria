@@ -1,4 +1,5 @@
 import AVFoundation
+import KriaMediaEngine
 import SwiftUI
 
 enum CutEffectText {
@@ -416,9 +417,9 @@ struct CutEffectPreviewSheet: View {
     /// For the tests: how many passes have played.
     var trace: String {
         #if DEBUG
-        String(ended)
+        return String(ended)
         #else
-        ""
+        return ""
         #endif
     }
 
