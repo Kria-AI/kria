@@ -91,7 +91,8 @@
                   "value": "take-1"
                 },
                 "framing": {
-                  "edit": "local",
+                  "edit": "unavailable",
+                  "reason": "not_drawn",
                   "value": null
                 },
                 "visible": {
@@ -404,5 +405,5 @@
     "source": "hand_written_not_recorded",
     "case": "EN one part of a moment. HAND-WRITTEN answer, not recorded model output (KRI-1819)."
   },
-  "prompt_sha": "a92a617284c1640c"
+  "prompt_sha": "e75dd494b4d5de97"
 }

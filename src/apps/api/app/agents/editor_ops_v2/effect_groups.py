@@ -24,7 +24,7 @@ def _part(snapshot: Any, group_id: object, child_id: object) -> dict[str, Any] |
 
 
 def _coerce_patch(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None:
-    from app.services.effect_group_edits import NEW_TAKE, refusal  # noqa: PLC0415
+    from app.services.effect_group_edits import refusal, refused_for  # noqa: PLC0415
 
     part, patch = _part(snapshot, payload.get("group_id"), payload.get("child_id")), None
     if isinstance(payload.get("patch"), dict):
@@ -33,11 +33,8 @@ def _coerce_patch(name: str, payload: dict, snapshot: dict, state: Any) -> dict 
         state.invalid_value()
         return None
     # The server's own sentence, because the way on is in the app and not in another try.
-    if any(part["fields"].get(key, {}).get("edit") == NEW_TAKE for key in patch):
-        code = "effect_group_needs_new_take"
-    elif any(part["fields"].get(key, {}).get("edit") != "local" for key in patch):
-        code = "effect_group_field_unavailable"
-    else:
+    code = refused_for(part["fields"], patch)
+    if code is None:
         return {"group_id": payload["group_id"], "child_id": payload["child_id"], "patch": patch}
     state.reply_notes.append(refusal(code))
     state.reject(op=name, reason="capability_unavailable", detail=refusal(code))

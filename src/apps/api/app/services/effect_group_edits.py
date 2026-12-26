@@ -31,6 +31,9 @@ OP = "patch_group_child"
 LOCAL, NEW_TAKE, UNAVAILABLE = "local", "new_take", "unavailable"
 GRADE = ("brightness", "contrast", "saturation", "warmth")
 ON_SCREEN = ("x_frac", "y_frac", "scale")
+# Saved and undone with the moment, but not drawn, so the video would not change. `_drawn` has the
+# lanes that do draw one.
+NOT_DRAWN = frozenset({"framing", *GRADE})
 FIELDS = (
     "image",
     "framing",
@@ -82,6 +85,11 @@ def refusal(code: str) -> str:
         "effect_group_field_unavailable": lambda: say(
             en="This part of the moment cannot be changed that way.",
             tr="Anın bu parçası bu şekilde değiştirilemiyor.",
+        ),
+        "effect_group_not_drawn": lambda: say(
+            en="Kria can't change the framing or the colours of a moment yet. Nothing was changed.",
+            tr="Kria bir anın kadrajını veya renklerini henüz değiştiremiyor. "
+            "Hiçbir şey değişmedi.",
         ),
         "effect_group_value_invalid": lambda: say(
             en="That value does not work for this part of the moment.",
@@ -140,25 +148,49 @@ def refusal(code: str) -> str:
 def fields(group: Group, child: dict[str, Any], rows: Rows) -> dict[str, dict[str, Any]]:
     """Every field there is, for one layer: its value and whether changing it is free (``local``)
     or needs a paid ``new_take``, or why it is ``unavailable``."""
+    told = _fields(group, child, rows)
+    stored = {"framing": child.get("framing"), **(child.get("grade") or {})}
+    for field in NOT_DRAWN - _drawn(child):
+        if told[field].get("reason") != "not_this_layer":
+            told[field] = {**_closed("not_drawn"), "value": stored.get(field)}
+    return told
+
+
+def refused_for(told: dict[str, dict[str, Any]], patch: dict[str, Any]) -> str | None:
+    """The code that says why ``patch`` cannot be made on a layer with the fields ``told``."""
+    shut = [told.get(key) or {} for key in patch]
+    if any(field.get("edit") == NEW_TAKE for field in shut):
+        return "effect_group_needs_new_take"
+    shut = [field for field in shut if field.get("edit") != LOCAL]
+    if not shut:
+        return None
+    if all(field.get("reason") == "not_drawn" for field in shut):
+        return "effect_group_not_drawn"
+    return "effect_group_field_unavailable"
+
+
+def _drawn(child: dict[str, Any]) -> frozenset[str]:
+    """Those of `NOT_DRAWN` the video does show for this layer."""
+    lane = (child.get("ref") or {}).get("lane")
+    crops = lane in _CROPPED and "sourceCrop" in settings.phone_render_verified_features
+    return frozenset({"framing"}) if crops else frozenset()
+
+
+def _fields(group: Group, child: dict[str, Any], rows: Rows) -> dict[str, dict[str, Any]]:
     ref = child.get("ref") or {}
     row = _row(child, rows)
     told = {field: _closed("not_this_layer") for field in FIELDS}
     if child["role"] == "picture":
         told["image"] = {"edit": NEW_TAKE, "value": group.get("active_take_id")}
     if child["role"] == "grade":
-        # No renderer can color one clip alone (KRI-1828), so no group offers it.
-        return {**told, **{key: _closed("not_drawn_yet") for key in GRADE}}
+        return {**told, **{key: _open(child["grade"].get(key, 0.0)) for key in GRADE}}
     if child.get("held") is not None:
         hidden = {field: _closed("hidden") for field in _of_lane(ref.get("lane"), child)}
         return {**told, **hidden, "visible": _open(False)}
     if ref and "row_id" in ref and row is None:
         return {**told, **{f: _closed("layer_missing") for f in _of_lane(ref["lane"], child)}}
     if child["role"] == "picture":
-        drawn = (
-            ref.get("lane") not in _CROPPED
-            or "sourceCrop" in settings.phone_render_verified_features
-        )
-        told["framing"] = _open(child.get("framing")) if drawn else _closed("not_drawn_yet")
+        told["framing"] = _open(child.get("framing"))
     lane = ref.get("lane")
     if lane == "text_elements":
         told.update(_text_fields(group, child, row))
@@ -290,11 +322,9 @@ def patch_child(state: Any, op: dict[str, Any]) -> None:
     if (picture_lane := (child.get("ref") or {}).get("lane")) in _CROPPED:
         lanes[picture_lane] = _cropped_rows(state, picture_lane)
     told = fields(group, child, lambda lane: lanes.get(lane) or state.variant.get(lane))
-    if told["image"]["edit"] == NEW_TAKE and "image" in patch:
-        raise ChildRefused("effect_group_needs_new_take", ("image",))
-    shut = tuple(sorted(key for key in patch if told.get(key, {}).get("edit") != LOCAL))
-    if shut:
-        raise ChildRefused("effect_group_field_unavailable", shut)
+    if code := refused_for(told, patch):
+        shut = tuple(sorted(key for key in patch if told.get(key, {}).get("edit") != LOCAL))
+        raise ChildRefused(code, ("image",) if code == "effect_group_needs_new_take" else shut)
     if "visible" in patch:
         if len(patch) > 1 or not isinstance(patch["visible"], bool):
             raise ChildRefused("effect_group_value_invalid", ("visible",))

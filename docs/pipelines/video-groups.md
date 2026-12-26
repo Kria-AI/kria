@@ -33,7 +33,9 @@ copy changes nothing.
 
 A row may be missing. The child keeps its reference, so whatever brings the row back (the phone's
 undo, chat's "undo that", an earlier draft) also brings the layer back into its group. A Save drops a
-group only when none of its rows is left and nothing is set aside to restore.
+group only when none of its rows is left and nothing is set aside to restore. An effect on a cut has no
+row: a Save drops it when both clips of its cut are gone. How it plays is in
+[cut-effects.md](cut-effects.md).
 
 ## The record
 
@@ -150,17 +152,19 @@ cannot come to mean different things.
   row (`held`).
 - `fields` is the one table of what each layer allows. Every field is `local`, `new_take` or
   `unavailable` with a reason (`not_this_layer`, `hidden`, `layer_missing`, `plays_whole`,
-  `full_screen`, `own_tool`, `not_drawn_yet`). A patch with any field that is not `local` is refused whole, with the
+  `full_screen`, `own_tool`, `not_drawn`). A patch with any field that is not `local` is refused
+  whole, with the
   field's name.
 - Nothing recomputes a layer from its neighbours, and a finished take stays a candidate. So a change
   made by hand is never overwritten later, and no override marker is stored.
-- **Not drawn yet.** No render lane can color one clip, so the four grade values are `unavailable`
-  with the reason `not_drawn_yet`. The framing of an intro is drawn
-  ([`illustrated-intro.md`](illustrated-intro.md)). The framing of a card (`media_overlays`) is saved,
-  read back and undone, and the exported video does not change. The switch must stay off for creators
-  until it does, or chat would say it changed something they cannot see. A card's own `source_crop` is
-  drawn, but it is measured on the 1080x1920 copy that plays, and `framing` on the provider's
-  `original`. Copying one onto the other would zoom twice, so nothing does.
+- **Not drawn.** A moment's framing and grade are saved and undone with it, but not every render lane
+  reads them. `NOT_DRAWN` in `effect_group_edits.py` lists them, and `_drawn` says where one is drawn
+  after all: the framing of a clip of its own (`timeline_slots`, `visual_blocks`), as an intro has
+  ([`illustrated-intro.md`](illustrated-intro.md)). Elsewhere they are `unavailable` with the reason
+  `not_drawn` and the stored value, a patch is refused with `effect_group_not_drawn`, and chat says
+  so. A card's own `source_crop` is drawn, but it is measured on the 1080x1920 copy that plays, and
+  `framing` on the provider's `original`. Copying one onto the other would zoom twice, so nothing
+  does.
 - `new_take` (what the picture shows) names the cutaway whose quote and approval make another
   version. No patch, decision or undo can reach the provider.
 - A sound is silenced with `gain: 0`. It has no `visible`. Captions, drawings and visual blocks keep
@@ -222,7 +226,7 @@ stops when the cuts moved.
 The copilot is told of moments only when the switch is on for the account, the message came from a
 build with the token, and the edit has a moment (`effect_group_chat.view`). Every other prompt and
 tool list is unchanged. A request for other pixels is answered with where to start a new version.
-"Undo that" stores the group records with the turn, so a grade or framing goes back too.
+"Undo that" stores the group records with the turn, so what only the record holds goes back too.
 
 ## Files
 
@@ -273,3 +277,4 @@ and `test_effect_group_locks_postgres.py` have the cases.
 28. The copilot's prompt changes for an account or a build without groups.
 29. A layer that was hidden cannot be shown again after a Save.
 30. The switch is off, or the build is old, and the routes still write.
+31. A framing or a colour is offered, or said to be changed, while the video cannot show it.

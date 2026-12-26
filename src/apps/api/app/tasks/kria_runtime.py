@@ -185,7 +185,7 @@ from app.routes.generative_jobs import (
     prepare_editor_commit,
     variant_render_baseline,
 )
-from app.services import effect_groups, kria_editor_undo
+from app.services import cut_effects, effect_groups, kria_editor_undo
 from app.services.choice_questions import (
     CONFLICT_ORDER_BASIS,
     CONFLICT_SPEECH_OCCURRENCE,
@@ -211,6 +211,7 @@ from app.services.choice_questions import (
 from app.services.client_protocol import (
     APPROVAL_CLIENT_FEATURES_FIELD,
     APPROVAL_CLIENT_PROTOCOL_FIELD,
+    EFFECT_GROUPS_FEATURE,
     bind_sending_build,
     parse_client_features,
     unbind_sending_build,
@@ -7864,6 +7865,20 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                         caption_preview_build,
                     )
 
+                    groups = effect_groups.standing(
+                        document.editor_payload,
+                        _find_variant(current_job, approval.target_variant_id),
+                    )
+                    cut_effects_changed = cut_effects.stage_save(
+                        current_job,
+                        approval.target_variant_id,
+                        groups,
+                        cut_effects.visuals_of_sync(db, thread.creator_id, item.id, groups),
+                        supported=EFFECT_GROUPS_FEATURE
+                        in parse_client_features(
+                            (execution.result or {}).get(APPROVAL_CLIENT_FEATURES_FIELD)
+                        ),
+                    )
                     # KRI-1778: captions are grouped as the approving build previews them.
                     with caption_preview_build(
                         stamped_client_protocol(
@@ -7882,6 +7897,7 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                             # KRI-1578: a chat change to her own song re-pins it from the item.
                             uploaded_song=UploadedSongRead(uploaded_song(item)),
                             phone_sfx_catalog_paths=phone_sfx_catalog_paths,
+                            cut_effects_changed=cut_effects_changed,
                             # The validated approval binding is staged with the
                             # native editor save before its phone recipe is pinned.
                             # Never substitute current thread state here.
@@ -7891,14 +7907,7 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                                 else None
                             ),
                         )
-                    effect_groups.put_on_variant(
-                        current_job,
-                        approval.target_variant_id,
-                        effect_groups.standing(
-                            document.editor_payload,
-                            _find_variant(current_job, approval.target_variant_id),
-                        ),
-                    )
+                    effect_groups.put_on_variant(current_job, approval.target_variant_id, groups)
                     from app.services.finished_style_learning import (
                         explicitly_temporary,
                         stage_prepared_style_edit_sync,

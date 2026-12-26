@@ -5183,6 +5183,11 @@
   ],
   [
    "app/services/effect_group_edits.py",
+   "Kria can't change the framing or the colours of a moment yet. Nothing was changed.",
+   "Kria bir anın kadrajını veya renklerini henüz değiştiremiyor. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/effect_group_edits.py",
    "This part of the moment cannot be changed that way.",
    "Anın bu parçası bu şekilde değiştirilemiyor."
   ],

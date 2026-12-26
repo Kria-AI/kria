@@ -629,10 +629,9 @@ def test_13_a_color_no_renderer_draws_is_not_offered(world):
     place(world, make(world))
     before = phone.read(world)["draft_revision"]
     for key in effect_group_edits.GRADE:
-        assert parts(world)["grade"]["fields"][key] == {
-            **{"edit": "unavailable", "reason": "not_drawn_yet", "value": None}
-        }
-        assert refused(patch(world, "grade", **{key: 0.4})) == "effect_group_field_unavailable"
+        field = parts(world)["grade"]["fields"][key]
+        assert (field["edit"], field["reason"]) == ("unavailable", "not_drawn")
+        assert refused(patch(world, "grade", **{key: 0.4})) == "effect_group_not_drawn"
     assert phone.read(world)["draft_revision"] == before
 
 

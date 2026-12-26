@@ -101,11 +101,10 @@ still shows an inserted intro as a 3 s photo.
 `framing` is drawn, as the `source_crop` of the intro's own row (`effect_group_edits.picture_crop`). It
 is measured on the provider's file, so it is moved onto our copy first. Only the side with the
 provider file's orientation is drawn, zoom 1 or less is the whole picture, and without `sourceCrop` in
-`PHONE_RENDER_VERIFIED_FEATURES` the field is `not_drawn_yet`.
+`PHONE_RENDER_VERIFIED_FEATURES` the field is `not_drawn`.
 
-`grade` is not drawn. `EditRecipeV2` has edit-wide looks and color moments that color everything on
-screen, and nothing that colors one clip. So the four values are `unavailable`, reason
-`not_drawn_yet`, for every group.
+`grade` is not opened here. A grade of one clip exists on its own (`clip-grade.md`, a separate change),
+and until both are in one build the four values are `unavailable`, reason `not_drawn`.
 
 ## What the iPhone has to do
 
@@ -116,8 +115,4 @@ screen, and nothing that colors one clip. So the four values are `unavailable`, 
 3. Ask for one of the two placements by name. Neither is a default.
 4. After any answer here, read the draft again. The placing is a server revision.
 5. Post the clip's `slot_id` (`scene-<asset id>`) back unchanged on Save.
-6. A grade needs all of this before the server can offer it: an optional
-   `grade {brightness, contrast, saturation, warmth}`, each -1 to 1, on `TimelineClip`; a capability
-   token of its own in `required_capabilities`; the color applied in `RecipeVideoCompositor` to that
-   clip's picture before it is composited, and the same in the editor's preview; and a client protocol
-   gate, because a build that does not know the field refuses the recipe.
+6. Draw a grade in the editor's preview once the server offers one (`clip-grade.md`).

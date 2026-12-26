@@ -23,6 +23,30 @@ final class ChatFiveItemUpgradeTests: XCTestCase {
         XCTAssertEqual(ChatMediaCountCopy.videoBadge(durationS: 75), "1:15")
     }
 
+    /// KRI-1916: with 5 of 8 uploads failed the strip read "8 clips", because a failed upload was drawn as one still on
+    /// its way. Failure modes: a failed upload counts as a clip; it stays failed once Retry put it back in progress; a
+    /// clip that is not reserved yet (no record) reads as failed.
+    func testAFailedUploadIsNotCountedUntilRetryPutsItBackInProgress() {
+        func record(failed: Bool?) -> UploadRecoveryRecord {
+            UploadRecoveryRecord(
+                id: UUID(), projectID: UUID(), localFilePath: "/tmp/kri-1916.mov", filename: "clip.mov", source: .photos,
+                purpose: .cloudRenderSource, taskIdentifier: -1, retryCount: 0, uploadFailed: failed
+            )
+        }
+        func video(_ id: String, _ phase: ChatMediaStripItem.Phase) -> ChatMediaStripItem {
+            ChatMediaStripItem(id: id, kind: .video, durationS: nil, accessibilityID: id, thumbnail: AnyView(Color.clear), phase: phase)
+        }
+        XCTAssertEqual(ChatMediaStripItem.Phase.upload(record(failed: true), progress: 0.4), .failed("Upload failed"))
+        XCTAssertEqual(ChatMediaStripItem.Phase.upload(record(failed: nil), progress: 0.4), .uploading(0.4))
+        XCTAssertEqual(ChatMediaStripItem.Phase.upload(nil, progress: nil), .preparing)
+
+        let ready = (0..<3).map { video("ready-\($0)", .ready) }
+        let failed = (0..<5).map { video("failed-\($0)", .upload(record(failed: true), progress: nil)) }
+        XCTAssertEqual(ChatMediaCountCopy.caption(for: ready + failed), "3 clips · 3 videos")
+        let retried = (0..<5).map { video("retried-\($0)", .upload(record(failed: nil), progress: nil)) }
+        XCTAssertEqual(ChatMediaCountCopy.caption(for: ready + retried), "8 clips · 8 videos")
+    }
+
     func testMediaStripLayoutMatchesTheUnboxedThumbnailSpec() {
         XCTAssertEqual(ChatMediaStripLayout.thumbWidth, 44)
         XCTAssertEqual(ChatMediaStripLayout.thumbHeight, 58)

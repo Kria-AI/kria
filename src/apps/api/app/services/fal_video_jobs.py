@@ -866,9 +866,9 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
         if not has_room_sync(db, item_id):
             raise VisualsFull()
     copy = original.with_name("copy.mp4")
-    canvas = _CANVASES[operation.request_metadata["payload"]["aspect_ratio"]]
     # KRI-1827: an effect on a cut needs a copy of an exact length (`cut_effects.boundary_frames`).
     frames = (operation.request_metadata.get("effect_group") or {}).get("frames")
+    canvas = _CANVASES[operation.request_metadata["payload"]["aspect_ratio"]]
     make_phone_copy(original, copy, canvas, **({"frames": frames} if frames else {}))
     video = inspect_full_screen_video(copy, canvas)
     copy_path = scene_video_path(owner_id, item_id, operation.id, video.sha256)

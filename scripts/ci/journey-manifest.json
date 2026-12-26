@@ -5096,7 +5096,7 @@
         "src/apps/api/tests/kria/test_effect_group_chat_postgres.py",
         "src/apps/api/tests/kria/test_effect_group_locks_postgres.py",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_background_en.json",
-        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_background_tr.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_zoom_tr.json",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_title_de.json",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_new_pixels_en.json"
       ]
@@ -5110,6 +5110,26 @@
         "src/apps/api/app/services/illustrated_intro.py",
         "src/apps/api/tests/kria/test_illustrated_intro_postgres.py",
         "src/apps/api/tests/pipeline/test_generated_clip_conform.py"
+      ]
+    },
+    {
+      "id": "kri-1827-cut-effect",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_cut_effects_postgres.py",
+      "paths": [
+        "src/apps/api/app/pipeline/phone_cut_effects.py",
+        "src/apps/api/app/services/cut_effects.py",
+        "src/apps/api/app/pipeline/generated_clip.py",
+        "src/apps/api/tests/kria/test_cut_effects_postgres.py"
+      ]
+    },
+    {
+      "id": "guided-own-song-save",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_guided_own_song_save_postgres.py",
+      "paths": [
+        "src/apps/api/app/services/editor_empty_drafts.py",
+        "src/apps/api/tests/kria/test_guided_own_song_save_postgres.py"
       ]
     }
   ]

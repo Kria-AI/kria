@@ -219,8 +219,15 @@ def row_of(lane: list[Any], ref: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _has_a_layer(group: Group, rows: Rows) -> bool:
-    if not known(group) or group["placement"]["type"] == "cut":
+    if not known(group):
         return True
+    if group["placement"]["type"] == "cut":
+        # One clip can find its neighbour again. Without both, no cut is left to come back to.
+        sides = (group["placement"]["left_slot_id"], group["placement"]["right_slot_id"])
+        lane = rows("timeline_slots")
+        return lane is None or any(
+            row_of(lane, {"lane": "timeline_slots", "row_id": side}) for side in sides
+        )
     refs = [ref for child in group["children"] if "row_id" in (ref := child.get("ref") or {})]
     return any(child.get("held") for child in group["children"]) or any(
         (lane := rows(ref["lane"])) is None or row_of(lane, ref) is not None for ref in refs
