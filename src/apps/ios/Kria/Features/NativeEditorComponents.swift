@@ -553,7 +553,13 @@ struct NativeEditorContextStrip: View {
     var onRange: () -> Void = {}
     let onTransition: () -> Void
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if session.isSceneClip(session.selection) {
+            NativeSceneClipStrip()
+        } else { tools }
+    }
+
+    private var tools: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 Button(action: onAdjust) {

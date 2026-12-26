@@ -70,7 +70,11 @@ enum SceneWordsState: Equatable, Sendable {
     @Published private(set) var refusals: [String: SceneChangeRefusal] = [:]
     @Published private(set) var promptEdits: [String: String] = [:]
     @Published private(set) var words: [String: SceneWordsState] = [:]
+    @Published private(set) var isOpening = false
+    @Published private(set) var openFailed = false
 
+    /// The set being asked for. Kept after a failure, so asking again cannot open a second one behind a lost answer.
+    private var openingID: String?
     private var started: Set<String> = []
     private var resumes: [String: Int] = [:]
     private var queues: [String: [Work]] = [:]
@@ -105,6 +109,25 @@ enum SceneWordsState: Equatable, Sendable {
     func makeFailure(set: String, scene: String) -> String? { makeFailures[Self.key(set, scene)] }
     /// Undo and a change wait for every other make, change and undo of the set, wherever it was started.
     func canUndo(_ set: SceneSet) -> Bool { !isBusy(set) }
+
+    /// The creator asks for a scene herself (KRI-1741): the server writes a set she describes her scenes in.
+    func openNew() {
+        guard !isOpening else { return }
+        let setID = openingID ?? UUID().uuidString.lowercased()
+        openingID = setID
+        isOpening = true
+        openFailed = false
+        run("open") { [self] in
+            do {
+                reconcile([try await requireAPI().openSceneSet(threadID: requireThread(), setID: setID)])
+                openingID = nil
+                await refresh()
+            } catch {
+                openFailed = true
+            }
+            isOpening = false
+        }
+    }
 
     func waitForIdle() async {
         while let task = tasks.values.first { await task.value }

@@ -7,6 +7,8 @@ struct SceneSetRow: View {
     let current: SceneSet
     let phase: AskPhase<String>
     @ObservedObject var coordinator: SceneSetCoordinator
+    /// The video is a Montage: nobody speaks in it, and a scene is a clip of its own (KRI-1741).
+    var isMontage = false
     let open: (SceneSet.Scene) -> Void
     /// Brings the end of the chat into view, so the open prompt's Save sits above the keyboard and the composer.
     let revealEditor: () -> Void
@@ -15,7 +17,7 @@ struct SceneSetRow: View {
         VStack(alignment: .trailing, spacing: 10) {
             switch phase {
             case .open, .submitting, .failed, .stale:
-                SceneIdeasCard(current: current, phase: phase, coordinator: coordinator, revealEditor: revealEditor)
+                SceneIdeasCard(current: current, phase: phase, isMontage: isMontage, coordinator: coordinator, revealEditor: revealEditor)
             case .answered(let text):
                 KriaYouChose(text: text).accessibilityIdentifier("scene-you-chose")
                 if !current.picked.isEmpty {
@@ -35,10 +37,10 @@ enum SceneCardText {
         return scene.quoteStart.map { "\(quote) · \(clock($0))" } ?? quote
     }
 
-    /// KRI-1737: a scene that pauses her video says so and how much longer the video gets. A cover, the usual case,
+    /// KRI-1737, KRI-1741: a scene that pauses her video, or is a clip of its own in it, says so and how much longer the video gets. A cover, the usual case,
     /// says nothing.
     static func modeLine(_ mode: SceneSet.Scene.Mode, length: Double?) -> String? {
-        guard mode == .segment else { return nil }
+        guard mode != .cover else { return nil }
         guard let length else { return String(localized: "Plays on its own · video gets longer") }
         let added = Duration.seconds(length.rounded()).formatted(.units(allowed: [.seconds], width: .abbreviated))
         return String(localized: "Plays on its own · video gets \(added) longer")
@@ -99,8 +101,10 @@ enum SceneCardText {
         }
     }
 
-    static func skipped(_ reason: String?) -> String? {
+    static func skipped(_ reason: String?, isMontage: Bool = false) -> String? {
         switch reason {
+        case "no_speech" where isMontage:
+            String(localized: "Describe a scene. It plays as its own clip, with no sound of its own, and makes your video longer.")
         case "no_speech": String(localized: "Kria found no spoken words to build scenes on.")
         case "too_short": String(localized: "This video is too short for scene ideas.")
         case "too_long": String(localized: "This video is too long for scene ideas.")
@@ -113,6 +117,7 @@ enum SceneCardText {
 private struct SceneIdeasCard: View {
     let current: SceneSet
     let phase: AskPhase<String>
+    let isMontage: Bool
     @ObservedObject var coordinator: SceneSetCoordinator
     let revealEditor: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -143,7 +148,7 @@ private struct SceneIdeasCard: View {
     }
 
     private var picker: some View {
-        KriaQuestionCard(title: String(localized: "Add scenes"), helper: ideas.isEmpty ? SceneCardText.skipped(current.skipped) : nil) {
+        KriaQuestionCard(title: String(localized: "Add scenes"), helper: ideas.isEmpty ? SceneCardText.skipped(current.skipped, isMontage: isMontage) : nil) {
             VStack(spacing: 8) {
                 ForEach(Array(ideas.enumerated()), id: \.element.id) { index, scene in
                     SceneChoiceRow(title: scene.title, quote: SceneCardText.quoteLine(scene),

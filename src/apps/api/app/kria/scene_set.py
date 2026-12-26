@@ -90,7 +90,8 @@ class SceneRow(BaseModel):
     id: str
     title: str
     shows: str
-    mode: Literal["cover", "segment"]
+    # What was proposed; ``clip`` once the scene is placed as a clip of a Montage.
+    mode: Literal["cover", "segment", "clip"]
     quote: str
     quote_start_s: float | None = None
     quote_end_s: float | None = None
@@ -779,6 +780,7 @@ def settle_row(row: dict[str, Any], made: scene_backend.SceneMade) -> bool:
             **pictures,
             **frames,
             waits_for_video=False,
+            **({"mode": "clip"} if made.clip else {}),
             state="ready",
             operation_id=operation,
             placement_id=made.placement_id,

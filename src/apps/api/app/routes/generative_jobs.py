@@ -8161,6 +8161,12 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
 
         if phone_timed_cards_supported():
             capabilities["timed_overlay"] = True
+        from app.services.generated_scenes import scene_clips_available  # noqa: PLC0415
+        from app.services.scene_host import scene_host  # noqa: PLC0415
+
+        # KRI-1741: a scene set opened on this edit makes clips of it.
+        if scene_host(variant, job) == "montage" and scene_clips_available(job.user_id):
+            capabilities["scene_clips"] = True
     from app.services.client_protocol import current_client_protocol
     from app.services.phone_rollout import (
         montage_layouts_client_supported,
@@ -11359,11 +11365,16 @@ def _guided_v2_revision_for_write(
         )
     except GuidedTimelineError as exc:
         raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.code) from exc
-    from app.services.scene_clips import changed_scene_segment  # noqa: PLC0415
+    from app.services.scene_clips import (  # noqa: PLC0415
+        changed_scene_segment,
+        soft_scene_segment,
+    )
 
     if changed_scene_segment(variant, segments) is not None:
         # KRI-1717: a scene clip of a Montage plays whole; take it out to change it.
         raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "length_changed")
+    if soft_scene_segment(variant, segments):
+        raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "scene_hard_cut")
     raw = {
         **current,
         "revision_number": int(current["revision_number"]) + 1,

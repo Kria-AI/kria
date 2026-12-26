@@ -1571,9 +1571,11 @@ enum KriaClientProtocolContract {
     /// `captionPieces` (KRI-1778): this editor previews Talking captions in one-row pieces, so the server saves them so too.
     /// `storyContext` (KRI-1816) is the chat card that answers a question row by row, not a renderer.
     /// `generatedCutaways` (KRI-1822) is the "Make clip" card and the editor's list of versions, not a renderer.
+    /// `sceneClips` (KRI-1741): this editor plays a generated scene as a clip of a Montage and locks it, and the chat can ask
+    /// for one. The server offers it only to a build at `scene_clips_min_client_protocol`.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
                                      "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces",
-                                     "storyContext", "generatedCutaways"]
+                                     "storyContext", "generatedCutaways", "sceneClips"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -1817,6 +1819,9 @@ struct KriaAPI: KriaAPIClient {
         let payload: [String: JSONValue] = try await request(path: "creation-threads/\(threadID.uuidString)/overlay-sets" + path, method: "POST", bodyData: JSONEncoder().encode(body ?? [:]), decode: [String: JSONValue].self, timeoutInterval: timeout)
         guard let set = OverlaySet.parse(payload) else { throw APIError.invalidResponse }
         return set
+    }
+    func openSceneSet(threadID: UUID, setID: String) async throws -> SceneSet {
+        try await sceneSetRequest(threadID: threadID, path: "", body: JSONEncoder().encode(["set_id": setID]))
     }
     func pickScenes(threadID: UUID, setID: String, body: ScenePickBody) async throws -> SceneSet {
         try await sceneSetRequest(threadID: threadID, path: "/\(setID)/pick", body: JSONEncoder().encode(body))
@@ -3743,9 +3748,10 @@ extension DraftSnapshot {
             // KRI-773: a draft clip that matches no saved clip is a new placement. An id it carries
             // (chat minted `cs-<state>-<n>` ids before #1698, and they live on in stored drafts) was
             // never a real slot; keeping it made every Save fail 409 TIMELINE_STALE, and "Reload and
-            // keep my edits" re-applied the same timeline.
+            // keep my edits" re-applied the same timeline. A generated scene's id is one the server wrote and knows
+            // (KRI-1741): without it the scene is an ordinary clip here and in the Save.
             if matched == nil, slot["removed"] != .bool(true),
-               let id = slot["slot_id"]?.stringValue, UUID(uuidString: id) == nil { slot.removeValue(forKey: "slot_id") }
+               let id = slot["slot_id"]?.stringValue, UUID(uuidString: id) == nil, !EditorTimelineSlot.isSceneClip(id: id) { slot.removeValue(forKey: "slot_id") }
             merged.append(slot)
         }
         if !authoritative { merged.append(contentsOf: unmatched) }

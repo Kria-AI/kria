@@ -1514,7 +1514,8 @@ def check_segment(args: argparse.Namespace, plan: dict) -> None:
 # of 16 frames (112.5 BPM) over a quiet 220 Hz bed, the song starting on its tenth beat. Six beats
 # (3.2 s) is the whole-beat span nearest 3 s, so `L` visibly snaps.
 MONTAGE_CLIPS = (("clip-0", "0x2a9d8f", 4), ("clip-1", "0xe76f51", 5), ("clip-2", "0xe9c46a", 4))
-MONTAGE_SCENES = ("big_number", "comparison")
+# References whose keyframes all fit in the 96 frames the beats give a scene.
+MONTAGE_SCENES = ("big_number", "numbered_steps")
 MONTAGE_WRONG_SCENE = "route_map"
 MONTAGE_BEAT_S = 16 / 30
 MONTAGE_SONG_START_BEAT = 10
@@ -1751,8 +1752,12 @@ def prepare_montage(args: argparse.Namespace) -> None:
                 **meta,
             }
         )
-    _render(MONTAGE_WRONG_SCENE, out / "scene-wrong.mp4", round(placed[0]["length_s"] * 30))
+    _render(MONTAGE_WRONG_SCENE, out / "scene-wrong.mp4")
+    # KRI-1741: what the iPhone editor reads before and after the Save, from the route's projection.
+    unsigned = {"sign_url": lambda path, _ttl: f"https://media.invalid/{path}"}
+    draft_read = gj._guided_v2_timeline_projection(job, variant_now(), **unsigned)
     gj.prepare_editor_commit(job, "guided_story", gj.EditorCommitRequest.model_validate(payload))
+    saved_read = gj._guided_v2_timeline_projection(job, variant_now(), **unsigned)
     recipe = device_status(job, "guided_story").request.recipe
     required = sorted(recipe.required_capabilities)
     settings.phone_render_verified_features = sorted(
@@ -1851,6 +1856,20 @@ def prepare_montage(args: argparse.Namespace) -> None:
         "samples": samples,
     }
     (out / "plan.json").write_text(json.dumps(plan_out, indent=2, default=str))
+    scene_files = {s["asset_id"]: s["file"] for s in placed}
+    footage_files = {b.media_id: p.name for p, b in footage}
+    editor = {
+        "slots": {"draft": payload["timeline_slots"], "saved": saved_read["slots"]},
+        "clip_files": {
+            read: {
+                str(clip["clip_index"]): (scene_files | footage_files)[clip["media_id"]]
+                for clip in projection["clips"]
+            }
+            for read, projection in (("draft", draft_read), ("saved", saved_read))
+        },
+        "song_file": song.name,
+    }
+    (out / "editor-preview.json").write_text(json.dumps(editor, indent=2, default=str))
     for segment in segments:
         print(f"{segment['kind']} {segment['name']}: {segment['start_s']}-{segment['end_s']}s")
     print(f"recipe {recipe.duration:.3f}s (was {before.duration:.3f}s) caps={required}")
@@ -1858,6 +1877,10 @@ def prepare_montage(args: argparse.Namespace) -> None:
         "Render it on a simulator from src/apps/ios with the cover mode's command and "
         "-only-testing:KriaTests/DeviceMontageRenderE2ETests/"
         "testLicensedMusicBedReplacesOriginalAudioOnTheIPhone"
+    )
+    print(
+        "Export the editor's preview with -only-testing:KriaTests/SceneClipPreviewE2ETests, then "
+        "check --video preview-draft.mp4 and check --video preview-saved.mp4"
     )
 
 
