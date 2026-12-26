@@ -217,6 +217,7 @@ private struct MomentVersionRow: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Group { if let asset { NativeVisualThumbnail(asset: asset) } else { KriaColor.softZinc } }
+                    .dynamicTypeSize(.large) // its icon stays inside a picture that does not grow
                     .frame(width: 36, height: 64)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityHidden(true)
@@ -395,7 +396,10 @@ private struct MomentField: View {
         switch name {
         case "visible":
             Toggle(title, isOn: Binding(get: { value?.boolValue ?? true }, set: { commit(.bool($0)) }))
-                .kriaType(.body).frame(minHeight: 44).accessibilityIdentifier(id)
+                .kriaType(.body)
+                // The system draws the switch a little wider than its frame, and the panel's scroll view clips there.
+                .padding(.trailing, 6)
+                .frame(minHeight: 44).accessibilityIdentifier(id)
         case "text":
             MomentTextField(title: title, id: id, text: value?.stringValue ?? "") { commit(.string($0)) }
         case "color":
