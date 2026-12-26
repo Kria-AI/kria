@@ -27,6 +27,9 @@ T9  An open request changes nothing because one of its steps finds no title: the
 T10 The slide post, where every free text also has a ``kria-`` id, gets a title.
 T11 A text nobody marked is only a guess at a title: it may be the one caption she added. "The
     captions" and "the other texts" reached it before the fix and must still reach it.
+T12 One answer adds the title and styles it: the style step finds no title yet and is left out.
+T13 Every other step is refused by the compiler, and the missing title is never mentioned.
+T14 A title she picks from Kria's list replaces the words of an old caption taken for the title.
 
 The only fakes are the copilot model (its JSON goes through the real parser on the real snapshot)
 and the render. `_echo` rebuilds what the iPhone's `NativeEditorDocument` sends, and `_save` runs
@@ -44,7 +47,7 @@ from typing import Any
 
 import pytest
 
-from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
+from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput, _guided_title_index
 from app.database import engine as async_engine
 from app.database import sync_session
 from app.kria.brief_checks import _text_style_rows
@@ -386,6 +389,76 @@ async def test_a_correction_with_a_missing_title_still_changes_nothing(
         await async_engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_a_title_added_and_styled_in_one_answer_gets_its_look(
+    copilot: Copilot,  # noqa: F811
+    untitled: tuple[Any, Any, Any],
+) -> None:
+    """T12: the style step names a title that only this answer adds."""
+    user_id, thread_id, _ = untitled
+    copilot.answers = {ADD_TITLE: [ADDED_AS_TITLE, RED]}
+    try:
+        await _say(user_id, thread_id, ADD_TITLE, _clean("s0"), protocol=BUILD_2273)
+        (added,) = _added(_texts(_head(thread_id)))
+        assert (added["text"], added["color"]) == (WORDS, "#FF0000")
+        assert "mümkün olmadı" not in _reply(thread_id).content, _reply(thread_id).content
+    finally:
+        await async_engine.dispose()
+
+
+def test_other_steps_on_a_title_added_in_the_same_answer_are_told_the_truth(
+    untitled: tuple[Any, Any, Any],
+) -> None:
+    """T12: a step that can't be folded into the new text doesn't claim there is no title."""
+    retime = {"op": "set_texts_timing", "selector": TITLE, "start_s": 0.0, "end_s": 2.0}
+    out = _parsed(untitled, [ADDED_AS_TITLE, retime])
+    assert [op["op"] for op in out.ops] == ["add_text"]
+    assert "there isn't" not in out.reply and "only just added" in str(out.not_applied), (
+        out.not_applied
+    )
+
+
+def test_a_missing_title_is_named_when_the_editor_refuses_every_other_step(
+    untitled: tuple[Any, Any, Any],
+) -> None:
+    """T13: nothing survives, and both steps are still accounted for."""
+    out = _parsed(untitled, [RED, FLASHES], refuse="not in this video")
+    assert out.ops == []
+    assert "there isn't a title in this edit" in str(out.not_applied), out.not_applied
+
+
+def _parsed(video: tuple[Any, Any, Any], ops: list[dict[str, Any]], refuse: str = "") -> Any:
+    with sync_session() as db:
+        job = db.get(Job, video[2])
+        snapshot = build_editor_snapshot(job, job.assembly_plan["variants"][0])
+    agent = EditCopilotAgent(None)
+    if refuse:
+        agent.compile_check = lambda drafts: ([], [(op, refuse) for op in drafts])
+    answer = {"intent": "edit", "confidence": 0.95, "needs_clarification": False, "reply": "Done."}
+    return agent.parse(
+        json.dumps({**answer, "ops": ops}),
+        EditCopilotInput(utterance="x", prior_turns=[], variant_snapshot=snapshot),
+    )
+
+
+def test_a_picked_title_never_writes_over_a_text_that_is_only_a_guess() -> None:
+    """T14: the lone old text may be her caption; the title she picks is added beside it."""
+    from app.kria.planner import _with_settled_title
+
+    def ops(row: dict[str, Any]) -> list[Any]:
+        variant = {"variant_id": "v", "resolved_archetype": "montage", "text_elements": [row]}
+        job = SimpleNamespace(
+            id=uuid.uuid4(), mode="generative", assembly_plan={"variants": [variant]}
+        )
+        picked = SimpleNamespace(approved="Roma")
+        return _with_settled_title([], picked, build_editor_snapshot(job, variant))
+
+    assert [op["op"] for op in ops(_row())] == ["add_text"]
+    assert [op["op"] for op in ops(_marked())] == ["edit_text"]
+    assert _guided_title_index({"text_bars": [_row()]}) is None, "set_title"
+    assert _guided_title_index({"text_bars": [_marked()]}) == 0
+
+
 def _no_repair(model: Copilot, asked: list[Any]) -> Any:
     """The model's repair round answers with nothing: the step stays undone."""
 
@@ -444,6 +517,11 @@ _WHO: dict[str, tuple[list[dict[str, Any]], set[str]]] = {
     "marked_beside_a_hand_added_note": (
         [_row("5F0A1C2E-0000-4000-8000-000000000001", text="@kafe"), _marked()],
         {f"kria-{HEX}"},
+    ),
+    # Kria's own intro whose id is a bare hex (`TextElement.id`) stays the title.
+    "marked_beside_kria_s_intro_without_a_title_id": (
+        [_row(HEX, text="Weekend"), _marked()],
+        {HEX},
     ),
     "marked_after_kria_s_title_was_removed": (
         [{**GUIDED, "removed": True}, _marked()],

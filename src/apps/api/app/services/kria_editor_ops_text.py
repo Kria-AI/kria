@@ -340,6 +340,8 @@ def bars_from_variant(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]]
 # text is ``kria-<slide>:<text>`` (`slide_post_chat_edit`) and never the title.
 _CHAT_TEXT_ID = re.compile(r"kria-[^:]+(?:::sequence-\d+)*")
 _OPENING_S = 0.5
+# A text she added by hand on the iPhone (`UUID().uuidString`). Kria's own rows never look like it.
+_HAND_TEXT_ID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 
 
 def _is_label_bar(bar: dict[str, Any]) -> bool:
@@ -418,7 +420,8 @@ def classify(bars: list[dict[str, Any]]) -> dict[str, str]:
     }
     asked = _asked_title_id(live)
     if asked is not None and not any(
-        bar["id"] in title_ids and (title_family_of(bar["id"]) or bar["role"] == "title")
+        bar["id"] in title_ids
+        and (bar["role"] == "title" or not _HAND_TEXT_ID.fullmatch(str(bar["id"])))
         for bar in live
     ):
         title_ids = {asked}
@@ -471,6 +474,12 @@ def title_bar_ids(snapshot: dict[str, Any]) -> frozenset[str]:
     return frozenset(bar_id for bar_id, kind in classify(bars).items() if kind == "title")
 
 
+def is_guessed_title(bar: Mapping[str, Any]) -> bool:
+    """A chat text nobody marked: if ``classify`` calls it the title, that is a guess, and it
+    may be the one caption she added (KRI-1928)."""
+    return bool(_CHAT_TEXT_ID.fullmatch(str(bar.get("id")))) and not is_asked_title(bar)
+
+
 def resolve_selector(bars: list[dict[str, Any]], selector: dict[str, Any]) -> list[str]:
     """Ids of the live bars matching every criterion in a NORMALIZED selector."""
     from app.pipeline.title_family import (  # noqa: PLC0415
@@ -494,12 +503,7 @@ def resolve_selector(bars: list[dict[str, Any]], selector: dict[str, Any]) -> li
     texts = {
         bar["id"]
         for bar in bars
-        if kinds[bar["id"]] == "text"
-        or (
-            kinds[bar["id"]] == "title"
-            and _CHAT_TEXT_ID.fullmatch(str(bar["id"]))
-            and not bar.get("asked_title")
-        )
+        if kinds[bar["id"]] == "text" or (kinds[bar["id"]] == "title" and is_guessed_title(bar))
     }
     matched: list[str] = []
     for bar in bars:
@@ -801,7 +805,7 @@ def _keep_asked_title(rows: list[dict[str, Any]]) -> None:
     """A title request that reached an unmarked chat text marks it, so the text stays the title
     after this edit moves it off the opening or the middle (`_lone_opening_text_id`)."""
     for row in rows:
-        if _CHAT_TEXT_ID.fullmatch(str(row.get("id"))) and not is_asked_title(row):
+        if is_guessed_title(row):
             mark_asked_title(row)
 
 

@@ -4665,13 +4665,14 @@ def _drop_normalized_no_effect_ops(
 
 def _guided_title_index(snapshot: dict) -> int | None:
     """Return the semantic guided title bar, if this snapshot exposes one, or the title the
-    creator asked chat for (KRI-1928) while it is one text."""
-    from app.services.kria_editor_ops_text import title_bar_ids  # noqa: PLC0415
+    creator asked chat for (KRI-1928) while it is one text. Never an unmarked one: it may be her
+    caption, and "set_title" would write over it."""
+    from app.services.kria_editor_ops_text import is_guessed_title, title_bar_ids  # noqa: PLC0415
 
     bars = [
         (index, str(bar.get("id") or ""))
         for index, bar in enumerate(_snapshot_list(snapshot, _TEXT_INDEX_KEYS))
-        if isinstance(bar, dict)
+        if isinstance(bar, dict) and not is_guessed_title(bar)
     ]
     guided = next((index for index, bar_id in bars if bar_id == "guided-title"), None)
     if guided is not None or not any(bar_id.startswith("kria-") for _, bar_id in bars):
@@ -4738,6 +4739,44 @@ def _with_direction_fragment(prompt: str, snapshot: object) -> str:
     except OSError:
         return prompt
     return f"{prompt}\n\n{text}"
+
+
+def _style_the_title_just_added(
+    ops: list[dict[str, Any]],
+    accepted: list[tuple[dict[str, Any], dict]],
+    snapshot: dict,
+    state: _ParseState,
+) -> None:
+    """KRI-1928: "add a title and make it red" can come as an add_text and a patch_text of the
+    title, which the editor resolves on the texts from before the answer. The look goes on the
+    new text itself; any other step on it is left out with the true reason."""
+    added = [pair for pair in accepted if pair[1].get("as_title") is True]
+    if len(added) != 1:
+        return
+    raw, parsed = added[0]
+    left: list[tuple[str, RejectedOp]] = []
+    for question, missed in state.selector_misses:
+        step = missed.raw or {}
+        if step.get("selector") != {"group": "title"}:
+            left.append((question, missed))
+            continue
+        if missed.op == "patch_text":
+            look = step["patch"]
+            merged = {key: value for key, value in raw.items() if key not in look}
+            merged["patch"] = {**(raw.get("patch") or {}), **look}
+            styled = _parse_op(merged, snapshot, state)
+            state.end_op()
+            if styled is not None:
+                ops[next(i for i, op in enumerate(ops) if op is parsed)] = styled
+                accepted[next(i for i, pair in enumerate(accepted) if pair[1] is parsed)] = (
+                    merged,
+                    styled,
+                )
+                raw, parsed = merged, styled
+                continue
+        why = say(en="the title was only just added", tr="başlık daha yeni eklendi")
+        left.append((question, missed.model_copy(update={"note": why})))
+    state.selector_misses[:] = left
 
 
 class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
@@ -5084,6 +5123,8 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             elif raw_name == "patch_text_appearance":
                 appearance_parse_failed = True
 
+        _style_the_title_just_added(ops, accepted, input.variant_snapshot, state)
+
         atomic_detail = None
         if bulk_parse_failed:
             # A bulk op means "all of them": a partial selection would claim every image or clip.
@@ -5148,6 +5189,7 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
         ):
             # Nothing else to do, or a correction, which is all or nothing: ask which text.
             capacity_reply = misses[-1][0]
+            misses = []
         if capacity_reply is None and not ops and state.no_effect_clarifications:
             no_effect_reply = no_effect_reply or state.no_effect_clarifications[-1]
         capacity_pending_actions: list[dict[str, Any]] = []
@@ -5188,9 +5230,10 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 )
             )
             ops = self._compiled_ops(ops, state)
-        if ops and misses:
+        if misses and capacity_reply is None:
             # KRI-1928: "make it more fun" must not change nothing because one step of it aims
-            # at a title the video doesn't have. The rest applies; the reply names this one.
+            # at a title the video doesn't have. The rest applies; the reply names this one,
+            # also when the editor refused the rest.
             state.rejected_ops.extend(missed for _, missed in misses)
             state.rejection_reasons.extend(
                 {"op": missed.op, "reason": missed.reason, "detail": missed.detail}
