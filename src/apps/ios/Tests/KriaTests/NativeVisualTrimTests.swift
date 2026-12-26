@@ -1,4 +1,5 @@
 import XCTest
+import KriaMediaEngine
 @testable import Kria
 
 /// KRI-1769 slice 1: Visuals Trim. A placed uploaded video picks which source seconds play through the clip's
@@ -189,5 +190,80 @@ final class NativeVisualTrimTests: XCTestCase {
         session.setVisualTiming(cardA, outputTime: session.timelineProjection.projectBaseTime(3.5), isStart: false)
         XCTAssertEqual(try XCTUnwrap(session.mediaOverlay(id: "card-a")).endS, 1.5, accuracy: 0.000_001,
                        "1 s of source is left after 4 s, so the 0.5 s start can end at 1.5 s at most")
+    }
+
+    // KRI-1769, review follow-up (Tadic, #prs 2026-12-26). Written before the code, from the ways it could fail:
+    // 6. a phone timed card's Timing is capped by `source_start_s`/`source_end_s`, but the render ignores
+    //    `source_end_s` and plays seconds the creator trimmed away, so editor and video disagree;
+    // 7. at 2x the source left after the trim start is shorter than the minimum clip length, the card keeps the
+    //    minimum length and the render silently holds the last frame for the difference.
+
+    /// Compiles `document` (the card alone over a 6 s base) and returns the card's overlay clip.
+    private func compiledCard(_ document: EditorDocument, card: EditorTimedEffect, sourceDuration: Double) throws -> TimelineClip {
+        let fingerprint = AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100)
+        let base = ResolvedEditorSource(clipIndex: 0, mediaID: "original", asset: MediaAsset(id: "base", relativePath: "base.mov",
+            fingerprint: fingerprint, duration: 6), url: URL(fileURLWithPath: "/fixture/base.mov"))
+        let clip = EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: 0, start: 0, end: 6, trimIn: 0, trimOut: 6, sourceDuration: 6, slotID: "slot")
+        let media = ResolvedEditorSource(clipIndex: -1, mediaID: "card", asset: MediaAsset(id: "card", relativePath: "card.mov",
+            fingerprint: fingerprint, duration: sourceDuration, naturalSize: MediaSize(width: 96, height: 160)), url: URL(fileURLWithPath: "/fixture/card.mov"))
+        let item = NativeEditorTimelineItem(selection: .init(kind: .mediaOverlay, id: card.id), start: card.startS, end: card.endS)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let recipe = try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: base],
+                                          mediaSources: ["overlay:" + card.id: media]).recipe
+        return try XCTUnwrap(recipe.tracks.first { $0.kind == .overlay }?.clips.first { $0.id == "overlay:" + card.id })
+    }
+
+    private func timedCardSession(_ card: [String: JSONValue]) -> NativeEditorSession {
+        var draft = NativeEditorUITestFixtures.captionVisuals
+        var payload = draft.serverSnapshot["editor_payload"]?.objectValue ?? [:]
+        var sections = payload["sections"]?.objectValue ?? [:]
+        sections["phone_timed_cards"] = .array([.object(card)])
+        payload["sections"] = .object(sections)
+        draft.serverSnapshot["editor_payload"] = .object(payload)
+        var caps = draft.serverSnapshot["editor_capabilities"]?.objectValue ?? [:]
+        caps["timed_overlay"] = .object(["editable": .bool(true)])
+        draft.serverSnapshot["editor_capabilities"] = .object(caps)
+        return NativeEditorSession(draft: draft)
+    }
+
+    private func phoneCard(_ id: String, start: Double, end: Double, extra: [String: JSONValue]) -> [String: JSONValue] {
+        var row: [String: JSONValue] = ["id": .string(id), "media_id": .string("m-\(id)"), "gcs_path": .string("uploads/\(id).mp4"),
+            "generation": .string("1"), "kind": .string("video"), "start_s": .number(start), "end_s": .number(end),
+            "x_frac": .number(0.5), "y_frac": .number(0.4), "scale": .number(0.35), "source_duration_s": .number(5)]
+        row.merge(extra) { _, new in new }
+        return row
+    }
+
+    func testAPhoneTimedCardPlaysOnlyItsTrimmedSourceRange() throws {
+        // The server or an older build can save a card longer than its trim: the render must still stop at `source_end_s`.
+        let authored = EditorTimedEffect(id: "timed", startS: 0, endS: 3, kind: "video",
+            raw: phoneCard("timed", start: 0, end: 3, extra: ["source_start_s": .number(1), "source_end_s": .number(3)]))
+        let longer = try compiledCard(EditorDocument(phoneTimedCards: [authored]), card: authored, sourceDuration: 5)
+        XCTAssertEqual(longer.sourceStart, 1, accuracy: 0.000_001)
+        XCTAssertEqual(longer.sourceDuration, 2, accuracy: 0.000_001, "the trim plays 1 s to 3 s of the 5 s file, not to its end")
+        XCTAssertEqual(try XCTUnwrap(longer.holdDuration), 1, accuracy: 0.000_001)
+
+        // The editor's Timing stops the same card where that range runs out, so the render holds nothing.
+        let session = timedCardSession(phoneCard("timed", start: 0.5, end: 1.5, extra: ["source_start_s": .number(1), "source_end_s": .number(3)]))
+        session.setMediaOverlayTiming(id: "timed", endS: 4)
+        let capped = try XCTUnwrap(session.document.phoneTimedCards.first)
+        XCTAssertEqual(capped.endS, 2.5, accuracy: 0.000_001, "2 s of trimmed source from a 0.5 s start")
+        let compiled = try compiledCard(EditorDocument(phoneTimedCards: [capped]), card: capped, sourceDuration: 5)
+        XCTAssertEqual(compiled.sourceStart, 1, accuracy: 0.000_001)
+        XCTAssertEqual(compiled.sourceDuration, 2, accuracy: 0.000_001)
+        XCTAssertEqual(compiled.holdDuration ?? 0, 0, accuracy: 0.000_001)
+    }
+
+    func testAShortTailAt2xStartsTheSourceEarlierInsteadOfHoldingTheLastFrame() throws {
+        // 0.1 s of a 5 s source is left after 4.9 s; at 2x that plays for 0.05 s, half the shortest clip.
+        let session = timedCardSession(phoneCard("tail", start: 1, end: 1.5, extra: ["source_start_s": .number(4.9), "playback_rate": .number(2)]))
+        session.setMediaOverlayTiming(id: "tail", endS: 3)
+        let card = try XCTUnwrap(session.document.phoneTimedCards.first)
+        XCTAssertEqual(card.endS - card.startS, EditorLimits.minClipSeconds, accuracy: 0.000_001)
+        XCTAssertEqual(try XCTUnwrap(card.raw["source_start_s"]?.numberValue), 5 - EditorLimits.minClipSeconds * 2, accuracy: 0.000_001,
+                       "the source starts early enough to fill the shortest clip at 2x")
+        let compiled = try compiledCard(EditorDocument(phoneTimedCards: [card]), card: card, sourceDuration: 5)
+        XCTAssertEqual(compiled.holdDuration ?? 0, 0, accuracy: 0.000_001, "no held last frame")
+        XCTAssertEqual(compiled.sourceStart + compiled.sourceDuration, 5, accuracy: 0.000_001)
     }
 }
