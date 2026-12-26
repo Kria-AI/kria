@@ -590,7 +590,9 @@ final class CreationUITests: XCTestCase {
         let drags: [(hold: TimeInterval, speed: XCUIGestureVelocity, overshoot: CGFloat, wait: TimeInterval)] = [
             (0.4, .slow, 0, 0.2),
             (0.6, .slow, 12, 0.8),
-            (0.15, .fast, 0, 0.2),
+            // Past the start, not to it: a fast drag moves about one "al" per touch update and the last one can get lost,
+            // in a plain text field too (KRI-1909).
+            (0.15, .fast, 14, 0.2),
             (0.25, .slow, 4, 0.6),
         ]
         for drag in drags {
@@ -922,6 +924,9 @@ final class CreationUITests: XCTestCase {
         }
         XCTAssertTrue(reveal(failure, timeout: 60), app.debugDescription)
         XCTAssertEqual(ready.label, "3 clips · 3 videos")
+        // KRI-1916: a failed upload's own tile says so and offers Retry, instead of spinning as if it were on its way.
+        let failedTiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "media-strip-retry-", "Upload failed"))
+        XCTAssertEqual(failedTiles.count, 5, app.debugDescription)
         capture("Three ready and five failed")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
 
@@ -941,6 +946,7 @@ final class CreationUITests: XCTestCase {
         app.buttons["Retry"].tap()
         XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips · 8 videos" }, app.debugDescription)
         XCTAssertFalse(failure.exists)
+        XCTAssertEqual(failedTiles.count, 0, "Retry puts every failed tile back in progress")
         _ = reveal(ready, timeout: 15)
         let all = collect(8)
         XCTAssertEqual(all.count, 8)
@@ -948,6 +954,267 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(first.isSubset(of: all), "Retry must keep the original three receipt IDs")
         _ = reveal(ready, timeout: 15)
         capture("Eight unique clips ready after Retry")
+    }
+
+    /// KRI-1916: Retry on one failed tile sends that clip again and nothing else, and a failed clip that can no longer be
+    /// resumed offers no Retry, in the chat or in Add media. Six picks: three attach, two fail on the way, one cannot be
+    /// resumed.
+    /// Failure modes: Retry on a tile restarts the other failed clip too; the clip comes back as a second tile, or the
+    /// attached ones are added again; the clip that cannot be resumed has a Retry that does nothing, at once or as soon as
+    /// the notice that said why is dismissed; Dismiss takes the other failed clip's Retry with it.
+    func testRetryOnOneFailedTileResumesOnlyThatUpload() {
+        continueAfterFailure = false
+        let picks = 6
+        let app = launchTalkingChatWithFailingUploads(videos: picks)
+        addVideos(0..<picks, in: app)
+        var now = UploadStrip()
+        /// Looks until `settled` holds; `now` keeps the last look, which every check after it reads.
+        func look(timeout: TimeInterval, _ settled: (UploadStrip) -> Bool) -> Bool {
+            eventually(timeout: timeout) { now = UploadStrip(of: app); return settled(now) }
+        }
+
+        // First the files themselves: none may still be preparing or uploading, because those count as clips.
+        XCTAssertTrue(look(timeout: 90) {
+            $0.files.count == picks && $0.files("attached").count == 3 && $0.files("failed uploadFailed").count == 2 && $0.files("failed cannotResume").count == 1
+        }, "three files attached, two failed on the way, one cannot be resumed\n\(now.report)")
+        _ = look(timeout: 10) { $0.stuck.count == 1 && $0.retryable.count == 2 }
+        log("before Retry", now.report, in: app)
+        XCTAssertTrue(now.stuck.count == 1 && now.retryable.count == 2,
+                      "two failed clips offer Retry, the one that cannot be resumed does not\n\(now.report)")
+        XCTAssertEqual(now.files("failed uploadFailed"), now.retryable, now.report)
+        XCTAssertEqual(now.files("failed cannotResume"), now.stuck, now.report)
+        XCTAssertEqual(now.count, "3 clips · 3 videos", now.report)
+        let before = now.attached, stuck = now.stuck
+        XCTAssertEqual(before.count, 3, now.report)
+        XCTAssertEqual(before, now.files("attached"), now.report)
+        let failed = now.retryable.sorted()
+        let tapped = failed[0], other = failed[1]
+
+        app.buttons["media-strip-retry-\(tapped)"].tap()
+        XCTAssertTrue(look(timeout: 30) { !$0.retryable.contains(tapped) }, "Retry puts the tapped clip back in progress\n\(now.report)")
+        XCTAssertEqual(now.retryable, [other], "the other failed clip was not started\n\(now.report)")
+        let resumed = UploadStrip.attachedName(of: tapped)
+        XCTAssertTrue(look(timeout: 90) { $0.attached.contains(resumed) && $0.files.count == picks }, "the tapped clip is attached\n\(now.report)")
+        log("after Retry", now.report, in: app)
+        XCTAssertEqual(now.attached, before.union([resumed]), "the three clips from before, and only the tapped one added\n\(now.report)")
+        XCTAssertEqual(now.count, "4 clips · 4 videos", "nothing is in the strip twice\n\(now.report)")
+        XCTAssertEqual(now.retryable, [other], "the other failed clip still waits for its own Retry\n\(now.report)")
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed is unchanged\n\(now.report)")
+
+        // Dismiss drops the notice and with it why each clip failed. Both clips are still listed, one of them with Retry.
+        let dismiss = app.buttons["Dismiss"].firstMatch
+        XCTAssertTrue(eventually(timeout: 30) {
+            if dismiss.exists, dismiss.isHittable { return true }
+            app.swipeDown()
+            return false
+        }, app.debugDescription)
+        dismiss.tap()
+        let left = stuck.union([other])
+        XCTAssertTrue(look(timeout: 15) { $0.files("failed missing_cause") == left }, "no failure line is left, both clips are\n\(now.report)")
+        _ = look(timeout: 5) { $0.stuck == stuck && $0.retryable == [other] }
+        log("after Dismiss", now.report, in: app)
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed still offers no Retry\n\(now.report)")
+        XCTAssertEqual(now.retryable, [other], "the other failed clip still offers Retry\n\(now.report)")
+        XCTAssertEqual(now.count, "4 clips · 4 videos", now.report)
+
+        // Add media lists the same two clips. Its one Retry is the other clip's: tapping it attaches that clip.
+        retryInAddMedia(of: app, failed: 2, retryable: 1)
+        let both = before.union([resumed, UploadStrip.attachedName(of: other)])
+        XCTAssertTrue(look(timeout: 90) { $0.attached == both && $0.files.count == picks }, "Retry in Add media attaches the other clip and nothing else\n\(now.report)")
+        log("after Retry in Add media", now.report, in: app)
+        XCTAssertEqual(now.count, "5 clips · 5 videos", now.report)
+        XCTAssertEqual(now.retryable, [], now.report)
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed is still there, without Retry\n\(now.report)")
+    }
+
+    /// KRI-1916: a new batch drops the failure lines of the one before. The failed clips stay listed, and in the chat and
+    /// in Add media only those that can be resumed offer Retry. Six picks as above, then a seventh, which fails too.
+    /// Failure modes: the clip that cannot be resumed gets a Retry that does nothing, or a "Retry attach"; the clips that
+    /// can be resumed lose theirs; Retry in Add media sends a second failed clip, or one that is already attached.
+    func testANewBatchKeepsRetryOnlyForFailedClipsThatCanBeResumed() {
+        continueAfterFailure = false
+        let picks = 6
+        let app = launchTalkingChatWithFailingUploads(videos: picks + 1)
+        addVideos(0..<picks, in: app)
+        var now = UploadStrip()
+        func look(timeout: TimeInterval, _ settled: (UploadStrip) -> Bool) -> Bool {
+            eventually(timeout: timeout) { now = UploadStrip(of: app); return settled(now) }
+        }
+        XCTAssertTrue(look(timeout: 90) {
+            $0.files.count == picks && $0.files("attached").count == 3 && $0.files("failed uploadFailed").count == 2 && $0.files("failed cannotResume").count == 1
+        }, "three files attached, two failed on the way, one cannot be resumed\n\(now.report)")
+        let before = now.files("attached"), stuck = now.files("failed cannotResume")
+        let earlier = now.files("failed uploadFailed")
+
+        addVideos(picks..<picks + 1, in: app)
+        XCTAssertTrue(look(timeout: 90) {
+            $0.files.count == picks + 1 && $0.files("failed uploadFailed").count == 1 && $0.files("failed missing_cause") == earlier.union(stuck)
+        }, "the new clip failed too, and the failure lines from before it are gone\n\(now.report)")
+        let resumable = earlier.union(now.files("failed uploadFailed"))
+        _ = look(timeout: 10) { $0.stuck == stuck && $0.retryable == resumable }
+        log("after the new batch", now.report, in: app)
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed still offers no Retry\n\(now.report)")
+        XCTAssertEqual(now.retryable, resumable, "every other failed clip still offers Retry\n\(now.report)")
+        XCTAssertEqual(now.attached, before, now.report)
+        XCTAssertEqual(now.count, "3 clips · 3 videos", now.report)
+
+        retryInAddMedia(of: app, failed: 4, retryable: 3)
+        XCTAssertTrue(look(timeout: 90) { $0.attached.count == before.count + 1 && $0.files.count == picks + 1 }, "Retry in Add media attaches one clip\n\(now.report)")
+        log("after Retry in Add media", now.report, in: app)
+        let waiting = now.retryable
+        XCTAssertTrue(waiting.isSubset(of: resumable) && waiting.count == 2, "the other two still wait for their own Retry\n\(now.report)")
+        XCTAssertEqual(now.attached, before.union(resumable.subtracting(waiting).map(UploadStrip.attachedName)),
+                       "the three clips from before, and only the one sent again\n\(now.report)")
+        XCTAssertEqual(now.count, "4 clips · 4 videos", now.report)
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed is unchanged\n\(now.report)")
+    }
+
+    /// One look at the chat: the strip's tiles, its count and the app's own list of the picked files, all from the same
+    /// moment. Two queries in a row fell on either side of a clip failing, and the count was then checked with one clip
+    /// still uploading: "4 clips" (run 51409594701). A tile with Retry is a button that still holds the tile named after
+    /// its upload, so `failed` has every failed clip and `stuck` only those without Retry.
+    @MainActor private struct UploadStrip {
+        var attached = Set<String>(), retryable = Set<String>(), failed = Set<String>()
+        var count = "", files = [String]()
+        var stuck: Set<String> { failed.subtracting(retryable) }
+        func files(_ state: String) -> Set<String> {
+            Set(files.filter { $0.hasSuffix(" " + state) }.map { String($0.dropLast(state.count + 1)) })
+        }
+        var report: String {
+            "count: \(count)\nfiles:\n\(files.joined(separator: "\n"))\nattached tiles: \(attached.sorted())\n"
+                + "tiles with Retry: \(retryable.sorted())\nfailed tiles: \(failed.sorted())"
+        }
+        /// The fixture names an attached clip after the upload it came from.
+        static func attachedName(of upload: String) -> String { "analysis-proxy-ios-\(upload).mp4" }
+
+        init() {}
+        init(of app: XCUIApplication) {
+            guard let screen = try? app.snapshot() else { return }
+            visit(screen)
+        }
+        private mutating func visit(_ node: XCUIElementSnapshot) {
+            func id(after prefix: String) -> String? { node.identifier.hasPrefix(prefix) ? String(node.identifier.dropFirst(prefix.count)) : nil }
+            if node.identifier == "footage-ready-count" { count = node.label }
+            if node.identifier == "chat-upload-states-fixture" {
+                files = (node.value as? String ?? "").split(separator: "\n").map(String.init)
+            } else if let media = id(after: "chat-media-") {
+                attached.insert(media)
+            } else if node.label.contains("Upload failed") {
+                if let upload = id(after: "media-strip-retry-") { retryable.insert(upload); failed.insert(upload) }
+                if let upload = id(after: "chat-upload-") { failed.insert(upload) }
+            }
+            for child in node.children { visit(child) }
+        }
+    }
+
+    /// One look at Add media's footage step: the files it calls failed, and the buttons that would send one again.
+    @MainActor private struct UploadList {
+        var failed = [String](), retry = 0, retryAttach = 0
+        var report: String { "failed rows: \(failed)\nRetry: \(retry), Retry attach: \(retryAttach)" }
+
+        init() {}
+        init(of footage: XCUIElement) {
+            guard let step = try? footage.snapshot() else { return }
+            _ = visit(step)
+        }
+        /// True when `node` or something inside it says the upload failed, so a row counts once.
+        private mutating func visit(_ node: XCUIElementSnapshot) -> Bool {
+            if node.elementType == .button, node.label == "Retry" { retry += 1 }
+            if node.elementType == .button, node.label == "Retry attach" { retryAttach += 1 }
+            var inside = false
+            for child in node.children where visit(child) { inside = true }
+            guard !inside else { return true }
+            guard node.label.contains("Upload failed") else { return false }
+            failed.append(node.label)
+            return true
+        }
+    }
+
+    /// Opens Add media from the strip's +, checks that only the clips that can be resumed offer to send again, taps the
+    /// first Retry and goes back to the chat.
+    private func retryInAddMedia(of app: XCUIApplication, failed: Int, retryable: Int) {
+        let add = app.buttons["media-strip-add"].firstMatch
+        let count = app.descendants(matching: .any)["footage-ready-count"].firstMatch
+        XCTAssertTrue(eventually(timeout: 30) {
+            if add.exists, add.isHittable { return true }
+            // The strip scrolls sideways: with seven clips its + starts off screen.
+            if count.exists, count.isHittable { app.descendants(matching: .any)["media-strip"].firstMatch.swipeLeft() } else { app.swipeDown() }
+            return false
+        }, app.debugDescription)
+        add.tap()
+        let footage = app.scrollViews["attachment-step-footage"]
+        XCTAssertTrue(footage.waitForExistence(timeout: 10), "Add media opens on Footage\n\(app.debugDescription)")
+        var list = UploadList()
+        func look(timeout: TimeInterval, _ settled: (UploadList) -> Bool) -> Bool {
+            eventually(timeout: timeout) { list = UploadList(of: footage); return settled(list) }
+        }
+        _ = look(timeout: 10) { $0.failed.count == failed && $0.retry == retryable && $0.retryAttach == 0 }
+        log("Add media", list.report, in: app)
+        XCTAssertEqual(list.failed.count, failed, "Add media lists every failed clip\n\(list.report)")
+        XCTAssertEqual(list.retry, retryable, "in Add media only the clips that can be resumed offer Retry\n\(list.report)")
+        XCTAssertEqual(list.retryAttach, 0, "in Add media no clip offers a Retry attach that does nothing\n\(list.report)")
+        footage.buttons["Retry"].firstMatch.tap()
+        XCTAssertTrue(look(timeout: 60) { $0.failed.count == failed - 1 && $0.retry == retryable - 1 }, "Retry puts one clip back in progress\n\(list.report)")
+        app.buttons["attachment-close"].tap()
+        XCTAssertTrue(footage.waitForNonExistence(timeout: 10))
+    }
+
+    /// A Talking chat (KRI-1916) where the first three uploads attach and every later one fails until it is retried by
+    /// hand. The third one to fail loses its server ID, so it cannot be resumed.
+    private func launchTalkingChatWithFailingUploads(videos: Int) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_UPLOADS_LAND"] = "1"
+        app.launchEnvironment["KRIA_CHAT_PARTIAL_UPLOADS"] = "1"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "unresumable"
+        app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "\(videos)"
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("talking_to_camera")
+        return app
+    }
+
+    /// Starts a batch from the composer's + and picks these gallery tiles. Earlier picks stay ticked, so the gallery
+    /// counts on from them.
+    private func addVideos(_ picks: Range<Int>, in app: XCUIApplication) {
+        let monitor = addUIInterruptionMonitor(withDescription: "Photos access") { alert in
+            guard alert.buttons.count == 3 else { return false }
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
+        defer { removeUIInterruptionMonitor(monitor) }
+        let plus = app.buttons["chat-attach"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10))
+        plus.tap()
+        app.buttons["attach-upload"].tap()
+        app.buttons["upload-source-photos"].tap()
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
+        let count = app.staticTexts["gallery-count"]
+        for index in picks {
+            let tile = app.buttons["gallery-tile-\(index)"]
+            XCTAssertTrue(tile.waitForExistence(timeout: 20))
+            if !tile.isHittable { app.swipeUp() }
+            tile.tap()
+            let expected = "\(index + 1) of"
+            if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), tile.value as? String == "Not selected" {
+                tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            XCTAssertTrue(eventually(timeout: 10) { count.label.hasPrefix(expected) }, count.label)
+        }
+        app.buttons["photos-picker-done"].tap()
+        XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 10))
+    }
+
+    /// Keeps what the screen said, in the run's log, and what it looked like.
+    private func log(_ name: String, _ report: String, in app: XCUIApplication) {
+        print("KRI-1916 \(name)\n\(report)")
+        for attachment in [XCTAttachment(string: report), XCTAttachment(screenshot: app.screenshot())] {
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     /// KRI-1351: fifteen videos picked through the composer's +, then a long prompt typed and sent with the keyboard

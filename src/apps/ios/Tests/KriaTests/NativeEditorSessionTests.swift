@@ -4269,6 +4269,94 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertTrue(rebuilt, "flag off: the Save rebuilds the preview (state \(session.sourcePreviewState))")
     }
 
+    // MARK: KRI-1849 — a Save that rebuilds the preview holds its last frame
+    //
+    // Ways this goes wrong (written before the fix):
+    // 1. A Save whose preview cannot be kept (flag off; a song, narration, base video or phone talking in the edit)
+    //    clears the preview, and when the saved video cannot stand in (an edit made while it rendered, a staged chat
+    //    edit) the canvas shows the light loading poster for the whole rebuild: the 10+ s "white preview".
+    // 2. The held frame is shown with nothing saying it is the previous version.
+    // 3. The held frame never goes away: no rebuild starts, or the rebuild finishes and the old picture stays on top.
+    // 4. The held frame covers the saved video where that video could have played (a clean Save), hiding the result.
+    // 5. Nothing was on screen yet (no admitted frame): something other than today's poster shows.
+    // 6. A follow-up edit made while the video rendered is lost by the rebuild.
+
+    /// The canvas's sampled branches: a picture (live, previous or staged) or "Preparing preview" over the poster.
+    private static func canvasIsBlank(_ session: NativeEditorSession) -> Bool {
+        let showsPicture = session.player != nil && (session.canDisplayCurrentPlayer || session.isShowingPreviousPreview
+            || session.isShowingVersionBeforeStagedEdit)
+        return session.sourcePreviewState == .preparing && !showsPicture
+    }
+
+    /// The canvas reports the live preview's frame (the surface's own callback), as it does on screen: once the item
+    /// is ready and the preview has a ticket to show. A report the preview already took is simply not taken twice.
+    /// A text edit updates the live item in place, and its frame counts only once the paused still for it is drawn.
+    private static func showLivePreviewFrame(_ session: NativeEditorSession) async throws {
+        session.beginPreviewPresentation()
+        for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay || session.admissiblePreviewDisplayTicket == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await session.finishScrubFramesForTesting()
+        let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket, "setup: the live preview is on screen")
+        session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket)
+        XCTAssertFalse(session.isPreparingCurrentPreview, "setup: the frame on screen is the current preview's")
+    }
+
+    /// 1, 2, 3, 6: an edit made while the Save's video rendered keeps the saved video from standing in. The rebuild
+    /// holds the last frame under "Updating preview" from the first moment, then the new preview takes over.
+    func testASaveThatRebuildsThePreviewHoldsTheLastFrameInsteadOfThePoster() async throws {
+        let (session, _, published) = try await Self.keepPreviewSession(keep: false)
+        try await Self.showLivePreviewFrame(session)
+        defer { session.endPreviewPresentation() }
+
+        await session.save()
+        XCTAssertEqual(session.saveState, .previewPending, "setup: the Save committed and waits for its video")
+        session.updateTextContent(id: Self.keepTextID, content: "LISBON TONIGHT")
+        XCTAssertTrue(session.hasUnsavedChanges, "setup: a follow-up edit while the video renders")
+        // The edit reaches the canvas before the Save's video lands.
+        try await Self.showLivePreviewFrame(session)
+        let builds = session.sourcePreviewBuildCountForTesting
+        var blanked = false
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        blanked = blanked || Self.canvasIsBlank(session)
+        XCTAssertEqual(session.previousPreviewPresentation?.status, .updating,
+                       "the last frame stays, saying it is the previous version")
+
+        let rebuilt = await waitUntil(timeout: .seconds(10)) {
+            blanked = blanked || Self.canvasIsBlank(session)
+            return session.sourcePreviewBuildCountForTesting - builds == 1 && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(rebuilt, "the preview rebuilds once (state \(session.sourcePreviewState))")
+        XCTAssertFalse(blanked, "no moment of the rebuild shows the loading poster")
+        let handedOver = await waitUntil(timeout: .seconds(5)) { session.previousPreviewPresentation == nil }
+        XCTAssertTrue(handedOver, "the held frame gives way to the new preview")
+        XCTAssertTrue(session.canDisplayCurrentPlayer)
+        XCTAssertEqual(session.document.textElements.map(\.text), ["LISBON TONIGHT"], "the follow-up edit survives the rebuild")
+    }
+
+    /// 4: a clean Save with the flag off shows its own video at once, as before; no old frame covers it.
+    func testACleanSaveStillShowsTheSavedVideoRatherThanTheOldFrame() async throws {
+        let (session, _, published) = try await Self.keepPreviewSession(keep: false)
+        try await Self.showLivePreviewFrame(session)
+        defer { session.endPreviewPresentation() }
+
+        await session.save()
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+
+        XCTAssertNil(session.previousPreviewPresentation, "the saved video is the picture, not the previous frame")
+        XCTAssertTrue(session.canDisplayCurrentPlayer, "the saved video may stand in while the preview rebuilds")
+        XCTAssertFalse(Self.canvasIsBlank(session))
+    }
+
+    /// 5: with no frame on screen yet there is nothing to hold; the rebuild looks as it always has.
+    func testASaveWithNoFrameOnScreenHoldsNothing() async throws {
+        let (session, _, published) = try await Self.keepPreviewSession(keep: false)
+        await session.save()
+        session.updateTextContent(id: Self.keepTextID, content: "LISBON TONIGHT")
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        XCTAssertNil(session.previousPreviewPresentation, "no admitted frame: nothing is held")
+    }
+
     /// Same content but a newer draft revision: the document's revision stamp (what Save sends) would go stale, so it rebuilds.
     func testNewerDraftRevisionWithIdenticalContentIsNotSkipped() async throws {
         for kind in [HydratingProject.phoneTalking, .narrated, .voiceover] {
