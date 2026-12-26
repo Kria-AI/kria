@@ -521,6 +521,33 @@ final class ClipOrderUITests: XCTestCase {
         attach(app, "The create card is back")
     }
 
+    /// KRI-1862 follow-up: "I don’t want this plan" leaves "Plan hidden" with Undo in the card's place; Undo brings the
+    /// same card back with its button, and the line goes once it is back.
+    func testUndoAfterIDontWantThisPlanBringsTheCreateCardBack() {
+        let app = launch(mode: "reissue")
+        waitForStrip(app, count: 4)
+        let stage = element(app, "direction-stage")
+        XCTAssertTrue(stage.waitForExistence(timeout: 20))
+        let change = app.buttons["I don’t want this plan"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 5))
+        bringIntoView(change, in: app)
+        change.tap()
+        XCTAssertTrue(wait("exists == false", on: stage, timeout: 10), "the create card closes")
+        let hidden = element(app, "plan-hidden")
+        XCTAssertTrue(hidden.waitForExistence(timeout: 10), "one line takes its place")
+        XCTAssertTrue(app.staticTexts["Plan hidden"].exists)
+        let undo = app.buttons["plan-hidden-undo"]
+        XCTAssertTrue(undo.exists)
+        XCTAssertEqual(undo.label, "Undo")
+        attach(app, "Plan hidden with Undo")
+        bringIntoView(undo, in: app)
+        undo.tap()
+        XCTAssertTrue(stage.waitForExistence(timeout: 20), "Undo brings the create card back")
+        XCTAssertTrue(app.buttons["Create this video"].waitForExistence(timeout: 5), "with its button to make the video")
+        XCTAssertTrue(wait("exists == false", on: hidden, timeout: 5), "and the line goes")
+        attach(app, "The create card is back after Undo")
+    }
+
     /// The two buttons never race: while "Use this order" is on its way "I don’t want this plan" waits, and while a decision
     /// on the create card is on its way the strip's buttons wait.
     func testChangeDirectionAndTheOrderButtonsWaitForEachOther() {
