@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.108.0] - 2026-12-26
+
+### Changed
+- feat(api): play a clip over a Montage cut without moving the video (KRI-1827) (#2907) <!-- release-pr: 2907 -->
+
 ## [0.92.107.0] - 2026-12-26
 
 ### Fixed
