@@ -9890,6 +9890,9 @@ final class NativeEditorSessionTests: XCTestCase {
         let older = try XCTUnwrap(edit.fake.authoritativeVariant)
         try await publish(edit)
         await pollAdopts(edit)
+        // A reload gives way to a newer preview build, so the one the publication started has to be up first.
+        let ready = await waitUntil(timeout: .seconds(15)) { edit.session.sourcePreviewState == .ready }
+        XCTAssertTrue(ready, "setup: the preview of the published video is up (\(edit.session.sourcePreviewState))")
         // The reload's read reached a server replica, or left the server, before the publication.
         edit.fake.editorVariantScript = [.success(older)]
         XCTAssertTrue(edit.session.reloadLatestAfterPreviewConflict(APIError.baselineConflict), "setup: the reload starts")
