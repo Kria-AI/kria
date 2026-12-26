@@ -709,7 +709,8 @@ enum CaptionGuides {
                 positionY: (y * height).rounded(.toNearestOrEven) - height / 2)
             let window = item.end - item.start
             let sourceStart = source.asset.duration == nil ? 0 : ((overlay.raw["clip_trim_start_s"] ?? overlay.raw["source_start_s"])?.numberValue ?? 0)
-            let sourceEnd = source.asset.duration.map { min($0, overlay.raw["clip_trim_end_s"]?.numberValue ?? $0) }
+            // A phone timed card's Trim writes `source_end_s` (KRI-1769): the render plays only the trimmed range.
+            let sourceEnd = source.asset.duration.map { min($0, (overlay.raw["clip_trim_end_s"] ?? overlay.raw["source_end_s"])?.numberValue ?? $0) }
             let playbackRate = overlay.raw["playback_rate"]?.numberValue ?? 1
             guard playbackRate.isFinite, EditorLimits.playbackRate.contains(playbackRate) else { throw RecipeError.invalidTimeline }
             let moving = min(window * playbackRate, sourceEnd.map { $0 - sourceStart } ?? window * playbackRate)

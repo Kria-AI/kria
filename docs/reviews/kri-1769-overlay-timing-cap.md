@@ -43,3 +43,28 @@ cards with no known source length are unchanged.
 actions run 51848471121) all three fail as expected (end left at 4.5 / 5 / 3 / 3.5 s instead of
 2.5 / 4 / 1 / 1.5 s). On the fix (`babec19f0`, run 51852109230) all eight Visuals Trim tests
 pass twice each. No phone has run this.
+
+## Review follow-up (Tadic, #prs 2026-12-26)
+
+Two more ways this could fail, written before the code:
+
+6. A phone timed card's Timing is capped by `source_start_s`/`source_end_s`, but the render ignored
+   `source_end_s` (`NativeEditorRenderCompiler` read only `clip_trim_end_s`). A card saved longer than
+   its trim, by the server or an older build, played seconds the creator had trimmed away.
+7. At 2x, the source left after a late trim start can be shorter than the shortest clip
+   (`EditorLimits.minClipSeconds`, 0.1 s). The card then kept 0.1 s, and the render silently held the
+   last frame for the difference, while the cap claimed to prevent exactly that.
+
+Change:
+- The compiler's overlay source end is `clip_trim_end_s`, else `source_end_s`, else the file's end.
+- When less than the shortest clip is left, `setMediaOverlayTiming` moves the trim start back so the
+  source fills the card at its speed (never before 0 s). The card then holds no frame.
+
+A source that is shorter than the shortest clip at its speed as a whole still holds the difference.
+At 0.1 s that means a 0.05 s file at 2x, which no Trim can avoid.
+
+Tests, in `NativeVisualTrimTests`:
+- `testAPhoneTimedCardPlaysOnlyItsTrimmedSourceRange`: compiles a card trimmed 1 s to 3 s, once saved
+  longer than its trim and once after the editor's Timing cap. Source range, length and held time
+  are checked against the compiler's real output.
+- `testAShortTailAt2xStartsTheSourceEarlierInsteadOfHoldingTheLastFrame`.
