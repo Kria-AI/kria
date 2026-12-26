@@ -214,7 +214,7 @@ async def run_until_caught_up() -> dict:
 
 
 @pytest.fixture(autouse=True)
-async def fresh_cursor(monkeypatch):
+async def fresh_cursor(monkeypatch, exclusive_creator_incidents):
     """Each test reads only rows written after it started (plus the 5-minute overlap)."""
     monkeypatch.setattr(settings, "creator_incidents_refresh_enabled", True)
     owners: list[uuid.UUID] = []
