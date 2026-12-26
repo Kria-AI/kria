@@ -43,7 +43,7 @@ from app.pipeline.phone_cut_effects import (
 )
 from app.pipeline.scene_doc import CANVAS_H, CANVAS_W
 from app.schemas.effect_group import MAX_GROUPS, VERSION, EffectGroup
-from app.services import effect_groups, scene_placement
+from app.services import clip_grades, effect_groups, scene_placement
 from app.services.effect_groups import Group
 from app.services.phone_sources import PhoneVisualBinding
 from app.services.scene_host import scene_host
@@ -342,7 +342,8 @@ def stage_save(
     supported: bool,
 ) -> bool:
     """Put the groups a Save leaves where its compile finds them. True when that alone changes the
-    video, so a Save of nothing else still renders. Edits without a cut effect are not touched.
+    video, so a Save of nothing else still renders. Edits without a cut effect or a grade are not
+    touched.
     ``supported``: the app that saves names `effectGroups`."""
     plan = dict(job.assembly_plan or {})
     variants = list(plan.get("variants") or [])
@@ -351,7 +352,9 @@ def stage_save(
         return False
     variant = variants[index]
     stored = variant.get(effect_groups.KEY) or []
-    if not (cut_groups(groups) or cut_groups(stored) or STATE_FIELD in variant):
+    recolored = clip_grades.changed(job, variant_id, groups)
+    on_cuts = cut_groups(groups) or cut_groups(stored) or STATE_FIELD in variant
+    if not (on_cuts or recolored or clip_grades.grades(groups)):
         return False
     before = variant.get(STATE_FIELD) or {}
     staged = {k: v for k, v in variant.items() if k not in (effect_groups.KEY, STATE_FIELD)}
@@ -366,7 +369,11 @@ def stage_save(
     variants[index] = staged
     job.assembly_plan = {**plan, "variants": variants}
     after = _plays(groups)
-    return after != _plays(stored) or bool(after and supported and before.get("supported") is False)
+    return (
+        recolored
+        or after != _plays(stored)
+        or bool(after and supported and before.get("supported") is False)
+    )
 
 
 def _plays(groups: list[Group]) -> list[tuple[Any, ...]]:

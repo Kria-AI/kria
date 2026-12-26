@@ -224,6 +224,10 @@ GENERATED_CUTAWAYS_PROTOCOL = 78
 # Edit a spoken montage while preserving the separate voice and photo tracks.
 SPEECH_MONTAGE_EDITOR_PROTOCOL = 79
 
+# The first build that draws a clip's own `grade` (the `clipGrade` capability, KRI-1828). An older
+# one cannot read a recipe that has one.
+CLIP_GRADE_PROTOCOL = 80
+
 
 def chat_caption_size_max_px() -> int:
     """The largest caption size chat may set for the build that sent the message (KRI-1779).
