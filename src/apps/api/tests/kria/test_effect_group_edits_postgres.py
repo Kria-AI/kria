@@ -13,7 +13,7 @@ import pytest
 from app.config import settings
 from app.database import sync_session
 from app.models import GeneratedMediaOperation
-from app.services import effect_groups
+from app.services import effect_group_edits, effect_groups
 from tests.kria import effect_group_chain as phone
 from tests.kria.test_effect_groups_postgres import (  # noqa: F401 - fixtures
     by_id,
@@ -112,6 +112,12 @@ def another_take(world, shown: str) -> str:  # noqa: ANN001
     return next(str(op.id) for op in world.operations() if str(op.id) not in known)
 
 
+@pytest.fixture
+def drawn(monkeypatch):  # noqa: ANN001, ANN201
+    """As it will be once a render lane draws a moment's framing and grade (KRI-1828)."""
+    monkeypatch.setattr(effect_group_edits, "NOT_DRAWN", frozenset())
+
+
 # ── The inspector ───────────────────────────────────────────────────────────────
 
 
@@ -130,7 +136,11 @@ def test_17_the_inspector_lists_every_field_of_every_part(moments):
     assert picture["image"]["edit"] == "new_take"
     assert picture["x_frac"]["reason"] == "full_screen"
     assert part(listed, "opening/cue")["fields"]["gain"]["value"] == 0.8
-    assert part(listed, "opening/grade")["fields"]["warmth"]["value"] == 0.2
+    warmth = part(listed, "opening/grade")["fields"]["warmth"]
+    assert warmth == {"edit": "unavailable", "value": 0.2, "reason": "not_drawn"}
+    framing = picture["framing"]
+    assert (framing["edit"], framing["reason"]) == ("unavailable", "not_drawn")
+    assert title["framing"]["reason"] == "not_this_layer"
     opening = listed["groups"][1]
     assert [t["state"] for t in opening["takes"]] == ["active"]
     assert opening["new_take"]["cutaway_id"]
@@ -165,7 +175,7 @@ PATCHES = [
 
 
 @pytest.mark.parametrize("version", [1, 2])
-def test_16_18_a_change_moves_only_the_part_it_names_and_pays_nothing(moments, version):
+def test_16_18_a_change_moves_only_the_part_it_names_and_pays_nothing(moments, drawn, version):
     world, paid = moments, spent(moments)
     for name, change, moved in PATCHES:
         before = everything(world)
@@ -222,12 +232,18 @@ def test_16_the_card_moves_and_its_neighbours_stay(moments):
         ("opening/title", {"visible": "no"}, "effect_group_value_invalid", ["visible"]),
         ("opening/title", {"texts": {"en": "Porto"}}, "effect_group_value_invalid", ["texts"]),
         ("opening/cue", {"gain": 9}, "effect_group_value_invalid", ["gain"]),
-        ("opening/grade", {"warmth": 2}, "effect_group_value_invalid", ["warmth"]),
+        ("opening/grade", {"warmth": 0.4}, "effect_group_not_drawn", ["warmth"]),
         (
             "opening/picture",
-            {"framing": {"portrait": {"zoom": 99}}},
-            "effect_group_value_invalid",
+            {"framing": {"portrait": {"zoom": 2}}},
+            "effect_group_not_drawn",
             ["framing"],
+        ),
+        (
+            "opening/picture",
+            {"framing": {"portrait": {"zoom": 2}}, "scale": 0.5},
+            "effect_group_field_unavailable",
+            ["framing", "scale"],
         ),
     ],
 )
@@ -254,7 +270,20 @@ def test_18_new_pixels_are_offered_with_a_price_and_never_made(moments):
 # ── Takes ───────────────────────────────────────────────────────────────────────
 
 
-def test_18_19_20_a_new_take_waits_and_keeps_the_place_set_by_hand(moments):
+@pytest.mark.parametrize(
+    ("name", "change"),
+    [
+        ("opening/grade", {"warmth": 2}),
+        ("opening/picture", {"framing": {"portrait": {"zoom": 99}}}),
+    ],
+)
+def test_17_a_value_out_of_range_is_refused_where_it_is_drawn(moments, drawn, name, change):
+    before = everything(moments)
+    assert refused(patch(moments, name, change), 422)["code"] == "effect_group_value_invalid"
+    assert everything(moments) == before
+
+
+def test_18_19_20_a_new_take_waits_and_keeps_the_place_set_by_hand(moments, drawn):
     world, first = moments, moments.goals["id"]
     ok(
         patch(
@@ -405,7 +434,7 @@ def test_24_undo_of_one_moment_leaves_the_other_and_later_edits(moments):
         ("opening/title", {"texts": {"en": {"text": "Porto"}}}),
     ],
 )
-def test_24_what_only_the_record_holds_is_undone_too(moments, name, change):
+def test_24_what_only_the_record_holds_is_undone_too(moments, drawn, name, change):
     world, first = moments, everything(moments)
     ok(patch(world, name, change))
     ok(undo_group(world, "opening"))

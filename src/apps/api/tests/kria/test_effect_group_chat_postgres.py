@@ -19,10 +19,11 @@ from app.database import sync_session
 from app.models import Job, MusicTrack
 from tests.kria import cutaway_chat_chain as chain
 from tests.kria import effect_group_chain as phone
-from tests.kria.test_effect_group_edits_postgres import (
+from tests.kria.test_effect_group_edits_postgres import (  # noqa: F401 - fixtures
     another_take,
     changed,
     decide,
+    drawn,
     everything,
     listing,
     ok,
@@ -44,7 +45,7 @@ require_test_database()
 
 pytestmark = pytest.mark.timeout(150)
 
-CLOSER = {"framing": {"portrait": {"zoom": 2.5, "center_x": 0.4, "center_y": 0.6}}}
+ZOOM = {"framing": {"portrait": {"zoom": 2.5}}}
 
 
 @pytest.fixture
@@ -82,6 +83,11 @@ def exported(world):  # noqa: ANN001, ANN201
     from tests.e2e_suggestions.test_r9_place_generated_image import load_job
 
     return device_status(load_job(world.edit), phone.VARIANT).request.recipe
+
+
+def shorter(world) -> dict:  # noqa: ANN001
+    """The background of the opening ends a little sooner than now."""
+    return {"end_s": round(values(listing(world), "opening/picture")["end_s"] - 0.3, 3)}
 
 
 UNDO = {"op": "undo_last_edit"}
@@ -147,27 +153,34 @@ def test_a_title_moved_by_hand_stays_when_chat_changes_only_the_background(momen
     ok(patch(world, "opening/title", {"font_family": "Playfair Display", "size_px": 96}))
     before = everything(world)
 
-    answer = chat("zoom in on the background of the opening", op("opening/picture", CLOSER))
+    sooner = shorter(world)
+    answer = chat("end the background of the opening sooner", op("opening/picture", sooner))
     assert answer["status"] == "completed", answer
     assert "Updated your edit" in answer["reply"]
-    assert changed(before, everything(world)) == {("record", "opening/picture")}
+    card = part(listing(world), "opening/picture")["row_id"]
+    assert changed(before, everything(world)) == {("media_overlays", card), ("record", "opening")}
 
     video = saved(world)
     reopened = values(listing(world), "opening/title")
     kept = {"x_frac": 0.31, "y_frac": 0.22, "size_px": 96, "font_family": "Playfair Display"}
     assert reopened.items() >= {**kept, "start_s": 0.4, "end_s": 2.9}.items()
-    framing = values(listing(world), "opening/picture")["framing"]
-    assert framing["portrait"] == CLOSER["framing"]["portrait"]
-    assert framing["landscape"] == {"zoom": 1.24, "center_x": 0.55, "center_y": 0.44}
+    assert values(listing(world), "opening/picture")["end_s"] == sooner["end_s"]
 
     title, *others = video.text_layers
     assert title.runs[0].text == "Lizbon" and title.runs[0].font_size == 96
     assert (title.anchor_x, title.anchor_y) == pytest.approx((0.31 * 1080, 0.22 * 1920))
     assert (title.start, title.end) == (0.4, 2.9)
     assert others == untouched.text_layers[1:]
-    # Known gap, pinned: the framing is saved, and no render lane draws a moment's framing or grade.
-    # When one does, only the picture's own clip may differ here.
-    assert (video.tracks, video.audio) == (untouched.tracks, untouched.audio)
+    # Only the picture's own clip is another one, and only its end.
+    assert video.audio == untouched.audio
+    clips, were = (
+        [(track.role, clip) for track in made.tracks for clip in track.clips]
+        for made in (video, untouched)
+    )
+    [((_, now), (_, was))] = [pair for pair in zip(clips, were, strict=True) if pair[0] != pair[1]]
+    kept = {"source_duration", "visual_placement"}
+    assert now.model_dump(exclude=kept) == was.model_dump(exclude=kept)
+    assert now.source_duration == pytest.approx(was.source_duration - 0.3)
     assert spent(world) == paid
 
 
@@ -204,6 +217,31 @@ def test_18_other_pixels_are_answered_with_where_to_start_them(
     assert everything(world) == before and spent(world) == paid
 
 
+@pytest.mark.parametrize(
+    ("language", "message", "part_name", "change", "says"),
+    [
+        ("en", "zoom in on the opening's background", "picture", ZOOM, "can't change the framing"),
+        (
+            "tr",
+            "açılışı daha sıcak renklerle yap",
+            "grade",
+            {"warmth": 0.4},
+            "henüz değiştiremiyor",
+        ),
+        ("de", "zoom am Anfang näher ran", "picture", ZOOM, "noch nicht ändern"),
+    ],
+)
+def test_31_what_no_lane_draws_is_said_and_nothing_is_changed(
+    moments, chat, monkeypatch, language, message, part_name, change, says
+):
+    monkeypatch.setattr(settings, "kria_german_replies_enabled", True)
+    world, before, paid = moments, everything(moments), spent(moments)
+    answer = chat(message, op(f"opening/{part_name}", change), language=language)
+    assert says in answer["reply"]
+    assert "Done" not in answer["reply"] and "redo" not in answer["reply"]
+    assert everything(world) == before and spent(world) == paid
+
+
 def test_17_a_field_the_part_does_not_have_is_said_and_not_dropped(moments, chat):
     before = everything(moments)
     answer = chat("make the bell red", op("opening/cue", {"color": "#FF0000"}))
@@ -230,7 +268,7 @@ def test_17_a_field_the_part_does_not_have_is_said_and_not_dropped(moments, chat
         ),
     ],
 )
-def test_27_undo_that_puts_back_the_row_and_the_record(moments, chat, name, change, touched):
+def test_27_undo_that_puts_back_the_row_and_the_record(moments, drawn, chat, name, change, touched):
     world, before = moments, everything(moments)
     card = part(listing(world), "opening/picture")["row_id"]
     touched = {(lane, row_id or card) for lane, row_id in touched}
@@ -245,7 +283,7 @@ def test_27_undo_that_puts_back_the_row_and_the_record(moments, chat, name, chan
     assert everything(world) == before
 
 
-def test_27_undo_that_is_gone_once_the_moment_was_changed_by_hand(moments, chat):
+def test_27_undo_that_is_gone_once_the_moment_was_changed_by_hand(moments, drawn, chat):
     chat("warmer", op("opening/grade", {"warmth": 0.6}))
     ok(patch(moments, "opening/grade", {"warmth": 0.9}))
     before = everything(moments)
@@ -282,7 +320,9 @@ def test_19_a_take_accepted_on_the_phone_is_what_chat_edits_next(moments, chat):
     world = moments
     second = another_take(world, world.opening["id"])
     ok(decide(world, "opening", second, "accept"))
-    chat("zoom in", op("opening/picture", CLOSER))
+    before = everything(world)
+    chat("end it sooner", op("opening/picture", shorter(world)))
+    assert changed(before, everything(world))
     assert groups(world)["opening"]["active_take_id"] == second
 
 

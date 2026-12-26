@@ -2,7 +2,7 @@
   "agent": "nova.edit.copilot",
   "prompt_version": "2026-12-25-v154",
   "input": {
-    "utterance": "zoom in on the background of the opening, leave the title alone",
+    "utterance": "end the background of the opening at two seconds, leave the title alone",
     "prior_turns": [],
     "variant_snapshot": {
       "allowed_op_families": [
@@ -91,7 +91,8 @@
                   "value": "take-1"
                 },
                 "framing": {
-                  "edit": "local",
+                  "edit": "unavailable",
+                  "reason": "not_drawn",
                   "value": null
                 },
                 "visible": {
@@ -378,7 +379,7 @@
     },
     "original_request": null
   },
-  "raw_text": "{\"intent\": \"edit\", \"confidence\": 0.9, \"reply\": \"Zoomed in on the background.\", \"claimed_ops\": [], \"ops\": [{\"op\": \"patch_group_child\", \"group_id\": \"opening\", \"child_id\": \"picture\", \"patch\": {\"framing\": {\"portrait\": {\"zoom\": 1.3, \"center_x\": 0.5, \"center_y\": 0.5}}}}]}",
+  "raw_text": "{\"intent\": \"edit\", \"confidence\": 0.9, \"reply\": \"The background now ends at two seconds.\", \"claimed_ops\": [], \"ops\": [{\"op\": \"patch_group_child\", \"group_id\": \"opening\", \"child_id\": \"picture\", \"patch\": {\"end_s\": 2.0}}]}",
   "output": {
     "intent": "edit",
     "ops": [
@@ -387,18 +388,12 @@
         "group_id": "opening",
         "child_id": "picture",
         "patch": {
-          "framing": {
-            "portrait": {
-              "zoom": 1.3,
-              "center_x": 0.5,
-              "center_y": 0.5
-            }
-          }
+          "end_s": 2.0
         }
       }
     ],
     "confidence": 0.9,
-    "reply": "Zoomed in on the background.",
+    "reply": "The background now ends at two seconds.",
     "suggestions": [],
     "needs_clarification": false,
     "outcome": "proposed",
@@ -413,5 +408,5 @@
     "source": "hand_written_not_recorded",
     "case": "EN one part of a moment. HAND-WRITTEN answer, not recorded model output (KRI-1819)."
   },
-  "prompt_sha": "ff456ecfa15ec1bd"
+  "prompt_sha": "213c596bbf8217fd"
 }

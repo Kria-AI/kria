@@ -28,7 +28,11 @@ from app.services.scene_placement import BUSY, PlacementRefused
 router = APIRouter(route_class=cutaway_routes._Route)
 
 _GONE = {"effect_groups_disabled", "effect_group_missing", "not_found"}
-_NOT_POSSIBLE = {"effect_group_field_unavailable", "effect_group_value_invalid"}
+_NOT_POSSIBLE = {
+    "effect_group_field_unavailable",
+    "effect_group_not_drawn",
+    "effect_group_value_invalid",
+}
 
 
 class Change(BaseModel):

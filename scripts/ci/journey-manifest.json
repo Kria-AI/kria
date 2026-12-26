@@ -5096,7 +5096,7 @@
         "src/apps/api/tests/kria/test_effect_group_chat_postgres.py",
         "src/apps/api/tests/kria/test_effect_group_locks_postgres.py",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_background_en.json",
-        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_background_tr.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_zoom_tr.json",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_title_de.json",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_new_pixels_en.json"
       ]

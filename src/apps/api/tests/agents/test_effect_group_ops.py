@@ -87,6 +87,7 @@ def test_an_open_account_reads_each_part_with_what_it_has_now(monkeypatch):
         ("title", {"gain": 0.2}, "capability_unavailable"),
         ("picture", {"image": "night"}, "capability_unavailable"),
         ("picture", {"framing": {"portrait": {"zoom": 2}}, "image": "x"}, "capability_unavailable"),
+        ("picture", {"framing": {"portrait": {"zoom": 2}}}, "capability_unavailable"),
         ("title", {}, "invalid_value"),
         ("title", "red", "invalid_value"),
         ("nobody", {"color": "#FF0000"}, "invalid_value"),
@@ -124,10 +125,14 @@ def test_the_hand_written_cases_replay_through_the_parser(path):
     assert "not recorded model output" in fixture.meta["case"]
     result = run_eval(fixture)
     assert result.error is None, result.error
-    pixels = path.stem == "effect_group_new_pixels_en"
-    assert result.output["ops"] == ([] if pixels else json.loads(fixture.raw_text)["ops"])
-    if pixels:
-        assert "New version" in result.output["reply"] and "On it" not in result.output["reply"]
+    told = {
+        "effect_group_new_pixels_en": "New version",
+        "effect_group_zoom_tr": "can't change the framing",
+    }.get(path.stem)
+    assert result.output["ops"] == ([] if told else json.loads(fixture.raw_text)["ops"])
+    if told:
+        assert told in result.output["reply"]
+        assert "On it" not in result.output["reply"]
 
 
 def test_the_cases_cover_the_three_languages():

@@ -91,7 +91,8 @@
                   "value": "take-1"
                 },
                 "framing": {
-                  "edit": "local",
+                  "edit": "unavailable",
+                  "reason": "not_drawn",
                   "value": null
                 },
                 "visible": {
@@ -381,37 +382,28 @@
   "raw_text": "{\"intent\": \"edit\", \"confidence\": 0.9, \"reply\": \"Arka planı yakınlaştırdım.\", \"claimed_ops\": [], \"ops\": [{\"op\": \"patch_group_child\", \"group_id\": \"opening\", \"child_id\": \"picture\", \"patch\": {\"framing\": {\"portrait\": {\"zoom\": 1.3, \"center_x\": 0.5, \"center_y\": 0.5}}}}]}",
   "output": {
     "intent": "edit",
-    "ops": [
-      {
-        "op": "patch_group_child",
-        "group_id": "opening",
-        "child_id": "picture",
-        "patch": {
-          "framing": {
-            "portrait": {
-              "zoom": 1.3,
-              "center_x": 0.5,
-              "center_y": 0.5
-            }
-          }
-        }
-      }
-    ],
+    "ops": [],
     "confidence": 0.9,
-    "reply": "Arka planı yakınlaştırdım.",
+    "reply": "Kria can't change the framing or the colours of a moment yet. Nothing was changed.",
     "suggestions": [],
     "needs_clarification": false,
-    "outcome": "proposed",
-    "rejection_reasons": [],
+    "outcome": "unsupported",
+    "rejection_reasons": [
+      {
+        "op": "patch_group_child",
+        "reason": "capability_unavailable",
+        "detail": "Kria can't change the framing or the colours of a moment yet. Nothing was changed."
+      }
+    ],
     "clarification_context": null,
     "pending_actions": [],
     "unmet_requests": [],
-    "reply_notes": "",
-    "claimed_ops": []
+    "reply_notes": "Kria can't change the framing or the colours of a moment yet. Nothing was changed.",
+    "claimed_ops": null
   },
   "meta": {
     "source": "hand_written_not_recorded",
     "case": "TR one part of a moment. HAND-WRITTEN answer, not recorded model output (KRI-1819)."
   },
-  "prompt_sha": "50c97407d9ac4baf"
+  "prompt_sha": "71593ff9cc9defa0"
 }
