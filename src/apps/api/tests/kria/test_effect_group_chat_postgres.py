@@ -254,7 +254,11 @@ def test_17_a_field_the_part_does_not_have_is_said_and_not_dropped(moments, chat
     [
         ("opening/title", {"color": "#FF0000"}, {("text_elements", "title-1")}),
         ("opening/cue", {"gain": 0.05}, {("sound_effects", "cue-1")}),
-        ("opening/grade", {"warmth": 0.6}, {("record", "opening/grade")}),
+        (
+            "opening/picture",
+            {"framing": {"portrait": {"zoom": 2.5}}},
+            {("record", "opening/picture")},
+        ),
         ("opening/title", {"texts": {"en": {"text": "LISBON"}}}, {("record", "opening/title")}),
         (
             "opening/picture",

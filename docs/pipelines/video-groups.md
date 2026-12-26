@@ -5,9 +5,10 @@ and a colour grade. The group is the saved record that says which layers belong 
 paid take fills the picture, so the moment can be opened again and changed one layer at a time,
 long after the provider's link has expired.
 
-Off by default: `EFFECT_GROUPS_ENABLED` plus `EFFECT_GROUPS_USER_IDS`. Nothing on the server or the
-phone makes a group yet; the phone keeps the ones it reads ("On the iPhone"). Editing them is
-KRI-1819, the effect on a cut is KRI-1827, the illustrated opening is KRI-1828.
+Off by default: `EFFECT_GROUPS_ENABLED` plus `EFFECT_GROUPS_USER_IDS`. The server makes one kind, the
+illustrated opening ([`illustrated-intro.md`](illustrated-intro.md), KRI-1828), and the phone asks for
+it there. The phone keeps the groups it reads ("On the iPhone"). Editing them is KRI-1819, the effect
+on a cut is KRI-1827.
 
 ## The shape, and the two that lost
 
@@ -115,7 +116,7 @@ longer than the take it gets is shortened to it.
 Not covered: a scene that plays as its own part of the video (`placement.type = "segment"`). The
 record is saved and follows its row, but `accept_take` and `remove_take` refuse it
 (`picture_unsupported`), since its place in the timeline is not a card's. Its own operations and Undo
-still work.
+still work. For an intro those are the routes of [`illustrated-intro.md`](illustrated-intro.md).
 
 ## Who may write
 
@@ -157,13 +158,14 @@ cannot come to mean different things.
   field's name.
 - Nothing recomputes a layer from its neighbours, and a finished take stays a candidate. So a change
   made by hand is never overwritten later, and no override marker is stored.
-- **Not drawn yet.** A moment's framing and grade are saved and undone with it, but no render lane
-  reads them, so a change would not show in the video. `NOT_DRAWN` in `effect_group_edits.py` lists
-  them: they are `unavailable` with the reason `not_drawn` and the stored value, a patch is refused
-  with `effect_group_not_drawn`, and chat says so. A lane that starts to draw one takes it out of
-  that list. A card's own `source_crop` is drawn, but it is measured on the 1080x1920 copy that
-  plays, and `framing` on the provider's `original`. Copying one onto the other would zoom twice, so
-  nothing does.
+- **Not drawn.** A moment's framing and grade are saved and undone with it, but not every render lane
+  reads them. `NOT_DRAWN` in `effect_group_edits.py` lists them, and `_drawn` says where one is drawn
+  after all: the framing of a clip of its own (`timeline_slots`, `visual_blocks`), as an intro has
+  ([`illustrated-intro.md`](illustrated-intro.md)). Elsewhere they are `unavailable` with the reason
+  `not_drawn` and the stored value, a patch is refused with `effect_group_not_drawn`, and chat says
+  so. A card's own `source_crop` is drawn, but it is measured on the 1080x1920 copy that plays, and
+  `framing` on the provider's `original`. Copying one onto the other would zoom twice, so nothing
+  does.
 - `new_take` (what the picture shows) names the cutaway whose quote and approval make another
   version. No patch, decision or undo can reach the provider.
 - A sound is silenced with `gain: 0`. It has no `visible`. Captions, drawings and visual blocks keep

@@ -560,6 +560,8 @@ def resolve_authored_phone_slots(
     from app.pipeline.look_presets import normalize_look_preset
     from app.routes.generative_jobs import _TIMELINE_MAX_SLOTS, TIMELINE_MAX_TOTAL_S
     from app.services.phone_editor_sources import phone_editor_source_revision
+    from app.services.scene_clips import scene_sources
+    from app.services.scene_clips import slot_id as scene_slot_id
 
     catalog = (phone_editor_source_revision(job, variant) or {}).get("sources") or []
     from app.routes.generative_jobs import editor_deletion_timeline
@@ -577,6 +579,12 @@ def resolve_authored_phone_slots(
                 client_occurrence_id = str(uuid.UUID(slot.slot_id)) == slot.slot_id.lower()
             except (ValueError, AttributeError):
                 client_occurrence_id = False
+            # The server names a scene clip after its Visual when it places one in a draft.
+            if 0 <= slot.clip_index < len(catalog):
+                media_id = catalog[slot.clip_index].get("media_id")
+                client_occurrence_id |= media_id in scene_sources(
+                    variant
+                ) and slot.slot_id == scene_slot_id(media_id)
             if not client_occurrence_id and not is_legacy_minted_slot_id(slot.slot_id):
                 log.warning(
                     "editor_commit_stale_slot",

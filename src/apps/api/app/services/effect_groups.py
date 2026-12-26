@@ -178,8 +178,9 @@ def _follow_picture(group: Group, child: dict[str, Any], row: dict[str, Any] | N
         return
     child.pop("held", None)
     for edge in ("start_s", "end_s"):
-        if _is_time(row.get(edge)):
-            group["placement"][edge] = float(row[edge])
+        at = row.get(edge, row.get(f"output_{edge}"))  # a clip says when it plays, not its layer
+        if _is_time(at):
+            group["placement"][edge] = float(at)
     if (take := _take_shown(group, row)) is not None:
         take["state"] = "accepted"
         group["active_take_id"] = take["id"]
@@ -198,7 +199,9 @@ def _take_shown(group: Group, row: dict[str, Any]) -> dict[str, Any] | None:
     """The group's take whose file the row shows. None is the creator's own choice of picture."""
     folder = _TAKE_FOLDER.search(str(row.get("src_gcs_path") or ""))
     for take in group.get("takes") or []:
-        if (folder and folder[1] == take["id"]) or row.get("asset_id") == take["asset_id"]:
+        # The phone's clip rows name no Visual, but a generated clip's own id does.
+        clip = row.get("slot_id") == f"scene-{take['asset_id']}"
+        if clip or (folder and folder[1] == take["id"]) or row.get("asset_id") == take["asset_id"]:
             return take
     return None
 
