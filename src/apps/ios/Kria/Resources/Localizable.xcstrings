@@ -4937,6 +4937,54 @@
         }
       }
     },
+    "A generated moment in this video couldn’t be saved, so its latest saved version is back. Your other edits are still here. Save again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ein generierter Moment in diesem Video konnte nicht gespeichert werden, deshalb ist seine zuletzt gespeicherte Version zurück. Deine anderen Änderungen sind noch da. Speichere noch einmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu videodaki oluşturulmuş bir an kaydedilemedi, bu yüzden son kaydedilen hâli geri geldi. Diğer düzenlemelerin duruyor. Tekrar kaydet."
+          }
+        }
+      }
+    },
+    "A generated scene comes next, and it always starts with a hard cut." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Als Nächstes kommt eine generierte Szene, und sie beginnt immer mit einem harten Schnitt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sırada oluşturulmuş bir sahne var ve her zaman sert kesmeyle başlar."
+          }
+        }
+      }
+    },
+    "A generated scene plays full screen, so the whole video can’t be split." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Eine generierte Szene läuft im Vollbild, daher kann nicht das ganze Video geteilt werden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oluşturulmuş sahne tam ekran oynar, bu yüzden videonun tamamı bölünemez."
+          }
+        }
+      }
+    },
     "A gentle push in and back out to emphasize a moment." : {
       "localizations" : {
         "de" : {
@@ -5843,6 +5891,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Düzenlemene başlamak için bir klip ekle"
+          }
+        }
+      }
+    },
+    "Add a scene" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Szene hinzufügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahne ekle"
           }
         }
       }
@@ -14360,6 +14424,22 @@
         }
       }
     },
+    "Couldn’t open scenes. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Szenen konnten nicht geöffnet werden. Versuch es noch einmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahneler açılamadı. Tekrar dene."
+          }
+        }
+      }
+    },
     "Couldn’t open this project." : {
       "localizations" : {
         "de" : {
@@ -15844,6 +15924,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hesabını sil"
+          }
+        }
+      }
+    },
+    "Describe a scene. It plays as its own clip, with no sound of its own, and makes your video longer." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Beschreibe eine Szene. Sie läuft als eigener Clip ohne eigenen Ton und macht dein Video länger."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir sahne anlat. Kendi sesi olmayan ayrı bir klip olarak oynar ve videonu uzatır."
           }
         }
       }
@@ -20270,6 +20366,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önizleme oluştur"
+          }
+        }
+      }
+    },
+    "Generated scene: plays whole. You can move it. Undo or ask Kria to take it out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Generierte Szene: läuft ganz. Du kannst sie verschieben. Zum Entfernen „Rückgängig“ oder Kria fragen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oluşturulmuş sahne: tamamı oynar. Yerini değiştirebilirsin. Çıkarmak için “Geri al” ya da Kria’ya söyle."
+          }
+        }
+      }
+    },
+    "Generated scene, clip %lld, %.1f seconds" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Generierte Szene, Clip %1$lld, %2$.1f Sekunden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oluşturulmuş sahne, klip %1$lld, %2$.1f saniye"
           }
         }
       }
@@ -47033,6 +47161,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Bu sahne artık videonda değil."
+          }
+        }
+      }
+    },
+    "This scene plays as its own clip, so it keeps its whole length. You can move it. To take it out, use Undo or ask Kria." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Szene läuft als eigener Clip und behält ihre ganze Länge. Du kannst sie verschieben. Zum Entfernen nutze „Rückgängig“ oder frag Kria."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sahne ayrı bir klip olarak oynar ve tüm uzunluğunu korur. Yerini değiştirebilirsin. Çıkarmak için “Geri al”ı kullan ya da Kria’ya söyle."
           }
         }
       }

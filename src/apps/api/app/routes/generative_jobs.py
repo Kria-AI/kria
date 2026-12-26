@@ -46,7 +46,6 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
-from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1698,8 +1697,8 @@ class EditorCommitRequest(BaseModel):
     color_moments: EditorCommitColorMoments | None = None
     # KRI-1817: the edit's generated moments (`schemas/effect_group.py`). TRI-STATE like
     # `speaker_background`. Read by the Save route alone, and only from a build that names
-    # `effectGroups`; hidden from the published schema until the iPhone has it.
-    effect_groups: SkipJsonSchema[list[dict] | None] = None
+    # `effectGroups`.
+    effect_groups: list[dict] | None = None
     # Carousel-moment edit (Blossom carousel), staged as a batched-Save section —
     # reuses `CarouselMomentEditRequest` verbatim (do not fork). Tri-state at
     # THIS level, mirroring `EditVariantRequest.carousel_moment` /
@@ -8161,6 +8160,12 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
 
         if phone_timed_cards_supported():
             capabilities["timed_overlay"] = True
+        from app.services.generated_scenes import scene_clips_available  # noqa: PLC0415
+        from app.services.scene_host import scene_host  # noqa: PLC0415
+
+        # KRI-1741: a scene set opened on this edit makes clips of it.
+        if scene_host(variant, job) == "montage" and scene_clips_available(job.user_id):
+            capabilities["scene_clips"] = True
     from app.services.client_protocol import current_client_protocol
     from app.services.phone_rollout import (
         montage_layouts_client_supported,
@@ -11359,11 +11364,16 @@ def _guided_v2_revision_for_write(
         )
     except GuidedTimelineError as exc:
         raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.code) from exc
-    from app.services.scene_clips import changed_scene_segment  # noqa: PLC0415
+    from app.services.scene_clips import (  # noqa: PLC0415
+        changed_scene_segment,
+        soft_scene_segment,
+    )
 
     if changed_scene_segment(variant, segments) is not None:
         # KRI-1717: a scene clip of a Montage plays whole; take it out to change it.
         raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "length_changed")
+    if soft_scene_segment(variant, segments):
+        raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "scene_hard_cut")
     raw = {
         **current,
         "revision_number": int(current["revision_number"]) + 1,

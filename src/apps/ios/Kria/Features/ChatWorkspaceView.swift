@@ -1868,6 +1868,14 @@ private struct CreationWorkspaceView: View {
         if overlaySets.openFailed {
             KriaInlineFailure(text: String(localized: "Couldn’t make your overlays.")).accessibilityIdentifier("overlay-open-failed")
         }
+        if sceneSets.openFailed {
+            KriaInlineFailure(text: String(localized: "Couldn’t open scenes. Try again.")).accessibilityIdentifier("scene-open-set-failed")
+        }
+        if let addSceneClip {
+            Button(action: addSceneClip) { Label("Add a scene", systemImage: "sparkles") }
+                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: sceneSets.isOpening))
+                .accessibilityIdentifier("chat-add-scene")
+        }
         if currentProject.status == .ready {
             FinishedEditSuggestionsView(api: model.api, refreshToken: "\(currentProject.serverRevision):\(finishedEditSuggestionRefresh)") {
                 finishedEditSuggestionUpdate += 1
@@ -3744,6 +3752,22 @@ private struct CreationWorkspaceView: View {
         sceneSets.reconcile(sceneSetEntries.map(\.set))
     }
 
+    /// KRI-1741: a Montage gets no scene ideas (nobody speaks in it), so the creator asks. Offered only where the server
+    /// takes a scene as a clip of this edit, and not while a set is still being answered or made.
+    private var addSceneClip: (() -> Void)? {
+        guard showsSceneSets, currentProject.status == .ready, !isThinking, editorSession.loadState == .loaded,
+              editorSession.document.capabilities["scene_clips"]?.editable == true,
+              !sceneSetEntries.contains(where: { entry in
+                  let set = sceneSets.shown(entry.set)
+                  return set.isMaking || (set.phase == .ideas && askFold.standing(entry.id, set.id) == .open)
+              }) else { return nil }
+        return {
+            configureSceneSets()
+            scrollRequest += 1
+            sceneSets.openNew()
+        }
+    }
+
     private func loadCutaways() async {
         guard let cutawayItemID else { return }
         // `self` would keep the whole chat: it holds `cutaways`.
@@ -3757,7 +3781,7 @@ private struct CreationWorkspaceView: View {
         let set = sceneSets.shown(entry.set)
         if let phase = set.askPhase(standing: askFold.standing(entry.id, set.id), isSending: sceneSets.isSending(set.id),
                                     failure: sceneSets.failure(for: set.id)) {
-            SceneSetRow(current: set, phase: phase, coordinator: sceneSets, open: { scene in
+            SceneSetRow(current: set, phase: phase, coordinator: sceneSets, isMontage: selectedFormat == .montage, open: { scene in
                 editorSession.sceneToOpen = scene
                 openEditor()
             }, revealEditor: { scrollRequest += 1 })

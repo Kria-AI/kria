@@ -665,7 +665,7 @@ final class PerfEditorSaveState: @unchecked Sendable {
 }
 
 extension PerfEditorSaveState {
-    fileprivate static func bodyData(_ request: URLRequest) -> Data {
+    static func bodyData(_ request: URLRequest) -> Data {
         if let data = request.httpBody { return data }
         guard let stream = request.httpBodyStream else { return Data() }
         stream.open(); defer { stream.close() }
