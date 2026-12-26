@@ -433,6 +433,7 @@ public struct LivePreviewExportSnapshot: Sendable {
                 updated.sourceCrop = clip.sourceCrop
                 updated.backdrop = clip.stillLayout == nil ? clip.backdrop : nil
                 updated.dim = clip.dim
+                updated.grade = clip.grade
                 updated.overlayFade = OverlayFadeWindow(clip: clip, start: layer.start, end: layer.end)
                 updated.visualOrder = overlayOrders[clip.id] ?? clip.visualPlacement?.order ?? updated.visualOrder
                 updated.overlayCenter = CGPoint(x: current.renderSize.width / 2 + clip.transform.positionX, y: current.renderSize.height / 2 - clip.transform.positionY)
