@@ -4728,18 +4728,13 @@ private struct CreationWorkspaceView: View {
     /// A card answer the server refused on a re-send says why on its card, as the same refusal does on Send.
     private func showRefusedAnswer(_ answer: ChatSendDispatcher.RefusedAnswer) {
         let error = answer.error
-        if let questionID = answer.context.songRangeQuestionID {
-            if error == .conflict, error.conflictCode == SongRangeAnswer.staleConflictCode {
-                closedSongRangeQuestions.insert(questionID)
-            } else if SongRangeProblem.isInvalid(error) {
-                songRangeProblem = SongRangeProblem(questionID: questionID, error: error)
-            }
-        } else if let questionID = answer.context.momentOrderQuestionID, MomentOrderProblem.isAnswerProblem(error) {
-            momentOrderProblem = MomentOrderProblem(questionID: questionID, error: error,
-                                                    language: ClipAnswerLanguage(threadState: threadState))
-        } else if answer.context.isProtectedRegion, ProtectedRegionProblem.isMarkProblem(error),
-                  let questionID = answer.context.protectedRegionQuestionID {
-            protectedRegionProblem = ProtectedRegionProblem(questionID: questionID, error: error)
+        switch answer.cardLine {
+        case .closeSongRange(let questionID): closedSongRangeQuestions.insert(questionID)
+        case .songRangeProblem(let questionID): songRangeProblem = SongRangeProblem(questionID: questionID, error: error)
+        case .momentOrder(let questionID):
+            momentOrderProblem = MomentOrderProblem(questionID: questionID, error: error, language: ClipAnswerLanguage(threadState: threadState))
+        case .protectedRegion(let questionID): protectedRegionProblem = ProtectedRegionProblem(questionID: questionID, error: error)
+        case nil: break
         }
     }
 

@@ -196,6 +196,29 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     struct RefusedAnswer: Equatable {
         let context: ChatSendResponseContext
         let error: APIError
+
+        /// What the answer's card shows for this refusal; nil when the refusal is not the card's to explain.
+        enum CardLine: Equatable {
+            /// The range was asked about an edit that has moved on (409 stale): the question closes.
+            case closeSongRange(String)
+            case songRangeProblem(String)
+            case momentOrder(String)
+            case protectedRegion(String)
+        }
+
+        var cardLine: CardLine? {
+            if let questionID = context.songRangeQuestionID {
+                if error == .conflict, error.conflictCode == SongRangeAnswer.staleConflictCode { return .closeSongRange(questionID) }
+                return SongRangeProblem.isInvalid(error) ? .songRangeProblem(questionID) : nil
+            }
+            if let questionID = context.momentOrderQuestionID {
+                return MomentOrderProblem.isAnswerProblem(error) ? .momentOrder(questionID) : nil
+            }
+            if context.isProtectedRegion, ProtectedRegionProblem.isMarkProblem(error), let questionID = context.protectedRegionQuestionID {
+                return .protectedRegion(questionID)
+            }
+            return nil
+        }
     }
     /// KRI-1841 follow-up: before this, Retry on a refused song-range answer reset the card with no reason.
     @Published private(set) var refusedAnswers: [UUID: RefusedAnswer] = [:]

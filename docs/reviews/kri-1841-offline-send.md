@@ -112,3 +112,23 @@ iterations: Send off in Chat 2 right after typing) and passed in the nightly. Th
 holds Send off in a chat with nothing stored. The Send button now carries, in UI tests only, the composer's
 release-log line of `canSend` terms as its accessibility value, and the check waits up to 3 s and prints it. The
 iteration that failed first also shows a typing flake (`"Waiting for the connec"`), which is the test runner's.
+
+### Review follow-up (Tadic, #prs 2026-12-26): the other card refusals
+
+On Retry, the stale-range and moments refusals took the same path as the song-range reason (A). The view
+handled them, but no test covered them.
+
+The view's mapping now lives with the stored refusal, as `ChatSendDispatcher.RefusedAnswer.cardLine`, so
+it can be tested, and the view only draws the line. The behaviour is unchanged.
+
+The ways it could fail, each with its test in `ChatSendDispatcherTests`:
+- a stale range (409 `song_range_stale`) comes back as a draft, or its question stays open
+  → `testAStaleSongRangeRetryClosesItsQuestion`;
+- a refused moments answer (422 `moment_order_invalid`) loses its reason
+  → `testARefusedMomentsRetryKeepsItsReasonForTheCard`;
+- a refusal that is not the card's (another 422 code) still draws a line on the card
+  → `testARefusalThatIsNotTheCardsDrawsNoLine`.
+
+Regression B, "another chat sends while one waits", is still not root-caused. Its proof is the UI test
+itself: Chat 2 sends while Chat 1 waits, and Chat 1's message appears exactly once (`firstSent.count == 1`).
+It has to pass on the full iPhone run.
