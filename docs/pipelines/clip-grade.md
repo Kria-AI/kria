@@ -33,7 +33,7 @@ On sRGB-encoded channels, 0 to 1, in this order:
 3. `c = y + (c - y) * (1 + saturation)`, with `y = 0.2126 r + 0.7152 g + 0.0722 b`
 4. clamp to 0..1
 
-`src/apps/api/tests/fixtures/clip-grade/v1.json` holds colours in and out. The compositor is checked against it.
+`src/apps/api/tests/fixtures/clip_grade_v1.json` holds colours in and out. The compositor is checked against it.
 The grade is put on the decoded frame before it is cropped, placed, dimmed or faded.
 
 ## Where it comes from

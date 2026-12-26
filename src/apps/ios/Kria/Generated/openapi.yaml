@@ -1198,6 +1198,42 @@
         "title": "ClipCapture",
         "type": "object"
       },
+      "ClipGrade": {
+        "additionalProperties": false,
+        "description": "The colours of one clip's picture, 0 as they are. docs/pipelines/clip-grade.md has the\narithmetic ``KriaMediaEngine.ClipGrade`` draws.",
+        "properties": {
+          "brightness": {
+            "default": 0,
+            "maximum": 1,
+            "minimum": -1,
+            "title": "Brightness",
+            "type": "number"
+          },
+          "contrast": {
+            "default": 0,
+            "maximum": 1,
+            "minimum": -1,
+            "title": "Contrast",
+            "type": "number"
+          },
+          "saturation": {
+            "default": 0,
+            "maximum": 1,
+            "minimum": -1,
+            "title": "Saturation",
+            "type": "number"
+          },
+          "warmth": {
+            "default": 0,
+            "maximum": 1,
+            "minimum": -1,
+            "title": "Warmth",
+            "type": "number"
+          }
+        },
+        "title": "ClipGrade",
+        "type": "object"
+      },
       "ClipOrderOpsIn": {
         "additionalProperties": false,
         "description": "The creator's clip order from the order card: the whole order they see, in sequence.\n\nNever refused for being out of date: ``proposal_id`` names the card the creator was looking\nat, and any other id (the order moved since, a clip was added or removed) is rebased by media\nid, not rejected. An id the server does not know, a repeated id or an empty list is ignored.\n``confirm`` is the card's \"use this order\" (the order is marked confirmed). The turn makes no\nmodel call and adds no chat message, only a refreshed ``clip_order_card``.",
@@ -3713,6 +3749,7 @@
                 "clipTilt",
                 "clipBackdropMedia",
                 "clipDim",
+                "clipGrade",
                 "scriptFonts",
                 "colorMoments",
                 "speechDuck",
@@ -3868,6 +3905,7 @@
                 "clipTilt",
                 "clipBackdropMedia",
                 "clipDim",
+                "clipGrade",
                 "scriptFonts",
                 "colorMoments",
                 "speechDuck",
@@ -15732,6 +15770,11 @@
             "nullable": true,
             "title": "Dim",
             "type": "number"
+          },
+          "grade": {
+            "$ref": "#/components/schemas/ClipGrade",
+            "default": null,
+            "nullable": true
           },
           "hold_duration": {
             "default": null,
