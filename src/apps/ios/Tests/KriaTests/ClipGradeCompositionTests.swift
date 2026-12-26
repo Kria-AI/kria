@@ -36,7 +36,7 @@ final class ClipGradeCompositionTests: XCTestCase {
     private func covered(directory: URL, main: ClipGrade? = nil, cover: ClipGrade? = nil) throws -> (recipe: EditRecipe, urls: [String: URL]) {
         let urls = ["hers": try picture(hers, in: directory), "generated": try picture(generated, in: directory)]
         let assets = try urls.sorted { $0.key < $1.key }.map {
-            MediaAsset(id: $0.key, relativePath: $0.value.lastPathComponent, fingerprint: try SHA256Fingerprinter().fingerprint(file: $0.value))
+            MediaAsset(id: $0.key, relativePath: $0.key, fingerprint: try SHA256Fingerprinter().fingerprint(file: $0.value))
         }
         let references = try assets.map {
             RenderAssetReference(id: $0.id, fingerprint: try RenderFingerprint($0.fingerprint!), source: .original(mediaID: $0.id))
@@ -59,6 +59,34 @@ final class ClipGradeCompositionTests: XCTestCase {
         XCTAssertLessThanOrEqual(zip(actual, expected).map { abs($0 - $1) }.max() ?? 0, tolerance, "\(message): \(actual) vs \(expected)", line: line)
     }
 
+    /// The middle pixel as the compositor wrote it, or as `asset` holds it. An `AVAssetImageGenerator` would first turn the
+    /// video's tone curve into sRGB, which moves the middle tones of every clip by about 11.
+    @MainActor private func middle(of asset: AVAsset, composition: AVVideoComposition? = nil, at seconds: Double) async throws -> [Int] {
+        let tracks = try await asset.loadTracks(withMediaType: .video), reader = try AVAssetReader(asset: asset)
+        let settings: [String: any Sendable] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        let output: AVAssetReaderOutput
+        if let composition {
+            let composed = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: settings)
+            composed.videoComposition = composition
+            output = composed
+        } else {
+            output = AVAssetReaderTrackOutput(track: try XCTUnwrap(tracks.first), outputSettings: settings)
+        }
+        reader.add(output)
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: seconds, preferredTimescale: 600), duration: CMTime(seconds: 0.2, preferredTimescale: 600))
+        XCTAssertTrue(reader.startReading(), "\(String(describing: reader.error))")
+        let sample = try XCTUnwrap(output.copyNextSampleBuffer()), buffer = try XCTUnwrap(CMSampleBufferGetImageBuffer(sample))
+        CVPixelBufferLockBaseAddress(buffer, .readOnly); defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer)).assumingMemoryBound(to: UInt8.self)
+        let pixel = CVPixelBufferGetHeight(buffer) / 2 * CVPixelBufferGetBytesPerRow(buffer) + CVPixelBufferGetWidth(buffer) / 2 * 4
+        return [2, 1, 0].map { Int(base[pixel + $0]) }
+    }
+
+    @MainActor private func shown(_ recipe: EditRecipe, urls: [String: URL], at seconds: Double) async throws -> [Int] {
+        let item = try await AVPlayerPreviewComposer().makePreview(recipe: recipe, assetURLs: urls).playerItem
+        return try await middle(of: item.asset, composition: item.videoComposition, at: seconds)
+    }
+
     @MainActor func test3And4EveryGradeDrawsTheFixtureColours() async throws {
         let directory = try speakerTestDirectory(self)
         for item in try fixture() {
@@ -67,8 +95,8 @@ final class ClipGradeCompositionTests: XCTestCase {
                 let recipe = EditRecipe(canvas: Canvas(width: 90, height: 160), assets: [MediaAsset(id: "a", relativePath: "a")], tracks: [
                     TimelineTrack(id: "story", kind: .video, clips: [TimelineClip(id: "clip", sourceAssetID: "a", sourceDuration: 1, grade: item.grade)]),
                 ])
-                let frame = try await previewFrame(recipe, urls: ["a": url], at: 0.5)
-                assertClose(frame.rgb(fx: 0.5, fy: 0.5), color.out, "\(item.name) of \(color.in)")
+                let drawn = try await shown(recipe, urls: ["a": url], at: 0.5)
+                assertClose(drawn, color.out, "\(item.name) of \(color.in)")
             }
         }
     }
@@ -79,19 +107,19 @@ final class ClipGradeCompositionTests: XCTestCase {
         func out(_ rgb: [Int]) throws -> [Int] { try XCTUnwrap(item.colors.first { $0.in == rgb }).out }
 
         let cover = try covered(directory: directory, cover: item.grade)
-        let over = try await previewFrame(cover.recipe, urls: cover.urls, at: 0.5), after = try await previewFrame(cover.recipe, urls: cover.urls, at: 1.5)
-        assertClose(over.rgb(fx: 0.5, fy: 0.5), try out(generated), "the generated picture is graded")
-        assertClose(after.rgb(fx: 0.5, fy: 0.5), hers, "her clip is as she filmed it")
+        let over = try await shown(cover.recipe, urls: cover.urls, at: 0.5), after = try await shown(cover.recipe, urls: cover.urls, at: 1.5)
+        assertClose(over, try out(generated), "the generated picture is graded")
+        assertClose(after, hers, "her clip is as she filmed it")
 
         let main = try covered(directory: directory, main: item.grade)
-        let untouched = try await previewFrame(main.recipe, urls: main.urls, at: 0.5), graded = try await previewFrame(main.recipe, urls: main.urls, at: 1.5)
-        assertClose(untouched.rgb(fx: 0.5, fy: 0.5), generated, "the picture over it is not graded")
-        assertClose(graded.rgb(fx: 0.5, fy: 0.5), try out(hers), "a clip of the main track is graded")
+        let untouched = try await shown(main.recipe, urls: main.urls, at: 0.5), graded = try await shown(main.recipe, urls: main.urls, at: 1.5)
+        assertClose(untouched, generated, "the picture over it is not graded")
+        assertClose(graded, try out(hers), "a clip of the main track is graded")
 
         let file = try await exportSpeakerRecipe(cover.recipe, urls: cover.urls, directory: directory)
-        let exported = try await fileFrame(file, at: 0.5), exportedAfter = try await fileFrame(file, at: 1.5)
-        assertClose(exported.rgb(fx: 0.5, fy: 0.5), try out(generated), within: 10, "the export is graded the same")
-        assertClose(exportedAfter.rgb(fx: 0.5, fy: 0.5), hers, within: 10, "the export leaves her clip")
+        let exported = try await middle(of: AVURLAsset(url: file), at: 0.5), exportedAfter = try await middle(of: AVURLAsset(url: file), at: 1.5)
+        assertClose(exported, try out(generated), within: 10, "the export is graded the same")
+        assertClose(exportedAfter, hers, within: 10, "the export leaves her clip")
     }
 
     @MainActor func test1AnUngradedClipRendersAndEncodesAsBefore() async throws {
@@ -102,8 +130,8 @@ final class ClipGradeCompositionTests: XCTestCase {
         XCTAssertTrue(graded.recipe.effectiveCapabilities.contains(.clipGrade))
         let decoded = try RecipeJSON.decoder().decode(EditRecipe.self, from: RecipeJSON.encoder().encode(graded.recipe))
         XCTAssertEqual(decoded, graded.recipe)
-        let frame = try await previewFrame(plain.recipe, urls: plain.urls, at: 0.5)
-        assertClose(frame.rgb(fx: 0.5, fy: 0.5), generated, "ungraded")
+        let drawn = try await shown(plain.recipe, urls: plain.urls, at: 0.5)
+        assertClose(drawn, generated, "ungraded")
     }
 
     /// `GreenPersonSegmenter` only sees a person brighter than green 150, which this grade takes below it.
@@ -123,23 +151,22 @@ final class ClipGradeCompositionTests: XCTestCase {
     @MainActor func test6ALivePreviewTakesAGradeWithoutARebuild() async throws {
         let directory = try speakerTestDirectory(self), grade = ClipGrade(brightness: 0.3, saturation: -0.6)
         let plain = try covered(directory: directory), graded = try covered(directory: directory, cover: grade)
-        let live = try await LivePreviewComposition(recipe: plain.recipe, assetURLs: plain.urls)
-        func shown() async throws -> [Int] {
-            let generator = AVAssetImageGenerator(asset: live.preview.playerItem.asset)
-            generator.videoComposition = live.preview.playerItem.videoComposition
-            return try SpeakerTestFrame(try await generator.image(at: CMTime(seconds: 0.5, preferredTimescale: 600)).image).rgb(fx: 0.5, fy: 0.5)
+        let preview = try await LivePreviewComposition(recipe: plain.recipe, assetURLs: plain.urls)
+        func live() async throws -> [Int] {
+            try await middle(of: preview.preview.playerItem.asset, composition: preview.preview.playerItem.videoComposition, at: 0.5)
         }
-        try live.updateText(recipe: graded.recipe)
-        let updated = try await shown(), rebuilt = try await previewFrame(graded.recipe, urls: graded.urls, at: 0.5)
-        XCTAssertEqual(updated, rebuilt.rgb(fx: 0.5, fy: 0.5))
+        try preview.updateText(recipe: graded.recipe)
+        let updated = try await live(), rebuilt = try await shown(graded.recipe, urls: graded.urls, at: 0.5)
+        XCTAssertEqual(updated, rebuilt)
         XCTAssertNotEqual(updated, generated)
-        try live.updateText(recipe: plain.recipe)
-        let undone = try await shown()
+        try preview.updateText(recipe: plain.recipe)
+        let undone = try await live()
         assertClose(undone, generated, "taking the grade away")
     }
 
     func testAGradeOutOfRangeOrThatChangesNothingIsRefused() throws {
         let directory = try speakerTestDirectory(self)
+        XCTAssertNoThrow(try covered(directory: directory, cover: ClipGrade(contrast: -1)))
         for bad in [ClipGrade(), ClipGrade(brightness: 1.01), ClipGrade(contrast: -2), ClipGrade(warmth: .nan)] {
             XCTAssertThrowsError(try covered(directory: directory, cover: bad), "\(bad)")
         }
