@@ -73,11 +73,16 @@ def with_clip_grades(
     return EditRecipeV2(**fields)
 
 
-def changed(job: Any, variant_id: str, groups: list[Group]) -> bool:
+def changed(job: Any, variant_id: str, stored: list[Group], groups: list[Group]) -> bool:
     """The saved video's colours are not those of ``groups``, so a Save of nothing else renders."""
     from app.services.device_render import device_status  # noqa: PLC0415
 
-    status = device_status(job, variant_id)
+    if not (grades(stored) or grades(groups)):
+        return False
+    try:
+        status = device_status(job, variant_id)
+    except KeyError:  # rendered in the cloud, which draws no grade
+        return False
     if status is None or not isinstance(status.request.recipe, EditRecipeV2):
         return False
     return _differs(status.request.recipe, _wanted(job.user_id, {effect_groups.KEY: groups}))

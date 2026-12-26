@@ -352,7 +352,7 @@ def stage_save(
         return False
     variant = variants[index]
     stored = variant.get(effect_groups.KEY) or []
-    recolored = clip_grades.changed(job, variant_id, groups)
+    recolored = clip_grades.changed(job, variant_id, stored, groups)
     on_cuts = cut_groups(groups) or cut_groups(stored) or STATE_FIELD in variant
     if not (on_cuts or recolored or clip_grades.grades(groups)):
         return False
