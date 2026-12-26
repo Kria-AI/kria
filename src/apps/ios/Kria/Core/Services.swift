@@ -1586,9 +1586,10 @@ enum KriaClientProtocolContract {
     /// `generatedCutaways` (KRI-1822) is the "Make clip" card and the editor's list of versions, not a renderer.
     /// `sceneClips` (KRI-1741): this editor plays a generated scene as a clip of a Montage and locks it, and the chat can ask
     /// for one. The server offers it only to a build at `scene_clips_min_client_protocol`.
+    /// `effectGroups` (KRI-1817): this editor keeps the generated moments it reads and sends them back with every Save.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
                                      "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces",
-                                     "storyContext", "generatedCutaways", "sceneClips"]
+                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
