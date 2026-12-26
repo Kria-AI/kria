@@ -51,6 +51,9 @@ from tests.services.scene_harness import require_test_database
 
 require_test_database()
 
+# Each test draws, encodes and reads real clips.
+pytestmark = pytest.mark.timeout(120)
+
 IDEA = {"detail": "the round light", "opening": "its warm glow", "reveal": "the lamp"}
 
 
@@ -66,7 +69,7 @@ def world(cut_world, monkeypatch):  # noqa: ANN001, ANN201, F811
         assert generation == "123"
         number = int(path.rsplit("-", 1)[1].removesuffix(".mp4"))
         with open(local, "wb") as file:
-            file.write(clips.footage(kinds[number]))
+            file.write(clips.footage(cut_world.kinds[number]))
         return None
 
     monkeypatch.setattr(storage, "download_generation_to_file", download)
