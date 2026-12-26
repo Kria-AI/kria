@@ -75,8 +75,11 @@ TRIP = _REPLAY / "fenerbahce-lask-trip" / "fixture.json"
 MIXED = REPO / "scripts" / "kria" / "score_fenerbahce_lask_mixed_capture.py"
 
 DESIGNS = ("A2", "A3", "B1")
-# The turn's research deadline before approval (`_TASK_BUDGET_S` less `_COMPLETION_RESERVE_S`).
-_TURN_DEADLINE_S = 130.0
+# Every run's research deadline is prod's background task's, `research_preview._TASK_BUDGET_S`
+# (150 s, under its 170 s soft limit). A turn that researches inline gets its 200 s soft limit
+# less `_COMPLETION_RESERVE_S` and planning, and starts only with `INLINE_MIN_S` left: 80 to
+# 180 s. Live run kri-1901-part-fit-2026-12-23 ran on 130 s (150 s less the reserve, which the
+# background task does not keep); at its 91.7 s, 150 s still leaves under `_CORRECTION_MIN_S`.
 # Real seconds a run may take before it counts as stuck on a part's search.
 _HANG_LIMIT_S = 15.0
 # Real seconds a stub part search that answers at once may take to finish on a loaded machine;
@@ -325,10 +328,12 @@ def prepare(
     plan: Any = None,
     overrides: dict[str, Any] | None = None,
     utterance: str | None = None,
+    deadline_s: float | None = None,
 ) -> Run:
     """``prepare`` for the draft in ``design`` (None: legacy explanations). A part's search is
     answered from the fixture by its exact query; ``overrides`` (query or ``"*"`` -> "hang", an
-    exception) replace an answer."""
+    exception) replace an answer. ``deadline_s``: the research deadline (default prod's
+    background task's)."""
     from app.agents._runtime import RunContext, TerminalSchemaError
     from app.kria import research_preview
     from app.schemas.research import ResearchEvidence
@@ -414,7 +419,10 @@ def prepare(
         creator_request=utterance if utterance is not None else trip.utterance,
         asked_on=fixtures["part"]["asked_on"],
     )
-    ctx = RunContext(job_id="b165db1a", deadline_monotonic=clock.now + _TURN_DEADLINE_S)
+    ctx = RunContext(
+        job_id="b165db1a",
+        deadline_monotonic=clock.now + (deadline_s or research_preview._TASK_BUDGET_S),
+    )
     out: dict[str, Any] = {}
 
     def body() -> None:
@@ -1090,6 +1098,108 @@ def _live_refusal(args: argparse.Namespace) -> str | None:
     return None
 
 
+def _fact_row(fact: Any) -> dict:
+    from urllib.parse import urlsplit
+
+    return {
+        "id": fact.id,
+        "text": fact.text,
+        "domains": sorted({urlsplit(s.url).hostname or s.url for s in fact.sources}),
+    }
+
+
+class _LiveTrace:
+    """What a live run's calls were given and answered, kept whatever the result: each search's
+    facts and source domains, the facts the writer was given by part, the writer's raw answers,
+    each call's time taken and deadline left, and the part searches' receipts."""
+
+    def __init__(self, researched_text: Any) -> None:
+        self.rt = researched_text
+        self.started = 0.0
+        self.calls: list[dict] = []
+        self.raw_answers: list[str] = []
+        self.given: list | None = None
+        self.part_searches: list | None = None
+
+    def install(self, monkeypatch: Any) -> None:
+        rt = self.rt
+        for name, agent in (
+            ("search", rt.GroundedResearchAgent),
+            ("writer", rt.ResearchCopyAgent),
+            ("review", rt.ResearchReviewAgent),
+        ):
+            monkeypatch.setattr(agent, "run", self._timed(name, agent.run))
+        real_parse = rt.ResearchCopyAgent.parse
+        real_revision = rt.run_researched_revision
+
+        def parse(agent: Any, raw_text: str, copy_input: Any) -> Any:
+            self.raw_answers.append(raw_text)
+            return real_parse(agent, raw_text, copy_input)
+
+        def revision(*args: Any, **kwargs: Any) -> Any:
+            self.part_searches = kwargs.get("part_searches")
+            return real_revision(*args, **kwargs)
+
+        monkeypatch.setattr(rt.ResearchCopyAgent, "parse", parse)
+        monkeypatch.setattr(rt, "run_researched_revision", revision)
+
+    def _timed(self, name: str, real: Any) -> Any:
+        def run(agent: Any, request: Any, ctx: Any = None) -> Any:
+            began = real_time.monotonic()
+            row: dict[str, Any] = {
+                "call": name,
+                "started_s": round(began - self.started, 1),
+            }
+            if name == "search":
+                row["topic"] = request.topic
+            elif name == "writer":
+                row["correction"] = request.correction
+                self.given = self.given or list(request.evidence.facts)
+            self.calls.append(row)
+            try:
+                out = real(agent, request, ctx=ctx)
+            except BaseException as exc:
+                row["error"] = f"{type(exc).__name__}: {exc}"[:500]
+                raise
+            finally:
+                ended = real_time.monotonic()
+                row["took_s"] = round(ended - began, 1)
+                deadline = getattr(ctx, "deadline_monotonic", None)
+                if deadline is not None:
+                    row["left_s"] = round(deadline - ended, 1)
+                    row["no_correction_time"] = (
+                        deadline - ended < self.rt._CORRECTION_MIN_S
+                    )
+            if name == "search":
+                row["facts"] = [_fact_row(fact) for fact in out.facts]
+            elif name == "writer":
+                row["answer"] = out.model_dump(mode="json")
+            else:
+                row.update(approved=out.approved, reason=out.reason)
+            return out
+
+        return run
+
+    def report(self) -> dict:
+        by_part: dict[str, list[dict]] = {}
+        for fact in self.given or []:
+            by_part.setdefault(fact.part_id or "topic", []).append(_fact_row(fact))
+        writers = [row for row in self.calls if row["call"] == "writer"]
+        return {
+            "part_searches": [
+                receipt.model_dump(mode="json") for receipt in self.part_searches or []
+            ],
+            "writer_facts": by_part,
+            "writer_answers_raw": self.raw_answers,
+            # The writer's first answer came with less than a correction needs: whatever its
+            # checks refuse can no longer be asked again.
+            "no_correction_time": bool(
+                writers and writers[0].get("no_correction_time")
+            ),
+            "calls": self.calls,
+        }
+
+
 def live(args: argparse.Namespace) -> int:
     """One ``prepare`` of b165db1a's recorded plan with the switch on and the real agents (paid),
     or with every agent refused before any call (``--dry-run``)."""
@@ -1154,6 +1264,8 @@ def live(args: argparse.Namespace) -> int:
 
             monkeypatch.setattr(researched_text.ResearchCopyAgent, "run", refuse)
             monkeypatch.setattr(researched_text.ResearchReviewAgent, "run", refuse)
+        trace = _LiveTrace(researched_text)
+        trace.install(monkeypatch)
         inputs = research_preview.ResearchInputs(
             creator_id=str(mixed.CREATOR),
             thread_id="b165db1a",
@@ -1168,7 +1280,7 @@ def live(args: argparse.Namespace) -> int:
         ctx = RunContext(
             job_id=f"live:{args.test_run_id}",
             request_id=f"live:{args.test_run_id}",
-            deadline_monotonic=time.monotonic() + _TURN_DEADLINE_S,
+            deadline_monotonic=time.monotonic() + research_preview._TASK_BUDGET_S,
             usage_purpose="live_eval",
             test_run_id=args.test_run_id,
             estimated_max_cost_usd=args.max_cost_usd,
@@ -1176,7 +1288,7 @@ def live(args: argparse.Namespace) -> int:
             # As the live evals (`eval_runner`): nothing leaves for a trace service.
             extra={"skip_langfuse_trace": True, "skip_agent_run_persist": True},
         )
-        started = time.monotonic()
+        started = trace.started = time.monotonic()
         try:
             prepared = research_preview.prepare(inputs, visuals=[], ctx=ctx)
             error = None
@@ -1188,16 +1300,22 @@ def live(args: argparse.Namespace) -> int:
         "dry_run": args.dry_run,
         "design": args.design,
         "searched": searched,
+        "deadline_s": research_preview._TASK_BUDGET_S,
+        "correction_min_s": researched_text._CORRECTION_MIN_S,
         "elapsed_s": round(elapsed, 1),
         "error": error,
         "prepared": prepared.model_dump(mode="json") if prepared is not None else None,
+        # Kept whatever the result: a failed result carries none of this (live run
+        # kri-1901-part-fit-2026-12-23 kept no fact, answer or receipt).
+        **trace.report(),
     }
     if args.dry_run:
-        receipts = (report["prepared"] or {}).get("part_searches")
         print(
             json.dumps(
-                {k: report[k] for k in ("design", "searched", "error")}
-                | {"part_searches": receipts},
+                {
+                    k: report[k]
+                    for k in ("design", "searched", "error", "part_searches")
+                },
                 ensure_ascii=False,
             )
         )
@@ -1207,9 +1325,7 @@ def live(args: argparse.Namespace) -> int:
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str) + "\n")
     print(f"wrote {out}")
     refused = [
-        row["part_id"]
-        for row in (report["prepared"] or {}).get("part_searches") or []
-        if row["outcome"] == "refused"
+        row["part_id"] for row in report["part_searches"] if row["outcome"] == "refused"
     ]
     if refused:
         # The ledger refused a part's search: the run measured nothing for that part.

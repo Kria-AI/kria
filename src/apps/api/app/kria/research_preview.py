@@ -64,7 +64,12 @@ from app.config import settings
 from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.reply_language import say
 from app.kria.request_budget import request_text
-from app.schemas.research import PreparedResearch, ResearchFailure
+from app.schemas.research import (
+    MAX_DROPPED_LINES,
+    DroppedLine,
+    PreparedResearch,
+    ResearchFailure,
+)
 from app.services.researched_text import ResearchRequest, approval_text_designs
 
 log = structlog.get_logger()
@@ -676,6 +681,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             evidence_facts=evidence.facts if text_design is not None else [],
         )
     part_searches: list = []
+    dropped: list = []
     try:
         output = run_researched_revision(
             request,
@@ -688,6 +694,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             filmed=filmed,
             part_searches=part_searches,
             dated_messages=inputs.message_days,
+            dropped=dropped,
         )
     except ResearchUnavailable as exc:
         return _failed(request, requirement.id, basis, str(exc), _unavailable_failure(exc))
@@ -729,6 +736,17 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         limitations=limitations.strip()[:1000],
         evidence_facts=prepared_evidence_facts(output.ops),
         part_searches=part_searches,
+        dropped_lines=[
+            DroppedLine(
+                level=line.level,
+                part_id=line.part_id,
+                heading=line.heading[:40],
+                text=line.text[:180],
+                failure=_unavailable_failure(line.error),
+                reason=str(line.error)[:500],
+            )
+            for line in dropped[:MAX_DROPPED_LINES]
+        ],
     )
 
 
@@ -1490,6 +1508,13 @@ def with_research(
     return _attached(planned, inputs, prepared, turn_id, cache=True)
 
 
+# Fields of the result the approval never pins. ``PreparedResearch`` forbids extra fields, so a
+# pinned field the previous release lacks makes its worker fail ``model_validate`` on an approved
+# job during a rolling deploy or a rollback (KRI-1919). They stay on the cached result and in the
+# log line above, where support reads them.
+_NOT_PINNED = frozenset({"dropped_lines"})
+
+
 def _attached(
     planned: Any,
     inputs: ResearchInputs,
@@ -1508,10 +1533,19 @@ def _attached(
         failure=prepared.failure,
         explanations=len(prepared.texts),
         layers=len(prepared.layers),
+        dropped_lines=[
+            {
+                "level": line.level,
+                "part_id": line.part_id,
+                "failure": line.failure.value,
+                "reason": line.reason,
+            }
+            for line in prepared.dropped_lines
+        ],
     )
     return replace(
         planned,
-        prepared_research=prepared.model_dump(mode="json"),
+        prepared_research=prepared.model_dump(mode="json", exclude=_NOT_PINNED),
         prepared_research_terms=inputs.terms,
     )
 
