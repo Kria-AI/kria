@@ -7,6 +7,7 @@ import XCTest
 /// `tests/routes/test_editor_save_code_catalog.py` fails when the server can raise a code that is in neither
 /// list; this fails when the app disagrees with the list. Together a new server code cannot silently turn into
 /// "This save was rejected" again, which is how a trimmed Troya clip lost its only explanation.
+@MainActor
 final class EditorSaveCodeCatalogTests: XCTestCase {
     private struct Catalog: Decodable {
         let mapped: [String]
