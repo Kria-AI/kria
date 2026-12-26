@@ -18,10 +18,11 @@ final class IllustratedIntroUITests: XCTestCase {
 
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
-    /// Scrolls the panel near its left edge, so no slider thumb is under the finger.
+    /// Scrolls the panel near its right edge. The sliders of the form start at their lowest value, so a finger on the left
+    /// takes hold of a thumb and the page stays where it is.
     private func scroll(_ app: XCUIApplication, from: Double, to: Double) {
-        app.coordinate(withNormalizedOffset: .init(dx: 0.12, dy: from))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.12, dy: to)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        app.coordinate(withNormalizedOffset: .init(dx: 0.88, dy: from))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.88, dy: to)), withVelocity: .slow, thenHoldForDuration: 0.2)
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, up: Bool = false) {
@@ -75,7 +76,8 @@ final class IllustratedIntroUITests: XCTestCase {
         let place = app.buttons["intro-placement-insert"]
         reveal(place, in: app)
         place.tap()
-        for (id, text) in [("object", "the gelato cup"), ("texture", "melting swirl"), ("medium", "loose blue ink lines"), ("destination", "a steep street")] {
+        // Capitals first, as the keyboard would make them anyway.
+        for (id, text) in [("object", "The gelato cup"), ("texture", "Melting swirl"), ("medium", "Loose blue ink lines"), ("destination", "A steep street")] {
             type(text, into: id, in: app)
         }
         for (language, title, subtitle) in [("en", "Lisboa", "THE GELATO RUN"), ("tr", "Lizbon", "DONDURMA PEŞİNDE")] {
