@@ -5,6 +5,7 @@ import XCTest
 @preconcurrency import AVFoundation
 import CoreImage
 
+/// Here and not in the package, because pull requests run only the app's tests.
 /// The colours of one clip through the real compositor, preview and export (KRI-1828). The numbers in the names are those of
 /// the failure list in `docs/pipelines/clip-grade.md`. The colours in and out are the API's own fixture.
 final class ClipGradeCompositionTests: XCTestCase {
@@ -18,7 +19,7 @@ final class ClipGradeCompositionTests: XCTestCase {
 
     private func fixture() throws -> [Fixture.Case] {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../api/tests/fixtures/clip_grade_v1.json").standardizedFileURL
+            .appendingPathComponent("../../../api/tests/fixtures/clip_grade_v1.json").standardizedFileURL
         return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url)).cases
     }
 
