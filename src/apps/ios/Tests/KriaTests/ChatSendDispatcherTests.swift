@@ -326,6 +326,72 @@ import XCTest
         XCTAssertNil(dispatcher.takeProblem(projectID: Self.chat))
     }
 
+    /// The song-range card says why its re-sent answer was refused (nightly 51861447440: Retry reset the card with
+    /// no reason). The refusal reaches the chat with its question; the composer and the generic line stay empty.
+    func testARefusedCardAnswerKeepsItsReasonForTheCard() async throws {
+        let api = FakeTurnAPI()
+        let refusal = APIError.requestFailed(status: 422, detail: RequestFailureDetail(
+            nil, code: SongRangeAnswer.invalidProblemCode, problemMessage: "That starts after your song ends."))
+        api.errors = [refusal]
+        var answer = Self.unconfirmed(id: "range", draft: "")
+        answer.responseContext = .songRange("question-1")
+        let (dispatcher, drafts, _, _) = Self.make(api: api, stored: [Self.chat: answer])
+        await dispatcher.settle()
+        XCTAssertNil(drafts.submission(for: Self.chat))
+        XCTAssertEqual(drafts.draft(for: Self.chat), "")
+        XCTAssertNil(dispatcher.takeProblem(projectID: Self.chat))
+        let refused = try XCTUnwrap(dispatcher.takeRefusedAnswer(projectID: Self.chat))
+        XCTAssertEqual(refused.context, .songRange("question-1"))
+        XCTAssertEqual(SongRangeProblem(questionID: "question-1", error: refused.error).message,
+                       "That starts after your song ends.")
+        XCTAssertNil(dispatcher.takeRefusedAnswer(projectID: Self.chat), "taken once")
+    }
+
+    /// KRI-1841 review follow-up (Tadic, #prs 2026-12-26): the other answers a card can refuse on Retry. Written before
+    /// the code, from the ways it could fail:
+    /// - a stale range (409 `song_range_stale`) comes back as a draft or a generic error, and its question stays open;
+    /// - a refused moments answer (422 `moment_order_invalid`) loses its reason, so the card shows no line;
+    /// - an answer whose refusal is not the card's (a 422 with another code) still draws a line on the card.
+    func testAStaleSongRangeRetryClosesItsQuestion() async throws {
+        let api = FakeTurnAPI()
+        api.errors = [APIError.conflict(detail: ConflictDetail("stale", code: SongRangeAnswer.staleConflictCode))]
+        var answer = Self.unconfirmed(id: "stale-range", draft: "")
+        answer.responseContext = .songRange("question-1")
+        let (dispatcher, drafts, _, _) = Self.make(api: api, stored: [Self.chat: answer])
+        await dispatcher.settle()
+        XCTAssertNil(drafts.submission(for: Self.chat))
+        XCTAssertEqual(drafts.draft(for: Self.chat), "", "the answer does not come back as a message")
+        XCTAssertNil(dispatcher.takeProblem(projectID: Self.chat))
+        let refused = try XCTUnwrap(dispatcher.takeRefusedAnswer(projectID: Self.chat))
+        XCTAssertEqual(refused.cardLine, .closeSongRange("question-1"))
+    }
+
+    func testARefusedMomentsRetryKeepsItsReasonForTheCard() async throws {
+        let api = FakeTurnAPI()
+        api.errors = [APIError.requestFailed(status: 422, detail: RequestFailureDetail(
+            nil, code: MomentOrderAnswer.invalidCode, problemMessage: "Those moments overlap."))]
+        var answer = Self.unconfirmed(id: "moments", draft: "")
+        answer.responseContext = .momentOrder("moments-1")
+        let (dispatcher, drafts, _, _) = Self.make(api: api, stored: [Self.chat: answer])
+        await dispatcher.settle()
+        XCTAssertNil(drafts.submission(for: Self.chat))
+        XCTAssertEqual(drafts.draft(for: Self.chat), "")
+        let refused = try XCTUnwrap(dispatcher.takeRefusedAnswer(projectID: Self.chat))
+        XCTAssertEqual(refused.cardLine, .momentOrder("moments-1"))
+        XCTAssertEqual(MomentOrderProblem(questionID: "moments-1", error: refused.error, language: .english).message,
+                       "Those moments overlap.")
+    }
+
+    func testARefusalThatIsNotTheCardsDrawsNoLine() async throws {
+        let api = FakeTurnAPI()
+        api.errors = [APIError.requestFailed(status: 422, detail: RequestFailureDetail(nil, code: "something_else"))]
+        var answer = Self.unconfirmed(id: "other", draft: "")
+        answer.responseContext = .momentOrder("moments-1")
+        let (dispatcher, _, _, _) = Self.make(api: api, stored: [Self.chat: answer])
+        await dispatcher.settle()
+        XCTAssertNil(try XCTUnwrap(dispatcher.takeRefusedAnswer(projectID: Self.chat)).cardLine)
+    }
+
     /// FM4: launch, foreground, a good poll and a Retry tap at the same moment post once; so does a view that holds
     /// the chat's one attempt.
     func testTriggersAtTheSameTimePostOnce() async throws {

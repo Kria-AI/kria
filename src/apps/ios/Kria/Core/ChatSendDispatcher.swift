@@ -192,6 +192,37 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     /// A held post the server refused or never confirmed, for the chat to explain.
     @Published private(set) var problems: [UUID: String] = [:]
 
+    /// A card answer (song range, moments, mark) the server refused on a re-send: the card says why, as Send does.
+    struct RefusedAnswer: Equatable {
+        let context: ChatSendResponseContext
+        let error: APIError
+
+        /// What the answer's card shows for this refusal; nil when the refusal is not the card's to explain.
+        enum CardLine: Equatable {
+            /// The range was asked about an edit that has moved on (409 stale): the question closes.
+            case closeSongRange(String)
+            case songRangeProblem(String)
+            case momentOrder(String)
+            case protectedRegion(String)
+        }
+
+        var cardLine: CardLine? {
+            if let questionID = context.songRangeQuestionID {
+                if error == .conflict, error.conflictCode == SongRangeAnswer.staleConflictCode { return .closeSongRange(questionID) }
+                return SongRangeProblem.isInvalid(error) ? .songRangeProblem(questionID) : nil
+            }
+            if let questionID = context.momentOrderQuestionID {
+                return MomentOrderProblem.isAnswerProblem(error) ? .momentOrder(questionID) : nil
+            }
+            if context.isProtectedRegion, ProtectedRegionProblem.isMarkProblem(error), let questionID = context.protectedRegionQuestionID {
+                return .protectedRegion(questionID)
+            }
+            return nil
+        }
+    }
+    /// KRI-1841 follow-up: before this, Retry on a refused song-range answer reset the card with no reason.
+    @Published private(set) var refusedAnswers: [UUID: RefusedAnswer] = [:]
+
     private let drafts: ChatDraftStore
     private let uploads: HeldSendUploads
     private let api: KriaAPIClient
@@ -253,6 +284,8 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     }
 
     func takeProblem(projectID: UUID) -> String? { problems.removeValue(forKey: projectID) }
+
+    func takeRefusedAnswer(projectID: UUID) -> RefusedAnswer? { refusedAnswers.removeValue(forKey: projectID) }
 
     /// Saves `receipt` as held on the uploads now pending for `projectID`. Nothing is posted until they are in.
     @discardableResult
@@ -405,6 +438,9 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
         if conflict || ChatSendReceipt.isRejected(error) {
             resendTimers.removeValue(forKey: projectID)?.cancel()
             resendStates[projectID] = nil
+            if let context = receipt.responseContext, let error = error as? APIError {
+                refusedAnswers[projectID] = RefusedAnswer(context: context, error: error)
+            }
             if giveBack(receipt, projectID: projectID) {
                 problems[projectID] = conflict
                     ? String(localized: "This conversation changed. Your message is still here; review the latest direction and send again.")

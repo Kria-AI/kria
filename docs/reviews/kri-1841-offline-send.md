@@ -84,3 +84,51 @@ Tests: FM1–FM6, FM11, FM13 in `ChatSendDispatcherTests`; D4 in `ChatWorkspaceT
 `CreationUITests` (the fixture's `KRIA_CHAT_OFFLINE` makes the phone read offline after the first
 lost send). `testUnconfirmedSubmissionSurvivesAppRelaunch` now expects the launch sweep to send the
 message without a tap.
+
+## Follow-up: regressions after #2809 (2026-12-26)
+
+**A. Retry on a refused song-range answer reset the card with no reason.** Nightly run 51861447440 (main 8c65fbcc6)
+failed `SongRangeQuestionUITests.testUnconfirmedRangeRetryKeepsTheRejectionOnTheCard` 3 of 3. Before #2809 the screen
+re-sent the answer itself and its 422 `song_range_invalid` catch set `songRangeProblem`. #2809 moved every re-send to
+`ChatSendDispatcher`, whose refusal path clears the receipt and, for a card answer, puts nothing in the composer and
+sets no problem, so the card came back empty.
+
+Failure modes, before the change:
+- A re-sent song-range answer is refused with 422 `song_range_invalid` -> the card shows the server's reason, the
+  composer stays empty, Retry goes | `ChatSendDispatcherTests.testARefusedCardAnswerKeepsItsReasonForTheCard`,
+  `SongRangeQuestionUITests.testUnconfirmedRangeRetryKeepsTheRejectionOnTheCard`
+- A re-sent song-range answer meets 409 `song_range_stale` -> the card closes, no alert (as Send) | handled in
+  `showRefusedAnswer`; not separately tested
+- A re-sent moments or mark answer is refused -> its card says why (as Send) | handled in `showRefusedAnswer`; not
+  separately tested
+- A refused composer message -> unchanged: text back in the box with a line |
+  `ChatSendDispatcherTests.testStaleRevisionGivesTheTextBack`
+
+Change: the dispatcher records the refusal of a card answer (`refusedAnswers`, taken once); the open chat shows it on
+the card exactly as the Send path does.
+
+**B. `CreationUITests.testOtherChatsSendWhileOneMessageWaitsForTheConnection`** failed on #2696 (ui-2, 2 of 3
+iterations: Send off in Chat 2 right after typing) and passed in the nightly. The code read did not show which term
+holds Send off in a chat with nothing stored. The Send button now carries, in UI tests only, the composer's
+release-log line of `canSend` terms as its accessibility value, and the check waits up to 3 s and prints it. The
+iteration that failed first also shows a typing flake (`"Waiting for the connec"`), which is the test runner's.
+
+### Review follow-up (Tadic, #prs 2026-12-26): the other card refusals
+
+On Retry, the stale-range and moments refusals took the same path as the song-range reason (A). The view
+handled them, but no test covered them.
+
+The view's mapping now lives with the stored refusal, as `ChatSendDispatcher.RefusedAnswer.cardLine`, so
+it can be tested, and the view only draws the line. The behaviour is unchanged.
+
+The ways it could fail, each with its test in `ChatSendDispatcherTests`:
+- a stale range (409 `song_range_stale`) comes back as a draft, or its question stays open
+  → `testAStaleSongRangeRetryClosesItsQuestion`;
+- a refused moments answer (422 `moment_order_invalid`) loses its reason
+  → `testARefusedMomentsRetryKeepsItsReasonForTheCard`;
+- a refusal that is not the card's (another 422 code) still draws a line on the card
+  → `testARefusalThatIsNotTheCardsDrawsNoLine`.
+
+Regression B, "another chat sends while one waits", is still not root-caused. Its proof is the UI test
+itself: Chat 2 sends while Chat 1 waits, and Chat 1's message appears exactly once (`firstSent.count == 1`).
+It has to pass on the full iPhone run.
