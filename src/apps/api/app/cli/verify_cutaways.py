@@ -639,7 +639,7 @@ def unpriced(run: Run, _args: argparse.Namespace) -> None:
 
     fake = _fake()
     requests = {
-        "another model": ("alibaba/happy-wan/image-to-video", BOOT),
+        "image-to-video without frames": ("alibaba/happy-wan/image-to-video", BOOT),
         "another resolution": (MODEL, {**BOOT, "resolution": "1080p"}),
         "no duration": (MODEL, {k: v for k, v in BOOT.items() if k != "duration"}),
     }

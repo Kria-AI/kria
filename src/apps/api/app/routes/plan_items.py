@@ -192,8 +192,10 @@ from app.schemas.slide_post import (
     sticker_asset_ids,
 )
 from app.schemas.slide_post_generation import SlidePostGenerationReceiptOut
+from app.services import cut_effects, effect_groups
 from app.services.ai_usage_headers import paid_call_headers
 from app.services.authored_editor import USER_SONG_CLIP_EDIT_UNSUPPORTED
+from app.services.client_protocol import EFFECT_GROUPS_FEATURE, current_client_features
 from app.services.content_plan_persona import (
     PLAN_PERSONA_OWNERSHIP_CONFLICT_DETAIL,
     PlanPersonaOwnershipError,
@@ -8167,6 +8169,35 @@ async def _current_base_generation(
         return None
 
 
+async def _groups_after_save(
+    db: AsyncSession,
+    item: PlanItem,
+    job: Job,
+    variant: dict,
+    body: EditorCommitRequest,
+    *,
+    owner_id: uuid.UUID,
+) -> list[dict]:
+    """KRI-1817: the generated moments this Save leaves, on top of those of the open draft."""
+    from app.kria.drafts import _head  # noqa: PLC0415
+    from app.services.effect_group_takes import GroupRefused, written_groups  # noqa: PLC0415
+    from app.services.kria_editor_ops import fresh_editor_head_payload  # noqa: PLC0415
+
+    head = await _head(db, item_id=item.id, variant_key=str(variant["variant_id"]), lock=False)
+    try:
+        return await written_groups(
+            db,
+            owner_id=owner_id,
+            item_id=item.id,
+            job=job,
+            stored=effect_groups.standing(fresh_editor_head_payload(head, variant, job), variant),
+            sent=(body.effect_groups or []) if "effect_groups" in body.model_fields_set else None,
+            supported=EFFECT_GROUPS_FEATURE in current_client_features(),
+        )
+    except GroupRefused as exc:
+        raise HTTPException(422, detail={"code": exc.code}) from exc
+
+
 async def _editor_commit_item(
     item_id: str,
     variant_id: str,
@@ -8241,6 +8272,7 @@ async def _editor_commit_item(
     if body.base_generation != variant_render_baseline(locked_variant):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="baseline_conflict")
     require_editor_clock_reader(locked_job, locked_variant)
+    groups = await _groups_after_save(db, item, locked_job, locked_variant, body, owner_id=user.id)
     initial_deletions = list(body.deletions)
     if is_empty_editor_variant(locked_variant) and any(
         deletion.kind == "clip" for deletion in initial_deletions
@@ -8589,6 +8621,7 @@ async def _editor_commit_item(
                 "visual_assets": visual_assets,
             },
         )
+        sections = effect_groups.with_groups({"sections": sections}, groups)["sections"]
         if cleaned_title is not None:
             item.theme = cleaned_title
             item.user_edited = True
@@ -8651,6 +8684,14 @@ async def _editor_commit_item(
         "phone_sfx_catalog_paths": await _phone_subtitled_sfx_paths(
             db, locked_job, _find_variant(locked_job, variant_id) or {}
         ),
+        # KRI-1827: the effects on cuts are compiled into the recipe, so they are staged first.
+        "cut_effects_changed": cut_effects.stage_save(
+            draft_baseline or locked_job,
+            variant_id,
+            groups,
+            await cut_effects.visuals_of(db, user.id, item.id, groups),
+            supported=EFFECT_GROUPS_FEATURE in current_client_features(),
+        ),
     }
     if draft_baseline is None:
         from app.services.phone_speaker_background import (  # noqa: PLC0415
@@ -8681,6 +8722,7 @@ async def _editor_commit_item(
         locked_job.status = draft_baseline.status
     else:
         prep = prepare_editor_commit(locked_job, variant_id, commit_body, **validation_arguments)
+    effect_groups.put_on_variant(locked_job, variant_id, groups)
 
     from app.services.finished_style_learning import stage_prepared_style_edit
 
@@ -11230,6 +11272,34 @@ async def _drop_adopted_take(db: AsyncSession, item: PlanItem, asset_id: str) ->
     )
 
 
+async def _visual_in_use(
+    db: AsyncSession, item: PlanItem, job: Job | None, asset: PlanItemAsset
+) -> str | None:
+    """Why the Visual cannot be deleted now, or None. The caller holds the item and its job."""
+    from app.services.draft_media_refs import (  # noqa: PLC0415
+        draft_claim,
+        item_drafts_mentioning,
+        keeps_visual,
+    )
+    from app.services.pool_asset_refs import (  # noqa: PLC0415
+        item_references_pool_path,
+        job_references_pool_asset,
+    )
+
+    visual = {"asset_id": str(asset.id), "gcs_path": asset.gcs_path}
+    if item_references_pool_path(item, asset.gcs_path) or (
+        job is not None and job.status != "cancelled" and job_references_pool_asset(job, **visual)
+    ):
+        return "Replace or remove this file from the edit before deleting it."
+    drafts = await db.scalars(item_drafts_mentioning(item.id, asset.user_id, **visual))
+    claim = draft_claim(drafts, job, **visual)
+    if not keeps_visual(claim, asset.user_id):
+        return None
+    if claim == "shown":
+        return "Replace or remove this file from the edit before deleting it."
+    return "Undo can still bring this file back into the edit, so it can't be deleted yet."
+
+
 @router.delete("/{item_id}/assets/{asset_id}")
 async def delete_pool_asset(
     item_id: str,
@@ -11239,10 +11309,6 @@ async def delete_pool_asset(
 ) -> dict:
     """Remove an asset and durably reclaim unreferenced persistent bytes."""
     from app.services.job_storage_paths import lock_project_media_owner
-    from app.services.pool_asset_refs import (  # noqa: PLC0415
-        item_references_pool_path,
-        job_references_pool_asset,
-    )
 
     _require_asset_pool()
     await lock_project_media_owner(db, user.id)
@@ -11280,19 +11346,8 @@ async def delete_pool_asset(
         if item.current_job_id is not None
         else None
     )
-    if item_references_pool_path(item, asset.gcs_path) or (
-        locked_job is not None
-        and locked_job.status != "cancelled"
-        and job_references_pool_asset(
-            locked_job,
-            asset_id=str(asset.id),
-            gcs_path=asset.gcs_path,
-        )
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Replace or remove this file from the edit before deleting it.",
-        )
+    if (in_use := await _visual_in_use(db, item, locked_job, asset)) is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=in_use)
     await _drop_adopted_take(db, item, str(asset.id))
     if locked_job is not None and locked_job.status != "cancelled":
         # Decision 11A: deleting an asset eagerly clears dependent PENDING
@@ -11378,15 +11433,8 @@ async def delete_pool_asset(
             if locked_item.current_job_id is not None
             else None
         )
-        if item_references_pool_path(locked_item, locked_asset.gcs_path) or (
-            locked_job is not None
-            and locked_job.status != "cancelled"
-            and job_references_pool_asset(
-                locked_job,
-                asset_id=str(locked_asset.id),
-                gcs_path=locked_asset.gcs_path,
-            )
-        ):
+        in_use = await _visual_in_use(db, locked_item, locked_job, locked_asset)
+        if in_use is not None:
             restored_analysis = (
                 dict(locked_asset.analysis) if isinstance(locked_asset.analysis, dict) else {}
             )
@@ -11394,10 +11442,7 @@ async def delete_pool_asset(
             locked_asset.analysis = restored_analysis or None
             locked_asset.status = str(previous_status)
             await db.commit()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Replace or remove this file from the edit before deleting it.",
-            )
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=in_use)
         fresh_shared_count = int(
             (
                 await db.execute(

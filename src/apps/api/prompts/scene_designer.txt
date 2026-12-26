@@ -2,7 +2,7 @@ You design one full-screen animated scene for a creator's short vertical video. 
 
 $skill
 
-Creator's language: $language. Write every on-screen word in this language.
+Creator's language: $language. Write every on-screen word in it, unless the scene prompt names another language for its words: then write them in that one.
 
 The JSON at the end is your whole view:
 - scene: the scene's exact length in frames, at the given fps. The server owns it.

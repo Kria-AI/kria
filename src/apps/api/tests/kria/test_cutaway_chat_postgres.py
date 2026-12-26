@@ -27,6 +27,8 @@ Failure list:
   H20 asking again keeps the newest prompt after a Postgres JSONB reload.
   H21 more than 20 offers keeps the 20 newest after a JSONB reload.
   H22 a cut-video second near another recording second still names the later word.
+  H23 (KRI-1911) an English chat about a Turkish video: the writer is told the video's language;
+      the reply stays in the chat's.
 
 A visual joke after a setup phrase (KRI-1826):
   J1 a joke ask offers a clip after the setup; the pitch is posted for her tone review before
@@ -593,7 +595,7 @@ async def test_h2_a_german_ask_names_the_apps_button(world, rig, monkeypatch):
     assert "Make clip" not in (turn["reply"] or "")
 
 
-async def test_the_writer_gets_the_chat_language_and_creator(world, rig, monkeypatch):
+async def test_a_turkish_chat_about_an_english_video_gets_an_english_clip(world, rig, monkeypatch):
     seen: dict = {}
 
     def capture(**kwargs):  # noqa: ANN003
@@ -603,7 +605,7 @@ async def test_the_writer_gets_the_chat_language_and_creator(world, rig, monkeyp
     monkeypatch.setattr(cutaway_chat, "write_prompt", capture)
     await cc.chat(world, rig, {**EN, "language": "tr"})
     await cc.run_enqueued(rig)
-    assert seen.get("language") == "tr"
+    assert seen.get("language") == "en"
     assert seen.get("creator_id") == str(world.edit.user_id)
 
 
@@ -1033,3 +1035,18 @@ async def test_j7_the_turn_promises_no_clip_before_the_writer_answers(
     assert "şaka" in reply and "yapabilirim" not in reply
     (line,) = _status_lines(joke_world)
     assert "bulamadım" in line
+
+
+async def test_h23_the_writer_gets_the_videos_language_and_the_reply_the_chats(
+    world, rig, monkeypatch
+):
+    cutaway_chain.make_it_a_voiceover(world, monkeypatch, sentences=cutaway_chain.TURKISH)
+    _ready_voiceover_chat(world)
+    asked: list[str] = []
+    monkeypatch.setattr(
+        cutaway_chat, "write_prompt", lambda **kw: asked.append(kw["language"]) or cc.WRITTEN
+    )
+    turn = await cc.chat(world, rig, {**TR, "language": "en", "message": EN["message"]})
+    assert "Make clip" in (turn["reply"] or "")
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    assert asked == ["tr"]

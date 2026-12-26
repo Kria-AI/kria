@@ -49,6 +49,9 @@ except (OperationalError, OSError) as exc:
 
 pytest.importorskip("skia")
 
+# Each test leaves several connections open; four xdist workers share 100.
+pytestmark = pytest.mark.usefixtures("release_abandoned_db_connections")
+
 TITLES = {"en": fx.EN_TITLE, "tr": "şehir rehberi: lizbon, ilk gün"}
 CARDS = {"X-Kria-Client-Protocol": str(INTRO_CARDS_PROTOCOL)}
 OLD = {"X-Kria-Client-Protocol": str(INTRO_CARDS_PROTOCOL - 1)}

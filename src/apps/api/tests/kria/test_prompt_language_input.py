@@ -34,6 +34,8 @@ import warnings
 from functools import cache
 from pathlib import Path
 
+import pytest
+
 _API = Path(__file__).resolve().parents[2]
 _APP = _API / "app"
 _PROMPTS = _API / "prompts"
@@ -138,12 +140,30 @@ def _callee(call: ast.Call) -> str | None:
     return None
 
 
-@cache  # parsed once per session: every test here walks all of app/
+# Every check here looks for a ``render_prompt`` method, a ``load_prompt`` call, or an ``*Input``
+# class and its constructions, so a file that spells none of them has nothing to find.
+_RELEVANT = ("render_prompt", "load_prompt", "Input")
+
+
+@cache  # parsed once per session: every test here walks these files
 def _app_trees() -> tuple[tuple[str, ast.Module], ...]:
-    return tuple(
-        (str(path.relative_to(_APP)), ast.parse(path.read_text(encoding="utf-8")))
+    sources = (
+        (str(path.relative_to(_APP)), path.read_text(encoding="utf-8"))
         for path in sorted(_APP.rglob("*.py"))
     )
+    return tuple(
+        (rel, ast.parse(source))
+        for rel, source in sources
+        if any(word in source for word in _RELEVANT)
+    )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _release_app_trees():
+    """Kept for the rest of the worker's life, the trees made each later full garbage
+    collection there about ten times slower."""
+    yield
+    _app_trees.cache_clear()
 
 
 def _defaulted_language_fields(trees) -> dict[str, tuple[str, ...]]:

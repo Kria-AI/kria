@@ -47,6 +47,8 @@ CAPTION_PIECES_FEATURE = "captionPieces"
 STORY_CONTEXT_FEATURE = "storyContext"
 # KRI-1822: a build with the "Make clip" card and the editor's list of versions.
 GENERATED_CUTAWAYS_FEATURE = "generatedCutaways"
+# KRI-1817: a build that reads and writes `effect_groups`. Any other build's Save keeps them.
+EFFECT_GROUPS_FEATURE = "effectGroups"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26

@@ -2,6 +2,61 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.108.0] - 2026-12-26
+
+### Changed
+- feat(api): play a clip over a Montage cut without moving the video (KRI-1827) (#2907) <!-- release-pr: 2907 -->
+
+## [0.92.107.0] - 2026-12-26
+
+### Fixed
+- fix(api): saving clips of a Montage with the creator's own song no longer crashes (#2908) <!-- release-pr: 2908 -->
+
+## [0.92.106.0] - 2026-12-26
+
+### Changed
+- fix(ios): a Save that rebuilds the editor preview holds the last frame (KRI-1849) (#2834) <!-- release-pr: 2834 -->
+
+## [0.92.105.0] - 2026-12-25
+
+### Fixed
+- test(ios): the quick caret drag goes past the start of the prompt (KRI-1909) (#2914) <!-- release-pr: 2914 -->
+
+## [0.92.104.0] - 2026-12-25
+
+### Changed
+- test(api): keep three source scans and the connection cleanup fast (#2911) <!-- release-pr: 2911 -->
+
+## [0.92.103.0] - 2026-12-25
+
+### Fixed
+- fix(ios): leave failed uploads out of the chat's clip count (KRI-1916) (#2891) <!-- release-pr: 2891 -->
+
+## [0.92.102.0] - 2026-12-25
+
+### Changed
+- test(api): close the database connections tests leave open (#2909) <!-- release-pr: 2909 -->
+
+## [0.92.101.0] - 2026-12-25
+
+### Changed
+- feat(api): make a clip from two frames and save the join (KRI-1818) (#2903) <!-- release-pr: 2903 -->
+
+## [0.92.100.0] - 2026-12-25
+
+### Changed
+- fix(api): a coming weekend, a coming date and German day pairs give no past search window (KRI-1915) (#2893) <!-- release-pr: 2893 -->
+
+## [0.92.99.0] - 2026-12-25
+
+### Fixed
+- fix(chat): words Kria writes on a video follow the video's language (KRI-1911) (#2899) <!-- release-pr: 2899 -->
+
+## [0.92.98.0] - 2026-12-25
+
+### Changed
+- feat(api): save a generated moment as an editable group (KRI-1817) (#2905) <!-- release-pr: 2905 -->
+
 ## [0.92.97.0] - 2026-12-25
 
 ### Changed
