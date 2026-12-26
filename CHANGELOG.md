@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.107.0] - 2026-12-26
+
+### Fixed
+- fix(api): saving clips of a Montage with the creator's own song no longer crashes (#2908) <!-- release-pr: 2908 -->
+
+## [0.92.106.0] - 2026-12-26
+
+### Changed
+- fix(ios): a Save that rebuilds the editor preview holds the last frame (KRI-1849) (#2834) <!-- release-pr: 2834 -->
+
+## [0.92.105.0] - 2026-12-25
+
+### Fixed
+- test(ios): the quick caret drag goes past the start of the prompt (KRI-1909) (#2914) <!-- release-pr: 2914 -->
+
+## [0.92.104.0] - 2026-12-25
+
+### Changed
+- test(api): keep three source scans and the connection cleanup fast (#2911) <!-- release-pr: 2911 -->
+
+## [0.92.103.0] - 2026-12-25
+
+### Fixed
+- fix(ios): leave failed uploads out of the chat's clip count (KRI-1916) (#2891) <!-- release-pr: 2891 -->
+
+## [0.92.102.0] - 2026-12-25
+
+### Changed
+- test(api): close the database connections tests leave open (#2909) <!-- release-pr: 2909 -->
+
 ## [0.92.101.0] - 2026-12-25
 
 ### Changed
