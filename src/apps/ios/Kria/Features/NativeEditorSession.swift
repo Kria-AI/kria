@@ -5661,6 +5661,10 @@ enum EditorOpenIntent { case warm, open }
         let generation = document.revision.baseGeneration
         guard force || sourcePreviewGeneration != generation else { return }
         if afterSave, !force, saveRebaseKeepsPreview(saved: nil) { return keepPreviewThroughSaveRebase(generation: generation) }
+        // KRI-1849: a Save that rebuilds the preview (flag off; a song, narration, base video or phone talking) holds
+        // the frame on screen under "Updating preview" instead of clearing to the loading poster for the whole rebuild.
+        // Nothing admitted yet (first open): nothing to hold, the poster as before.
+        if afterSave { retainAdmittedPreview(throughSave: true) }
         saveRebaseSourcesTask?.cancel()
         sourcePreviewTask?.cancel()
         sourcePreviewSequence += 1
@@ -5684,6 +5688,10 @@ enum EditorOpenIntent { case warm, open }
         player?.pause()
         isPlaying = false
         sourcePreviewState = .preparing
+        // The held frame says "Updating preview" from this moment, not from when the rebuild task first runs. The work
+        // begun here is also what the preparation bound watches if that rebuild never starts, so the frame then offers
+        // Retry instead of updating forever (KRI-1230).
+        if afterSave, retainedPreview != nil { _ = beginPreviewWork() }
         // prepareSourcePreview owns cancellation of the rebuild task; do not
         // install this task there or it would cancel itself on entry.
         let identity = editorOperationIdentity
@@ -14910,6 +14918,9 @@ enum EditorOpenIntent { case warm, open }
             if keepsPreviewOnSave, talkingHydration != nil, sourcePreviewState == .ready {
                 retainAdmittedPreview(throughSave: true)
             }
+            // Held for the talking hand-off above. A frame the rebase holds below (KRI-1849) does not keep the Save's
+            // video from being installed.
+            let heldForTalking = retainedPreview != nil
             if !rebaseCleanDraft(from: variant) {
                 rebaseGenerationPreservingLocalEdits(currentGeneration)
                 adoptSpeakerReceipt(from: variant)
@@ -14917,11 +14928,14 @@ enum EditorOpenIntent { case warm, open }
             // A new render: the phone's copy of the previous one is no longer the video to retry.
             deviceOutputURL = nil
             startPlaybackRecoveryEpisode()
-            if keepsPreviewOnSave, retainedPreview != nil || (sourcePreview != nil && player?.currentItem === sourcePreview?.preview.playerItem) {
+            if keepsPreviewOnSave, heldForTalking || (sourcePreview != nil && player?.currentItem === sourcePreview?.preview.playerItem) {
                 // KRI-1678: the live preview kept through the rebase stays on screen; the new video is its fallback.
                 finishedRender = FinishedRender(url: url, generation: currentGeneration, duration: authoritativeDuration)
             } else {
                 installFinishedRenderPlayer(url: url, preferredDuration: authoritativeDuration)
+                // KRI-1849: where the Save's own video may stand in (a clean document), it is the picture; the held
+                // frame stays only where the canvas would otherwise be blank until the rebuild lands.
+                if canDisplayCurrentPlayer { retirePreviousPreview() }
             }
             pendingRenderRetrySections.removeAll()
             pendingPreviewGeneration = nil
