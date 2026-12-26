@@ -39,7 +39,6 @@ from app.services.kria_editor_ops import (
     CompiledEditorDraft,
     EditorStateReplyError,
     _DraftState,
-    _lanes_untouched,
     _variant_slots,
     _variant_split_sections,
     build_editor_snapshot,
@@ -330,34 +329,27 @@ def seal(
     return marked
 
 
-def _unedited(
-    job: Any,  # noqa: ANN401
-    variant: dict[str, Any],
-    lane: str,
-    current: dict[str, Any],
-    written: dict[str, Any],
-) -> bool:
+def _unedited(lane: str, current: dict[str, Any], written: dict[str, Any]) -> bool:
     """``lane`` still holds what the chat turn wrote, as the phone sends it back.
 
-    KRI-1848: the phone lays the chat's clip rows over its own, so they return with file facts
-    on them and removed clips last (``_lanes_untouched``). A lane that is absent or cleared on
-    one side only is an edit: an absent one reads there as the saved video, not as cleared.
+    KRI-1848: the phone lays the chat's clip rows over its own and lists removed clips after the
+    ones that play, so they return with file facts on them (``source_duration_s``) and maybe in
+    another order. Neither is an edit, so clip rows compare as the Save would persist them, with
+    defaults filled in: a flash set back to a cut by hand is an edit.
     """
     mine, wrote = _lane(current, lane), _lane(written, lane)
     if _norm(mine) == _norm(wrote):
         return True
-    if any(value is _MISSING or value is None for value in (mine, wrote)):
+    if lane != "timeline_slots" or not (isinstance(mine, list) and isinstance(wrote, list)):
         return False
-    return _lanes_untouched(job, variant, current, written, (lane,))
+    return _canon(lane, _removed_last(mine)) == _canon(lane, _removed_last(wrote))
 
 
-def _untouched(
-    job: Any,  # noqa: ANN401
-    variant: dict[str, Any],
-    record: dict[str, Any],
-    current: dict[str, Any],
-    written: dict[str, Any],
-) -> bool:
+def _removed_last(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(rows, key=lambda row: bool(row.get("removed")))
+
+
+def _untouched(record: dict[str, Any], current: dict[str, Any], written: dict[str, Any]) -> bool:
     """Every lane and row the undo would restore still holds what the chat turn wrote."""
     for lanes in (record.get("sections") or {}).values():
         for lane, spec in lanes.items():
@@ -372,7 +364,7 @@ def _untouched(
                 mine, wrote = current.get(lane) or {}, written.get(lane) or {}
                 if any(_norm(mine.get(k)) != _norm(wrote.get(k)) for k in spec["value"]):
                     return False
-            elif not _unedited(job, variant, lane, current, written):
+            elif not _unedited(lane, current, written):
                 return False
     return True
 
@@ -415,7 +407,7 @@ def undo_point(
         return None
     if source == "client_state" and (
         getattr(client_state, "draft_revision", None) != head.draft_revision
-        or not _untouched(job, variant, record, prior, written)
+        or not _untouched(record, prior, written)
     ):
         return None
     return {

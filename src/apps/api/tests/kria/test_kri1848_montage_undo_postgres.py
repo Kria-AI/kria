@@ -43,7 +43,6 @@ from app.routes import generative_jobs as gj
 from tests.kria.test_chat_undo_postgres import (  # noqa: F401 - fixtures
     UNDO,
     Copilot,
-    _drafts,
     _flags,
     _head,
     _record,
@@ -64,7 +63,7 @@ FLASHES = {
     "selector": {"slot_indexes": [0, 1, 2]},
     "patch": {"transition_after": "flash", "transition_duration_s": 0.2},
 }
-FLASHES_OF_THREE = {**FLASHES, "selector": {"group": "all"}}
+FLASHES_OF_THREE = {**FLASHES, "selector": {"slot_indexes": [0, 1]}}
 ANIMATE = {
     "op": "patch_text",
     "selector": {"group": "title"},
@@ -258,7 +257,7 @@ async def test_a_correction_takes_back_only_the_last_of_two_clip_edits(
         assert len(kept) == 3
         await _say(user_id, thread_id, FUN, _echo(dropped, job_id, "s1"), protocol=BUILD_2273)
         fun = _head(thread_id)
-        assert _playing(fun) != kept
+        assert _playing(fun) != kept, _reply(thread_id).content
         await _say(user_id, thread_id, NO_ONLY_RED, _echo(fun, job_id, "s2"), protocol=BUILD_2273)
         done = _head(thread_id)
         assert _playing(done) == kept, _reply(thread_id).content
@@ -305,10 +304,62 @@ async def test_a_clip_edited_by_hand_since_takes_the_whole_correction_away(
 
         await _say(user_id, thread_id, NO_ONLY_RED, state, protocol=BUILD_2273)
         assert "history_state" not in copilot.snapshots[NO_ONLY_RED], "M4"
-        assert not [d for d in _drafts(thread_id) if _title(d).get("color") == "#FF0000"], "M6"
+        assert _head(thread_id)["rev"] == made["rev"], "M6: nothing was applied"
         assert _reply(thread_id).content.startswith(
             "I can't undo my last change from chat right now, so I left everything as it was"
         ), _reply(thread_id).content
+    finally:
+        await async_engine.dispose()
+
+
+def test_a_clip_setting_put_back_to_its_default_by_hand_is_an_edit() -> None:
+    """M4: the saved video has the flash and chat kept it; the creator set it to a cut. Dropping
+    defaults before comparing (as KRI-1883's compare does) reads that as untouched."""
+    from app.services.kria_editor_undo import _unedited
+
+    row = {"slot_id": "a", "clip_index": 0, "in_s": 0.0, "duration_s": 3.0}
+    wrote = {"timeline_slots": [{**row, "transition_after": "flash", "removed": False}]}
+    echo = {"timeline_slots": [{**wrote["timeline_slots"][0], "source_duration_s": 6.0}]}
+    by_hand = {"timeline_slots": [{**row, "transition_after": "cut", "removed": False}]}
+    assert _unedited("timeline_slots", echo, wrote)
+    assert not _unedited("timeline_slots", by_hand, wrote)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["undo_not_on_offer", "change_lost"])
+async def test_a_refused_correction_is_not_asked_again_in_halves(
+    copilot: Copilot,  # noqa: F811
+    montage: tuple[Any, Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    first: str,
+) -> None:
+    """M6: a repair round (KRI-1387) re-asks for the rejected op alone. Its answer is no longer
+    an undo with a change, so the new change landed on top of the rejected one."""
+    user_id, thread_id, job_id = montage
+    asked: list[Any] = []
+
+    def run(agent: EditCopilotAgent, input: Any, **_: Any) -> Any:  # noqa: ANN401
+        if input.repair is None:
+            return Copilot.run(copilot, agent, input)
+        asked.append(input.repair)
+        answer = {"intent": "edit", "confidence": 0.95, "needs_clarification": False}
+        ops = [{**RED, "repairs": "r1"}]
+        return agent.parse(json.dumps({**answer, "reply": "Done.", "ops": ops}), input)
+
+    monkeypatch.setattr(copilot, "run", run)
+    wrong = {**RED, "patch": {"color": "not a colour"}}
+    change = RED if first == "undo_not_on_offer" else wrong
+    copilot.answers = {"Drop the second clip": [REMOVE_SECOND], NO_ONLY_RED: [UNDO, change]}
+    try:
+        await _say(user_id, thread_id, "Drop the second clip", _clean("s0"), protocol=BUILD_2273)
+        made = _head(thread_id)
+        state = _echo(made, job_id, "s1")
+        if first == "undo_not_on_offer":
+            state["lanes"]["timeline_slots"] = _trimmed(state["lanes"]["timeline_slots"])
+        await _say(user_id, thread_id, NO_ONLY_RED, state, protocol=BUILD_2273)
+        assert _head(thread_id)["rev"] == made["rev"], _reply(thread_id).content
+        assert "left everything as it was" in _reply(thread_id).content, _reply(thread_id).content
+        assert not asked
     finally:
         await async_engine.dispose()
 

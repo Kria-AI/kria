@@ -52,9 +52,10 @@ head lock at commit):
 
 "Still holds what the chat wrote" allows for how the phone writes a lane back (KRI-1848). It lays
 the chat's clip rows over its own richer ones, so they return with file facts on them
-(`source_duration_s`, media id and kind), and it lists removed clips after the ones that play. A
-lane whose raw values differ is compared the way KRI-1883 compares a queued message's lanes
-(`_lanes_untouched`). A trim, a reorder, a restored clip or another cut still counts as a hand edit.
+(`source_duration_s`, media id and kind), and it lists removed clips after the ones that play. Clip
+rows are therefore compared as the Save would persist them (`_canon`), removed clips last on both
+sides, with defaults filled in. A trim, a reorder, a restored clip or another cut still counts as a
+hand edit, and so does setting a saved flash back to a cut.
 
 Which turns seal is pinned by `src/apps/api/tests/kria/test_chat_undo_seal_table.py`. It compiles
 every phone probe of the parity guard (114 probes; the 7 in groups a phone cannot run are skipped)
@@ -220,7 +221,7 @@ A correction on a rendered Montage (KRI-1848) adds these, in
 | M3 | Removed clips sent last read as a reorder | `test_the_first_clip_edit_of_a_montage_is_undone_exactly[remove]` |
 | M4 | A real hand edit of a clip is overwritten | `test_a_clip_edited_by_hand_since_takes_the_whole_correction_away` |
 | M5 | An undo that loses something is offered | `test_an_undo_that_would_lose_something_is_still_not_offered` |
-| M6 | With no undo on offer, the rejected change stays without a word | `test_the_prompt_never_keeps_a_rejected_change_silently`; the parse's refusal in the M4 test |
+| M6 | With no undo on offer, the rejected change stays without a word | `test_the_prompt_never_keeps_a_rejected_change_silently`; the parse's refusal in the M4 test; `test_a_refused_correction_is_not_asked_again_in_halves` (no repair round) |
 
 Photo placement (KRI-1799) adds these. The compiler recorded the timeline's pre-turn cuts but not
 the card lane (`phone_timed_cards`), so the record had no value to put back and `seal` refused

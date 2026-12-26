@@ -5372,8 +5372,11 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             )
         ]
         next_round = (repair.repair_round if repair is not None else 0) + 1
+        # KRI-1848: a repair round re-asks for the rejected op alone, so its answer could no longer
+        # be judged as undo plus change and would apply one half. A refused correction is final.
         if (
             intent == "edit"
+            and correction is None
             and not needs_clarification
             and 0 < len(repairable) <= _MAX_REPAIR_OPS
             and next_round <= _MAX_REPAIR_ROUNDS
