@@ -35,6 +35,118 @@
         }
       }
     },
+    "Brightness" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Helligkeit"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Parlaklık"
+          }
+        }
+      }
+    },
+    "Bring back" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zurückholen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Geri getir"
+          }
+        }
+      }
+    },
+    "Bring back %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ zurückholen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@: geri getir"
+          }
+        }
+      }
+    },
+    "Change this in its own tool." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ändere das im eigenen Werkzeug."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bunu kendi aracında değiştir."
+          }
+        }
+      }
+    },
+    "Colors" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Farben"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Renkler"
+          }
+        }
+      }
+    },
+    "Contrast" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kontrast"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kontrast"
+          }
+        }
+      }
+    },
+    "Decoration" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Verzierung"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Süsleme"
+          }
+        }
+      }
+    },
     "Details · %lld" : {
       "localizations" : {
         "de" : {
@@ -64,6 +176,134 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Net"
+          }
+        }
+      }
+    },
+    "Don’t use" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nicht verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kullanma"
+          }
+        }
+      }
+    },
+    "Don’t use %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ nicht verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@: kullanma"
+          }
+        }
+      }
+    },
+    "Ends" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Endet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bitiş"
+          }
+        }
+      }
+    },
+    "Framing" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bildausschnitt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kadraj"
+          }
+        }
+      }
+    },
+    "In the video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Im Video"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videoda"
+          }
+        }
+      }
+    },
+    "It fills the screen, so this can’t change." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Es füllt den Bildschirm, darum geht das hier nicht."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ekranı kapladığı için bu değiştirilemez."
+          }
+        }
+      }
+    },
+    "It is not in your video until you use it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sie ist erst in deinem Video, wenn du sie verwendest."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sen kullanana kadar videona girmez."
+          }
+        }
+      }
+    },
+    "It plays whole, so this can’t change." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Es läuft immer ganz, darum geht das hier nicht."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Baştan sona oynadığı için bu değiştirilemez."
           }
         }
       }
@@ -102,6 +342,198 @@
         }
       }
     },
+    "Left to right" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Links nach rechts"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Soldan sağa"
+          }
+        }
+      }
+    },
+    "Look at it" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ansehen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bak"
+          }
+        }
+      }
+    },
+    "Open its tool" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Werkzeug öffnen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aracını aç"
+          }
+        }
+      }
+    },
+    "Open the tool for %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Werkzeug für %@ öffnen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ aracını aç"
+          }
+        }
+      }
+    },
+    "Opening moment…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moment wird geöffnet …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "An açılıyor…"
+          }
+        }
+      }
+    },
+    "Other part" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Anderer Teil"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diğer parça"
+          }
+        }
+      }
+    },
+    "Other setting" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Andere Einstellung"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diğer ayar"
+          }
+        }
+      }
+    },
+    "Plays at" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Spielt bei"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Çalma zamanı"
+          }
+        }
+      }
+    },
+    "Saturation" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sättigung"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Doygunluk"
+          }
+        }
+      }
+    },
+    "Save text" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Text übernehmen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yazıyı kaydet"
+          }
+        }
+      }
+    },
+    "Show in video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Im Video zeigen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videoda göster"
+          }
+        }
+      }
+    },
+    "Show it again to change it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Blende es wieder ein, um es zu ändern."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Değiştirmek için yeniden göster."
+          }
+        }
+      }
+    },
     "Shows what else this reply covers" : {
       "localizations" : {
         "de" : {
@@ -114,6 +546,150 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu yanıtın başka neleri kapsadığını gösterir"
+          }
+        }
+      }
+    },
+    "Subtitle" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Untertitel"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alt başlık"
+          }
+        }
+      }
+    },
+    "This can’t change here yet." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das lässt sich hier noch nicht ändern."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu henüz buradan değiştirilemiyor."
+          }
+        }
+      }
+    },
+    "This moment is no longer in the video." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Moment ist nicht mehr im Video."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu an artık videoda yok."
+          }
+        }
+      }
+    },
+    "This part changed since you opened it. Check it, then try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Teil hat sich geändert, seit du ihn geöffnet hast. Schau ihn dir an und versuch es noch mal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu parça sen açtıktan sonra değişti. Bak, sonra yeniden dene."
+          }
+        }
+      }
+    },
+    "This part is no longer in the video." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Teil ist nicht mehr im Video."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu parça artık videoda yok."
+          }
+        }
+      }
+    },
+    "This version can’t be used any more" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Version geht nicht mehr"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sürüm artık kullanılamıyor"
+          }
+        }
+      }
+    },
+    "Undo last change to this moment" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Letzte Änderung an diesem Moment rückgängig machen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu andaki son değişikliği geri al"
+          }
+        }
+      }
+    },
+    "Up and down" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oben und unten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yukarı ve aşağı"
+          }
+        }
+      }
+    },
+    "Use" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kullan"
           }
         }
       }
@@ -182,6 +758,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kişisel not"
+          }
+        }
+      }
+    },
+    "Used before" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Früher verwendet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Daha önce kullanıldı"
+          }
+        }
+      }
+    },
+    "Versions" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Versionen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sürümler"
+          }
+        }
+      }
+    },
+    "Warmth" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wärme"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sıcaklık"
           }
         }
       }
@@ -4937,6 +5561,54 @@
         }
       }
     },
+    "A generated moment in this video couldn’t be saved, so its latest saved version is back. Your other edits are still here. Save again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ein generierter Moment in diesem Video konnte nicht gespeichert werden, deshalb ist seine zuletzt gespeicherte Version zurück. Deine anderen Änderungen sind noch da. Speichere noch einmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu videodaki oluşturulmuş bir an kaydedilemedi, bu yüzden son kaydedilen hâli geri geldi. Diğer düzenlemelerin duruyor. Tekrar kaydet."
+          }
+        }
+      }
+    },
+    "A generated scene comes next, and it always starts with a hard cut." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Als Nächstes kommt eine generierte Szene, und sie beginnt immer mit einem harten Schnitt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sırada oluşturulmuş bir sahne var ve her zaman sert kesmeyle başlar."
+          }
+        }
+      }
+    },
+    "A generated scene plays full screen, so the whole video can’t be split." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Eine generierte Szene läuft im Vollbild, daher kann nicht das ganze Video geteilt werden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oluşturulmuş sahne tam ekran oynar, bu yüzden videonun tamamı bölünemez."
+          }
+        }
+      }
+    },
     "A gentle push in and back out to emphasize a moment." : {
       "localizations" : {
         "de" : {
@@ -5013,6 +5685,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yeni bir sohbet, format kartlarında kısa bir örnek video gösterir. Durdurmak için kartın duraklat düğmesine dokun."
+          }
+        }
+      }
+    },
+    "A new version of a moment is ready" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Eine neue Version eines Moments ist fertig"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir anın yeni sürümü hazır"
           }
         }
       }
@@ -5843,6 +6531,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Düzenlemene başlamak için bir klip ekle"
+          }
+        }
+      }
+    },
+    "Add a scene" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Szene hinzufügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahne ekle"
           }
         }
       }
@@ -14360,6 +15064,22 @@
         }
       }
     },
+    "Couldn’t open scenes. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Szenen konnten nicht geöffnet werden. Versuch es noch einmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahneler açılamadı. Tekrar dene."
+          }
+        }
+      }
+    },
     "Couldn’t open this project." : {
       "localizations" : {
         "de" : {
@@ -15844,6 +16564,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hesabını sil"
+          }
+        }
+      }
+    },
+    "Describe a scene. It plays as its own clip, with no sound of its own, and makes your video longer." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Beschreibe eine Szene. Sie läuft als eigener Clip ohne eigenen Ton und macht dein Video länger."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir sahne anlat. Kendi sesi olmayan ayrı bir klip olarak oynar ve videonu uzatır."
           }
         }
       }
@@ -20270,6 +21006,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önizleme oluştur"
+          }
+        }
+      }
+    },
+    "Generated scene: plays whole. You can move it. Undo or ask Kria to take it out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Generierte Szene: läuft ganz. Du kannst sie verschieben. Zum Entfernen „Rückgängig“ oder Kria fragen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oluşturulmuş sahne: tamamı oynar. Yerini değiştirebilirsin. Çıkarmak için “Geri al” ya da Kria’ya söyle."
+          }
+        }
+      }
+    },
+    "Generated scene, clip %lld, %.1f seconds" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Generierte Szene, Clip %1$lld, %2$.1f Sekunden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oluşturulmuş sahne, klip %1$lld, %2$.1f saniye"
           }
         }
       }
@@ -47033,6 +47801,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Bu sahne artık videonda değil."
+          }
+        }
+      }
+    },
+    "This scene plays as its own clip, so it keeps its whole length. You can move it. To take it out, use Undo or ask Kria." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Szene läuft als eigener Clip und behält ihre ganze Länge. Du kannst sie verschieben. Zum Entfernen nutze „Rückgängig“ oder frag Kria."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sahne ayrı bir klip olarak oynar ve tüm uzunluğunu korur. Yerini değiştirebilirsin. Çıkarmak için “Geri al”ı kullan ya da Kria’ya söyle."
           }
         }
       }

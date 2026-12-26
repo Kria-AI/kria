@@ -52,6 +52,7 @@ _OPEN_VIDEO = {
     "allowed_op_families": ["all", "text", "visual_media"],
     "label_facts": True,
     "visual_library": [{"id": "upload-1", "kind": "video"}],
+    "effect_groups": [{"id": "moment-1"}],
     "visual_media_actions": [
         "review_library_visuals",
         "request_new_picture",

@@ -19,6 +19,9 @@ struct NativeEditorView: View {
     /// The chat's generated clips. Nil when the editor was opened without its chat; it then reads them itself.
     private let cutaways: CutawayCoordinator?
     @StateObject private var ownCutaways = CutawayCoordinator()
+    @State private var moments = SavedMomentCoordinator()
+    /// The row whose own tool was opened from its moment, so its next selection does not lead back there.
+    @State private var toolOutsideMoment: EditorSelection?
     @EnvironmentObject private var auth: AuthStore
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -317,6 +320,13 @@ struct NativeEditorView: View {
                     secondary: NativeEditorNoticeAction(title: String(localized: "Keep mine"), identifier: "native-editor-keep-editing") {
                         session.keepEditingCurrentJob()
                     })
+            } else if let waiting = moments.waiting, panel != .moment(waiting) {
+                NativeEditorNoticeCard(
+                    title: String(localized: "A new version of a moment is ready"),
+                    message: String(localized: "It is not in your video until you use it."),
+                    primary: NativeEditorNoticeAction(title: String(localized: "Look at it"), identifier: "moment-waiting") {
+                        changePanel(to: .moment(waiting))
+                    })
             } else if let message = session.convergeNotice ?? session.latestJobRefreshMessage {
                 NativeEditorNoticeCard(message: message)
             }
@@ -325,6 +335,7 @@ struct NativeEditorView: View {
 
     private var topNoticeKey: String {
         if let newer = session.newerJobPrompt { return "newer:\(newer.id)" }
+        if let waiting = moments.waiting, panel != .moment(waiting) { return "moment:\(waiting)" }
         return (session.convergeNotice ?? session.latestJobRefreshMessage).map { "refresh:\($0)" } ?? "none"
     }
 
@@ -380,6 +391,8 @@ struct NativeEditorView: View {
             }
             #endif
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports(); await (cutaways ?? ownCutaways).watch() }
+            // KRI-1819: a video without moments asks for nothing and shows nothing.
+            .task(id: session.document.effectGroups) { await loadMoments() }
             // KRI-1888: each move of a clip says which version its card shows and where in its file it starts.
             .onAppear { (cutaways ?? ownCutaways).shownVersion = { [weak session] in session?.shownVersion(of: $0) } }
             // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
@@ -906,9 +919,24 @@ struct NativeEditorView: View {
                 case .dim: inspector = .dim(selection)
                 }
             }) { changePanel(to: nil) }
+        case .moment(let id):
+            MomentPanel(session: session, moments: moments, clips: cutaways ?? ownCutaways, momentID: id,
+                        openTool: openOwnTool) { changePanel(to: nil) }.id(id)
         case nil:
             EmptyView()
         }
+    }
+
+    private func openOwnTool(_ row: EditorSelection) {
+        toolOutsideMoment = row
+        changePanel(to: nil)
+        switch row.kind {
+        case .text: selectedTextForActions = row.id
+        case .soundEffect: selectedSoundEffectForActions = row.id
+        default: break
+        }
+        session.select(row, seekToStart: false)
+        routeSelection()
     }
 
     private func textCreated(_ selection: EditorSelection) {
@@ -930,7 +958,7 @@ struct NativeEditorView: View {
             // An empty draft returns nil and the pending-text observer closes the panel.
             if let selection = session.finishTextCreation() { textCreated(selection) }
         case .text: textEditingDone()
-        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles, .music, .carousel, .backgroundBar, .clip: changePanel(to: nil)
+        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles, .music, .carousel, .backgroundBar, .clip, .moment: changePanel(to: nil)
         case .speaker:
             if session.selection?.kind == .speaker { session.select(nil, seekToStart: false) }
             changePanel(to: nil)
@@ -1102,12 +1130,19 @@ struct NativeEditorView: View {
             if case .text = panel { changePanel(to: nil) }
             if panel == .speaker { changePanel(to: nil) }
             switch panel {
-            case .music, .carousel, .backgroundBar, .clip: changePanel(to: nil)
+            case .music, .carousel, .backgroundBar, .clip, .moment: changePanel(to: nil)
             default: break
             }
             selectedTextForActions = nil
             selectedSoundEffectForActions = nil
             return
+        }
+        if selection != toolOutsideMoment {
+            toolOutsideMoment = nil
+            if let lane = SavedMoment.lane(selection.kind), let moment = moments.moment(row: selection.id, lane: lane) {
+                changePanel(to: .moment(moment))
+                return
+            }
         }
         if selection.kind != .soundEffect { selectedSoundEffectForActions = nil }
         if [.mediaOverlay, .visualBlock, .motionScene, .cameraEffect].contains(selection.kind) {
@@ -1223,6 +1258,21 @@ struct NativeEditorView: View {
         ownCutaways.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
                               draftChanged: { [weak session] in await session?.synchronizePromptRevision() })
         await ownCutaways.load()
+    }
+
+    private func loadMoments() async {
+        guard session.document.effectGroups?.isEmpty == false else { return moments.clear() }
+        #if DEBUG
+        if SavedMomentUITestFixture.isEnabled {
+            let server = SavedMomentUITestFixture.server
+            moments.configure(.init(client: server, itemID: "fixture", settle: { true }, draftChanged: { [weak session] in session?.showFixtureMoment(server.titleRows) }))
+            return await moments.load()
+        }
+        #endif
+        guard let itemID = session.visualItemID else { return moments.clear() }
+        moments.configure(.init(client: model.api, itemID: itemID, settle: { [weak session] in await session?.storeMomentLanes() ?? false },
+                                draftChanged: { [weak session] in await session?.synchronizePromptRevision() }))
+        await moments.load()
     }
 
     private func loadEditor() async {

@@ -8,7 +8,8 @@ struct SceneSet: Equatable, Identifiable, Sendable {
     struct Scene: Equatable, Identifiable, Sendable {
         enum State: String, Sendable { case idea, passed, making, ready, failed, undone }
         /// KRI-1737: `cover` plays over her video; `segment` pauses it, so the video grows by the scene's length.
-        enum Mode: String, Sendable { case cover, segment }
+        /// KRI-1741: `clip` is a clip of its own in a Montage, which grows the video too.
+        enum Mode: String, Sendable { case cover, segment, clip }
         let id: String
         let title: String
         /// What Kria proposed the scene shows; an unedited pick is made from these words.
@@ -51,7 +52,8 @@ struct SceneSet: Equatable, Identifiable, Sendable {
         }
 
         var placedMode: Mode {
-            guard let placementID else { return mode }
+            // A clip's placement `scene-<asset>` reads like a planned cover's, so the server names it (KRI-1741).
+            guard let placementID, mode != .clip else { return mode }
             return placementID.hasPrefix("scene-segment-") ? .segment : .cover
         }
 
@@ -61,8 +63,9 @@ struct SceneSet: Equatable, Identifiable, Sendable {
         var isWaitingForVideo: Bool { state == .making && waitsForVideo }
         /// Still being made: the phone keeps asking about it.
         var isBeingMade: Bool { state == .making && !waitsForVideo }
-        /// The card a made scene is changed through, from the chat or from the editor.
-        var cardID: String? { state == .ready && operationID != nil ? placementID : nil }
+        /// The card a made scene is changed through, from the chat or from the editor. A clip of a Montage has none: the
+        /// server refuses to change one, and Undo takes it out.
+        var cardID: String? { state == .ready && operationID != nil && mode != .clip ? placementID : nil }
     }
 
     let id: String
@@ -432,6 +435,8 @@ struct ScenePickDraft: Equatable {
 }
 
 protocol SceneSetClient: Sendable {
+    /// Opens a set the creator asked for; the same `setID` again returns the stored set.
+    func openSceneSet(threadID: UUID, setID: String) async throws -> SceneSet
     func pickScenes(threadID: UUID, setID: String, body: ScenePickBody) async throws -> SceneSet
     /// One call serves the first make, a repeat after a relaunch or while the scene is still in flight, and the retry of a
     /// failed, retryable scene.
@@ -446,6 +451,7 @@ protocol SceneSetClient: Sendable {
 }
 
 extension SceneSetClient {
+    func openSceneSet(threadID: UUID, setID: String) async throws -> SceneSet { throw APIError.unsupported }
     func sceneCardSource(threadID: UUID, cardID: String) async throws -> SceneSet { throw APIError.unsupported }
 }
 

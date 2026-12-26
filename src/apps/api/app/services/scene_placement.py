@@ -315,6 +315,7 @@ def _compile(ed: Editable, base: Any, ops: list[dict], pool: Any = None) -> dict
     """The draft after the chat's own ops. The compiler holds every card the ops touch to the
     Save's own full-screen rule (`overlay_apply.validate_fullscreen_constraints`, KRI-1731), so a
     draft the Save would refuse is never written."""
+    from app.services.effect_group_edits import ChildRefused  # noqa: PLC0415
     from app.services.kria_editor_ops import (  # noqa: PLC0415
         KriaEditorOpError,
         compile_editor_ops,
@@ -324,6 +325,8 @@ def _compile(ed: Editable, base: Any, ops: list[dict], pool: Any = None) -> dict
 
     try:
         compiled = compile_editor_ops(ed.job, base.projected, ops, pool_assets=pool)
+    except ChildRefused:
+        raise
     except KriaEditorOpError as exc:
         raise PlacementRefused("placement_refused", str(exc)) from None
     return merge_editor_draft(base.prior_payload, editor_payload_dump(compiled.payload))

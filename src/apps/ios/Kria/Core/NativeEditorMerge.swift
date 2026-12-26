@@ -98,6 +98,7 @@ enum NativeEditorMerge {
                     sections["split_screen_sections"] = .array(document.splitScreenSections.map(\.json))
                 }
             }
+            sections[EditorSection.effectGroups.rawValue] = nil
             let deletions = payload?["deletions"] ?? (document.deletions.isEmpty ? nil : .array(document.deletions.map {
                 .object(["kind": .string($0.kind), "id": .string($0.id)])
             }))
@@ -107,7 +108,9 @@ enum NativeEditorMerge {
         }
         let merged = merge(base: state(base, authority: baseSong), local: state(local, authority: baseSong),
                            remote: state(remote, authority: remoteSong), preference: preference)
-        guard let selected = merged.state else { return .conflicts(merged.conflicts) }
+        guard var selected = merged.state else { return .conflicts(merged.conflicts) }
+        selected.sections[EditorSection.effectGroups.rawValue] = effectGroups(base: base.effectGroups, local: local.effectGroups,
+                                                                              remote: remote.effectGroups).map(JSONValue.array)
         let selectedSong = selected.userSong?.objectValue ?? [:]
         guard selectedSong["authority"] == (remoteSong ?? .null) else {
             return .unsupported(String(localized: "The song changed in the latest version. Use the latest conflicting changes, then edit the new song."))
@@ -153,6 +156,20 @@ enum NativeEditorMerge {
         decoded.capabilities = remote.capabilities
         return .resolved(decoded)
     }
+
+    /// KRI-1817: a generated moment follows its rows, and the rows are merged above, so two versions of a record are
+    /// never a conflict: one the creator's edit changed stays hers, any other is the latest's.
+    static func effectGroups(base: [JSONValue]?, local: [JSONValue]?, remote: [JSONValue]?) -> [JSONValue]? {
+        guard local != base else { return remote }
+        func group(_ id: String?, in groups: [JSONValue]?) -> JSONValue? { groups?.first { self.id($0) == id } }
+        var kept = (remote ?? []).compactMap { latest in
+            let mine = group(id(latest), in: local), before = group(id(latest), in: base)
+            return mine == before ? latest : mine
+        }
+        kept += (local ?? []).filter { group(id($0), in: remote) == nil && $0 != group(id($0), in: base) }
+        return kept
+    }
+    private static func id(_ group: JSONValue) -> String? { group.objectValue?["id"]?.stringValue }
 
     struct Converged {
         /// The version the editor shows: always valid, never a pending decision.
