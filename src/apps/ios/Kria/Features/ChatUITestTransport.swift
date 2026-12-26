@@ -230,7 +230,12 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
         if answersHeldReserve { PerfUploadBench.shared.heldReserveAnswered() }
         if PerfFixture.isFullProjectionRead(request) { Perf.mark("fixture.full.sent") }
         let served = buffered ?? request
-        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? PerfFixture.respond(served) {
+        if let error = ChatCaptionMoveFixture.brokenRead(served) {
+            countOutcome(nil)
+            client?.urlProtocol(self, didFailWithError: error)
+            return
+        }
+        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? ChatCaptionMoveFixture.respond(served) ?? PerfFixture.respond(served) {
             guard let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: perf.status, httpVersion: nil, headerFields: perf.headers.merging(["Content-Type": "application/json"]) { first, _ in first }) else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -311,7 +316,7 @@ enum DeltaCarryFixture {
         var request = original
         request.url = components.url
         request.httpMethod = "GET"
-        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? PerfFixture.respond(request))
+        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? ChatCaptionMoveFixture.respond(request) ?? PerfFixture.respond(request))
             .map { ($0.status, $0.data) } ?? CreationChatFixture.shared.respond(request)
         guard let answer, answer.0 == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: answer.1)
@@ -2288,6 +2293,7 @@ final class CreationChatFixture: @unchecked Sendable {
                     thread["job"] = ["id": id, "status": "rendering", "variants": [PerfFixture.handoffVariant(threadID: id)]]
                 }
                 append("assistant_response", text: "Review the Lisbon title edit before saving.", payload: ["turn_id": turnID])
+                ChatCaptionMoveFixture.chatMovesTheCaptions()
                 append("draft_applied", payload: ["turn_id": turnID, "draft_id": id])
                 editorTurnTicks[id] = nil
             } else { editorTurnTicks[id] = tick + 1 }
@@ -3482,6 +3488,71 @@ enum ChatShortenFixture {
                          "revision_number": 4, "revision_hash": "fixture-hash", "expected_duration_s": 4.0])
         }
         return nil
+    }
+}
+
+/// `KRIA_CHAT_CAPTION_MOVE` (KRI-1844 phone test): the chat moves a seeded chat's one caption from 86% to 60% of the
+/// frame's height, in its draft only, and the phone's first read of that draft fails on a weak connection.
+/// - `turn`: the move is made by the next chat turn, with the Editor open. The read breaks while connecting securely.
+/// - `applied`: the chat has already moved it when the Editor opens. The read finds no connection.
+/// Every later read answers. Seeded chats only (`KRIA_CHAT_SEED_THREADS` + `KRIA_EDITOR_FIXTURE=1`).
+enum ChatCaptionMoveFixture {
+    static let cueID = "native-caption-0"
+    private static let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_CAPTION_MOVE"]
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var moved = mode == "applied"
+    nonisolated(unsafe) private static var readsToBreak = 1
+
+    static func chatMovesTheCaptions() {
+        lock.lock(); defer { lock.unlock() }
+        if mode == "turn" { moved = true }
+    }
+
+    private static func parts(_ request: URLRequest) -> [String]? {
+        guard mode != nil, request.httpMethod ?? "GET" == "GET", let parts = request.url?.path.split(separator: "/").map(String.init),
+              parts.count >= 3, PerfFixture.seededIndex(of: parts[1]) != nil else { return nil }
+        return parts
+    }
+
+    static func brokenRead(_ request: URLRequest) -> URLError? {
+        guard let parts = parts(request), parts.count == 3, parts[2] == "draft" else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        guard moved, readsToBreak > 0 else { return nil }
+        readsToBreak -= 1
+        return URLError(mode == "turn" ? .secureConnectionFailed : .notConnectedToInternet)
+    }
+
+    static func respond(_ request: URLRequest) -> PerfFixture.Response? {
+        guard let parts = parts(request) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        if parts.count == 3, parts[0] == "generative-jobs", parts[2] == "status" {
+            return json(["variants": [[
+                "variant_id": "montage", "render_generation_id": "gen-1", "render_status": "ready", "duration_s": 4.0,
+                "output_url": PerfFixture.editorRenderURL, "resolved_archetype": "subtitled",
+                "editor_capabilities": ["timeline": true, "text_elements": true, "captions": true, "caption_cues": true, "caption_meta": true,
+                                        "caption_editor_style": true, "caption_style_scope": true, "mix": false],
+                "user_timeline": ["slots": [["slot_id": "s0", "clip_index": 0, "in_s": 0, "duration_s": 4,
+                                             "source_duration_s": 4.6, "removed": false] as [String: Any]]],
+                "caption_cues": [["id": cueID, "text": "Stay for the view", "start_s": 0, "end_s": 4] as [String: Any]],
+                "caption_editor_style": ["position_x_frac": 0.5, "position_y_frac": 0.86],
+            ] as [String: Any]]])
+        }
+        if parts.count == 3, parts[0] == "creation-threads", parts[2] == "draft" {
+            guard moved else { return json(["detail": "No draft"], status: 404) }
+            return json([
+                "draft_id": "caption-move", "item_id": parts[1], "variant_key": "montage", "draft_revision": 2,
+                "snapshot_hash": "caption-move", "etag": "caption-move", "base_job_id": parts[1], "base_generation_id": "gen-1",
+                "snapshot": ["kind": "editor", "editor_payload": [
+                    "base_generation": "gen-1", "caption_meta": ["appearance": ["position_y_frac": 0.6]],
+                ] as [String: Any]] as [String: Any],
+                "can_undo": true, "created_at": "2026-09-10T10:00:00Z",
+            ])
+        }
+        return nil
+    }
+
+    private static func json(_ object: Any, status: Int = 200) -> PerfFixture.Response {
+        PerfFixture.Response(status: status, data: (try? JSONSerialization.data(withJSONObject: object)) ?? Data())
     }
 }
 #endif
