@@ -137,11 +137,12 @@ extension KriaAPI {
     @ObservationIgnored private var generation = 0
 
     func configure(_ next: Edit) {
-        if edit?.itemID != next.itemID { listing = nil; problem = nil; refused = nil; generation += 1 }
+        if edit?.itemID != next.itemID { clear() }
         edit = next
     }
 
-    func clear() { edit = nil; listing = nil; problem = nil; generation += 1 }
+    /// A change still on its way belongs to the edit that was closed: its answer is dropped, so it holds nothing back.
+    func clear() { edit = nil; listing = nil; problem = nil; refused = nil; sending = nil; generation += 1 }
 
     func moment(_ id: String) -> SavedMoment? { listing?.moments.first { $0.id == id } }
 

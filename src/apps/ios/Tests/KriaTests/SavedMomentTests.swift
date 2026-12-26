@@ -219,6 +219,25 @@ final class SavedMomentTests: XCTestCase {
         XCTAssertNil(moments.listing)
     }
 
+    /// I10: a video closed while a change is on its way does not leave the next one waiting for that change.
+    func testAChangeLeftBehindDoesNotBlockTheNextVideo() async throws {
+        let server = Server(try moments("listed")), next = Server(try moments("listed"))
+        let moments = await coordinator(server)
+        server.onRead = { _ in
+            moments.clear()
+            moments.configure(.init(client: next, itemID: "next", settle: { true }, draftChanged: {}))
+            await moments.load()
+        }
+        await moments.send(.undo, to: "opening")
+        XCTAssertTrue(server.sent.isEmpty)
+        XCTAssertNil(moments.sending)
+        XCTAssertEqual(moments.listing, next.listing)
+        next.outcomes = [.success(try self.moments("recoloured"))]
+        await moments.send(.patch(part: "title", ["color": .string("#FFCC00")]), to: "opening")
+        XCTAssertEqual(next.sent.count, 1)
+        XCTAssertEqual(moments.listing, try self.moments("recoloured"))
+    }
+
     // MARK: The draft
 
     private func variant() throws -> [String: JSONValue] {
