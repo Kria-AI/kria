@@ -972,6 +972,22 @@ jobs:
             --test-results ../../../test-results/kri-559/question-batch-native-tests.json \
             --xctest CreationUITests/testTitleCardAndClipPickerInOneReplyGoOutOnOneTurn \
             --xctest CreationUITests/testClipsFirstThenTheTitleTapSendsBothOnOneTurn
+      - name: Verify an illustrated intro is priced, made, added and changed on the iPhone
+        if: matrix.leg == 'screens' && needs.changes.outputs.journey_needs_native == 'true' && contains(needs.changes.outputs.journey_ids, 'kri-1828-illustrated-intro')
+        working-directory: src/apps/ios
+        run: |
+          xcodebuild -project Kria.xcodeproj -scheme Kria -skipPackagePluginValidation \
+            -derivedDataPath .derived-data CODE_SIGNING_ALLOWED=NO \
+            -destination "platform=iOS Simulator,id=$(cat ../../../test-results/ios/simulator-id.txt)" \
+            -only-testing:KriaUITests/IllustratedIntroUITests/testP2P7P10AnIntroIsPricedMadeAddedAndSwitched \
+            -only-testing:KriaUITests/IllustratedIntroUITests/testP11TheLargestTurkishTextKeepsEveryActionReachable \
+            -resultBundlePath ../../../test-results/kri-559/illustrated-intro-native.xcresult test-without-building
+          xcrun xcresulttool get test-results tests --path ../../../test-results/kri-559/illustrated-intro-native.xcresult \
+            > ../../../test-results/kri-559/illustrated-intro-native-tests.json
+          python3 ../../../scripts/ci/journey-gate.py verify-tests \
+            --test-results ../../../test-results/kri-559/illustrated-intro-native-tests.json \
+            --xctest IllustratedIntroUITests/testP2P7P10AnIntroIsPricedMadeAddedAndSwitched \
+            --xctest IllustratedIntroUITests/testP11TheLargestTurkishTextKeepsEveryActionReachable
       - name: Reuse the same simulator for selected native journeys
         if: needs.changes.outputs.journey_needs_native == 'true'
         run: cp test-results/ios/simulator-id.txt test-results/kri-559/simulator-id.txt

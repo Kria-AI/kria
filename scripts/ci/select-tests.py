@@ -148,6 +148,7 @@ LEG_JOURNEYS = {
         "kri-756-suggestion-chips",
         "kri-802-question-batch",
         "kri-384-ios-library",
+        "kri-1828-illustrated-intro",
     ),
 }
 
