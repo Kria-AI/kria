@@ -41,7 +41,6 @@ _CAPABILITIES = {"visualBlocks", "visualVideos", "alphaOverlay", "audioMix"}
 BlockCode = Literal[
     "clip_missing",
     "not_neighbours",
-    "landscape",
     "transition",
     "scene_clip",
     "clip_too_short",
@@ -119,8 +118,6 @@ def resolve_cut(
 ) -> ResolvedCut:
     """Where ``placement`` plays in ``recipe``, on whole output frames. ``taken`` are the other cut
     effects, ``dialogue`` the seconds of the video whose picture must stay. Raises `CutBlocked`."""
-    if recipe.canvas.width > recipe.canvas.height:
-        raise CutBlocked("landscape")
     clips, index = _pair(recipe, placement["left_slot_id"], placement["right_slot_id"])
     left, right = clips[index], clips[index + 1]
     if right.transition is not None:
@@ -251,7 +248,8 @@ def with_takes(
             relative_path=asset.id,
             fingerprint=AssetFingerprint(hex=visual.sha256, byte_count=visual.byte_count),
             duration=visual.duration_s,
-            natural_size=MediaSize(width=visual.width, height=visual.height),
+            # A take has the shape it was ordered in, and its digest names the canvas.
+            natural_size=MediaSize(width=recipe.canvas.width, height=recipe.canvas.height),
             orientation_degrees=visual.orientation_degrees,
         )
         clips.append(

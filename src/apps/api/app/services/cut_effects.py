@@ -78,11 +78,6 @@ _WORDS: dict[str, tuple[str, str, str]] = {
         "İki klip artık yan yana değil, bu yüzden efekt kapalı.",
         "Die beiden Clips liegen nicht mehr nebeneinander, deshalb ist der Effekt aus.",
     ),
-    "landscape": (
-        "Cut effects only work in a vertical video for now.",
-        "Kesme efektleri şimdilik yalnızca dikey videolarda çalışır.",
-        "Schnitteffekte funktionieren vorerst nur in Videos im Hochformat.",
-    ),
     "transition": (
         "There's a transition here already. Remove it to use a cut effect.",
         "Burada zaten bir geçiş var. Kesme efekti için önce onu kaldır.",
