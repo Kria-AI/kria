@@ -20,6 +20,7 @@ struct NativeEditorView: View {
     private let cutaways: CutawayCoordinator?
     @StateObject private var ownCutaways = CutawayCoordinator()
     @State private var moments = SavedMomentCoordinator()
+    @State private var cutEffects = CutEffectCoordinator()
     /// The row whose own tool was opened from its moment, so its next selection does not lead back there.
     @State private var toolOutsideMoment: EditorSelection?
     @EnvironmentObject private var auth: AuthStore
@@ -393,6 +394,8 @@ struct NativeEditorView: View {
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports(); await (cutaways ?? ownCutaways).watch() }
             // KRI-1819: a video without moments asks for nothing and shows nothing.
             .task(id: session.document.effectGroups) { await loadMoments() }
+            // KRI-1830: a video without an effect on a cut asks for nothing; its Transition tab does when it opens.
+            .modifier(CutEffectWatch(session: session, effects: cutEffects, load: loadCutEffects))
             // KRI-1888: each move of a clip says which version its card shows and where in its file it starts.
             .onAppear { (cutaways ?? ownCutaways).shownVersion = { [weak session] in session?.shownVersion(of: $0) } }
             // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
@@ -911,7 +914,7 @@ struct NativeEditorView: View {
             NativeBackgroundBarPanel(session: session, barID: id) { changePanel(to: nil) }.id(id)
         case .clip:
             // The sheets keep the panel open underneath; `changePanel` is what clears them.
-            NativeClipPanel(session: session, tab: $panelDrafts.clipTab, onOpen: { screen, selection in
+            NativeClipPanel(session: session, tab: $panelDrafts.clipTab, effects: cutEffects, loadEffects: loadCutEffects, onOpen: { screen, selection in
                 switch screen {
                 case .range: inspector = .sourceWindow(selection)
                 case .crop: inspector = .crop(selection)
@@ -1275,6 +1278,22 @@ struct NativeEditorView: View {
         await moments.load()
     }
 
+    private func loadCutEffects() async {
+        #if DEBUG
+        if CutEffectUITestFixture.isEnabled {
+            let server = CutEffectUITestFixture.server
+            cutEffects.configure(.init(client: server, itemID: "fixture", consent: { .granted }, settle: { true },
+                                       draftChanged: { [weak session] in session?.showFixtureCutEffects(server.groups) }))
+            return await cutEffects.load()
+        }
+        #endif
+        guard session.canHaveCutEffects, let itemID = session.visualItemID else { return cutEffects.clear() }
+        cutEffects.configure(.init(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                                   settle: { [weak session] in await session?.storeForCutEffects() ?? false },
+                                   draftChanged: { [weak session] in await session?.synchronizePromptRevision() }))
+        await cutEffects.load()
+    }
+
     private func loadEditor() async {
         session.isClipCard = { [weak clips = cutaways ?? ownCutaways] card in
             guard let clips else { return false }
@@ -1306,7 +1325,8 @@ struct NativeEditorView: View {
             let sceneTrim = arguments.contains("-ui-testing-editor-scene-trim")
             await session.prepareFixtureSourcePreview(
                 url: url, delayedLoad: delayed,
-                mediaSources: scenes ? Self.sceneSegmentFixtureMedia() : sceneTrim ? Self.sceneTrimFixtureMedia() : [:],
+                mediaSources: scenes ? Self.sceneSegmentFixtureMedia() : sceneTrim ? Self.sceneTrimFixtureMedia()
+                    : CutEffectUITestFixture.isEnabled ? CutEffectUITestFixture.media() : [:],
                 forceFailure: forcedFailure != nil, failure: forcedFailure ?? NativeEditorRenderError.missingVideoTrack
             )
             if scenes, NativeEditorUITestFixtures.sceneSegmentsStagedWhilePlaying {

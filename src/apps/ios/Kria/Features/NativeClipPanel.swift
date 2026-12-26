@@ -22,6 +22,8 @@ struct NativeClipPanel: View {
 
     @ObservedObject var session: NativeEditorSession
     @Binding var tab: NativeClipTab
+    let effects: CutEffectCoordinator
+    let loadEffects: () async -> Void
     let onOpen: (NativeClipScreen, EditorSelection) -> Void
     let onDone: () -> Void
     @State private var showsReplaceSheet = false
@@ -264,6 +266,11 @@ struct NativeClipPanel: View {
             .disabled(!session.canEditTimeline)
         }
         if let overlap = overlapCaption { caption(overlap).accessibilityIdentifier("native-editor-clip-transition-caption") }
+        if blocked == nil, let place = session.cutEffectPlace(for: selection) {
+            CutEffectPanel(session: session, effects: effects, place: place,
+                           stranded: session.strandedCutEffects(for: selection, among: effects.transitions ?? []), load: loadEffects)
+                .id(selection.id)
+        }
         errorLine(session.splitScreenActionError, id: "native-editor-split-error")
     }
 

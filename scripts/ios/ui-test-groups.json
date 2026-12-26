@@ -14,6 +14,7 @@
     "ChatBlankViewportUITests": "creation",
     "ClipOrderUITests": "creation",
     "CreationUITests": "creation",
+    "CutEffectUITests": "editor",
     "CutawayUITests": "creation",
     "DesignPickerUITests": "creation",
     "DeviceRenderUITests": "creation",

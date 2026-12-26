@@ -1779,6 +1779,7 @@ enum EditorOpenIntent { case warm, open }
     /// are the chat's, which the server already holds in its draft head, so
     /// they need no editor-commit before the next chat message.
     private var chatStagedDocument: EditorDocument?
+    private var cutEffectReading = CutEffectReading()
     private var chatStagedSections: Set<EditorSection> = []
     /// A submitted manual edit is not chat-owned merely because a reply echoes it.
     private var chatStagedHasNoManualBase = false
@@ -2981,6 +2982,7 @@ enum EditorOpenIntent { case warm, open }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-delayed-source") { loadState = .loading }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-layout") {
             previewVariant = NativeEditorUITestFixtures.montageLayoutVariant
+            if CutEffectUITestFixture.isEnabled { rendersOnDevice = true }
             if ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] == "1" {
                 jobID = draft.projectID
                 // The bundled opening video is only a placeholder. It never
@@ -6212,6 +6214,9 @@ enum EditorOpenIntent { case warm, open }
         var snapshot = baseline
         var items = timelineItems
         let clips = timelineClips
+        let cutEffectCards = self.cutEffectCards
+        snapshot.mediaOverlays += cutEffectCards.map(\.card)
+        items += cutEffectCards.map(\.item)
         if let pending, !pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             snapshot.textElements.append(pending)
             let projection = timelineProjection
@@ -12700,6 +12705,13 @@ enum EditorOpenIntent { case warm, open }
         document.textElements = read.textElements
     }
 
+    /// KRI-1830: the offline server wrote an effect on a cut into the draft, and the editor reads it.
+    func showFixtureCutEffects(_ groups: [JSONValue]) {
+        if visualLibrary.isEmpty { storeVisualLibrary(CutEffectUITestFixture.visuals) }
+        cleanDocument.effectGroups = groups
+        document.effectGroups = groups
+    }
+
     /// A move changed the clip's card in the offline server's draft: the editor reads it again, as `synchronizePromptRevision`
     /// does, and the card is the draft's (her unsaved edits to it go, the rest stay).
     private func showFixtureDraftCard(_ id: String, _ path: String, _ fromS: Double) {
@@ -15223,7 +15235,9 @@ extension NativeEditorSession {
         return NativeMontageLayoutPreview(baseline: baseline, candidate: candidate, composition: composition)
     }
 
-    private func candidatePreview(_ candidate: EditorDocument, adding item: NativeEditorTimelineItem? = nil) async throws -> LivePreviewComposition {
+    /// `cutEffects`: the versions to draw; nil draws the ones the edit plays.
+    private func candidatePreview(_ candidate: EditorDocument, adding item: NativeEditorTimelineItem? = nil,
+                                  cutEffects: [CutEffectCard]? = nil) async throws -> LivePreviewComposition {
         let baseline = document
         let sequence = sourcePreviewSequence
         let owner = api?.mediaLibraryOwner
@@ -15237,6 +15251,9 @@ extension NativeEditorSession {
         let clips = projectedClips(snapshot, through: projection)
         var items = timelineItems.filter { $0.kind != .clip }
         if let item { items.append(item) }
+        let effects = cutEffects ?? cutEffectReading.cards(in: candidate, library: visualLibrary)
+        snapshot.mediaOverlays += effects.map(\.card)
+        items += effects.map(\.item)
         var audio = try await preparePreviewAudio(document: snapshot, sequence: sequence)
         let songRemoved = userSongRemoved
         if songRemoved {
@@ -15245,6 +15262,8 @@ extension NativeEditorSession {
         }
         let media = try await preparePreviewMedia(document: snapshot, sequence: sequence)
         if let item, media["overlay:" + item.id] == nil { throw APIError.invalidResponse }
+        // Without its file a trial would show the normal cut under the version's name.
+        if let cutEffects, cutEffects.contains(where: { media["overlay:" + $0.card.id] == nil }) { throw APIError.invalidResponse }
         try Task.checkCancellation()
         guard document == baseline, owner == api?.mediaLibraryOwner, sequence == sourcePreviewSequence else {
             throw RecipeError.invalidTimeline
@@ -15261,6 +15280,58 @@ extension NativeEditorSession {
             throw RecipeError.invalidTimeline
         }
         return composition
+    }
+
+    // MARK: KRI-1830, KRI-1831 generated transitions and the loop
+
+    /// What the live preview draws over the cuts now.
+    var cutEffectCards: [CutEffectCard] { cutEffectReading.cards(in: document, library: visualLibrary) }
+
+    /// The server's answer, for the clips the draft holds. A version it lets play appears in the preview, or leaves it.
+    func showCutEffects(_ effects: [CutEffect]) {
+        let before = cutEffectCards
+        cutEffectReading = CutEffectReading(effects: effects, clips: (chatStagedDocument ?? cleanDocument).clips)
+        if cutEffectCards != before { scheduleSourcePreviewUpdate() }
+        guard cutEffectReading.isMissingFile(in: document, library: visualLibrary) else { return }
+        Task {
+            let before = cutEffectCards
+            await refreshVisualLibrary(quiet: true)
+            if cutEffectCards != before { scheduleSourcePreviewUpdate() }
+        }
+    }
+
+    /// Before a request about a cut. The pictures at the cut come from the draft, so a trim or a move not saved yet is
+    /// saved first, as Save does; what a moment's lanes hold is only stored. False: it could not be.
+    func storeForCutEffects() async -> Bool {
+        let held = chatStagedDocument ?? cleanDocument
+        let stored: Set<EditorSection> = [.text, .mediaOverlays, .soundEffects, .effectGroups]
+        if EditorSection.allCases.contains(where: { !stored.contains($0) && !lanesEqual($0, document, held) }) {
+            await save()
+            guard !hasUnsavedChanges else { return false }
+        }
+        return await storeMomentLanes()
+    }
+
+    /// Undo or Redo changed an effect here and the draft does not have it.
+    var hasUnstoredCutEffects: Bool { document.placedCutEffects != (chatStagedDocument ?? cleanDocument).placedCutEffects }
+
+    /// The seconds around `effect` with `take`, or with the normal cut. The edit and its own preview stay as they are.
+    func buildCutEffectPreview(effect id: String, take: String?) async throws -> CutEffectPreview {
+        guard let placed = document.placedCutEffects.first(where: { $0.id == id }), let frames = placed.frames(in: document) else {
+            throw RecipeError.invalidTimeline
+        }
+        if let take {
+            guard let usable = cutEffectReading.take(take, for: placed, in: document) else { throw RecipeError.invalidTimeline }
+            if !visualLibrary.contains(where: { $0.id == usable.assetID }) { await refreshVisualLibrary() }
+        }
+        let cards = cutEffectReading.cards(in: document, library: visualLibrary, trial: (id, take))
+        if let take, !cards.contains(where: { $0.card.id == CutEffectCard.id(take: take) }) { throw APIError.invalidResponse }
+        let total = timelineClips.map(\.end).max() ?? 0
+        var passes: [CutEffectPreview.Pass] = []
+        for window in CutEffectPreview.windows(frames, isLoop: placed.isLoop, total: total) {
+            passes.append(.init(composition: try await candidatePreview(document, cutEffects: cards), from: window.lowerBound, to: window.upperBound))
+        }
+        return CutEffectPreview(passes: passes)
     }
 
     @discardableResult func applyMontageLayout(_ preview: NativeMontageLayoutPreview, start: Double) -> Bool {

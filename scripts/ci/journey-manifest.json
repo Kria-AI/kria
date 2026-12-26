@@ -5113,6 +5113,26 @@
       ]
     },
     {
+      "id": "kri-1830-cut-effects-iphone",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_editor_capability_parity.py",
+      "xctests": [
+        "KriaUITests/CutEffectUITests/testT1T3T7ATransitionIsMadeComparedUsedAndRemoved",
+        "KriaUITests/CutEffectUITests/testT14TheLoopIsPlayedAcrossItsJoin",
+        "KriaUITests/CutEffectUITests/testT6T16ARefusedVersionLeavesTheCutInGermanAtTheLargestText"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/CutEffect.swift",
+        "src/apps/ios/Kria/Core/CutEffectCoordinator.swift",
+        "src/apps/ios/Kria/Features/CutEffectPanel.swift",
+        "src/apps/ios/Kria/Features/CutEffectUITestFixture.swift",
+        "src/apps/ios/Kria/Features/NativeCutEffects.swift",
+        "src/apps/ios/Tests/KriaTests/CutEffectTests.swift",
+        "src/apps/ios/Tests/KriaTests/CutEffectRenderTests.swift",
+        "src/apps/ios/Tests/KriaUITests/CutEffectUITests.swift"
+      ]
+    },
+    {
       "id": "guided-own-song-save",
       "needs_native": false,
       "api_tests": "tests/kria/test_guided_own_song_save_postgres.py",
