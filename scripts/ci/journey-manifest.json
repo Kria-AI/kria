@@ -5103,13 +5103,38 @@
     },
     {
       "id": "kri-1828-illustrated-intro",
-      "needs_native": false,
-      "api_tests": "tests/kria/test_illustrated_intro_postgres.py tests/pipeline/test_generated_clip_conform.py",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_illustrated_intro_postgres.py tests/kria/test_illustrated_intro_iphone.py tests/pipeline/test_generated_clip_conform.py",
+      "xctests": [
+        "KriaTests/IllustratedIntroTests/testP1EachRequestSendsWhatTheServerWasRecordedWith",
+        "KriaTests/IllustratedIntroTests/testP2NothingIsOrderedWithoutThePriceOfThisRequest",
+        "KriaTests/IllustratedIntroTests/testP3ARefusedConsentOrdersNothing",
+        "KriaTests/IllustratedIntroTests/testP4AClipSheHasIsUsedForFree",
+        "KriaTests/IllustratedIntroTests/testP5AnUnansweredOrderIsRepeatedAndARefusedPriceIsGone",
+        "KriaTests/IllustratedIntroTests/testP6P7TheClipAndTheWordsWaitForHer",
+        "KriaTests/IllustratedIntroTests/testP7AFailedClipIsNeverPlaced",
+        "KriaTests/IllustratedIntroTests/testP8AnEditThatCannotBeStoredStopsTheChange",
+        "KriaTests/IllustratedIntroTests/testP10LanguageAndPlaceAskForNoPrice",
+        "KriaTests/IllustratedIntroTests/testP12NothingIsOfferedWhereNoneCanBeMade",
+        "KriaTests/IllustratedIntroTests/testTheFirstPictureIsCutAsTheServerCutsIt",
+        "KriaTests/IllustratedIntroTests/testP9TheColorsBelongToTheRowTheServerColored",
+        "KriaTests/IllustratedIntroTests/testP9OnlyTheIntroIsColoredInTheExportedVideo",
+        "KriaUITests/IllustratedIntroUITests/testP12WithoutTheServersYesNothingIsOffered",
+        "KriaUITests/IllustratedIntroUITests/testP2P7P10AnIntroIsPricedMadeAddedAndSwitched",
+        "KriaUITests/IllustratedIntroUITests/testP11TheLargestTurkishTextKeepsEveryActionReachable"
+      ],
       "paths": [
         "src/apps/api/app/routes/illustrated_intro.py",
         "src/apps/api/app/services/illustrated_intro.py",
         "src/apps/api/tests/kria/test_illustrated_intro_postgres.py",
-        "src/apps/api/tests/pipeline/test_generated_clip_conform.py"
+        "src/apps/api/tests/kria/test_illustrated_intro_iphone.py",
+        "src/apps/api/tests/pipeline/test_generated_clip_conform.py",
+        "src/apps/ios/Kria/Core/IllustratedIntro.swift",
+        "src/apps/ios/Kria/Features/IllustratedIntroPanel.swift",
+        "src/apps/ios/Kria/Features/IllustratedIntroUITestFixture.swift",
+        "src/apps/ios/Tests/Fixtures/illustrated_intro.json",
+        "src/apps/ios/Tests/KriaTests/IllustratedIntroTests.swift",
+        "src/apps/ios/Tests/KriaUITests/IllustratedIntroUITests.swift"
       ]
     },
     {

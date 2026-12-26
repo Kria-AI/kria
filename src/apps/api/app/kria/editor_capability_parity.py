@@ -607,7 +607,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "beginPreviewPresentation endPreviewPresentation previewFrameWasShown "
         "retainAdmittedPreview prepareCaptionDisplays clearCaptionDisplays "
         "adoptLatestJob adoptActiveJobFromThread switchToLatestJob keepEditingCurrentJob "
-        "synchronizePromptRevision storeMomentLanes showFixtureMoment "
+        "synchronizePromptRevision storeMomentLanes storeForIntro showFixtureMoment "
         "resumeRefreshSync refreshDeviceRender retryRender "
         "retryDeviceRender retryPreview resumeFailedPreview retryPreviewRefresh rebaseCleanDraft "
         "applyPreviewVariant exportEditorState exportEditorStateSyncingDraft "

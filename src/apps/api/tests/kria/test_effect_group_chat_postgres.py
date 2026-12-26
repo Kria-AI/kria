@@ -17,6 +17,7 @@ from sqlalchemy import delete
 from app.config import settings
 from app.database import sync_session
 from app.models import Job, MusicTrack
+from app.services.client_protocol import CLIP_GRADE_PROTOCOL
 from tests.kria import cutaway_chat_chain as chain
 from tests.kria import effect_group_chain as phone
 from tests.kria.test_effect_group_edits_postgres import (  # noqa: F401 - fixtures
@@ -240,6 +241,21 @@ def test_31_what_no_lane_draws_is_said_and_nothing_is_changed(
     assert says in answer["reply"]
     assert "Done" not in answer["reply"] and "redo" not in answer["reply"]
     assert everything(world) == before and spent(world) == paid
+
+
+@pytest.mark.parametrize("build", [CLIP_GRADE_PROTOCOL - 1, CLIP_GRADE_PROTOCOL])
+def test_31_a_color_is_changed_only_for_a_build_that_draws_it(moments, chat, monkeypatch, build):
+    verified = sorted({*settings.phone_render_verified_features, "clipGrade"})
+    monkeypatch.setattr(settings, "phone_render_verified_features", verified)
+    before, paid = everything(moments), spent(moments)
+    answer = chat("warm up the opening", op("opening/grade", {"warmth": 0.4}), protocol=build)
+    after = everything(moments)
+    assert spent(moments) == paid
+    if build < CLIP_GRADE_PROTOCOL:
+        assert after == before and "can't change" in answer["reply"]
+    else:
+        assert answer["status"] == "completed", answer
+        assert changed(before, after) == {("record", "opening/grade")}, answer["reply"]
 
 
 def test_17_a_field_the_part_does_not_have_is_said_and_not_dropped(moments, chat):

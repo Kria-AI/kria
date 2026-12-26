@@ -273,6 +273,8 @@ private struct IntroTextField: View {
             // The server takes 120 characters.
             TextField(title, text: Binding(get: { text }, set: { text = String($0.prefix(120)) }), prompt: Text(example))
                 .kriaType(.body)
+                // The words are often not in the language of the keyboard.
+                .autocorrectionDisabled()
                 .padding(.horizontal, 14).padding(.vertical, 12)
                 .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .accessibilityLabel(title)

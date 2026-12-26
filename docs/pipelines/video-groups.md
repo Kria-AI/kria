@@ -161,7 +161,8 @@ cannot come to mean different things.
 - **Not drawn.** A moment's framing and grade are saved and undone with it, but not every render lane
   reads them. `NOT_DRAWN` in `effect_group_edits.py` lists them, and `_drawn` says where one is drawn
   after all: the framing of a clip of its own (`timeline_slots`, `visual_blocks`), as an intro has
-  ([`illustrated-intro.md`](illustrated-intro.md)). Elsewhere they are `unavailable` with the reason
+  ([`illustrated-intro.md`](illustrated-intro.md)), and the grade once `clipGrade` is verified and
+  the app draws it ([`clip-grade.md`](clip-grade.md)). Elsewhere they are `unavailable` with the reason
   `not_drawn` and the stored value, a patch is refused with `effect_group_not_drawn`, and chat says
   so. A card's own `source_crop` is drawn, but it is measured on the 1080x1920 copy that plays, and
   `framing` on the provider's `original`. Copying one onto the other would zoom twice, so nothing

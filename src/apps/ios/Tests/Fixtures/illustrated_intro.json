@@ -1,4 +1,74 @@
 {
+ "colored_cover": {
+  "clip": "editor-media-@intro@-picture",
+  "grade": {
+   "brightness": 0.0,
+   "contrast": 0.0,
+   "saturation": 0.0,
+   "warmth": 0.6
+  },
+  "groups": [
+   {
+    "children": [
+     {
+      "id": "picture",
+      "ref": {
+       "lane": "visual_blocks",
+       "row_id": "@intro@-picture"
+      },
+      "role": "picture"
+     },
+     {
+      "grade": {
+       "brightness": 0.0,
+       "contrast": 0.0,
+       "saturation": 0.0,
+       "warmth": 0.6
+      },
+      "id": "grade",
+      "role": "grade"
+     }
+    ],
+    "id": "@intro@",
+    "version": 1
+   }
+  ]
+ },
+ "colored_insert": {
+  "clip": "@colored_insert@",
+  "grade": {
+   "brightness": 0.0,
+   "contrast": 0.0,
+   "saturation": 0.0,
+   "warmth": 0.4
+  },
+  "groups": [
+   {
+    "children": [
+     {
+      "id": "picture",
+      "ref": {
+       "lane": "timeline_slots",
+       "row_id": "@colored_insert@"
+      },
+      "role": "picture"
+     },
+     {
+      "grade": {
+       "brightness": 0.0,
+       "contrast": 0.0,
+       "saturation": 0.0,
+       "warmth": 0.4
+      },
+      "id": "grade",
+      "role": "grade"
+     }
+    ],
+    "id": "@intro@",
+    "version": 1
+   }
+  ]
+ },
  "making": {
   "answer": {
    "state": "making",

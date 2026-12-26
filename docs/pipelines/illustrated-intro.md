@@ -81,10 +81,10 @@ not, so an intro that is there can always be taken out. A refusal is `{code, mes
 | `POST /quote` | `{placement, start: {media_id, source_s, zoom, center_x, center_y}, look: {source_object, texture, medium, destination}}` | `{version, attempt, seconds, estimate_usd, approved_digest, take_id}`. `take_id` is a take she already has at this quote |
 | `POST /takes` | the quote's body with its `version`, `attempt` and `approved_digest` | `{take_id, state}` |
 | `GET /takes/{take_id}` | none | `state` is `making`, `ready` or `failed` |
-| `POST` | `{take_id, placement, locale, words: {"en": {title, subtitle}}, sound_effect_id}` | `{intro}`. On an edit that has an intro only the picture and its place change |
-| `POST /locale` | `{locale}` | `{intro}` |
-| `GET` | none | `{intro}`, or `null`: `{group_id, placement, take_id, locale, locales, ends_on_opening}` |
-| `DELETE` | none | `{intro: null}`. The take stays in Visuals, and placing it again is free |
+| `POST` | `{take_id, placement, locale, words: {"en": {title, subtitle}}, sound_effect_id}` | the answer of `GET`. On an edit that has an intro only the picture and its place change |
+| `POST /locale` | `{locale}` | the answer of `GET` |
+| `GET` | none | `{can_make, intro}`. `intro` is `null` or `{group_id, placement, take_id, locale, locales, ends_on_opening}`. `can_make` is whether this app may ask for a price now |
+| `DELETE` | none | the answer of `GET`, without an intro. The take stays in Visuals, and placing it again is free |
 
 `ends_on_opening` is false when the first clip changed or the placement did, so the take no longer
 ends on the picture that follows. It still plays. A new take is offered, never made.
@@ -103,8 +103,9 @@ is measured on the provider's file, so it is moved onto our copy first. Only the
 provider file's orientation is drawn, zoom 1 or less is the whole picture, and without `sourceCrop` in
 `PHONE_RENDER_VERIFIED_FEATURES` the field is `not_drawn`.
 
-`grade` is not opened here. A grade of one clip exists on its own (`clip-grade.md`, a separate change),
-and until both are in one build the four values are `unavailable`, reason `not_drawn`.
+`grade` is drawn by the phone ([`clip-grade.md`](clip-grade.md)). Its four values are open once `clipGrade` is
+in `PHONE_RENDER_VERIFIED_FEATURES` and the app sends protocol 80 or later. Until then they are
+`unavailable`, reason `not_drawn`, and chat does not offer them.
 
 ## What the iPhone has to do
 
@@ -115,4 +116,28 @@ and until both are in one build the four values are `unavailable`, reason `not_d
 3. Ask for one of the two placements by name. Neither is a default.
 4. After any answer here, read the draft again. The placing is a server revision.
 5. Post the clip's `slot_id` (`scene-<asset id>`) back unchanged on Save.
-6. Draw a grade in the editor's preview once the server offers one (`clip-grade.md`).
+6. Draw a grade in the editor's preview ([`clip-grade.md`](clip-grade.md)).
+
+## On the iPhone
+
+`IllustratedIntroCoordinator` ([`IllustratedIntro.swift`](../../src/apps/ios/Kria/Core/IllustratedIntro.swift))
+talks to the routes and `IllustratedIntroPanel` shows them. The panel opens from Visuals ("Illustrated
+intro") and from the intro's own moment ("Intro settings"). Title, subtitle, stars, sound, framing and
+colors are changed in the moment ([`video-groups.md`](video-groups.md), "The inspector").
+
+What can go wrong, written before its tests. `IllustratedIntroTests` has the case for P1 to P9,
+`IllustratedIntroUITests` for P10 to P12.
+
+- **P1.** The app sends a body the server does not take, or cannot read an answer.
+- **P2.** A clip is ordered before its price was on screen, or at the price of an earlier request.
+- **P3.** She says no to sending her picture, and it is ordered anyway.
+- **P4.** She already has the clip and pays again.
+- **P5.** An order without an answer is sent as a new one, or a refused price stays on screen.
+- **P6.** The editor closes while the clip is made, and the clip or her words are lost.
+- **P7.** A finished clip goes into the video by itself.
+- **P8.** An edit of hers that is not saved yet is lost when the server writes the draft.
+- **P9.** The preview shows other colors than the export, colors a clip of hers, or a record it does
+  not know stops the editor.
+- **P10.** The placement is chosen for her, or a change of language or place shows a price.
+- **P11.** An action is cut off or has no name in Turkish at the largest text.
+- **P12.** An app or an account that cannot make an intro sees a way to one.

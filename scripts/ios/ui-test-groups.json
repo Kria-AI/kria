@@ -25,6 +25,7 @@
     "GamedayAddClipUITests": "editor",
     "GeneratedMediaConsentUITests": "projects",
     "GeneratedMediaUITests": "creation",
+    "IllustratedIntroUITests": "editor",
     "IntroLookAskUITests": "creation",
     "IntroStylesUITests": "editor",
     "LongApprovalCardUITests": "creation",
