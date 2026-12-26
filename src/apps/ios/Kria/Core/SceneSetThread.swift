@@ -391,6 +391,13 @@ struct ScenePickDraft: Equatable {
     /// What the server counts: code points, so an emoji with a skin tone counts two.
     static func length(_ text: String) -> Int { text.unicodeScalars.count }
 
+    /// The count under a prompt field from 400 code points (`420/500`), nil below. One rule for the chat's field and the
+    /// sheet the largest text sizes edit in (KRI-1812).
+    static func promptCount(_ text: String) -> String? {
+        let used = length(text)
+        return used >= 400 ? "\(used)/\(maxPromptLength)" : nil
+    }
+
     /// The longest start of `text` within the limit, cut between characters, never inside one.
     static func capped(_ text: String, to limit: Int = maxPromptLength) -> String {
         var used = 0

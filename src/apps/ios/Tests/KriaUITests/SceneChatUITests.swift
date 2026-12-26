@@ -36,6 +36,14 @@ import XCTest
 /// the second picked scene not made while the phone keeps asking about the first; a scene that waits for the video drawn
 /// as being made (a spinner, "Making your scenes"); the phone asking about a waiting scene for as long as the approval
 /// waits; a fallback scene saying nothing; the waiting scenes not placed once the video is made.
+///
+/// KRI-1812, a scene prompt typed at the largest text size (the 2026-12 report: Turkish, Accessibility XXXL). Failure
+/// modes written before the fix: the line being typed sinking under the composer, the "View question" capsule or the
+/// header, because a field up to eight lines tall (about 407 pt) cannot fit the strip the keyboard leaves the chat (about
+/// 164 pt) and the chat follows the card's end, not the caret; the count appearing at 400 characters pinning the card's
+/// end again so the field leaves the screen at 500; Save or Cancel out of reach with the keyboard up; the 500 limit or the
+/// count from 400 drifting between two editors of one prompt; Cancel changing the idea; Save not writing the prompt back
+/// to the card; the default text size losing its inline editor; a made scene's Edit prompt keeping the inline field.
 @MainActor
 final class SceneChatUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
@@ -320,6 +328,8 @@ final class SceneChatUITests: XCTestCase {
         openIdeas(app)
         app.buttons["scene-describe-own"].tap()
         XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "scene-editor-card").exists, "at the default text size the prompt is edited in the card")
+        XCTAssertFalse(element(app, "scene-editor-sheet").exists, "with no sheet (KRI-1812)")
         field(app).typeText(String(repeating: "Goal. ", count: 87))
         let count = element(app, "scene-editor-count")
         XCTAssertTrue(count.waitForExistence(timeout: 5))
@@ -365,6 +375,131 @@ final class SceneChatUITests: XCTestCase {
         shot(app, "kri1711-turkish-editor")
         field(app).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the prompt takes typing")
+    }
+
+    // MARK: A prompt typed at the largest text size (KRI-1812)
+
+    /// Where a typed line can be read: above the keyboard, and under a sheet's bar when the prompt has a sheet, else under
+    /// the chat's header and above its composer. The chat's parts count only while their buttons are hittable.
+    private func readableStrip(_ app: XCUIApplication, save: String) -> ClosedRange<CGFloat> {
+        let window = app.windows.firstMatch.frame
+        var top = window.minY, bottom = window.maxY
+        let bar = app.navigationBars.containing(.button, identifier: save).firstMatch
+        if bar.exists {
+            top = max(top, bar.frame.maxY)
+        } else {
+            if element(app, "workspace-menu-toggle").isHittable { top = max(top, app.otherElements["workspace-header"].frame.maxY) }
+            for id in ["chat-answering", "chat-attach"] where element(app, id).isHittable {
+                bottom = min(bottom, element(app, id).frame.minY)
+            }
+        }
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists { bottom = min(bottom, keyboard.frame.minY) }
+        return top...max(top, bottom)
+    }
+
+    /// The line being typed, then the whole field, lies in the readable strip. Typing at the end lands on the field's last
+    /// line (a field past its lines scrolls inside itself to keep the caret there), about 50 pt tall at this size.
+    private func assertReadable(_ field: XCUIElement, in app: XCUIApplication, save: String, _ moment: String,
+                                file: StaticString = #filePath, line: UInt = #line) {
+        let strip = readableStrip(app, save: save), frame = field.frame, height = min(50, frame.height)
+        let caretLine = CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height)
+        XCTAssertLessThanOrEqual(caretLine.maxY, strip.upperBound + 1, "\(moment): the line being typed is under the keyboard or "
+                                 + "the composer: caret line \(caretLine), readable \(strip)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(caretLine.minY, strip.lowerBound - 1, "\(moment): the line being typed is under the header "
+                                    + "or bar: caret line \(caretLine), readable \(strip)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.minY, strip.lowerBound - 1, "\(moment): the field runs under the header or bar: field "
+                                    + "\(frame), readable \(strip)", file: file, line: line)
+    }
+
+    /// The keyboard, from the sheet's own focus or from a tap on the field's end.
+    private func startTyping(_ field: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 2) {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.95)).tap()
+        }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the prompt takes typing")
+    }
+
+    func testAtTheLargestTextTheLineBeingTypedStaysVisible() {
+        let app = launch(["KRIA_CHAT_SCENE_IDEAS": "long"], language: "tr", largestText: true)
+        openIdeas(app, language: "tr")
+        let describe = app.buttons["scene-describe-own"]
+        reveal(describe, in: app)
+        settle(describe)
+        describe.tap()
+        let prompt = field(app)
+        startTyping(prompt, in: app)
+        prompt.typeText(String(repeating: "Gol. Taraftar ayakta. ", count: 14))
+        settle(prompt)
+        assertReadable(prompt, in: app, save: "scene-editor-save", "after 308 characters")
+        let save = app.buttons["scene-editor-save"]
+        XCTAssertTrue(save.isHittable, "Save stays in reach with the keyboard up")
+        shot(app, "kri1812-typing-largest")
+        save.tap()
+        let own = app.buttons["scene-own-0"]
+        XCTAssertTrue(own.waitForExistence(timeout: 5), "Save writes the prompt back to the card")
+        XCTAssertTrue(own.isSelected, "a saved own prompt is picked")
+        XCTAssertTrue(own.label.contains("Taraftar ayakta."), "the card shows the typed prompt: \(own.label)")
+        shot(app, "kri1812-saved-largest")
+    }
+
+    private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)],
+                       timeout: timeout) == .completed
+    }
+
+    func testAtTheLargestTextThePromptReachesTheLimitWithoutJumping() {
+        let app = launch(["KRIA_CHAT_SCENE_IDEAS": "long"], language: "tr", largestText: true)
+        openIdeas(app, language: "tr")
+        let idea = app.buttons["scene-idea-0"]
+        bringDown(idea, in: app)
+        settle(idea)
+        let before = idea.label
+        app.buttons["scene-idea-0-edit"].tap()
+        let sheet = element(app, "scene-editor-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "at the largest text the prompt opens in its own sheet")
+        XCTAssertFalse(element(app, "scene-editor-card").exists, "and not inside the chat")
+        let prompt = field(app)
+        startTyping(prompt, in: app)
+        XCTAssertFalse(element(app, "scene-editor-count").exists, "no count below 400 characters")
+        prompt.typeText(String(repeating: "Gol. ", count: 104))
+        let count = element(app, "scene-editor-count")
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.label.hasPrefix("500"), "the sheet stops at the server's limit, as the card does: \(count.label)")
+        XCTAssertEqual((prompt.value as? String)?.count, 500)
+        settle(prompt)
+        assertReadable(prompt, in: app, save: "scene-editor-save", "at 500 characters")
+        let strip = readableStrip(app, save: "scene-editor-save")
+        XCTAssertTrue(strip.contains(count.frame.minY) && strip.contains(count.frame.maxY),
+                      "the count stays on screen: \(count.frame), readable \(strip)")
+        XCTAssertTrue(app.buttons["scene-editor-cancel"].isHittable, "Cancel stays in reach with the keyboard up")
+        shot(app, "kri1812-limit-largest")
+        app.buttons["scene-editor-cancel"].tap()
+        XCTAssertTrue(waitUntilGone(sheet), "Cancel closes the sheet")
+        XCTAssertEqual(app.buttons["scene-idea-0"].label, before, "Cancel leaves the idea as it was")
+        XCTAssertFalse(app.buttons["scene-idea-0"].isSelected, "and does not pick it")
+    }
+
+    func testAtTheLargestTextAMadeScenesPromptIsEditedInItsOwnSheet() {
+        let app = launch(largestText: true)
+        makeOneScene(app)
+        change(app, "Edit prompt")
+        let sheet = element(app, "scene-change-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 8), "Edit prompt opens its own sheet")
+        XCTAssertFalse(element(app, "scene-change-editor").exists, "and not inside the chat")
+        let prompt = textInput(app, "scene-change-field")
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertEqual(prompt.value as? String, "Eleven dots move from a 4-4-2 to a 4-3-3.", "the sheet opens on the scene's prompt")
+        XCTAssertFalse(app.buttons["scene-change-save"].isEnabled, "nothing to save before an edit")
+        startTyping(prompt, in: app)
+        prompt.typeText(" More contrast.")
+        settle(prompt)
+        assertReadable(prompt, in: app, save: "scene-change-save", "a made scene's prompt")
+        shot(app, "kri1812-change-largest")
+        app.buttons["scene-change-save"].tap()
+        XCTAssertTrue(waitUntilGone(sheet), "Save closes the sheet once the change is sent")
+        XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "Save made one new version")
     }
 
     // MARK: Pictures inside scenes (KRI-1738)
@@ -490,6 +625,8 @@ final class SceneChatUITests: XCTestCase {
 
         let field = textInput(app, "scene-change-field")
         XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "scene-change-editor").exists, "at the default text size the prompt is edited in the card")
+        XCTAssertFalse(element(app, "scene-change-sheet").exists, "with no sheet (KRI-1812)")
         XCTAssertEqual(field.value as? String, "Eleven dots move from a 4-4-2 to a 4-3-3.", "the editor opens on the scene's prompt")
         field.typeText(" Big title: The switch that won it.")
         app.buttons["scene-change-save"].tap()
