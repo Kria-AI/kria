@@ -1649,9 +1649,23 @@ function makes. No model call and no worker. Undo adds one rule of its own: no u
 the plan. Only a `denied` card can be undone; a timed-out card stays closed. A second tap answers with the
 card the first one brought back (`replayed: true`). Every other case is a 409 `plan_undo_unavailable`, and
 the app then says "This plan can't come back now." with no Undo. Switch off = 409 `plan_undo_disabled` and
-the capability reads false. Logs: `kria_plan_undo` / `kria_plan_undo_refused` (with the reason). Guards:
-`tests/kria/test_plan_hide_undo_postgres.py` (U1–U9) and
-`ClipOrderUITests.testUndoAfterIDontWantThisPlanBringsTheCreateCardBack`.
+the capability reads false. Logs: `kria_plan_undo` / `kria_plan_undo_refused` (with the reason).
+
+The line is not only screen state. A chat that is reopened, or an app that is relaunched, reads it again
+from the thread's events (`HiddenPlanLine.reopenable`). It shows the line when three things hold:
+- the newest card event is the `approval_denied` of a card;
+- no user event follows that deny;
+- the card's `approval_requested` has no `retry_of_execution_id`.
+
+The server checks everything again when Undo is tapped.
+
+When Undo's answer is lost after the server applied it, the next refresh shows the card. A second tap
+replays the same card instead, with no model call and no new turn.
+
+Guards:
+- `tests/kria/test_plan_hide_undo_postgres.py` (U1–U11);
+- `HiddenPlanReopenTests`;
+- `ClipOrderUITests.testUndoAfterIDontWantThisPlanBringsTheCreateCardBack`, `…testAHiddenPlanCanStillComeBackAfterLeavingAndReopeningTheChat` and `…testALostUndoAnswerStillBringsTheSamePlanBackOnce`.
 
 **Reading the thread.** The card event has its own type, so it closes no open question; its user event is
 `inert` with no content. `request_digest`

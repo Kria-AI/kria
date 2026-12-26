@@ -1901,6 +1901,24 @@ struct HiddenPlanLine: Equatable {
     var isUndoing = false
 
     static var unavailableNote: String { String(localized: "This plan can’t come back now. Ask Kria for a new one.") }
+
+    private static let cardEvents: Set<String> = ["approval_requested", "approval_approved", "approval_denied", "approval_cancelled", "approval_expired"]
+
+    /// The create card a reopened (or relaunched) chat can still bring back, read from the thread's own events: its
+    /// deny is the newest card event, nothing the creator sent follows it, and it was not a retry card. The server
+    /// checks again under its locks (`runtime.undo_plan_hide`) and says so when the plan cannot come back.
+    static func reopenable(in events: [ThreadEvent]) -> UUID? {
+        guard let denied = events.last(where: { cardEvents.contains($0.eventType) }), denied.eventType == "approval_denied",
+              let id = denied.payload?["approval_id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+              !events.contains(where: { $0.sequence > denied.sequence && $0.role == "user" }),
+              let request = events.last(where: {
+                  $0.eventType == "approval_requested" && $0.sequence < denied.sequence
+                      && $0.payload?["approval_id"]?.stringValue.flatMap(UUID.init(uuidString:)) == id
+              }),
+              request.payload?["retry_of_execution_id"] == nil
+        else { return nil }
+        return id
+    }
 }
 
 /// "Plan hidden" with Undo, one line where the create card was (KRI-1862).

@@ -2818,6 +2818,12 @@ private struct CreationWorkspaceView: View {
         .onChange(of: renderShapeScope) { _, scope in renderShapePick.reset(scope: scope) }
         // KRI-1862: once a create card is back (Undo, or any newer card), the "Plan hidden" line goes.
         .onChange(of: approval?.approvalID) { _, id in if id != nil { hiddenPlan = nil } }
+        // The capabilities can arrive after the first refresh of a reopened chat.
+        .onChange(of: capabilities?.planHideUndoEnabled) { _, enabled in
+            if enabled == true, approval == nil, hiddenPlan == nil, let hidden = HiddenPlanLine.reopenable(in: events) {
+                hiddenPlan = HiddenPlanLine(approvalID: hidden)
+            }
+        }
         .task {
             Perf.begin("chat.open", id: project.id.uuidString)
             Perf.begin("chat.toPixels", id: project.id.uuidString)
@@ -4832,6 +4838,10 @@ private struct CreationWorkspaceView: View {
         guard let pending = Self.pendingApprovalRequest(in: events) else {
             approval = nil
             approvalNotice = nil
+            // KRI-1862: a chat reopened (or the app relaunched) after "I don’t want this plan" still offers Undo.
+            if hiddenPlan == nil, capabilities?.planHideUndoEnabled == true, let hidden = HiddenPlanLine.reopenable(in: events) {
+                hiddenPlan = HiddenPlanLine(approvalID: hidden)
+            }
             return
         }
         let (lastRequest, identifier) = (pending.event, pending.id)
