@@ -3727,13 +3727,18 @@ extension DraftSnapshot {
 
     /// The chat's `caption_meta` holds only what it changed, and the server lays it over the saved look key by key when it
     /// saves. Staged as it came, a new height alone would drop the saved width, colours and alignment from the Editor.
+    /// A lane-wide height (`y_frac`) also moves the height inside the saved look, which the editor and the server read
+    /// first, as `caption_y_fields` does on the server (KRI-1008).
     private static func mergedCaptionMeta(_ draft: JSONValue, over sections: [String: JSONValue]) -> JSONValue {
         guard let edit = object(draft) else { return draft }
         let saved = object(sections["caption_meta"]) ?? [:]
         var merged = saved.merging(edit) { $1 }
-        if let look = object(edit["appearance"]) {
-            merged["appearance"] = .object((object(saved["appearance"] ?? sections["caption_editor_style"]) ?? [:]).merging(look) { $1 })
+        let savedLook = object(saved["appearance"] ?? sections["caption_editor_style"]) ?? [:]
+        var look = object(edit["appearance"])
+        if look?["position_y_frac"] == nil, savedLook["position_y_frac"] != nil, let y = edit["y_frac"], y.numberValue != nil {
+            look = (look ?? [:]).merging(["position_y_frac": y]) { $1 }
         }
+        if let look { merged["appearance"] = .object(savedLook.merging(look) { $1 }) }
         return .object(merged)
     }
 

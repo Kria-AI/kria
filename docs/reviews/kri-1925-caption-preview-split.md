@@ -57,3 +57,30 @@ Results on an iPhone 17 simulator (iOS 26.5), 2026-12-26:
 | `testThePreviewShowsTheSavedVideosOneRowPieces` (existing: the document already named `subtitled`) | passes | passes |
 
 Not tried on a real iPhone.
+
+## Follow-up: a lane-wide height from the chat stayed hidden
+
+Found by reviewing #2932 after it was pushed; it merged before the fix. The incident's own request does not go this way.
+TestFlight 2277 (2026-12-27, from `69ff33810`) contains #2932 and so has this bug.
+
+The chat has two ways to move every caption. "A little higher" stages `appearance.position_y_frac`, which #2932 handles.
+`set_caption_meta` stages only the lane-wide `y_frac`. The Editor reads the height inside the saved look first
+(`EditorDocument.normalizedCaptionMeta`), so when that look already holds a height:
+
+- a guided video (look in `caption_meta.appearance`): #2932 started to keep the saved look, height included, so the
+  captions did not move, and Save kept the old height. Before #2932 the staged look was dropped and the height did show.
+- a Talking video (look in `caption_editor_style`): the same, already before #2932.
+
+`mergedCaptionMeta` now writes that `y_frac` into the look's height too, as `caption_y_fields` does on the server
+(KRI-1008). A height the chat put in `appearance` itself still wins.
+
+`ChatDraftStagingTests.testAChatLaneHeightOverASavedHeightShowsSavesAndReopens` covers both kinds of video: the open Editor
+moves the captions from 0.8 to 0.6, Save sends 0.6 in both places, and the reopened Editor shows 0.6. The saved width, outline
+colour and size stay. Without the fix they stay at 0.8.
+
+The reopened state in that test is written by hand after what the server stores. It was checked once against the real server
+code, in a script that is not in the repo: the `caption_meta` the iPhone sends went through `prepare_editor_commit`. A guided
+video answers it back unchanged and draws the captions at 0.6. A Talking video stores 0.6 as margin 768 and in
+`caption_editor_style`, and its phone recipe puts every caption at 1152 px of 1920.
+
+Not tried on a real iPhone.
