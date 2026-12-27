@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.130.0] - 2026-12-27
+
+### Changed
+- feat(ios): generated transitions and the Montage loop in the clip panel (KRI-1830, KRI-1831) (#2925) <!-- release-pr: 2925 -->
+
 ## [0.92.129.0] - 2026-12-27
 
 ### Changed
