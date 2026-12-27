@@ -8415,6 +8415,33 @@ final class NativeEditorSessionTests: XCTestCase {
         }
     }
 
+    /// P10 (KRI-1826): a deleted joke clip left its sound playing in the editor until the next Save.
+    func testP10DeletingAJokeClipTakesItsSoundWithItInOneUndoStep() {
+        func row(_ id: String, _ group: String?) -> EditorTimedEffect {
+            EditorTimedEffect(id: id, startS: 0, endS: 1, raw: group.map { ["effect_group_id": .string($0)] } ?? [:])
+        }
+        var draft = NativeEditorUITestFixtures.captionVisuals
+        var document = EditorDocument(snapshot: draft.serverSnapshot)
+        document.mediaOverlays = [row("joke", "punchline:cut-1"), row("moment", "fx-1")]
+        document.soundEffects = [row("cue", "punchline:cut-1"), row("other-joke", "punchline:cut-2"), row("moment-sound", "fx-1"), row("hers", nil)]
+        draft.serverSnapshot = document.encodeSnapshot()
+        let session = NativeEditorSession(draft: draft)
+        let cue = EditorDeletion(kind: "sound_effect", id: "cue")
+
+        XCTAssertTrue(session.deleteSelection(.init(kind: .mediaOverlay, id: "joke")))
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["moment"])
+        XCTAssertEqual(session.document.soundEffects.map(\.id), ["other-joke", "moment-sound", "hers"], "only the joke's own sound leaves")
+        XCTAssertEqual(session.document.deletions, [.init(kind: "media_overlay", id: "joke"), cue])
+
+        session.undo()
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["joke", "moment"])
+        XCTAssertEqual(session.document.soundEffects.map(\.id), ["cue", "other-joke", "moment-sound", "hers"], "one Undo brings both back")
+        XCTAssertTrue(session.document.deletions.isEmpty)
+
+        XCTAssertTrue(session.deleteSelection(.init(kind: .mediaOverlay, id: "moment")))
+        XCTAssertEqual(session.document.soundEffects.count, 4, "a card that is no joke leaves every sound")
+    }
+
     func testDeletingUnsavedAdditionDoesNotSendServerDeletionIntent() {
         var draft = NativeEditorUITestFixtures.captionVisuals
         draft.serverSnapshot["editor_capabilities"] = .object(["music": .bool(true)])

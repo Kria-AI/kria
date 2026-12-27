@@ -1426,6 +1426,7 @@ the chat card says why. Failure list, written before the code (`CutawayTests`, `
 | P7 | The speaker shows instead of the clip | The card says why, also for a reason this app does not know |
 | P8 | An ordinary clip, or an event without its idea | No joke control, no card |
 | P9 | The largest text in German | Every action is on screen and named |
+| P10 | The clip is deleted and its sound plays on until the next Save | Both go at once and one Undo brings both back. A sound she added, or one of another group, stays |
 
 An open timeline with more than one source knows only the
 first take's words, so a joke on a later take goes back to the speaker at that Save.
