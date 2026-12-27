@@ -5130,6 +5130,7 @@
         "src/apps/ios/Tests/KriaTests/CutEffectTests.swift",
         "src/apps/ios/Tests/KriaTests/CutEffectRenderTests.swift",
         "src/apps/ios/Tests/KriaTests/CutEffectWireTests.swift",
+        "src/apps/api/tests/fixtures/cut_effects_wire.json",
         "src/apps/ios/Tests/KriaUITests/CutEffectUITests.swift"
       ]
     },
