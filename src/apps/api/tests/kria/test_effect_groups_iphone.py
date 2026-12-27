@@ -137,7 +137,7 @@ def test_p10_the_three_refusals_the_app_words(opened):
     }.items():
         answer = send(opened, "title_changed", effect_groups=sent)
         assert (answer.status_code, answer.json()["detail"]["code"]) == (422, code)
-    later = [{"id": "goals", "version": 2, "layers": 1}, good[1]]
+    later = [{"id": "goals", "version": 99, "layers": 1}, good[1]]
     opened.set_variant(effect_groups=later, render_generation_id="later")
     unknown = [{**later[0], "layers": 2}, good[1]]
     answer = send(opened, "title_changed", effect_groups=unknown)
