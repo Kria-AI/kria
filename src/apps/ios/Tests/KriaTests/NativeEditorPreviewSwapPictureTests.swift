@@ -21,6 +21,7 @@ import XCTest
 ///    while the new video plays under it. The old player keeps its video (memory, a decoder) or its sound.
 /// 8. The old picture is called current while it is still up.
 /// 9. A second edit while the first one's video already plays: the old picture stands still over a moving video.
+/// 10. The loading surface covers a video that is already there, and VoiceOver finds both.
 ///
 /// These draw the real canvas. A simulator can prove the order of things. How long an iPhone takes between two of them,
 /// and what its glass shows inside one refresh, only an iPhone can.
@@ -295,6 +296,36 @@ import XCTest
         session.pausePlayback()
     }
 
+    // MARK: 10
+
+    func testVoiceOverFindsTheLoadingSurfaceOrTheVideoNeverBoth() async throws {
+        let restoreAutomation = try ChatMessageCopyTests.enableAccessibilityAutomation()
+        defer { restoreAutomation() }
+        let loading = String(localized: "Preparing preview"), video = "Video preview", file = try await Self.take()
+        // The surface covers the first video only until that has drawn: 40 ms here. A look can miss it, so open a few times.
+        var coveredLooks = 0
+        for _ in 0..<5 where coveredLooks == 0 {
+            let canvas = Canvas(session: NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
+                                                             operations: LocalEditorOperations(), previewFrameRenderer: Canvas.stills.render))
+            defer { canvas.close() }
+            let session = canvas.session
+            let build = Task { await session.prepareFixtureSourcePreview(url: file) }
+            var found: [[String]] = []
+            let opened = await until(every: .milliseconds(2), tries: 5000) {
+                let covered = session.player != nil && session.pictureBeforeSwap?.isLoading == true
+                let now = canvas.spoken().filter { [loading, video].contains($0) }
+                if now != found.last { found.append(now) }
+                if covered, now.contains(loading) { coveredLooks += 1 }
+                return session.previewShowsCurrentEdit && now == [video]
+            }
+            await build.value
+            XCTAssertTrue(opened, "\(found)")
+            XCTAssertFalse(found.contains { $0.count > 1 }, "\(found)")
+            XCTAssertTrue(found.contains([loading]), "\(found)")
+        }
+        XCTAssertGreaterThan(coveredLooks, 0, "the surface was never seen over a video")
+    }
+
     // MARK: Rig
 
     private struct NotReady: Error, CustomStringConvertible { let description: String }
@@ -327,10 +358,10 @@ import XCTest
         session.setClipTiming(clipID: session.timelineClips[1].id, durationS: 1.5)
     }
 
-    private func until(_ condition: @MainActor () -> Bool) async -> Bool {
-        for _ in 0..<500 {
+    private func until(every pause: Duration = .milliseconds(20), tries: Int = 500, _ condition: @MainActor () -> Bool) async -> Bool {
+        for _ in 0..<tries {
             if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(20))
+            try? await Task.sleep(for: pause)
         }
         return condition()
     }
@@ -457,6 +488,20 @@ private enum Picture: String, CustomStringConvertible {
         var looks = extra == .zero ? 10 : 0
         while looks < 10 || ContinuousClock.now < end { await look(); looks += 1 }
         return seen
+    }
+
+    /// Every label an assistive client finds on the canvas, in order, each once.
+    func spoken() -> [String] {
+        var labels: [String] = []
+        func visit(_ node: NSObject) {
+            if node.accessibilityElementsHidden { return }
+            if let label = node.accessibilityLabel, !label.isEmpty, !labels.contains(label) { labels.append(label) }
+            var children = (node.accessibilityElements as? [NSObject]) ?? []
+            if children.isEmpty, let view = node as? UIView { children = view.subviews }
+            children.forEach(visit)
+        }
+        window.rootViewController.map { visit($0.view) }
+        return labels
     }
 
     func picture() -> Picture {

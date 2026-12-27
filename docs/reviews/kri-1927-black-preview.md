@@ -54,7 +54,7 @@ What counts as accepted is unchanged.
 ## Failure modes, written before the fix
 
 All in `NativeEditorPreviewSwapPictureTests`, which draws the real canvas and names the colour on it.
-Before the fix, and again with the final tests and the fix switched off, 11 of the 13 fail: the canvas goes
+Before the fix, and again with these tests and the fix switched off, 11 of the first 13 fail: the canvas goes
 black, and paused it then shows second 0 of the new video. The two marked * guard the fix itself.
 
 | Mode | Test |
@@ -68,6 +68,7 @@ black, and paused it then shows second 0 of the new video. The two marked * guar
 | 7. The old picture outlives its use | `testAPictureThatCannotBeDrawn…`, `testClosingTheEditorDuringTheHold…`*, `testAVideoThatPlaysIsUncovered…`* |
 | 8. The old picture is called current | checked in the tests of 1 |
 | 9. A second edit while playing freezes the canvas | `testASecondEditWhilePlaying…` |
+| 10. The covered video is found by VoiceOver | `testVoiceOverFindsTheLoadingSurfaceOrTheVideoNeverBoth` (added later, see below) |
 
 On real layers: `NativeEditorPlayerLayerTests.testTheVideoBeforeStaysOnTopThroughASecondSwapUntilItIsNoLongerThePicture`,
 which also fails with the fix switched off.
@@ -76,6 +77,25 @@ which also fails with the fix switched off.
 the last picture was still the old one after the session had accepted the new one. With the 150 ms window cut to a
 single look this happens in 4 of 20 tries, and the next look (50 ms later) always finds the new picture. The tests now take at
 least ten looks. After that, five runs of all 15 tests passed at the same load.
+
+**Mode 10 was missed at first and found through CI.** On `f82bed0f5` tests of `OverlayEditVerifyUITests` failed their
+first try six times in two CI attempts, each time with "No matches found for Element at index 3", and passed on the
+second, so no job turned red. In the main nightlies whose logs could be read, all 23 passed first time. There were two
+causes, measured with the app's opening slowed down on purpose (not committed):
+
+| Elements that share the canvas's identifier | main `9c9153d9b` | this change |
+|---|---|---|
+| Loading, no video yet | 4 | 4 |
+| Video there, not drawn yet | 3 | 5: the video and the loading surface over it |
+| Drawn | 3 | 3 |
+| After a drag, until the edit is drawn | 4, then 3 | 4, then 3 |
+
+- **The app:** VoiceOver found the covered video and the loading surface. The video is now hidden from it. The new test failed
+  3 of 3 without that and passes 5 of 5 with it.
+- **The test helper:** `Harness.canvas` listed these elements and then read them one by one, so one could leave in between.
+  A UI test still sees elements hidden from VoiceOver, so the first point does not help here. Read in a loop during opening
+  and after two drags, the old helper failed 6 of 6, 2 of 2 on main too. This change keeps the loading surface up longer, so it
+  was hit more often. The helper now takes one snapshot: 6 of 6 passed, on main's app and on this one. No assertion changed.
 
 One test changed: `testPausingWhileTheLivePreviewWarmsOverTheFinishedVideoDoesNotAttachItsItemTwice`
 asserted that the finished video is detached at the swap. It is now stopped at the swap and detached

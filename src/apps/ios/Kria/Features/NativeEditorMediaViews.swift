@@ -1084,6 +1084,9 @@ struct NativeVideoPreview: View {
     var body: some View {
         let displayTicket = session.admissiblePreviewDisplayTicket
         let showsPlayer = session.canDisplayCurrentPlayer || session.isShowingPreviousPreview || session.isShowingVersionBeforeStagedEdit
+        // One view for both, so it does not start over when the first video is installed under it.
+        let showsLoading = session.document.editorState != "empty"
+            && (session.pictureBeforeSwap?.isLoading == true || (session.sourcePreviewState == .preparing && !(showsPlayer && session.player != nil)))
         ZStack(alignment: .topLeading) {
             Color.black
             if session.document.editorState == "empty" {
@@ -1169,6 +1172,7 @@ struct NativeVideoPreview: View {
                             .accessibilityHidden(true)
                     }
                 }
+                .accessibilityHidden(showsLoading)  // covered by it: not a second canvas for VoiceOver to find
             } else if session.sourcePreviewState == .preparing {
                 EmptyView()  // the loading surface below
             } else if case .failed(let message) = session.sourcePreviewState {
@@ -1209,9 +1213,7 @@ struct NativeVideoPreview: View {
                 .padding(24)
             }
 
-            // One view for both, so it does not start over when the first video is installed under it.
-            if session.document.editorState != "empty",
-               session.pictureBeforeSwap?.isLoading == true || (session.sourcePreviewState == .preparing && !(showsPlayer && session.player != nil)) {
+            if showsLoading {
                 // KRI-535: with an AI edit staged, say that is what is being applied.
                 Text(session.hasOnlyChatStagedChanges ? String(localized: "Applying your edit") : String(localized: "Preparing preview"))
                     .kriaType(.label).foregroundStyle(KriaColor.ink)
