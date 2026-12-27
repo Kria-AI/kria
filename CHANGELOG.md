@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.117.0] - 2026-12-27
+
+### Changed
+- feat(api): generated transitions between Montage shots, and a seamless loop (KRI-1830, KRI-1831) (#2937) <!-- release-pr: 2937 -->
+
 ## [0.92.116.0] - 2026-12-27
 
 ### Fixed
