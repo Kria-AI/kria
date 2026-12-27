@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.129.0] - 2026-12-27
+
+### Changed
+- fix(editor-chat): a title added in chat counts as the title afterwards (KRI-1928) (#2947) <!-- release-pr: 2947 -->
+
+## [0.92.128.0] - 2026-12-27
+
+### Fixed
+- fix(api): a Voiceover montage lets the creator delete an added photo (KRI-1771) (#2946) <!-- release-pr: 2946 -->
+
+## [0.92.127.0] - 2026-12-27
+
+### Changed
+- fix(editor-chat): an undo's receipt names every change it took back (KRI-1848) (#2945) <!-- release-pr: 2945 -->
+
+## [0.92.126.0] - 2026-12-27
+
+### Changed
+- test(ios): the editor Save tests no longer crash when they run on their own (KRI-1607) (#2941) <!-- release-pr: 2941 -->
+
 ## [0.92.125.0] - 2026-12-27
 
 ### Fixed

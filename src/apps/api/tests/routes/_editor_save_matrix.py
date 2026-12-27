@@ -380,7 +380,7 @@ class Outcome:
 
     @property
     def recipe(self):
-        return device_status(self.job, VARIANT).request.recipe
+        return device_status(self.job, self.variant["variant_id"]).request.recipe
 
     @property
     def saved_requirements(self) -> list[tuple[str, str, float | None]]:
@@ -930,31 +930,87 @@ def visual_kind_save(
     return outcome
 
 
-def visual_delete_voice_save(monkeypatch, archetype: str) -> Outcome:
-    """The same deletion on the two phone formats that follow a voice: Narrated and Talking."""
+def visual_delete_voice_save(
+    monkeypatch,
+    archetype: str,
+    *,
+    stored: tuple[str, ...] = ("gone", "stays"),
+    send_lane: bool = True,
+    with_sound: bool = False,
+    add_text: bool = False,
+) -> Outcome:
+    """The same deletion on the phone formats that follow a voice: Narrated, Talking and the
+    Voiceover montage (``voiceover``). ``with_sound`` deletes a sound effect in the same Save,
+    ``add_text`` also sends a new text."""
     from tests.routes import test_phone_subtitled_editor_media as talking
     from tests.routes import test_phone_voiceover_editor_media as voiceover
 
-    if archetype == "narrated":
-        voiceover._enable(monkeypatch)
-        job, variant_id = voiceover._media_job("narrated")
-    else:
+    if archetype == "subtitled":
         job, _ = talking._talking_job(monkeypatch)
         variant_id = "subtitled"
+    else:
+        voiceover._enable(monkeypatch)
+        voiceover._fake_inspect(monkeypatch)
+        job, variant_id = voiceover._media_job(archetype)
 
     def save(**sections) -> dict:
         return voiceover.save(job, variant_id, **sections)
 
     photo = {"transform": {"fit_mode": "contain", "zoom": 1.5}}
-    save(visual_blocks=[voiceover._photo_block(id=name, **photo) for name in ("gone", "stays")])
-    outcome = Outcome(
-        job=job, value=copy.deepcopy(job.assembly_plan["variants"][0]["visual_blocks"])
-    )
+    sounds = {"sound_effects": [voiceover._sfx_payload()]} if with_sound else {}
+    save(visual_blocks=[voiceover._photo_block(id=name, **photo) for name in stored], **sounds)
+    saved = copy.deepcopy(job.assembly_plan["variants"][0])
+    outcome = Outcome(job=job, value=saved["visual_blocks"])
+    deletions = [{"kind": "visual_block", "id": "gone"}]
+    if with_sound:
+        deletions.append({"kind": "sound_effect", "id": saved["sound_effects"][0]["id"]})
+    sections: dict = {}
+    if send_lane:
+        sections["visual_blocks"] = [row for row in outcome.value if row["id"] != "gone"]
+    if add_text:
+        sections["text_elements"] = [
+            {"id": "new", "text": "Hello", "role": "generative_intro", "start_s": 0.0, "end_s": 2.0}
+        ]
     try:
-        outcome.prep = save(
-            editor_state_version=2,
-            deletions=[{"kind": "visual_block", "id": "gone"}],
-            visual_blocks=[row for row in outcome.value if row["id"] != "gone"],
+        outcome.prep = save(editor_state_version=2, deletions=deletions, **sections)
+    except Exception as exc:  # noqa: BLE001
+        outcome.error = exc
+    return outcome
+
+
+def visual_delete_text_save(monkeypatch, target: str, *, hidden_link: bool = False) -> Outcome:
+    """Delete a visual beside a loose text and a text card whose own text is linked to it, in an
+    edit whose texts the creator never touched. ``value`` holds the texts as stored before.
+    ``hidden_link``: the visual has a linked text the creator removed earlier (a tombstone)."""
+    job, cloud = visual_kind_job(monkeypatch, "text_card")
+    variant = job.assembly_plan["variants"][0]
+    variant["text_elements_user_edited"] = hidden_link
+    if hidden_link:
+        variant["text_elements"].append(
+            {
+                **cloud._VALID_ELEMENT,
+                "id": "removed-text",
+                "start_s": 2.0,
+                "end_s": 3.0,
+                "visual_block_id": target,
+                "removed": True,
+            }
+        )
+    outcome = Outcome(job=job, value=copy.deepcopy(variant["text_elements"]))
+    try:
+        outcome.prep = gj.prepare_editor_commit(
+            job,
+            "song_text",
+            cloud._commit_req(
+                editor_state_version=1,
+                deletions=[{"kind": "visual_block", "id": target}],
+                visual_blocks=[
+                    copy.deepcopy(row) for row in variant["visual_blocks"] if row["id"] != target
+                ],
+            ),
+            user_id="u",
+            plan_item_id="i",
+            visual_assets=cloud._visual_assets(),
         )
     except Exception as exc:  # noqa: BLE001
         outcome.error = exc

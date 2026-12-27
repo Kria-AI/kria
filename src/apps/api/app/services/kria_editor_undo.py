@@ -619,7 +619,8 @@ _UNDO_THEN_REPLY_TR = (
 def _phrases(diff: EditorDiff | None) -> list[str]:
     if diff is None or diff.unavailable:
         return []
-    return describe_diff(diff.entries, live_text_count=diff.live_text_count)
+    # KRI-1848: every change is named; the default stops after four and says nothing of the rest.
+    return describe_diff(diff.entries, live_text_count=diff.live_text_count, limit=None)
 
 
 def undo_reply(compiled: CompiledEditorDraft, unmet: list[dict[str, Any]] | tuple[()] = ()) -> str:
