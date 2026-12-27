@@ -12,6 +12,8 @@ What can go wrong, each a test below:
  5. Her song is lost from the video.
  6. A deleted clip, which this kind of edit refuses, crashes the Save or changes what was saved.
  7. The other edit a Save keeps guided, one with a narration, pins a draft without its clips.
+ 8. The answer to a removed clip depends on how the Save says it (KRI-1933): the Delete button
+    names a deletion, a chat edit only marks the row removed, an Undo leaves the row out.
 """
 
 from __future__ import annotations
@@ -296,3 +298,31 @@ async def test_7_a_narrated_guided_edit_pins_its_clips_too(monkeypatch):
     )
     [pinned] = stored
     assert (named(pinned), picture(pinned)) == (named(rows), picture(rows))
+
+
+def marked_removed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the phone sends for a clip a chat edit removed: its tombstone, and no deletion."""
+    gone, *left = rows
+    return [*left, {**gone, "removed": True}]
+
+
+def left_out(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return rows[1:]
+
+
+@pytest.mark.parametrize("removal", [marked_removed, left_out])
+def test_8_a_removed_clip_gets_one_answer_however_the_save_says_it(world, removal):
+    answers = []
+    for removed, named_deletion in ((marked_removed, True), (removal, False)):
+        rows = opened(world)
+        before = (phone.variant(world), phone.read(world))
+        lanes: dict[str, Any] = {"timeline_slots": removed(rows)}
+        if named_deletion:
+            lanes["deletions"] = [{"kind": "clip", "id": rows[0]["slot_id"]}]
+        answer = send(world, **lanes)
+        if answer.status_code == 200:
+            check(world, rows[1:])
+        else:
+            assert (phone.variant(world), phone.read(world)) == before
+        answers.append((answer.status_code, answer.json().get("detail")))
+    assert answers[0] == answers[1]
