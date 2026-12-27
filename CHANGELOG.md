@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.128.0] - 2026-12-27
+
+### Fixed
+- fix(api): a Voiceover montage lets the creator delete an added photo (KRI-1771) (#2946) <!-- release-pr: 2946 -->
+
 ## [0.92.127.0] - 2026-12-27
 
 ### Changed
