@@ -28,21 +28,40 @@ extension Cutaway {
     var isFirstOnItsWay: Bool { activeTakeID == nil && pending }
 }
 
-/// The chat's offer to make a clip over words she says, and what became of it.
+/// The offer to make a clip over words she says, and what became of it: in the chat, and on the "Joke clips" page.
 struct CutawayRow: View {
     let offer: CutawayOffer
     @ObservedObject var clips: CutawayCoordinator
+    /// In the editor, saves her edit before the server writes into the saved one.
+    var settle: () async -> Bool = { true }
     let open: (_ card: String) -> Void
 
     private var id: String { offer.cutawayID }
     private var clip: Cutaway? { clips.cutaway(id) }
     private var step: CutawayCoordinator.Step? { clips.step(id) }
+    /// A joke clip has a price only once she approved its idea (KRI-1826).
+    private var canMake: Bool { offer.ideaID == nil || clips.joke(id)?.status == .approved }
+    private var isUnread: Bool { offer.ideaID != nil && clips.joke(id) == nil }
 
     var body: some View {
         KriaQuestionCard(title: CutawayText.quote(offer.quote), helper: time) {
+            if offer.ideaID != nil { JokeIdeaSection(id: id, clips: clips, settle: settle) }
             if let clip {
                 progress(clip)
-            } else {
+                if let reason = clip.speakerReason {
+                    Text(reason).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("joke-speaker-shows")
+                }
+            } else if isUnread {
+                if step != nil {
+                    KriaActivity(size: 16)
+                } else if clips.problem(id) != nil {
+                    Button("Try again") { clips.make(id) }
+                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+                        .accessibilityIdentifier("joke-retry")
+                }
+            } else if canMake {
                 Button("Make clip") { clips.make(id) }
                     .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: step != nil))
                     .disabled(step != nil)
@@ -125,14 +144,14 @@ struct CutawayRow: View {
                 .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
                 .accessibilityIdentifier("cutaway-open")
             if clip.undoChangeID != nil {
-                Button("Undo") { clips.undo(id) }
+                Button("Undo") { clips.undo(id, settle: settle) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: step == .undoing))
                     .disabled(step != nil)
                     .accessibilityIdentifier("cutaway-undo")
             }
         } else if !clip.pending {
             if let ready = clip.takes.last(where: \.canChoose) {
-                Button("Use this version") { clips.choose(id, take: ready.id) }
+                Button("Use this version") { clips.choose(id, take: ready.id, settle: settle) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: step == .choosing(ready.id)))
                     .disabled(step != nil)
                     .accessibilityIdentifier("cutaway-use")
@@ -199,6 +218,7 @@ struct CutawayVersions: View {
             VStack(spacing: 8) {
                 ForEach(Array(clip.takes.enumerated()), id: \.element.id) { index, take in row(index, take) }
             }
+            if let joke = clip.joke { JokeClipControls(session: session, clips: clips, clip: clip, joke: joke) }
             if let problem = clips.problem(clip.id) {
                 KriaInlineFailure(text: problem).accessibilityIdentifier("cutaway-problem")
             }

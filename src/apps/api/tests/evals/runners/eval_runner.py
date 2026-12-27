@@ -425,6 +425,10 @@ def _build_agent_class_for(agent_name: str) -> type[Agent]:
         from app.agents.cutaway_prompt import CutawayPromptAgent
 
         return CutawayPromptAgent
+    if agent_name == "nova.plan.punchline_idea":
+        from app.agents.punchline_idea import PunchlineIdeaAgent
+
+        return PunchlineIdeaAgent
     if agent_name == "nova.edit.director":
         from app.agents.edit_director import EditDirectorAgent
 

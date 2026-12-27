@@ -2,6 +2,51 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.123.0] - 2026-12-27
+
+### Changed
+- fix(api): the check of a generated transition no longer slows down on a busy machine (KRI-1830) (#2943) <!-- release-pr: 2943 -->
+
+## [0.92.122.0] - 2026-12-27
+
+### Changed
+- feat(ios): ask for a joke clip in Visuals without the chat (KRI-1826) (#2942) <!-- release-pr: 2942 -->
+
+## [0.92.121.0] - 2026-12-27
+
+### Changed
+- fix(ios): a deleted joke clip takes its sound with it (KRI-1826) (#2936) <!-- release-pr: 2936 -->
+
+## [0.92.120.0] - 2026-12-27
+
+### Changed
+- fix(api): undo of a clip mute plays the clip again on an own-song Montage (KRI-1923) (#2939) <!-- release-pr: 2939 -->
+
+## [0.92.119.0] - 2026-12-27
+
+### Changed
+- fix(api): a lip-sync song trim that drops a clip saves (KRI-1921) (#2938) <!-- release-pr: 2938 -->
+
+## [0.92.118.0] - 2026-12-27
+
+### Changed
+- feat(cutaways): joke clips timed to the punchline, in chat and on the iPhone (KRI-1826, KRI-1822) (#2904) <!-- release-pr: 2904 -->
+
+## [0.92.117.0] - 2026-12-27
+
+### Changed
+- feat(api): generated transitions between Montage shots, and a seamless loop (KRI-1830, KRI-1831) (#2937) <!-- release-pr: 2937 -->
+
+## [0.92.116.0] - 2026-12-27
+
+### Fixed
+- fix(phone-text): the last colour asked for the title is the one the video draws (KRI-1929) (#2940) <!-- release-pr: 2940 -->
+
+## [0.92.115.0] - 2026-12-27
+
+### Changed
+- fix(kria): an edit after Stop in Montage lands on the last finished video (KRI-1843) (#2915) <!-- release-pr: 2915 -->
+
 ## [0.92.114.0] - 2026-12-26
 
 ### Fixed

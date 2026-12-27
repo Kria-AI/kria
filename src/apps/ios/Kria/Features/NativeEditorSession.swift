@@ -936,6 +936,8 @@ enum EditorOpenIntent { case warm, open }
         didSet { timelineClipsCache = nil }
     }
     /// Narrated footage slows to fill its voiceover step (`timelineClips`).
+    /// She speaks to the camera, which a joke clip needs (KRI-1826): the server's `is_phone_subtitled_editor_variant`.
+    var isTalkingEdit: Bool { rendersOnDevice && previewVariant["resolved_archetype"] == .string("subtitled") }
     private var usesNarratedSourceFit: Bool { previewVariant["resolved_archetype"] == .string("narrated") }
     var speechCleanupRemovedSpans: [(start: Double, end: Double)] {
         NativePhoneTalkingSource.removedSpans(variant: previewVariant)
@@ -1848,6 +1850,25 @@ enum EditorOpenIntent { case warm, open }
         chatStagedDocument = sent
         chatStagedSections = changedSections
         return true
+    }
+
+    /// KRI-1828: the intro ends on the first clip and shares its lanes with it, so an unsaved change of the clips or the
+    /// visuals is saved first. Anything else goes into the draft, as for a moment. False when it could not be.
+    func storeForIntro() async -> Bool {
+        let held = chatStagedDocument ?? cleanDocument
+        guard [EditorSection.timeline, .visualBlocks].contains(where: { !lanesEqual($0, document, held) }) else { return await storeMomentLanes() }
+        await save()
+        return !hasUnsavedChanges
+    }
+
+    /// KRI-1828: her own videos in this edit, for the first picture of an intro. A generated clip is not one of them.
+    var introSources: [IllustratedIntroSource] {
+        let generated = Set(document.clips.filter(\.isSceneClip).map(\.clipIndex))
+        return (sourcePool?.clips ?? []).compactMap { clip in
+            guard let source = clip.nativeSource, clip.kind != "image", !generated.contains(clip.clipIndex),
+                  let resolved = resolvedSources?[clip.clipIndex], let length = resolved.asset.duration, length > 0 else { return nil }
+            return IllustratedIntroSource(mediaID: source.mediaID, url: resolved.url, duration: length)
+        }
     }
 
     /// The server refused the moments as sent: its own are taken, in Undo and Redo too, so the next Save goes through.
@@ -10817,10 +10838,16 @@ enum EditorOpenIntent { case warm, open }
         case .mediaOverlay:
             guard mediaOverlay(id: selected.id) != nil, !isSceneSegment(selected) else { return false }
             let section = mediaOverlaySection(id: selected.id)
-            transactDocument(section: section) { document in
+            // KRI-1826: a joke's sound leaves with its clip, in the same undo step.
+            let cueIDs = jokeCueIDs(leavingWith: selected.id)
+            transactDocument(sections: cueIDs.isEmpty ? [section] : [section, .soundEffects]) { document in
                 if section == .phoneTimedCards { document.phoneTimedCards.removeAll { $0.id == selected.id } }
                 else { document.mediaOverlays.removeAll { $0.id == selected.id } }
                 appendIfPersisted(EditorDeletion(kind: "media_overlay", id: selected.id), selection: selected, to: &document)
+                for cueID in cueIDs {
+                    document.soundEffects.removeAll { $0.id == cueID }
+                    appendIfPersisted(EditorDeletion(kind: "sound_effect", id: cueID), selection: .init(kind: .soundEffect, id: cueID), to: &document)
+                }
             }
         case .visualBlock:
             guard document.visualBlocks.contains(where: { $0.id == selected.id }) else { return false }
@@ -10871,6 +10898,13 @@ enum EditorOpenIntent { case warm, open }
         }
         select(nil)
         return true
+    }
+
+    /// The sounds only this card's joke has. A group that is no joke's keeps its sounds, as the server does.
+    private func jokeCueIDs(leavingWith cardID: String) -> [String] {
+        guard let group = mediaOverlay(id: cardID)?.raw["effect_group_id"], group.stringValue?.hasPrefix(Cutaway.Joke.groupPrefix) == true,
+              !document.previewMediaOverlays.contains(where: { $0.id != cardID && $0.raw["effect_group_id"] == group }) else { return [] }
+        return document.soundEffects.filter { $0.raw["effect_group_id"] == group }.map(\.id)
     }
 
     private func isBaselineSelection(_ selection: EditorSelection) -> Bool {

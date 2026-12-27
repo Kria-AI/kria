@@ -59,7 +59,6 @@
     "ResearchPreviewApprovalUITests": "creation",
     "ResearchSelectionUITests": "creation",
     "ResearchSourcesUITests": "editor",
-    "SavedMomentUITests": "editor",
     "SavedUploadsUITests": "creation",
     "SceneChatUITests": "creation",
     "SceneClipUITests": "creation",
@@ -118,6 +117,11 @@
     "CutawayUITests/testD11D15VersionsAreChosenMadeCheckedAndUndoneWithoutASceneAction": "editor",
     "CutawayUITests/testD24AClipWhoseListCannotBeReadOffersNoSceneAction": "editor",
     "CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed": "editor",
+    "CutawayUITests/testP6TheJokeSoundIsChosenAndRemovedAndTheVersionStays": "editor",
+    "CutawayUITests/testP9TheLargestTextInGermanKeepsEveryJokeActionNamed": "editor",
+    "CutawayUITests/testP14P16AJokeIsAskedForInVisualsAndTheOneInTheVideoOpens": "editor",
+    "CutawayUITests/testP12P13AnotherIdeaForTheSameWordsWaitsForHerYesBesideTheFirst": "editor",
+    "CutawayUITests/testP18TheLargestTextInGermanKeepsEveryActionOnTheJokesPageNamed": "editor",
     "CutawayUITests/testTheCouldNotLoadNoteInGermanPutsRetryUnderItsSentence": "editor",
     "SceneChatUITests/testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne": "editor",
     "SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes": "editor",
@@ -329,6 +333,8 @@
     "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift": "creation"
   },
   "journey_only": {
+    "IllustratedIntroUITests": "kri-1828-illustrated-intro",
+    "SavedMomentUITests": "kri-1819-moment-inspector",
     "SceneChangeExportUITests": "kri-1713-scene-change-export"
   }
 }

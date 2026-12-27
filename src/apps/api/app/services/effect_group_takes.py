@@ -78,6 +78,8 @@ def _made(owner_id: uuid.UUID, item_id: uuid.UUID, ids: Iterable[str]) -> Any:
         GeneratedMediaOperation.plan_item_id == item_id,
         GeneratedMediaOperation.capability == "video",
         GeneratedMediaOperation.state == "ready",
+        # KRI-1830: a transition that jumps is kept as a receipt and never plays.
+        GeneratedMediaOperation.request_metadata["inspection"]["failed"].astext.is_(None),
     )
 
 

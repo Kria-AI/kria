@@ -171,6 +171,9 @@ class SubtitledOverlayCard(_LaneModel):
     # Omitted from the dump while None, so every other card's row is byte-identical.
     strip: SubtitledCardStrip | None = None
     source_crop: NormalizedSourceCrop | None = None
+    # KRI-1826: the joke this card belongs to (`services.punchline`), so its cue sound and its
+    # reaction still find it after a Save. Omitted from the dump on every other card.
+    effect_group_id: str | None = Field(default=None, max_length=80)
 
     @model_validator(mode="after")
     def _window(self) -> SubtitledOverlayCard:
@@ -227,6 +230,8 @@ class SubtitledOverlayCard(_LaneModel):
             payload.pop("strip", None)
         elif isinstance(payload.get("strip"), dict) and payload["strip"].get("y_frac") is None:
             payload["strip"].pop("y_frac", None)
+        if self.effect_group_id is None:
+            payload.pop("effect_group_id", None)
         return payload
 
 
@@ -244,6 +249,15 @@ class SubtitledSoundEffect(_LaneModel):
     # resolved duration, exactly as before this field existed.
     trim_start_s: float | None = Field(default=None, ge=0)
     trim_end_s: float | None = Field(default=None, ge=0)
+    # KRI-1826: the joke this cue sound belongs to. Omitted from the dump on every other sound.
+    effect_group_id: str | None = Field(default=None, max_length=80)
+
+    @model_serializer(mode="wrap")
+    def _ungrouped_shape(self, handler: SerializerFunctionWrapHandler) -> dict:
+        payload = handler(self)
+        if self.effect_group_id is None:
+            payload.pop("effect_group_id", None)
+        return payload
 
     @model_validator(mode="after")
     def _trim_window(self) -> SubtitledSoundEffect:

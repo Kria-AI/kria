@@ -165,7 +165,7 @@ extension ReviewPlanTransport {
     func decideReviewApproval(threadID: UUID, approvalID: UUID, expectedThreadRevision: Int, expectedDraftRevision: Int, fingerprint: String, expectedOwner: String) async throws { throw APIError.unsupported }
 }
 
-protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, SavedMomentClient, CutEffectClient, GeneratedMediaConsentClient, Sendable {
+protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, SavedMomentClient, IllustratedIntroClient, CutEffectClient, GeneratedMediaConsentClient, Sendable {
     func editorialTaste() async throws -> EditorialTasteProfile
     func saveEditorialTaste(_ body: EditorialTasteWrite) async throws -> EditorialTasteProfile
     func forgetEditorialTaste(revision: Int, eventID: String) async throws -> EditorialTasteProfile
@@ -1573,7 +1573,8 @@ enum KriaClientProtocolContract {
     /// happened in each part of the day (a build that also names `storyContext`).
     /// 78 (KRI-1822): makes, chooses and undoes clips over her words in the chat and the editor (a build that also names
     /// `generatedCutaways`).
-    static let version = 79
+    /// 80 (KRI-1828): draws the colours of one clip (`grade`, the `clipGrade` capability).
+    static let version = 80
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1584,12 +1585,13 @@ enum KriaClientProtocolContract {
     /// `captionPieces` (KRI-1778): this editor previews Talking captions in one-row pieces, so the server saves them so too.
     /// `storyContext` (KRI-1816) is the chat card that answers a question row by row, not a renderer.
     /// `generatedCutaways` (KRI-1822) is the "Make clip" card and the editor's list of versions, not a renderer.
+    /// `punchlineClips` (KRI-1826) is the chat's joke idea to approve and the clip's cue sound in the editor.
     /// `sceneClips` (KRI-1741): this editor plays a generated scene as a clip of a Montage and locks it, and the chat can ask
     /// for one. The server offers it only to a build at `scene_clips_min_client_protocol`.
     /// `effectGroups` (KRI-1817): this editor keeps the generated moments it reads and sends them back with every Save.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
                                      "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces",
-                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups"]
+                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups", "punchlineClips"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }

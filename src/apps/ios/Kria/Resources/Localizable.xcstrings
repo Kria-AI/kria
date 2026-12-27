@@ -129,6 +129,38 @@
         }
       }
     },
+    "Add my idea" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Meine Idee hinzufügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fikrimi ekle"
+          }
+        }
+      }
+    },
+    "Another visual is here, so the video shows you." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hier ist schon ein anderes Visual, deshalb zeigt das Video dich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Burada başka bir görsel var, bu yüzden video seni gösteriyor."
+          }
+        }
+      }
+    },
     "Caption clip" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -303,6 +335,54 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Süsleme"
+          }
+        }
+      }
+    },
+    "Change joke" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Witz ändern"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şakayı değiştir"
+          }
+        }
+      }
+    },
+    "Choose a sound" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sound auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ses seç"
+          }
+        }
+      }
+    },
+    "Close sounds" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sounds schließen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sesleri kapat"
           }
         }
       }
@@ -500,6 +580,70 @@
         }
       }
     },
+    "End the joke at the playhead" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Witz hier beenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şakayı oynatma konumunda bitir"
+          }
+        }
+      }
+    },
+    "Get an idea" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Idee holen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fikir al"
+          }
+        }
+      }
+    },
+    "Joke clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Witz-Clips"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şaka klipleri"
+          }
+        }
+      }
+    },
+    "Joke sound" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sound zum Witz"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şakanın sesi"
+          }
+        }
+      }
+    },
     "Keep it short and direct, like I’m texting a friend." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -546,6 +690,38 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Kria yeni sürümü kontrol edemedi. Tekrar kontrol etmek ücretsiz."
+          }
+        }
+      }
+    },
+    "Kria shows something funny while you say the words, then cuts back to you." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria zeigt etwas Lustiges, während du die Worte sagst, und schneidet dann zurück zu dir."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria sen bu sözleri söylerken komik bir şey gösterir, sonra sana döner."
+          }
+        }
+      }
+    },
+    "Let Kria think of one" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria eine ausdenken lassen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fikri Kria bulsun"
           }
         }
       }
@@ -934,6 +1110,70 @@
         }
       }
     },
+    "No sound" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kein Sound"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ses yok"
+          }
+        }
+      }
+    },
+    "Not this joke" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diesen Witz nicht"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu şaka olmasın"
+          }
+        }
+      }
+    },
+    "Pick a sentence" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Satz auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir cümle seç"
+          }
+        }
+      }
+    },
+    "Save joke" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Witz speichern"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şakayı kaydet"
+          }
+        }
+      }
+    },
     "Shows what else this reply covers" : {
       "localizations" : {
         "de" : {
@@ -1174,6 +1414,70 @@
         }
       }
     },
+    "The joke can’t play here, so the video shows you." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Witz kann hier nicht laufen, deshalb zeigt das Video dich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şaka burada oynatılamıyor, bu yüzden video seni gösteriyor."
+          }
+        }
+      }
+    },
+    "There’s no room for the joke here, so the video shows you." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hier ist kein Platz für den Witz, deshalb zeigt das Video dich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Burada şakaya yer yok, bu yüzden video seni gösteriyor."
+          }
+        }
+      }
+    },
+    "These words changed, so the video shows you here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Worte haben sich geändert, deshalb zeigt das Video hier dich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sözler değişti, bu yüzden video burada seni gösteriyor."
+          }
+        }
+      }
+    },
+    "This joke idea is gone. Ask for a new one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Witzidee gibt es nicht mehr. Frag nach einer neuen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu şaka fikri artık yok. Yenisini iste."
+          }
+        }
+      }
+    },
     "Use" : {
       "localizations" : {
         "de" : {
@@ -1398,6 +1702,70 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Son çekimin içine girdiği şey"
+          }
+        }
+      }
+    },
+    "Use this joke" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diesen Witz verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu şakayı kullan"
+          }
+        }
+      }
+    },
+    "What it does" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Was es macht"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ne yapıyor"
+          }
+        }
+      }
+    },
+    "What we see" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Was wir sehen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ne görüyoruz"
+          }
+        }
+      }
+    },
+    "Words you say" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Worte, die du sagst"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Söylediğin sözler"
           }
         }
       }
@@ -1696,6 +2064,54 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Bunu kaydettikten sonra duyarsın."
+          }
+        }
+      }
+    },
+    "Write my own idea" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Eigene Idee schreiben"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kendi fikrimi yaz"
+          }
+        }
+      }
+    },
+    "You said no to this joke, so the video shows you here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Du hast diesen Witz abgelehnt, deshalb zeigt das Video hier dich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu şakayı istemedin, bu yüzden video burada seni gösteriyor."
+          }
+        }
+      }
+    },
+    "You said no to this joke. Ask Kria for another idea." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Du hast diesen Witz abgelehnt. Frag Kria nach einer anderen Idee."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu şakayı istemedin. Kria'dan başka bir fikir iste."
           }
         }
       }
@@ -58411,6 +58827,534 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Öneri"
+          }
+        }
+      }
+    },
+    "Illustrated intro" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gezeichnetes Intro"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Çizimli giriş"
+          }
+        }
+      }
+    },
+    "Intro settings" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Intro-Einstellungen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Giriş ayarları"
+          }
+        }
+      }
+    },
+    "Make a new version" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Neue Version machen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yeni sürüm yap"
+          }
+        }
+      }
+    },
+    "The start of your video changed, so the intro no longer ends on the picture that follows it. A new version fixes that." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Anfang deines Videos hat sich geändert. Das Intro endet deshalb nicht mehr auf dem Bild, das danach kommt. Eine neue Version behebt das."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videonun başı değişti, bu yüzden giriş artık ardından gelen görüntüyle bitmiyor. Yeni bir sürüm bunu düzeltir."
+          }
+        }
+      }
+    },
+    "Change words, sound and colors" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Text, Ton und Farben ändern"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yazıları, sesi ve renkleri değiştir"
+          }
+        }
+      }
+    },
+    "Take the intro out" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Intro entfernen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Girişi çıkar"
+          }
+        }
+      }
+    },
+    "Making your intro…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dein Intro wird gemacht …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Girişin hazırlanıyor…"
+          }
+        }
+      }
+    },
+    "You can close this. It is not in your video until you add it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Du kannst das schließen. Das Intro kommt erst in dein Video, wenn du es hinzufügst."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Burayı kapatabilirsin. Sen ekleyene kadar videonda yer almaz."
+          }
+        }
+      }
+    },
+    "Your intro is ready" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dein Intro ist fertig"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Girişin hazır"
+          }
+        }
+      }
+    },
+    "Kria couldn’t make this intro." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria konnte dieses Intro nicht machen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria bu girişi hazırlayamadı."
+          }
+        }
+      }
+    },
+    "What it turns into" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Was daraus wird"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Neye dönüşüyor"
+          }
+        }
+      }
+    },
+    "Object in the picture" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gegenstand im Bild"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görüntüdeki nesne"
+          }
+        }
+      }
+    },
+    "the gelato cup" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "der Eisbecher"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "dondurma kabı"
+          }
+        }
+      }
+    },
+    "How it changes" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wie es sich verwandelt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nasıl değişiyor"
+          }
+        }
+      }
+    },
+    "melting swirl" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "schmelzender Wirbel"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "eriyen girdap"
+          }
+        }
+      }
+    },
+    "Drawing style" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zeichenstil"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Çizim tarzı"
+          }
+        }
+      }
+    },
+    "loose blue ink lines" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "lockere blaue Tuschelinien"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "serbest mavi mürekkep çizgileri"
+          }
+        }
+      }
+    },
+    "What is drawn at the end" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Was am Ende gezeichnet ist"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sonunda ne çiziliyor"
+          }
+        }
+      }
+    },
+    "a steep Lisbon street" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "eine steile Straße in Lissabon"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Lizbon'da dik bir sokak"
+          }
+        }
+      }
+    },
+    "Words" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Text"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yazılar"
+          }
+        }
+      }
+    },
+    "Fill in more than one language to switch later for free." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fülle mehrere Sprachen aus, um später kostenlos zu wechseln."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sonradan ücretsiz geçiş yapmak için birden fazla dili doldur."
+          }
+        }
+      }
+    },
+    "First picture" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erstes Bild"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "İlk görüntü"
+          }
+        }
+      }
+    },
+    "Second" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sekunde"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Saniye"
+          }
+        }
+      }
+    },
+    "Your video clips are still loading." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Videoclips werden noch geladen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Video kliplerin hâlâ yükleniyor."
+          }
+        }
+      }
+    },
+    "This makes one %lld-second clip for about %@. Changing the words later is free." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das macht einen Clip von %1$lld Sekunden für etwa %2$@. Den Text später zu ändern ist kostenlos."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu, yaklaşık %2$@ karşılığında %1$lld saniyelik bir klip yapar. Yazıları sonradan değiştirmek ücretsiz."
+          }
+        }
+      }
+    },
+    "You already have this clip, so it’s free." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diesen Clip hast du schon, er ist also kostenlos."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu klip sende zaten var, yani ücretsiz."
+          }
+        }
+      }
+    },
+    "Make intro" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Intro machen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Girişi yap"
+          }
+        }
+      }
+    },
+    "See the price" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Preis ansehen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fiyatı gör"
+          }
+        }
+      }
+    },
+    "Where it plays" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wo es läuft"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nerede oynuyor"
+          }
+        }
+      }
+    },
+    "Before the first clip" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vor dem ersten Clip"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "İlk klipten önce"
+          }
+        }
+      }
+    },
+    "Your video gets 3 seconds longer." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dein Video wird 3 Sekunden länger."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videon 3 saniye uzar."
+          }
+        }
+      }
+    },
+    "Over the first clip" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Über dem ersten Clip"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "İlk klibin üzerinde"
+          }
+        }
+      }
+    },
+    "It covers the first 3 seconds. Nothing moves." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Es verdeckt die ersten 3 Sekunden. Nichts verschiebt sich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "İlk 3 saniyeyi kapatır. Hiçbir şey kaymaz."
           }
         }
       }

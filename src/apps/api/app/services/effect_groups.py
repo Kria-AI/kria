@@ -16,7 +16,7 @@ import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from app.schemas.effect_group import MAX_SECONDS, VERSION
+from app.schemas.effect_group import LOOP_VERSION, MAX_SECONDS, VERSION
 
 KEY = "effect_groups"
 _TAKE_FOLDER = re.compile(r"/pool/([0-9a-f-]{36})/")
@@ -147,7 +147,12 @@ def settled(groups: list[Group], rows: Rows) -> list[Group]:
 
 def known(group: Group) -> bool:
     """A record this server may read and change. A later version is kept as it is."""
-    return group.get("version") == VERSION
+    return group.get("version") in (VERSION, LOOP_VERSION)
+
+
+def placed(group: Group) -> str | None:
+    """How a record this server knows sits in the video. None for a later version."""
+    return group["placement"]["type"] if known(group) else None
 
 
 def _settled(group: Group, rows: Rows) -> Group:
@@ -178,8 +183,9 @@ def _follow_picture(group: Group, child: dict[str, Any], row: dict[str, Any] | N
         return
     child.pop("held", None)
     for edge in ("start_s", "end_s"):
-        if _is_time(row.get(edge)):
-            group["placement"][edge] = float(row[edge])
+        at = row.get(edge, row.get(f"output_{edge}"))  # a clip says when it plays, not its layer
+        if _is_time(at):
+            group["placement"][edge] = float(at)
     if (take := _take_shown(group, row)) is not None:
         take["state"] = "accepted"
         group["active_take_id"] = take["id"]
@@ -198,7 +204,9 @@ def _take_shown(group: Group, row: dict[str, Any]) -> dict[str, Any] | None:
     """The group's take whose file the row shows. None is the creator's own choice of picture."""
     folder = _TAKE_FOLDER.search(str(row.get("src_gcs_path") or ""))
     for take in group.get("takes") or []:
-        if (folder and folder[1] == take["id"]) or row.get("asset_id") == take["asset_id"]:
+        # The phone's clip rows name no Visual, but a generated clip's own id does.
+        clip = row.get("slot_id") == f"scene-{take['asset_id']}"
+        if clip or (folder and folder[1] == take["id"]) or row.get("asset_id") == take["asset_id"]:
             return take
     return None
 
@@ -218,7 +226,7 @@ def row_of(lane: list[Any], ref: dict[str, Any]) -> dict[str, Any] | None:
 def _has_a_layer(group: Group, rows: Rows) -> bool:
     if not known(group):
         return True
-    if group["placement"]["type"] == "cut":
+    if group["placement"]["type"] in ("cut", "loop"):
         # One clip can find its neighbour again. Without both, no cut is left to come back to.
         sides = (group["placement"]["left_slot_id"], group["placement"]["right_slot_id"])
         lane = rows("timeline_slots")

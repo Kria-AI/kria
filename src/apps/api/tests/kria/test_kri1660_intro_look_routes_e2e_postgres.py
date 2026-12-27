@@ -368,6 +368,7 @@ def _dispatch(
     *,
     protocol=INTRO_STYLES_PROTOCOL,
     orientation=None,
+    brief=None,
 ):
     request = ROUTES[route]["request"]
     answers = strategy.get("choice_answers") or []
@@ -375,7 +376,7 @@ def _dispatch(
         media = snapshot_media(db.get(PlanItem, item_id))
     binding = BriefBinding.create(
         thread_id,
-        CreativeBrief(version=1),
+        brief or CreativeBrief(version=1),
         latest_message=request,
         full_creator_request=request,
         media_snapshot=media,

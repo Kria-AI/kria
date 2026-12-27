@@ -81,6 +81,8 @@ from app.pipeline.phone_subtitled_plan import (
 from app.pipeline.phone_talking_inserts import inserts_from_recipe
 from app.pipeline.phone_timed_cards import TIMED_CARDS_FIELD, timed_cards_from_rows
 from app.pipeline.phone_voiceover_cut import replace_voiceover_cut
+from app.services import punchline
+from app.services.clip_grades import with_clip_grades
 from app.services.creator_render_contract import (
     CONTRACT_FIELD,
     AudioChoiceError,
@@ -664,6 +666,34 @@ def _pin_editor_recipe(staged: Any, request: Any, *, base_generation: str) -> bo
     )
 
 
+def _pauses(inserts: tuple) -> list:
+    from app.pipeline.phone_scene_segments import footage_pauses  # noqa: PLC0415
+
+    return footage_pauses(inserts)
+
+
+def _settle_authored_punchlines(assembly: dict, variant: dict, recipe: Any) -> bool:
+    """KRI-1826 on a Talking edit whose clips the creator arranged: the compiled clips say what
+    the video plays. True when a card or a sound moved, so the recipe must be compiled again."""
+    if not is_phone_subtitled_editor_variant(variant):
+        return False
+    sources = assembly.get(PHONE_SOURCES_FIELD) or []
+    if not sources:
+        return False
+    overlays, sounds, changed = punchline.settle_rows(
+        variant.get("media_overlays") or [],
+        variant.get("sound_effects") or [],
+        anchors=assembly.get(punchline.FIELD) or {},
+        words=punchline.transcript(variant.get("overlay_transcript")),
+        cut=punchline.pieces_of_track(
+            recipe, PhoneSourceBinding.model_validate(sources[0]).render_asset().id, "authored"
+        ),
+    )
+    if changed:
+        variant["media_overlays"], variant["sound_effects"] = overlays, sounds
+    return changed
+
+
 def _pin_with_cut_effects(
     job: Any,
     staged: _StagedJob,
@@ -679,6 +709,7 @@ def _pin_with_cut_effects(
     from app.services import cut_effects  # noqa: PLC0415
 
     def pin(candidate: EditRecipeV2, *, allow_media: bool) -> None:
+        candidate = with_clip_grades(candidate, job.user_id, variant)
         validate_phone_pilot_recipe(candidate, allow_editor_media=allow_media)
         request = make_device_request(
             job_id=job.id,
@@ -722,6 +753,10 @@ def _compile_editor_commit(
         recipe = compile_phone_authored_timeline(
             staged, variant, with_color_moments(previous.recipe, None)
         )
+        if _settle_authored_punchlines(assembly, variant, recipe):
+            recipe = compile_phone_authored_timeline(
+                staged, variant, with_color_moments(previous.recipe, None)
+            )
         if "drawings" in variant:
             recipe = with_drawings(recipe, variant.get("drawings"))
         recipe = with_color_moments(recipe, variant.get("color_moments"))
@@ -1892,6 +1927,14 @@ def _compile_subtitled_editor_commit(
         if isinstance(previous.recipe, EditRecipeV2)
         else None
     )
+    # KRI-1826: a joke clip plays between its words and the reaction, on the cut this Save makes.
+    # With more than one speaker the words run on past the first take's cut (`Clock`).
+    lanes = punchline.settle_lanes(
+        lanes,
+        anchors=assembly.get(punchline.FIELD) or {},
+        words=punchline.transcript(variant.get("overlay_transcript")),
+        cut=punchline.pieces(None if additional_speakers else keep_segments, _pauses(inserts)),
+    )
     # KRI-283: a letterboxed (landscape + fit) variant keeps its bars on Save.
     landscape_fit = _resolved_landscape_fit(
         variant, previous.recipe, prep.get("landscape_fit_override")
@@ -2065,6 +2108,7 @@ def _compile_subtitled_editor_commit(
             recipe, receipts_by_source=processed_receipts
         )
     duck_receipt = sfx_duck_receipt(lanes, recipe)
+    recipe = with_clip_grades(recipe, staged.user_id, variant)
     validate_phone_pilot_recipe(
         recipe,
         allow_editor_media=bool(lanes.overlays or cutaways)
@@ -2816,6 +2860,7 @@ def _compile_narrated_editor_commit(
         recipe = _apply_original_level(recipe, variant, prep)
     recipe = with_drawings(recipe, variant.get("drawings"))
     recipe = with_color_moments(recipe, variant.get("color_moments"))
+    recipe = with_clip_grades(recipe, staged.user_id, variant)
     validate_phone_pilot_recipe(recipe, allow_editor_media=_voiceover_allows_editor_media(recipe))
     request = make_device_request(
         job_id=previous.identity.job_id,
@@ -2967,6 +3012,7 @@ def _compile_voiceover_montage_editor_commit(
         recipe = _apply_original_level(recipe, variant, prep)
     recipe = with_drawings(recipe, variant.get("drawings"))
     recipe = with_color_moments(recipe, variant.get("color_moments"))
+    recipe = with_clip_grades(recipe, staged.user_id, variant)
     validate_phone_pilot_recipe(recipe, allow_editor_media=_voiceover_allows_editor_media(recipe))
     request = make_device_request(
         job_id=previous.identity.job_id,

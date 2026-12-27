@@ -4338,10 +4338,14 @@ final class NativeEditorSessionTests: XCTestCase {
     /// A text edit updates the live item in place, and its frame counts only once the paused still for it is drawn.
     private static func showLivePreviewFrame(_ session: NativeEditorSession) async throws {
         session.beginPreviewPresentation()
-        for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay || session.admissiblePreviewDisplayTicket == nil {
+        // Waiting for the still lets a rebuild start, which takes the ticket back until it settles: look again after it.
+        for _ in 0..<250 {
+            if session.player?.currentItem?.status == .readyToPlay, session.admissiblePreviewDisplayTicket != nil {
+                await session.finishScrubFramesForTesting()
+                if session.player?.currentItem?.status == .readyToPlay, session.admissiblePreviewDisplayTicket != nil { break }
+            }
             try await Task.sleep(for: .milliseconds(20))
         }
-        await session.finishScrubFramesForTesting()
         let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket, "setup: the live preview is on screen")
         session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket)
         XCTAssertFalse(session.isPreparingCurrentPreview, "setup: the frame on screen is the current preview's")
@@ -8481,6 +8485,43 @@ final class NativeEditorSessionTests: XCTestCase {
             session.redo()
             XCTAssertTrue(session.document.deletions.contains(intent), "redo repeats \(selection.kind)")
         }
+    }
+
+    func testP11OnlyATalkingEditOnThePhoneCanHaveAJoke() {
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.captionVisuals)
+        for (archetype, destination, can) in [("subtitled", "device", true), ("talking_head", "device", false), ("narrated", "device", false),
+                                              ("subtitled", "cloud", false)] {
+            session.configureClipAudioForTesting(variant: ["resolved_archetype": .string(archetype), "render_destination": .string(destination)],
+                                                 pinnedNarrationPresent: nil, resolvedNarration: nil)
+            XCTAssertEqual(session.isTalkingEdit, can, "\(archetype) \(destination)")
+        }
+    }
+
+    /// P10 (KRI-1826): a deleted joke clip left its sound playing in the editor until the next Save.
+    func testP10DeletingAJokeClipTakesItsSoundWithItInOneUndoStep() {
+        func row(_ id: String, _ group: String?) -> EditorTimedEffect {
+            EditorTimedEffect(id: id, startS: 0, endS: 1, raw: group.map { ["effect_group_id": .string($0)] } ?? [:])
+        }
+        var draft = NativeEditorUITestFixtures.captionVisuals
+        var document = EditorDocument(snapshot: draft.serverSnapshot)
+        document.mediaOverlays = [row("joke", "punchline:cut-1"), row("moment", "fx-1")]
+        document.soundEffects = [row("cue", "punchline:cut-1"), row("other-joke", "punchline:cut-2"), row("moment-sound", "fx-1"), row("hers", nil)]
+        draft.serverSnapshot = document.encodeSnapshot()
+        let session = NativeEditorSession(draft: draft)
+        let cue = EditorDeletion(kind: "sound_effect", id: "cue")
+
+        XCTAssertTrue(session.deleteSelection(.init(kind: .mediaOverlay, id: "joke")))
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["moment"])
+        XCTAssertEqual(session.document.soundEffects.map(\.id), ["other-joke", "moment-sound", "hers"], "only the joke's own sound leaves")
+        XCTAssertEqual(session.document.deletions, [.init(kind: "media_overlay", id: "joke"), cue])
+
+        session.undo()
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["joke", "moment"])
+        XCTAssertEqual(session.document.soundEffects.map(\.id), ["cue", "other-joke", "moment-sound", "hers"], "one Undo brings both back")
+        XCTAssertTrue(session.document.deletions.isEmpty)
+
+        XCTAssertTrue(session.deleteSelection(.init(kind: .mediaOverlay, id: "moment")))
+        XCTAssertEqual(session.document.soundEffects.count, 4, "a card that is no joke leaves every sound")
     }
 
     func testDeletingUnsavedAdditionDoesNotSendServerDeletionIntent() {

@@ -1062,7 +1062,9 @@ def _slot_moments(job: Any, variant: dict[str, Any], rows: list[dict[str, Any]])
 
 def _visual_media_rows(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]]:
     """Use story-native desired state when present, including an explicitly empty lane."""
-    guided = _guided_v2_revision(job, variant)
+    # An authored edit keeps its lanes itself. The revision it came from is older.
+    authored = variant.get("editor_timeline_mode") == "authored" and "visual_blocks" in variant
+    guided = None if authored else _guided_v2_revision(job, variant)
     owner = guided if guided is not None else variant
     return copy.deepcopy(owner.get("visual_blocks") or [])
 
@@ -2838,6 +2840,8 @@ def build_editor_snapshot(
         # clips open (`app.kria.cutaway_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway"]
         snapshot["cutaways"] = cutaways
+        if isinstance(cutaways.get("jokes"), list):  # KRI-1826
+            snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway_joke"]
     if moments := clip_context.get("effect_groups"):
         # KRI-1819: change one part of a generated moment (`app.kria.effect_group_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "effect_group"]
