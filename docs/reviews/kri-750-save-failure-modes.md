@@ -221,6 +221,37 @@ untranscribed speech sets `requiresCaptionTiming`, and a moved segment's caption
 Phrase cutting is KRI-724. Chat edit ops that stage a window on a talking-source slot were not
 checked here.
 
+## 13. Deleting something while an added visual stays (found while checking KRI-1771)
+
+Production, 2026-12-26 20:15:35 UTC: a phone montage held two added photos, the creator deleted one
+and pressed Save, and the Save answered 500. `normalize_editor_deletion_request` re-parsed every
+surviving row with `VisualBlock.model_validate`; `VisualBlock` is a union alias, not a model class,
+so the call always raised `AttributeError`. With no surviving row the loop never ran, which is why
+deleting the only visual worked. Failure modes, written before the fix:
+
+1. **Delete one of two visuals**: the other stays exactly as it was (zoom, animation, place, window).
+2. **The phone leaves the lane out**: the server fills it in from the saved edit; same outcome.
+3. **Delete a text or a sound while a visual stays**: the same loop runs, because a text deletion
+   fills in the visuals lane and a sound deletion may be sent together with it.
+4. **Every kind of block**: a photo/video, a text card and a montage each survive.
+5. **The visuals lane is closed** (switch off, no clean base): only the exact survivors are accepted.
+   They are typed blocks now, so they must be compared as blocks (a gradient card's `from` is an
+   alias) and stored as plain rows, never as model objects the job JSON cannot hold.
+6. **A stored survivor nobody can read**: refused with a sentence, never a bare 500.
+
+| Row id | Shape | Outcome |
+| --- | --- | --- |
+| `visual-delete-one-of-two` | two styled photos saved, delete one, phone sends the survivor | ok; survivor byte-identical, one picture on device with its zoom and animation |
+| `visual-delete-one-lane-omitted` | the same, `visual_blocks` not sent | ok; same result |
+| `visual-delete-only-one` | one photo saved, delete it | ok; no picture left |
+| `visual-stays-when-a-text-is-deleted` | a photo stays, the title goes | ok; photo byte-identical |
+| `visual-delete-one-of-two-<narrated or subtitled>` | the same on a Narrated and a Talking edit | ok; survivor byte-identical |
+| `visual-survives-<deletion>-delete-<kind>` | delete a visual, a text or a sound beside each kind of block | ok; survivor byte-identical |
+| `visual-delete-lane-closed` | visuals switched off, delete one of two | ok; the gradient card is stored as a plain row |
+| `visual-stays-when-a-text-is-deleted-lane-closed` | visuals switched off, a text goes, both visuals stay | ok; both unchanged |
+| `visual-change-lane-closed-refused` | the same, but the survivor was also moved | refused, 404 |
+| `visual-unreadable-survivor-is-422` | a stored survivor fails its schema | 422, readable sentence |
+
 ## Not covered here on purpose
 
 * Cloud-rendered (non-device) Save: separate contract, separate tests (`test_editor_commit.py`).

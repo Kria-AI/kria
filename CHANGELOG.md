@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.114.0] - 2026-12-26
+
+### Fixed
+- fix(api): deleting one of several added visuals saves instead of answering 500 (KRI-1771) (#2935) <!-- release-pr: 2935 -->
+
 ## [0.92.113.0] - 2026-12-26
 
 ### Changed
