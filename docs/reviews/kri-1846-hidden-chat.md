@@ -22,14 +22,22 @@ that is not loaded, and rows at opacity 0 count as on screen.
 
 It was found while replaying the white chat of TestFlight 2277 (iPhone 14, iOS 27.2.1, 2026-12-27: a short Talk to
 camera chat, white for at least 21 s after a clip was added, a question still open, back to normal after a force-quit).
-It looks the same, but two things in that recording do not fit:
+It looks the same, but **that recording was not this fault**. The phone's own system log of those seconds and the
+recording say so:
 
-| In the recording | In this fault (iOS 26.5 simulator) |
+| Seen | What it rules out |
 |---|---|
-| "View question" leaves the chat resting at its very top, with the "Latest" pill | the chat moves on to the question, and there is no pill |
-| back from the home screen the chat is at its end again and the pill is gone | a chat keeps its place and its pill |
+| The chat's update loop was running: the same request failed at 15.0 s and 15.1 s intervals, its longest wait. That loop starts only after the first read has ended | a chat still hidden at opacity 0 (this fault) |
+| Shortly before the recording the screen was not touched for 100 s, and later requests failed at once (no connection), so no first read (60 s timeout) could still be waiting | the same |
+| The white area is pure white (255) in every sampled frame | rows under the bottom paper scrim (#2931): it lets 14 % through, black text would show |
+| "View question" left the chat at its very top. The jump goes to the newest rows' block first (`newestRowsID`), then glides to the question's row inside it. On the simulator the first step puts the chat at its top and the second moves it on. On the phone the second did nothing, so the question's row did not exist | rows that are drawn but covered or transparent |
+| The "Connection interrupted" card, due after every failed read and drawn at the end of the same block, was missing too. It was there after the restart | a chat whose rows were lost as data, with the block itself still built |
 
-Both point to rows the lazy stack lost rather than rows that are hidden. So that case stays open, and KRI-1846 with it.
+What is left: the transcript's lazy stack had not built its newest rows, with their block on screen, and neither
+swipes nor a trip to the home screen made it. Why is not known. The log does not reach back to the moment the chat
+went white, and a `chat.blankViewport` line from before it would be gone too. The steps the log shows (a clip added
+online, away, back without a connection, a second clip, the "Connection interrupted" card, away, back, swipes, "View
+question") stay drawn on the iOS 26.5 simulator, in two variants. So that case stays open, and KRI-1846 with it.
 
 ## The fix
 
