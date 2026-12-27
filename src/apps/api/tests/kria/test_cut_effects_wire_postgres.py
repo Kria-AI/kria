@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from app.pipeline import transition_frames
 from tests.fixtures import transition_clips as clips
 from tests.kria import effect_group_chain as phone
 from tests.kria import test_loops_postgres as loop_tests
@@ -77,6 +78,14 @@ def agrees(name: str, steps: list[dict[str, Any]]) -> None:
     for now, before in zip(steps, kept[name], strict=True):
         assert now["status"] == before["status"], now
         assert kind(now["answer"]) == kind(before["answer"]), now["name"]
+
+
+@pytest.fixture(autouse=True)
+def nobody_reads_words(monkeypatch):
+    """Some machines have Tesseract and some not. Without it the answer carries a word of caution,
+    and that is the answer the app has more to do with."""
+    unread = transition_frames.check("unverified", reason="ocr_unavailable")
+    monkeypatch.setattr(transition_frames, "_new_words", lambda *_: unread)
 
 
 def test_a_transition_as_the_app_orders_it(transition_world):  # noqa: F811
