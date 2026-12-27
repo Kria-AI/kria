@@ -25,6 +25,15 @@ Review follow-up (Tadic, #prs 2026-12-26), written before the client change:
 - U11 Undo's answer is lost after the server applied it, and the creator taps Undo again: the
   retry answers with the card the first tap brought back, makes no model call, starts no turn
   and publishes no worker. A reopened chat sees that card in the events.
+
+Self-review (2026-12-27), written before the server change:
+
+- U12 The message was sent while the card was still up, so it waited behind the card and its event
+  comes before the hide. It is answered after the hide -> refused, still waiting or finished: the
+  creator has asked past the plan.
+- U13 That waiting message was taken back before the hide -> nothing was asked, Undo still works.
+- U14 The card Undo brought back ran out of time and the sweep has not closed it yet -> refused, not
+  answered as if a working card were back.
 """
 
 from __future__ import annotations
@@ -40,7 +49,7 @@ from app.config import settings
 from app.database import AsyncSessionLocal, sync_session
 from app.database import engine as async_engine
 from app.kria.api_schemas import SubmitTurnBody
-from app.kria.runtime import RuntimeFailure, undo_plan_hide
+from app.kria.runtime import RuntimeFailure, cancel_turn, undo_plan_hide
 from app.models import CreatorAgentApproval, CreatorAgentExecution, CreatorAgentTurn
 from app.services.client_protocol import CLIP_ORDER_CARD_PROTOCOL
 from tests.kria.test_clip_order_card_turns_postgres import (
@@ -358,5 +367,71 @@ async def test_u11_a_lost_undo_answer_retried_brings_the_same_card_back_without_
         assert [a.status for a in _approvals(thread_id)] == ["denied", "pending"]
         requested = [e for e in _events(thread_id) if e.event_type == "approval_requested"]
         assert requested[-1].payload["approval_id"] == str(again.id)
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finished", [False, True], ids=["still_waiting", "answered"])
+async def test_u12_a_message_that_waited_behind_the_card_refuses_undo(
+    monkeypatch: pytest.MonkeyPatch, bound: None, finished: bool
+) -> None:
+    user_id, thread_id = _seed()
+    try:
+        await _draft(user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL)
+        closed = _pending_on(thread_id)
+        accepted = await _send(user_id, thread_id, "Actually make it slower")
+        assert _turn_status(accepted.turn_id) == "queued", "it waits behind the open card"
+        await _decide(user_id, thread_id, closed.id, "deny")
+        if finished:
+            with sync_session() as db:
+                turn = db.get(CreatorAgentTurn, uuid.UUID(accepted.turn_id))
+                turn.status = "completed"
+                turn.completed_at = datetime.now(UTC)
+                db.commit()
+        await _refused(user_id, thread_id, closed.id)
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_u13_a_waiting_message_taken_back_before_the_hide_leaves_undo(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    monkeypatch.setattr(settings, "kria_steer_now_enabled", True)  # what gives the bar its trash
+    user_id, thread_id = _seed()
+    try:
+        await _draft(user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL)
+        closed = _pending_on(thread_id)
+        accepted = await _send(user_id, thread_id, "Actually make it slower")
+        async with AsyncSessionLocal() as db:
+            await cancel_turn(
+                db,
+                thread_id=thread_id,
+                turn_id=uuid.UUID(accepted.turn_id),
+                creator_id=user_id,
+                expected_thread_revision=_revision(thread_id),
+            )
+        await _decide(user_id, thread_id, closed.id, "deny")
+        await _undo(user_id, thread_id, closed.id)
+        _assert_back(thread_id, closed)
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_u14_a_returned_card_that_ran_out_of_time_is_not_answered_as_back(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    user_id, thread_id = _seed()
+    try:
+        closed = await _hidden(user_id, thread_id, monkeypatch)
+        again = await _undo(user_id, thread_id, closed.id)
+        with sync_session() as db:
+            db.get(CreatorAgentApproval, uuid.UUID(again.approval_id)).expires_at = datetime.now(
+                UTC
+            ) - timedelta(minutes=1)
+            db.commit()
+        await _refused(user_id, thread_id, closed.id)
     finally:
         await async_engine.dispose()
