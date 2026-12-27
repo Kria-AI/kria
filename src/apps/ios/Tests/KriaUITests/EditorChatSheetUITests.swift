@@ -153,6 +153,48 @@ final class EditorChatSheetUITests: XCTestCase {
         XCTAssertEqual(next["app.previousRunEndedOnScreen"], 0, "a run that left the screen first is not reported")
     }
 
+    /// KRI-1844 phone test: "Altyazıları biraz yukarı taşı" with the Editor open, on a weak connection. The one read of
+    /// the chat's draft broke, and the Editor kept the captions where they were, with nothing to save, until the project
+    /// was closed and opened again.
+    func testAChatCaptionMoveShowsInTheOpenEditorAfterABrokenRead() {
+        let app = launchEditorWithHistory(extra: ["KRIA_CHAT_CAPTION_MOVE": "turn"])
+        defer { app.terminate() }
+        guard assertCaption(app, atHeight: 86, "the saved video's place, before the chat moves it") else { return }
+        XCTAssertEqual(app.buttons["native-editor-save"].label, "Saved")
+        guard sendAChatEditAndCloseTheSheet(app) else { return }
+        assertTheChatsCaptionMoveIsShown(app)
+    }
+
+    /// The same for an Editor that opened without the chat's draft: the video opens, the read of the draft found no
+    /// connection, and the chat has nothing new to say afterwards.
+    func testAChatCaptionMoveShowsInAnEditorThatOpenedWithoutIt() {
+        // Without the preparation behind the chat, the tap's own open is the one read of the draft.
+        let app = launchEditorWithHistory(extra: ["KRIA_CHAT_CAPTION_MOVE": "applied", "KRIA_EDITOR_WARM_DISABLED": "1"])
+        defer { app.terminate() }
+        assertTheChatsCaptionMoveIsShown(app)
+    }
+
+    private func assertTheChatsCaptionMoveIsShown(_ app: XCUIApplication) {
+        guard assertCaption(app, atHeight: 60, "the chat's place, without reopening the project") else { return }
+        XCTAssertEqual(app.buttons["native-editor-save"].label, "Save changes", "the chat's edit is there to save")
+    }
+
+    /// The caption drawn on the canvas stands at `height` percent of the frame. Its frame is the whole canvas, so its
+    /// place is read from its value.
+    @discardableResult
+    private func assertCaption(_ app: XCUIApplication, atHeight height: Int, _ message: String) -> Bool {
+        let caption = app.descendants(matching: .any)["native-editor-preview-caption_cue-native-caption-0"].firstMatch
+        XCTAssertTrue(caption.waitForExistence(timeout: 20), "the caption is on the canvas")
+        let placed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "position 50%, \(height)%"), object: caption)
+        let result = XCTWaiter.wait(for: [placed], timeout: 30)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "KRI-1844 caption at \(height)%"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertEqual(result, .completed, "\(message): the caption reads \(String(describing: caption.value))")
+        return result == .completed
+    }
+
     private func sendWithTheSheetOpen(suggestions: [String: String]) {
         let app = launchEditorWithHistory(extra: suggestions)
         defer { app.terminate() }

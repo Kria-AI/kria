@@ -37,10 +37,10 @@ from app.pipeline.phone_cut_effects import (
     CutBlocked,
     ResolvedCut,
     fits,
-    resolve_cut,
     with_takes,
     without_takes,
 )
+from app.pipeline.phone_loops import resolve, with_music_faded
 from app.pipeline.scene_doc import CANVAS_H, CANVAS_W
 from app.schemas.effect_group import MAX_GROUPS, VERSION, EffectGroup
 from app.services import effect_groups, scene_placement
@@ -77,11 +77,6 @@ _WORDS: dict[str, tuple[str, str, str]] = {
         "The two clips are no longer next to each other, so the effect is off.",
         "İki klip artık yan yana değil, bu yüzden efekt kapalı.",
         "Die beiden Clips liegen nicht mehr nebeneinander, deshalb ist der Effekt aus.",
-    ),
-    "landscape": (
-        "Cut effects only work in a vertical video for now.",
-        "Kesme efektleri şimdilik yalnızca dikey videolarda çalışır.",
-        "Schnitteffekte funktionieren vorerst nur in Videos im Hochformat.",
     ),
     "transition": (
         "There's a transition here already. Remove it to use a cut effect.",
@@ -162,6 +157,31 @@ _WORDS: dict[str, tuple[str, str, str]] = {
     ),
     # What a draft revision is called.
     "added": ("Added a cut effect", "Kesme efekti eklendi", "Schnitteffekt hinzugefügt"),
+    # KRI-1831: the loop.
+    "loop_moved": (
+        "The video starts or ends with another clip now, so the original end plays.",
+        "Video artık başka bir kliple başlıyor ya da bitiyor, bu yüzden özgün son oynuyor.",
+        "Das Video beginnt oder endet jetzt mit einem anderen Clip. Das ursprüngliche Ende läuft.",
+    ),
+    "end_fade": (
+        "The video fades to black at the end. Remove the fade to loop it.",
+        "Video sonda siyaha dönüyor. Döngü için önce bunu kaldır.",
+        "Das Video wird am Ende schwarz. Entferne das Ausblenden für eine Schleife.",
+    ),
+    "colour_effect": (
+        "A colour effect plays at the start or the end, so a loop would flash. Remove it first.",
+        "Başta ya da sonda bir renk efekti var, döngüde parlama olurdu. Önce onu kaldır.",
+        "Am Anfang oder Ende liegt ein Farbeffekt, die Schleife würde blitzen. "
+        "Entferne ihn zuerst.",
+    ),
+    "opening_closes_loop": (
+        "Your opening already leads from the last shot to the first. There is nothing to make.",
+        "Açılışın zaten son çekimden ilk çekime geçiyor. Yapılacak bir şey yok.",
+        "Deine Eröffnung führt schon von der letzten zur ersten Aufnahme. Es gibt nichts zu tun.",
+    ),
+    "loop_added": ("Added a loop", "Döngü eklendi", "Schleife hinzugefügt"),
+    "loop_changed": ("Changed the loop", "Döngü değiştirildi", "Schleife geändert"),
+    "loop_removed": ("Removed the loop", "Döngü kaldırıldı", "Schleife entfernt"),
     "changed": ("Changed a cut effect", "Kesme efekti değiştirildi", "Schnitteffekt geändert"),
     "removed": ("Removed a cut effect", "Kesme efekti kaldırıldı", "Schnitteffekt entfernt"),
 }
@@ -214,7 +234,7 @@ def cut_groups(groups: Iterable[Group]) -> list[Group]:
     return [
         group
         for group in groups
-        if effect_groups.known(group) and group["placement"]["type"] == "cut"
+        if effect_groups.known(group) and group["placement"]["type"] in ("cut", "loop")
     ]
 
 
@@ -252,7 +272,7 @@ def states(
             found.append(CutEffectState(group["id"], "bypassed"))
             continue
         try:
-            cut = resolve_cut(
+            cut = resolve(
                 recipe,
                 group["placement"],
                 taken=[state.cut for state in found if state.cut],
@@ -371,9 +391,10 @@ def stage_save(
 
 def _plays(groups: list[Group]) -> list[tuple[Any, ...]]:
     return [
-        (group["id"], group["placement"], group["active_take_id"])
+        (group["id"], group["placement"], group.get("active_take_id"))
         for group in cut_groups(groups)
-        if group.get("active_take_id") and not group["placement"]["bypassed"]
+        if not group["placement"]["bypassed"]
+        and (group.get("active_take_id") or group["placement"].get("sound") == "fade")
     ]
 
 
@@ -431,7 +452,13 @@ def compiled(job: Any, variant: dict[str, Any], recipe: EditRecipeV2) -> Compile
         for state in found
         if state.state == "playing"
     ]
-    return Compiled(with_takes(recipe, played), recipe, found)
+    made = with_takes(recipe, played)
+    fades = {g["id"] for g in cut_groups(groups) if g["placement"].get("sound") == "fade"}
+    if any(
+        state.group_id in fades and state.state in ("playing", "placeholder") for state in found
+    ):
+        made = with_music_faded(made)
+    return Compiled(made, recipe, found)
 
 
 def _blocked(job: Any, variant: dict[str, Any], *, supported: bool) -> str | None:
