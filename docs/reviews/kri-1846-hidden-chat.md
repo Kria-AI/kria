@@ -37,7 +37,9 @@ What is left: the transcript's lazy stack had not built its newest rows, with th
 swipes nor a trip to the home screen made it. Why is not known. The log does not reach back to the moment the chat
 went white, and a `chat.blankViewport` line from before it would be gone too. The steps the log shows (a clip added
 online, away, back without a connection, a second clip, the "Connection interrupted" card, away, back, swipes, "View
-question") stay drawn on the iOS 26.5 simulator, in two variants. So that case stays open, and KRI-1846 with it.
+question") stay drawn on the iOS 26.5 simulator, in two variants. On iOS 27.2 (GitHub run 52135192210, iPhone 14
+simulator) 863 random orders of the things that move the chat and five shorter UI replays stay drawn as well. So that
+case stays open, and KRI-1846 with it.
 
 ## The fix
 
@@ -75,4 +77,5 @@ iPhone 17e simulator, iOS 26.5, offline fixtures.
 |---|---|
 | FM12 test, old rule for hiding the chat, new watch | fails: the message is not shown, the chat area has no ink at all for the 3 s it is watched, and the watch reports it (`chat.blankViewport` 1) |
 | FM12 test, fixed | passes, watch silent |
+| The same reopening on iOS 27.2, code before the fix (run 52135192210) | white, and it stays white through 5 s, swipes, the add-footage sheet, the keyboard and the home screen, while the app counts a row on screen |
 | Same steps without adding a clip, old code | rows come from the saved transcript: not white. The kept thread is what makes the difference |
