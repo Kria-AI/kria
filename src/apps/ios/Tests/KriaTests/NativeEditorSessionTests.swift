@@ -3743,6 +3743,49 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertFalse(session.timelineItems.contains { $0.id == "opening-title" })
     }
 
+    /// KRI-1844 phone test (TestFlight 2273): the chat moved a Talking video's captions up, and the Editor then drew
+    /// "Ne önemli, ne önemli?" on one row where the finished video shows "Ne önemli, ne" and then "önemli?". The words, the
+    /// look and the chat's draft are that video's; the times are squeezed into the test take's one second. The preview must
+    /// show the saved video's pieces as it opens, once the chat's edit is staged, and after the Save.
+    func testAPhoneTalkingPreviewShowsTheSavedVideosCaptionPiecesThroughAChatEditAndASave() async throws {
+        func word(_ text: String, _ start: Double, _ end: Double) -> JSONValue {
+            .object(["text": .string(text), "start_s": .number(start), "end_s": .number(end)])
+        }
+        let look: [String: JSONValue] = ["alignment": .string("center"), "stroke_color": .string("#000000"),
+            "max_width_frac": .number(0.68), "position_x_frac": .number(0.5), "position_y_frac": .number(0.86)]
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, captions: [
+            "caption_cues": .array([.object(["id": .string("native-caption-5"), "text": .string("Ne önemli, ne önemli?"),
+                "start_s": .number(0.1), "end_s": .number(0.9),
+                "words": .array([word("Ne", 0.1, 0.25), word("önemli,", 0.25, 0.47), word("ne", 0.56, 0.65), word("önemli?", 0.65, 0.9)])])]),
+            "caption_editor_style": .object(look), "caption_size_px": .number(78), "caption_stroke_width": .number(6),
+            "voiceover_caption_font": .string("TikTok Sans Bold"), "voiceover_caption_style": .string("sentence"),
+        ])
+        func pieces() -> [String] {
+            (session.displayedSourcePreviewRecipe?.textLayers ?? []).filter { $0.id.hasPrefix("caption-") }
+                .sorted { $0.start < $1.start }.map { $0.runs.map(\.text).joined(separator: " ") }
+        }
+        let saved = ["Ne önemli, ne", "önemli?"]
+        XCTAssertEqual(pieces(), saved, "as the Editor opens")
+
+        // The server's draft for "Altyazıları biraz yukarı taşı" holds only the key the chat changed (`patch_caption_line`).
+        fake.draftSnapshot = DraftSnapshot(draftID: "d2", itemID: "item", variantKey: "variant", draftRevision: 2, snapshotHash: "h2", etag: "e2",
+            baseJobID: fake.draftSnapshot.baseJobID, baseGenerationID: "generation-1",
+            snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": .string("generation-1"),
+                "caption_meta": .object(["appearance": .object(["position_y_frac": .number(0.81)])])])],
+            canUndo: true, createdAt: .now)
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(session.document.captionMeta["appearance"], .object(look.merging(["position_y_frac": .number(0.81)]) { $1 }),
+                       "only the height changes, as the Save merges it")
+        XCTAssertEqual(pieces(), saved, "with the chat's edit staged")
+
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
+            sections: EditorCommitSections(textElements: false, captionMeta: true, timeline: false, mix: false),
+            revisionNumber: nil, revisionHash: nil, expectedDuration: nil)
+        await session.save()
+        XCTAssertEqual(fake.commitCount, 1)
+        XCTAssertEqual(pieces(), saved, "after the Save")
+    }
+
     /// `talkingCutaways`: KRI-719 receipt `cutaways` rows; the footage clip "street" (istanbul.mp4) joins the pool
     /// as clip 1 and the variant carries a `phone_talking_multi_clip` receipt with "source" as the one speaker.
     /// `visualPhotos` (KRI-1615): her Visuals library, one ready photo per storage path; a `true` photo's bytes are on
@@ -3760,7 +3803,8 @@ final class NativeEditorSessionTests: XCTestCase {
                                             visualScenes: [String] = [],
                                             sceneLengths: [Double]? = nil,
                                             cutout: Bool = false,
-                                            takeColor: UIColor? = nil) async throws -> (NativeEditorSession, EditorCommitSpy) {
+                                            takeColor: UIColor? = nil,
+                                            captions: [String: JSONValue] = [:]) async throws -> (NativeEditorSession, EditorCommitSpy) {
         let threadID = UUID(), jobID = UUID()
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
         var visuals: [CreationVisual] = []
@@ -3852,6 +3896,7 @@ final class NativeEditorSessionTests: XCTestCase {
                 "overlays": .bool(lanesEditable), "sfx": .bool(lanesEditable)].merging(introStyles ? ["intro_styles": .bool(true)] : [:]) { $1 }),
             "caption_cues": .array([.object(["text": .string("Number three"), "start_s": .number(0.2), "end_s": .number(0.9)])]),
         ]
+        variant.merge(captions) { $1 }
         if title {
             // As the status route serves it: the title row, then the caption mirrors.
             variant["text_elements"] = .array([
@@ -4269,6 +4314,98 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertTrue(rebuilt, "flag off: the Save rebuilds the preview (state \(session.sourcePreviewState))")
     }
 
+    // MARK: KRI-1849 — a Save that rebuilds the preview holds its last frame
+    //
+    // Ways this goes wrong (written before the fix):
+    // 1. A Save whose preview cannot be kept (flag off; a song, narration, base video or phone talking in the edit)
+    //    clears the preview, and when the saved video cannot stand in (an edit made while it rendered, a staged chat
+    //    edit) the canvas shows the light loading poster for the whole rebuild: the 10+ s "white preview".
+    // 2. The held frame is shown with nothing saying it is the previous version.
+    // 3. The held frame never goes away: no rebuild starts, or the rebuild finishes and the old picture stays on top.
+    // 4. The held frame covers the saved video where that video could have played (a clean Save), hiding the result.
+    // 5. Nothing was on screen yet (no admitted frame): something other than today's poster shows.
+    // 6. A follow-up edit made while the video rendered is lost by the rebuild.
+
+    /// The canvas's sampled branches: a picture (live, previous or staged) or "Preparing preview" over the poster.
+    private static func canvasIsBlank(_ session: NativeEditorSession) -> Bool {
+        let showsPicture = session.player != nil && (session.canDisplayCurrentPlayer || session.isShowingPreviousPreview
+            || session.isShowingVersionBeforeStagedEdit)
+        return session.sourcePreviewState == .preparing && !showsPicture
+    }
+
+    /// The canvas reports the live preview's frame (the surface's own callback), as it does on screen: once the item
+    /// is ready and the preview has a ticket to show. A report the preview already took is simply not taken twice.
+    /// A text edit updates the live item in place, and its frame counts only once the paused still for it is drawn.
+    private static func showLivePreviewFrame(_ session: NativeEditorSession) async throws {
+        session.beginPreviewPresentation()
+        // Waiting for the still lets a rebuild start, which takes the ticket back until it settles: look again after it.
+        for _ in 0..<250 {
+            if session.player?.currentItem?.status == .readyToPlay, session.admissiblePreviewDisplayTicket != nil {
+                await session.finishScrubFramesForTesting()
+                if session.player?.currentItem?.status == .readyToPlay, session.admissiblePreviewDisplayTicket != nil { break }
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket, "setup: the live preview is on screen")
+        session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket)
+        XCTAssertFalse(session.isPreparingCurrentPreview, "setup: the frame on screen is the current preview's")
+    }
+
+    /// 1, 2, 3, 6: an edit made while the Save's video rendered keeps the saved video from standing in. The rebuild
+    /// holds the last frame under "Updating preview" from the first moment, then the new preview takes over.
+    func testASaveThatRebuildsThePreviewHoldsTheLastFrameInsteadOfThePoster() async throws {
+        let (session, _, published) = try await Self.keepPreviewSession(keep: false)
+        try await Self.showLivePreviewFrame(session)
+        defer { session.endPreviewPresentation() }
+
+        await session.save()
+        XCTAssertEqual(session.saveState, .previewPending, "setup: the Save committed and waits for its video")
+        session.updateTextContent(id: Self.keepTextID, content: "LISBON TONIGHT")
+        XCTAssertTrue(session.hasUnsavedChanges, "setup: a follow-up edit while the video renders")
+        // The edit reaches the canvas before the Save's video lands.
+        try await Self.showLivePreviewFrame(session)
+        let builds = session.sourcePreviewBuildCountForTesting
+        var blanked = false
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        blanked = blanked || Self.canvasIsBlank(session)
+        XCTAssertEqual(session.previousPreviewPresentation?.status, .updating,
+                       "the last frame stays, saying it is the previous version")
+
+        let rebuilt = await waitUntil(timeout: .seconds(10)) {
+            blanked = blanked || Self.canvasIsBlank(session)
+            return session.sourcePreviewBuildCountForTesting - builds == 1 && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(rebuilt, "the preview rebuilds once (state \(session.sourcePreviewState))")
+        XCTAssertFalse(blanked, "no moment of the rebuild shows the loading poster")
+        let handedOver = await waitUntil(timeout: .seconds(5)) { session.previousPreviewPresentation == nil }
+        XCTAssertTrue(handedOver, "the held frame gives way to the new preview")
+        XCTAssertTrue(session.canDisplayCurrentPlayer)
+        XCTAssertEqual(session.document.textElements.map(\.text), ["LISBON TONIGHT"], "the follow-up edit survives the rebuild")
+    }
+
+    /// 4: a clean Save with the flag off shows its own video at once, as before; no old frame covers it.
+    func testACleanSaveStillShowsTheSavedVideoRatherThanTheOldFrame() async throws {
+        let (session, _, published) = try await Self.keepPreviewSession(keep: false)
+        try await Self.showLivePreviewFrame(session)
+        defer { session.endPreviewPresentation() }
+
+        await session.save()
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+
+        XCTAssertNil(session.previousPreviewPresentation, "the saved video is the picture, not the previous frame")
+        XCTAssertTrue(session.canDisplayCurrentPlayer, "the saved video may stand in while the preview rebuilds")
+        XCTAssertFalse(Self.canvasIsBlank(session))
+    }
+
+    /// 5: with no frame on screen yet there is nothing to hold; the rebuild looks as it always has.
+    func testASaveWithNoFrameOnScreenHoldsNothing() async throws {
+        let (session, _, published) = try await Self.keepPreviewSession(keep: false)
+        await session.save()
+        session.updateTextContent(id: Self.keepTextID, content: "LISBON TONIGHT")
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        XCTAssertNil(session.previousPreviewPresentation, "no admitted frame: nothing is held")
+    }
+
     /// Same content but a newer draft revision: the document's revision stamp (what Save sends) would go stale, so it rebuilds.
     func testNewerDraftRevisionWithIdenticalContentIsNotSkipped() async throws {
         for kind in [HydratingProject.phoneTalking, .narrated, .voiceover] {
@@ -4618,6 +4755,33 @@ final class NativeEditorSessionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertEqual(kept, "generation-2", "the next open starts from the newer cut")
+    }
+
+    /// KRI-1844 phone test: the open from the phone read the saved video again but not the chat's draft, and nobody asked for
+    /// it a second time. The chat's edit has to arrive on its own once that read works.
+    func testAChatEditTheRevalidationCouldNotReadArrivesWithoutReopening() async throws {
+        let c = try await Self.diskCandidate(wording: true)
+        await c.open(c.newSession())
+        // The chat then changed the words, in its draft only: nothing was rendered.
+        var row = try XCTUnwrap(Self.textRow.objectValue)
+        row["text"] = .string("from chat")
+        let generation = try XCTUnwrap(c.fake.authoritativeVariant?["render_generation_id"])
+        c.fake.draftSnapshot = DraftSnapshot(draftID: "chat", itemID: "item", variantKey: "variant", draftRevision: 2, snapshotHash: "chat", etag: "chat",
+            baseJobID: c.jobID.uuidString, baseGenerationID: generation.stringValue,
+            snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": generation, "text_elements": .array([.object(row)])])],
+            canUndo: true, createdAt: .now)
+        c.fake.draftError = .offline
+        let reopened = c.newSession(bound: .milliseconds(100))
+        reopened.refreshRetryDelays = [.milliseconds(100)]
+        let draftsBefore = c.fake.draftCallCount
+        await c.open(reopened)
+        XCTAssertEqual(reopened.document.textElements.map(\.text), ["from the server"], "the open shows the video the phone had")
+        let refused = await waitUntil(timeout: .seconds(10)) { c.fake.draftCallCount > draftsBefore }
+        XCTAssertTrue(refused, "the revalidation asked for the chat's draft: \(c.requestsByRoute)")
+        c.fake.draftError = nil
+        let landed = await waitUntil(timeout: .seconds(10)) { reopened.document.textElements.map(\.text) == ["from chat"] }
+        XCTAssertTrue(landed, "the chat's edit arrives without reopening: \(c.requestsByRoute)")
+        XCTAssertTrue(reopened.hasUnsavedChanges, "and is there to save")
     }
 
     func testDiskFirstOpenOfflineRevalidatesWhenTheServerAnswers() async throws {
@@ -8323,6 +8487,43 @@ final class NativeEditorSessionTests: XCTestCase {
         }
     }
 
+    func testP11OnlyATalkingEditOnThePhoneCanHaveAJoke() {
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.captionVisuals)
+        for (archetype, destination, can) in [("subtitled", "device", true), ("talking_head", "device", false), ("narrated", "device", false),
+                                              ("subtitled", "cloud", false)] {
+            session.configureClipAudioForTesting(variant: ["resolved_archetype": .string(archetype), "render_destination": .string(destination)],
+                                                 pinnedNarrationPresent: nil, resolvedNarration: nil)
+            XCTAssertEqual(session.isTalkingEdit, can, "\(archetype) \(destination)")
+        }
+    }
+
+    /// P10 (KRI-1826): a deleted joke clip left its sound playing in the editor until the next Save.
+    func testP10DeletingAJokeClipTakesItsSoundWithItInOneUndoStep() {
+        func row(_ id: String, _ group: String?) -> EditorTimedEffect {
+            EditorTimedEffect(id: id, startS: 0, endS: 1, raw: group.map { ["effect_group_id": .string($0)] } ?? [:])
+        }
+        var draft = NativeEditorUITestFixtures.captionVisuals
+        var document = EditorDocument(snapshot: draft.serverSnapshot)
+        document.mediaOverlays = [row("joke", "punchline:cut-1"), row("moment", "fx-1")]
+        document.soundEffects = [row("cue", "punchline:cut-1"), row("other-joke", "punchline:cut-2"), row("moment-sound", "fx-1"), row("hers", nil)]
+        draft.serverSnapshot = document.encodeSnapshot()
+        let session = NativeEditorSession(draft: draft)
+        let cue = EditorDeletion(kind: "sound_effect", id: "cue")
+
+        XCTAssertTrue(session.deleteSelection(.init(kind: .mediaOverlay, id: "joke")))
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["moment"])
+        XCTAssertEqual(session.document.soundEffects.map(\.id), ["other-joke", "moment-sound", "hers"], "only the joke's own sound leaves")
+        XCTAssertEqual(session.document.deletions, [.init(kind: "media_overlay", id: "joke"), cue])
+
+        session.undo()
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["joke", "moment"])
+        XCTAssertEqual(session.document.soundEffects.map(\.id), ["cue", "other-joke", "moment-sound", "hers"], "one Undo brings both back")
+        XCTAssertTrue(session.document.deletions.isEmpty)
+
+        XCTAssertTrue(session.deleteSelection(.init(kind: .mediaOverlay, id: "moment")))
+        XCTAssertEqual(session.document.soundEffects.count, 4, "a card that is no joke leaves every sound")
+    }
+
     func testDeletingUnsavedAdditionDoesNotSendServerDeletionIntent() {
         var draft = NativeEditorUITestFixtures.captionVisuals
         draft.serverSnapshot["editor_capabilities"] = .object(["music": .bool(true)])
@@ -9802,6 +10003,9 @@ final class NativeEditorSessionTests: XCTestCase {
         let older = try XCTUnwrap(edit.fake.authoritativeVariant)
         try await publish(edit)
         await pollAdopts(edit)
+        // A reload gives way to a newer preview build, so the one the publication started has to be up first.
+        let ready = await waitUntil(timeout: .seconds(15)) { edit.session.sourcePreviewState == .ready }
+        XCTAssertTrue(ready, "setup: the preview of the published video is up (\(edit.session.sourcePreviewState))")
         // The reload's read reached a server replica, or left the server, before the publication.
         edit.fake.editorVariantScript = [.success(older)]
         XCTAssertTrue(edit.session.reloadLatestAfterPreviewConflict(APIError.baselineConflict), "setup: the reload starts")
@@ -12391,7 +12595,19 @@ final class EditorCommitSpy: KriaAPIClient {
         if let draftError { throw draftError }
         return draftSnapshot
     }
-    func writeDraft(threadID: UUID, snapshot: [String: JSONValue], expectedRevision: Int, etag: String) async throws -> DraftSnapshot { throw APIError.unsupported }
+    /// KRI-1817: true stores a written draft as the next head, as the server does.
+    var storesDrafts = false
+    private(set) var writtenDrafts: [[String: JSONValue]] = []
+    func writeDraft(threadID: UUID, snapshot: [String: JSONValue], expectedRevision: Int, etag: String) async throws -> DraftSnapshot {
+        guard storesDrafts else { throw APIError.unsupported }
+        guard expectedRevision == draftSnapshot.draftRevision, etag == draftSnapshot.etag else { throw APIError.conflict }
+        writtenDrafts.append(snapshot)
+        let head = draftSnapshot
+        draftSnapshot = DraftSnapshot(draftID: head.draftID + "+", itemID: head.itemID, variantKey: head.variantKey, draftRevision: head.draftRevision + 1,
+            snapshotHash: head.snapshotHash + "+", etag: head.etag + "+", baseJobID: head.baseJobID, baseGenerationID: head.baseGenerationID,
+            snapshot: snapshot, canUndo: true, createdAt: .now, headCurrent: head.headCurrent)
+        return draftSnapshot
+    }
     func openJobInEditor(jobID: UUID) async throws -> OpenInEditorResponse {
         openCallCount += 1
         openedJobID = jobID

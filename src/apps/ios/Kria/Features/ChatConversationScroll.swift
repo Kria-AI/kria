@@ -248,7 +248,13 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             visibleRows.stopWatching()
             blankWatch.stop()
         }
-        .kriaScrollEdgeFade(length: ScrollEdgeFadeMetrics.ChatPaperScrim.height, aboveBottomInset: true, paperBottomScrim: true)
+        .kriaScrollEdgeFade(length: ScrollEdgeFadeMetrics.ChatPaperScrim.height, paperBottomScrim: true) { covered in
+            #if DEBUG
+            PerfCounters.shared.increment("chat.\(surface.rawValue).coverMeasured")
+            PerfCounters.shared.raise("chat.\(surface.rawValue).coverOverRows", to: Int(covered))
+            #endif
+            watchBlank { $0.coveredHeight = covered }
+        }
         .overlay(alignment: .bottom) {
             ZStack {
                 if !followsLatest {
@@ -346,7 +352,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         blankWatch.startTimer(arm: arm) { reportBlankViewport() }
     }
 
-    /// The chat shows no row: count it for UI tests and the bench, and leave one line a phone's diagnostics carry.
+    /// The chat shows no row, or only faint ones: count it for UI tests and the bench, and leave one line a phone's diagnostics carry.
     private func reportBlankViewport() {
         Perf.event("chat.blankViewport")
         let fields = blankWatch.fields(surface: surface, followsLatest: followsLatest, budgetLeft: heightFollows.left)
@@ -541,13 +547,17 @@ enum ChatLayoutTrigger: String {
 }
 
 /// KRI-1846: decides when the transcript is blank: loaded, with content, no row on screen for 300 ms, while the reader
-/// is not swiping it and nothing covers it. Each blank stretch (until a row is on screen again) is reported once.
+/// is not swiping it and the editor does not hide it. Rows that are on screen but lie under the paper behind the composer
+/// count as blank too: they are drawn at 14% strength (TestFlight 2273), and a count of rows on screen calls that fine.
+/// Each blank stretch (until a readable row is on screen again) is reported once.
 ///
 /// A class outside SwiftUI's state, like `HeightFollowBudget`: it is fed from scroll callbacks that fire every frame of
 /// a swipe, and redrawing the transcript for each would cost what the KRI-1239 loop cost. The view owns the clock: an
 /// update that makes the chat look blank returns an arm, and the view asks again with that arm 300 ms later.
 final class ChatBlankViewportWatch {
     static let threshold: Duration = .milliseconds(300)
+    /// The paper may reach this far (pt) over the rows, about one line, before the chat counts as hidden.
+    static let coverTolerance: CGFloat = 24
 
     struct State: Equatable {
         var isLoaded = false
@@ -557,6 +567,8 @@ final class ChatBlankViewportWatch {
         var visibleRows = 0
         var userIsScrolling = false
         var isCovered = false
+        /// How far (pt) the paper behind the composer reaches over the rows. 0 when it is where it belongs.
+        var coveredHeight: CGFloat = 0
     }
 
     struct Layout: Equatable {
@@ -575,15 +587,18 @@ final class ChatBlankViewportWatch {
     var trigger = ChatLayoutTrigger.none
 
     var looksBlank: Bool {
-        state.isLoaded && state.rowCount > 0 && state.contentHeight > 0 && state.visibleRows == 0 && !state.userIsScrolling && !state.isCovered
+        state.isLoaded && state.rowCount > 0 && state.contentHeight > 0 && !showsARow && !state.userIsScrolling && !state.isCovered
     }
+
+    /// A row is on screen and nothing pale lies over the transcript.
+    private var showsARow: Bool { state.visibleRows > 0 && state.coveredHeight <= Self.coverTolerance }
 
     /// Applies a change. Returns the new arm when this change made the transcript start to look blank, nil otherwise.
     func update(_ change: (inout State) -> Void) -> Int? {
         let wasBlank = looksBlank
         change(&state)
         // A row on screen ends the stretch; a swipe or the editor covering it does not.
-        if state.visibleRows > 0 { reportedThisStretch = false }
+        if showsARow { reportedThisStretch = false }
         guard looksBlank, !wasBlank else { return nil }
         arm &+= 1
         return arm
@@ -618,6 +633,6 @@ final class ChatBlankViewportWatch {
         return ["surface": surface.rawValue, "trigger": trigger.rawValue, "height": points(state.contentHeight),
                 "offset": points(layout.offset), "viewport": points(layout.viewport), "inset": points(layout.bottomInset),
                 "follows": followsLatest ? "1" : "0", "budget": String(budgetLeft), "rows": String(state.rowCount),
-                "visible": String(state.visibleRows)]
+                "visible": String(state.visibleRows), "covered": points(state.coveredHeight)]
     }
 }

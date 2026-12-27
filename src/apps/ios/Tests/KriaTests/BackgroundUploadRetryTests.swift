@@ -11,6 +11,27 @@ import UIKit
     override func setUp() { super.setUp(); UploadRetryProtocol.beginTest() }
     override func tearDown() { UploadRetryProtocol.endTest(); super.tearDown() }
 
+    // MARK: KRI-1924 places in the chat
+
+    /// A photo place saved as "before the first message" (`-1`) by an older version is dropped at launch, so the photo
+    /// gets a new one. Places of uploads that are gone are not kept.
+    func testUnusableChatPlacesAreDroppedAtLaunch() throws {
+        let key = "kria.test.places.\(UUID().uuidString)", project = UUID().uuidString
+        let photos = [project: ["top": MontagePhotoAnchor(rowID: "upload-a", afterSequence: -1, localOrder: 1),
+                                "kept": MontagePhotoAnchor(rowID: "upload-b", afterSequence: 4, localOrder: 2)]]
+        let gone = ChatPendingUpload(id: UUID(), afterSequence: 4, localOrder: 1)
+        UserDefaults.standard.set(try JSONEncoder().encode(photos), forKey: key + ".montage-photo-anchors")
+        UserDefaults.standard.set(try JSONEncoder().encode([gone.id: gone]), forKey: key + ".chat-upload-anchors")
+        defer { for suffix in [".montage-photo-anchors", ".chat-upload-anchors"] { UserDefaults.standard.removeObject(forKey: key + suffix) } }
+        let configuration = UploadRetryProtocol.configuration()
+        let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
+
+        let coordinator = BackgroundUploadCoordinator(api: api, defaultsKey: key, sessionConfiguration: configuration, backgroundActivity: RecordingBackgroundActivityAssertion())
+
+        XCTAssertEqual(coordinator.montagePhotoAnchors, [project: ["kept": MontagePhotoAnchor(rowID: "upload-b", afterSequence: 4, localOrder: 2)]])
+        XCTAssertNil(coordinator.chatUploadAnchor(gone.id))
+    }
+
     // MARK: KRI-300 capture-context cleanup
 
     private func visualCoordinator(attach: Bool) throws -> (BackgroundUploadCoordinator, UUID, URL, () -> Void) {
