@@ -10551,6 +10551,44 @@ def _guided_v2_layouts(
     return segment_layout, layout_by_media_id
 
 
+def phone_clip_rows_say_their_mute(
+    job: Job, variant: dict, payload: EditorCommitRequest
+) -> EditorCommitRequest:
+    """KRI-1923: a phone Save's clip rows say the whole mute state of each clip.
+
+    The phone sends every row back as `_guided_v2_slot_rows` gave it, so a muted clip always
+    carries `muted: true` (a split copies it onto both halves). A row without the key is a heard
+    clip: its Undo restores the row as it was before the mute. `build_guided_segments` reads a
+    missing key as "keep the saved mute", which the server's own callers (chat, craft) rely on,
+    so only this route turns the omission into an explicit `muted: false`, and only on rows
+    whose saved clip (or the clip a new half was split from) is muted.
+    """
+    if payload.timeline_slots is None or variant.get("resolved_archetype") != "guided_story":
+        return payload
+    revision = _guided_v2_revision(job, variant)
+    if revision is None:
+        return payload
+    saved_muted = {
+        str(segment.get("segment_id"))
+        for segment in revision.get("segments") or []
+        if isinstance(segment, dict) and segment.get("source_audio_muted")
+    }
+    saved_ids = {str(segment.get("segment_id")) for segment in revision.get("segments") or []}
+    if not saved_muted:
+        return payload
+
+    def was_muted(slot: TimelineSlotEdit) -> bool:
+        if slot.slot_id is not None and str(slot.slot_id) in saved_ids:
+            return str(slot.slot_id) in saved_muted
+        return slot.parent_segment_id is not None and str(slot.parent_segment_id) in saved_muted
+
+    slots = [
+        slot.model_copy(update={"muted": False}) if slot.muted is None and was_muted(slot) else slot
+        for slot in payload.timeline_slots
+    ]
+    return payload.model_copy(update={"timeline_slots": slots})
+
+
 def _guided_v2_slot_rows(
     revision: dict,
     segment_layout: Callable[[dict[str, Any]], Literal["fullscreen", "supporting_card"]],

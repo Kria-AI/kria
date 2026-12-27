@@ -148,6 +148,7 @@ from app.routes.generative_jobs import (
     persist_variant_caption_style,
     persist_variant_captions,
     persist_variant_captions_enabled,
+    phone_clip_rows_say_their_mute,
     prepare_editor_commit,
     require_editable_variant,
     require_editor_clock_reader,
@@ -8272,6 +8273,7 @@ async def _editor_commit_item(
     if body.base_generation != variant_render_baseline(locked_variant):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="baseline_conflict")
     require_editor_clock_reader(locked_job, locked_variant)
+    body = phone_clip_rows_say_their_mute(locked_job, locked_variant, body)
     groups = await _groups_after_save(db, item, locked_job, locked_variant, body, owner_id=user.id)
     initial_deletions = list(body.deletions)
     if is_empty_editor_variant(locked_variant) and any(
