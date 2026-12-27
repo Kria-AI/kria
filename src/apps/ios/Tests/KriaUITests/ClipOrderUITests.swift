@@ -595,7 +595,9 @@ final class ClipOrderUITests: XCTestCase {
         XCTAssertTrue(stage.waitForExistence(timeout: 20), "the same card comes back")
         XCTAssertTrue(app.buttons["Create this video"].waitForExistence(timeout: 5))
         XCTAssertTrue(wait("exists == false", on: hidden, timeout: 5))
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "direction-stage").count, 1, "one card, not two")
+        // `direction-stage` is on the card's container, so SwiftUI also gives it to each control inside: count the card's own
+        // button instead, of which each create card has exactly one.
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "Create this video")).count, 1, "one card, not two")
         attach(app, "The create card is back after a lost Undo answer")
     }
 
