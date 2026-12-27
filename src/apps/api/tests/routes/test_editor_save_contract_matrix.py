@@ -67,6 +67,7 @@ from tests.routes._editor_save_matrix import (
     talking_segment_save,
     title_edit_lane,
     visual_delete_save,
+    visual_delete_text_save,
     visual_delete_voice_save,
     visual_kind_save,
 )
@@ -357,6 +358,29 @@ def _visuals_left(*gone: str) -> Callable[[Outcome], None]:
         saved = outcome.variant["visual_blocks"] or []
         assert saved == [row for row in outcome.value if row["id"] not in gone]
         json.dumps(outcome.job.assembly_plan["variants"])
+
+    return check
+
+
+def _voiceover_visuals_left(*gone: str) -> Callable[[Outcome], None]:
+    """The phone gets exactly the surviving photos, and the Save never became a text edit."""
+
+    def check(outcome: Outcome) -> None:
+        _visuals_left(*gone)(outcome)
+        assert outcome.prep["sections"]["text_elements"] is False
+        assert not outcome.variant.get("text_elements_user_edited")
+        assert not outcome.variant.get("sound_effects")
+        tracks = {track.id: track.clips for track in outcome.recipe.tracks}
+        assert len(tracks.get("editor-media", ())) == len(outcome.variant["visual_blocks"] or [])
+
+    return check
+
+
+def _texts_left(*gone: str, edited: bool) -> Callable[[Outcome], None]:
+    def check(outcome: Outcome) -> None:
+        saved = {row["id"] for row in outcome.variant["text_elements"]}
+        assert saved == {row["id"] for row in outcome.value} - set(gone)
+        assert bool(outcome.variant["text_elements_user_edited"]) is edited
 
     return check
 
@@ -1069,6 +1093,46 @@ ROWS: list[Row] = [
         )
         for archetype in ("narrated", "subtitled")
     ],
+    *[
+        Row(
+            f"voiceover-montage-{name}",
+            "unit",
+            Expect(ok=True, check=_voiceover_visuals_left("gone")),
+            run=lambda monkeypatch, options=options: visual_delete_voice_save(
+                monkeypatch, "voiceover", **options
+            ),
+        )
+        for name, options in {
+            "visual-delete-one-of-two": {},
+            "visual-delete-one-lane-omitted": {"send_lane": False},
+            "visual-delete-only-one": {"stored": ("gone",)},
+            "visual-and-sound-deleted-together": {"with_sound": True},
+        }.items()
+    ],
+    Row(
+        "voiceover-montage-visual-delete-with-new-text-refused",
+        "unit",
+        Expect(ok=False, status=422, error_contains="text_elements isn't supported"),
+        run=lambda monkeypatch: visual_delete_voice_save(monkeypatch, "voiceover", add_text=True),
+    ),
+    Row(
+        "visual-delete-leaves-loose-texts-alone",
+        "unit",
+        Expect(ok=True, check=_texts_left(edited=False)),
+        run=lambda monkeypatch: visual_delete_text_save(monkeypatch, "gone"),
+    ),
+    Row(
+        "visual-delete-takes-its-own-text",
+        "unit",
+        Expect(ok=True, check=_texts_left("card-text", edited=True)),
+        run=lambda monkeypatch: visual_delete_text_save(monkeypatch, "stays"),
+    ),
+    Row(
+        "visual-delete-with-a-removed-linked-text",
+        "unit",
+        Expect(ok=True, check=_texts_left("removed-text", edited=True)),
+        run=lambda monkeypatch: visual_delete_text_save(monkeypatch, "gone", hidden_link=True),
+    ),
     *[_visual_kind_row(kind, near) for kind in VISUAL_KINDS for near in VISUAL_NEIGHBOURS],
     Row(
         "visual-delete-lane-closed",
