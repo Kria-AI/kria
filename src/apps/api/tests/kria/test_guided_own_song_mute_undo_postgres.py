@@ -160,18 +160,80 @@ def test_7_undo_of_raising_one_clip_while_the_sound_is_off_unmutes_the_others(wo
     assert heard(world) == [1.0, 1.0, 1.0]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="KRI-1923 open decision: a phone mix without original_level keeps the saved level",
-)
-def test_7b_undo_of_raising_one_clip_turns_the_video_sound_back_off(world):
+def raise_one_clip(world: Any, target: int = 1) -> list[dict[str, Any]]:
+    """The phone raises one clip's sound while the video's own sound is off; returns the rows
+    as they were before, which is what its Undo sends."""
     before = opened(world)
     raised = copy.deepcopy(before)
     for index, row in enumerate(raised):
-        row["muted"] = index != 1
+        row["muted"] = index != target
     saved(world, timeline_slots=raised, mix={"original_level": 1.0})
+    assert recipe(world).audio.original_volume == 1.0
+    return before
+
+
+def saved_level(world: Any) -> tuple[Any, Any]:
+    """The level the guided revision and the variant hold (the reopened editor reads the
+    variant's)."""
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id)
+        variant = next(
+            v for v in job.assembly_plan["variants"] if v["variant_id"] == montage.VARIANT
+        )
+        revision = gj._guided_v2_revision(job, variant) or {}
+        return (revision.get("audio") or {}).get("original_level"), variant.get(
+            "original_audio_level"
+        )
+
+
+def test_7b_undo_of_raising_one_clip_turns_the_video_sound_back_off(world):
+    before = raise_one_clip(world)
+    # Undo: the phone's document had no level, so its mix carries none.
     saved(world, timeline_slots=before, mix={})
     assert recipe(world).audio.original_volume == 0.0
+    assert saved_level(world) == (None, None)
+
+
+def test_7c_a_save_that_sends_no_mix_keeps_the_level(world):
+    raise_one_clip(world)
+    saved(world, text_elements=[])
+    assert recipe(world).audio.original_volume == 1.0
+    saved(world, timeline_slots=opened(world))
+    assert recipe(world).audio.original_volume == 1.0
+
+
+def test_7d_an_explicit_level_from_the_phone_is_kept(world):
+    raise_one_clip(world)
+    saved(world, mix={"original_level": 0.5})
+    assert recipe(world).audio.original_volume == pytest.approx(0.5)
+    saved(world, mix={"original_level": 0.5}, text_elements=[])
+    assert recipe(world).audio.original_volume == pytest.approx(0.5)
+
+
+def test_7e_the_shared_save_code_keeps_the_level_for_server_callers(world):
+    """Chat and other server callers reach `prepare_editor_commit` without the phone's route,
+    and build a mix without a level when they change something else."""
+    raise_one_clip(world)
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id)
+        variant = next(
+            v for v in job.assembly_plan["variants"] if v["variant_id"] == montage.VARIANT
+        )
+        revision = gj._guided_v2_revision(job, variant)
+        body = gj.EditorCommitRequest(
+            base_generation=gj.variant_render_baseline(variant),
+            guided_revision_number=revision["revision_number"],
+            editor_state_version=2,
+            mix=gj.EditorCommitMix(),
+        )
+        gj.prepare_editor_commit(job, montage.VARIANT, body)
+        variant = next(
+            v for v in job.assembly_plan["variants"] if v["variant_id"] == montage.VARIANT
+        )
+        revision = gj._guided_v2_revision(job, variant)
+        assert (revision.get("audio") or {}).get("original_level") == 1.0
+        assert variant.get("original_audio_level") == 1.0
+        db.rollback()
 
 
 def test_the_draft_the_phone_reopens_shows_the_undo(sound_on):
@@ -181,3 +243,32 @@ def test_the_draft_the_phone_reopens_shows_the_undo(sound_on):
     saved(world, timeline_slots=before)
     assert not any(row.get("muted") for row in phone.sections(world)["timeline_slots"])
     assert not any(row.get("muted") for row in opened(world))
+
+
+@pytest.fixture
+def without_her_song(monkeypatch):  # noqa: ANN001, ANN202
+    """A Montage with no song of her own: its first clip Save turns it into an authored
+    timeline, which is not a guided revision."""
+    pin = montage._pin
+    monkeypatch.setattr(montage, "_pin", lambda edit, **kw: pin(edit, **{**kw, "song_start": None}))
+
+
+def variant_level(world: Any) -> tuple[Any, Any]:
+    with sync_session() as db:
+        variant = next(
+            v
+            for v in db.get(Job, world.edit.job_id).assembly_plan["variants"]
+            if v["variant_id"] == montage.VARIANT
+        )
+        return variant.get("editor_timeline_mode"), variant.get("original_audio_level")
+
+
+def test_7f_an_authored_timeline_keeps_its_level(without_her_song, world):
+    saved(world, timeline_slots=opened(world))
+    saved(world, mix={"original_level": 0.6})
+    assert variant_level(world) == ("authored", 0.6)
+    assert recipe(world).audio.original_volume == pytest.approx(0.6)
+    send(world, mix={})
+    saved(world, text_elements=[])
+    assert variant_level(world) == ("authored", 0.6)
+    assert recipe(world).audio.original_volume == pytest.approx(0.6)

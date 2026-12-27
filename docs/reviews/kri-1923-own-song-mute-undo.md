@@ -59,10 +59,41 @@ reopened draft; green with the fix. Case 5 is covered by the existing
 `tests/routes/test_phone_song_editor_commit.py` (calls the shared Save code directly, so a
 mute still survives an unrelated Save there) and the chat/timeline tests, which stay green.
 
-## Not fixed here
+## The original level after Undo of a volume raise
 
-Undo of the volume raise in 7 also needs the video's original level to go back. The phone
-sends a `mix` with no `original_level` after that Undo, and the server reads that as "keep
-the saved level", so after the fix all clips are heard at level 1 instead of the song
-playing alone. That is a different rule (the mix lane, shared with other edit types) and is
-left as an open decision; `test_7b_…` is `xfail(strict=True)` and shows the level stays 1.0.
+Raising one clip's sound while the video's own sound is off also sets `mix.original_level`
+to 1. On a song video the level starts unset (the song plays alone), so the phone's document
+has no `original_level`. Its Undo restores that, and the Save sends `mix: {}`
+(`commitMix` keeps only `original_level` on a guided edit). The server read a missing level
+as "keep the saved one", so after Undo every clip played at level 1.
+
+Rule: on the phone's Save route only, for a guided edit (a guided revision, not an authored
+timeline), a `mix` sent without `original_level` clears the saved level: the revision's
+`audio.original_level` and the variant's `original_audio_level` (and its source) are removed,
+so the edit plays at its default again. The phone fills `original_level` in its document
+from the variant's `original_audio_level` whenever one is saved, so a level the server holds
+is always sent back.
+
+### Ways this could go wrong
+
+10. The level is not cleared: after Undo the clips still play with the song at level 1.
+11. A Save that never touched the mix (a text-only Save, which sends no `mix` at all)
+    clears the level.
+12. Chat, agent or other server callers of the shared Save code, which build a `mix`
+    without `original_level`, lose their level.
+13. A phone Save of a non-guided edit (an authored timeline, a Voiceover or narrated edit,
+    where the server stamps a level at render) loses its level.
+14. An explicit `original_level` from the phone is ignored or replaced.
+15. The level is cleared in the revision but the variant still holds it, so the reopened
+    editor shows the old level, or the recipe is not rebuilt because the Save does not
+    count as a level change.
+16. A `mix` carrying only `music_level` on a guided edit with catalog music clears an
+    original level the creator set. The phone sends its whole mix, so a set level is in it.
+
+### Tests
+
+In the same file: `test_7b` (10, now a normal test), a text-only Save keeps the level (11),
+an explicit level is kept (14), the shared Save code called directly (as chat calls it) keeps
+the level (12), and an authored-timeline phone Save keeps its level (13). Voiceover and
+narrated edits are left alone because they are not guided; there is no route test for them
+here.
