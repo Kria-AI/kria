@@ -390,7 +390,9 @@ def stamp_title_look(job: Any) -> None:
     her prose. Nothing is stamped with ``TITLE_LOOK_ENABLED`` off, for a plain one-line
     title, or on a legacy saved generation."""
     from app.config import settings  # noqa: PLC0415
+    from app.pipeline.intro_scene_pick import asked_title_color  # noqa: PLC0415
     from app.schemas.phone_text_style import explicit_text_rule  # noqa: PLC0415
+    from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD  # noqa: PLC0415
 
     current = dict(job.assembly_plan or {})
     if not settings.title_look_enabled or TITLE_LOOK_ASK_FIELD in current:
@@ -405,6 +407,14 @@ def stamp_title_look(job: Any) -> None:
     request = str(candidates.get("creator_request") or "")
     parsed = explicit_text_rule(request)
     words = dict(parsed[1]) if parsed is not None and parsed[0] in ("all_text", "title") else {}
+    # KRI-1929: the title's colour is the pinned text policy's (her last ask), so the two agree.
+    policy = current.get(PHONE_TEXT_STYLE_FIELD)
+    if isinstance(policy, Mapping):
+        asked = asked_title_color(policy)
+        if asked is not None:
+            words["color"] = asked
+        elif parsed is not None and parsed[0] == "title":
+            words.pop("color", None)
     ask = title_look_ask(request, line_count=len(lines), title_rule=words)
     current[TITLE_LOOK_ASK_FIELD] = {
         "version": _TITLE_LOOK_ASK_VERSION,

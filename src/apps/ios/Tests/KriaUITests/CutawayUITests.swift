@@ -23,7 +23,7 @@ final class CutawayUITests: XCTestCase {
     }
 
     private func launchEditor(language: String? = nil, textSize: String? = nil, unread: Bool = false,
-                              skippedMedia: Bool = false) -> XCUIApplication {
+                              skippedMedia: Bool = false, joke: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-scene-trim"]
         if skippedMedia { app.launchArguments += ["-ui-testing-editor-live-preview", "-ui-testing-editor-skipped-media"] }
@@ -34,6 +34,7 @@ final class CutawayUITests: XCTestCase {
             app.launchEnvironment["KRIA_EDITOR_CUTAWAY_CARD"] = nil
             app.launchEnvironment["KRIA_EDITOR_CUTAWAY_UNREAD"] = "1"
         }
+        if joke { app.launchEnvironment["KRIA_CHAT_CUTAWAY_JOKE"] = "1" }
         if let textSize { app.launchEnvironment["UI_TEST_DYNAMIC_TYPE_SIZE"] = textSize }
         app.launch()
         let card = element(app, "native-editor-timeline-media_overlay-scene-cover")
@@ -51,7 +52,7 @@ final class CutawayUITests: XCTestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
     /// A new montage chat whose video the offline server finishes; the server then offers the clip.
-    private func openOffer(_ app: XCUIApplication, language: String? = nil) -> XCUIElement {
+    private func openOffer(_ app: XCUIApplication, language: String? = nil, button: String = "cutaway-make") -> XCUIElement {
         let openProjects = app.buttons[localized("Open projects", language)]
         XCTAssertTrue(openProjects.waitForExistence(timeout: 20))
         openProjects.tap()
@@ -66,7 +67,7 @@ final class CutawayUITests: XCTestCase {
         let create = app.buttons[localized("Create this video", language)]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         create.tap()
-        let make = app.buttons["cutaway-make"]
+        let make = app.buttons[button]
         XCTAssertTrue(make.waitForExistence(timeout: 40), "the chat offers the clip once the video is ready")
         wait(for: make, "enabled == true")
         reveal(make, in: app)
@@ -455,5 +456,74 @@ final class CutawayUITests: XCTestCase {
         undo.tap()
         wait(for: first, "selected == true", timeout: 15, "Undo brings the first version back")
         shot(app, "cutaway-gallery-undone")
+    }
+
+    // MARK: Joke clips (KRI-1826)
+
+    func testP1P3AJokeIsApprovedChangedAndApprovedAgainBeforeItsClipIsMade() {
+        let app = launch(["KRIA_CHAT_CUTAWAY_JOKE": "1"])
+        let approve = openOffer(app, button: "joke-approve")
+        XCTAssertTrue(element(app, "joke-idea").label.contains("Grass brain"))
+        XCTAssertFalse(app.buttons["cutaway-make"].exists, "no clip is offered before her yes")
+        shot(app, "joke-idea")
+        approve.tap()
+        let make = app.buttons["cutaway-make"]
+        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["0:08 to 0:10"].waitForExistence(timeout: 10))
+        shot(app, "joke-approved")
+        app.buttons["joke-change"].tap()
+        let object = app.textFields.matching(identifier: "joke-object").firstMatch
+        XCTAssertTrue(object.waitForExistence(timeout: 5))
+        object.tap()
+        object.typeText("s")
+        app.buttons["joke-save"].tap()
+        XCTAssertTrue(approve.waitForExistence(timeout: 10), "her own words are approved too")
+        XCTAssertFalse(make.exists)
+        reveal(approve, in: app)
+        approve.tap()
+        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        wait(for: make, "enabled == true")
+        reveal(make, in: app)
+        make.tap()
+        wait(for: element(app, "cutaway-state"), "label CONTAINS %@", "Added")
+        shot(app, "joke-added")
+        let reject = app.buttons["joke-reject"]
+        reveal(reject, in: app)
+        reject.tap()
+        XCTAssertTrue(element(app, "joke-speaker-shows").waitForExistence(timeout: 10), "the card says why the speaker shows")
+        shot(app, "joke-rejected")
+    }
+
+    func testP6TheJokeSoundIsChosenAndRemovedAndTheVersionStays() {
+        let app = launchEditor(joke: true)
+        XCTAssertTrue(app.buttons["cutaway-version-1"].waitForExistence(timeout: 15))
+        let choose = app.buttons["joke-cue-choose"]
+        reveal(choose, in: app)
+        XCTAssertEqual(element(app, "joke-cue-name").label, "No sound")
+        choose.tap()
+        let use = app.buttons["joke-cue-use-fx-pop"]
+        XCTAssertTrue(use.waitForExistence(timeout: 10))
+        reveal(use, in: app)
+        use.tap()
+        wait(for: element(app, "joke-cue-name"), "label == %@", "Pop")
+        shot(app, "joke-cue")
+        app.buttons["joke-cue-remove"].tap()
+        wait(for: element(app, "joke-cue-name"), "label == %@", "No sound")
+        XCTAssertTrue(app.buttons["cutaway-version-1"].isSelected, "the clip's version is the same")
+    }
+
+    func testP9TheLargestTextInGermanKeepsEveryJokeActionNamed() {
+        let app = launchEditor(language: "de", textSize: "accessibility5", joke: true)
+        XCTAssertTrue(element(app, "cutaway-versions").waitForExistence(timeout: 15))
+        for (id, english) in [("joke-change", "Change joke"), ("joke-reject", "Not this joke"),
+                              ("joke-end-here", "End the joke at the playhead"), ("joke-cue-choose", "Choose a sound")] {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.waitForExistence(timeout: 10), id)
+            reveal(button, in: app)
+            XCTAssertTrue(button.isHittable, id)
+            XCTAssertEqual(button.label, localized(english, "de"))
+            XCTAssertNotEqual(button.label, english)
+        }
+        shot(app, "joke-de-largest")
     }
 }

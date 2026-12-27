@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-26-v156",
+  "prompt_version": "2026-12-27-v156",
   "input": {
     "utterance": "mach den Titel am Anfang rot",
     "prior_turns": [],
