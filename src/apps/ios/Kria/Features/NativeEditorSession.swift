@@ -11636,16 +11636,20 @@ enum EditorOpenIntent { case warm, open }
     func setMediaOverlayTiming(id: String, startS: Double? = nil, endS: Double? = nil) {
         let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
         mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["lanes.overlays.timing", "overlays.timing", "media_overlays.timing", "lanes.overlays"]) { effect in
+            let before = (start: effect.startS, end: effect.endS)
             if let startS { effect.startS = max(0, startS) }
             if let endS { effect.endS = max(effect.startS + minimumClipDuration, endS) }
             // KRI-1769: like a visual block, a video card shows no longer than its trimmed source lasts at its speed;
             // longer, the render holds the last frame (`NativeEditorRenderCompiler` `holdDuration`).
             if let left = Self.overlaySourceSecondsLeft(effect.raw, timedCard: timedCard) {
-                effect.endS = min(effect.endS, effect.startS + max(minimumClipDuration, left))
-                // Less than the shortest clip is left (a late trim at 2x): start the source earlier so it fills the
-                // card, rather than the render holding the last frame for the difference.
                 if left < minimumClipDuration - 0.000_001 {
-                    Self.startOverlaySourceEarlier(&effect.raw, timedCard: timedCard, toFill: effect.endS - effect.startS)
+                    // Less than the shortest clip is left (a late trim at 2x). The creator's trim is kept: a change that
+                    // makes the card longer is refused, since it would only hold the last frame longer.
+                    if effect.endS - effect.startS > max(minimumClipDuration, before.end - before.start) + 0.000_001 {
+                        effect.startS = before.start; effect.endS = before.end
+                    }
+                } else {
+                    effect.endS = min(effect.endS, effect.startS + max(minimumClipDuration, left))
                 }
             }
         }
@@ -11663,16 +11667,6 @@ enum EditorOpenIntent { case warm, open }
         let rate = positive("playback_rate") ?? 1
         guard end > start else { return nil }
         return (end - start) / rate
-    }
-    /// Moves a video card's trim start back so its source plays `seconds` of timeline at its speed, never before 0.
-    static func startOverlaySourceEarlier(_ raw: inout [String: JSONValue], timedCard: Bool, toFill seconds: Double) {
-        let keys = timedCard
-            ? (start: "source_start_s", end: "source_end_s", duration: "source_duration_s")
-            : (start: "clip_trim_start_s", end: "clip_trim_end_s", duration: "clip_duration_s")
-        func positive(_ key: String) -> Double? { raw[key]?.numberValue.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
-        guard let end = positive(keys.end) ?? positive(keys.duration) else { return }
-        let rate = positive("playback_rate") ?? 1
-        raw[keys.start] = .number(max(0, end - seconds * rate))
     }
     func setMediaOverlayPosition(id: String, x: Double, y: Double) {
         let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards

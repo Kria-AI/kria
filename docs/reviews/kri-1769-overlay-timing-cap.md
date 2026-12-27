@@ -81,8 +81,9 @@ could fail, written before the code:
 11. The refusal reaches a card with enough source left, which must keep the plain cap.
 
 Change: when less than the shortest clip is left after the trim start, `setMediaOverlayTiming` keeps the
-trim and lets the card's end move only toward its start (to no less than the shortest clip). The
-`startOverlaySourceEarlier` helper is removed. Such a card still holds its existing difference until the
+trim and refuses any Timing change that makes the card longer (its start and end stay as they were). A
+move or a shortening, to no less than the shortest clip, still applies. The `startOverlaySourceEarlier`
+helper is removed. Such a card still holds its existing difference until the
 creator moves the trim, which is their choice.
 
 Test: `testATimingChangeThatCannotFitTheTrimIsRefusedAndTheTrimIsKept` (8, 9, 10); 11 stays covered by
