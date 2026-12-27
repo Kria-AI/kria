@@ -54,7 +54,8 @@ The iPhone is not changed: the server can tell the cases apart by who is calling
 ## Tests
 
 `src/apps/api/tests/kria/test_guided_own_song_mute_undo_postgres.py`, through the real
-Save route on Postgres. Covers 1, 2, 3, 4, 6, 7. Case 5 is covered by the existing
+Save route on Postgres. Covers 1, 2, 3, 4, 6, 7, 8. Red on `main` for 1, 7, 8 and the
+reopened draft; green with the fix. Case 5 is covered by the existing
 `tests/routes/test_phone_song_editor_commit.py` (calls the shared Save code directly, so a
 mute still survives an unrelated Save there) and the chat/timeline tests, which stay green.
 
@@ -64,4 +65,4 @@ Undo of the volume raise in 7 also needs the video's original level to go back. 
 sends a `mix` with no `original_level` after that Undo, and the server reads that as "keep
 the saved level", so after the fix all clips are heard at level 1 instead of the song
 playing alone. That is a different rule (the mix lane, shared with other edit types) and is
-left as an open decision.
+left as an open decision; `test_7b_…` is `xfail(strict=True)` and shows the level stays 1.0.
