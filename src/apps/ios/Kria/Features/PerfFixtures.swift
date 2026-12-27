@@ -15,8 +15,9 @@ import SwiftUI
 /// | `KRIA_FIXTURE_FULL_PROJECTION_MS`| extra delay on `GET /creation-threads/<id>?projection=full` (server lock/repair)|
 /// | `KRIA_CHAT_SEED_THREADS`         | the account already has this many chats (newest first, paged by `limit/cursor`) |
 /// | `KRIA_CHAT_LONG_HISTORY`         | `1` = 24 messages (legacy), any other integer = that many, in every chat        |
-/// | `KRIA_CHAT_MIXED_HISTORY`        | a new chat is a Montage chat of mixed row heights: `100` = about 100 events, `first` = clips, no message (KRI-1846) |
+/// | `KRIA_CHAT_MIXED_HISTORY`        | a new chat is a Montage chat of mixed row heights: `100` = about 100 events, `first` = clips, no message; `ask` = a short Talking chat ending on an open question (KRI-1846) |
 /// | `KRIA_CHAT_MIXED_EARLY_ASK`      | `1` = that long chat holds an open question twelve replies above its end (KRI-1894) |
+/// | `KRIA_CHAT_READS_STALL`          | `reopened` = once a second chat was made, reads of an earlier chat never get an answer (KRI-1846) |
 /// | `KRIA_FIXTURE_EXPIRED_TOKEN`     | the stored session is expired: first request 401s until `auth/mobile/refresh`   |
 /// | `KRIA_GALLERY_ITEMS`             | the library holds this many finished videos, paged 60 at a time                  |
 /// | `KRIA_FIXTURE_UPLOAD_TICKS`      | `1` = an upload reports progress ten times a second                             |
@@ -78,15 +79,17 @@ enum PerfFixture {
 
     /// `KRIA_CHAT_MIXED_HISTORY` (KRI-1846): a new chat opens as a Montage chat of mixed row heights (see
     /// `ChatUITestTransport.mixedHistory`). An integer is about that many events; `first` is a new chat with clips
-    /// added and no message yet.
+    /// added and no message yet; `ask` is a short Talking chat that ends on an open question.
     enum MixedHistory: Equatable {
         case long(Int)
         case firstMessage
+        case openQuestion
     }
 
     static var mixedHistory: MixedHistory? {
         guard let raw = env["KRIA_CHAT_MIXED_HISTORY"] else { return nil }
         if raw == "first" { return .firstMessage }
+        if raw == "ask" { return .openQuestion }
         return Int(raw).flatMap { $0 > 0 ? .long($0) : nil }
     }
 

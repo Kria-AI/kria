@@ -540,8 +540,9 @@ enum ChatLayoutTrigger: String {
     case editorReturn = "editor-return"
 }
 
-/// KRI-1846: decides when the transcript is blank: loaded, with content, no row on screen for 300 ms, while the reader
-/// is not swiping it and nothing covers it. Each blank stretch (until a row is on screen again) is reported once.
+/// KRI-1846: decides when the transcript is blank: it has rows, and for 300 ms none is on screen or the whole chat is still
+/// hidden (`isLoaded` false: its rows are laid out, so they count as on screen), while the reader is not swiping it and
+/// nothing covers it. Each blank stretch (until a row is on screen again) is reported once.
 ///
 /// A class outside SwiftUI's state, like `HeightFollowBudget`: it is fed from scroll callbacks that fire every frame of
 /// a swipe, and redrawing the transcript for each would cost what the KRI-1239 loop cost. The view owns the clock: an
@@ -574,8 +575,10 @@ final class ChatBlankViewportWatch {
     var layout = Layout()
     var trigger = ChatLayoutTrigger.none
 
+    private var showsARow: Bool { state.isLoaded && state.visibleRows > 0 }
+
     var looksBlank: Bool {
-        state.isLoaded && state.rowCount > 0 && state.contentHeight > 0 && state.visibleRows == 0 && !state.userIsScrolling && !state.isCovered
+        state.rowCount > 0 && state.contentHeight > 0 && !showsARow && !state.userIsScrolling && !state.isCovered
     }
 
     /// Applies a change. Returns the new arm when this change made the transcript start to look blank, nil otherwise.
@@ -583,7 +586,7 @@ final class ChatBlankViewportWatch {
         let wasBlank = looksBlank
         change(&state)
         // A row on screen ends the stretch; a swipe or the editor covering it does not.
-        if state.visibleRows > 0 { reportedThisStretch = false }
+        if showsARow { reportedThisStretch = false }
         guard looksBlank, !wasBlank else { return nil }
         arm &+= 1
         return arm
@@ -618,6 +621,6 @@ final class ChatBlankViewportWatch {
         return ["surface": surface.rawValue, "trigger": trigger.rawValue, "height": points(state.contentHeight),
                 "offset": points(layout.offset), "viewport": points(layout.viewport), "inset": points(layout.bottomInset),
                 "follows": followsLatest ? "1" : "0", "budget": String(budgetLeft), "rows": String(state.rowCount),
-                "visible": String(state.visibleRows)]
+                "visible": String(state.visibleRows), "hidden": state.isLoaded ? "0" : "1"]
     }
 }

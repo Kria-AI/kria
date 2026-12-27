@@ -206,6 +206,9 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
             return
         }
+        // `KRIA_CHAT_READS_STALL=reopened` (KRI-1846): once a second chat was made, reads of an earlier one get no answer,
+        // as on a phone whose connection just went.
+        if ProcessInfo.processInfo.environment["KRIA_CHAT_READS_STALL"] == "reopened", CreationChatFixture.shared.isReopenedChatRead(request) { return }
         // `KRIA_SLIDE_POST_CAPS=slow`: capabilities answer after 6s (the slide editor must not wait for them).
         let slowCapabilities = request.url?.path.hasSuffix("/capabilities") == true
             && ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_CAPS"] == "slow"
@@ -465,6 +468,15 @@ final class CreationChatFixture: @unchecked Sendable {
         defer { answeredCapabilitiesRead = true }
         return answeredCapabilitiesRead
     }
+    /// `KRIA_CHAT_READS_STALL` (KRI-1846): a GET of any chat but the newest one made.
+    func isReopenedChatRead(_ request: URLRequest) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard (request.httpMethod ?? "GET") == "GET", let parts = request.url?.pathComponents, parts.count > 2, parts[1] == "creation-threads",
+              let newest = createdThreadIDs.last, let index = createdThreadIDs.firstIndex(where: { $0.caseInsensitiveCompare(parts[2]) == .orderedSame })
+        else { return false }
+        return createdThreadIDs[index] != newest
+    }
+    private var createdThreadIDs: [String] = []
     /// KRI-460: pictures the fixture "uploaded" (reserve -> register), per item. They join the pool as ready photos the
     /// moment they are registered, exactly like a pasted sticker whose upload finished.
     private var slideStickerAssets: [String: [[String: Any]]] = [:]
@@ -914,6 +926,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 }
                 let thread: [String: Any] = ["id": id, "title": "Untitled project", "status": "active", "revision": seededEvents.count, "runtime_version": runtime, "state": seededState, "events": seededEvents, "active_plan_item_id": id, "updated_at": "2026-09-10T10:00:00Z"]
                 threads[id] = thread
+                createdThreadIDs.append(id)
                 return response(thread, status: 201)
             }
             return response(Array(threads.values))
@@ -2507,6 +2520,8 @@ final class CreationChatFixture: @unchecked Sendable {
     /// both sides, bulleted replies and status lines, ending on an exchange that is done, so the next send gets the
     /// clip-order draft, its strip and the create card (with `KRIA_CHAT_CLIP_ORDER`). `.firstMessage`: a new chat with
     /// its clips added and no message yet (TestFlight 2240 went white on the first message of such a chat).
+    /// `.openQuestion`: four clips, a message and a question with four options nobody has answered (TestFlight 2277
+    /// went white when a clip was added to such a chat).
     static func mixedHistory(_ shape: PerfFixture.MixedHistory) -> (events: [[String: Any]], state: [String: Any]) {
         var events: [[String: Any]] = []
         var media: [[String: Any]] = []
@@ -2519,16 +2534,36 @@ final class CreationChatFixture: @unchecked Sendable {
                 let number = media.count + 1
                 // The clip-order card names `fixture-clip`, `fixture-clip-2`...: the first four are those.
                 let id = number == 1 ? "fixture-clip" : "fixture-clip-\(number)"
-                let clip: [String: Any] = ["kind": "video", "filename": "IMG_\(4100 + number).MOV", "media_id": id, "duration_s": 6.4,
-                                           "content_type": "video/mp4", "upload_contract": ["purpose": "analysis_proxy"]]
+                var clip: [String: Any] = ["kind": "video", "filename": "IMG_\(4100 + number).MOV", "media_id": id, "duration_s": 6.4,
+                                           "content_type": "video/mp4"]
+                // This server offers no iPhone rendering, so a chat of phone clips takes no more footage; `ask` must.
+                if shape != .openQuestion { clip["upload_contract"] = ["purpose": "analysis_proxy"] }
                 media.append(clip)
                 append("media_added", role: "user", payload: ["media": [clip], "media_count": media.count])
             }
         }
-        append("action_select_format", role: "user", payload: ["action": "select_format", "format": "montage"])
+        // Eight rows, the most the chat draws as its newest rows: one more moves the first of them to the history.
+        if shape == .openQuestion { append("format_prompt", role: "assistant", content: "What are we making?") }
+        let format = shape == .openQuestion ? "talking_to_camera" : "montage"
+        append("action_select_format", role: "user", payload: ["action": "select_format", "format": format])
         switch shape {
         case .firstMessage:
             addClips(12)
+        case .openQuestion:
+            addClips(4)
+            append("user_message", role: "user", content: "Hi, how are my clips?",
+                   payload: ["turn_id": "mixed-ask", "turn_status": "accepted", "runtime_version": 2])
+            append("assistant_response", role: "assistant",
+                   content: "The bowling clip has a clear moment, from the throw to the smile. In the family clip the impression stands out. "
+                       + "The street and the factory are about something else. Which one should the video be built around?\n"
+                       + "1. Bowling\n2. Family moment\n3. Street\n4. Factory\nTap an option or say it in your own words.",
+                   payload: ["turn_id": "mixed-ask", "turn_value": "question", "schema_version": 2,
+                             "choice_question": ["version": 1, "question_id": "mixed-ask-q", "allow_free_text": true, "options": [
+                                 ["key": "bowling", "label": "Bowling", "recommended": false],
+                                 ["key": "family", "label": "Family moment", "recommended": false],
+                                 ["key": "street", "label": "Street", "recommended": false],
+                                 ["key": "factory", "label": "Factory", "recommended": false],
+                             ]] as [String: Any]])
         case .long(let count):
             let long = "I kept the market opening because it sets the place in the first second, then cut on the vendor's laugh. "
                 + "The tram shot is shorter now so the middle keeps moving, and the last clip holds a beat longer for the sunset. "
@@ -2566,7 +2601,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 }
             }
         }
-        return (events, ["format": "montage", "media": media])
+        return (events, ["format": format, "media": media])
     }
 
     /// KRI-693: the Visuals photo the `photo` fixture's picker offers next to three chat clips.

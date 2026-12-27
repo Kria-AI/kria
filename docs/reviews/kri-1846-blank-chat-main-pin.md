@@ -60,9 +60,9 @@ PR does not claim them as the cause. FM6 found a real defect that the pixel chec
 
 ## The detector
 
-Blank = loaded, the timeline has rows, the content has height, no row is on screen (`onScrollTargetVisibilityChange`,
-any part of a row counts), the reader is not swiping and the chat is not hidden under the editor, for 300 ms. Each
-blank stretch is reported once, until a row is on screen again.
+Blank = the timeline has rows, the content has height, no row is on screen (`onScrollTargetVisibilityChange`, any part
+of a row counts) or the whole chat is still hidden (`kri-1846-hidden-chat.md`), the reader is not swiping and the chat
+is not hidden under the editor, for 300 ms. Each blank stretch is reported once, until a row is on screen again.
 
 On a report it increments `Perf.event("chat.blankViewport")`, writes one `chat-layout` log line at error level
 (subsystem `com.kria.app`) and one `chat-blank-viewport` record to the on-device diagnostics file. Fields, numbers and
@@ -76,6 +76,7 @@ names only:
 | `follows` | 1 when the transcript follows its end |
 | `budget` | height follows left (KRI-1239 budget) |
 | `rows`, `visible` | timeline rows, rows on screen |
+| `hidden` | 1 when the chat had rows but was not shown yet (rows laid out in a hidden chat still count in `visible`) |
 
 `offset + viewport == height` with `visible=0` is the KRI-1842 signature: pinned at the end of a content height the
 lazy stack does not share.

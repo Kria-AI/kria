@@ -565,6 +565,8 @@ private struct CreationWorkspaceView: View {
     @State private var eventLog = ChatEventLog()
     private var events: [ThreadEvent] { eventLog.events }
     @State private var initialConversationLoaded = false
+    /// The transcript saved on this phone was read (or there was none).
+    @State private var savedTranscriptWasRead = false
     /// New chat events may carry an edit the loaded editor has not read yet. Kept from poll to poll until the editor was
     /// asked to: the events are taken in once, but Kria can still be answering, or another read can fail, right then.
     @State private var editorSyncIsOwed = false
@@ -3097,7 +3099,7 @@ private struct CreationWorkspaceView: View {
     private var genericChatWorkspace: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
+        return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
                                       isCovered: showsResult, rowCount: rows.history.count + rows.latest.count) {
             EmptyView()
         } content: {
@@ -3218,7 +3220,7 @@ private struct CreationWorkspaceView: View {
     private var editorConversation: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
+        return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
                                       surface: .editorSheet, rowCount: rows.history.count + rows.latest.count) {
             EmptyView()
         } content: {
@@ -4461,14 +4463,28 @@ private struct CreationWorkspaceView: View {
         }
     }
 
+    /// The chat is hidden only while it has nothing to show. KRI-1846: rows can arrive before the first server read ends
+    /// (the thread of a clip that attached, kept while another chat was open), and waiting for that read left a chat with
+    /// all its rows white for as long as the server stayed silent.
+    private var showsConversation: Bool {
+        initialConversationLoaded || (savedTranscriptWasRead && !timelineRows.isEmpty)
+    }
+
     /// Shows the transcript this device saved last time while the network answers. Events only: the mutable
     /// projection (state, job, variants) still comes from the server, and nothing here can be acted on until it has.
     private func restoreCachedTranscript() async {
+        defer { savedTranscriptWasRead = true }
+        // Once the server has answered, a saved copy adds nothing (the chat only came back on screen).
+        guard !initialConversationLoaded else { return }
+        // KRI-1846: a reopened chat can already hold the thread of its last attached clip. That is history too: it may be
+        // minutes old, so its questions stay read-only and nothing in it counts as just arrived.
+        if !events.isEmpty { transcriptIsFresh = false }
+        hasHistoryBaseline = false
         guard let owner = auth.localStorageIdentity,
               let cached = await TranscriptCache.shared.load(owner: owner, threadID: project.id),
-              !cached.events.isEmpty, !Task.isCancelled, events.isEmpty else { return }
+              !cached.events.isEmpty, !Task.isCancelled else { return }
         eventLog.merge(cached.events)
-        observeResponses()
+        responsePresentation.observe(events: events, isInitialLoad: true, isActive: false)
         // The server's first projection is still the baseline: a reply that landed while the app was closed must
         // not fire a reveal or haptic as if it had just arrived.
         hasHistoryBaseline = false

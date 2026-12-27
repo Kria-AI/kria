@@ -141,12 +141,69 @@ final class ChatBlankViewportUITests: XCTestCase {
         XCTAssertEqual(delta(app, before, "chat.blankViewport"), 0, "the jump counted as a blank chat")
     }
 
+    /// FM12: a clip attaches, another chat is opened and then the first one again, and the server does not answer. Every row
+    /// is on the phone, yet the chat stayed white with its format, question bar and composer drawn.
+    func testReopeningAChatAfterAClipShowsItsRowsWhileTheServerIsSilent() {
+        let app = launch(history: "ask", extra: ["KRIA_CHAT_CHOICE_QUESTION": "1", "KRIA_CHAT_UPLOADS_LAND": "1",
+                                                 "KRIA_CHAT_READS_STALL": "reopened", "KRIA_SEED_PHOTO_VIDEO_COUNT": "3"],
+                         arguments: ["-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"])
+        defer { app.terminate() }
+        guard waitForChat(app) != nil else { return }
+        let message = app.staticTexts["You: Hi, how are my clips?"]
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "precondition: the chat's rows are drawn\n\(app.debugDescription)")
+        addClip(app)
+        XCTAssertTrue(app.staticTexts["1 clip · 1 video"].waitForExistence(timeout: 20), "the clip attached\n\(app.debugDescription)")
+
+        let before = counters(app)
+        openAnotherChatAndComeBack(app)
+        XCTAssertTrue(message.waitForExistence(timeout: 5), "the reopened chat shows the rows it has\n\(app.debugDescription)")
+        XCTAssertTrue(app.staticTexts["1 clip · 1 video"].exists, "precondition: it is the chat the clip was added to\n\(app.debugDescription)")
+        var watch = DrawnWatch()
+        watch.sample(app, test: self, seconds: 3, moment: "reopened, no answer from the server")
+        XCTAssertGreaterThan(counters(app)["net.inFlight"] ?? 0, 0, "precondition: the first read is still waiting")
+        finish(app, watch: watch, before: before)
+    }
+
     // MARK: - Steps
 
-    private func launch(history: String, extra: [String: String] = [:]) -> XCUIApplication {
+    /// Adds the first video of the photo library to the chat, as a creator does.
+    private func addClip(_ app: XCUIApplication) {
+        app.buttons["chat-attach"].tap()
+        let upload = app.buttons["attach-upload"]
+        XCTAssertTrue(upload.waitForExistence(timeout: 5)); upload.tap()
+        let photos = app.buttons["upload-source-photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 5)); photos.tap()
+        let tile = app.buttons["gallery-tile-0"]
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        let end = Date().addingTimeInterval(40)
+        while !tile.exists, Date() < end {
+            if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTAssertTrue(tile.exists, app.debugDescription); tile.tap()
+        app.buttons["photos-picker-done"].tap()
+        XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 15), "back in the chat")
+    }
+
+    /// The chat view goes away and is built again: a new chat is opened, then the first one from the drawer.
+    private func openAnotherChatAndComeBack(_ app: XCUIApplication) {
+        app.buttons["Open projects"].tap()
+        let newChat = app.buttons["drawer-new-chat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 5)); newChat.tap()
+        XCTAssertNotNil(waitForChat(app))
+        app.buttons["Open projects"].tap()
+        XCTAssertTrue(newChat.waitForExistence(timeout: 5))
+        let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Untitled video, "))
+        let other = (0..<rows.count).map { rows.element(boundBy: $0) }.first { !$0.isSelected }
+        XCTAssertNotNil(other, app.debugDescription); other?.tap()
+        XCTAssertTrue(app.textFields["Message Kria"].waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    private func launch(history: String, extra: [String: String] = [:], arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         // English labels whatever language the shared simulator was left in.
-        app.launchArguments = ["-ui-testing-chat", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["-ui-testing-chat", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + arguments
         app.launchEnvironment = [
             "KRIA_CHAT_CREATION_FLOW": "v2",
             "KRIA_CHAT_MIXED_HISTORY": history,
