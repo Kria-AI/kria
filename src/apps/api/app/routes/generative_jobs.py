@@ -56,7 +56,12 @@ from app.agents._schemas.text_element import (
     merge_projected_text_elements_for_variant,
     resolve_narrated_storyboard_rows,
 )
-from app.agents._schemas.visual_block import VisualBlock
+from app.agents._schemas.visual_block import (
+    VisualBlock,
+    coerce_visual_blocks,
+    parse_visual_blocks,
+    visual_block_rows,
+)
 from app.auth import CurrentUser, CurrentUserOrSynthetic, NativeClientOrSynthetic, ensure_job_owner
 from app.config import settings
 from app.database import get_db
@@ -1915,7 +1920,7 @@ def normalize_editor_deletion_request(
         else None,
         "sound_effects": body.sound_effects,
         "media_overlays": body.media_overlays,
-        "visual_blocks": [block.model_dump(exclude_none=True) for block in body.visual_blocks]
+        "visual_blocks": visual_block_rows(body.visual_blocks)
         if body.visual_blocks is not None
         else None,
         "motion_scenes": body.motion_scenes,
@@ -1958,9 +1963,13 @@ def normalize_editor_deletion_request(
         if key in values and values[key] is not None
     }
     if values.get("visual_blocks") is not None:
-        updates["visual_blocks"] = [
-            VisualBlock.model_validate(row) for row in values["visual_blocks"]
-        ]
+        try:
+            updates["visual_blocks"] = parse_visual_blocks(values["visual_blocks"])
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A photo or video in this edit could not be read, so nothing was saved.",
+            ) from exc
     if values.get("timeline_slots") is not None:
         updates["timeline_slots"] = [
             TimelineSlotEdit.model_validate(row) for row in values["timeline_slots"]
@@ -1975,21 +1984,20 @@ def normalize_editor_deletion_request(
     normalized = body.model_copy(update=updates)
     normalized._lyric_line_suppressions = values.get("lyric_line_suppressions")
     normalized._deleted_kinds = result.deleted_kinds
-    normalized._deletion_survivors = canonical_result.sections
+    survivors = canonical_result.sections
+    if survivors.get("visual_blocks") is not None:
+        # The request carries typed blocks, so its survivors are compared as blocks.
+        survivors = survivors | {
+            "visual_blocks": coerce_visual_blocks(survivors["visual_blocks"]),
+        }
+    normalized._deletion_survivors = survivors
     return normalized
 
 
 def _is_exact_deletion_survivor(payload: EditorCommitRequest, lane: str, submitted: object) -> bool:
     """Whether a gated lane contains precisely its server-derived survivors."""
     expected = payload._deletion_survivors.get(lane)
-    if expected is None:
-        return False
-    if isinstance(submitted, list):
-        submitted = [
-            row.model_dump(exclude_none=True) if isinstance(row, BaseModel) else row
-            for row in submitted
-        ]
-    return submitted == expected
+    return expected is not None and submitted == expected
 
 
 class EditorCommitSections(BaseModel):
@@ -14162,12 +14170,15 @@ def _prepare_editor_commit(
             or _phone_authored_media_available(job, variant)
             or _phone_subtitled_editor_media_available(job, variant)
         )
+        # A text deletion fills this lane in as well (card links), so what it left
+        # untouched passes a closed lane exactly like a visual deletion's survivors.
+        exact_survivors = not payload._deleted_kinds.isdisjoint(
+            {"visual_block", "text"}
+        ) and _is_exact_deletion_survivor(payload, "visual_blocks", payload.visual_blocks)
         if not _settings_visual.visual_blocks_enabled:
-            if "visual_block" not in payload._deleted_kinds or not _is_exact_deletion_survivor(
-                payload, "visual_blocks", payload.visual_blocks
-            ):
+            if not exact_survivors:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-            validated_visual_blocks = payload.visual_blocks
+            validated_visual_blocks = visual_block_rows(payload.visual_blocks)
         elif variant.get("text_mode") == "lyrics" or (
             not variant.get("base_video_path") and not phone_media
         ):
@@ -14184,10 +14195,8 @@ def _prepare_editor_commit(
                     job_id=str(job.id),
                     variant_id=variant_id,
                 )
-            elif "visual_block" in payload._deleted_kinds and _is_exact_deletion_survivor(
-                payload, "visual_blocks", payload.visual_blocks
-            ):
-                validated_visual_blocks = payload.visual_blocks
+            elif exact_survivors:
+                validated_visual_blocks = visual_block_rows(payload.visual_blocks)
             else:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

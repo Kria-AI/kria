@@ -1433,6 +1433,15 @@
       ]
     },
     {
+      "id": "kri-1929-last-title-colour",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_kri1929_last_title_colour_postgres.py tests/kria/test_kri1864_picked_look_keeps_colour_postgres.py",
+      "paths": [
+        "src/apps/api/app/kria/title_colour.py",
+        "src/apps/api/tests/kria/test_kri1929_last_title_colour_postgres.py"
+      ]
+    },
+    {
       "id": "kri-827-protected-text-regions",
       "needs_native": false,
       "api_tests": "tests/pipeline/test_protected_object_text_e2e.py tests/tasks/test_kri827_protected_text_worker.py tests/kria/test_kri827_protected_targets.py tests/kria/test_kri827_protected_region_turn_postgres.py tests/kria/test_kri901_mark_before_approval_postgres.py",
