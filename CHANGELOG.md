@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.116.0] - 2026-12-27
+
+### Fixed
+- fix(phone-text): the last colour asked for the title is the one the video draws (KRI-1929) (#2940) <!-- release-pr: 2940 -->
+
 ## [0.92.115.0] - 2026-12-27
 
 ### Changed
