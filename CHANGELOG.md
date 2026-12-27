@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.129.0] - 2026-12-27
+
+### Changed
+- fix(editor-chat): a title added in chat counts as the title afterwards (KRI-1928) (#2947) <!-- release-pr: 2947 -->
+
 ## [0.92.128.0] - 2026-12-27
 
 ### Fixed
