@@ -26,7 +26,7 @@ struct JokeList: View {
     }
 
     private func row(_ idea: JokeIdea) -> some View {
-        CutawayRow(offer: clips.offer(for: idea), clips: clips, settle: session.settleForJoke, open: open)
+        CutawayRow(offer: clips.offer(for: idea), clips: clips, settle: { await JokeEdit.settle(session) }, open: open)
     }
 }
 
@@ -92,7 +92,7 @@ private struct JokeForm: View {
 
     private func ask() {
         let own = isOwn ? JokeRequest.Own(object: Self.clean(object), action: Self.clean(action)) : nil
-        clips.askForJoke(JokeRequest(quote: Self.clean(words), own: own), settle: session.settleForJoke) {
+        clips.askForJoke(JokeRequest(quote: Self.clean(words), own: own), settle: { await JokeEdit.settle(session) }) {
             (words, object, action, isOwn) = ("", "", "", false)
         }
     }

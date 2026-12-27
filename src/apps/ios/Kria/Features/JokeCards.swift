@@ -224,14 +224,14 @@ struct JokeClipControls: View {
         clips.setCue(clip.id, sound: sound, settle: settle)
     }
 
-    private func settle() async -> Bool { await session.settleForJoke() }
+    private func settle() async -> Bool { await JokeEdit.settle(session) }
 }
 
-extension NativeEditorSession {
+enum JokeEdit {
     /// The server writes into the saved edit, so hers is saved first: a second of the video means the video she sees.
-    func settleForJoke() async -> Bool {
-        guard hasUnsavedChanges else { return true }
-        await save()
-        return !hasUnsavedChanges
+    @MainActor static func settle(_ session: NativeEditorSession) async -> Bool {
+        guard session.hasUnsavedChanges else { return true }
+        await session.save()
+        return !session.hasUnsavedChanges
     }
 }
