@@ -1,0 +1,372 @@
+"""KRI-1936: "fotoğraf kullanma" (no photos) holds through a remake, and asks nothing.
+
+Production thread f6398380 (Montage, four videos and two photos in Visuals, TestFlight 2277,
+2026-12-27), read with ``scripts/admin.py --prod GET``. The creator asked for a remake, answered
+the photo card with "Hicbiri fotoğraf kullanma" (recorded: ``only_media_kind: video``) and was
+still asked which clips to leave out for "fotoğraf". Her next "Videoyu baştan yeniden yap" was read
+as ``starts_fresh``, which withdrew every saved ask, that one too. The plan said "without photos",
+its strategy took all media, and the video held both photos.
+
+Real submit -> worker -> planner -> compiler -> draft commit -> approval -> dispatch on PostgreSQL,
+in a chat with 11 videos and 10 photos. Only the model answers are scripted (the brief extractor's
+through its real parser, which is where a fresh start withdraws the saved asks).
+
+Ways this goes wrong, written before the fix:
+1. The remake message withdraws "no photos" with everything else, and the photos come back (the
+   incident). So does the next remake after it.
+2. The ask survives in the brief, but the strategy, the plan card or the render job still holds
+   photos.
+3. The fix keeps more than that one ask: a fresh start must still withdraw every other one
+   (KRI-816: a stale length, title or "use all of them" held the new plan).
+4. A fresh start that itself asks for photos ("start over with my photos too", "put the photos on
+   top of the videos") is overruled by the older "no photos".
+5. "No photos" the creator already took back comes back to life.
+6. The clip planner's own exclusion for "fotoğraf" matches no clip, so Kria asks which clips to
+   leave out although the recorded ask already does it (the incident), with the link the planner
+   model declares and without it.
+7. The fix for 6 swallows another skip: "the blurry shot" matched nothing and must still ask, also
+   while "no photos" stands, and "fotoğraf" with no recorded ask must ask as before.
+8. Two skips point at the one ask, so one of them may be something else: ask, never guess.
+Found by playing the chat after the fix for 6, written before theirs:
+9. The draft says "I couldn't tell which clips you asked me to leave out" about the photos it did
+   leave out.
+10. "Make a montage of these videos" (recorded as "use all of them") counts the ruled-out photos as
+   left-out clips and holds the plan behind a "simpler version?" question. A video that is really
+   left out must still be counted.
+11. A fresh start worded "from these videos", which is recorded as "use all of them", lifts "no
+   photos" although it says nothing about photos.
+12. "No photos" said again with the fresh start is live twice, so the photo skip matches two asks
+   and the question comes back.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+
+from app.config import settings
+from app.database import sync_session
+from app.kria import planner
+from app.kria.brief import BriefRequirement
+from app.kria.brief_checks import PlanFacts, build_receipts
+from app.kria.select_asks import only_video_ask
+from app.kria.turn_visuals import turn_visuals
+from app.models import (
+    CreationThread,
+    CreativeBriefVersion,
+    CreatorAgentSession,
+    CreatorEditDraft,
+    PlanItemAsset,
+)
+from app.services.client_protocol import bind_sending_build, unbind_sending_build
+from tests.kria.test_editor_state_turns_postgres import _seed_job
+from tests.kria.test_kri945_global_text_journey import (  # noqa: F401
+    Chat,
+    _dismiss_card,
+    _dispose_async_engine,  # autouse
+    _flags,  # autouse: the production profile
+    _Models,
+    _propose,
+    _seed,
+    _wire,
+)
+from tests.kria.test_kri1736_first_render_title_ask_e2e_postgres import _approve_and_dispatch
+
+PHONE = 53
+NO_PHOTOS = "Hicbiri fotoğraf kullanma"
+REMAKE = "Videoyu baştan yeniden yap"
+AGAIN = "Videoyu bastan yeniden yap"
+
+# The brief as production held it when she answered the photo card (v5, r1-r5).
+SAVED = [
+    {"id": "r1", "kind": "style", "description": "Bir montaj yap."},
+    {"id": "r2", "kind": "select", "description": "Bu videolardan bir montaj yap."},
+    {"id": "r3", "kind": "timing", "description": "Video süresi 30 saniye"},
+]
+SAVED_FACTS = {"r1": {"edit_format": "montage"}, "r2": {"all": True}, "r3": {"duration_s": 30}}
+NO_PHOTOS_ROW = {
+    "kind": "select",
+    "scope": "global",
+    "description": "fotoğraf kullanma",
+    "facts": {"only_media_kind": "video"},
+}
+NO_PHOTOS_ASK = {"operation": "add", **NO_PHOTOS_ROW}
+
+
+def _extracted(*updates: dict[str, Any], fresh: bool = False) -> dict[str, Any]:
+    return {
+        "brief_updates": list(updates),
+        "delegates_all_choices": False,
+        "starts_fresh": fresh,
+        "request_scope": "rebuild",
+        "clarification": None,
+    }
+
+
+def _skip(attribute: str, *, link: str | None = None, intent_id: str = "i1") -> dict[str, Any]:
+    return {
+        "intent_id": intent_id,
+        "op": "exclude",
+        "attribute": attribute,
+        "source_quote": attribute,
+        "requirement_id": link,
+    }
+
+
+def _chat(monkeypatch: pytest.MonkeyPatch, *extra: dict[str, Any]) -> Chat:
+    """A Turkish Montage with a finished video, photos in Visuals and its brief on."""
+    monkeypatch.setattr(settings, "kria_editor_state_turns_enabled", True)
+    monkeypatch.setattr("app.tasks.kria_runtime.extract_kria_brief.apply_async", lambda **_: None)
+    user_id, thread_id = _seed()
+    models = _wire(monkeypatch)
+    answer = _Models.invoke
+
+    def invoke(self, *, model: str, prompt: str, **kwargs: Any):  # noqa: ANN202
+        if prompt.startswith("You extract newly stated requirements"):
+            from app.agents._model_client import ModelInvocation
+
+            self.calls["brief_extractor"] += 1
+            return ModelInvocation(raw_text=json.dumps(self.turn["brief_extractor"]))
+        return answer(self, model=model, prompt=prompt, **kwargs)
+
+    monkeypatch.setattr(_Models, "invoke", invoke)
+    rows = [
+        BriefRequirement(**{"scope": "global", "facts": SAVED_FACTS.get(row["id"], {}), **row})
+        for row in (*SAVED, *extra)
+    ]
+    with sync_session() as db:
+        thread = db.get(CreationThread, thread_id, with_for_update=True)
+        thread.state = {**(thread.state or {}), "reply_language": "tr"}
+        session_id = thread.active_creator_agent_session_id
+        db.add(
+            CreativeBriefVersion(
+                thread_id=thread_id,
+                version=1,
+                requirements=[row.model_dump(mode="json") for row in rows],
+            )
+        )
+        db.commit()
+    job_id = _seed_job(user_id, session_id)
+    with sync_session() as db:
+        db.get(CreationThread, thread_id, with_for_update=True).active_job_id = job_id
+        assert db.get(CreatorAgentSession, session_id).target_job_id == job_id
+        db.commit()
+    return Chat(user_id, thread_id, models)
+
+
+async def _say(chat: Chat, message: str, extracted: dict[str, Any], *skips: dict[str, Any]):  # noqa: ANN202
+    """One message as the phone sends it. The Main Creator takes all media, as production's did."""
+    if chat.turn_ids:
+        await _dismiss_card(chat)
+    token = bind_sending_build(PHONE)
+    try:
+        return await chat.send(
+            message,
+            {
+                "brief_extractor": extracted,
+                "main_creator": _propose(intents=[], opening_title=None),
+                "clip_intent_planner": list(skips),
+            },
+        )
+    finally:
+        unbind_sending_build(token)
+
+
+def _photos(chat: Chat) -> set[str]:
+    with sync_session() as db:
+        item_id = db.get(CreationThread, chat.thread_id).active_plan_item_id
+        ids = db.scalars(
+            select(PlanItemAsset.id).where(
+                PlanItemAsset.plan_item_id == item_id, PlanItemAsset.kind == "image"
+            )
+        )
+        return {f"asset-{asset_id}" for asset_id in ids}
+
+
+def _in_edit(chat: Chat, strategy: dict[str, Any]) -> set[str]:
+    """The photos every reader (card, budget, gate, worker) counts as part of this edit."""
+    return set(
+        turn_visuals(
+            ((photo, "image") for photo in _photos(chat)), strategy=strategy, brief=chat.brief()
+        )
+    )
+
+
+def _live(chat: Chat) -> list:
+    return chat.brief().live()
+
+
+def _draft_text(chat: Chat) -> str:
+    with sync_session() as db:
+        draft = db.scalar(
+            select(CreatorEditDraft).where(
+                CreatorEditDraft.thread_id == chat.thread_id, CreatorEditDraft.is_head.is_(True)
+            )
+        )
+        document = draft.snapshot_json
+    return json.dumps(
+        {key: document.get(key) for key in ("strategy", "review", "plan_card", "contract")}
+    )
+
+
+def _assert_planned_without_photos(chat: Chat, reply) -> None:  # noqa: ANN001
+    assert reply.event_type == "draft_applied", reply.content
+    assert planner._unapplied_exclusion_notice() not in reply.content
+    assert "çıkarmamı istediğini anlayamadım" not in reply.content, reply.content
+    assert not _in_edit(chat, chat.strategy), "photos are in the edit"
+    picked = chat.strategy["selected_media_ids"]
+    assert chat.strategy["media_scope"] == "selected" and picked, chat.strategy
+    assert not [media_id for media_id in picked if media_id.startswith("asset-")]
+    held = _draft_text(chat)
+    assert not [photo for photo in _photos(chat) if photo in held], "the draft names a photo"
+
+
+def _assert_asked_what_to_leave_out(chat: Chat, reply, *labels: str) -> None:  # noqa: ANN001
+    assert reply.event_type == "assistant_response", reply.content
+    question = (reply.payload or {}).get("clip_question") or {}
+    assert [row["op"] for row in question.get("categories", [])] == ["exclude"] * len(labels)
+    assert [row["label"] for row in question["categories"]] == list(labels)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r4", None], ids=["planner-linked", "same-words"])
+async def test_the_production_chat(monkeypatch, link) -> None:
+    """Failure modes 1, 2 and 6: events of 2026-12-27 10:56 to 11:08, then her tap."""
+    chat = _chat(monkeypatch)
+    _assert_planned_without_photos(
+        chat, await _say(chat, NO_PHOTOS, _extracted(NO_PHOTOS_ASK), _skip("fotoğraf", link=link))
+    )
+    for message in (REMAKE, AGAIN):
+        reply = await _say(chat, message, _extracted(fresh=True))
+        _assert_planned_without_photos(chat, reply)
+        # Failure mode 3: nothing else outlives the fresh start.
+        assert [only_video_ask(req) for req in _live(chat)] == [True], _live(chat)
+
+    token = bind_sending_build(PHONE)
+    try:
+        job = await _approve_and_dispatch(chat)
+    finally:
+        unbind_sending_build(token)
+    pinned = job.all_candidates["creator_strategy"]
+    assert not _in_edit(chat, pinned)
+    assert not [media_id for media_id in pinned["selected_media_ids"] if "asset-" in media_id]
+
+
+@pytest.mark.asyncio
+async def test_a_remake_alone_keeps_the_recorded_ask(monkeypatch) -> None:
+    """Failure modes 1 and 3 with no question in the way."""
+    chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4"})
+    _assert_planned_without_photos(chat, await _say(chat, REMAKE, _extracted(fresh=True)))
+    assert [req.id for req in _live(chat)] == ["r4"]
+
+
+FRESH_WITH_PHOTOS = {
+    "photos-too": {"kind": "select", "facts": {"include_media_kind": "photo"}},
+    "photos-on-top": {"kind": "style", "facts": {"photo_placement": "overlay"}},
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ask", FRESH_WITH_PHOTOS.values(), ids=FRESH_WITH_PHOTOS)
+async def test_a_fresh_start_that_asks_for_photos_gets_them(monkeypatch, ask) -> None:
+    """Failure mode 4."""
+    chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4"})
+    said = {"operation": "add", "scope": "global", "description": "fotoğraflarım da olsun", **ask}
+    reply = await _say(chat, "Baştan başla, fotoğraflarım da olsun", _extracted(said, fresh=True))
+    assert reply.event_type == "draft_applied", reply.content
+    assert not any(only_video_ask(req) for req in _live(chat)), _live(chat)
+    assert _in_edit(chat, chat.strategy) == _photos(chat)
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_start_from_these_videos_brings_no_photos_back(monkeypatch) -> None:
+    """Failure mode 11: production recorded "make a montage from these videos" as "use all"."""
+    chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4"})
+    words = "Bu videolardan baştan bir montaj yap"
+    every = {"operation": "add", "kind": "select", "scope": "global", "description": words}
+    reply = await _say(chat, words, _extracted({**every, "facts": {"all": True}}, fresh=True))
+    _assert_planned_without_photos(chat, reply)
+
+
+@pytest.mark.asyncio
+async def test_no_photos_said_again_with_the_fresh_start_stands_once(monkeypatch) -> None:
+    """Failure mode 12."""
+    chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4"})
+    reply = await _say(
+        chat,
+        "Baştan yap, fotoğraf kullanma",
+        _extracted(NO_PHOTOS_ASK, fresh=True),
+        _skip("fotoğraf"),
+    )
+    _assert_planned_without_photos(chat, reply)
+    assert [only_video_ask(req) for req in _live(chat)] == [True], _live(chat)
+
+
+@pytest.mark.asyncio
+async def test_no_photos_taken_back_stays_taken_back(monkeypatch) -> None:
+    """Failure mode 5, and the creator's way out in a message that is no fresh start."""
+    chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4"})
+    back = {"operation": "remove", "target_requirement_id": "r4", "expected_version": 1}
+    await _say(chat, "Fotoğrafları kullanabilirsin", _extracted(back))
+    assert _in_edit(chat, chat.strategy) == _photos(chat)
+
+    await _say(chat, REMAKE, _extracted(fresh=True))
+    assert not _live(chat)
+    assert _in_edit(chat, chat.strategy) == _photos(chat)
+
+
+@pytest.mark.asyncio
+async def test_a_skip_the_ask_does_not_cover_is_still_asked(monkeypatch) -> None:
+    """Failure mode 7."""
+    blurry = "bulanık çekim"
+    chat = _chat(
+        monkeypatch,
+        {**NO_PHOTOS_ROW, "id": "r4"},
+        {"id": "r5", "kind": "select", "description": f"{blurry} olmasın"},
+    )
+    reply = await _say(chat, f"{blurry} olmasın", _extracted(), _skip(blurry, link="r5"))
+    _assert_asked_what_to_leave_out(chat, reply, blurry)
+
+
+@pytest.mark.asyncio
+async def test_photos_with_no_recorded_ask_are_still_asked(monkeypatch) -> None:
+    """Failure mode 7: only the typed ask settles it, never the word."""
+    chat = _chat(monkeypatch)
+    reply = await _say(chat, NO_PHOTOS, _extracted(), _skip("fotoğraf"))
+    _assert_asked_what_to_leave_out(chat, reply, "fotoğraf")
+
+
+@pytest.mark.asyncio
+async def test_two_skips_on_the_one_ask_are_asked(monkeypatch) -> None:
+    """Failure mode 8."""
+    chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4"})
+    reply = await _say(
+        chat,
+        "fotoğraf ve bulanık çekim olmasın",
+        _extracted(),
+        _skip("fotoğraf", link="r4"),
+        _skip("bulanık çekim", link="r4", intent_id="i2"),
+    )
+    _assert_asked_what_to_leave_out(chat, reply, "fotoğraf", "bulanık çekim")
+
+
+def test_a_left_out_video_is_still_counted() -> None:
+    """Failure mode 10's other half: only the photos leave the count."""
+    everything = BriefRequirement(
+        id="r2", kind="select", scope="global", description="all of them", facts={"all": True}
+    )
+    no_photos = BriefRequirement(**NO_PHOTOS_ROW, id="r4")
+    facts = PlanFacts(
+        attached_media_count=5,
+        unused_media_ids=("clip-3", "asset-1", "asset-2"),
+        attached_photo_ids=("asset-1", "asset-2"),
+    )
+    [receipt] = [
+        r for r in build_receipts([everything, no_photos], facts) if r.requirement_id == "r2"
+    ]
+    assert (receipt.status, receipt.reason) == ("partial", "Left out 1 of your 3 clips")
+    [alone] = build_receipts([everything], facts)
+    assert alone.reason == "Left out 3 of your 5 clips"

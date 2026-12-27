@@ -446,6 +446,17 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   render contract and the phone planner's target (`unified_montage.brief_view`). Pins:
   `tests/kria/test_kri777_freeze_frame_ask.py`, `tests/kria/test_kri777_freeze_frame_postgres.py`,
   `tests/tasks/test_kri777_freeze_render.py`.
+- **"No photos" outlives a fresh start (KRI-1936).** A typed `starts_fresh` turn withdraws every
+  saved ask (KRI-816) except a live `only_media_kind: video` one: it limits the material, not the
+  edit. "Remake the video from the start" is read as a fresh start, and prod thread f6398380 then
+  promised "without photos" over a plan and a video that held them. The turn lifts it only with a
+  typed word about photos (`include_media_kind`, `photo_placement`, a new `only_media_kind`);
+  `facts.all` does not count, "from these videos" is recorded that way too
+  (`select_asks.states_photo_choice`). While the ask is live, the clip planner's own `exclude` for
+  the photos is dropped when it matched nothing and is the only one linked to it
+  (`skips_settled_by_videos_only`), so nobody is asked which clips "photo" means, and "use all these
+  clips" does not count the ruled-out photos as left out. Pin:
+  `tests/kria/test_kri1936_no_photos_remake_postgres.py`.
 - **Cost.** With a render present the flag adds one Main Creator call to
   editor-op turns (the planner extracts requirements before the router runs).
   If that call fails, a plain edit falls back to the legacy copilot-first path

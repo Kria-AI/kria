@@ -39,7 +39,8 @@ from typing import TYPE_CHECKING, Any, Literal
 from app.schemas.clip_intents import CREATOR_EVIDENCE, LENGTH_EVIDENCE
 
 if TYPE_CHECKING:
-    from app.kria.brief import BriefRequirement, CreativeBrief
+    from app.kria.brief import BriefRequirement, BriefUpdate, CreativeBrief
+    from app.schemas.clip_intents import ResolvedClipIntent
 
 ONLY_KIND_FACT = "only_media_kind"
 INCLUDE_KIND_FACT = "include_media_kind"
@@ -117,6 +118,25 @@ def withdrawn_photo_asks(
     }
 
 
+def states_photo_choice(updates: Iterable[BriefUpdate]) -> bool:
+    """KRI-1936: a turn's updates say themselves whether, or where, the video shows photos.
+
+    Typed facts only, as in ``withdrawn_photo_asks``. "Use all of these" (``facts.all``) is no
+    such choice: "make a montage from these videos" is recorded that way too.
+    """
+    from app.kria.photo_placement import is_photo_placement_requirement  # noqa: PLC0415
+
+    return any(
+        update.operation != "remove"
+        and (
+            (update.facts or {}).get(ONLY_KIND_FACT) == "video"
+            or (update.facts or {}).get(INCLUDE_KIND_FACT) == "photo"
+            or is_photo_placement_requirement(update)
+        )
+        for update in updates
+    )
+
+
 def _text_key(value: object) -> str:
     """Case- and whitespace-normalised text, for a verbatim-containment test only."""
     return " ".join(unicodedata.normalize("NFC", str(value or "")).casefold().split())
@@ -141,6 +161,48 @@ def _assigned(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [a for a in raw if isinstance(a, Mapping)] if isinstance(raw, list) else []
 
 
+def _live_select_texts(brief: CreativeBrief) -> dict[str, str]:
+    return {req.id: _text_key(req.text()) for req in brief.live() if req.kind == "select"}
+
+
+def _linked_select(declared: object, attribute: object, texts: Mapping[str, str]) -> str | None:
+    """The one live ``select`` ask an ``exclude`` carries out: the id the planner declared, else
+    the only one whose text holds its attribute verbatim (see the module docstring)."""
+    if isinstance(declared, str) and declared in texts:
+        return declared
+    words = _text_key(attribute)
+    found = [rid for rid, text in texts.items() if words and words in text]
+    return found[0] if len(found) == 1 else None
+
+
+def skips_settled_by_videos_only(
+    intents: Iterable[ResolvedClipIntent], brief: CreativeBrief | None
+) -> frozenset[str]:
+    """KRI-1936: ids of the exclusions a live typed "no photos" ask already carries out.
+
+    The clip planner writes "don't use photos" as an ``exclude`` too, which names no one clip and
+    so matches nothing. The typed ask takes every photo out by itself (``clip_scope`` and
+    ``turn_visuals``), so asking which clips "photo" means has no answer. Two exclusions on the
+    one ask settle neither: one of them may be about something else.
+    """
+    if brief is None or not any(only_video_ask(req) for req in brief.live()):
+        return frozenset()
+    texts = _live_select_texts(brief)
+    linked: dict[str, list[ResolvedClipIntent]] = {}
+    for intent in intents:
+        if intent.op == "exclude" and intent.status == "resolved":
+            rid = _linked_select(intent.requirement_id, intent.attribute, texts)
+            if rid is not None:
+                linked.setdefault(rid, []).append(intent)
+    return frozenset(
+        linked[req.id][0].intent_id
+        for req in brief.live()
+        if only_video_ask(req)
+        and len(linked.get(req.id, ())) == 1
+        and not linked[req.id][0].assignments
+    )
+
+
 def exclusion_facts(
     strategy: Mapping[str, Any] | None, brief: CreativeBrief | None
 ) -> tuple[ExclusionFact, ...]:
@@ -160,16 +222,11 @@ def exclusion_facts(
     ]
     if not rows:
         return ()
-    texts = {req.id: _text_key(req.text()) for req in brief.live() if req.kind == "select"}
+    texts = _live_select_texts(brief)
     media: dict[str, list[str]] = {}
     complete: dict[str, bool] = {}
     for row in rows:
-        declared = row.get("requirement_id")
-        linked = declared if isinstance(declared, str) and declared in texts else None
-        if linked is None:
-            attribute = _text_key(row.get("attribute"))
-            found = [rid for rid, text in texts.items() if attribute and attribute in text]
-            linked = found[0] if len(found) == 1 else None
+        linked = _linked_select(row.get("requirement_id"), row.get("attribute"), texts)
         if linked is None:
             continue
         assigned = _assigned(row)
@@ -240,6 +297,8 @@ __all__ = [
     "names_chosen_videos",
     "only_video_ask",
     "selection_author",
+    "skips_settled_by_videos_only",
+    "states_photo_choice",
     "withdrawn_photo_asks",
     "worded_selection",
 ]

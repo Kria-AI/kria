@@ -60,7 +60,11 @@ from app.kria.photo_placement import (
 )
 from app.kria.removed_messages import is_removed, removed_turn_ids_sync
 from app.kria.reply_language import detect_chat_language
-from app.kria.select_asks import withdrawn_photo_asks
+from app.kria.select_asks import (
+    only_video_ask,
+    states_photo_choice,
+    withdrawn_photo_asks,
+)
 from app.kria.spoken_text_ask import with_valid_hold_fact
 from app.kria.text_shape_ask import TEXT_SHAPE_FACT, with_text_shape
 from app.models import CreationThreadEvent, CreativeBriefVersion, CreatorAgentTurn
@@ -635,10 +639,17 @@ def start_fresh_updates(
     A requirement an earlier turn already superseded is removed again unless the creator
     already owns that removal: the fresh start is the creator's word, so a filming-order ask
     the server waived (or one stored before the mark existed) must not outlive it.
+
+    KRI-1936: a live "no photos" ask (``only_media_kind: video``) stands, unless this turn says
+    something about photos itself. It limits the material, not the edit. "Remake the video from
+    the start" was read as a fresh start, and the photos she had ruled out came back beside a
+    plan that said "without photos" (prod thread f6398380).
     """
     updates = tuple(updates)
     shown = prior or CreativeBrief()
     targeted = {update.target_requirement_id for update in updates if update.operation != "add"}
+    if not states_photo_choice(updates):
+        targeted |= {req.id for req in shown.live() if only_video_ask(req)}
     removals = tuple(
         BriefUpdate(
             operation="remove", target_requirement_id=req.id, expected_version=shown.version
