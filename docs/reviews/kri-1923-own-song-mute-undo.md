@@ -97,3 +97,41 @@ an explicit level is kept (14), the shared Save code called directly (as chat ca
 the level (12), and an authored-timeline phone Save keeps its level (13). Voiceover and
 narrated edits are left alone because they are not guided; there is no route test for them
 here.
+
+## Older app builds and narrated guided edits (review follow-up)
+
+The supported range is `KRIA_MINIMUM_CLIENT_PROTOCOL` = 2 (code default; the runbook
+`ios-device-only-runtime.md` lists the same). The Save route reads the build from the
+`X-Kria-Client-Protocol` header (`current_client_protocol()`); it gates only rendered-clock
+revisions (426 below protocol 26). It does not refuse a legacy-timed guided Save from any
+build of protocol 2 or newer.
+
+What each build sends, read from git history of the iPhone Save code:
+
+| Protocol | Build (first commit) | `editor_state_version` | Clip rows | `mix` |
+| --- | --- | --- | --- | --- |
+| 2 | 1932acb4e3 (2026-10-02) | not sent | `encodeSlot` merges the server row (`raw`), so `muted: true` comes back; no clip sound button | whole `mix` object, only when its section changed; guided `mix` is not editable and there is no original-audio control, so none is sent |
+| 3 | 8a2e6f3a40 | 1 | same | same |
+| 4–12 | 35d8694869 (#1467, 2026-10-07) | 1 | same, plus the clip sound button (`muted` true/false) and its raise step | `commitMix` keeps only `original_level`; the level is filled from the variant's `original_audio_level` |
+| 13+ | 584527b7d5 (#1725) | 2 | same | same |
+
+None of these builds strips `muted` from a row it was given, or drops a saved
+`original_level` from a `mix` it sends. A build before protocol 4 has no way to send a guided
+`mix` at all.
+
+### Ways this could go wrong
+
+17. A protocol 2 or 3 build's trim, reorder, text-only or split Save unmutes a clip that a newer
+    build or a chat edit muted, or clears the original level.
+18. A protocol 4–12 build (state version 1) has a different Save path, so it loses a mute or
+    level on an unrelated Save, or its Undo keeps the old mute and level.
+19. A row with only the keys an early build names (`slot_id`, `clip_index`, `in_s`,
+    `duration_s`, `duration_beats`, `removed`, `transition_after`, `transition_duration_s`,
+    `parent_segment_id`, `look_adjustments`, plus `muted` from the server row) loses a mute.
+20. On a narrated guided edit (the other guided kind that stays guided), the mute Undo or the
+    level clear does not apply, or an unrelated Save loses either one.
+21. The level is cleared because the reopened editor never sees it: the variant the phone
+    reads (`GET /creation-threads/{id}`) does not carry `original_audio_level`.
+
+Tests: `src/apps/api/tests/kria/test_guided_mute_level_old_builds_postgres.py`, through the real
+Save route on Postgres, with the build's protocol header and its payload shape.
