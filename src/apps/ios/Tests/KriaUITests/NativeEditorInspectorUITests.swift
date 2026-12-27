@@ -1426,6 +1426,31 @@ final class NativeEditorInspectorUITests: XCTestCase {
             "a one-shot drag from the handle's actual position could not reach this far without auto-scroll")
     }
 
+    /// KRI-1940: a phone that redraws slowly (here about 6 frames a second) scrolls the timeline as far as a fast one
+    /// while the finger rests at the edge. The clip used to grow by 5 s here, and on hosted Macs the test above missed its
+    /// 3 s for the same reason. With long frames the last step before the footage runs out is a big one: the timeline must
+    /// stop with the clip's end, so the handle is still under the finger.
+    func testAClipHandleStaysUnderTheFingerWhenTheFootageRunsOutAndFramesAreSlow() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-autoscroll-extend",
+                               "-ui-testing-editor-slow-edge-scroll", "0.13"]
+        app.launch()
+        let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
+        XCTAssertTrue(clip.waitForExistence(timeout: 8))
+        clip.tap()
+        let handle = app.descendants(matching: .any)["native-editor-trim-trailing"].firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 2))
+        let before = Double(clip.value as? String ?? "") ?? .nan
+        let timeline = app.descendants(matching: .any)["native-editor-timeline-content"].firstMatch
+        let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let edge = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: edge, withVelocity: 40, thenHoldForDuration: 4)
+
+        XCTAssertEqual((Double(clip.value as? String ?? "") ?? .nan) - before, 18, accuracy: 0.01,
+            "the clip reaches the end of its 20 s of footage, however long a frame takes")
+        XCTAssertEqual(handle.frame.midX, edge.screenPoint.x, accuracy: 3, "the handle is under the finger")
+    }
+
     // KRI-165: same drag-and-hold pattern, on a text block. A long press
     // (not a quick swipe — see testLongPressMovesTextTimingWithoutOpeningInspector)
     // picks the block up, then holding at the edge must move it well past
