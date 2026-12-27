@@ -534,7 +534,7 @@ import XCTest
     // MARK: The "Joke clips" page (rows P11 to P17)
 
     private static let words = JokeRequest(quote: "I scored 12 goals")
-    private static let second = idea("proposed", object: "Tiny goalkeeper", ideaID: "idea-2", clip: "clip-2")
+    private static let secondIdea = idea("proposed", object: "Tiny goalkeeper", ideaID: "idea-2", clip: "clip-2")
 
     func testP11NoIdeasAreKnownUntilTheServerListsThem() async {
         let old = rig(FakeCutawayClient())
@@ -547,12 +547,12 @@ import XCTest
     }
 
     func testP12TwoTapsAskOnceAndTheIdeaIsOnTopOfTheList() async {
-        let client = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.success(Self.second)])
+        let client = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.success(Self.secondIdea)])
         let clips = rig(client)
         await clips.loadJokes()
         var added = 0
-        clips.askForJoke(Self.words) { added += 1 }
-        clips.askForJoke(Self.words) { added += 1 }
+        clips.askForJoke(Self.words, added: { added += 1 })
+        clips.askForJoke(Self.words, added: { added += 1 })
         XCTAssertEqual(clips.step(CutawayCoordinator.jokeForm), .asking)
         await clips.waitForIdle()
         XCTAssertEqual(client.calls, ["ideas", "ask I scored 12 goals"])
@@ -563,11 +563,11 @@ import XCTest
 
     func testP12ALostAnswerToHerOwnIdeaIsLookedUpAndNeverSentAgain() async {
         let own = JokeRequest(quote: "I scored 12 goals", own: .init(object: "Tiny goalkeeper", action: "wobbles on a football"))
-        let kept = FakeCutawayClient(ideas: [[Self.idea("approved")], [Self.idea("approved"), Self.second]], asks: [.failure(APIError.offline)])
+        let kept = FakeCutawayClient(ideas: [[Self.idea("approved")], [Self.idea("approved"), Self.secondIdea]], asks: [.failure(APIError.offline)])
         let clips = rig(kept)
         await clips.loadJokes()
         var added = 0
-        clips.askForJoke(own) { added += 1 }
+        clips.askForJoke(own, added: { added += 1 })
         await clips.waitForIdle()
         XCTAssertEqual(kept.calls, ["ideas", "ask I scored 12 goals: Tiny goalkeeper, wobbles on a football", "ideas"])
         XCTAssertEqual(added, 1)
@@ -576,14 +576,14 @@ import XCTest
         let lost = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.failure(APIError.offline)])
         let without = rig(lost)
         await without.loadJokes()
-        without.askForJoke(own) { added += 1 }
+        without.askForJoke(own, added: { added += 1 })
         await without.waitForIdle()
         XCTAssertEqual(added, 1, "the form keeps her words")
         XCTAssertNotNil(without.problem(CutawayCoordinator.jokeForm))
     }
 
     func testP13WordsWithAnOpenIdeaGetAnotherOneBesideIt() async {
-        let client = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.success(Self.idea("approved")), .success(Self.second)])
+        let client = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.success(Self.idea("approved")), .success(Self.secondIdea)])
         let clips = rig(client)
         await clips.loadJokes()
         clips.askForJoke(Self.words)
@@ -598,10 +598,10 @@ import XCTest
         let clips = rig(client)
         await clips.loadJokes()
         var added = 0
-        clips.askForJoke(Self.words) { added += 1 }
+        clips.askForJoke(Self.words, added: { added += 1 })
         await clips.waitForIdle()
         XCTAssertEqual(clips.problem(CutawayCoordinator.jokeForm), "Not said.")
-        clips.askForJoke(Self.words, settle: { client.record("save"); return false }) { added += 1 }
+        clips.askForJoke(Self.words, settle: { client.record("save"); return false }, added: { added += 1 })
         await clips.waitForIdle()
         XCTAssertEqual(client.calls, ["ideas", "ask I scored 12 goals", "save"])
         XCTAssertNotNil(clips.problem(CutawayCoordinator.jokeForm))
