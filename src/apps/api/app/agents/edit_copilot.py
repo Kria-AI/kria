@@ -221,7 +221,16 @@ log = structlog.get_logger()
 # v154 (KRI-1848): CORRECTIONS — a rejected change of the preceding turn never stays in silence:
 # with no undo on offer the copilot still leads with undo_last_edit (the parse refuses the pair
 # whole, `correction_no_undo`) unless the new ask replaces all of that change.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-26-v154"
+# v155 (KRI-1826): request_joke {quote, said_at_s?, idea?} asks for a joke idea over a figurative
+# phrase (JOKE CLIPS FROM CHAT, prompts/edit_copilot_ops/cutaway_joke.txt, and JOKE IDEAS), printed
+# only where the snapshot offers the `cutaway_joke` family, so every other prompt is
+# byte-identical.
+# v156 (KRI-1819): patch_group_child changes one part of a generated moment (GENERATED MOMENTS,
+# prompts/edit_copilot_ops/effect_groups.txt), printed only where the snapshot offers the
+# `effect_group` family, so every other prompt is byte-identical.
+# v156 (KRI-1828): the framing of a moment's picture and its colours are fields to send, in
+# the same block.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-27-v156"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -2517,6 +2526,31 @@ def _format_snapshot(snapshot: dict) -> str:
         if not rows:
             lines.append("(none)")
 
+    if snapshot.get("effect_groups"):
+        # KRI-1819: only where moments are open (`app.kria.effect_group_chat.view`).
+        lines.append(
+            "\nGENERATED MOMENTS (one block per moment; its parts, with what each has now):"
+        )
+        for group in snapshot["effect_groups"]:
+            language = f" language={group['locale']}" if group.get("locale") else ""
+            lines.append(
+                f"- group_id={_field(group['group_id'], max_chars=80)!r} kind={group['kind']} "
+                f"start_s={_fmt_round3(group.get('start_s'))} "
+                f"end_s={_fmt_round3(group.get('end_s'))}{language}"
+            )
+            for child in group["children"]:
+                told = child["fields"]
+                now = " ".join(
+                    f"{key}={_moment_value(field['value'])}"
+                    for key, field in told.items()
+                    if field["edit"] == "local"
+                )
+                paid = " new_version_only=image" if told["image"]["edit"] == "new_take" else ""
+                lines.append(
+                    f"  part child_id={_field(child['child_id'], max_chars=80)!r} "
+                    f"role={child['role']} {now or '(nothing to change here)'}{paid}"
+                )
+
     if isinstance(snapshot.get("cutaways"), dict):
         # KRI-1822: only where chat clips are open (`app.kria.cutaway_chat.view`).
         offers = snapshot["cutaways"].get("offers")
@@ -2545,6 +2579,21 @@ def _format_snapshot(snapshot: dict) -> str:
             )
         if not spoken_rows:
             lines.append("(none)")
+        jokes = snapshot["cutaways"].get("jokes")
+        if isinstance(jokes, list):
+            # KRI-1826: only where the sending build shows joke ideas.
+            lines.append("\nJOKE IDEAS (what Kria proposed; status is the creator's answer):")
+            joke_rows = [row for row in jokes if isinstance(row, dict)]
+            for row in joke_rows[-8:]:
+                lines.append(
+                    f"- quote={_field(row.get('quote'), max_chars=120)!r} "
+                    f"said_at_s={_fmt_round3(_first_number(row, ('said_at_s',)))} "
+                    f"object={_field(row.get('object'), max_chars=120)!r} "
+                    f"action={_field(row.get('action'), max_chars=120)!r} "
+                    f"status={_field(row.get('status'), max_chars=20)}"
+                )
+            if not joke_rows:
+                lines.append("(none)")
 
     shape = snapshot.get("video_shape")
     if isinstance(shape, dict):
@@ -3069,6 +3118,21 @@ def _fmt_round3(value: float | None) -> str:
     if value is None:
         return "unknown"
     return f"{_round_snapshot_float(value):.3f}"
+
+
+def _moment_value(value: object) -> str:
+    """One field of a moment's part: numbers short, words quoted and cleaned."""
+    if isinstance(value, float):
+        return f"{_round_snapshot_float(value):g}"
+    if isinstance(value, str):
+        return repr(_clean_prompt_data(value, max_chars=220))
+    if isinstance(value, dict):
+        inner = ", ".join(
+            f"{_clean_prompt_data(key, max_chars=20)}: {_moment_value(item)}"
+            for key, item in value.items()
+        )
+        return "{" + inner + "}"
+    return "none" if value is None else str(value).lower()
 
 
 def _pool_duration(asset: dict) -> str:
@@ -5800,6 +5864,8 @@ def _family_allowed(name: str, snapshot: dict) -> bool:
         return False
     if name in _VISUAL_REVIEWS and (snapshot or {}).get("scope"):
         return False
+    if name == "patch_group_child" and not (snapshot or {}).get("effect_groups"):
+        return False  # KRI-1819: an edit that lists no families allows them all
     if name == "request_new_picture":
         return name in (snapshot or {}).get("visual_media_actions", [])
     if name == "review_library_visuals":

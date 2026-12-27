@@ -96,6 +96,7 @@ def save(world: Cutaways, **lanes: Any) -> Any:
         "POST",
         f"/plan-items/{world.edit.item_id}/variants/{VARIANT}/editor-commit",
         json={"base_generation": variant_render_baseline(variant(world)), **lanes},
+        headers={"X-Kria-Client-Protocol": str(world.protocol)},
     )
 
 

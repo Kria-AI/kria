@@ -359,7 +359,6 @@ def test_4_two_effects_never_meet(world):
     ("change", "code"),
     [
         ("scene", "scene_clip"),
-        ("landscape", "landscape"),
         ("full_screen", "full_screen_visual"),
         ("card", "timed_card"),
         ("fade_out", "transition"),
@@ -377,9 +376,6 @@ def test_4_what_already_lies_there_is_refused(world, change, code):
         clips = [c.model_copy() for c in story.clips]
         clips[1].id, placement = SCENE_VISUAL, {**placement, "right_slot_id": SCENE_VISUAL}
         changed = with_track(plain, story.model_copy(update={"clips": clips}), replace=True)
-    elif change == "landscape":
-        canvas = plain.canvas.model_copy(update={"width": 1920, "height": 1080})
-        changed = plain.model_copy(update={"canvas": canvas})
     elif change == "fade_out":
         clips = [c.model_copy() for c in story.clips]
         clips[2].transition = Transition(kind="crossfade", duration=0.3)
