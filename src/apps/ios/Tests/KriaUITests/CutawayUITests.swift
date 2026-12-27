@@ -526,4 +526,78 @@ final class CutawayUITests: XCTestCase {
         }
         shot(app, "joke-de-largest")
     }
+
+    // MARK: The "Joke clips" page
+
+    private func openJokes(_ app: XCUIApplication) {
+        let back = app.buttons["native-editor-visuals-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 15))
+        back.tap()
+        let page = app.buttons["visuals-jokes"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        page.tap()
+        XCTAssertTrue(app.buttons["joke-ask"].waitForExistence(timeout: 5))
+    }
+
+    private func type(_ text: String, in id: String, _ app: XCUIApplication) {
+        let field = app.textFields.matching(identifier: id).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), id)
+        reveal(field, in: app)
+        field.tap()
+        field.typeText(text + "\n")
+    }
+
+    func testP14P16AJokeIsAskedForInVisualsAndTheOneInTheVideoOpens() {
+        let app = launchEditor(joke: true)
+        openJokes(app)
+        XCTAssertFalse(app.buttons["joke-ask"].isEnabled, "nothing to ask for without words")
+        type("never said", in: "joke-words", app)
+        app.buttons["joke-ask"].tap()
+        XCTAssertTrue(element(app, "joke-ask-problem").waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields.matching(identifier: "joke-words").firstMatch.value as? String, "never said", "her words stay")
+        shot(app, "jokes-refused")
+        type(" but funny", in: "joke-words", app)
+        app.buttons["joke-own"].tap()
+        XCTAssertFalse(app.buttons["joke-ask"].isEnabled, "her own idea needs its words")
+        app.buttons["joke-own"].tap()
+        let open = app.buttons["cutaway-open"]
+        reveal(open, in: app)
+        shot(app, "jokes-list")
+        open.tap()
+        XCTAssertTrue(element(app, "cutaway-versions").waitForExistence(timeout: 10), "the joke in the video opens")
+    }
+
+    func testP12P13AnotherIdeaForTheSameWordsWaitsForHerYesBesideTheFirst() {
+        let app = launchEditor(joke: true)
+        openJokes(app)
+        type("I scored 12 goals", in: "joke-words", app)
+        app.buttons["joke-ask"].tap()
+        let approve = app.buttons["joke-approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 10))
+        reveal(approve, in: app)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Tiny goalkeeper")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["cutaway-make"].exists, "no clip is offered before her yes")
+        shot(app, "jokes-asked")
+        approve.tap()
+        XCTAssertTrue(app.buttons["cutaway-make"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["0:02 to 0:04"].waitForExistence(timeout: 10))
+        shot(app, "jokes-approved")
+    }
+
+    func testP18TheLargestTextInGermanKeepsEveryActionOnTheJokesPageNamed() {
+        let app = launchEditor(language: "de", textSize: "accessibility5", joke: true)
+        openJokes(app)
+        app.buttons["joke-own"].tap()
+        app.swipeDown()
+        app.swipeDown()
+        for (id, english) in [("joke-ask", "Add my idea"), ("joke-own", "Let Kria think of one"), ("cutaway-open", "Open")] {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.waitForExistence(timeout: 10), id)
+            for _ in 0..<10 where !button.isHittable { app.swipeUp() }
+            XCTAssertTrue(button.isHittable, id)
+            XCTAssertEqual(button.label, localized(english, "de"))
+            XCTAssertNotEqual(button.label, english)
+        }
+        shot(app, "jokes-de-largest")
+    }
 }

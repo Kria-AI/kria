@@ -4564,7 +4564,10 @@
         "KriaUITests/CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed",
         "KriaUITests/CutawayUITests/testP1P3AJokeIsApprovedChangedAndApprovedAgainBeforeItsClipIsMade",
         "KriaUITests/CutawayUITests/testP6TheJokeSoundIsChosenAndRemovedAndTheVersionStays",
-        "KriaUITests/CutawayUITests/testP9TheLargestTextInGermanKeepsEveryJokeActionNamed"
+        "KriaUITests/CutawayUITests/testP9TheLargestTextInGermanKeepsEveryJokeActionNamed",
+        "KriaUITests/CutawayUITests/testP14P16AJokeIsAskedForInVisualsAndTheOneInTheVideoOpens",
+        "KriaUITests/CutawayUITests/testP12P13AnotherIdeaForTheSameWordsWaitsForHerYesBesideTheFirst",
+        "KriaUITests/CutawayUITests/testP18TheLargestTextInGermanKeepsEveryActionOnTheJokesPageNamed"
       ],
       "paths": [
         "src/apps/api/app/services/cutaways.py",
@@ -4577,6 +4580,7 @@
         "src/apps/ios/Kria/Features/CutawayCards.swift",
         "src/apps/ios/Kria/Features/CutawayUITestFixture.swift",
         "src/apps/ios/Kria/Features/JokeCards.swift",
+        "src/apps/ios/Kria/Features/JokeList.swift",
         "src/apps/ios/Tests/KriaTests/CutawayTests.swift",
         "src/apps/ios/Tests/KriaUITests/CutawayUITests.swift"
       ]

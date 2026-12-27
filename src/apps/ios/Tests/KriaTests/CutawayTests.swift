@@ -430,8 +430,8 @@ import XCTest
     private static let jokeOffer = CutawayOffer(itemID: "item", offerID: ideaID, cutawayID: id, quote: "I scored 12 goals", saidAt: 9.8,
                                                 sequence: 4, ideaID: ideaID)
 
-    private static func idea(_ status: String, object: String = "Grass brain") -> JokeIdea {
-        let body: [String: Any] = ["idea_id": ideaID, "cutaway_id": id, "object": object, "action": "wobbles on a football", "status": status]
+    private static func idea(_ status: String, object: String = "Grass brain", ideaID: String = ideaID, clip: String = id) -> JokeIdea {
+        let body: [String: Any] = ["idea_id": ideaID, "cutaway_id": clip, "quote": "I scored 12 goals", "said_at_s": 9.8, "object": object, "action": "wobbles on a football", "status": status]
         return try! JSONDecoder().decode(JokeIdea.self, from: JSONSerialization.data(withJSONObject: body))
     }
 
@@ -530,6 +530,98 @@ import XCTest
         XCTAssertEqual(CutawayOffer.offers(in: [try event()], itemID: "item"), [Self.jokeOffer])
         XCTAssertTrue(CutawayOffer.offers(in: [try event { $0["idea_id"] = nil }], itemID: "item").isEmpty)
     }
+
+    // MARK: The "Joke clips" page (rows P11 to P17)
+
+    private static let words = JokeRequest(quote: "I scored 12 goals")
+    private static let second = idea("proposed", object: "Tiny goalkeeper", ideaID: "idea-2", clip: "clip-2")
+
+    func testP11NoIdeasAreKnownUntilTheServerListsThem() async {
+        let old = rig(FakeCutawayClient())
+        await old.loadJokes()
+        XCTAssertNil(old.jokeIdeas, "a server without the route")
+        let clips = rig(FakeCutawayClient(ideas: [[]]))
+        XCTAssertNil(clips.jokeIdeas)
+        await clips.loadJokes()
+        XCTAssertEqual(clips.jokeIdeas, [])
+    }
+
+    func testP12TwoTapsAskOnceAndTheIdeaIsOnTopOfTheList() async {
+        let client = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.success(Self.second)])
+        let clips = rig(client)
+        await clips.loadJokes()
+        var added = 0
+        clips.askForJoke(Self.words) { added += 1 }
+        clips.askForJoke(Self.words) { added += 1 }
+        XCTAssertEqual(clips.step(CutawayCoordinator.jokeForm), .asking)
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["ideas", "ask I scored 12 goals"])
+        XCTAssertEqual(added, 1)
+        XCTAssertEqual(clips.jokeIdeas?.map(\.id), ["idea-2", Self.ideaID])
+        XCTAssertEqual(clips.offer(for: Self.idea("approved")).ideaID, Self.ideaID)
+    }
+
+    func testP12ALostAnswerToHerOwnIdeaIsLookedUpAndNeverSentAgain() async {
+        let own = JokeRequest(quote: "I scored 12 goals", own: .init(object: "Tiny goalkeeper", action: "wobbles on a football"))
+        let kept = FakeCutawayClient(ideas: [[Self.idea("approved")], [Self.idea("approved"), Self.second]], asks: [.failure(APIError.offline)])
+        let clips = rig(kept)
+        await clips.loadJokes()
+        var added = 0
+        clips.askForJoke(own) { added += 1 }
+        await clips.waitForIdle()
+        XCTAssertEqual(kept.calls, ["ideas", "ask I scored 12 goals: Tiny goalkeeper, wobbles on a football", "ideas"])
+        XCTAssertEqual(added, 1)
+        XCTAssertNil(clips.problem(CutawayCoordinator.jokeForm))
+
+        let lost = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.failure(APIError.offline)])
+        let without = rig(lost)
+        await without.loadJokes()
+        without.askForJoke(own) { added += 1 }
+        await without.waitForIdle()
+        XCTAssertEqual(added, 1, "the form keeps her words")
+        XCTAssertNotNil(without.problem(CutawayCoordinator.jokeForm))
+    }
+
+    func testP13WordsWithAnOpenIdeaGetAnotherOneBesideIt() async {
+        let client = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.success(Self.idea("approved")), .success(Self.second)])
+        let clips = rig(client)
+        await clips.loadJokes()
+        clips.askForJoke(Self.words)
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["ideas", "ask I scored 12 goals", "ask I scored 12 goals another"])
+        XCTAssertEqual(clips.jokeIdeas?.map(\.id), ["idea-2", Self.ideaID])
+        XCTAssertEqual(clips.joke(Self.id)?.status, .approved)
+    }
+
+    func testP14P15ARefusalSaysWhyAndAnEditThatCannotBeSavedAsksForNothing() async {
+        let client = FakeCutawayClient(ideas: [[]], asks: [.failure(CutawayProblem.refused(code: "quote_not_found", message: "Not said."))])
+        let clips = rig(client)
+        await clips.loadJokes()
+        var added = 0
+        clips.askForJoke(Self.words) { added += 1 }
+        await clips.waitForIdle()
+        XCTAssertEqual(clips.problem(CutawayCoordinator.jokeForm), "Not said.")
+        clips.askForJoke(Self.words, settle: { client.record("save"); return false }) { added += 1 }
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["ideas", "ask I scored 12 goals", "save"])
+        XCTAssertNotNil(clips.problem(CutawayCoordinator.jokeForm))
+        XCTAssertEqual(added, 0)
+    }
+
+    func testP17HerAnswerStaysWhenAnOlderListArrivesAfterIt() async {
+        let client = FakeCutawayClient(ideas: [[Self.idea("proposed")], [Self.idea("proposed")], [Self.idea("approved")]],
+                                       ideaAnswers: [.success(Self.idea("approved"))])
+        let clips = rig(client)
+        await clips.loadJokes()
+        client.whileReadingIdeas = { @MainActor in
+            clips.answer(Self.id, .approve)
+            for _ in 0..<1_000 where clips.joke(Self.id)?.status != .approved { await Task.yield() }
+        }
+        await clips.loadJokes()
+        await clips.waitForIdle()
+        XCTAssertEqual(clips.joke(Self.id)?.status, .approved)
+        XCTAssertEqual(client.calls, ["ideas", "ideas", "approve", "ideas"], "the list that crossed her answer is read again")
+    }
 }
 
 private final class CutawaySentBodies: @unchecked Sendable {
@@ -543,15 +635,17 @@ private final class CutawaySentBodies: @unchecked Sendable {
 final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [String] = []
-    private var ideas: [[JokeIdea]], ideaAnswers: [Result<JokeIdea, Error>]
+    private var ideas: [[JokeIdea]], ideaAnswers: [Result<JokeIdea, Error>], asks: [Result<JokeIdea, Error>]
+    /// Runs once, after the next read of the ideas has its answer and before it arrives.
+    var whileReadingIdeas: (@Sendable () async -> Void)?
     private var lists: [[Cutaway]], quoteFailures: [Error], quotes: [CutawayQuote]
     private var makes: [Result<Cutaway, Error>], moves: [Result<Cutaway, Error>], polls: [Cutaway], pollFailures: Int
     private let pollError: Error
 
     init(lists: [[Cutaway]] = [], quoteFailures: [Error] = [], quotes: [CutawayQuote] = [], makes: [Result<Cutaway, Error>] = [],
          moves: [Result<Cutaway, Error>] = [], polls: [Cutaway] = [], pollFailures: Int = 0, pollError: Error = APIError.offline,
-         ideas: [[JokeIdea]] = [], ideaAnswers: [Result<JokeIdea, Error>] = []) {
-        (self.ideas, self.ideaAnswers) = (ideas, ideaAnswers)
+         ideas: [[JokeIdea]] = [], ideaAnswers: [Result<JokeIdea, Error>] = [], asks: [Result<JokeIdea, Error>] = []) {
+        (self.ideas, self.ideaAnswers, self.asks) = (ideas, ideaAnswers, asks)
         (self.lists, self.quoteFailures, self.quotes, self.makes) = (lists, quoteFailures, quotes, makes)
         (self.moves, self.polls, self.pollFailures, self.pollError) = (moves, polls, pollFailures, pollError)
     }
@@ -577,7 +671,19 @@ final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
             return try next(&quotes)
         }
     }
-    func jokeIdeas(itemID: String) async throws -> [JokeIdea] { record("ideas"); return try lock.withLock { try next(&ideas) } }
+    func jokeIdeas(itemID: String) async throws -> [JokeIdea] {
+        record("ideas")
+        let answer = try lock.withLock { try next(&ideas) }
+        if let whileReadingIdeas {
+            self.whileReadingIdeas = nil
+            await whileReadingIdeas()
+        }
+        return answer
+    }
+    func askForJoke(itemID: String, _ request: JokeRequest) async throws -> JokeIdea {
+        record("ask \(request.quote)" + (request.own.map { ": \($0.object), \($0.action)" } ?? "") + (request.another ? " another" : ""))
+        return try lock.withLock { try next(&asks).get() }
+    }
     func changeJoke(itemID: String, ideaID: String, _ change: JokeChange) async throws -> JokeIdea {
         record("\(change)")
         return try lock.withLock { try next(&ideaAnswers).get() }

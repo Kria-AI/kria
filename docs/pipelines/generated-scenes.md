@@ -1428,6 +1428,26 @@ the chat card says why. Failure list, written before the code (`CutawayTests`, `
 | P9 | The largest text in German | Every action is on screen and named |
 | P10 | The clip is deleted and its sound plays on until the next Save | Both go at once and one Undo brings both back. A sound she added, or one of another group, stays |
 
+**The "Joke clips" page.** In Visuals, `Kria/Features/JokeList.swift` asks for a joke without the chat. She types
+the words she says, or picks a sentence of the captions and shortens it, and Kria writes an idea; "Write my own idea"
+sends her object and action instead. Under the form is every idea of the edit, newest first and refused ones last,
+on the same card as in the chat. The row shows only on a Talking edit whose server has listed the ideas. Asking for
+words that already have an open idea makes another one beside it. An own idea, and another idea, are asked for only
+once: after a lost answer the list says whether the idea was kept. Failure list, written before the code:
+
+| # | What goes wrong | What must happen |
+| --- | --- | --- |
+| P11 | The page is offered in an edit that cannot have a joke, or before the server listed the ideas | No row in Visuals |
+| P12 | "Get an idea" is tapped twice, or its answer is lost | One idea |
+| P13 | The words already have an open idea | A new idea beside it; the old one keeps her answer |
+| P14 | The words are not said, or leave no room for a joke | The server's sentence, and her words stay in the form |
+| P15 | The edit has changes that are not saved | They are saved first. An edit that cannot be saved asks for nothing |
+| P16 | An idea's clip is already in the video, or was taken out | "Open" selects its card; "Use this version" brings it back and makes nothing new |
+| P17 | She answers an idea while the list is being read | Her answer stays |
+| P18 | The largest text in German | Every action on the page is on screen and named |
+
+Accepted limit: words she says more than once get the joke at the first place.
+
 An open timeline with more than one source knows only the
 first take's words, so a joke on a later take goes back to the speaker at that Save.
 

@@ -8416,6 +8416,16 @@ final class NativeEditorSessionTests: XCTestCase {
     }
 
     /// P10 (KRI-1826): a deleted joke clip left its sound playing in the editor until the next Save.
+    func testP11OnlyATalkingEditOnThePhoneCanHaveAJoke() {
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.captionVisuals)
+        for (archetype, destination, can) in [("subtitled", "device", true), ("talking_head", "device", false), ("narrated", "device", false),
+                                              ("subtitled", "cloud", false)] {
+            session.configureClipAudioForTesting(variant: ["resolved_archetype": .string(archetype), "render_destination": .string(destination)],
+                                                 pinnedNarrationPresent: nil, resolvedNarration: nil)
+            XCTAssertEqual(session.isTalkingEdit, can, "\(archetype) \(destination)")
+        }
+    }
+
     func testP10DeletingAJokeClipTakesItsSoundWithItInOneUndoStep() {
         func row(_ id: String, _ group: String?) -> EditorTimedEffect {
             EditorTimedEffect(id: id, startS: 0, endS: 1, raw: group.map { ["effect_group_id": .string($0)] } ?? [:])

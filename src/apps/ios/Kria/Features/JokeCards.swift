@@ -32,7 +32,7 @@ struct JokeIdeaSection: View {
     @State private var object = ""
     @State private var action = ""
 
-    private static let longest = 120
+    static let longest = 120
     private var step: CutawayCoordinator.Step? { clips.step(id) }
     private var status: JokeIdea.Status? { clips.joke(id)?.status }
     private var words: (object: String, action: String)? {
@@ -224,10 +224,14 @@ struct JokeClipControls: View {
         clips.setCue(clip.id, sound: sound, settle: settle)
     }
 
+    private func settle() async -> Bool { await session.settleForJoke() }
+}
+
+extension NativeEditorSession {
     /// The server writes into the saved edit, so hers is saved first: a second of the video means the video she sees.
-    private func settle() async -> Bool {
-        guard session.hasUnsavedChanges else { return true }
-        await session.save()
-        return !session.hasUnsavedChanges
+    func settleForJoke() async -> Bool {
+        guard hasUnsavedChanges else { return true }
+        await save()
+        return !hasUnsavedChanges
     }
 }
