@@ -2838,6 +2838,8 @@ def build_editor_snapshot(
         # clips open (`app.kria.cutaway_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway"]
         snapshot["cutaways"] = cutaways
+        if isinstance(cutaways.get("jokes"), list):  # KRI-1826
+            snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway_joke"]
     # KRI-219: server-built snapshots ONLY (the web drawer builds its own in
     # snapshot.ts and never carries this). Unlocks v2 ops + their prompt
     # fragments in EditCopilot; see app/agents/editor_ops_v2.

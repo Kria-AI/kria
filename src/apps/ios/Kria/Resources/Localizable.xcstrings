@@ -1,6 +1,22 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Another visual is here, so the video shows you." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hier ist schon ein anderes Visual, deshalb zeigt das Video dich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Burada başka bir görsel var, bu yüzden video seni gösteriyor."
+          }
+        }
+      }
+    },
     "Caption clip" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -35,6 +51,54 @@
         }
       }
     },
+    "Change joke" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Witz ändern"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şakayı değiştir"
+          }
+        }
+      }
+    },
+    "Choose a sound" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sound auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ses seç"
+          }
+        }
+      }
+    },
+    "Close sounds" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sounds schließen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sesleri kapat"
+          }
+        }
+      }
+    },
     "Details · %lld" : {
       "localizations" : {
         "de" : {
@@ -64,6 +128,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Net"
+          }
+        }
+      }
+    },
+    "End the joke at the playhead" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Witz an der Abspielposition beenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şakayı oynatma konumunda bitir"
+          }
+        }
+      }
+    },
+    "Joke sound" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sound zum Witz"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şakanın sesi"
           }
         }
       }
@@ -102,6 +198,54 @@
         }
       }
     },
+    "No sound" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kein Sound"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ses yok"
+          }
+        }
+      }
+    },
+    "Not this joke" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diesen Witz nicht"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu şaka olmasın"
+          }
+        }
+      }
+    },
+    "Save joke" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Witz speichern"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şakayı kaydet"
+          }
+        }
+      }
+    },
     "Shows what else this reply covers" : {
       "localizations" : {
         "de" : {
@@ -114,6 +258,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu yanıtın başka neleri kapsadığını gösterir"
+          }
+        }
+      }
+    },
+    "The joke can’t play here, so the video shows you." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Witz kann hier nicht laufen, deshalb zeigt das Video dich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şaka burada oynatılamıyor, bu yüzden video seni gösteriyor."
+          }
+        }
+      }
+    },
+    "There’s no room for the joke here, so the video shows you." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hier ist kein Platz für den Witz, deshalb zeigt das Video dich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Burada şakaya yer yok, bu yüzden video seni gösteriyor."
+          }
+        }
+      }
+    },
+    "These words changed, so the video shows you here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Worte haben sich geändert, deshalb zeigt das Video hier dich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sözler değişti, bu yüzden video burada seni gösteriyor."
+          }
+        }
+      }
+    },
+    "This joke idea is gone. Ask for a new one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Witzidee gibt es nicht mehr. Frag nach einer neuen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu şaka fikri artık yok. Yenisini iste."
+          }
+        }
+      }
+    },
+    "Use" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kullan"
           }
         }
       }
@@ -182,6 +406,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kişisel not"
+          }
+        }
+      }
+    },
+    "Use this joke" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diesen Witz verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu şakayı kullan"
+          }
+        }
+      }
+    },
+    "What it does" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Was es macht"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ne yapıyor"
+          }
+        }
+      }
+    },
+    "What we see" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Was wir sehen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ne görüyoruz"
           }
         }
       }
@@ -432,6 +704,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Başlangıç zamanı"
+          }
+        }
+      }
+    },
+    "You said no to this joke, so the video shows you here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Du hast diesen Witz abgelehnt, deshalb zeigt das Video hier dich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu şakayı istemedin, bu yüzden video burada seni gösteriyor."
+          }
+        }
+      }
+    },
+    "You said no to this joke. Ask Kria for another idea." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Du hast diesen Witz abgelehnt. Frag Kria nach einer anderen Idee."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu şakayı istemedin. Kria'dan başka bir fikir iste."
           }
         }
       }

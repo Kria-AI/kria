@@ -5110,6 +5110,86 @@
    "app/kria/planner.py",
    "I kept your edit unchanged. Which clip should I caption first?",
    "Düzenlemeni değiştirmedim. Önce hangi klibe altyazı ekleyeyim?"
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "You already have footage that shows “{quote}”: {name}. Use that one there. If you still want a new clip for those words, ask me again.",
+   "“{quote}” sözlerini gösteren bir görüntün zaten var: {name}. Orada onu kullan. Yine de bu sözler için yeni bir klip istersen bana tekrar söyle."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "I'm writing a joke idea for those words. No clip is made until you approve it.",
+   "Bu sözler için bir şaka fikri yazıyorum. Sen onaylamadan klip yapılmaz."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This joke idea is gone. Ask for a new one.",
+   "Bu şaka fikri artık yok. Yenisini iste."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Approve the joke idea first.",
+   "Önce şaka fikrini onayla."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "You said no to this joke idea. Approve it to use its clip.",
+   "Bu şaka fikrini istemedin. Klibini kullanmak için onayla."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Describe one thing and what it does, without a real person or a brand.",
+   "Bir nesne ve ne yaptığını yaz. Gerçek bir kişi ya da marka olmasın."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria has no joke idea right now. Write your own or try again.",
+   "Kria'nın şu anda bir şaka fikri yok. Kendi fikrini yaz ya da yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This project has too many joke ideas.",
+   "Bu projede çok fazla şaka fikri var."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "A joke clip needs you on camera, so it works on Talk to camera videos.",
+   "Şaka klibi için kamerada olman gerekir, bu yüzden Konuşmalı videolarda çalışır."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "These words are too short for a joke clip. Pick more words or a later reaction.",
+   "Bu sözler bir şaka klibi için çok kısa. Daha çok söz ya da daha geç bir tepki seç."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Pick a moment just after these words, at least 1.5 seconds after they begin.",
+   "Bu sözlerin hemen sonrasında, başladıktan en az 1,5 saniye sonra bir an seç."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Put the joke clip in the video first, then add its sound.",
+   "Önce şaka klibini videoya koy, sonra sesini ekle."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This sound cannot be used here. Pick another one.",
+   "Bu ses burada kullanılamıyor. Başka birini seç."
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Added a sound",
+   "Ses eklendi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Took the sound out",
+   "Ses çıkarıldı"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Fitted the clip to the words",
+   "Klip sözlere uyduruldu"
   ]
  ],
  "retired": [
