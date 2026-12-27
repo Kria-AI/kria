@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.126.0] - 2026-12-27
+
+### Changed
+- test(ios): the editor Save tests no longer crash when they run on their own (KRI-1607) (#2941) <!-- release-pr: 2941 -->
+
 ## [0.92.125.0] - 2026-12-27
 
 ### Fixed
