@@ -7001,6 +7001,79 @@ final class NativeEditorSessionTests: XCTestCase {
                        "one quiet rebuild per episode, never a loop")
     }
 
+    /// KRI-1771: with an unsaved edit no finished video may take a dead live player's place, so it stayed on the canvas:
+    /// the quiet rebuild updated its item in place and called the preview ready, and Play did nothing until the edit
+    /// was saved or thrown away. Leaving the editor and coming back kept the same player.
+    func testPlayWorksAfterTheLivePlayerDiesWithAnUnsavedEdit() async throws {
+        for leaves in [false, true] {
+            let c = try await openedWithAnUnsavedEdit()
+            let dead = try XCTUnwrap(c.session.player?.currentItem)
+
+            c.session.handlePlayerItemFailure(dead, error: NSError(domain: AVFoundationErrorDomain, code: -11800))
+            XCTAssertEqual(c.session.sourcePreviewState, .preparing, "leaves=\(leaves): the canvas says it is being built again")
+            if leaves {
+                c.session.endPreviewPresentation()
+                c.session.beginPreviewPresentation()
+                await c.open(.open)
+            }
+
+            try await assertPlaysOnANewItem(c.session, instead: dead, "leaves=\(leaves)")
+        }
+    }
+
+    /// KRI-1771 + KRI-626: no player made before iOS restarts its media services plays again. With an unsaved edit the
+    /// rebuild after the restart kept the old one, and no item failed, so nothing was reported either.
+    func testPlayWorksAfterIOSResetsItsMediaServicesWithAnUnsavedEdit() async throws {
+        let c = try await openedWithAnUnsavedEdit()
+        let orphaned = try XCTUnwrap(c.session.player?.currentItem)
+
+        NotificationCenter.default.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+
+        try await assertPlaysOnANewItem(c.session, instead: orphaned, "media services reset")
+    }
+
+    func testAPlayTapRightAfterAMediaServicesResetIsKept() async throws {
+        let c = try await openedWithAnUnsavedEdit()
+        let orphaned = try XCTUnwrap(c.session.player?.currentItem)
+        c.session.handleMediaServicesReset()
+
+        c.session.togglePlayback()
+
+        let playing = await waitUntil(timeout: .seconds(15)) {
+            c.session.player?.currentItem !== orphaned && c.session.isPlaying && c.session.currentTime > 0.2
+        }
+        XCTAssertTrue(playing, "the tap plays the rebuilt preview by itself")
+    }
+
+    private func openedWithAnUnsavedEdit() async throws -> WarmCandidate {
+        let c = try await Self.warmCandidate()
+        c.session.sourcePreviewQuietRetryDelay = .milliseconds(20)
+        c.session.beginPreviewPresentation()
+        addTeardownBlock { @MainActor in
+            c.session.pausePlayback()
+            c.session.endPreviewPresentation()
+        }
+        await c.open(.open)
+        c.session.addText(content: "Not saved")
+        let ready = await waitUntil(timeout: .seconds(15)) {
+            c.session.admissiblePreviewDisplayTicket != nil && c.session.player?.currentItem?.status == .readyToPlay
+        }
+        XCTAssertTrue(ready, "the preview of the edit never got ready: \(c.session.sourcePreviewState)")
+        XCTAssertTrue(c.session.hasUnsavedChanges)
+        return c
+    }
+
+    private func assertPlaysOnANewItem(_ session: NativeEditorSession, instead old: AVPlayerItem, _ message: String) async throws {
+        let replaced = await waitUntil(timeout: .seconds(15)) {
+            session.admissiblePreviewDisplayTicket != nil && session.player?.currentItem.map { $0 !== old && $0.status == .readyToPlay } == true
+        }
+        XCTAssertTrue(replaced, "\(message): the preview is \(session.sourcePreviewState) on the item that cannot play")
+        XCTAssertTrue(session.hasUnsavedChanges, message)
+        session.togglePlayback()
+        let playing = await waitUntil(timeout: .seconds(15)) { session.isPlaying && session.currentTime > 0.2 }
+        XCTAssertTrue(playing, "\(message): Play did nothing")
+    }
+
     /// 4 + 6: once the finished render is known to be dead, the phone's own copy of the render replaces it
     /// without the network, and the "couldn't be loaded" message goes with it.
     func testPhonesOwnCopyHealsADeadFinishedRenderAndClearsTheMessage() async throws {

@@ -253,7 +253,10 @@ enum EditorOpenIntent { case warm, open }
         guard let sourcePreview else { return false }
         return player?.currentItem === sourcePreview.preview.playerItem
     }
-    @Published var isPlaying = false
+    @Published var isPlaying = false {
+        // Every pause ends the watch on the last Play tap, so a late report from the player cannot start it again.
+        didSet { if !isPlaying { playTap = nil } }
+    }
     @Published var isSaving = false {
         didSet { if oldValue && !isSaving { drainPendingLatestJob() } }
     }
@@ -6121,7 +6124,7 @@ enum EditorOpenIntent { case warm, open }
 
     private func applyDividerPreview(_ section: EditorSplitScreenSection) -> Bool {
         guard retainedPreview == nil, pendingText == nil, let preview = sourcePreview,
-              player?.currentItem === preview.preview.playerItem,
+              playerCanStillPlay(preview),
               let index = preview.recipe.splitScreenSections.firstIndex(where: { $0.id == section.id }) else { return false }
         let snapshot = preview.exportSnapshot()
         var recipe = snapshot.recipe
@@ -6286,11 +6289,11 @@ enum EditorOpenIntent { case warm, open }
             // KRI-1735: the caption store of an in-place update is laid out off the main actor, so a change to every
             // caption (turning on "Highlight spoken word") does not freeze the editor while it builds.
             var preparedText: LivePreviewComposition.PreparedTextUpdate?
-            if retainedPreview == nil, let preview = sourcePreview, player?.currentItem === preview.preview.playerItem {
+            if retainedPreview == nil, let preview = sourcePreview, playerCanStillPlay(preview) {
                 preparedText = try await preview.prepareTextUpdate(recipe: program.recipe, assetURLs: program.assetURLs, branding: branding)
                 guard branding == exportBranding, owner == api?.mediaLibraryOwner, workTicket == currentPreviewWork, sequence == sourcePreviewSequence, !Task.isCancelled, document == baseline, pendingText == pending else { return }
             }
-            if retainedPreview == nil, let preview = sourcePreview, player?.currentItem === preview.preview.playerItem,
+            if retainedPreview == nil, let preview = sourcePreview, playerCanStillPlay(preview),
                updatePreviewInPlace(preview, program: program, ticket: workTicket, prepared: preparedText) {
                 liveSongVolumeActive = liveVolume
                 previewBuiltDocument = baseline
@@ -6413,6 +6416,14 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
+    /// KRI-1771: a player item that failed never plays again. With unsaved edits no finished video replaces it on the
+    /// canvas, so its recovery and every later edit updated it in place: "ready", and Play did nothing.
+    private func isDead(_ item: AVPlayerItem) -> Bool { item.status == .failed || failureHandledItem === item }
+    private func playerCanStillPlay(_ preview: LivePreviewComposition) -> Bool {
+        let item = preview.preview.playerItem
+        return player?.currentItem === item && !isDead(item)
+    }
+
     /// `PreviewUpdatePlan` decides in place versus the full rebuild. Every build records why an edit took the rebuild
     /// (a feature id, never content), so an edit that should have stayed in place, such as a caption keystroke,
     /// shows up in the diagnostics file.
@@ -6484,6 +6495,7 @@ enum EditorOpenIntent { case warm, open }
         invalidatePreviewResumeIntent()
         guard document.editorState != "empty" else { return }
         if !isPlaying, !canDisplayCurrentPlayer, sourcePreviewState == .preparing { showVersionBeforeStagedEdit() }
+        if !isPlaying, rebuildPreviewForPlayTap() { return }
         guard canPlayCanvasVideo, let player else {
             // While the editable preview is still building there is nothing to play yet. Remember the tap
             // instead of dropping it, so play starts the moment the preview (or its fallback) is ready.
@@ -6526,6 +6538,7 @@ enum EditorOpenIntent { case warm, open }
         seekInFlight = false
         pendingSeekTime = nil
         isPlaying = true
+        watchPlayTap(on: player)
         if let target = playbackSeekTarget {
             cancelScrubFrames(clearImage: false)
             let generation = scrubFrameGeneration
@@ -6552,6 +6565,73 @@ enum EditorOpenIntent { case warm, open }
             guard let self, self.player === player, self.isPlaying else { return }
             self.activatePreviewAudio()
         }
+    }
+
+    /// KRI-1771: a Play tap on a preview that failed builds it again and plays it once it is ready. The canvas says
+    /// "Preparing preview" meanwhile, and the failure with its Retry comes back if the new one fails too.
+    private func rebuildPreviewForPlayTap() -> Bool {
+        if sourcePreviewState == .ready, let player, player !== finishedRenderPlayer, let item = player.currentItem,
+           item.status == .failed, failureHandledItem !== item {
+            // Dead at the tap, its failure not reported yet: report it now and keep the tap.
+            pendingPlayRequest = true
+            handlePlayerItemFailure(item, error: item.error)
+            return true
+        }
+        guard case .failed = sourcePreviewState, !canPlayCanvasVideo, previewRecovery.canRebuild else { return false }
+        pendingPlayRequest = true
+        if api != nil, jobID != nil, variantKey != nil {
+            sourcePreviewState = .preparing
+            Task { @MainActor [weak self] in await self?.retryPreview() }
+        } else {
+            guard resolvedSources != nil, sourceCompiler != nil else { pendingPlayRequest = false; return false }
+            sourcePreviewState = .preparing
+            scheduleSourcePreviewUpdate()
+        }
+        return true
+    }
+
+    /// KRI-1771: the Play tap that has not moved the video yet. A player can take `play()` and be back at rate 0
+    /// without a failed item, an error or a report: the icon never changed and the tap was gone.
+    private var playTap: (player: AVPlayer, from: TimeInterval, triedAgain: Bool)?
+    private func watchPlayTap(on player: AVPlayer) {
+        // A tap after a scrub plays from the scrubbed place, which the player only reaches with this tap's seek.
+        playTap = (player, playbackSeekTarget ?? player.currentTime().seconds, false)
+        checkPlayTapSoon()
+    }
+    /// A `play()` the player ignores outright changes nothing, so nothing is observed either: look once.
+    /// Only rate 0 counts as refused. A player that is still loading keeps rate 1, however long it takes.
+    private func checkPlayTapSoon() {
+        guard let tapped = playTap?.player else { return }
+        Task { @MainActor [weak self, weak tapped] in
+            try? await Task.sleep(for: Self.playTapCheckDelay)
+            guard let self, let tapped, self.player === tapped, self.playTap?.player === tapped, self.isPlaying,
+                  tapped.rate == 0, tapped.timeControlStatus == .paused else { return }
+            self.reconcilePlaybackState(.paused)
+        }
+    }
+    nonisolated private static let playTapCheckDelay: Duration = .milliseconds(300)
+
+    /// The player stopped by itself. True when that was a refused Play tap, which is handled here: play once more,
+    /// letting the player wait for its data; refused again, it counts as a preview that cannot play, so it is
+    /// reported and rebuilt with the tap kept, or shows its error with Retry.
+    private func recoverRefusedPlayTap() -> Bool {
+        guard let tap = playTap, let player, tap.player === player, let item = player.currentItem else { return false }
+        // `timeControlStatus` can lag behind `rate` (KRI-1087): the player did take the tap.
+        guard player.rate == 0 else { return true }
+        // The video had moved: a call, unplugged headphones. That pause stands.
+        if playbackSeekTarget == nil, abs(player.currentTime().seconds - tap.from) > 0.05 { playTap = nil; return false }
+        guard !tap.triedAgain, item.status != .failed else {
+            playTap = nil
+            NativePreviewDiagnostics.record("play-refused")
+            guard failureHandledItem !== item else { return false }
+            handlePlayerItemFailure(item, error: item.error)
+            return true
+        }
+        playTap?.triedAgain = true
+        player.automaticallyWaitsToMinimizeStalling = true
+        player.play()
+        checkPlayTapSoon()
+        return true
     }
 
     /// Play while a staged AI edit is still being applied plays the last finished video, labelled, until the live
@@ -11079,7 +11159,7 @@ enum EditorOpenIntent { case warm, open }
         showCaptionStill(choice)
         guard let layers = choice.layers, let prepared = choice.prepared, let preview = sourcePreview,
               choice.preview === preview, retainedPreview == nil, pendingText == nil,
-              player?.currentItem === preview.preview.playerItem,
+              playerCanStillPlay(preview),
               preview.recipe.audio.speechWindows.isEmpty else { return false }
         let snapshot = preview.exportSnapshot()
         var recipe = snapshot.recipe
@@ -14201,6 +14281,12 @@ enum EditorOpenIntent { case warm, open }
             startPendingPlaybackIfPossible()
             return
         }
+        // With unsaved edits nothing took the old item's place, and the rebuild must not update it in place (KRI-1771).
+        // "Preparing" from here on, so a tap before the rebuild starts is remembered instead of sent to the old player.
+        if player !== finishedRenderPlayer {
+            failureHandledItem = player?.currentItem
+            sourcePreviewState = .preparing
+        }
         Task { @MainActor [weak self] in await self?.prepareSourcePreview() }
     }
 
@@ -14519,6 +14605,7 @@ enum EditorOpenIntent { case warm, open }
             scrubPreviewTime = nil
         }
         guard isPlaying != nextIsPlaying else { return }
+        if status == .paused, recoverRefusedPlayTap() { return }
         isPlaying = nextIsPlaying
     }
     private static func object(_ value: JSONValue?) -> [String: JSONValue]? { if case let .object(value) = value { value } else { nil } }
