@@ -23,13 +23,18 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
-from app.kria.brief import BriefRequirement, BriefUpdate, CreativeBrief
+from app.kria.brief import (
+    _MAX_DESCRIPTION_CHARS,
+    MAX_LITERAL_CHARS,
+    BriefRequirement,
+    BriefUpdate,
+    CreativeBrief,
+)
 from app.kria.reply_language import say
 from app.text_fold import fold_text
 
 RECORD_KEY = "hand_title"  # on the assistant event of a remake's draft
 _MAX_WORDINGS = 12
-_MAX_TITLE_CHARS = 280  # what a strategy's opening title and a brief's literal hold
 _NOT_WORD = re.compile(r"[\W_]+")
 
 
@@ -266,8 +271,8 @@ def settle(video: VideoTitle | None, record: HandTitle | None) -> HandTitle | No
             was.append(video.text)
         elif not video.text and not video.cleared:
             now = record.now  # this video could not say
-    if now and len(now) > _MAX_TITLE_CHARS:
-        return record  # no plan can carry it as a title
+    if now and len(now) > MAX_LITERAL_CHARS:
+        return record  # no title ask can hold it
     return HandTitle(
         now=now,
         was=_wordings(was, but=now),
@@ -287,7 +292,7 @@ def _reworded(value: Any, now: str) -> dict[str, Any]:
     """The fields of a title ask that carry its words, with hers."""
     description = value.description
     if description and value.literal:
-        description = description.replace(value.literal, now)
+        description = description.replace(value.literal, now)[:_MAX_DESCRIPTION_CHARS].strip()
     return {"literal": now, "description": description}
 
 

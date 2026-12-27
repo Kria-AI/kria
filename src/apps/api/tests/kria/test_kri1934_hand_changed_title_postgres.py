@@ -34,6 +34,10 @@ H17 Talking keeps no copy of the title it drew and marks its own first render "e
     words Kria drew differently from the ask are taken for hers.
 H18 A suggestion card sends the chat's last plan again, old title included, without the planner
     (`test_a_restated_plan_keeps_the_title_she_changed_by_hand` in `test_kria_pinned_kinds`).
+H19 A chat edit of the title nobody saved is set aside by a remake whose card she closes: the video
+    shows the older words again, and they are taken for a change by hand.
+H20 Her title is longer than a request can hold, or makes its description too long, and the
+    remake fails.
 
 The only fakes are the models (the brief extractor, the copilot's JSON through its real parser, the
 Main Creator's answer through its real one) and the render. `_by_hand` runs the Save's own
@@ -536,6 +540,45 @@ async def test_closing_the_card_and_asking_again_keeps_her_words(project: Projec
         await project.remake()
         assert project.planned_title == NOW
         await _dismiss_card(project.chat)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("length", "kept"), [(200, True), (201, False), (280, False)])
+async def test_a_very_long_title_never_fails_the_remake(
+    monkeypatch: pytest.MonkeyPatch, length: int, kept: bool
+) -> None:
+    """H20: one no title ask can hold is planned as before."""
+    project = Project(monkeypatch)
+    with sync_session() as db:
+        stored = db.query(CreativeBriefVersion).filter_by(thread_id=project.thread_id).one()
+        [asked] = stored.requirements
+        described = f"Title: {WAS}, " + "large and calm " * 17
+        stored.requirements = [{**asked, "description": described.strip()}]
+        db.commit()
+    words = ("Harika " * 40)[:length].strip().ljust(length, "!")
+    project.save(_retitled(project.rows(), words))
+    reply = await project.remake(fresh=False)
+    assert reply.event_type == "draft_applied", reply.content
+    assert project.planned_title == (words if kept else WAS)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("then", ["ask_again", "recolour_and_save"])
+async def test_a_chat_edit_set_aside_by_a_remake_is_no_change_by_hand(
+    project: Project, then: str
+) -> None:
+    """H19: the older words are on the video because Kria's own edit was never saved."""
+    op = {"op": "rewrite_text", "selector": TITLE, "text": "Selam"}
+    await project.say('Başlığı "Selam" yap', ops=[op], read=_reading("Selam"))
+    await project.remake(title="Selam")
+    await _dismiss_card(project.chat)
+    assert project.title()["text"] == WAS
+    if then == "recolour_and_save":
+        await project.say(BLUE, ops=[TO_BLUE], read=_reading())
+        project.save(project.rows())
+    reply = await project.remake(title="Selam")
+    assert project.planned_title == "Selam", reply.content
+    assert "hand_title" not in reply.payload
 
 
 @pytest.mark.asyncio

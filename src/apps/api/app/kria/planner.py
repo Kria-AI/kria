@@ -8191,6 +8191,31 @@ def _editor_target_recovery(manifest: object) -> PlannedKriaTurn:
     )
 
 
+def _chat_edits_on_video(
+    job: Job, variant: dict[str, Any], drafts: Sequence[CreatorEditDraft]
+) -> list[CreatorEditDraft]:
+    """The chat's editor drafts (oldest first) without those a later re-plan set aside unsaved.
+
+    A re-plan takes the head from an unsaved chat edit, and closing its card brings the video
+    back, not the edit. The edit was never saved when its render is still the current one, or when
+    a chat edit after the re-plan starts from that same render.
+    """
+    from app.kria.editor_head import payload_base, payload_current  # noqa: PLC0415
+
+    kept: list[CreatorEditDraft] = []
+    replanned = False
+    later_bases: set[str | None] = set()
+    for draft in reversed(drafts):
+        if (draft.snapshot_json or {}).get("kind") == "strategy":
+            replanned = True
+            later_bases = {payload_base(edit) for edit in kept}
+        elif not replanned or not (
+            payload_current(job, variant, draft) or payload_base(draft) in later_bases
+        ):
+            kept.append(draft)
+    return kept[::-1]
+
+
 async def _turn_hand_title(
     db: AsyncSession, *, thread_id: uuid.UUID, item: PlanItem, editor_state: Any = None
 ) -> hand_title.HandTitle | None:
@@ -8257,7 +8282,8 @@ async def _turn_hand_title(
                 job,
                 shown,
                 chat_changes=[
-                    (draft.snapshot_json or {}).get("editor_text_diff") for draft in drafts
+                    (draft.snapshot_json or {}).get("editor_text_diff")
+                    for draft in _chat_edits_on_video(job, variant, drafts)
                 ],
             )
         return hand_title.settle(video, hand_title.HandTitle.from_record(recorded))
