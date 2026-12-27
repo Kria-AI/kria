@@ -63,8 +63,11 @@ private struct JokeForm: View {
                         Button(sentence) { words = String(sentence.prefix(JokeRequest.longestQuote)) }
                     }
                 } label: {
-                    Text("Pick a sentence").kriaType(.button).foregroundStyle(KriaColor.ink)
-                        .frame(minHeight: 44).contentShape(Rectangle())
+                    HStack(spacing: 6) {
+                        Text("Pick a sentence").kriaType(.button)
+                        Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(KriaColor.ink).frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("joke-pick")
             }
