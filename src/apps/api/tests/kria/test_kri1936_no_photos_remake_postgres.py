@@ -7,9 +7,10 @@ still asked which clips to leave out for "fotoğraf". Her next "Videoyu baştan 
 as ``starts_fresh``, which withdrew every saved ask, that one too. The plan said "without photos",
 its strategy took all media, and the video held both photos.
 
-Real submit -> worker -> planner -> compiler -> draft commit -> approval -> dispatch on PostgreSQL,
-in a chat with 11 videos and 10 photos. Only the model answers are scripted (the brief extractor's
-through its real parser, which is where a fresh start withdraws the saved asks).
+Real submit -> worker -> planner -> compiler -> draft commit -> approval -> dispatch -> phone
+montage writer on PostgreSQL, in a chat with 11 videos and 10 photos. Only the model answers are
+scripted (the brief extractor's through its real parser, which is where a fresh start withdraws the
+saved asks), and no photo file is read (`_rebuild`).
 
 Ways this goes wrong, written before the fix:
 1. The remake message withdraws "no photos" with everything else, and the photos come back (the
@@ -47,12 +48,17 @@ Found by an independent review of that fix, written before theirs:
    leave out although all of them are.
 17. The planner declares the "no photos" ask for a skip whose words stand in another ask, and that
    skip disappears without a question.
+Asked in review of the plan (#prs, 2026-12-27), written before its test:
+18. The approval text and the pinned strategy say "no photos", but the worker reads the project's
+   Visuals itself, and the edit it builds for the phone still holds them.
 """
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -74,9 +80,14 @@ from app.models import (
     CreativeBriefVersion,
     CreatorAgentSession,
     CreatorEditDraft,
+    Job,
     PlanItemAsset,
 )
+from app.services import phone_visuals
 from app.services.client_protocol import bind_sending_build, unbind_sending_build
+from app.services.device_render import device_status
+from app.services.phone_sources import PhoneVisualBinding
+from app.tasks import generative_build
 from tests.kria.test_editor_state_turns_postgres import _seed_job
 from tests.kria.test_kri945_global_text_journey import (  # noqa: F401
     _ASKED_INTENT,
@@ -157,6 +168,14 @@ def _chat(monkeypatch: pytest.MonkeyPatch, *extra: dict[str, Any], has_video: bo
             found = [{"intent_id": intent_id, "assignments": rows} for intent_id in asked]
             self.calls["photos_matched"] += len(rows)
             return ModelInvocation(raw_text=json.dumps({"intents": found}))
+        if prompt.startswith("CREATION TEXT COMPOSITION"):  # the worker's: leave the text as it is
+            as_planned = {
+                "intent": "describe",
+                "confidence": 0.9,
+                "reply": "As planned.",
+                "ops": [],
+            }
+            return ModelInvocation(raw_text=json.dumps(as_planned))
         return answer(self, model=model, prompt=prompt, **kwargs)
 
     monkeypatch.setattr(_Models, "invoke", invoke)
@@ -223,6 +242,52 @@ def _in_edit(chat: Chat, strategy: dict[str, Any]) -> set[str]:
     )
 
 
+async def _rebuild(monkeypatch: pytest.MonkeyPatch, chat: Chat) -> SimpleNamespace:
+    """Tap the plan card, then let the real worker build the edit the phone is handed.
+
+    ``photos`` / ``videos``: what its timeline holds. ``recipe``: the phone's own drawing orders.
+    The one seam is reading a photo's bytes from storage to hash them.
+    """
+    token = bind_sending_build(PHONE)
+    try:
+        dispatched = await _approve_and_dispatch(chat)
+    finally:
+        unbind_sending_build(token)
+
+    def bind(_open, *, job_id, story_timeline, kinds):  # noqa: ANN001, ANN202
+        rows = {row.media_id: row for row in story_timeline if row.lane == "asset"}
+        return tuple(
+            PhoneVisualBinding(
+                media_id=media_id,
+                gcs_path=row.gcs_path,
+                generation=row.generation,
+                sha256="b" * 64,
+                byte_count=2048,
+                kind=row.kind,
+            )
+            for media_id, row in rows.items()
+        )
+
+    monkeypatch.setattr(phone_visuals, "bind_phone_visuals", bind)
+    await asyncio.to_thread(generative_build._run_generative_job, str(dispatched.id))
+    with sync_session() as db:
+        job = db.get(Job, dispatched.id)
+        assert job.status == "awaiting_device", (job.failure_reason, job.error_detail)
+        (variant,) = job.assembly_plan["variants"]
+        request = device_status(job, variant["variant_id"]).request
+        timeline = variant["story_timeline"]
+        return SimpleNamespace(
+            strategy=job.all_candidates["creator_strategy"],
+            photos={f"asset-{row['media_id']}" for row in timeline if row["kind"] == "image"},
+            videos={row["media_id"] for row in timeline if row["kind"] == "video"},
+            recipe=json.dumps(request.recipe.model_dump(mode="json")),
+        )
+
+
+def _photos_drawn(chat: Chat, built: SimpleNamespace) -> set[str]:
+    return {photo for photo in _photos(chat) if photo.removeprefix("asset-") in built.recipe}
+
+
 def _live(chat: Chat) -> list:
     return chat.brief().live()
 
@@ -262,7 +327,7 @@ def _assert_asked_what_to_leave_out(chat: Chat, reply, *labels: str) -> None:  #
 @pytest.mark.asyncio
 @pytest.mark.parametrize("link", ["r4", None], ids=["planner-linked", "same-words"])
 async def test_the_production_chat(monkeypatch, link) -> None:
-    """Failure modes 1, 2 and 6: events of 2026-12-27 10:56 to 11:08, then her tap."""
+    """Failure modes 1, 2, 6 and 18: events of 2026-12-27 10:56 to 11:08, her tap, the edit."""
     chat = _chat(monkeypatch)
     _assert_planned_without_photos(
         chat, await _say(chat, NO_PHOTOS, _extracted(NO_PHOTOS_ASK), _skip("fotoğraf", link=link))
@@ -275,14 +340,23 @@ async def test_the_production_chat(monkeypatch, link) -> None:
         # Failure mode 3: nothing else outlives the fresh start.
         assert [only_video_ask(req) for req in _live(chat)] == [True], _live(chat)
 
-    token = bind_sending_build(PHONE)
-    try:
-        job = await _approve_and_dispatch(chat)
-    finally:
-        unbind_sending_build(token)
-    pinned = job.all_candidates["creator_strategy"]
+    built = await _rebuild(monkeypatch, chat)
+    pinned = built.strategy
     assert not _in_edit(chat, pinned)
     assert not [media_id for media_id in pinned["selected_media_ids"] if "asset-" in media_id]
+    assert (built.photos, _photos_drawn(chat, built)) == (set(), set())
+    assert len(built.videos) == 11
+
+
+@pytest.mark.asyncio
+async def test_without_the_ask_the_rebuilt_edit_holds_every_photo(monkeypatch) -> None:
+    """Control for failure mode 18: the same remake, with nothing said against photos."""
+    chat = _chat(monkeypatch)
+    reply = await _say(chat, REMAKE, _extracted(fresh=True))
+    assert reply.event_type == "draft_applied", reply.content
+    built = await _rebuild(monkeypatch, chat)
+    assert len(_photos(chat)) == 10
+    assert built.photos == _photos_drawn(chat, built) == _photos(chat)
 
 
 @pytest.mark.asyncio
