@@ -231,6 +231,36 @@ def _document_cases() -> list[dict[str, Any]]:
                 ],
             }
         )
+    # The caption the iPhone editor showed whole while the saved video split it (KRI-1844 phone
+    # test, job ba21023b, 2026-12-26): its own look and word times, moved to start at 0.339.
+    cases.append(
+        {
+            "name": "portrait-tiktok-bold-78-kri1844",
+            "orientation": "portrait",
+            "canvas": {"width": 1080, "height": 1920},
+            "font_family": "TikTok Sans Bold",
+            "size_px": 78,
+            "caption_editor_style": {
+                "alignment": "center",
+                "position_x_frac": 0.5,
+                "position_y_frac": 0.81,
+                "max_width_frac": 0.68,
+            },
+            "cues": [
+                {
+                    "text": "Ne önemli, ne önemli?",
+                    "start_s": 0.339,
+                    "end_s": 1.419,
+                    "words": [
+                        {"text": "Ne", "start_s": 0.339, "end_s": 0.539},
+                        {"text": "önemli,", "start_s": 0.539, "end_s": 0.839},
+                        {"text": "ne", "start_s": 0.959, "end_s": 1.079},
+                        {"text": "önemli?", "start_s": 1.079, "end_s": 1.419},
+                    ],
+                }
+            ],
+        }
+    )
     return cases
 
 

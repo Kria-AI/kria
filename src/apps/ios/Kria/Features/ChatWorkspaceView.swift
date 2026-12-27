@@ -565,6 +565,9 @@ private struct CreationWorkspaceView: View {
     @State private var eventLog = ChatEventLog()
     private var events: [ThreadEvent] { eventLog.events }
     @State private var initialConversationLoaded = false
+    /// New chat events may carry an edit the loaded editor has not read yet. Kept from poll to poll until the editor was
+    /// asked to: the events are taken in once, but Kria can still be answering, or another read can fail, right then.
+    @State private var editorSyncIsOwed = false
     @State private var pendingMessages: [ChatPendingMessage] = []
     /// Sent messages the server acknowledged after their bubble was drawn: each keeps the bubble's row and place.
     @State private var sentMessages: [ChatPendingMessage] = []
@@ -1797,7 +1800,6 @@ private struct CreationWorkspaceView: View {
             let filename = record?.filename ?? uploadInFlight[recordID]?.filename ?? ""
             let photo = filename.lowercased().hasSuffix(".jpg") || filename.lowercased().hasSuffix(".jpeg")
                 || filename.lowercased().hasSuffix(".png") || filename.lowercased().hasSuffix(".heic")
-            let uploading = uploadRecords.contains { $0.id == recordID }
             return ChatMediaStripItem(
                 id: recordID.uuidString,
                 kind: photo ? .photo : .video,
@@ -1807,7 +1809,8 @@ private struct CreationWorkspaceView: View {
                     recordID: recordID, version: previewVersion,
                     width: ChatMediaStripLayout.thumbWidth, height: ChatMediaStripLayout.thumbHeight
                 )),
-                phase: uploading ? .uploading(uploadProgress.values[recordID] ?? 0) : .preparing
+                phase: .upload(record, progress: uploadProgress.values[recordID]),
+                retry: record?.offersRetry == true ? { Task { await model.uploads.retryUpload(recordID: recordID) } } : nil
             )
         default:
             return nil
@@ -2510,13 +2513,31 @@ private struct CreationWorkspaceView: View {
         openAttachments(launch: isFull ? nil : launch)
     }
 
-    private func rememberUploadAnchors() {
-        let newIDs = activeUploadIDs.subtracting(uploadAnchors.keys)
-        for id in newIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
-            nextLocalOrder += 1
-            uploadAnchors[id] = ChatPendingUpload(id: id, afterSequence: afterSequence, localOrder: nextLocalOrder)
+    /// An upload keeps the place it was chosen at, also after a relaunch (KRI-1924). One seen before the transcript,
+    /// without a saved place, is placed for good once the transcript is there (`advanceAfterSequence`).
+    private func rememberUploadAnchors(after newest: Int? = nil) {
+        let place = newest ?? afterSequence
+        let unplaced = activeUploadIDs.filter { (uploadAnchors[$0]?.afterSequence ?? -1) < 0 }
+        for id in unplaced.sorted(by: { $0.uuidString < $1.uuidString }) {
+            if let saved = model.uploads.chatUploadAnchor(id) {
+                nextLocalOrder = max(nextLocalOrder, saved.localOrder)
+                uploadAnchors[id] = saved
+            } else if uploadAnchors[id] == nil || place >= 0 {
+                nextLocalOrder += 1
+                let anchor = ChatPendingUpload(id: id, afterSequence: place, localOrder: nextLocalOrder)
+                uploadAnchors[id] = anchor
+                if place >= 0 { model.uploads.rememberChatUploadAnchor(anchor) }
+            }
         }
         rememberPhotoAnchors()
+    }
+
+    /// Moves on to the newest event the chat has merged. Uploads waiting for the transcript get their place in the same
+    /// redraw, so they never show above the first message: with the footage attached last, or else at the end.
+    private func advanceAfterSequence(response: Int? = nil) {
+        let isFirst = afterSequence < 0
+        afterSequence = ChatTranscriptHistory.nextAfterSequence(current: afterSequence, response: response ?? afterSequence, events: events)
+        if isFirst { rememberUploadAnchors(after: events.last { $0.eventType == "media_added" }?.sequence) }
     }
 
     private var showsMontagePhotos: Bool {
@@ -2535,7 +2556,7 @@ private struct CreationWorkspaceView: View {
         let order = Set(montagePickedOrder)
         for record in uploadRecords where record.projectID == project.id && record.role == .visual {
             guard let assetID = record.visualReservationID, order.contains(record.id.uuidString) || order.contains(assetID),
-                  let anchor = uploadAnchors[record.id] else { continue }
+                  let anchor = uploadAnchors[record.id], anchor.afterSequence >= 0 else { continue }
             model.uploads.rememberMontagePhotoAnchor(
                 MontagePhotoAnchor(rowID: "upload-\(record.id.uuidString)", afterSequence: anchor.afterSequence, localOrder: anchor.localOrder),
                 assetID: assetID, projectID: project.id)
@@ -2925,6 +2946,7 @@ private struct CreationWorkspaceView: View {
         // KRI-211 fixtures: `1` = one file that couldn't be read; `record` = an upload that failed on
         // the way and still has its record (Retry). Neither may block Send.
         // KRI-1840: `full` = a file the phone had no room for (Retry).
+        // KRI-1916: `unresumable` = with `KRIA_CHAT_PARTIAL_UPLOADS`, the last of three failed uploads cannot be resumed.
         .task(id: project.id) {
             switch ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] {
             case "1":
@@ -2936,8 +2958,23 @@ private struct CreationWorkspaceView: View {
                 model.uploads.seedFailedUploadForTesting(projectID: project.id)
             case "full":
                 model.uploads.seedOutOfSpaceFailureForTesting(projectID: project.id)
+            case "unresumable":
+                await model.uploads.makeLastFailedUploadUnresumableForTesting(projectID: project.id)
             default:
                 break
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] == "unresumable" {
+                Text(verbatim: "Upload states")
+                    .font(.system(size: 1))
+                    .frame(width: 1, height: 1)
+                    .clipped()
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+                    .accessibilityLabel(Text(verbatim: "Upload states"))
+                    .accessibilityValue(Text(verbatim: model.uploads.uploadStatesForTesting(projectID: project.id)))
+                    .accessibilityIdentifier("chat-upload-states-fixture")
             }
         }
         #endif
@@ -4459,7 +4496,7 @@ private struct CreationWorkspaceView: View {
         // The server's first projection is still the baseline: a reply that landed while the app was closed must
         // not fire a reveal or haptic as if it had just arrived.
         hasHistoryBaseline = false
-        afterSequence = ChatTranscriptHistory.nextAfterSequence(current: afterSequence, response: afterSequence, events: events)
+        advanceAfterSequence()
         transcriptIsFresh = false
         initialConversationLoaded = true
         markTranscriptVisible(source: "cache")
@@ -4525,14 +4562,13 @@ private struct CreationWorkspaceView: View {
             current: threadRevision,
             incoming: thread.revision
         )
+        let knownEvents = events.count
         eventLog.merge(thread.events)
+        // An event this read brought first is not new to the delta that follows it.
+        if initialConversationLoaded, events.count > knownEvents { editorSyncIsOwed = true }
         observeResponses()
 
-        afterSequence = ChatTranscriptHistory.nextAfterSequence(
-            current: afterSequence,
-            response: afterSequence,
-            events: events
-        )
+        advanceAfterSequence()
         reconcilePendingMessages()
         // Before the stale-revision guard: a reply delivered by an out-of-order projection still counts.
         settleThinking()
@@ -4608,16 +4644,14 @@ private struct CreationWorkspaceView: View {
             }
         }
         eventLog.merge(fresh)
+        if !fresh.isEmpty { editorSyncIsOwed = true }
+        let eventsWithDelta = events.count
         if let arrivingApproval,
            Self.pendingApprovalRequest(in: events)?.id == UUID(uuidString: arrivingApproval.approvalID) {
             applyApproval(arrivingApproval)
         }
         observeResponses()
-        afterSequence = ChatTranscriptHistory.nextAfterSequence(
-            current: afterSequence,
-            response: delta.nextAfterSequence,
-            events: events
-        )
+        advanceAfterSequence(response: delta.nextAfterSequence)
         if let latestFormat = events.reversed().compactMap({ CreationFormat(event: $0) }).first {
             selectedFormat = latestFormat
         }
@@ -4629,7 +4663,11 @@ private struct CreationWorkspaceView: View {
         // re-arm the recovery card underneath messages that just landed
         // successfully.
         chatRefreshSucceeded()
-        try await synchronizeApproval()
+        do { try await synchronizeApproval() } catch {
+            // The card's failure is not the editor's: this delta's edit still reaches it.
+            await synchronizeEditorIfOwed()
+            throw error
+        }
         // A background mutation, such as assigning the first-prompt title,
         // advances the thread revision but may intentionally be a system event
         // that does not produce a chat row. Delta responses do not contain the
@@ -4652,9 +4690,17 @@ private struct CreationWorkspaceView: View {
             apply(thread)
             await editorSession.adoptLatestJob(thread.summary, api: model.api)
         }
-        if !fresh.isEmpty, !isThinking { await editorSession.synchronizePromptRevision(carriedDraft: delta.carried?.draft) }
+        // The carried draft is as old as the delta; events a full projection added since may have moved it.
+        await synchronizeEditorIfOwed(carriedDraft: events.count == eventsWithDelta ? delta.carried?.draft : nil)
         if !fresh.isEmpty { scheduleTranscriptSave() }
         return !fresh.isEmpty || threadRevision > revisionBeforeDelta
+    }
+
+    /// Has the loaded editor read the chat's draft, once Kria has finished answering.
+    private func synchronizeEditorIfOwed(carriedDraft: DraftSnapshot? = nil) async {
+        guard editorSyncIsOwed, !isThinking else { return }
+        editorSyncIsOwed = false
+        await editorSession.synchronizePromptRevision(carriedDraft: carriedDraft)
     }
 
     /// The full projection a delta carried, else the separate read the delta used to be followed by.

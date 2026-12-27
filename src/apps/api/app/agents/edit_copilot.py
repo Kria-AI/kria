@@ -218,7 +218,10 @@ log = structlog.get_logger()
 # up" is never guessed as an absolute height. Printed only where the snapshot shows
 # `caption_line_placement: available`, so every other prompt is byte-identical.
 # v153: caption_clips selects complete sentences from the current picture cuts.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-24-v153"
+# v154 (KRI-1848): CORRECTIONS — a rejected change of the preceding turn never stays in silence:
+# with no undo on offer the copilot still leads with undo_last_edit (the parse refuses the pair
+# whole, `correction_no_undo`) unless the new ask replaces all of that change.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-26-v154"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -5369,8 +5372,11 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             )
         ]
         next_round = (repair.repair_round if repair is not None else 0) + 1
+        # KRI-1848: a repair round re-asks for the rejected op alone, so its answer could no longer
+        # be judged as undo plus change and would apply one half. A refused correction is final.
         if (
             intent == "edit"
+            and correction is None
             and not needs_clarification
             and 0 < len(repairable) <= _MAX_REPAIR_OPS
             and next_round <= _MAX_REPAIR_ROUNDS

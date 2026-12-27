@@ -2,6 +2,76 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.116.0] - 2026-12-27
+
+### Fixed
+- fix(phone-text): the last colour asked for the title is the one the video draws (KRI-1929) (#2940) <!-- release-pr: 2940 -->
+
+## [0.92.115.0] - 2026-12-27
+
+### Changed
+- fix(kria): an edit after Stop in Montage lands on the last finished video (KRI-1843) (#2915) <!-- release-pr: 2915 -->
+
+## [0.92.114.0] - 2026-12-26
+
+### Fixed
+- fix(api): deleting one of several added visuals saves instead of answering 500 (KRI-1771) (#2935) <!-- release-pr: 2935 -->
+
+## [0.92.113.0] - 2026-12-26
+
+### Changed
+- fix(ios): a chat edit reaches the open Editor after a lost read (KRI-1926) (#2933) <!-- release-pr: 2933 -->
+
+## [0.92.112.0] - 2026-12-26
+
+### Changed
+- fix(ios): the Editor splits a Talking video's captions like the finished video (KRI-1925) (#2932) <!-- release-pr: 2932 -->
+
+## [0.92.111.0] - 2026-12-26
+
+### Fixed
+- fix(ios): failed uploads keep their place in the chat after a relaunch (KRI-1924) (#2927) <!-- release-pr: 2927 -->
+
+## [0.92.110.0] - 2026-12-26
+
+### Changed
+- fix(editor-chat): a correction Kria can't undo says hand edits are kept and how to go on (KRI-1848) (#2929) <!-- release-pr: 2929 -->
+
+## [0.92.109.0] - 2026-12-26
+
+### Changed
+- fix(editor-chat): "no, not that, do X" undoes the last change on a Montage too (KRI-1848) (#2928) <!-- release-pr: 2928 -->
+
+## [0.92.108.0] - 2026-12-26
+
+### Changed
+- feat(api): play a clip over a Montage cut without moving the video (KRI-1827) (#2907) <!-- release-pr: 2907 -->
+
+## [0.92.107.0] - 2026-12-26
+
+### Fixed
+- fix(api): saving clips of a Montage with the creator's own song no longer crashes (#2908) <!-- release-pr: 2908 -->
+
+## [0.92.106.0] - 2026-12-26
+
+### Changed
+- fix(ios): a Save that rebuilds the editor preview holds the last frame (KRI-1849) (#2834) <!-- release-pr: 2834 -->
+
+## [0.92.105.0] - 2026-12-25
+
+### Fixed
+- test(ios): the quick caret drag goes past the start of the prompt (KRI-1909) (#2914) <!-- release-pr: 2914 -->
+
+## [0.92.104.0] - 2026-12-25
+
+### Changed
+- test(api): keep three source scans and the connection cleanup fast (#2911) <!-- release-pr: 2911 -->
+
+## [0.92.103.0] - 2026-12-25
+
+### Fixed
+- fix(ios): leave failed uploads out of the chat's clip count (KRI-1916) (#2891) <!-- release-pr: 2891 -->
+
 ## [0.92.102.0] - 2026-12-25
 
 ### Changed

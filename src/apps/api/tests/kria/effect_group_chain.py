@@ -280,7 +280,7 @@ def approve(db: Session, world: Cutaways, draft: CreatorEditDraft) -> CreatorAge
     return approval
 
 
-def save_from_chat(world: Cutaways) -> Any:
+def save_from_chat(world: Cutaways, *, result: dict[str, Any] | None = None) -> Any:
     """The creator says yes to the open draft, and the worker saves it onto the video."""
     from app.tasks.kria_runtime import _claim_approval_dispatch
 
@@ -307,7 +307,7 @@ def save_from_chat(world: Cutaways) -> Any:
             target_draft_revision=draft.draft_revision,
             target_ownership_epoch=0,
             status="awaiting_approval",
-            result={},
+            result=result or {},
         )
         db.add(execution)
         db.flush()

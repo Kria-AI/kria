@@ -33,7 +33,9 @@ copy changes nothing.
 
 A row may be missing. The child keeps its reference, so whatever brings the row back (the phone's
 undo, chat's "undo that", an earlier draft) also brings the layer back into its group. A Save drops a
-group only when none of its rows is left and nothing is set aside to restore.
+group only when none of its rows is left and nothing is set aside to restore. An effect on a cut has no
+row: a Save drops it when both clips of its cut are gone. How it plays is in
+[cut-effects.md](cut-effects.md).
 
 ## The record
 

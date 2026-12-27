@@ -50,6 +50,16 @@ struct UploadRecoveryRecord: Codable, Identifiable, Sendable, Equatable {
     /// the replace route, never as a second attached clip.
     var replacesMediaID: String? = nil
     var role: CreationMediaRole { mediaRole ?? .clip }
+
+    /// The upload or attach failed, and Retry can do something about it. Read from the record, never from `failures`:
+    /// Dismiss and a new batch drop the failure line while the record stays listed (KRI-1916).
+    var offersRetry: Bool { uploadFailed == true && !cannotResume }
+
+    /// The bytes are up, but a value the attach needs was never saved (a record from an older build). The attach turns it
+    /// down as `.cannotResume` every time, so the file has to be chosen again. Keep in step with `performAttachment`.
+    private var cannotResume: Bool {
+        uploadCompleted == true && role != .visual && (mediaID == nil || gcsPath == nil || contentType == nil)
+    }
 }
 
 /// A source admission can finish after the editor that initiated it has gone
@@ -256,6 +266,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Where a montage photo sits in the chat, by project then pool asset id. Kept with the order above so a relaunch
     /// draws the photo where it was chosen instead of at the end of the thread.
     @Published private(set) var montagePhotoAnchors: [String: [String: MontagePhotoAnchor]] = [:]
+    /// Where an upload that is not attached yet sits in its chat, by upload id (KRI-1924). After a relaunch the chat
+    /// sees these uploads before its transcript, too early to tell where they belong.
+    private var chatUploadAnchors: [UUID: ChatPendingUpload] = [:]
     /// Hands a thread the server just returned for a project-level change (the song's filming range, KRI-580) to
     /// the chat, exactly as an attach does: the workspace applies it through its stale-revision guard.
     func publishUpdatedThread(_ thread: CreationThread, projectID: UUID) {
@@ -371,7 +384,14 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         montageFootageOrder = UserDefaults.standard.object(forKey: defaultsKey + ".montage-footage-order") as? [String: [String]] ?? [:]
         montagePhotoAnchors = UserDefaults.standard.data(forKey: defaultsKey + ".montage-photo-anchors")
             .flatMap { try? JSONDecoder().decode([String: [String: MontagePhotoAnchor]].self, from: $0) } ?? [:]
-        pruneOrphanedClaims()
+        // Before KRI-1924 a photo could be saved above the chat's first message. Without a place it gets a new one.
+        montagePhotoAnchors = montagePhotoAnchors.mapValues { $0.filter { $0.value.afterSequence >= 0 } }
+        let live = liveUploadIDs()
+        pruneOrphanedClaims(live: live)
+        // Places of uploads that are gone are left out, and off the disk with the next one saved.
+        chatUploadAnchors = (UserDefaults.standard.data(forKey: chatUploadAnchorsKey)
+            .flatMap { try? JSONDecoder().decode([UUID: ChatPendingUpload].self, from: $0) } ?? [:])
+            .filter { live.contains($0.key) }
         let configuration = sessionConfiguration ?? URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         configuration.isDiscretionary = false
         configuration.sessionSendsLaunchEvents = true
@@ -1185,6 +1205,17 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         }
     }
 
+    private var chatUploadAnchorsKey: String { "\(defaultsKey).chat-upload-anchors" }
+
+    func chatUploadAnchor(_ id: UUID) -> ChatPendingUpload? { chatUploadAnchors[id] }
+
+    func rememberChatUploadAnchor(_ anchor: ChatPendingUpload) {
+        chatUploadAnchors[anchor.id] = anchor
+        if let data = try? JSONEncoder().encode(chatUploadAnchors) {
+            UserDefaults.standard.set(data, forKey: chatUploadAnchorsKey)
+        }
+    }
+
     private func bindMontageFootageOrder(record: UploadRecoveryRecord, to mediaID: String) {
         let project = record.projectID.uuidString
         guard var order = montageFootageOrder[project],
@@ -1235,6 +1266,33 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         recordFailure(id: id, projectID: projectID, role: .clip, filename: String(localized: "Selected item"),
                       message: UploadIntakeFailure.outOfSpaceMessage, cause: .outOfSpace)
         intakeRetries[id] = {}
+    }
+
+    /// UI-test fixture (KRI-1916): once three uploads of this chat failed, the last one becomes a leftover that can no
+    /// longer be resumed: its bytes are up, but it never got a server ID. The real attach then turns it down for good.
+    func makeLastFailedUploadUnresumableForTesting(projectID: UUID) async {
+        while failures.filter({ $0.projectID == projectID && $0.cause == .uploadFailed }).count < 3 {
+            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+        }
+        guard let index = records.lastIndex(where: { $0.projectID == projectID && $0.uploadFailed == true }) else { return }
+        records[index].mediaID = nil
+        records[index].uploadCompleted = true
+        await attach(records[index])
+    }
+
+    /// UI-test fixture (KRI-1916): every file picked for this chat, one line each: attached, preparing, uploading, or
+    /// failed and why. A test that reads the strip's count can then tell a wrong count from a file still on its way.
+    func uploadStatesForTesting(projectID: UUID) -> String {
+        let attached = CreationAttachedMedia.parse(attachedThreads[projectID]?.state ?? [:]).map { "\($0.id) attached" }
+        let chosen = photoSelections[projectID.uuidString]?.entries.values.filter { $0.mediaID == nil }.map(\.recordID) ?? []
+        let waiting = Set(records.filter { $0.projectID == projectID }.map(\.id))
+            .union(inFlight.filter { $0.value.projectID == projectID }.keys).union(chosen)
+        let lines = waiting.map { id -> String in
+            guard let record = records.first(where: { $0.id == id }) else { return "\(id.uuidString) preparing" }
+            guard record.uploadFailed == true else { return "\(id.uuidString) uploading" }
+            return "\(id.uuidString) failed \(failures.first { $0.id == id }.map { "\($0.cause)" } ?? "missing_cause")"
+        }
+        return (attached + lines).sorted().joined(separator: "\n")
     }
     #endif
 
@@ -1301,10 +1359,14 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         persistPhotoSelections()
     }
 
+    /// Uploads that a relaunch can still carry on with: reserved ones, and ones that were being prepared.
+    private func liveUploadIDs() -> Set<UUID> {
+        Set(records.map(\.id)).union(Self.restorePreparingUploads(key: defaultsKey).map(\.id))
+    }
+
     /// A claim with no media id whose upload is gone (a crash mid-prepare that left nothing to
     /// resume) would preselect an asset that isn't on its way anywhere and block re-choosing it.
-    private func pruneOrphanedClaims() {
-        let live = Set(records.map(\.id)).union(Self.restorePreparingUploads(key: defaultsKey).map(\.id))
+    private func pruneOrphanedClaims(live: Set<UUID>) {
         var changed = false
         for (pid, var selection) in photoSelections {
             for (key, entry) in selection.entries where entry.mediaID == nil && !live.contains(entry.recordID) {

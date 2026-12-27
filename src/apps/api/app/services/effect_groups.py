@@ -108,11 +108,27 @@ def put_on_variant(job: Any, variant_id: str, groups: list[Group]) -> None:
 def variant_rows(variant: dict[str, Any]) -> Rows:
     def rows(lane: str) -> list[Any] | None:
         if lane == "timeline_slots":
+            if (guided := _guided_clips(variant)) is not None:
+                return guided
             timeline = variant.get("user_timeline") or variant.get("ai_timeline") or {}
             return timeline.get("slots")
         return (variant.get(lane) or []) if lane in variant else None
 
     return rows
+
+
+def _guided_clips(variant: dict[str, Any]) -> list[Any] | None:
+    """A guided Montage keeps its clips in its revision, and a chat turn those of an unsaved draft
+    beside it. It has no timeline of its own; one from before says nothing."""
+    if (draft := variant.get("guided_draft_slots")) is not None:
+        return [{**row, "asset_id": row.get("media_id")} for row in draft]
+    revision = variant.get("guided_edit_revision")
+    if not revision or variant.get("editor_timeline_mode") == "authored":
+        return None
+    return [
+        {**segment, "slot_id": segment["segment_id"], "asset_id": segment["media_id"]}
+        for segment in revision["segments"]
+    ]
 
 
 def settled(groups: list[Group], rows: Rows) -> list[Group]:
@@ -180,8 +196,15 @@ def row_of(lane: list[Any], ref: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _has_a_layer(group: Group, rows: Rows) -> bool:
-    if not known(group) or group["placement"]["type"] == "cut":
+    if not known(group):
         return True
+    if group["placement"]["type"] == "cut":
+        # One clip can find its neighbour again. Without both, no cut is left to come back to.
+        sides = (group["placement"]["left_slot_id"], group["placement"]["right_slot_id"])
+        lane = rows("timeline_slots")
+        return lane is None or any(
+            row_of(lane, {"lane": "timeline_slots", "row_id": side}) for side in sides
+        )
     refs = [ref for child in group["children"] if "row_id" in (ref := child.get("ref") or {})]
     return any(child.get("held") for child in group["children"]) or any(
         (lane := rows(ref["lane"])) is None or row_of(lane, ref) is not None for ref in refs

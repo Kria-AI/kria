@@ -664,6 +664,45 @@ def _pin_editor_recipe(staged: Any, request: Any, *, base_generation: str) -> bo
     )
 
 
+def _pin_with_cut_effects(
+    job: Any,
+    staged: _StagedJob,
+    variant: dict,
+    recipe: EditRecipeV2,
+    previous: Any,
+    prep: dict,
+    *,
+    allow_editor_media: bool,
+) -> EditRecipeV2:
+    """Pin ``recipe`` with the effects on its cuts (KRI-1827). An effect the phone's checks refuse
+    never costs the creator the Save: her plain cuts are pinned."""
+    from app.services import cut_effects  # noqa: PLC0415
+
+    def pin(candidate: EditRecipeV2, *, allow_media: bool) -> None:
+        validate_phone_pilot_recipe(candidate, allow_editor_media=allow_media)
+        request = make_device_request(
+            job_id=job.id,
+            variant_id=variant["variant_id"],
+            revision=previous.identity.recipe_revision + 1,
+            recipe=candidate,
+        )
+        _pin_editor_recipe(staged, request, base_generation=prep["generation"])
+
+    made = cut_effects.compiled(staged, variant, recipe)
+    if made.plays:
+        try:
+            pin(made.recipe, allow_media=True)
+        except (ValueError, UnsupportedPhonePlan) as exc:
+            log.warning("cut_effect_refused", job_id=str(job.id), error=str(exc)[:200])
+            made = made.refused()
+    if not made.plays:
+        pin(made.recipe, allow_media=allow_editor_media)
+    for saved in staged.assembly_plan["variants"]:
+        if saved.get("variant_id") == variant["variant_id"]:
+            made.record(saved)
+    return made.recipe
+
+
 def _compile_editor_commit(
     job: Any,
     staged: _StagedJob,
@@ -686,14 +725,9 @@ def _compile_editor_commit(
         if "drawings" in variant:
             recipe = with_drawings(recipe, variant.get("drawings"))
         recipe = with_color_moments(recipe, variant.get("color_moments"))
-        validate_phone_pilot_recipe(recipe, allow_editor_media=True)
-        request = make_device_request(
-            job_id=job.id,
-            variant_id=variant_id,
-            revision=previous.identity.recipe_revision + 1,
-            recipe=recipe,
+        recipe = _pin_with_cut_effects(
+            job, staged, variant, recipe, previous, prep, allow_editor_media=True
         )
-        _pin_editor_recipe(staged, request, base_generation=prep["generation"])
         variant = next(
             v for v in staged.assembly_plan["variants"] if v.get("variant_id") == variant_id
         )
@@ -868,14 +902,9 @@ def _compile_editor_commit(
         recipe = with_drawings(recipe, revision.get("drawings") if revision is not None else None)
         # KRI-1350: colour moments are server-owned (the chat op) and ride every Save.
         recipe = with_color_moments(recipe, variant.get("color_moments"))
-        validate_phone_pilot_recipe(recipe, allow_editor_media=allow_editor_media)
-        request = make_device_request(
-            job_id=job.id,
-            variant_id=variant_id,
-            revision=previous.identity.recipe_revision + 1,
-            recipe=recipe,
+        _pin_with_cut_effects(
+            job, staged, variant, recipe, previous, prep, allow_editor_media=allow_editor_media
         )
-        _pin_editor_recipe(staged, request, base_generation=prep["generation"])
         for variant in staged.assembly_plan["variants"]:
             if variant.get("variant_id") == variant_id:
                 variant["render_status"] = "awaiting_device"

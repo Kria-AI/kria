@@ -282,7 +282,7 @@ struct FootagePickerView: View {
                     clearMatchingLegacyError(for: record.id)
                     Task { await uploads.cancel(recordID: record.id) }
                 },
-                onRetry: failed ? {
+                onRetry: record.offersRetry ? {
                     clearMatchingLegacyError(for: record.id)
                     Task { await uploads.retryUpload(recordID: record.id) }
                 } : nil,
@@ -290,7 +290,8 @@ struct FootagePickerView: View {
             ) {
                 CreationRecordThumbnail(recordID: record.id, version: uploads.previewVersion)
             }
-            if uploaded, !(montagePhotos != nil && failed) {
+            // Not for a leftover that cannot be resumed: this runs the attach that already turned it down (KRI-1916).
+            if uploaded, !failed || (montagePhotos == nil && record.offersRetry) {
                 Button("Retry attach") { Task { await uploads.retryAttachment(recordID: record.id) } }
                     .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
             }
