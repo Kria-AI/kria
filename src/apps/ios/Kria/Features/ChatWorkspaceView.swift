@@ -926,6 +926,7 @@ private struct CreationWorkspaceView: View {
         let stage = stageAnchor
         let hidesWaiting = steerNowEnabled
         let uploads = activeUploadIDs.compactMap { uploadAnchors[$0] }
+        let sentAgain = model.uploads.placesOfClipsSentAgain
         let photos = chatPhotoEntries
         let pickedOrder = montagePickedOrder
         // A pending message that carries a song answer also changes how its card reads: always rebuild for those.
@@ -944,6 +945,7 @@ private struct CreationWorkspaceView: View {
         hasher.combine(cutawayItemID)
         hasher.combine(hidesWaiting)
         for upload in uploads { hasher.combine(upload.id); hasher.combine(upload.afterSequence); hasher.combine(upload.localOrder) }
+        hasher.combine(sentAgain.count)
         for photo in photos { hasher.combine(photo.rowID); hasher.combine(photo.assetID); hasher.combine(photo.afterSequence); hasher.combine(photo.localOrder) }
         hasher.combine(pickedOrder)
         for requestID in completedThoughtSummaries.keys.sorted() {
@@ -961,7 +963,7 @@ private struct CreationWorkspaceView: View {
         Perf.event("timeline.build")
         let built = ChatTimeline.build(
             events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, sent: sentMessages,
-            stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, photos: photos, thoughtSummaries: completedThoughtSummaries,
+            stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, sentAgain: sentAgain, photos: photos, thoughtSummaries: completedThoughtSummaries,
             showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets, cutawayItemID: cutawayItemID
         )
         derived.timelineKey = cacheable ? key : nil

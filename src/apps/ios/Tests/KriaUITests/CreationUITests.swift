@@ -1145,8 +1145,7 @@ final class CreationUITests: XCTestCase {
     /// them and after them, and failed clips in both.
     /// Failure modes: after a relaunch the failed clips of one batch are in the other's strip, in one strip together, or
     /// at the top or the end; Retry adds a clip twice, or takes along or moves the ones that are still failed.
-    /// Not checked: where a clip sent again is drawn. The chat draws an added clip where the server added it, so after the
-    /// later message, also without a relaunch.
+    /// KRI-1941: a clip sent again leaves its batch for the end of the chat, at once or after the next relaunch.
     func testFailedUploadsOfTwoBatchesStayInTheirOwnStripAfterReopening() {
         continueAfterFailure = false
         // The fourth and fifth pick fail, and the last two of the second batch.
@@ -1181,21 +1180,33 @@ final class CreationUITests: XCTestCase {
             XCTAssertEqual(UploadStrip.strips(of: app), tiles, "reopened \(name)")
         }
 
-        // One clip of each batch is sent again, the later batch first.
+        // One clip of each batch is sent again, the later batch first. It stays with its batch.
         continueAfterFailure = false
-        var failed = tiles.map(\.retryable), added = tiles.reduce(Set<String>()) { $0.union($1.attached) }
+        var expected = tiles
         for batch in [1, 0] {
-            let tapped = failed[batch].sorted()[0]
-            failed[batch].remove(tapped)
-            added.insert(UploadStrip.attachedName(of: tapped))
+            let tapped = expected[batch].retryable.sorted()[0]
+            expected[batch].retryable.remove(tapped)
+            expected[batch].attached.insert(UploadStrip.attachedName(of: tapped))
             app.buttons["media-strip-retry-\(tapped)"].tap()
-            XCTAssertTrue(eventually(timeout: 90) {
-                strips = UploadStrip.strips(of: app)
-                return strips.map(\.retryable).filter { !$0.isEmpty } == failed && strips.flatMap(\.attached).sorted() == added.sorted()
-            }, "a clip of batch \(batch + 1) sent again: \(strips)")
-            XCTAssertEqual(strips.prefix(2).map(\.attached), tiles.map(\.attached), "the clips that were added before stay")
+            let stayed = eventually(timeout: 90) { strips = UploadStrip.strips(of: app); return strips == expected }
+            log("batch \(batch + 1) after Retry", app.settledChatOrder().joined(separator: "\n"), in: app)
+            XCTAssertTrue(stayed, "a clip of batch \(batch + 1) sent again: \(strips)")
         }
-        log("two batches after Retry", app.settledChatOrder().joined(separator: "\n"), in: app)
+        var order = before
+        order[2] = "4 clips · 4 videos"
+        order[5] = "2 clips · 2 videos"
+        XCTAssertEqual(app.settledChatOrder(), order)
+
+        // The chat is saved for reading offline one second after it last changed.
+        Thread.sleep(forTimeInterval: 2)
+        for (name, offline) in [("offline", true), ("online", false)] {
+            app.reopen(offline: offline)
+            XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+            let after = app.settledChatOrder()
+            log("after Retry, reopened \(name)", after.joined(separator: "\n"), in: app)
+            XCTAssertEqual(after, order, "after Retry, reopened \(name)")
+            XCTAssertEqual(UploadStrip.strips(of: app), expected, "after Retry, reopened \(name)")
+        }
     }
 
     /// KRI-1935: the connection goes while clips are still being prepared. They stay where they are with Retry, also
