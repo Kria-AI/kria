@@ -1,0 +1,241 @@
+{
+  "about": "KRI-1925: a chat height over captions that already have a saved height. `saved` and `reopened` are what the server answers for the variant, `chat` is the draft's caption_meta, `sent` is the caption_meta the iPhone's Save sends (it puts the look's height in y_frac too). `clash` is a Save whose two heights differ. test_caption_height_round_trip.py holds the server's half, ChatDraftStagingTests the iPhone's.",
+  "saved": {
+    "guided": {
+      "caption_margin_v": 384,
+      "caption_size_px": 64,
+      "caption_editor_style": {
+        "alignment": "center",
+        "position_x_frac": 0.5,
+        "position_y_frac": 0.8,
+        "max_width_frac": 0.68,
+        "stroke_color": "#112233"
+      },
+      "caption_meta": {
+        "enabled": true,
+        "style": "sentence",
+        "y_frac": 0.8,
+        "size_px": 64,
+        "appearance": {
+          "alignment": "center",
+          "position_x_frac": 0.5,
+          "position_y_frac": 0.8,
+          "max_width_frac": 0.68,
+          "stroke_color": "#112233"
+        }
+      }
+    },
+    "talking": {
+      "caption_margin_v": 384,
+      "caption_size_px": 64,
+      "caption_editor_style": {
+        "alignment": "center",
+        "position_x_frac": 0.5,
+        "position_y_frac": 0.8,
+        "max_width_frac": 0.68,
+        "stroke_color": "#112233"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "lane-wide height",
+      "chat_ops": [
+        {
+          "op": "set_caption_meta",
+          "patch": {
+            "y_frac": 0.6
+          }
+        }
+      ],
+      "chat": {
+        "font_set": false,
+        "y_frac": 0.6
+      },
+      "shown_y": 0.6,
+      "sent": {
+        "enabled": true,
+        "style": "sentence",
+        "font_set": false,
+        "y_frac": 0.6,
+        "size_px": 64,
+        "appearance": {
+          "alignment": "center",
+          "position_x_frac": 0.5,
+          "position_y_frac": 0.6,
+          "max_width_frac": 0.68,
+          "stroke_color": "#112233"
+        }
+      },
+      "reopened": {
+        "guided": {
+          "caption_margin_v": 768,
+          "caption_size_px": 64,
+          "caption_editor_style": {
+            "alignment": "center",
+            "position_x_frac": 0.5,
+            "position_y_frac": 0.6,
+            "max_width_frac": 0.68,
+            "stroke_color": "#112233"
+          },
+          "caption_meta": {
+            "enabled": true,
+            "style": "sentence",
+            "font_set": false,
+            "y_frac": 0.6,
+            "size_px": 64,
+            "appearance": {
+              "alignment": "center",
+              "position_x_frac": 0.5,
+              "position_y_frac": 0.6,
+              "max_width_frac": 0.68,
+              "stroke_color": "#112233"
+            }
+          }
+        },
+        "talking": {
+          "caption_margin_v": 768,
+          "caption_size_px": 64,
+          "caption_editor_style": {
+            "alignment": "center",
+            "position_x_frac": 0.5,
+            "position_y_frac": 0.6,
+            "max_width_frac": 0.68,
+            "stroke_color": "#112233"
+          }
+        }
+      }
+    },
+    {
+      "name": "explicit appearance height wins",
+      "chat_ops": [
+        {
+          "op": "set_caption_meta",
+          "patch": {
+            "y_frac": 0.6
+          }
+        },
+        {
+          "op": "patch_caption_line",
+          "all": true,
+          "position_y_frac": 0.5
+        }
+      ],
+      "chat": {
+        "font_set": false,
+        "y_frac": 0.6,
+        "appearance": {
+          "position_y_frac": 0.5
+        }
+      },
+      "shown_y": 0.5,
+      "sent": {
+        "enabled": true,
+        "style": "sentence",
+        "font_set": false,
+        "y_frac": 0.5,
+        "size_px": 64,
+        "appearance": {
+          "alignment": "center",
+          "position_x_frac": 0.5,
+          "position_y_frac": 0.5,
+          "max_width_frac": 0.68,
+          "stroke_color": "#112233"
+        }
+      },
+      "reopened": {
+        "guided": {
+          "caption_margin_v": 960,
+          "caption_size_px": 64,
+          "caption_editor_style": {
+            "alignment": "center",
+            "position_x_frac": 0.5,
+            "position_y_frac": 0.5,
+            "max_width_frac": 0.68,
+            "stroke_color": "#112233"
+          },
+          "caption_meta": {
+            "enabled": true,
+            "style": "sentence",
+            "font_set": false,
+            "y_frac": 0.5,
+            "size_px": 64,
+            "appearance": {
+              "alignment": "center",
+              "position_x_frac": 0.5,
+              "position_y_frac": 0.5,
+              "max_width_frac": 0.68,
+              "stroke_color": "#112233"
+            }
+          }
+        },
+        "talking": {
+          "caption_margin_v": 960,
+          "caption_size_px": 64,
+          "caption_editor_style": {
+            "alignment": "center",
+            "position_x_frac": 0.5,
+            "position_y_frac": 0.5,
+            "max_width_frac": 0.68,
+            "stroke_color": "#112233"
+          }
+        }
+      }
+    }
+  ],
+  "clash": {
+    "sent": {
+      "enabled": true,
+      "style": "sentence",
+      "font_set": false,
+      "y_frac": 0.6,
+      "size_px": 64,
+      "appearance": {
+        "alignment": "center",
+        "position_x_frac": 0.5,
+        "position_y_frac": 0.5,
+        "max_width_frac": 0.68,
+        "stroke_color": "#112233"
+      }
+    },
+    "shown_y": 0.5,
+    "reopened": {
+      "guided": {
+        "caption_margin_v": 768,
+        "caption_size_px": 64,
+        "caption_editor_style": {
+          "alignment": "center",
+          "position_x_frac": 0.5,
+          "position_y_frac": 0.5,
+          "max_width_frac": 0.68,
+          "stroke_color": "#112233"
+        },
+        "caption_meta": {
+          "enabled": true,
+          "style": "sentence",
+          "font_set": false,
+          "y_frac": 0.6,
+          "size_px": 64,
+          "appearance": {
+            "alignment": "center",
+            "position_x_frac": 0.5,
+            "position_y_frac": 0.5,
+            "max_width_frac": 0.68,
+            "stroke_color": "#112233"
+          }
+        }
+      },
+      "talking": {
+        "caption_margin_v": 768,
+        "caption_size_px": 64,
+        "caption_editor_style": {
+          "alignment": "center",
+          "position_x_frac": 0.5,
+          "position_y_frac": 0.5,
+          "max_width_frac": 0.68,
+          "stroke_color": "#112233"
+        }
+      }
+    }
+  }
+}
