@@ -94,6 +94,7 @@ final class SavedMomentUITests: XCTestCase {
     }
 
     /// I7: a finished version is announced in the editor, waits on top of the list, and is used or put aside by her.
+    /// The picture's own tool is opened here too, so that it does not cost the PR checks another app launch.
     func testI7AFinishedVersionIsFoundUsedAndTheOldOneBroughtBack() {
         let app = launch(["KRIA_EDITOR_MOMENT": "1", "KRIA_EDITOR_MOMENT_CANDIDATE": "1"])
         let waiting = app.buttons["moment-waiting"]
@@ -111,6 +112,13 @@ final class SavedMomentUITests: XCTestCase {
         old.buttons["moment-use"].tap()
         XCTAssertTrue(old.buttons["moment-use"].waitForNonExistence(timeout: 10))
         XCTAssertFalse(app.buttons["moment-waiting"].exists)
+
+        // The layer's own tool opens from its part and does not lead straight back.
+        let tool = app.buttons["moment-tool-picture"]
+        for _ in 0..<8 where !tool.isHittable { scroll(app, from: 0.62, to: 0.8) }
+        tool.tap()
+        XCTAssertTrue(element(app, "cutaway-versions").waitForExistence(timeout: 10))
+        XCTAssertFalse(element(app, "moment-part-picture").exists)
     }
 
     /// I5: the title changed elsewhere, so hers is not written, and she sees the newer one with a sentence.
@@ -126,17 +134,6 @@ final class SavedMomentUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: porto, object: text)], timeout: 10), .completed)
         XCTAssertTrue(element(app, "moment-problem").isHittable, "said beside the field she changed")
         shot(app, "moment-stale")
-    }
-
-    /// The layer's own tool opens from its part and does not lead straight back.
-    func testAPartOpensItsOwnTool() {
-        let app = launch()
-        openMoment(app)
-        let tool = app.buttons["moment-tool-picture"]
-        reveal(tool, in: app)
-        tool.tap()
-        XCTAssertTrue(element(app, "cutaway-versions").waitForExistence(timeout: 10))
-        XCTAssertFalse(element(app, "moment-part-picture").exists)
     }
 
     /// I11: the largest text, in German and Turkish, keeps every action named and reachable.
