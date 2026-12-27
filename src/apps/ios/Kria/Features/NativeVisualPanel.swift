@@ -44,6 +44,7 @@ struct NativeVisualPanel: View {
     @State private var choosingCreation = false
     @State private var newPicture: GeneratedMediaDraft?
     @State private var showsGenerator = false
+    @State private var showsJokes = false
     @State private var showsImporter = false
     private enum AnimationScope: String { case one, all }
     @StateObject private var animationClock = NativeTextAnimationPreviewClock()
@@ -136,12 +137,13 @@ struct NativeVisualPanel: View {
             }
             return String(localized: "Edit \(label(selected).lowercased())")
         }
+        if showsJokes { return String(localized: "Joke clips") }
         return nil
     }
     private var hasLibraryContent: Bool { !session.visualLibrary.isEmpty || !placedItems.isEmpty }
     private var addAction: (() -> Void)? {
         if selected != nil { return nil }
-        guard !showsGenerator, panelDrafts.visualCategory == .media, hasLibraryContent else { return nil }
+        guard !showsGenerator, !showsJokes, panelDrafts.visualCategory == .media, hasLibraryContent else { return nil }
         return { showsTools = false; adding.toggle() }
     }
 
@@ -153,6 +155,7 @@ struct NativeVisualPanel: View {
     private func openLibrary() {
         editingText = false
         showsGenerator = false
+        showsJokes = false
         showsTools = false
         adding = false
         panelDrafts.visualCategory = .media
@@ -166,7 +169,7 @@ struct NativeVisualPanel: View {
     private var lanePanel: some View {
         NativeEditorLanePanel(title: "Visuals", tabs: editorTabs, tab: $tab, onDone: {
             editingText = false; session.endTransaction(); onDone()
-        }, heading: editorHeading ?? String(localized: "Visuals"), onBack: selected == nil ? nil : { openLibrary() }, onAdd: addAction,
+        }, heading: editorHeading ?? String(localized: "Visuals"), onBack: selected == nil && !showsJokes ? nil : { openLibrary() }, onAdd: addAction,
             onDelete: removeAction, addLabel: String(localized: "Add visuals"),
             addID: "visuals-add-sources",
             showsHeader: !showsGenerator || selected != nil) {
@@ -199,7 +202,12 @@ struct NativeVisualPanel: View {
                             showsGenerator = false
                             session.select(.init(kind: row.kind == .text ? .text : .visualBlock, id: row.id))
                         })
-                    } else { browse }
+                    } else if showsJokes {
+                        JokeList(session: session, clips: cutaways, open: openJokeClip)
+                    } else {
+                        if offersJokes { jokesRow }
+                        browse
+                    }
                 } else if sceneSegmentSelected {
                     if let sceneSets, let selected { SceneCardChanges(coordinator: sceneSets, card: selected.id) }
                     // KRI-1737: the take pauses for this scene; nothing here moves or changes it. KRI-1790: unlike a scene
@@ -249,9 +257,12 @@ struct NativeVisualPanel: View {
             lanePanel.onChange(of: adding) { _, isOpen in
                 if isOpen { scroll.scrollTo("visual-library-tabs", anchor: .top) }
             }
+            .task(id: cutaways.isLoaded) {
+                if cutaways.isLoaded, session.isTalkingEdit { await cutaways.loadJokes() }
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if selected == nil, !showsGenerator, panelDrafts.visualCategory == .media, !inVideo, !picks.isEmpty {
+            if selected == nil, !showsGenerator, !showsJokes, panelDrafts.visualCategory == .media, !inVideo, !picks.isEmpty {
                 placementBar
             }
         }
@@ -513,6 +524,22 @@ struct NativeVisualPanel: View {
         inVideo = false
         sceneSheet = .init(threadID: projectID, itemID: item, scope: scope, assetID: assetID,
                            account: auth.localStorageIdentity, start: session.currentTime)
+    }
+
+    /// A joke needs her speaking to the camera, and a server that lists the ideas (KRI-1826).
+    private var offersJokes: Bool { panelDrafts.visualCategory == .media && session.isTalkingEdit && cutaways.jokeIdeas != nil }
+
+    private var jokesRow: some View {
+        NativeEditorDestinationRow(title: String(localized: "Joke clips"), identifier: "visuals-jokes") {
+            showsTools = false
+            adding = false
+            showsJokes = true
+        }
+    }
+
+    private func openJokeClip(_ card: String) {
+        if let item = session.timelineItems.first(where: { $0.id == card }) { session.select(item) }
+        else { session.visualError = String(localized: "This visual is unavailable.") }
     }
 
     private func openChatClip(_ card: String) async {

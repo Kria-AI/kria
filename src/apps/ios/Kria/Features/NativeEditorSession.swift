@@ -936,6 +936,8 @@ enum EditorOpenIntent { case warm, open }
         didSet { timelineClipsCache = nil }
     }
     /// Narrated footage slows to fill its voiceover step (`timelineClips`).
+    /// She speaks to the camera, which a joke clip needs (KRI-1826): the server's `is_phone_subtitled_editor_variant`.
+    var isTalkingEdit: Bool { rendersOnDevice && previewVariant["resolved_archetype"] == .string("subtitled") }
     private var usesNarratedSourceFit: Bool { previewVariant["resolved_archetype"] == .string("narrated") }
     var speechCleanupRemovedSpans: [(start: Double, end: Double)] {
         NativePhoneTalkingSource.removedSpans(variant: previewVariant)
