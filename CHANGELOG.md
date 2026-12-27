@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.124.0] - 2026-12-27
+
+### Changed
+- feat: editable generated moments and the illustrated intro, switched off (KRI-1828, KRI-1819, KRI-1817, KRI-1741) (#2926) <!-- release-pr: 2926 -->
+
 ## [0.92.123.0] - 2026-12-27
 
 ### Changed
