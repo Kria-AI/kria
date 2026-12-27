@@ -648,7 +648,7 @@ def start_fresh_updates(
     updates = tuple(updates)
     shown = prior or CreativeBrief()
     targeted = {update.target_requirement_id for update in updates if update.operation != "add"}
-    if not states_photo_choice(updates):
+    if not states_photo_choice(updates, shown.live()):
         targeted |= {req.id for req in shown.live() if only_video_ask(req)}
     removals = tuple(
         BriefUpdate(

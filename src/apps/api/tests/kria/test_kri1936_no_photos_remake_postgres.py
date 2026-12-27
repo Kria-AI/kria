@@ -51,6 +51,14 @@ Found by an independent review of that fix, written before theirs:
 Asked in review of the plan (#prs, 2026-12-27), written before its test:
 18. The approval text and the pinned strategy say "no photos", but the worker reads the project's
    Visuals itself, and the edit it builds for the phone still holds them.
+Found by a second independent review, written before theirs:
+19. "Start over, keep the beach photo for 3 seconds" names one photo (a row scoped to it, with no
+   photo word in its facts), and the older "no photos" still takes it out. Leaving one photo out
+   is no wish for the others.
+20. As 17, but the planner's words stand in no saved ask at all ("bulanık çekim" for "bulanık olan
+   çekimi çıkar"), so nothing shows that the skip is another one's, and it disappears.
+21. A fresh start that changes an older ask about something else ("make it 20 seconds") completes
+   it with the photo length saved there before "no photos", and that brings the photos back.
 """
 
 from __future__ import annotations
@@ -388,6 +396,37 @@ async def test_a_fresh_start_that_asks_for_photos_gets_them(monkeypatch, ask) ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["timing", "text", "select"])
+async def test_a_fresh_start_that_names_one_photo(monkeypatch, kind) -> None:
+    """Failure mode 19: its stay or its text needs the photo; leaving it out needs none."""
+    chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4"})
+    said = {
+        "timing": {"description": "sahil fotoğrafı 3 saniye", "facts": {"duration_s": 3}},
+        "text": {"literal": "Sahil"},
+        "select": {"description": "sahil fotoğrafını çıkar"},
+    }[kind]
+    scope = f"clip:{min(_photos(chat))}"
+    ask = {"operation": "add", "kind": kind, "scope": scope, **said}
+    await _say(chat, "Baştan başla, sahil fotoğrafı 3 saniye kalsın", _extracted(ask, fresh=True))
+    kept = any(only_video_ask(req) for req in _live(chat))
+    assert kept is (kind == "select"), _live(chat)
+
+
+@pytest.mark.asyncio
+async def test_an_older_photo_length_brings_no_photos_back(monkeypatch) -> None:
+    """Failure mode 21."""
+    paced = {"id": "r4", "kind": "timing", "description": "fotoğraflar kısa kalsın"}
+    chat = _chat(
+        monkeypatch, {**paced, "facts": {"photo_hold_s": 0.6}}, {**NO_PHOTOS_ROW, "id": "r5"}
+    )
+    longer = {"operation": "change", "target_requirement_id": "r4", "expected_version": 1}
+    longer |= {"facts": {"duration_s": 20}}
+    await _say(chat, "Baştan başla, 20 saniye olsun", _extracted(longer, fresh=True))
+    assert any(only_video_ask(req) for req in _live(chat)), _live(chat)
+    assert not _in_edit(chat, chat.strategy)
+
+
+@pytest.mark.asyncio
 async def test_a_fresh_start_from_these_videos_brings_no_photos_back(monkeypatch) -> None:
     """Failure mode 11: production recorded "make a montage from these videos" as "use all"."""
     chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4"})
@@ -472,16 +511,32 @@ async def test_a_skip_the_ask_does_not_cover_is_still_asked(monkeypatch) -> None
 
 
 @pytest.mark.asyncio
-async def test_a_skip_declared_for_the_wrong_ask_is_still_asked(monkeypatch) -> None:
-    """Failure mode 17."""
+@pytest.mark.parametrize(
+    ("kind", "saved"),
+    [
+        ("select", "bulanık çekim olmasın"),
+        ("select", "bulanık olan çekimi çıkar"),
+        ("style", "leave out the blurry shot"),
+    ],
+)
+async def test_a_skip_declared_for_the_wrong_ask_is_still_asked(monkeypatch, kind, saved) -> None:
+    """Failure modes 17 and 20."""
     blurry = "bulanık çekim"
     chat = _chat(
         monkeypatch,
         {**NO_PHOTOS_ROW, "id": "r4"},
-        {"id": "r5", "kind": "select", "description": f"{blurry} olmasın"},
+        {"id": "r5", "kind": kind, "description": saved},
     )
     reply = await _say(chat, f"{blurry} olmasın", _extracted(), _skip(blurry, link="r4"))
     _assert_asked_what_to_leave_out(chat, reply, blurry)
+
+
+@pytest.mark.asyncio
+async def test_the_ask_in_other_words_still_carries_its_own_skip(monkeypatch) -> None:
+    """Control for failure mode 20: every other saved ask is typed, so the skip is this one's."""
+    chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4", "description": "sadece videolar"})
+    reply = await _say(chat, "fotoğraf olmasın", _extracted(), _skip("fotoğraf", link="r4"))
+    _assert_planned_without_photos(chat, reply)
 
 
 @pytest.mark.asyncio

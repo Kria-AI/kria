@@ -125,24 +125,41 @@ def withdrawn_photo_asks(
     }
 
 
-def states_photo_choice(updates: Iterable[BriefUpdate]) -> bool:
+def _names_a_visual(update: BriefUpdate) -> bool:
+    """An ask about one file in Visuals (its stay, its text) that needs it in the video. A
+    ``select`` row may leave that file out, and only a video has ``audio``. The brief does not
+    hold the file's kind, so another ask about one video there counts too."""
+    return str(update.scope or "").startswith("clip:asset-") and update.kind not in (
+        "select",
+        "audio",
+    )
+
+
+def states_photo_choice(
+    updates: Iterable[BriefUpdate], saved: Iterable[BriefRequirement] = ()
+) -> bool:
     """KRI-1936: a turn's updates say themselves whether, where or how long photos show.
 
     Typed facts only, as in ``withdrawn_photo_asks``. "Use all of these" (``facts.all``) is no
-    such choice: "make a montage from these videos" is recorded that way too.
+    such choice: "make a montage from these videos" is recorded that way too. Neither is a photo
+    length a change only carries over from its target in ``saved`` (``brief._complete_change``).
     """
     from app.kria.photo_placement import is_photo_placement_requirement  # noqa: PLC0415
 
-    return any(
-        update.operation != "remove"
-        and (
-            (update.facts or {}).get(ONLY_KIND_FACT) == "video"
-            or (update.facts or {}).get(INCLUDE_KIND_FACT) == "photo"
-            or any(key in (update.facts or {}) for key in _PHOTO_HOLD_FACTS)
+    before = {req.id: req.facts or {} for req in saved}
+
+    def states(update: BriefUpdate) -> bool:
+        facts = update.facts or {}
+        old = before.get(update.target_requirement_id or "", {})
+        return (
+            facts.get(ONLY_KIND_FACT) == "video"
+            or facts.get(INCLUDE_KIND_FACT) == "photo"
+            or any(facts.get(key) not in (None, old.get(key)) for key in _PHOTO_HOLD_FACTS)
             or is_photo_placement_requirement(update)
+            or _names_a_visual(update)
         )
-        for update in updates
-    )
+
+    return any(update.operation != "remove" and states(update) for update in updates)
 
 
 def _text_key(value: object) -> str:
@@ -170,18 +187,23 @@ def _assigned(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 
 def _carries_no_photos(
-    intent: ResolvedClipIntent, only_video: Set[str], texts: Mapping[str, str]
+    intent: ResolvedClipIntent,
+    only_video: Set[str],
+    texts: Mapping[str, str],
+    *,
+    all_typed: bool,
 ) -> bool:
-    """This ``exclude`` is the clip planner's copy of a typed "no photos" ask: declared for one,
-    or its attribute stands verbatim in one. Words that stand in another live ``select`` ask, and
-    in no "no photos" one, are that ask's, whatever the planner declared."""
+    """This ``exclude`` is the clip planner's copy of a typed "no photos" ask: its attribute stands
+    verbatim in one, or it is declared for one and nothing says it is another's. Words that stand
+    in another live ``select`` ask, and in no "no photos" one, are that ask's. Words that stand
+    nowhere may be any ask's that only words carry (not ``all_typed``)."""
     words = _text_key(intent.attribute)
     here = bool(words) and any(words in texts[rid] for rid in only_video)
     elsewhere = bool(words) and any(
         words in text for rid, text in texts.items() if rid not in only_video
     )
     if intent.requirement_id in texts:
-        return intent.requirement_id in only_video and (here or not elsewhere)
+        return intent.requirement_id in only_video and (here or (all_typed and not elsewhere))
     return here and not elsewhere
 
 
@@ -200,12 +222,13 @@ def skips_settled_by_videos_only(
     if not only_video:
         return frozenset()
     texts = {req.id: _text_key(req.text()) for req in live if req.kind == "select"}
+    all_typed = all(req.facts for req in live)
     carried = [
         intent
         for intent in intents
         if intent.op == "exclude"
         and intent.status == "resolved"
-        and _carries_no_photos(intent, only_video, texts)
+        and _carries_no_photos(intent, only_video, texts, all_typed=all_typed)
     ]
     if len({_text_key(intent.attribute) for intent in carried}) != 1:
         return frozenset()
