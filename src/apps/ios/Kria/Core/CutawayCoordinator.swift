@@ -275,6 +275,9 @@ import Foundation
         }
     }
 
+    /// She changed what the form asks for, so what the server said about it no longer holds.
+    func forgetJokeProblem() { problems[Self.jokeForm] = nil }
+
     /// The joke's cue sound, or nil to take it out. The clip and its versions stay as they are.
     func setCue(_ id: String, sound: String?, settle: @escaping () async -> Bool = { true }) {
         guard cutaways[id]?.joke != nil else { return }

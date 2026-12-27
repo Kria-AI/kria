@@ -87,6 +87,7 @@ private struct JokeForm: View {
             }
         }
         .disabled(session.isSaving && !isAsking)
+        .onChange(of: [words, object, action]) { clips.forgetJokeProblem() }
     }
 
     private func ask() {

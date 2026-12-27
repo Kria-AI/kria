@@ -287,7 +287,11 @@ enum CutawayUITestFixture {
                 save()
                 return answer
             }
-            guard status == 200 else { throw APIError.requestFailed(status: status) }
+            guard status == 200 else {
+                let detail = (reply as? [String: Any])?["detail"] as? [String: Any]
+                guard let code = detail?["code"] as? String, let message = detail?["message"] as? String else { throw APIError.requestFailed(status: status) }
+                throw CutawayProblem.refused(code: code, message: message)
+            }
             return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: reply))
         }
 

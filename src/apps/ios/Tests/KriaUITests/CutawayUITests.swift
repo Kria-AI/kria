@@ -76,10 +76,14 @@ final class CutawayUITests: XCTestCase {
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         // The editor's panel scrolls in its own part of the screen, which the largest text makes small: a swipe on the whole
-        // app starts on the tabs above it, and a fast one jumps over a button.
+        // app starts on the tabs above it, and any swipe jumps over a button. So it is dragged by less than its height.
         let panel = app.scrollViews["native-editor-visuals-scroll"]
         if panel.exists {
-            for _ in 0..<24 where !element.isHittable { panel.swipeUp(velocity: .slow) }
+            for _ in 0..<40 where !element.isHittable {
+                panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                    .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
+                           withVelocity: .slow, thenHoldForDuration: 0.1)
+            }
         } else {
             for _ in 0..<6 where !element.isHittable { app.swipeUp() }
         }
@@ -560,10 +564,11 @@ final class CutawayUITests: XCTestCase {
         XCTAssertFalse(app.buttons["joke-ask"].isEnabled, "nothing to ask for without words")
         type("never said", in: "joke-words", app)
         app.buttons["joke-ask"].tap()
-        XCTAssertTrue(element(app, "joke-ask-problem").waitForExistence(timeout: 10))
+        wait(for: element(app, "joke-ask-problem"), "label CONTAINS %@", "The video doesn’t say these words.")
         XCTAssertEqual(app.textFields.matching(identifier: "joke-words").firstMatch.value as? String, "never said", "her words stay")
         shot(app, "jokes-refused")
         type(" but funny", in: "joke-words", app)
+        XCTAssertFalse(element(app, "joke-ask-problem").exists, "the refusal was for the words before")
         app.buttons["joke-own"].tap()
         XCTAssertFalse(app.buttons["joke-ask"].isEnabled, "her own idea needs its words")
         app.buttons["joke-own"].tap()
