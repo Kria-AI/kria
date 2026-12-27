@@ -153,7 +153,7 @@ final class EffectGroupKeepingTests: XCTestCase {
 
     /// P3: a record of a later version goes back exactly as it came, next to one this build reads.
     func testAMomentOfALaterVersionGoesBackUntouched() async throws {
-        let later: JSONValue = .object(["id": .string("goals"), "version": .number(2), "layers": .object(["new": .array([.string("shape"), .null, .number(0.1)])])])
+        let later: JSONValue = .object(["id": .string("goals"), "version": .number(99), "layers": .object(["new": .array([.string("shape"), .null, .number(0.1)])])])
         let opening = try savedGroups()[1]
         let (session, fake) = await open(try variant { $0["effect_groups"] = .array([later, opening]) })
         session.updateTextContent(id: "title-1", content: "Lizbon'da")
