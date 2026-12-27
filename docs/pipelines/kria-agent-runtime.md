@@ -452,7 +452,9 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   promised "without photos" over a plan and a video that held them. The turn lifts it by removing
   it (`NO_PHOTOS_STANDS_SECTION` tells the model so, only while the ask is live) or with a typed
   fact that needs photos (`include_media_kind`, `photo_placement`, `photo_hold_s`,
-  `photo_overlay_hold_s`); `facts.all` does not count, "from these videos" is recorded that way too
+  `photo_overlay_hold_s`), or by naming one file in Visuals (`clip:asset-…`, not `select`);
+  `facts.all` does not count, "from these videos" is recorded that way too, and neither does a
+  photo length a change carries over from its older target
   (`select_asks.states_photo_choice`). While the ask is live, the clip planner's own `exclude` for
   the photos is dropped when it matched nothing but photos and is the only one on that ask
   (`skips_settled_by_videos_only`), so nobody is asked which clips "photo" means. "Use all these
