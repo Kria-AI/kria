@@ -75,7 +75,14 @@ final class CutawayUITests: XCTestCase {
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<6 where !element.isHittable { app.swipeUp() }
+        // The editor's panel scrolls in its own part of the screen, which the largest text makes small: a swipe on the whole
+        // app starts on the tabs above it, and a fast one jumps over a button.
+        let panel = app.scrollViews["native-editor-visuals-scroll"]
+        if panel.exists {
+            for _ in 0..<24 where !element.isHittable { panel.swipeUp(velocity: .slow) }
+        } else {
+            for _ in 0..<6 where !element.isHittable { app.swipeUp() }
+        }
     }
 
     private func wait(for element: XCUIElement, _ format: String, _ argument: String? = nil, timeout: TimeInterval = 30, _ message: String = "") {
@@ -588,12 +595,11 @@ final class CutawayUITests: XCTestCase {
         let app = launchEditor(language: "de", textSize: "accessibility5", joke: true)
         openJokes(app)
         app.buttons["joke-own"].tap()
-        app.swipeDown()
-        app.swipeDown()
+        for _ in 0..<4 { app.scrollViews["native-editor-visuals-scroll"].swipeDown() }
         for (id, english) in [("joke-ask", "Add my idea"), ("joke-own", "Let Kria think of one"), ("cutaway-open", "Open")] {
             let button = app.buttons[id]
             XCTAssertTrue(button.waitForExistence(timeout: 10), id)
-            for _ in 0..<10 where !button.isHittable { app.swipeUp() }
+            reveal(button, in: app)
             XCTAssertTrue(button.isHittable, id)
             XCTAssertEqual(button.label, localized(english, "de"))
             XCTAssertNotEqual(button.label, english)

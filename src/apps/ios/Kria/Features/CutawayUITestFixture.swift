@@ -78,7 +78,8 @@ enum CutawayUITestFixture {
         case ("GET", nil, _):
             return (200, ["cutaways": takes.isEmpty ? [] : [body(clip)]])
         case ("POST", "quote"?, _):
-            let moved = edit > 0 && takes.isEmpty
+            // Only the stale edit moves the clip: her answers to a joke idea change the edit too.
+            let moved = flag("STALE") && edit > 0 && takes.isEmpty
             return (200, ["cutaway_id": cutawayID, "quote": quote, "said_at_s": 9.8, "digest": digest, "start_s": moved ? 5.8 : 8.8, "length_s": 2.0])
         case ("POST", nil, _), ("POST", _, "takes"?):
             var approved = clip["approved"] as? [String] ?? []
