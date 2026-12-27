@@ -50,6 +50,48 @@ final class PlacedSceneOpenUITests: XCTestCase {
         XCTAssertEqual(saves().count, 1)
     }
 
+    /// KRI-1932: the creator adds a title and taps Save before the Editor has read the chat's edit. The server refuses that Save,
+    /// the Editor reads the edit and saves again: the video has the title and the scene. `UnreadChatEditSaveTests` has the rule.
+    func testASaveBeforeTheSceneIsReadStillHasIt() throws {
+        try Data().write(to: outage)
+        let app = launch()
+        defer { app.terminate() }
+        let open = app.buttons["Open editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 30), "the chat offers the Editor")
+        open.tap()
+        let text = app.buttons["native-editor-tool-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 60), "the Editor opens without the scene")
+        text.tap()
+        let input = app.descendants(matching: .any)["native-editor-new-text-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        input.typeText("Leg day")
+        app.buttons["native-editor-text-done"].tap()
+        let done = app.buttons["native-editor-text-inspector-done"]
+        if done.waitForExistence(timeout: 5) { done.tap() }
+        let save = app.buttons["native-editor-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        keep(app, "Before Save, without the scene")
+        save.tap()
+
+        let sent = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in self.bodies().count == 2 }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [sent], timeout: 60), .completed, "the refused Save is sent again: \(bodies().count)")
+        let refused = try XCTUnwrap(bodies().first), saved = try XCTUnwrap(bodies().last)
+        XCTAssertTrue((refused["media_overlays"] as? [[String: Any]] ?? []).isEmpty, "the first Save knew nothing of the scene")
+        let cards = saved["media_overlays"] as? [[String: Any]] ?? []
+        XCTAssertEqual(cards.map { $0["id"] as? String }, ["placed-scene-card"], "the scene is saved once")
+        XCTAssertEqual(cards.first?["start_s"] as? Double, 1.0, "where the server placed it")
+        let titles = (saved["text_elements"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+        XCTAssertTrue(titles.contains { $0.contains("Leg day") }, "with the creator's own title: \(titles)")
+
+        XCTAssertTrue(app.buttons["native-editor-chat-tab"].waitForExistence(timeout: 30), "the Editor's Chat tab")
+        keep(app, "After Save, with the scene")
+        backToTheChat(app)
+        openTheScene(app)
+        assertThePlacedSceneIsSelected(app, "The scene after the project was opened again")
+        XCTAssertEqual(bodies().count, 2)
+    }
+
     /// Without the preparation behind the chat, the tap's own open is what reads the edit.
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -85,12 +127,15 @@ final class PlacedSceneOpenUITests: XCTestCase {
     }
 
     /// The `media_overlays` of each Save that left the app.
-    private func saves() -> [[[String: Any]]] {
+    private func saves() -> [[[String: Any]]] { bodies().map { $0["media_overlays"] as? [[String: Any]] ?? [] } }
+
+    /// Each Save that left the app.
+    private func bodies() -> [[String: Any]] {
         guard let text = try? String(contentsOf: capture, encoding: .utf8) else { return [] }
         return text.split(separator: "\n").compactMap { line in
             guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  (row["path"] as? String)?.hasSuffix("/editor-commit") == true, let body = row["body"] as? [String: Any] else { return nil }
-            return body["media_overlays"] as? [[String: Any]] ?? []
+                  (row["path"] as? String)?.hasSuffix("/editor-commit") == true else { return nil }
+            return row["body"] as? [String: Any]
         }
     }
 

@@ -12555,6 +12555,8 @@ final class EditorCommitSpy: KriaAPIClient {
     var commitThrow: Error?
     /// Thrown by the next commits, one per call, before `commitError` (a 409 once, then success).
     var commitErrorQueue: [APIError] = []
+    /// Answers a commit the way a scripted server decides it, after the queues above.
+    var commitHandler: (@MainActor (EditorCommitRequest) throws -> EditorCommitResponse)?
     /// What `editorSourcePool` throws instead of answering (e.g. a 409 for a newer version).
     var sourcePoolError: APIError?
     var refreshedThread: CreationThread?
@@ -12831,6 +12833,7 @@ final class EditorCommitSpy: KriaAPIClient {
         if !commitErrorQueue.isEmpty { throw commitErrorQueue.removeFirst() }
         if let commitError { throw commitError }
         if let commitThrow { throw commitThrow }
+        if let commitHandler { return try commitHandler(request) }
         return commitResponse ?? EditorCommitResponse(ok: true, generation: "next", sections: EditorCommitSections(textElements: false, captionMeta: false, timeline: true, mix: false), revisionNumber: nil, revisionHash: nil, expectedDuration: nil)
     }
     func resumeCommit() {

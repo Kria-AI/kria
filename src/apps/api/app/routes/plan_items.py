@@ -100,6 +100,7 @@ from app.routes.generative_jobs import (
     EditorCommitRequest,
     EditorCommitResponse,
     EditorCommitSections,
+    EditorSaveRequest,
     EditVariantRequest,
     LyricSeedsResponse,
     LyricsSectionRequest,
@@ -7924,7 +7925,7 @@ async def _refresh_suggestions_after_save(item_id: str) -> None:
 async def editor_commit_item(
     item_id: str,
     variant_id: str,
-    body: EditorCommitRequest,
+    body: EditorSaveRequest,
     user: CurrentUser,
     db: AsyncSession = Depends(get_db),
     native_client: NativeClient = False,
@@ -8171,6 +8172,24 @@ async def _current_base_generation(
         return None
 
 
+async def _refuse_unread_chat_edit(
+    db: AsyncSession, item: PlanItem, job: Job, variant: dict, body: EditorSaveRequest
+) -> None:
+    """KRI-1932: 409 when the chat edited this video and the phone has not read that yet.
+
+    Nothing is stored. The phone reads the draft, puts it under the creator's edits and saves
+    again. The caller holds Item and Job, which every writer of a draft takes first.
+    """
+    if "chat_draft_revision" not in body.model_fields_set:
+        return
+    from app.kria.drafts import _head  # noqa: PLC0415
+    from app.services.kria_editor_ops import save_misses_chat_edit  # noqa: PLC0415
+
+    head = await _head(db, item_id=item.id, variant_key=str(variant["variant_id"]), lock=False)
+    if save_misses_chat_edit(head, variant, job, body.chat_draft_revision):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "chat_edit_unread"})
+
+
 async def _groups_after_save(
     db: AsyncSession,
     item: PlanItem,
@@ -8228,7 +8247,7 @@ def _is_lipsync_song_trim(job: Job, variant: dict, deletions: list) -> bool:
 async def _editor_commit_item(
     item_id: str,
     variant_id: str,
-    body: EditorCommitRequest,
+    body: EditorSaveRequest,
     user: CurrentUser,
     db: AsyncSession,
     native_client: bool = False,
@@ -8298,6 +8317,7 @@ async def _editor_commit_item(
     # enforce the same compare-and-fail fence before creating its draft.
     if body.base_generation != variant_render_baseline(locked_variant):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="baseline_conflict")
+    await _refuse_unread_chat_edit(db, item, locked_job, locked_variant, body)
     require_editor_clock_reader(locked_job, locked_variant)
     body = phone_clip_rows_say_their_mute(locked_job, locked_variant, body)
     body = phone_mix_says_its_original_level(locked_job, locked_variant, body)

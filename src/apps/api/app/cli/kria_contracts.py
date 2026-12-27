@@ -74,8 +74,8 @@ from app.routes.creation_threads import (
 )
 from app.routes.editor_sources import EditorSourceOut, EditorSourceRequest
 from app.routes.generative_jobs import (
-    EditorCommitRequest,
     EditorCommitResponse,
+    EditorSaveRequest,
     GenerativeJobStatusResponse,
     GenerativeUploadUrlRequest,
     GenerativeUploadUrlResponse,
@@ -252,8 +252,8 @@ MOBILE_API_MODELS = (
     GenerativeJobStatusResponse,
     GenerativeVariant,
     TimelineResponse,
-    EditorCommitRequest,
     EditorCommitResponse,
+    EditorSaveRequest,
     EditorSourceRequest,
     EditorSourceOut,
     SuggestionDismissOut,
@@ -1226,7 +1226,7 @@ def mobile_openapi_json() -> str:
                 "post": {
                     "operationId": "commitPlanItemEditor",
                     "security": bearer,
-                    "requestBody": _json_request(EditorCommitRequest),
+                    "requestBody": _json_request(EditorSaveRequest),
                     "responses": _json_responses(EditorCommitResponse),
                 },
             },

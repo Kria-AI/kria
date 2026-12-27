@@ -3350,6 +3350,20 @@ def _unseen_chat_head(head: Any, variant: dict[str, Any], job: Any, client_state
     return fresh if _carries_edits(fresh) else {}
 
 
+def save_misses_chat_edit(head: Any, variant: dict[str, Any], job: Any, seen: int | None) -> bool:
+    """True when a Save from an editor that read the chat's drafts up to ``seen`` leaves one out.
+
+    KRI-1932: a Save makes a new video, and a chat draft on the video before it is history. The
+    creator was told "Added", so the editor reads that draft before its Save is taken. ``seen``
+    None = it has read none: a draft without edits then has nothing to miss. Past a draft it has
+    read, a newer one without edits may have taken back what the editor still shows.
+    """
+    fresh = fresh_editor_head_payload(head, variant, job)
+    if seen is None:
+        return _carries_edits(fresh)
+    return bool(fresh) and seen < head.draft_revision
+
+
 class SeenDraft(NamedTuple):
     """The kept chat draft a ``client_state`` last staged (``draft_revision``), KRI-1883.
 

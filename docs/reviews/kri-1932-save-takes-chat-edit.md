@@ -1,0 +1,81 @@
+# KRI-1932: a Save never leaves out a chat edit the Editor has not read
+
+Found while fixing KRI-1930 (phone test of 2026-12-26, TestFlight 2273, weak connection, thread
+`275f9d57-68f0-4142-8302-03acdb41d943`). Kria placed a scene and said "Added". The scene was in no saved video.
+
+## Cause
+
+The chat's edit is a draft on the video as it is now. The Editor learns of it from a read of its own. Save sends the lanes the
+creator changed and makes a new video from them. When Save came before that read:
+
+1. the new video had no scene, because the Editor did not know one;
+2. the chat's draft stayed on the video before it. A draft of an earlier video is history, so no later read brings it back.
+
+The server could see both at that moment and said nothing.
+
+## Fix
+
+- **The Save says what it has read.** `chat_draft_revision` in `editor-commit` is the newest chat draft the Editor has used for
+  this video, or `null` for none.
+- **The server refuses to leave an edit out.** When the current draft is newer than that, the answer is 409 `chat_edit_unread`
+  and nothing is stored. The check runs under the Item and Job locks that every writer of a draft takes, so a scene placed at
+  the same moment is either seen by the Save or placed on the new video.
+- **The phone answers it without asking the creator.** `NativeEditorSession.save` reads the draft (again after 1 and 3 s when a
+  read is lost), puts it under the creator's own edits with the merge the Editor always uses, and sends the Save again.
+- **When no read gets through, nothing is saved.** The edits stay and Save says so. Before, it reported "Saved" on a video
+  without the scene.
+
+No flag, no new text, no migration. Each side works with an older other side: a build that does not send the field saves as it
+did, and an older server ignores the field. The API deploys before the app reaches TestFlight.
+
+## Failure modes, written before the code
+
+Server, on Postgres through the phone's own requests (`tests/kria/test_save_unread_chat_edit_postgres.py`):
+
+| # | Case | Expected |
+| --- | --- | --- |
+| 1, 2 | the Editor opened before the clip was placed, or never read a draft | 409, nothing stored, draft untouched |
+| 3 | the chat took an edit back and the Editor still shows it | 409 |
+| 5 | the Save after the read | the clip once, with the creator's title |
+| 6 | the creator took the clip out after reading it | saved without it |
+| 7 | the chat changed nothing; the draft is of an earlier video; the draft is the last Save's own | saved |
+| 8 | a build that does not send the field | saved as before |
+
+Phone, with a scripted server that keeps the same rules (`KriaTests/UnreadChatEditSaveTests`). "Old" is what the app did before
+this change in the same test:
+
+| # | The Save is sent | Expected | Old |
+| --- | --- | --- | --- |
+| 1 | before the read; also from Save and exit | the scene once and the creator's title, also after opening again | saved without the scene |
+| 2 | after a read that failed, and the next one fails too | the same | saved without the scene |
+| 3, 4 | and the read, or the scene itself, arrives while it is on its way | the same | saved without the scene |
+| 5 | from an Editor that could not read the draft when it opened | the same | saved without the scene |
+| 6 | after the chat took its edit back | saved without that edit | saved with it |
+| 7 | on a video that was also saved elsewhere | both are taken in | without the scene when the draft could not be read at first |
+| 8 | as the retry of a render that did not start | the same | saved without the scene |
+| 10 | while no read gets through | not saved, edits kept; the next Save works | saved without the scene |
+| 11 | while something is dragged | waits until the finger is up | saved without the scene |
+| 12 | and the chat's edit replaces one of the creator's | not saved over their head: notice, one Undo away | saved without the chat's edit |
+| 13 | while the chat keeps editing | stops after one more try, edits kept | saved without the scene |
+| 14, 15 | with nothing unread; to an older server; runtime v1; chat switched off | one request, no extra read | same |
+
+The whole journey, real chat and Editor with a scripted server:
+`PlacedSceneOpenUITests.testASaveBeforeTheSceneIsReadStillHasIt`. The Editor opens with no connection for the chat's edit. The
+creator adds a title and taps Save. The first Save is refused, the second has the title and the scene, once, where the server
+placed it. Back to the chat and Open again: the scene is there.
+
+## Checks
+
+- With the phone's half switched off (`chat_draft_revision` never sent), 14 of the 17 phone tests fail, and so does the journey:
+  one Save, without the scene. The three that pass guard what must not change. Without the server's check, 5 of its 7 tests
+  written by then failed.
+- Local iPhone 17 simulator, iOS 26.5. `EditorSaveErrorTests` and `EditorSaveCodeCatalogTests` crash in this Mac's test runner
+  ("Test observers can only be registered and unregistered on the main thread"), with and without this change.
+
+## Limits
+
+- Not tried on a real iPhone.
+- An older app still loses the edit. The server cannot tell what such a build has read.
+- Cutting or moving a **clip** and a chat edit are never mixed (existing rule, `NativeEditorMerge`): the chat's edit is shown, the
+  creator gets the notice "Some of your edits were replaced", and Undo restores theirs. Save then waits for the creator.
+- Nothing repairs videos that were saved without the scene.

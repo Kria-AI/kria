@@ -1,0 +1,374 @@
+import XCTest
+@testable import Kria
+
+/// KRI-1932: the chat places a scene in its own edit of the video and says "Added". A Save the Editor sent before it had read that
+/// edit made a new video without the scene, and left the chat's edit behind on the old one: the scene was in no video, and no
+/// later read brought it back.
+///
+/// The rule: a Save names the newest chat edit the Editor has read. The server refuses it while a newer one waits; the Editor then
+/// reads that edit, puts it under the creator's own and sends the Save again.
+/// Failure modes, written before the code. In each, the Save used to leave the scene out:
+/// 1. the read is late: Save is tapped first;
+/// 2. the read failed: no connection when the scene was placed, and again when Save asks for it;
+/// 3. the read arrives while the Save is on its way, and is put off;
+/// 4. the scene is placed while the Save is on its way;
+/// 5. the Editor could not read the chat's edit when it opened;
+/// 6. the chat took an edit back, and the Editor still shows it: the Save would put it in;
+/// 7. a newer version of the video was saved elsewhere as well;
+/// 8. the retry of a render that did not start makes a new video too.
+/// And what the rule must not break:
+/// 9. the creator's own unsaved edits stay, with the scene in the video once, also after the project is opened again;
+/// 10. nothing gets through: the Save is not sent as if nothing were missing, the edits stay, and Save works later;
+/// 11. a drag or text being typed is not disturbed;
+/// 12. an edit of the creator's that the chat's replaces stays one Undo away, so it is not saved over her head;
+/// 13. a chat that keeps editing cannot keep the Save going round;
+/// 14. with nothing unread there is one request and no extra read, and a scene the creator took out stays out;
+/// 15. a server from before this, a project from before the chat's own edits, or a chat that can no longer be read: a Save works as it did.
+@MainActor
+final class UnreadChatEditSaveTests: XCTestCase {
+    private static let jobID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+
+    /// The rules of the server's Save and draft, as `test_save_unread_chat_edit_postgres.py` holds them to.
+    @MainActor private final class Server {
+        var generation = 1
+        var cards: [JSONValue]
+        var title = "Opening"
+        var revision = 1
+        var draftCards: [JSONValue]?
+        /// The generation the chat's draft was made on.
+        var draftGeneration = 1
+        var knowsTheRule = true
+        var startsRenders = true
+        var beforeAnswer: (() -> Void)?
+        var commits: [EditorCommitRequest] = []
+        let api: EditorCommitSpy
+
+        init(cards: [JSONValue] = []) {
+            self.cards = cards
+            api = EditorCommitSpy(draftSnapshot: Self.draft(1, 1, nil))
+            api.commitHandler = { [unowned self] in try commit($0) }
+            publish()
+        }
+
+        static func card(_ id: String, start: Double = 2.5) -> JSONValue {
+            .object(["id": .string(id), "kind": .string("video"), "src_gcs_path": .string("users/a/\(id).mp4"), "start_s": .number(start),
+                     "end_s": .number(start + 2), "clip_trim_start_s": .number(0), "display_mode": .string("fullscreen"),
+                     "position": .string("custom"), "x_frac": .number(0.5), "y_frac": .number(0.5), "scale": .number(1), "z": .number(1)])
+        }
+
+        private static func draft(_ revision: Int, _ generation: Int, _ cards: [JSONValue]?) -> DraftSnapshot {
+            var payload: [String: JSONValue] = ["base_generation": .string("g\(generation)")]
+            if let cards { payload["media_overlays"] = .array(cards) }
+            return DraftSnapshot(draftID: "d\(revision)", itemID: "item", variantKey: "initial", draftRevision: revision, snapshotHash: "h", etag: "e",
+                baseJobID: UnreadChatEditSaveTests.jobID.uuidString, baseGenerationID: "g\(generation)",
+                snapshot: ["kind": .string("editor"), "editor_payload": .object(payload)], canUndo: true, createdAt: .now)
+        }
+
+        func publish() {
+            api.draftSnapshot = Self.draft(revision, draftGeneration, draftCards)
+            api.authoritativeVariant = [
+                "variant_id": .string("initial"), "render_generation_id": .string("g\(generation)"), "render_status": .string("ready"),
+                "duration_s": .number(6), "output_url": .string("file:///tmp/kria-unread-chat-edit.mp4"),
+                "resolved_archetype": .string("subtitled"), "media_overlays": .array(cards),
+                "text_elements": .array([.object(["id": .string("title"), "text": .string(title), "start_s": .number(0), "end_s": .number(2)])]),
+                "editor_capabilities": .object(["timeline": .bool(true), "text_elements": .bool(true), "media_overlays": .object(["editable": .bool(true)])]),
+                "user_timeline": .object(["slots": .array([.object(["slot_id": .string("s1"), "clip_index": .number(0), "in_s": .number(0),
+                    "duration_s": .number(6), "source_duration_s": .number(6), "removed": .bool(false)])])])]
+        }
+
+        /// The chat edits the cards of the video as it is now.
+        func chatSets(_ rows: [JSONValue]) {
+            revision += 1; draftGeneration = generation; draftCards = rows; publish()
+        }
+
+        func savedElsewhere() { generation += 1; publish() }
+
+        private func commit(_ request: EditorCommitRequest) throws -> EditorCommitResponse {
+            commits.append(request)
+            beforeAnswer?()
+            guard request.baseGeneration == "g\(generation)" else {
+                throw APIError.conflict(detail: ConflictDetail(nil, code: ConflictDetail.baselineConflictCode, recovery: "reload"))
+            }
+            let unread = switch request.chatDraft {
+            case .omitted: false
+            case .unread: draftCards != nil
+            case .read(let seen): revision > seen
+            }
+            if knowsTheRule, draftGeneration == generation, unread {
+                throw APIError.conflict(detail: ConflictDetail(nil, code: "chat_edit_unread", recovery: "none"))
+            }
+            if let rows = request.mediaOverlays { cards = rows }
+            if let saved = request.textElements?.first?.objectValue?["text"]?.stringValue { title = saved }
+            generation += 1; revision += 1; draftGeneration = generation; draftCards = nil
+            publish()
+            return EditorCommitResponse(ok: true, generation: "g\(generation)",
+                sections: EditorCommitSections(textElements: request.textElements != nil, captionMeta: false, timeline: request.timelineSlots != nil, mix: false,
+                                               mediaOverlays: request.mediaOverlays != nil),
+                revisionNumber: nil, revisionHash: nil, expectedDuration: 6, draft: api.draftSnapshot, renderStarted: startsRenders)
+        }
+
+        var savedCards: [String] { cards.compactMap { $0.objectValue?["id"]?.stringValue } }
+    }
+
+    private func open(_ server: Server, runtime: Int = 2) async -> NativeEditorSession {
+        let session = NativeEditorSession()
+        await session.load(project: ProjectSummary(id: UUID(), title: "Project", status: .ready, updatedAt: .now, posterURL: nil, outputVariantID: "initial",
+            runtimeVersion: runtime, activeJobID: Self.jobID, activePlanItemID: "item"), api: server.api)
+        session.refreshRetryDelays = [.milliseconds(30), .milliseconds(60)]
+        XCTAssertEqual(session.loadState, .loaded)
+        return session
+    }
+
+    /// The Editor is open, the creator has an edit of their own, and then the chat places a scene.
+    private func opened(_ server: Server = Server(), placed: Bool = true) async -> (NativeEditorSession, Server) {
+        let session = await open(server)
+        session.updateTextContent(id: "title", content: "Mine")
+        XCTAssertTrue(session.hasUnsavedChanges)
+        if placed { server.chatSets(server.cards + [Server.card("scene")]) }
+        return (session, server)
+    }
+
+    /// The video has both, and so does the project when it is opened again.
+    private func assertSaved(_ session: NativeEditorSession, _ server: Server, cards: [String] = ["scene"], _ message: String = "",
+                             file: StaticString = #filePath, line: UInt = #line) async {
+        XCTAssertEqual(server.savedCards, cards, "the scene is in the video, once. \(message)", file: file, line: line)
+        XCTAssertEqual(server.title, "Mine", "with the creator's own edit. \(message)", file: file, line: line)
+        XCTAssertFalse(session.hasUnsavedChanges, message, file: file, line: line)
+        for shown in [session, await open(server)] {
+            XCTAssertEqual(shown.document.mediaOverlays.map(\.id), cards, message, file: file, line: line)
+            XCTAssertEqual(shown.document.textElements.map(\.text), ["Mine"], message, file: file, line: line)
+        }
+    }
+
+    private func assertNothingSaved(_ session: NativeEditorSession, _ server: Server, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(server.generation, 1, "no video without the scene", file: file, line: line)
+        XCTAssertTrue(session.hasUnsavedChanges, file: file, line: line)
+        XCTAssertEqual(session.document.textElements.map(\.text), ["Mine"], "the creator's edit is still here", file: file, line: line)
+        guard case .failed = session.saveState else { return XCTFail("\(session.saveState)", file: file, line: line) }
+    }
+
+    private func settle(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        return condition()
+    }
+
+    // 1, 9
+    func testASaveBeforeTheChatsEditIsReadHasIt() async {
+        let (session, server) = await opened()
+        await session.save()
+        await assertSaved(session, server)
+        XCTAssertEqual(server.commits.map(\.chatDraft), [.read(1), .read(2)])
+    }
+
+    func testSaveAndExitWaitsForTheChatsEdit() async {
+        let (session, server) = await opened()
+        let exits = await session.saveForExit()
+        XCTAssertTrue(exits)
+        await assertSaved(session, server)
+    }
+
+    // 2
+    func testAReadThatFailsOnceIsTriedAgain() async {
+        let (session, server) = await opened()
+        server.api.draftError = .offline
+        await session.synchronizePromptRevision()
+        let reads = server.api.draftCallCount
+        let saving = Task { await session.save() }
+        let asked = await settle { server.api.draftCallCount > reads && !server.commits.isEmpty }
+        XCTAssertTrue(asked)
+        server.api.draftError = nil
+        await saving.value
+        await assertSaved(session, server)
+    }
+
+    // 10
+    func testWithNoReadGettingThroughNothingIsSaved() async {
+        let (session, server) = await opened()
+        server.api.draftError = .offline
+        await session.save()
+        assertNothingSaved(session, server)
+        XCTAssertEqual(server.commits.count, 1)
+        server.api.draftError = nil
+        await session.save()
+        await assertSaved(session, server, "once the connection is back")
+    }
+
+    // 3, 4
+    func testAnEditThatArrivesDuringTheSaveIsInIt() async {
+        for reads in [true, false] {
+            let (session, server) = await opened(placed: false)
+            server.api.suspendNextCommit = true
+            let saving = Task { await session.save() }
+            let held = await settle { server.api.commitIsSuspended }
+            XCTAssertTrue(held)
+            server.chatSets([Server.card("scene")])
+            if reads { await session.synchronizePromptRevision() }
+            server.api.resumeCommit()
+            await saving.value
+            await assertSaved(session, server, "the chat's read arrived meanwhile: \(reads)")
+        }
+    }
+
+    // 5
+    func testAnEditorThatOpenedWithoutTheChatsEditSavesWithIt() async {
+        let server = Server()
+        server.chatSets([Server.card("scene")])
+        server.api.draftError = .offline
+        let session = await open(server)
+        session.refreshRetryTask?.cancel()
+        session.updateTextContent(id: "title", content: "Mine")
+        server.api.draftError = nil
+        await session.save()
+        await assertSaved(session, server)
+        XCTAssertEqual(server.commits.map(\.chatDraft), [.unread, .read(2)])
+    }
+
+    // 6
+    func testAnEditTheChatTookBackIsNotSaved() async {
+        let (session, server) = await opened()
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["scene"])
+        server.chatSets([])
+        await session.save()
+        await assertSaved(session, server, cards: [])
+    }
+
+    // 7
+    func testANewerVersionAndAnUnreadEditAreBothTakenIn() async {
+        for lost in [false, true] {
+            let (session, server) = await opened(placed: false)
+            server.savedElsewhere()
+            server.chatSets([Server.card("scene")])
+            if lost {
+                // The converge onto the newer version cannot read the chat's edit; the Save after it can.
+                server.api.draftError = .offline
+                server.beforeAnswer = { [unowned server] in if server.commits.count == 2 { server.api.draftError = nil } }
+            }
+            await session.save()
+            await assertSaved(session, server, "the draft could not be read at first: \(lost)")
+        }
+    }
+
+    // 8
+    func testTheRetryOfARenderHasTheChatsEdit() async {
+        let (session, server) = await opened(placed: false)
+        server.startsRenders = false
+        await session.save()
+        XCTAssertTrue(session.hasPendingRenderRetry)
+        server.startsRenders = true
+        server.chatSets([Server.card("scene")])
+        await session.retryRender()
+        await assertSaved(session, server)
+    }
+
+    // 11
+    func testADragIsWaitedFor() async {
+        let (session, server) = await opened()
+        server.api.suspendNextCommit = true
+        let saving = Task { await session.save() }
+        let held = await settle { server.api.commitIsSuspended }
+        XCTAssertTrue(held)
+        session.beginTransaction()
+        server.api.resumeCommit()
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(server.generation, 1)
+        XCTAssertTrue(session.document.mediaOverlays.isEmpty, "nothing changes under the finger")
+        session.endTransaction()
+        await saving.value
+        await assertSaved(session, server)
+    }
+
+    // 12
+    func testAnEditTheChatReplacesIsNotSavedOverTheCreatorsHead() async {
+        // The same card moved by both; and a clip cut shorter, which the editor never mixes with another's timed edits.
+        for trims in [false, true] {
+            let server = Server(cards: [Server.card("own", start: 0)])
+            let session = await open(server)
+            let edited = { trims ? session.document.clips.first?.durationS == 5 : session.document.mediaOverlays.first?.startS == 1 }
+            if trims { session.setClipTiming(clipID: "s1", durationS: 5) } else { session.setMediaOverlayTiming(id: "own", startS: 1, endS: 3) }
+            XCTAssertTrue(edited())
+            server.chatSets([Server.card("own", start: 3)])
+            await session.save()
+            XCTAssertEqual(server.generation, 1, "nothing is saved until the creator has seen it")
+            XCTAssertEqual(session.saveState, .idle)
+            XCTAssertTrue(session.hasUnsavedChanges)
+            XCTAssertEqual(session.document.mediaOverlays.first?.startS, 3)
+            XCTAssertFalse(edited())
+            XCTAssertEqual(session.convergeNotice, String(localized: "Updated to the latest version. Some of your edits were replaced. Undo to restore them."))
+            session.undo()
+            XCTAssertTrue(edited(), "the creator's edit is one Undo away")
+            await session.save()
+            XCTAssertEqual(server.generation, 2)
+            XCTAssertEqual(server.commits.count, 2)
+        }
+    }
+
+    // 13
+    func testAChatThatKeepsEditingDoesNotKeepTheSaveGoing() async {
+        let (session, server) = await opened()
+        server.beforeAnswer = { [unowned server] in
+            server.chatSets((server.draftCards ?? []) + [Server.card("more\(server.commits.count)")])
+        }
+        await session.save()
+        assertNothingSaved(session, server)
+        XCTAssertEqual(server.commits.count, 2)
+        server.beforeAnswer = nil
+        await session.save()
+        await assertSaved(session, server, cards: ["scene", "more1", "more2"])
+    }
+
+    // 14
+    func testWithNothingUnreadASaveIsOneRequest() async {
+        let (session, server) = await opened(placed: false)
+        let reads = server.api.draftCallCount
+        await session.save()
+        session.updateTextContent(id: "title", content: "Mine too")
+        await session.save()
+        XCTAssertEqual(server.commits.map(\.chatDraft), [.read(1), .read(2)], "a Save's own draft is not an unread chat edit")
+        XCTAssertEqual(server.api.draftCallCount, reads)
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
+    func testASceneTheCreatorTookOutStaysOut() async {
+        let (session, server) = await opened()
+        await session.synchronizePromptRevision()
+        guard let item = session.timelineItems.first(where: { $0.id == "scene" }) else { return XCTFail("the scene is there first") }
+        session.removeVisualSelection(item.selection)
+        await session.save()
+        await assertSaved(session, server, cards: [])
+        XCTAssertEqual(server.commits.count, 1)
+    }
+
+    // 15
+    func testAServerFromBeforeThisSavesAsItDid() async {
+        let (session, server) = await opened()
+        server.knowsTheRule = false
+        await session.save()
+        XCTAssertEqual(server.commits.count, 1)
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
+    func testAnEditorWithoutAChatToReadNamesNothing() async {
+        let server = Server()
+        let session = await open(server, runtime: 1)
+        session.updateTextContent(id: "title", content: "Mine")
+        await session.save()
+
+        let (stopped, other) = await opened()
+        other.api.draftError = .requestFailed(status: 404, detail: RequestFailureDetail(nil, code: "kria_runtime_unavailable"))
+        await stopped.save()
+        XCTAssertEqual(server.commits.map(\.chatDraft), [.omitted])
+        XCTAssertEqual(other.commits.map(\.chatDraft), [.read(1), .omitted], "the chat was switched off: the Save goes through without it")
+        XCTAssertFalse(stopped.hasUnsavedChanges)
+    }
+
+    func testASaveNamesItsDraftOnlyWhenItHasSomethingToTell() throws {
+        for (read, json) in [(EditorChatDraftRead.omitted, nil), (.unread, .null), (.read(7), .number(7))] as [(EditorChatDraftRead, JSONValue?)] {
+            var request = EditorCommitRequest(baseGeneration: "g1")
+            request.chatDraft = read
+            let data = try JSONEncoder().encode(request)
+            XCTAssertEqual(try JSONDecoder().decode([String: JSONValue].self, from: data)["chat_draft_revision"], json)
+            XCTAssertEqual(try JSONDecoder().decode(EditorCommitRequest.self, from: data).chatDraft, read)
+        }
+    }
+}
