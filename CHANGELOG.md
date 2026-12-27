@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.125.0] - 2026-12-27
+
+### Fixed
+- fix(ios): keep the chat's rows at full strength with the keyboard up (KRI-1846) (#2931) <!-- release-pr: 2931 -->
+
 ## [0.92.124.0] - 2026-12-27
 
 ### Changed
