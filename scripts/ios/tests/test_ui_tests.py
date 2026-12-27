@@ -720,6 +720,31 @@ class ShardOverheadTests(unittest.TestCase):
         ]
         self.assertLessEqual(max(loads), ui.PR_SHARD_TARGET_SECONDS)
 
+    def test_pr_ui_legs_finish_inside_their_job(self):
+        # The test above plans with MAX_SHARDS parts; a PR gets at most
+        # PR_MAX_SHARDS Macs, and one that hits the job's timeout reports nothing.
+        workflow = (ui.ROOT / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("\n  journey-native:\n", 1)[1]
+        timeout = int(re.search(r"^    timeout-minutes: (\d+)$", job, re.M)[1]) * 60
+        for value in ui.FOCUSED:
+            tests = ui.expected_tests(value)
+            legs = ui.shard_count(
+                value,
+                target=ui.PR_SHARD_TARGET_SECONDS,
+                max_shards=ui.PR_MAX_SHARDS,
+            )
+            parts = [
+                ui.shard_tests(tests, f"{i}/{legs}", overhead=0)
+                for i in range(1, legs + 1)
+            ]
+            with self.subTest(value=value, legs=legs):
+                self.assertEqual(set().union(*parts), tests)
+                self.assertEqual(sum(map(len, parts)), len(tests))
+                longest = max(sum(ui.weights(part).values()) for part in parts)
+                self.assertLessEqual(
+                    ui.PR_UI_SETUP_SECONDS + longest * ui.PR_UI_RUN_FACTOR, timeout
+                )
+
 
 class ResultCoverageTests(unittest.TestCase):
     def test_unit_class_named_like_its_bundle_keeps_both_components(self):

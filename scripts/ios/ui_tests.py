@@ -30,12 +30,19 @@ MAX_SHARDS = 5
 # a five-leg PR would queue behind itself and block main's release lane. Only
 # nightly/manual full regression may use MAX_SHARDS.
 PR_MAX_SHARDS = 3
-# A PR UI leg runs only its shard after a cached compile (~8-12 min of setup),
-# so it targets more recorded time per Mac than nightly. An editor PR's group
-# records 88.6 min (it ran 87 min on #2225): three legs of ~30 min finish in
-# ~40-50 min next to a 19-40 min unit leg, instead of 2+ hours on one Mac.
-# Short selections (smoke, projects: 10 min) stay on the unit leg's Mac.
-PR_SHARD_TARGET_SECONDS = 35 * 60
+# A PR UI leg runs only its shard after a cached compile, so it targets more
+# recorded time per Mac than nightly. This decides when a selection leaves the
+# unit leg's Mac; PR_MAX_SHARDS caps what it then gets, so a leg of the editor
+# and creation groups carries more than the target. The real bound is the job's
+# timeout: test_pr_ui_legs_finish_inside_their_job checks the legs a PR runs.
+# Short selections (smoke, projects: about 15 min) stay on the unit leg's Mac.
+PR_SHARD_TARGET_SECONDS = 45 * 60
+# What a hosted PR UI leg spends besides its tests' own time, the worst of 46
+# legs from 2026-12-21 to 12-27: 24 min before its first test (median 13), and
+# 1.25 s of running for each second the passing tests report (median 1.09;
+# launches between tests, failed attempts and retries).
+PR_UI_SETUP_SECONDS = 24 * 60
+PR_UI_RUN_FACTOR = 1.25
 # Shard 1 of ios.yml also runs the unit suite; PR UI legs pass 0.
 UNIT_OVERHEAD_SECONDS = 7 * 60
 FEATURES = ("creation", "projects", "editor")
