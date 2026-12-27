@@ -48,6 +48,17 @@ final class NativeEditorTestRun: NSObject, XCTestObservation, @unchecked Sendabl
     }
 }
 
+/// The bundle's principal class (project.yml): XCTest makes one on the main thread when the bundle loads, so the
+/// observer is in place before the first test. Made on first use instead, it crashed a class run on its own whose
+/// async tests are off the main thread, because XCTest only takes observers on it.
+@objc(NativeEditorTestRunStart)
+final class NativeEditorTestRunStart: NSObject {
+    override init() {
+        super.init()
+        _ = NativeEditorTestRun.shared
+    }
+}
+
 /// URLProtocol-backed transport shared by native editor characterization tests.
 /// It keeps API tests account-free and records the exact request at the boundary.
 final class NativeEditorURLProtocol: URLProtocol, @unchecked Sendable {
