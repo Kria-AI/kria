@@ -16,7 +16,14 @@ final class NativeEditorTestRun: NSObject, XCTestObservation, @unchecked Sendabl
 
     private override init() {
         super.init()
-        XCTestObservationCenter.shared.addTestObserver(self)
+        // XCTest raises unless an observer is added on the main thread, and an async test in a class without
+        // `@MainActor` gets here from a background one: that class crashed when no main-thread test ran before it.
+        // XCTest runs the main queue while it waits for that test, so the observer is in place for the next one.
+        if Thread.isMainThread {
+            XCTestObservationCenter.shared.addTestObserver(self)
+        } else {
+            DispatchQueue.main.async { XCTestObservationCenter.shared.addTestObserver(self) }
+        }
     }
 
     var current: String { lock.withLock { String(number) } }
