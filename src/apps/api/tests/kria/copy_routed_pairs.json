@@ -2,6 +2,21 @@
  "note": "KRI-1362/KRI-1408: (file, en, tr) pairs this branch adds (pairs) or stops saying (retired); see test_codemod_kept_every_en_tr_pair. KRI-1408 split sentences with English fragments into whole sentences per case, so German gets whole sentences.",
  "pairs": [
   [
+   "app/kria/scene_chat.py",
+   "The scene I made isn't in this new version. It's still in your Visuals, so you can put it back once the video is ready.",
+   "Yaptığım sahne bu yeni sürümde yok. Sahne hâlâ görsellerinde, video hazır olunca yeniden ekleyebilirsin."
+  ],
+  [
+   "app/kria/scene_chat.py",
+   "The scenes I made aren't in this new version. They're still in your Visuals, so you can put them back once the video is ready.",
+   "Yaptığım sahneler bu yeni sürümde yok. Hepsi hâlâ görsellerinde, video hazır olunca yeniden ekleyebilirsin."
+  ],
+  [
+   "app/kria/scene_chat.py",
+   "This new version has no scene in it yet. Ask me for one again once the video is ready.",
+   "Bu yeni sürümde henüz sahne yok. Video hazır olunca benden yeniden isteyebilirsin."
+  ],
+  [
    "app/services/slide_post_research.py",
    "I couldn't verify this. Which name, place or date should I check?",
    "Bunu doğrulayamadım. Hangi adı, yeri veya tarihi araştırayım?"
