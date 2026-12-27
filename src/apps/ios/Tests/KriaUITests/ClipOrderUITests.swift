@@ -560,7 +560,9 @@ final class ClipOrderUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 20), "another chat is open")
         XCTAssertFalse(element(app, "plan-hidden").exists)
         app.buttons["workspace-menu-toggle"].tap()
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Untitled project")).firstMatch
+        // The drawer names an unnamed chat "Untitled video" (`ProjectSummary.workspaceTitle`); the chat that is open now is
+        // the selected row, so the hidden plan's chat is the unselected one.
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND isSelected == false", "Untitled video")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         XCTAssertTrue(app.buttons["drawer-new-chat"].waitForNonExistence(timeout: 5))
