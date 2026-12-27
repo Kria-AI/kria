@@ -27,7 +27,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.agents._runtime import RunContext
 from app.config import settings
 from app.models import CreationThread, GeneratedMediaOperation, Job, PlanItem, User
-from app.services import punchline, scene_placement
+from app.services import effect_groups, punchline, scene_placement
 from app.services.client_protocol import (
     GENERATED_CUTAWAYS_FEATURE,
     GENERATED_CUTAWAYS_PROTOCOL,
@@ -1151,6 +1151,15 @@ def _fits(take: GeneratedMediaOperation, length_s: Any, trim_s: Any) -> Any:
     return min(float(length_s), float(take.duration_s) - float(trim_s))
 
 
+def _in_a_group(owner_id: uuid.UUID, scene: _Scene, card: dict[str, Any]) -> bool:
+    """KRI-1819: the picture of a saved moment changes only when the creator accepts the take."""
+    return settings.effect_groups_for(owner_id) and any(
+        (child.get("ref") or {}).get("row_id") == card["id"]
+        for group in scene.take.edit.get(effect_groups.KEY) or []
+        for child in group.get("children") or []
+    )
+
+
 def _show(
     db: Session,
     owner_id: uuid.UUID,
@@ -1171,7 +1180,10 @@ def _show(
     if idea is not None and idea["status"] == "rejected":
         raise CutawayRefused("idea_rejected")
     group = punchline.group_of(idea["cutaway_id"]) if idea else None
-    if by_itself and not shown and _facts(chosen)["replaces_card"]:
+    if by_itself and (
+        (not shown and _facts(chosen)["replaces_card"])
+        or (shown and shown[0].id != chosen.id and _in_a_group(owner_id, scene, shown[1]))
+    ):
         _settle(db, takes)
         return None
     if shown and shown[0].id == chosen.id:

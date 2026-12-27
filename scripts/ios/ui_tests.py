@@ -149,8 +149,9 @@ def manifest(root=ROOT):
 
 
 def journey_only():
-    """UI test classes that need inputs a journey prepares, each with that journey's id. They run
-    only in the journey's own ci.yml step, never in a group, the smoke fallback or `full`."""
+    """UI test classes that a journey runs itself, because they need inputs it prepares or to
+    keep a group within its time, each with that journey's id. They run only in the journey's
+    own ci.yml step, never in a group, the smoke fallback or `full`."""
     return json.loads(MANIFEST.read_text()).get("journey_only", {})
 
 

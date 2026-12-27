@@ -8487,6 +8487,43 @@ final class NativeEditorSessionTests: XCTestCase {
         }
     }
 
+    func testP11OnlyATalkingEditOnThePhoneCanHaveAJoke() {
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.captionVisuals)
+        for (archetype, destination, can) in [("subtitled", "device", true), ("talking_head", "device", false), ("narrated", "device", false),
+                                              ("subtitled", "cloud", false)] {
+            session.configureClipAudioForTesting(variant: ["resolved_archetype": .string(archetype), "render_destination": .string(destination)],
+                                                 pinnedNarrationPresent: nil, resolvedNarration: nil)
+            XCTAssertEqual(session.isTalkingEdit, can, "\(archetype) \(destination)")
+        }
+    }
+
+    /// P10 (KRI-1826): a deleted joke clip left its sound playing in the editor until the next Save.
+    func testP10DeletingAJokeClipTakesItsSoundWithItInOneUndoStep() {
+        func row(_ id: String, _ group: String?) -> EditorTimedEffect {
+            EditorTimedEffect(id: id, startS: 0, endS: 1, raw: group.map { ["effect_group_id": .string($0)] } ?? [:])
+        }
+        var draft = NativeEditorUITestFixtures.captionVisuals
+        var document = EditorDocument(snapshot: draft.serverSnapshot)
+        document.mediaOverlays = [row("joke", "punchline:cut-1"), row("moment", "fx-1")]
+        document.soundEffects = [row("cue", "punchline:cut-1"), row("other-joke", "punchline:cut-2"), row("moment-sound", "fx-1"), row("hers", nil)]
+        draft.serverSnapshot = document.encodeSnapshot()
+        let session = NativeEditorSession(draft: draft)
+        let cue = EditorDeletion(kind: "sound_effect", id: "cue")
+
+        XCTAssertTrue(session.deleteSelection(.init(kind: .mediaOverlay, id: "joke")))
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["moment"])
+        XCTAssertEqual(session.document.soundEffects.map(\.id), ["other-joke", "moment-sound", "hers"], "only the joke's own sound leaves")
+        XCTAssertEqual(session.document.deletions, [.init(kind: "media_overlay", id: "joke"), cue])
+
+        session.undo()
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["joke", "moment"])
+        XCTAssertEqual(session.document.soundEffects.map(\.id), ["cue", "other-joke", "moment-sound", "hers"], "one Undo brings both back")
+        XCTAssertTrue(session.document.deletions.isEmpty)
+
+        XCTAssertTrue(session.deleteSelection(.init(kind: .mediaOverlay, id: "moment")))
+        XCTAssertEqual(session.document.soundEffects.count, 4, "a card that is no joke leaves every sound")
+    }
+
     func testDeletingUnsavedAdditionDoesNotSendServerDeletionIntent() {
         var draft = NativeEditorUITestFixtures.captionVisuals
         draft.serverSnapshot["editor_capabilities"] = .object(["music": .bool(true)])
@@ -9966,6 +10003,9 @@ final class NativeEditorSessionTests: XCTestCase {
         let older = try XCTUnwrap(edit.fake.authoritativeVariant)
         try await publish(edit)
         await pollAdopts(edit)
+        // A reload gives way to a newer preview build, so the one the publication started has to be up first.
+        let ready = await waitUntil(timeout: .seconds(15)) { edit.session.sourcePreviewState == .ready }
+        XCTAssertTrue(ready, "setup: the preview of the published video is up (\(edit.session.sourcePreviewState))")
         // The reload's read reached a server replica, or left the server, before the publication.
         edit.fake.editorVariantScript = [.success(older)]
         XCTAssertTrue(edit.session.reloadLatestAfterPreviewConflict(APIError.baselineConflict), "setup: the reload starts")
@@ -12555,7 +12595,19 @@ final class EditorCommitSpy: KriaAPIClient {
         if let draftError { throw draftError }
         return draftSnapshot
     }
-    func writeDraft(threadID: UUID, snapshot: [String: JSONValue], expectedRevision: Int, etag: String) async throws -> DraftSnapshot { throw APIError.unsupported }
+    /// KRI-1817: true stores a written draft as the next head, as the server does.
+    var storesDrafts = false
+    private(set) var writtenDrafts: [[String: JSONValue]] = []
+    func writeDraft(threadID: UUID, snapshot: [String: JSONValue], expectedRevision: Int, etag: String) async throws -> DraftSnapshot {
+        guard storesDrafts else { throw APIError.unsupported }
+        guard expectedRevision == draftSnapshot.draftRevision, etag == draftSnapshot.etag else { throw APIError.conflict }
+        writtenDrafts.append(snapshot)
+        let head = draftSnapshot
+        draftSnapshot = DraftSnapshot(draftID: head.draftID + "+", itemID: head.itemID, variantKey: head.variantKey, draftRevision: head.draftRevision + 1,
+            snapshotHash: head.snapshotHash + "+", etag: head.etag + "+", baseJobID: head.baseJobID, baseGenerationID: head.baseGenerationID,
+            snapshot: snapshot, canUndo: true, createdAt: .now, headCurrent: head.headCurrent)
+        return draftSnapshot
+    }
     func openJobInEditor(jobID: UUID) async throws -> OpenInEditorResponse {
         openCallCount += 1
         openedJobID = jobID
