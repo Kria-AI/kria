@@ -17,7 +17,7 @@ import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from app.schemas.effect_group import VERSION
+from app.schemas.effect_group import LOOP_VERSION, VERSION
 
 KEY = "effect_groups"
 _TAKE_FOLDER = re.compile(r"/pool/([0-9a-f-]{36})/")
@@ -139,7 +139,12 @@ def settled(groups: list[Group], rows: Rows) -> list[Group]:
 
 def known(group: Group) -> bool:
     """A record this server may read and change. A later version is kept as it is."""
-    return group.get("version") == VERSION
+    return group.get("version") in (VERSION, LOOP_VERSION)
+
+
+def placed(group: Group) -> str | None:
+    """How a record this server knows sits in the video. None for a later version."""
+    return group["placement"]["type"] if known(group) else None
 
 
 def _settled(group: Group, rows: Rows) -> Group:
@@ -198,7 +203,7 @@ def row_of(lane: list[Any], ref: dict[str, Any]) -> dict[str, Any] | None:
 def _has_a_layer(group: Group, rows: Rows) -> bool:
     if not known(group):
         return True
-    if group["placement"]["type"] == "cut":
+    if group["placement"]["type"] in ("cut", "loop"):
         # One clip can find its neighbour again. Without both, no cut is left to come back to.
         sides = (group["placement"]["left_slot_id"], group["placement"]["right_slot_id"])
         lane = rows("timeline_slots")

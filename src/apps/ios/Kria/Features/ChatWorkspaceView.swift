@@ -565,6 +565,9 @@ private struct CreationWorkspaceView: View {
     @State private var eventLog = ChatEventLog()
     private var events: [ThreadEvent] { eventLog.events }
     @State private var initialConversationLoaded = false
+    /// New chat events may carry an edit the loaded editor has not read yet. Kept from poll to poll until the editor was
+    /// asked to: the events are taken in once, but Kria can still be answering, or another read can fail, right then.
+    @State private var editorSyncIsOwed = false
     @State private var pendingMessages: [ChatPendingMessage] = []
     /// Sent messages the server acknowledged after their bubble was drawn: each keeps the bubble's row and place.
     @State private var sentMessages: [ChatPendingMessage] = []
@@ -4535,7 +4538,10 @@ private struct CreationWorkspaceView: View {
             current: threadRevision,
             incoming: thread.revision
         )
+        let knownEvents = events.count
         eventLog.merge(thread.events)
+        // An event this read brought first is not new to the delta that follows it.
+        if initialConversationLoaded, events.count > knownEvents { editorSyncIsOwed = true }
         observeResponses()
 
         advanceAfterSequence()
@@ -4614,6 +4620,8 @@ private struct CreationWorkspaceView: View {
             }
         }
         eventLog.merge(fresh)
+        if !fresh.isEmpty { editorSyncIsOwed = true }
+        let eventsWithDelta = events.count
         if let arrivingApproval,
            Self.pendingApprovalRequest(in: events)?.id == UUID(uuidString: arrivingApproval.approvalID) {
             applyApproval(arrivingApproval)
@@ -4631,7 +4639,11 @@ private struct CreationWorkspaceView: View {
         // re-arm the recovery card underneath messages that just landed
         // successfully.
         chatRefreshSucceeded()
-        try await synchronizeApproval()
+        do { try await synchronizeApproval() } catch {
+            // The card's failure is not the editor's: this delta's edit still reaches it.
+            await synchronizeEditorIfOwed()
+            throw error
+        }
         // A background mutation, such as assigning the first-prompt title,
         // advances the thread revision but may intentionally be a system event
         // that does not produce a chat row. Delta responses do not contain the
@@ -4654,9 +4666,17 @@ private struct CreationWorkspaceView: View {
             apply(thread)
             await editorSession.adoptLatestJob(thread.summary, api: model.api)
         }
-        if !fresh.isEmpty, !isThinking { await editorSession.synchronizePromptRevision(carriedDraft: delta.carried?.draft) }
+        // The carried draft is as old as the delta; events a full projection added since may have moved it.
+        await synchronizeEditorIfOwed(carriedDraft: events.count == eventsWithDelta ? delta.carried?.draft : nil)
         if !fresh.isEmpty { scheduleTranscriptSave() }
         return !fresh.isEmpty || threadRevision > revisionBeforeDelta
+    }
+
+    /// Has the loaded editor read the chat's draft, once Kria has finished answering.
+    private func synchronizeEditorIfOwed(carriedDraft: DraftSnapshot? = nil) async {
+        guard editorSyncIsOwed, !isThinking else { return }
+        editorSyncIsOwed = false
+        await editorSession.synchronizePromptRevision(carriedDraft: carriedDraft)
     }
 
     /// The full projection a delta carried, else the separate read the delta used to be followed by.
