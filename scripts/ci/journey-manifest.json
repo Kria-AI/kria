@@ -5100,6 +5100,36 @@
       ]
     },
     {
+      "id": "kri-1830-transitions",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_transitions_postgres.py tests/pipeline/test_transition_frames.py",
+      "paths": [
+        "src/apps/api/app/pipeline/boundary_pictures.py",
+        "src/apps/api/app/pipeline/transition_frames.py",
+        "src/apps/api/app/routes/transitions.py",
+        "src/apps/api/app/services/transition_checks.py",
+        "src/apps/api/app/services/transition_words.py",
+        "src/apps/api/app/services/transitions.py",
+        "src/apps/api/tests/fixtures/transition_clips.py",
+        "src/apps/api/tests/kria/test_transitions_postgres.py",
+        "src/apps/api/tests/pipeline/test_transition_frames.py"
+      ]
+    },
+    {
+      "id": "kri-1831-loop",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_loops_postgres.py tests/kria/test_cut_effects_wire_postgres.py",
+      "paths": [
+        "src/apps/api/app/pipeline/phone_loops.py",
+        "src/apps/api/app/routes/loops.py",
+        "src/apps/api/app/services/loops.py",
+        "src/apps/api/tests/fixtures/play_recipe.py",
+        "src/apps/api/tests/kria/test_loops_postgres.py",
+        "src/apps/api/tests/kria/test_cut_effects_wire_postgres.py",
+        "src/apps/api/tests/fixtures/cut_effects_wire.json"
+      ]
+    },
+    {
       "id": "guided-own-song-save",
       "needs_native": false,
       "api_tests": "tests/kria/test_guided_own_song_save_postgres.py",
