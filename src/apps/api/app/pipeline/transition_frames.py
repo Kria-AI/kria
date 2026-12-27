@@ -8,6 +8,7 @@ hidden in the middle, a picture that stands still, and words or faces neither sh
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -242,6 +243,8 @@ def _words(frame: np.ndarray) -> set[str]:
             capture_output=True,
             timeout=30,
             check=True,
+            # Tesseract's threads fight each other on a busy worker: six times slower there.
+            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
         )
     rows = [line.split("\t") for line in read.stdout.decode(errors="replace").splitlines()[1:]]
     return {
