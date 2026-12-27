@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.118.0] - 2026-12-27
+
+### Changed
+- feat(cutaways): joke clips timed to the punchline, in chat and on the iPhone (KRI-1826, KRI-1822) (#2904) <!-- release-pr: 2904 -->
+
 ## [0.92.117.0] - 2026-12-27
 
 ### Changed
