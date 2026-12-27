@@ -4501,6 +4501,10 @@ final class CreationUITests: XCTestCase {
         app.launch()
         let composer = app.textFields["Message Kria"]
         XCTAssertTrue(composer.waitForExistence(timeout: 30))
+        // This test ends in Chat 2 and the app reopens the last chat, so a reset launch has to forget it: when it did
+        // not, every run after the first wrote its waiting message in Chat 2 and found Send off there, correctly.
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Chat 1, message")).firstMatch
+            .waitForExistence(timeout: 10), "a reset launch opens the newest chat, not the one open last")
         let first = "Waiting for the connection \(Int.random(in: 100000...999999))"
         replaceSubmissionText(first, in: composer, app: app)
         app.buttons["chat-send-message"].tap()
@@ -4524,7 +4528,15 @@ final class CreationUITests: XCTestCase {
         openSubmissionChat("Chat 2", in: app)
         replaceSubmissionText(second, in: composer, app: app)
         app.buttons["chat-send-message"].tap()
-        XCTAssertTrue(app.staticTexts["You: \(second)"].waitForExistence(timeout: 20))
+        let secondSent = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: \(second)"))
+        XCTAssertTrue(secondSent.firstMatch.waitForExistence(timeout: 20))
+        // Each message is in its own chat, once, after both sends have settled.
+        XCTAssertEqual(secondSent.count, 1)
+        XCTAssertEqual(firstSent.count, 0, "Chat 1's message is not in Chat 2")
+        openSubmissionChat("Chat 1", in: app)
+        XCTAssertTrue(firstSent.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(firstSent.count, 1, "the waiting message is not sent again by the other chat's send")
+        XCTAssertEqual(secondSent.count, 0, "Chat 2's message is not in Chat 1")
         app.terminate()
     }
 
@@ -4742,7 +4754,12 @@ final class CreationUITests: XCTestCase {
             if message.isEmpty { composer.typeText(XCUIKeyboardKey.delete.rawValue) }
         }
         if !message.isEmpty { composer.typeText(message) }
-        if !message.isEmpty { XCTAssertEqual(composer.value as? String, message) }
+        // On a busy hosted Mac the field can hold only "Waiting for the connec" when typeText returns; the rest arrives
+        // after it (run 51834342447: the message that was then sent was whole).
+        if !message.isEmpty {
+            _ = eventually(timeout: 5) { composer.value as? String == message }
+            XCTAssertEqual(composer.value as? String, message)
+        }
     }
 
     private func assertSubmissionStatusVisible(in app: XCUIApplication, composer: XCUIElement,
