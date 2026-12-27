@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.122.0] - 2026-12-27
+
+### Changed
+- feat(ios): ask for a joke clip in Visuals without the chat (KRI-1826) (#2942) <!-- release-pr: 2942 -->
+
 ## [0.92.121.0] - 2026-12-27
 
 ### Changed
