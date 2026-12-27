@@ -317,7 +317,7 @@ struct NativeEditorView: View {
                     secondary: NativeEditorNoticeAction(title: String(localized: "Keep mine"), identifier: "native-editor-keep-editing") {
                         session.keepEditingCurrentJob()
                     })
-            } else if let message = session.convergeNotice ?? session.latestJobRefreshMessage {
+            } else if let message = session.convergeNotice ?? session.mediaOverlayTimingMessage ?? session.latestJobRefreshMessage {
                 NativeEditorNoticeCard(message: message)
             }
         }
@@ -325,7 +325,7 @@ struct NativeEditorView: View {
 
     private var topNoticeKey: String {
         if let newer = session.newerJobPrompt { return "newer:\(newer.id)" }
-        return (session.convergeNotice ?? session.latestJobRefreshMessage).map { "refresh:\($0)" } ?? "none"
+        return (session.convergeNotice ?? session.mediaOverlayTimingMessage ?? session.latestJobRefreshMessage).map { "refresh:\($0)" } ?? "none"
     }
 
     private func editorExitControls<Content: View>(_ content: Content) -> some View {

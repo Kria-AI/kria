@@ -273,6 +273,11 @@ enum EditorOpenIntent { case warm, open }
     /// A non-blocking, self-dismissing note that the editor moved to the latest version.
     @Published private(set) var convergeNotice: String?
     private var convergeNoticeTask: Task<Void, Never>?
+    /// KRI-1769: why a video card's Timing did not get longer (its trim leaves less than the shortest clip); the card
+    /// it is about, and a self-dismissing timer. Cleared by the next Timing change that applies.
+    @Published private(set) var mediaOverlayTimingMessage: String?
+    @Published private(set) var mediaOverlayTimingMessageID: String?
+    private var mediaOverlayTimingMessageTask: Task<Void, Never>?
     /// Where a converge lands. A parameter of the call, never session state: nothing waits on it.
     private struct ConvergeTarget {
         /// The document the creator's unsaved edits were made against.
@@ -11635,6 +11640,8 @@ enum EditorOpenIntent { case warm, open }
 
     func setMediaOverlayTiming(id: String, startS: Double? = nil, endS: Double? = nil) {
         let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
+        var refused = false
+        defer { showMediaOverlayTimingMessage(refused ? id : nil) }
         mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["lanes.overlays.timing", "overlays.timing", "media_overlays.timing", "lanes.overlays"]) { effect in
             let before = (start: effect.startS, end: effect.endS)
             if let startS { effect.startS = max(0, startS) }
@@ -11646,12 +11653,23 @@ enum EditorOpenIntent { case warm, open }
                     // Less than the shortest clip is left (a late trim at 2x). The creator's trim is kept: a change that
                     // makes the card longer is refused, since it would only hold the last frame longer.
                     if effect.endS - effect.startS > max(minimumClipDuration, before.end - before.start) + 0.000_001 {
-                        effect.startS = before.start; effect.endS = before.end
+                        effect.startS = before.start; effect.endS = before.end; refused = true
                     }
                 } else {
                     effect.endS = min(effect.endS, effect.startS + max(minimumClipDuration, left))
                 }
             }
+        }
+    }
+    private func showMediaOverlayTimingMessage(_ id: String?) {
+        mediaOverlayTimingMessageTask?.cancel()
+        guard let id else { mediaOverlayTimingMessage = nil; mediaOverlayTimingMessageID = nil; return }
+        mediaOverlayTimingMessage = String(localized: "This video can’t get longer: too little of it is left after its trim. Change the trim first.")
+        mediaOverlayTimingMessageID = id
+        mediaOverlayTimingMessageTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            self?.mediaOverlayTimingMessage = nil; self?.mediaOverlayTimingMessageID = nil
         }
     }
     /// Timeline seconds a video card's source plays for after its trim start, at its speed; nil when unknown or a photo.
