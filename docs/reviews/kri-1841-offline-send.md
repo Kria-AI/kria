@@ -151,6 +151,9 @@ Failure modes, before the change:
 - the typed text arrives after `typeText` returns -> the helper waits up to 5 s for the whole text, then compares it
 - the waiting message goes twice, or into the other chat -> the test counts both messages in both chats after both sends:
   one in its own chat, none in the other
+- the composer is tapped while the drawer is still closing -> the drawer's rows leave the accessibility tree when the
+  close starts, so the helper also waits until the composer is hittable and back inside the screen (seen once locally:
+  the composer read x 394 on a 402 pt screen and the typing had no focus)
 - a relaunch that must keep the open chat loses it -> those launches do not pass `-perf-reset`
   (`testUnconfirmedSubmissionSurvivesAppRelaunch`)
 

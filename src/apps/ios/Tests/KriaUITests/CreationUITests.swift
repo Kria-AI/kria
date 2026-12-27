@@ -4740,7 +4740,12 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         XCTAssertTrue(app.buttons["drawer-new-chat"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.textFields["Message Kria"].waitForExistence(timeout: 10))
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        // The drawer's rows leave the accessibility tree when it starts to close, not when it has closed. A tap aimed
+        // before the chat has slid back lands beside the composer, and the typing then has no focus.
+        XCTAssertTrue(eventually(timeout: 10) { composer.isHittable && composer.frame.maxX <= app.frame.maxX },
+                      "the chat has slid back from under the drawer: \(composer.frame)")
     }
 
     private func replaceSubmissionText(_ message: String, in composer: XCUIElement, app: XCUIApplication) {
