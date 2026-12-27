@@ -16,6 +16,8 @@ What can go wrong, each a test below:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 
@@ -41,6 +43,23 @@ require_test_database()
 
 @pytest.fixture
 def world(monkeypatch):  # noqa: ANN001, ANN201
+    with own_song_world(monkeypatch) as built:
+        yield built
+
+
+DURATIONS = montage._beat_durations(0.0, (4.0, 8.0, 12.0))
+
+
+@contextmanager
+def own_song_world(
+    monkeypatch: Any,
+    *,
+    song_mode: str = "background",
+    song_start: float = 0.0,
+    durations: tuple[float, ...] = DURATIONS,
+) -> Iterator[Any]:
+    """A Montage with her own song, saved from the phone; ``song_mode="lipsync"`` pins each clip
+    as a take filmed to the song."""
     built = cutaway_chain.start(monkeypatch, keep=None)
     for name in (
         "phone_rendering_enabled",
@@ -69,9 +88,7 @@ def world(monkeypatch):  # noqa: ANN001, ANN201
         return store.metadata(path)
 
     monkeypatch.setattr(storage, "object_metadata", metadata)
-    montage._pin(
-        built.edit, durations=montage._beat_durations(0.0, (4.0, 8.0, 12.0)), song_start=0.0
-    )
+    montage._pin(built.edit, durations=durations, song_start=song_start, song_mode=song_mode)
     with sync_session() as db:
         job = db.get(Job, built.edit.job_id)
         guided = job.assembly_plan["guided_edit"]
@@ -84,8 +101,10 @@ def world(monkeypatch):  # noqa: ANN001, ANN201
             for row in guided["media_identities"]
         ]
         db.commit()
-    yield built
-    cutaway_chain.finish(built)
+    try:
+        yield built
+    finally:
+        cutaway_chain.finish(built)
 
 
 def timeline(world: Any) -> dict[str, Any]:

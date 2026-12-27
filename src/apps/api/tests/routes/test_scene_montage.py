@@ -111,12 +111,14 @@ def _montage(
     *,
     durations: tuple[float, ...] = (2.0, 2.5, 2.0),
     song_start: float | None = None,
+    song_mode: str = "background",
     contract: bool = False,
 ) -> dict[str, Any]:
     """The edit as the unified montage leaves it: a ``fast_montage`` approval of silent clips,
     the guided plan, the receipt and the pinned phone recipe (her song as the bed when
     ``song_start`` is set; her bound render contract, which pins the clip order and the
-    length, with ``contract``)."""
+    length, with ``contract``). ``song_mode="lipsync"`` pins every clip as a take filmed to
+    the song where it plays."""
     from app.kria.device_render import make_device_request
     from app.kria.media_sources import OriginalMediaDescriptor
     from app.pipeline.guided_story import GuidedStoryExecutionPlan, compile_execution_plan
@@ -128,7 +130,7 @@ def _montage(
         StoryBeat,
         canonical_media_digest,
     )
-    from app.schemas.user_song import UserSongPlan
+    from app.schemas.user_song import UserSongPlan, UserSongTake
     from app.services.device_render import pin_device_request
     from app.services.phone_sources import PHONE_SOURCES_FIELD, PhoneSourceBinding
     from tests.pipeline.user_song_helpers import song_bed
@@ -161,18 +163,27 @@ def _montage(
     bed = None
     receipt: dict[str, Any] = {"internal_cuts": len(durations) - 1}
     if song_start is not None:
+        takes = {}
+        if song_mode == "lipsync":
+            # Each clip plays from 1 s into its take: song time = take time + delta.
+            starts = [sum(durations[:i]) for i in range(len(durations))]
+            takes = {
+                ref.media_id: UserSongTake(delta_s=round(song_start + start - 1.0, 6))
+                for ref, start in zip(refs, starts, strict=True)
+            }
         extra["user_song"] = UserSongPlan(
-            mode="background",
+            mode=song_mode,
             plan_item_id=str(world.item_id),
             generation=SONG_GENERATION,
             duration_s=SONG_S,
             window_start_s=song_start,
             window_end_s=song_start + total,
+            takes=takes,
         )
         bed = song_bed(
             plan_item_id=str(world.item_id), generation=str(SONG_GENERATION), duration_s=SONG_S
         )
-        receipt["user_song"] = {"mode": "background", "window_start_s": song_start}
+        receipt["user_song"] = {"mode": song_mode, "window_start_s": song_start}
     snapshot = EditProposalSnapshot(
         direction="fast_montage",
         duration_s=total,
