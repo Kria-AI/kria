@@ -890,6 +890,13 @@ private struct CreationWorkspaceView: View {
         return ids
     }
 
+    /// Uploads the phone calls failed although the transcript shows them as added (KRI-1935). Their tiles are the attached
+    /// clips' already, so nothing may count them as failed.
+    private var failedUploadsAlreadyAdded: Set<UUID> {
+        let failed = Set(uploadRecords.filter { $0.projectID == project.id && $0.uploadFailed == true && $0.uploadCompleted == true }.map(\.id))
+        return failed.isEmpty ? [] : failed.intersection(events.compactMap(ChatTimeline.uploadRecordID))
+    }
+
     private var showsOverlaySets: Bool { capabilities?.overlaySetsEnabled == true }
 
     private var overlaySetEntries: [OverlaySetEntry] {
@@ -2579,6 +2586,7 @@ private struct CreationWorkspaceView: View {
             if let loaded = try? await model.api.visuals(itemID: itemID) {
                 photoPool = loaded.assets
                 photoPoolStale = false
+                model.uploads.settleRegistered(loaded.assets, itemID: itemID)
                 for asset in loaded.assets where asset.isChosenPhoto && photoAnchorsByProject[project.id.uuidString]?[asset.id] == nil
                     && model.uploads.montagePhotoAnchors[project.id.uuidString]?[asset.id] == nil {
                     nextLocalOrder += 1
@@ -2897,6 +2905,9 @@ private struct CreationWorkspaceView: View {
         .onReceive(model.uploads.$inFlight) { uploadInFlight = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$photoSelections) { photoSelections = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$failures) { uploadFailures = $0 }
+        .onChange(of: failedUploadsAlreadyAdded, initial: true) { _, added in
+            if !added.isEmpty { Task { await model.uploads.settleAttached(added) } }
+        }
     }
 
     /// The second half of the chat's chain (see `chatBase`).
@@ -2939,6 +2950,7 @@ private struct CreationWorkspaceView: View {
         // the way and still has its record (Retry). Neither may block Send.
         // KRI-1840: `full` = a file the phone had no room for (Retry).
         // KRI-1916: `unresumable` = with `KRIA_CHAT_PARTIAL_UPLOADS`, the last of three failed uploads cannot be resumed.
+        // KRI-1935: `states` = no fixture failure, only the list of picked files below.
         .task(id: project.id) {
             switch ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] {
             case "1":
@@ -2957,7 +2969,7 @@ private struct CreationWorkspaceView: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] == "unresumable" {
+            if ["unresumable", "states"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"]) {
                 Text(verbatim: "Upload states")
                     .font(.system(size: 1))
                     .frame(width: 1, height: 1)
