@@ -252,12 +252,12 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
         if answersHeldReserve { PerfUploadBench.shared.heldReserveAnswered() }
         if PerfFixture.isFullProjectionRead(request) { Perf.mark("fixture.full.sent") }
         let served = buffered ?? request
-        if let error = ChatCaptionMoveFixture.brokenRead(served) {
+        if let error = ChatCaptionMoveFixture.brokenRead(served) ?? PlacedSceneFixture.brokenRead(served) {
             countOutcome(nil)
             client?.urlProtocol(self, didFailWithError: error)
             return
         }
-        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? SceneClipUITestFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? ChatCaptionMoveFixture.respond(served) ?? PerfFixture.respond(served) {
+        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? SceneClipUITestFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? ChatCaptionMoveFixture.respond(served) ?? PlacedSceneFixture.respond(served) ?? PerfFixture.respond(served) {
             guard let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: perf.status, httpVersion: nil, headerFields: perf.headers.merging(["Content-Type": "application/json"]) { first, _ in first }) else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -338,7 +338,7 @@ enum DeltaCarryFixture {
         var request = original
         request.url = components.url
         request.httpMethod = "GET"
-        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? SceneClipUITestFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? ChatCaptionMoveFixture.respond(request) ?? PerfFixture.respond(request))
+        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? SceneClipUITestFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? ChatCaptionMoveFixture.respond(request) ?? PlacedSceneFixture.respond(request) ?? PerfFixture.respond(request))
             .map { ($0.status, $0.data) } ?? CreationChatFixture.shared.respond(request)
         guard let answer, answer.0 == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: answer.1)
@@ -366,8 +366,8 @@ enum ChatRequestCapture {
             }
         }
         var buffered = request
+        buffered.httpBodyStream = nil  // First: setting a stream, nil too, drops the body.
         buffered.httpBody = data
-        buffered.httpBodyStream = nil
         let body = (try? JSONSerialization.jsonObject(with: data)) ?? NSNull()
         guard var line = try? JSONSerialization.data(withJSONObject: ["path": route, "body": body]) else { return buffered }
         line.append(Data("\n".utf8))
@@ -3681,6 +3681,99 @@ enum ChatCaptionMoveFixture {
             ])
         }
         return nil
+    }
+
+    private static func json(_ object: Any, status: Int = 200) -> PerfFixture.Response {
+        PerfFixture.Response(status: status, data: (try? JSONSerialization.data(withJSONObject: object)) ?? Data())
+    }
+}
+
+/// `KRIA_CHAT_PLACED_SCENE`: a seeded chat whose made scene the server has already placed at 1.0-1.8 s, in its draft only,
+/// as `scene_placement.place` leaves it. The scene's chat card says "Added" and offers Open.
+/// The value is a file's path: while that file exists, no read of the draft finds a connection.
+/// Seeded chats only (`KRIA_CHAT_SEED_THREADS` + `KRIA_EDITOR_FIXTURE=1`), with `KRIA_CHAT_SCENE_SETS=1`.
+enum PlacedSceneFixture {
+    static let cardID = "placed-scene-card"
+    private static let operationID = "placed-scene-operation"
+    private static let assetID = "placed-scene-asset"
+    private static let path = "fixture/placed-scene.mp4"
+    private static let outage = ProcessInfo.processInfo.environment["KRIA_CHAT_PLACED_SCENE"]
+    private static let lock = NSLock()
+    /// The cards of the last Save, which is the video from then on; nil until there is one.
+    nonisolated(unsafe) private static var savedCards: [[String: Any]]?
+
+    /// The scene's row at the end of the chat, as `scene_set.event_payload` writes it once the scene is placed.
+    static func event(sequence: Int, createdAt: String) -> [String: Any]? {
+        guard outage != nil else { return nil }
+        let scene: [String: Any] = [
+            "id": "placed-scene", "title": "The biggest muscles", "shows": "The muscles light up.", "mode": "cover", "quote": "",
+            "quote_start_s": NSNull(), "quote_end_s": NSNull(), "start_s": 1.0, "length_s": 0.8, "own": true,
+            "prompt": "The muscles light up.", "state": "ready", "operation_id": operationID, "placement_id": cardID,
+            "error_code": NSNull(), "retryable": false, "pictures_made": 0, "pictures_note": NSNull(),
+        ]
+        return ["id": UUID().uuidString, "sequence": sequence, "revision": sequence + 1, "role": "assistant", "event_type": "scene_set",
+                "content": "", "created_at": createdAt,
+                "payload": ["v": 1, "set_id": "placed-scene-set", "phase": "done", "origin": "server", "request": "", "max_scenes": 4,
+                            "skipped": NSNull(), "scenes": [scene], "scene_ids": ["placed-scene"]] as [String: Any]]
+    }
+
+    private static func parts(_ request: URLRequest) -> [String]? {
+        guard outage != nil, let parts = request.url?.path.split(separator: "/").map(String.init),
+              parts.count >= 3, PerfFixture.seededIndex(of: parts[1]) != nil else { return nil }
+        return parts
+    }
+
+    static func brokenRead(_ request: URLRequest) -> URLError? {
+        guard let parts = parts(request), request.httpMethod ?? "GET" == "GET", parts.count == 3, parts[2] == "draft",
+              let outage, FileManager.default.fileExists(atPath: outage) else { return nil }
+        return URLError(.notConnectedToInternet)
+    }
+
+    static func respond(_ request: URLRequest) -> PerfFixture.Response? {
+        guard let parts = parts(request) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        switch (request.httpMethod ?? "GET", parts.count, parts[0], parts[parts.count - 1]) {
+        case ("GET", 3, "generative-jobs", "status"):
+            var variant: [String: Any] = [
+                "variant_id": "montage", "render_generation_id": savedCards == nil ? "gen-1" : "gen-2", "render_status": "ready",
+                "duration_s": 4.0, "output_url": PerfFixture.editorRenderURL, "resolved_archetype": "subtitled",
+                "editor_capabilities": ["timeline": true, "text_elements": true, "media_overlays": ["editable": true], "mix": false] as [String: Any],
+                "user_timeline": ["slots": [["slot_id": "s0", "clip_index": 0, "in_s": 0, "duration_s": 4,
+                                             "source_duration_s": 4.6, "removed": false] as [String: Any]]],
+            ]
+            if let savedCards { variant["media_overlays"] = savedCards }
+            return json(["variants": [variant]])
+        case ("GET", 5, "generative-jobs", "timeline") where savedCards != nil:
+            guard let served = PerfFixture.respond(request),
+                  var timeline = (try? JSONSerialization.jsonObject(with: served.data)) as? [String: Any] else { return nil }
+            timeline["base_generation"] = "gen-2"
+            return json(timeline)
+        case ("GET", 3, "creation-threads", "draft"):
+            let card: [String: Any] = [
+                "id": cardID, "kind": "video", "src_gcs_path": path, "start_s": 1.0, "end_s": 1.8, "clip_trim_start_s": 0,
+                "display_mode": "fullscreen", "position": "custom", "x_frac": 0.5, "y_frac": 0.5, "scale": 1, "z": 1,
+            ]
+            return json([
+                "draft_id": "placed-scene", "item_id": parts[1], "variant_key": "montage", "draft_revision": 2,
+                "snapshot_hash": "placed-scene", "etag": "placed-scene", "base_job_id": parts[1], "base_generation_id": "gen-1",
+                "snapshot": ["kind": "editor", "editor_payload": ["base_generation": "gen-1", "media_overlays": [card]] as [String: Any]] as [String: Any],
+                "can_undo": true, "created_at": "2026-09-10T10:00:00Z",
+                "head_current": savedCards == nil,  // A Save leaves the chat's draft on the video before it.
+            ])
+        case ("GET", 3, "plan-items", "assets"):
+            return json(["assets": [["id": assetID, "kind": "video", "status": "ready", "duration_s": 0.8, "generated_scene": true,
+                                     "source_filename": "scene.mp4", "gcs_path": path,
+                                     "source_url": "https://\(PerfSourceURLProtocol.host)/clip0.mp4"] as [String: Any]], "max_assets": 20])
+        case ("GET", 4, "plan-items", operationID):
+            return json(["state": "ready", "asset_id": assetID])
+        case ("POST", 5, "plan-items", "editor-commit"):
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            savedCards = body?["media_overlays"] as? [[String: Any]] ?? []
+            return json(["ok": true, "generation": "gen-2", "sections": ["media_overlays": true], "revision_number": 3,
+                         "revision_hash": "placed-scene", "expected_duration_s": 4.0])
+        default:
+            return nil
+        }
     }
 
     private static func json(_ object: Any, status: Int = 200) -> PerfFixture.Response {
