@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.127.0] - 2026-12-27
+
+### Changed
+- fix(editor-chat): an undo's receipt names every change it took back (KRI-1848) (#2945) <!-- release-pr: 2945 -->
+
 ## [0.92.126.0] - 2026-12-27
 
 ### Changed
