@@ -60,19 +60,29 @@ final class SavedMomentUITests: XCTestCase {
     }
 
     /// I3, I9: each part shows what may change and why the rest may not; a title changes, hides and comes back by Undo.
-    func testI3I9PartsAreEditedHiddenAndUndone() {
-        let app = launch()
+    /// I5 comes first, in the same launch: the title changed elsewhere, so hers is not written, and she sees the newer one with a sentence.
+    func testI3I5I9PartsAreEditedHiddenAndUndone() {
+        let app = launch(["KRIA_EDITOR_MOMENT": "1", "KRIA_EDITOR_MOMENT_STALE": "1"])
         openMoment(app)
         shot(app, "moment-open")
         XCTAssertTrue(app.staticTexts["It fills the screen, so this can’t change."].exists || element(app, "moment-closed-picture").exists)
         let text = element(app, "moment-field-text")
         reveal(text, in: app)
         shot(app, "moment-title")
+        let save = app.buttons["moment-field-text-save"]
+        text.tap()
+        text.typeText(" 2026")
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        let porto = NSPredicate(format: "value == 'Porto'")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: porto, object: text)], timeout: 10), .completed)
+        XCTAssertTrue(element(app, "moment-problem").isHittable, "said beside the field she changed")
+        shot(app, "moment-stale")
+
         text.tap()
         text.typeText("2026")
         let typed = text.value as? String
-        XCTAssertNotEqual(typed, "Lizbon")
-        let save = app.buttons["moment-field-text-save"]
+        XCTAssertNotEqual(typed, "Porto")
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 10), "the new text was taken")
@@ -119,21 +129,6 @@ final class SavedMomentUITests: XCTestCase {
         tool.tap()
         XCTAssertTrue(element(app, "cutaway-versions").waitForExistence(timeout: 10))
         XCTAssertFalse(element(app, "moment-part-picture").exists)
-    }
-
-    /// I5: the title changed elsewhere, so hers is not written, and she sees the newer one with a sentence.
-    func testI5AStaleChangeShowsTheNewerTitle() {
-        let app = launch(["KRIA_EDITOR_MOMENT": "1", "KRIA_EDITOR_MOMENT_STALE": "1"])
-        openMoment(app)
-        let text = element(app, "moment-field-text")
-        reveal(text, in: app)
-        text.tap()
-        text.typeText(" 2026")
-        app.buttons["moment-field-text-save"].tap()
-        let porto = NSPredicate(format: "value == 'Porto'")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: porto, object: text)], timeout: 10), .completed)
-        XCTAssertTrue(element(app, "moment-problem").isHittable, "said beside the field she changed")
-        shot(app, "moment-stale")
     }
 
     /// I11: the largest text, in German and Turkish, keeps every action named and reachable.
