@@ -1,0 +1,87 @@
+# A Save showed an empty card and rebuilt the preview for nothing (KRI-1939)
+
+## What was seen
+
+iPhone 14, 2026-12-27, TestFlight 2277. A Montage with one photo from Visuals. Only text was edited: a title before the
+Save, and another text while the Save's video was made. Read frame by frame, the screen recording shows one frame, about
+0.03 s, where the canvas is the empty "Preparing preview…" card. The picture was there before it and after it. (The
+recording is private and not in the repo.)
+
+## Two causes
+
+**1. The empty card.** `refreshRebasedSourcePreview` empties the preview and starts the rebuild in a new task. The held
+picture is shown only once the rebuild counts as begun, and for the rebuild a Save falls back to that happened in the
+task, one turn of the main thread later. A screen refresh between the two draws the empty card.
+
+**2. The rebuild itself.** A Save keeps the playing preview when the saved version plays the same content (KRI-1678).
+`NativeEditorSourcePool.playsSameContent` answered "no" as soon as the edit had any photo, card, scene or sound, because
+they carry no checksum the way clips do. So every Save of such an edit rebuilt the whole preview. In the project of the
+recording, the clips and the one photo were the same files before and after the Save.
+
+## Fix
+
+- The rebuild counts as begun in the same turn that empties the preview, whenever a picture is held.
+- A photo, card, scene or sound is unchanged when it has the same id, kind, media id and stored path. The server stores
+  each of them once under a path of its own and never writes that path again; only the signature in the URL is new. The
+  new version may have fewer of them, never one the preview was not built with.
+- A preview with a card it could not read is still rebuilt, because only that tries the card again.
+- The kept preview's files are filed under the saved version too, so opening it later needs no new download.
+
+No flag, no new text, no server change. `editor_keep_preview_on_save` still switches the keeping as a whole.
+
+### Why the stored path is enough
+
+| What | Where it is stored |
+|---|---|
+| Photo or video from Visuals | copied once to a reserved name, only if nothing is there (`if_generation_match=0`) |
+| Generated scene, picture, joke clip, transition or illustrated intro | named by the checksum of its content |
+| Uploaded card or sound | a new random id in the name |
+| Catalogue sound | a new random folder for each upload |
+
+`media_id` is a checksum of that path, so another file always has another id.
+
+## Failure modes, written before the fix
+
+| Mode | Test | Without the fix |
+|---|---|---|
+| 1. A photo or sound counts as changed, every Save rebuilds | `NativeEditorSessionTests.testATextOnlySaveOfAnEditWithAPhotoAndASoundKeepsThePreview` | fails: 2 builds |
+| 2. Another file, or one the preview never had, keeps the old picture | `…testASaveThatNeedsAnotherFileStillRebuildsThePreviewOnce` | guards the fix |
+| 3. A card that could not be read stays missing | the same test | guards the fix |
+| 4. The saved version has to download the photo again | the test of 1 | fails |
+| 5. A rebuild that is needed starts with an empty frame | `NativeEditorPreviewSwapPictureTests.testASaveThatMustRebuildHoldsThePictureFromItsFirstFrame` | fails, every run |
+| 6. The same when a newer version made elsewhere is taken over | `…testTakingOverANewerVersionHoldsThePictureFromItsFirstFrame` | passes, see below |
+
+**The test of 5 does not depend on luck.** Looking at the canvas every few milliseconds missed the frame in 2 of 6 runs. The
+test draws the real canvas in the first moment the main thread is free after the preview empties, before anything the
+rebuild has queued. That is the first frame the screen could show.
+
+**6 was already right.** Taking over a newer version changes the document, and that already counts as begun. The one line
+of the fix now covers it as well, and the test keeps it so.
+
+## Runs
+
+Local iPhone 17 simulator (iOS 26.5), 2026-12-27.
+
+| Version | The four tests above, five times each |
+|---|---|
+| Without the fix | 5 of 20 pass: only mode 6 |
+| With the fix, but the guards of modes 2, 3 and 4 taken out | those two tests fail 5 of 5 |
+| With the fix | 20 of 20 |
+
+| Suites with the fix | Result |
+|---|---|
+| All 35 unit test classes that Save, take a saved version over, or read preview media | 1071 of 1071 |
+| `NativeSceneTrimUITests`, `NativeSceneSegmentUITests`, `NativeEditorPlaybackAdmissionUITests`, `SceneChangeExportUITests`, `DeviceRenderUITests`, `NativeMontagePreviewPlaybackUITests`, `NativeCaptionVisualUITests`, `OverlayEditVerifyUITests`, `SceneChatUITests` | 53 of 53 |
+
+## What a simulator cannot prove
+
+How often an iPhone's screen refresh falls into that gap. The gap itself is gone.
+
+## iPhone check, after the next TestFlight build
+
+Open a Montage that has a photo or a scene, and record the screen.
+
+1. Change a title and tap Save. The picture stays the whole time, no "Preparing preview…", no "Updating preview".
+2. Tap Save, and change the title again while the video is made. The picture stays when the video arrives.
+3. Add a photo and tap Save. The preview may say "Updating preview", with the old picture under it, never an empty card.
+4. Close the app, open the project again. The photo is there.

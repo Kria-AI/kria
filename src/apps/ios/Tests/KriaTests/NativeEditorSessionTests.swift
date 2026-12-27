@@ -4162,12 +4162,18 @@ final class NativeEditorSessionTests: XCTestCase {
     // 4. A Save that swaps a clip rebuilds more than once, or blanks the preview while it rebuilds.
     // 5. With the flag off, anything changes.
 
-    private static let keepTextID = "00000000-0000-4000-8000-000000000100"
+    static let keepTextID = "00000000-0000-4000-8000-000000000100"
 
     /// A montage cut of one original on this phone with one text element, saved and published as generation-2. The
     /// source pool after the Save names `savedClip` ("source" is the clip the editor opened with).
     /// `cards`: the edit also has a video card showing the first of these files, and the Save's video shows the second.
-    private static func keepPreviewSession(keep: Bool, savedClip: String = "source", cards: [String] = [])
+    /// `photo`: the edit also shows a photo from Visuals, stored under this name; the Save's video shows `savedPhoto`.
+    /// With none there, the photo is deleted before the Save.
+    /// `sound`: the edit also plays a sound effect. `unreadableCard`: it also has a card whose file cannot be fetched (a
+    /// non-https link fails with no network).
+    static func keepPreviewSession(keep: Bool, savedClip: String = "source", cards: [String] = [], photo: String? = nil, savedPhoto: String? = nil,
+                                   sound: Bool = false, unreadableCard: Bool = false,
+                                   previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render)
         async throws -> (session: NativeEditorSession, fake: EditorCommitSpy, published: [String: JSONValue]) {
         let threadID = UUID(), jobID = UUID()
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
@@ -4199,11 +4205,64 @@ final class NativeEditorSessionTests: XCTestCase {
             visuals.append(CreationVisual(generatedScene: true, id: "scene-\(index)", kind: "video", status: "ready", sourceFilename: nil,
                 displayURL: remote, previewURL: nil, retryable: nil, sourceGeneration: "7", gcsPath: path, sourceURL: remote, durationS: 6))
         }
-        func cardAssets(_ mediaID: String) -> [NativeEditorAsset] {
-            visuals.first?.sourceURL.map { [NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: mediaID, sourceURL: $0, preserveAlpha: nil)] } ?? []
+        func photoURL(_ name: String) -> URL { URL(string: "https://storage.example/pool/\(name)")! }
+        // Each photo is on this phone only for the version that first showed it.
+        for (name, generation, color) in [(photo, "generation-1", UIColor.orange), (savedPhoto == photo ? nil : savedPhoto, "generation-2", .cyan)] {
+            guard let name else { continue }
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+            try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 90, height: 160)).image { context in
+                color.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 90, height: 160))
+            }.pngData()).write(to: file)
+            var image = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: photoURL(name),
+                response: URLResponse(url: photoURL(name), mimeType: "image/png", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
+            image.naturalSize = MediaSize(width: 90, height: 160)
+            try cache.store(image, for: .scoped("media:\(generation):\(name)"))
+        }
+        let soundURL = try XCTUnwrap(URL(string: "https://storage.example/sound-effects/pop.wav"))
+        if sound {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+            let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000))
+            silence.frameLength = 8_000
+            try AVAudioFile(forWriting: file, settings: format.settings).write(from: silence)
+            var audio = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: soundURL,
+                response: URLResponse(url: soundURL, mimeType: "audio/wav", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
+            audio.duration = 1
+            try cache.store(audio, for: "audio:generation-1:pop")
+        }
+        func cardAssets(_ mediaID: String, photo: String?) -> [NativeEditorAsset] {
+            var assets = visuals.first?.sourceURL.map { [NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: mediaID, sourceURL: $0, preserveAlpha: nil)] } ?? []
+            if let photo {
+                // Signed anew for every read, as the server does.
+                let signed = photoURL(photo).appending(queryItems: [URLQueryItem(name: "X-Goog-Signature", value: UUID().uuidString)])
+                assets.append(NativeEditorAsset(id: "photo:photo", kind: "visual_block", mediaID: photo, sourceURL: signed, preserveAlpha: nil))
+            }
+            if sound { assets.append(NativeEditorAsset(id: "pop", kind: "sound_effect", mediaID: "pop", sourceURL: soundURL, preserveAlpha: nil)) }
+            if unreadableCard {
+                assets.append(NativeEditorAsset(id: "broken-card", kind: "media_overlay", mediaID: "broken-media",
+                    sourceURL: URL(string: "http://storage.example/broken.png")!, preserveAlpha: nil))
+            }
+            return assets
         }
         func variant(_ generation: String, text: String) -> [String: JSONValue] {
             var value = baseVariant(generation, text: text)
+            if photo != nil {
+                value["editor_capabilities"] = .object(["timeline": .bool(true), "text_elements": .bool(true), "mix": .bool(false), "visual_blocks": .bool(true)])
+            }
+            if let shown = generation == "generation-1" ? photo : savedPhoto {
+                value["visual_blocks"] = .array([.object(["id": .string("photo"), "kind": .string("media"), "asset_id": .string("photo-asset"),
+                    "src_gcs_path": .string("pool/\(shown)"), "media_kind": .string("image"), "start_s": .number(0.2), "end_s": .number(1.2),
+                    "display_mode": .string("overlay"), "scale": .number(0.4), "x_frac": .number(0.5), "y_frac": .number(0.5), "z": .number(1)])])
+            }
+            if sound {
+                value["sound_effects"] = .array([.object(["id": .string("pop"), "at_s": .number(0.5), "gain": .number(1),
+                    "trim_start_s": .number(0), "trim_end_s": .number(0.5), "duration_s": .number(0.5)])])
+            }
+            if unreadableCard {
+                value["media_overlays"] = .array([.object(["id": .string("broken-card"), "kind": .string("image"), "start_s": .number(0.3),
+                    "end_s": .number(0.7), "x_frac": .number(0.5), "y_frac": .number(0.5), "scale": .number(0.35), "z": .number(2)])])
+            }
             guard let path = generation == "generation-1" ? cards.first : cards.last else { return value }
             value["editor_capabilities"] = .object(["timeline": .bool(true), "text_elements": .bool(true), "mix": .bool(false), "overlays": .bool(true)])
             value["media_overlays"] = .array([.object(["id": .string("card"), "kind": .string("video"), "src_gcs_path": .string(path),
@@ -4230,20 +4289,30 @@ final class NativeEditorSessionTests: XCTestCase {
         )
         fake.cachedCreationCapabilities = CreationCapabilities(formats: [], editorSourceIdentityCache: true, editorKeepPreviewOnSave: keep)
         fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips["source"])], baseGeneration: "generation-1",
-            nativeAssets: cardAssets("card-media"))
+            nativeAssets: cardAssets("card-media", photo: photo))
         if !visuals.isEmpty { fake.visualPool = visuals }
-        let session = NativeEditorSession()
+        let session = NativeEditorSession(previewFrameRenderer: previewFrameRenderer)
         await session.load(api: fake, threadID: threadID)
         XCTAssertEqual(session.sourcePreviewState, .ready, "setup: the live preview is built")
 
+        let deletesPhoto = photo != nil && savedPhoto == nil
+        if deletesPhoto {
+            let drawn = session.displayedSourcePreviewRecipe?.assets.count
+            session.removeVisualBlock(id: "photo")
+            let gone = await waitUntil(timeout: .seconds(10)) {
+                session.sourcePreviewState == .ready && session.displayedSourcePreviewRecipe?.assets.count != drawn
+            }
+            XCTAssertTrue(gone, "setup: the photo is deleted")
+        }
         session.updateTextContent(id: keepTextID, content: "LISBON NOW")
         fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
-            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false, mediaOverlays: !cards.isEmpty),
+            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false, mediaOverlays: !cards.isEmpty,
+                                           visualBlocks: deletesPhoto),
             revisionNumber: 2, revisionHash: "h2", expectedDuration: nil)
         let published = variant("generation-2", text: "LISBON NOW")
         if cards.isEmpty { fake.authoritativeVariant = published }
         fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips[savedClip])], baseGeneration: "generation-2",
-            nativeAssets: cardAssets("saved-media"))
+            nativeAssets: cardAssets("saved-media", photo: savedPhoto))
         return (session, fake, published)
     }
 
@@ -4312,6 +4381,71 @@ final class NativeEditorSessionTests: XCTestCase {
             session.sourcePreviewBuildCountForTesting - builds == 1 && session.sourcePreviewState == .ready
         }
         XCTAssertTrue(rebuilt, "flag off: the Save rebuilds the preview (state \(session.sourcePreviewState))")
+    }
+
+    // MARK: KRI-1939 — a text-only Save of an edit that shows a photo
+    //
+    // iPhone 14, 2026-12-27: the edit showed one photo from Visuals and only text was edited. The Save rebuilt the
+    // whole preview, and one frame of that rebuild was an empty "Preparing preview" card.
+    //
+    // Ways this goes wrong (written before the fix):
+    // 1. Any photo, card, scene or sound in the edit counts as changed, so every Save of such an edit rebuilds.
+    // 2. A photo that is another file after the Save, or a new one, keeps the old picture.
+    // 3. A card the preview could not read stays missing after the Save: only a rebuild tries it again.
+    // 4. The kept preview's photo and sound stay filed under the version before the Save, so the next open has to fetch
+    //    them again, and with no connection opens without a preview.
+    // 5. A rebuild that is needed begins with a frame that has no picture: `NativeEditorPreviewSwapPictureTests`, 11.
+
+    private func saveAndTakeItsVideo(_ session: NativeEditorSession, _ fake: EditorCommitSpy, _ published: [String: JSONValue],
+                                 line: UInt = #line) async throws -> (builds: Int, samePlayer: Bool) {
+        let player = try XCTUnwrap(session.player), builds = session.sourcePreviewBuildCountForTesting, pools = fake.sourcePoolCallCount
+        await session.save()
+        XCTAssertEqual(session.saveState, .previewPending, "setup: the Save committed and waits for its video", line: line)
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"), line: line)
+        let reread = await waitUntil(timeout: .seconds(10)) { fake.sourcePoolCallCount > pools }
+        XCTAssertTrue(reread, "the Save re-reads the source pool", line: line)
+        try await Task.sleep(for: .milliseconds(500))
+        let ready = await waitUntil(timeout: .seconds(10)) { session.sourcePreviewState == .ready }
+        XCTAssertTrue(ready, "\(session.sourcePreviewState)", line: line)
+        return (session.sourcePreviewBuildCountForTesting - builds, session.player === player)
+    }
+
+    /// 1, 4
+    func testATextOnlySaveOfAnEditWithAPhotoAndASoundKeepsThePreview() async throws {
+        let (session, fake, published) = try await Self.keepPreviewSession(keep: true, photo: "photo.png", savedPhoto: "photo.png", sound: true)
+        let drawn = try XCTUnwrap(session.displayedSourcePreviewRecipe).assets.count
+
+        let save = try await saveAndTakeItsVideo(session, fake, published)
+        XCTAssertEqual(save.builds, 0, "the same clip, photo and sound need no new preview")
+        XCTAssertTrue(save.samePlayer)
+        XCTAssertEqual(session.displayedSourcePreviewRecipe?.assets.count, drawn, "all of them are still in it")
+        XCTAssertEqual(session.document.textElements.map(\.text), ["LISBON NOW"])
+
+        // What a new launch reads for the saved version. Nothing can be downloaded here: `storage.example` does not exist.
+        let jobID = try XCTUnwrap(fake.draftSnapshot.baseJobID.flatMap(UUID.init(uuidString:)))
+        let phone = NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(UUID()), jobID: jobID)
+        XCTAssertNotNil(phone.load("media:generation-2:photo.png"), "the photo is on this phone for the saved version")
+        XCTAssertNotNil(phone.load("audio:generation-2:pop"), "and so is the sound")
+        await session.prepareSourcePreview()
+        XCTAssertEqual(session.sourcePreviewState, .ready, "a later rebuild of the saved version finds them")
+        XCTAssertEqual(session.displayedSourcePreviewRecipe?.assets.count, drawn)
+    }
+
+    /// 2, 3
+    func testASaveThatNeedsAnotherFileStillRebuildsThePreviewOnce() async throws {
+        let cases: [(name: String, photo: String?, savedPhoto: String?, unreadableCard: Bool, builds: Int)] = [
+            ("the photo is another file now", "photo.png", "other.png", false, 1),
+            ("a photo the preview was not built with", nil, "other.png", false, 1),
+            ("a card the preview could not read", nil, nil, true, 1),
+            ("a photo deleted before the Save", "photo.png", nil, false, 0),
+        ]
+        for test in cases {
+            let (session, fake, published) = try await Self.keepPreviewSession(keep: true, photo: test.photo, savedPhoto: test.savedPhoto,
+                                                                               unreadableCard: test.unreadableCard)
+            let save = try await saveAndTakeItsVideo(session, fake, published)
+            XCTAssertEqual(save.builds, test.builds, test.name)
+            XCTAssertEqual(session.document.visualBlocks.count, test.savedPhoto == nil ? 0 : 1, test.name)
+        }
     }
 
     // MARK: KRI-1849 — a Save that rebuilds the preview holds its last frame

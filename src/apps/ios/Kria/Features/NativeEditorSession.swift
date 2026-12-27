@@ -5828,9 +5828,10 @@ enum EditorOpenIntent { case warm, open }
     /// KRI-1678: whether a Save's rebase may keep the preview that is playing. `saved` is the source pool read after
     /// the Save; nil asks only whether keeping is possible at all. Keeping needs the live preview on screen, an edit whose
     /// preview the rebuild would not re-hydrate from the variant (base video, talking, narrated timing) or re-read
-    /// generation-owned audio for (narration, the creator's song), and clips that are the same content.
+    /// generation-owned audio for (narration, the creator's song), and media that is the same content. A card that could
+    /// not be read is tried again by the rebuild only.
     private func saveRebaseKeepsPreview(saved: NativeEditorSourcePool?) -> Bool {
-        guard keepsPreviewOnSave, sourcePreviewState == .ready, let preview = sourcePreview,
+        guard keepsPreviewOnSave, sourcePreviewState == .ready, previewSkippedMediaCount == 0, let preview = sourcePreview,
               player?.currentItem === preview.preview.playerItem, resolvedSources != nil, sourceCompiler != nil,
               let built = sourcePool, !previewDependsOnMoreThanItsClips(pool: built) else { return false }
         return saved.map(built.playsSameContent(as:)) ?? true
@@ -5848,7 +5849,7 @@ enum EditorOpenIntent { case warm, open }
             || resolvedAudio["narration"] != nil || resolvedAudio[NativeEditorRenderCompiler.songSourceKey] != nil
     }
 
-    /// KRI-1678: re-reads the source pool after a Save without stopping the preview. Same clips: the preview stays and
+    /// KRI-1678: re-reads the source pool after a Save without stopping the preview. Same media: the preview stays and
     /// only takes the new generation's pool. Anything else rebuilds once, the current picture held until the new one is
     /// ready.
     private func keepPreviewThroughSaveRebase(generation: String) {
@@ -5864,8 +5865,10 @@ enum EditorOpenIntent { case warm, open }
                 self.installSourcePool(saved, cards: savedCards)
                 self.originalsRecoveryPool = saved
                 await self.rememberOpenSnapshot(pool: saved)
+                let built = self.sourcePreviewGeneration
                 self.sourcePreviewGeneration = generation
                 self.serverBaseline = (self.cleanDocument, self.cleanDocument)
+                if let built { await self.sourceResolver?.fileAssets(saved.nativeAssets, of: built, alsoUnder: generation) }
                 return
             }
             self.retainAdmittedPreview()
@@ -5912,10 +5915,11 @@ enum EditorOpenIntent { case warm, open }
         player?.pause()
         isPlaying = false
         sourcePreviewState = .preparing
-        // The held frame says "Updating preview" from this moment, not from when the rebuild task first runs. The work
-        // begun here is also what the preparation bound watches if that rebuild never starts, so the frame then offers
-        // Retry instead of updating forever (KRI-1230).
-        if afterSave, retainedPreview != nil { _ = beginPreviewWork() }
+        // The held frame says "Updating preview" from this moment, not from when the rebuild task first runs: until then
+        // it is not shown, and a frame drawn in between is the empty loading surface (KRI-1939). The work begun here is
+        // also what the preparation bound watches if that rebuild never starts, so the frame then offers Retry instead
+        // of updating forever (KRI-1230).
+        if retainedPreview != nil { _ = beginPreviewWork() }
         // prepareSourcePreview owns cancellation of the rebuild task; do not
         // install this task there or it would cancel itself on entry.
         let identity = editorOperationIdentity
