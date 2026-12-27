@@ -1230,6 +1230,16 @@ class PlannedKriaTurn:
     # The worker rebinds the turn's copy to it and stores it with the completed turn.
     conversation_language: str | None = None
 
+    @property
+    def stated_updates(self) -> tuple[BriefUpdate, ...]:
+        """``brief_updates`` less the server's own removals: what this turn's words asked for."""
+        return tuple(
+            update
+            for update in self.brief_updates
+            if update.operation != "remove"
+            or update.target_requirement_id not in self.server_removed_ids
+        )
+
 
 async def _withdraw_stuck_pins(
     db: AsyncSession,
@@ -4013,6 +4023,9 @@ class _CreatorInputs:
     spoken: tuple[str, ...] = ()
     # KRI-1736: her message replies to Kria's title offer (`answers_title_offer`).
     answers_title_offer: bool = False
+    # KRI-1864: the scene asks this chat already answered (`scene_chat.SceneRemake`). They are
+    # still in her messages, which the clip planner reads, and name no clip of hers.
+    scene_ask_ids: frozenset[str] = frozenset()
 
 
 async def _plan_editor_revision_with_brief(effective, *args, requirements=(), **kwargs):  # noqa: ANN001, ANN202
@@ -4794,7 +4807,7 @@ def _asks_instead_of_remaking(output: MainCreatorOutput, inputs: _CreatorInputs)
     """KRI-1864: a question on the creator's bare redo word, or an upload ask in a chat whose
     scenes Kria made. Both were wrong in production, so the model looks once more."""
     action = output.action
-    if not isinstance(action, AskUser) or output.creative_decision is not None:
+    if not isinstance(action, AskUser) or getattr(output, "creative_decision", None) is not None:
         return False
     return inputs.agent_input.fresh_version or (
         inputs.agent_input.made_scenes is not None and asks_for_missing_media(action.reason_code)
@@ -5823,7 +5836,7 @@ async def _plan_turn_clip_intents(
     # KRI-1111: the creator withdrew every ask for clip text Kria writes ("leave the names out").
     text_withdrawn = authored_text_withdrawn(effective_brief)
     # KRI-1464: the clips the creator took out of the request ("... without the screen recordings").
-    withdrawn_asks = withdrawn_clip_asks(effective_brief)
+    withdrawn_asks = withdrawn_clip_asks(effective_brief, answered_ids=inputs.scene_ask_ids)
     await _kick_clip_understanding(item_id, intent_clips)
     # KRI-1125: one photo is never silently the answer for two ordered beats, and a typed
     # correction newer than the tap that caused it sends the beat back to the resolver.
@@ -10572,9 +10585,8 @@ async def _plan_live_turn(
         )
     )
     # The creator sent our fresh-version word: a re-plan, never a correction or an edit.
-    accepts_redo = await _accepts_redo_offer(
-        db, thread_id, user_message, has_video=item.current_job_id is not None
-    )
+    has_video = item.current_job_id is not None
+    accepts_redo = await _accepts_redo_offer(db, thread_id, user_message, has_video=has_video)
     correction_candidate = (
         compose_unmet_with_ops()
         and failed_render
@@ -11043,7 +11055,7 @@ async def _plan_live_turn(
         await _scenes_left_behind(
             db, thread_id=thread_id, item_id=item_id, brief=prior_brief, editor_state=editor_state
         )
-        if item.current_job_id is not None
+        if has_video
         else None
     )
     if scenes is not None:
@@ -11072,10 +11084,13 @@ async def _plan_live_turn(
         if isinstance(inputs, PlannedKriaTurn):
             return inputs
         told: dict[str, Any] = {}
-        if accepts_redo and not creative_copy_pending:
+        # Right after an undo the word is the model's to read; read as a rebuild, it means this too.
+        redo_word = accepts_redo or (has_video and _is_redo_word(user_message))
+        if redo_word and not creative_copy_pending:
             told["fresh_version"] = True
         if scenes is not None:
             told["made_scenes"] = list(scenes.made)
+            inputs = replace(inputs, scene_ask_ids=scenes.answered_ids)
         if told:
             inputs = replace(inputs, agent_input=inputs.agent_input.model_copy(update=told))
         if extraction_complete:
@@ -11481,13 +11496,18 @@ async def _scenes_left_behind(
     from app.kria import scene_chat  # noqa: PLC0415
 
     async def edit() -> dict[str, Any] | None:
-        target = await _load_editor_target(
-            db,
-            thread_id=thread_id,
-            item=await _refetch_item(db, item_id),
-            **_state_kw(editor_state),
-        )
-        _editor_target_miss.set(None)
+        try:
+            target = await _load_editor_target(
+                db,
+                thread_id=thread_id,
+                item=await _refetch_item(db, item_id),
+                **_state_kw(editor_state),
+            )
+        except BriefCoverageError:
+            # A request too long for the edit copilot is still one the Main Creator can plan.
+            return None
+        finally:
+            _editor_target_miss.set(None)
         return target.variant if target is not None else None
 
     return await scene_chat.for_remake(

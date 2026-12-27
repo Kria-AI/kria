@@ -28,6 +28,12 @@ Ways this goes wrong, written before the fix:
 9. "Videoyu baştan yeniden yap" (read as a rebuild by the model) goes another way than the word.
 10. The reply tells her to put the scene back, and it cannot be put back.
 11. Scenes are switched off for the account and the chat still talks about them.
+Found in review, after the first version of the fix:
+12. "Make it without these" drops every removal the turn carries, the server's own too, and the
+    new version is held on the scene ask again.
+13. Reading her edit fails (her saved request is too long for the edit copilot) and the turn dies,
+    though a new version needs no edit.
+14. The clip planner, which reads all her messages, looks for the scene among her clips.
 """
 
 from __future__ import annotations
@@ -44,10 +50,11 @@ from sqlalchemy import select
 from app.config import settings
 from app.database import AsyncSessionLocal, sync_session
 from app.database import engine as async_engine
-from app.kria import planner, scene_backend
+from app.kria import planner, scene_backend, scene_chat
 from app.kria.brief import (
     SERVER_REMOVAL,
     SUPERSEDED_BY_FACT,
+    BriefCoverageError,
     BriefRequirement,
     BriefUpdate,
     CreativeBrief,
@@ -63,6 +70,7 @@ from app.models import (
 )
 from app.services import generated_overlay_pool
 from app.services.client_protocol import clear_request_context
+from app.tasks import kria_runtime
 from tests.kria import scene_chat_chain as sc
 from tests.kria import scene_planned_chain as chain
 from tests.kria.scene_set_chain import cite, scene_answer
@@ -176,6 +184,8 @@ async def _video_with_a_scene(monkeypatch) -> SimpleNamespace:  # noqa: ANN001
         "kria_clip_understanding_enabled": False,
         "kria_opening_title_options_enabled": False,
         "clip_intents_enabled": False,
+        # Not under test: on a busy machine a turn of this chain can outlive the 15 s lease.
+        "kria_turn_lease_seconds": 120,
     }.items():
         monkeypatch.setattr(settings, key, value)
     job_id = chain.dispatch(world)
@@ -268,6 +278,20 @@ def _brief(made: SimpleNamespace) -> CreativeBrief:
         return load_latest_brief_sync(db, made.world.thread_id)
 
 
+async def _for_remake(made: SimpleNamespace) -> scene_chat.SceneRemake:
+    async def unread() -> None:
+        return None
+
+    async with AsyncSessionLocal() as db:
+        return await scene_chat.for_remake(
+            db,
+            thread_id=made.world.thread_id,
+            item_id=made.world.item_id,
+            brief=_brief(made),
+            load_variant=unread,
+        )
+
+
 def _scene_ask(made: SimpleNamespace) -> BriefRequirement:
     (ask,) = [req for req in _brief(made).requirements if req.description == SCENE_ASK]
     return ask
@@ -307,6 +331,8 @@ async def test_a_new_version_plans_and_says_the_scene_is_not_in_it(monkeypatch, 
     ask = _scene_ask(made)
     assert not ask.live and ask.facts[SUPERSEDED_BY_FACT] == SERVER_REMOVAL
     assert [req.description for req in _brief(made).live()] == [CAPTIONS["description"]]
+    # 14: a later plan still knows the ask was for a scene, not for a clip of hers.
+    assert (await _for_remake(made)).answered_ids == {ask.id}
 
     # "you can put it back": the scene is among what chat may place on her video.
     async with AsyncSessionLocal() as db:
@@ -340,13 +366,27 @@ async def test_a_question_leaves_the_scene_ask_where_it_was(monkeypatch) -> None
 
 
 @pytest.mark.asyncio
-async def test_an_ask_beside_the_scene_is_never_taken_for_it(monkeypatch) -> None:
-    """Failure mode 7: the turn also changed something, so its requirements stay hers. The new
+@pytest.mark.parametrize("also", ["changed_something", "asked_for_a_picture", "reworded_older_ask"])
+async def test_an_ask_beside_the_scene_is_never_taken_for_it(monkeypatch, also) -> None:
+    """Failure mode 7: the turn also did something else, so its requirements stay hers. The new
     version is then held about them, as any ask nothing can check is, and says no upload."""
     made = await _video_with_a_scene(monkeypatch)
+    ask = _scene_ask(made)
     with sync_session() as db:
-        turn = db.get(CreatorAgentTurn, uuid.UUID(_scene_ask(made).source_turn_id))
-        turn.plan_json = {**turn.plan_json, "scene_reply": "Bunun için sahneler hazırlıyorum."}
+        turn = db.get(CreatorAgentTurn, uuid.UUID(ask.source_turn_id))
+        if also == "changed_something":
+            turn.plan_json = {**turn.plan_json, "scene_reply": "Bunun için sahneler hazırlıyorum."}
+        elif also == "asked_for_a_picture":
+            turn.plan_json = {**turn.plan_json, "visual_request": {"prompt": "a stadium"}}
+        else:
+            first = db.scalar(
+                select(CreativeBriefVersion).where(
+                    CreativeBriefVersion.thread_id == made.world.thread_id,
+                    CreativeBriefVersion.version == 1,
+                )
+            )
+            older = {**ask.model_dump(mode="json"), "source_turn_id": None}
+            first.requirements = [*first.requirements, older]
         db.commit()
     reply = await _redo(made, REDO_WORD, PROPOSES)
     assert _scene_ask(made).live, reply.content
@@ -362,6 +402,51 @@ async def test_a_scene_she_took_out_is_not_missed(monkeypatch) -> None:
     _assert_plan_card(made, reply)
     assert SCENE_LEFT_OUT not in reply.content
     assert NO_SCENE_YET in reply.content
+
+
+@pytest.mark.asyncio
+async def test_a_simpler_version_tap_keeps_the_scene_ask_off(monkeypatch) -> None:
+    """Failure mode 12: the card offered before the new version, tapped."""
+    made = await _video_with_a_scene(monkeypatch)
+    _sentence, question = kria_runtime._simpler_version_offer(_brief(made), [CAPTIONS["id"]])
+    with sync_session() as db:
+        thread = db.scalar(
+            select(CreationThread)
+            .where(CreationThread.id == made.world.thread_id)
+            .with_for_update()
+        )
+        kria_runtime._append_sync_event(
+            db,
+            thread,
+            role="assistant",
+            event_type="assistant_response",
+            content="Bunlar olmadan yapayım mı?",
+            payload={"turn_value": "question", "choice_question": question},
+        )
+        db.commit()
+    made.chat.replies.append(made.chat._last_reply())
+    reply = await made.chat.send(
+        "Bunlar olmadan yap",
+        _MainCreator(made.chat.models.main_prompts),
+        option="simpler_version",
+    )
+    _assert_plan_card(made, reply)
+    ask = _scene_ask(made)
+    assert not ask.live and ask.facts[SUPERSEDED_BY_FACT] == SERVER_REMOVAL
+
+
+@pytest.mark.asyncio
+async def test_a_new_version_needs_no_edit_it_can_read(monkeypatch) -> None:
+    """Failure mode 13: every scene placed in the chat then counts as in the video."""
+    made = await _video_with_a_scene(monkeypatch)
+
+    async def too_long(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        raise BriefCoverageError("editor request exceeds 12,000-character limit")
+
+    monkeypatch.setattr(planner, "_load_editor_target", too_long)
+    reply = await _redo(made)
+    _assert_plan_card(made, reply)
+    assert SCENE_LEFT_OUT in reply.content
 
 
 @pytest.mark.asyncio

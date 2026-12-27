@@ -65,7 +65,12 @@ from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS, KriaTurnPlan
 from app.kria.reply_language import current_reply_language, say
 from app.kria.scene_change import SceneChangeBody
 from app.kria.text_trim import trim_at_word
-from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn
+from app.models import (
+    CreationThread,
+    CreationThreadEvent,
+    CreativeBriefVersion,
+    CreatorAgentTurn,
+)
 from app.services.generated_scenes import generated_scenes_available
 
 log = structlog.get_logger()
@@ -454,6 +459,8 @@ class SceneRemake:
     made: tuple[dict[str, str], ...]
     # The scene asks the chat already answered, taken off the new version's request.
     removals: tuple[BriefUpdate, ...]
+    # Those asks and the ones an earlier new version already took off.
+    answered_ids: frozenset[str] = frozenset()
 
     @property
     def removed_ids(self) -> frozenset[str]:
@@ -489,17 +496,38 @@ class SceneRemake:
         )
 
 
-async def _scene_only_turns(db: AsyncSession, thread_id: uuid.UUID) -> frozenset[str]:
-    """The turns whose whole answer was starting scene asks (`SceneTurn.plan`). A turn that also
-    did or refused something else carries ``scene_reply`` (`SceneTurn.carry`) and is left out:
-    which of its requirements is the scene is not known."""
+async def _answered_scene_asks(
+    db: AsyncSession, thread_id: uuid.UUID, brief: CreativeBrief
+) -> frozenset[str]:
+    """The requirements that are scene asks the chat answered: recorded by a turn whose whole
+    answer was starting scene asks (`SceneTurn.plan`), and by no other turn. A turn that also did
+    or refused something else carries ``scene_reply`` (`SceneTurn.carry`) or a picture request and
+    is left out: which of its requirements is the scene is not known. An older ask such a turn
+    reworded is hers from before the scene, so it stays too."""
     rows = await db.execute(
         select(CreatorAgentTurn.id, CreatorAgentTurn.plan_json).where(
             CreatorAgentTurn.thread_id == thread_id,
             func.jsonb_typeof(CreatorAgentTurn.plan_json["scene_actions"]) == "array",
         )
     )
-    return frozenset(str(turn_id) for turn_id, plan in rows if not plan.get("scene_reply"))
+    turns = {
+        str(turn_id)
+        for turn_id, plan in rows
+        if not plan.get("scene_reply") and not plan.get("visual_request")
+    }
+    asks = {req.id for req in brief.requirements if req.source_turn_id in turns}
+    if not asks:
+        return frozenset()
+    versions = await db.scalars(
+        select(CreativeBriefVersion.requirements).where(CreativeBriefVersion.thread_id == thread_id)
+    )
+    older = {
+        row.get("id")
+        for requirements in versions
+        for row in requirements
+        if isinstance(row, dict) and row.get("source_turn_id") not in turns
+    }
+    return frozenset(asks - older)
 
 
 async def for_remake(
@@ -520,14 +548,17 @@ async def for_remake(
     if thread is None or not generated_scenes_available(getattr(thread, "creator_id", None)):
         return None
     rows = _shown_rows((thread.state or {}).get(scene_set.STATE_KEY) or {})
-    live = brief.live() if brief is not None else []
-    turns = await _scene_only_turns(db, thread_id) if live else frozenset()
+    asks = (
+        await _answered_scene_asks(db, thread_id, brief)
+        if brief is not None and brief.requirements
+        else frozenset()
+    )
     removals = tuple(
         BriefUpdate(
             operation="remove", target_requirement_id=req.id, expected_version=brief.version
         )
-        for req in live
-        if req.source_turn_id in turns
+        for req in (brief.live() if brief is not None else ())
+        if req.id in asks
     )
     if rows:
         variant = await load_variant()
@@ -544,7 +575,7 @@ async def for_remake(
         {"title": str(row["title"])[:120], "shows": str(row["prompt"])[:300]}
         for row in rows.values()
     ]
-    return SceneRemake(made=tuple(made[:MAX_REMAKE_SCENES]), removals=removals)
+    return SceneRemake(made=tuple(made[:MAX_REMAKE_SCENES]), removals=removals, answered_ids=asks)
 
 
 # -- after the commit ------------------------------------------------------------------------------

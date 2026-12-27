@@ -2051,9 +2051,10 @@ def _without_tap_removals(planned: PlannedKriaTurn, snapshot: Mapping[str, Any])
     the tight pauses, the five labels and the "comment REPO" ending were dropped although the
     card could only leave out the cards, and nothing ever said "left out". What the tap leaves
     out is the card's list, applied by the server (`_simpler_version_consent`); every other
-    update stays, so a restatement (KRI-1113) or a new ask still decides the consent.
+    update stays, so a restatement (KRI-1113) or a new ask still decides the consent. So does a
+    remove that is the server's own (KRI-1864: the scene asks a new version is made without).
     """
-    removals = [u.target_requirement_id for u in planned.brief_updates if u.operation == "remove"]
+    removals = [u.target_requirement_id for u in planned.stated_updates if u.operation == "remove"]
     if not removals:
         return planned
     try:
@@ -2100,7 +2101,9 @@ def _without_tap_removals(planned: PlannedKriaTurn, snapshot: Mapping[str, Any])
         }
     return replace(
         planned,
-        brief_updates=tuple(u for u in planned.brief_updates if u.operation != "remove"),
+        brief_updates=tuple(
+            u for u in planned.brief_updates if u.target_requirement_id not in removals
+        ),
         brief_coverage=coverage,
     )
 
@@ -2195,7 +2198,7 @@ def _consented_policy_simplification(
         # a request it never answered. A plan that only restates the asks already saved (the
         # model often repeats them beside an "Evet") changes nothing the card was offered on.
         if offered != (latest.version if latest is not None else 0) or not _restates_live_asks(
-            latest, planned.brief_updates
+            latest, planned.stated_updates
         ):
             return None
     simplified = simplified_strategy(manifest, strategy) if manifest is not None else None
@@ -3291,8 +3294,13 @@ def _complete_draft_turn(
             if consented is not None:
                 simplified, simplified_notices = consented
                 # Its brief updates only restate saved asks (`_restates_live_asks`): saving
-                # them would add a second copy of an ask, so the brief stays as the card saw it.
-                effective_brief_updates = ()
+                # them would add a second copy of an ask, so the brief stays as the card saw it,
+                # less the asks the server itself took off (KRI-1864).
+                effective_brief_updates = tuple(
+                    update
+                    for update in planned.brief_updates
+                    if update not in planned.stated_updates
+                )
                 document = document.model_copy(update={"strategy": simplified})
                 snapshot, snapshot_hash = canonical_snapshot(document)
                 added = [n for n in simplified_notices if n not in planned.policy_notices]
@@ -4126,7 +4134,7 @@ def _complete_draft_turn(
                 # except a restatement of exactly what is being left out (KRI-1113).
                 and all(
                     update.operation == "change" and update.target_requirement_id in unmet_ids
-                    for update in planned.brief_updates
+                    for update in planned.stated_updates
                 )
                 and not (readiness_report or {}).get("policy_problem")
             )

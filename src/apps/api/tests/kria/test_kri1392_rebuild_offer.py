@@ -132,6 +132,22 @@ async def test_the_word_right_after_an_undo_is_the_copilots_to_read(monkeypatch)
     copilot.assert_awaited_once()
 
 
+async def test_the_word_after_an_undo_read_as_a_rebuild_is_explained_too(monkeypatch) -> None:
+    """KRI-1864: the extractor says "rebuild", so the Main Creator plans it and must not ask
+    "redo what?" about the bare word either."""
+    db, item, creator_id, copilot, runs = _wire(
+        monkeypatch,
+        brief_on=True,
+        last_reply="I undid my last change (Colour on the title).",
+        reply_kind="draft_applied",
+    )
+    read = SimpleNamespace(brief_updates=[], request_scope="rebuild", clarification=None)
+    monkeypatch.setattr(planner, "_call_brief_extractor", AsyncMock(return_value=read))
+    await _ask(db, item, creator_id, "redo")
+    assert runs and all(run.fresh_version for run in runs)
+    copilot.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "message", ["start over", "make the font different", "Mach das Video komplett neu"]
 )

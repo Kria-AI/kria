@@ -376,15 +376,23 @@ production the Main Creator read the old scene ask as missing footage and asked 
   it asks for no upload, claims nothing about scenes and leaves them out of its plan. An upload ask
   it still answers with is looked at once more.
 - **The answered scene asks come off the request.** An ask is linked by turn, never by its words: a
-  requirement recorded by a turn whose whole answer was starting scene asks (`scene_actions` with
-  no `scene_reply`). They are removed as the server's own removal, and only when a new version is
-  drafted: a turn that ends in a question leaves them.
+  requirement only ever recorded by turns whose whole answer was starting scene asks
+  (`scene_actions` with no `scene_reply` and no picture request). They are removed as the server's
+  own removal, and only by a turn that plans a new version: a question from the Main Creator leaves
+  them. A plan held at approval has already taken them off. The clip planner, which reads her
+  messages, does not look for them among her clips either.
 - **One sentence on the plan** (`scene_reply`): the scene is not in this version, is still in her
   Visuals and can be put back; or, with no scene in the video now, that she can ask again.
 
-Not covered: a message that asked for a scene AND something else. Its requirements all stay, because
-which one is the scene is not known, so the new version is held on the scene ask as before. Keeping
-a placed scene in the new version is an open product question.
+Not covered:
+
+- A message that asked for a scene AND something else, and a scene change that started nothing
+  ("still being changed"). Their requirements all stay, because which one is the scene is not known
+  or nothing answered it, so the new version can still be held on them.
+- An ask beside the scene that the edit model neither did nor reported. The turn reads as scenes
+  only, so that ask comes off with the scene.
+
+Keeping a placed scene in the new version is an open product question.
 
 ## The iPhone card (KRI-1711)
 

@@ -232,7 +232,7 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   quotes ("redo", "yeniden yap", "nochmal") as the whole message re-plans in any
   chat with a video, offered or not (KRI-1864). One exception: when the newest
   change is an undo, the word may mean the undone change, so the model reads it
-  and any reply that is not a plan names the word again. The Main Creator is told
+  and its question or refusal names the word again. The Main Creator is told
   what the bare word means (`fresh_version`), and a question it answers with is
   looked at once more. Any other message on an editor target that cannot be
   opened never re-plans, and its reply carries the same offer. Evidence:

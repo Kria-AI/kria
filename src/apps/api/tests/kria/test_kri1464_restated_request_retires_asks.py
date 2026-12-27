@@ -419,6 +419,20 @@ def test_f4_a_server_waiver_retires_nothing() -> None:
     assert _ids(without_withdrawn_clip_asks(intents, asks)) == _ids(intents)
 
 
+def test_f4_a_scene_kria_made_is_not_looked_for_among_her_clips() -> None:
+    """KRI-1864: the one server removal that does retire a clip: the ask was for a scene, and
+    her own message still says it."""
+    data = copy.deepcopy(CASE["brief"])
+    for req in data["requirements"]:
+        if req["id"] in {"r3", "r8", "r9"}:
+            req["facts"] = {**req["facts"], "superseded_by": "server"}
+    brief = CreativeBrief.model_validate(data)
+    intents = _intents(*CASE["inventory_2151"])
+    asks = withdrawn_clip_asks(brief, answered_ids={"r3", "r8", "r9"})
+    left = _ids(without_withdrawn_clip_asks(intents, asks))
+    assert left != _ids(intents) and not set(left) & set(WITHDRAWN)
+
+
 def test_f6_f7_a_leave_out_and_a_near_miss_are_kept() -> None:
     intents = _intents(
         # F6: a leave-out for the withdrawn clip stays (dropping it would put the clip back).
