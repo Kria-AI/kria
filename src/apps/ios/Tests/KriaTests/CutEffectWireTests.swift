@@ -95,7 +95,8 @@ final class CutEffectWireTests: XCTestCase {
         XCTAssertEqual(making.takes.map(\.state), [.making])
         XCTAssertNil(making.usable(making.takes.first?.id))
 
-        let ready = try XCTUnwrap(try await step("list") { try await api.transitions(itemID: "item") }.first)
+        let listed = try await step("list") { try await api.transitions(itemID: "item") }
+        let ready = try XCTUnwrap(listed.first)
         let take = try XCTUnwrap(ready.usable(ready.takes.first?.id))
         XCTAssertFalse(ready.pending)
         XCTAssertNil(ready.activeTakeID, "a finished version waits until it is used")
