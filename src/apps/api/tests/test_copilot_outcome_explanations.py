@@ -2,7 +2,9 @@
 
 import pytest
 
-from app.agents.edit_copilot import EditCopilotOutput
+from app.agents.edit_copilot import CORRECTION_NO_UNDO, EditCopilotOutput
+from app.config import settings
+from app.kria.reply_language import reply_language_for
 from app.routes._copilot import _honest_outcome
 
 
@@ -151,3 +153,32 @@ def test_unsupported_overlay_display_ask_names_the_real_limit() -> None:
     assert other == "That kind of edit isn't available for this draft yet."
     assert is_overlay_display_ask("switch between the overlays full-screen")
     assert not is_overlay_display_ask("make the captions full screen")
+
+
+@pytest.mark.parametrize(
+    ("language", "kept", "recover"),
+    [
+        ("en", "your own edits included", "Tell me what to put back and what to change"),
+        ("tr", "senin düzenlemelerin dahil", "Neyi eski haline getireyim, neyi değiştireyim"),
+        ("de", "auch deine eigenen Änderungen", "Sag mir, was ich zurücksetzen und was ich ändern"),
+    ],
+)
+def test_a_correction_without_undo_says_hand_edits_are_kept_and_how_to_go_on(
+    monkeypatch: pytest.MonkeyPatch, language: str, kept: str, recover: str
+) -> None:
+    """KRI-1848: the reply never points to the editor's Undo here. That Undo goes back one step at
+    a time, so it would take the creator's newer hand edits before the change they rejected."""
+    output = EditCopilotOutput(
+        intent="edit",
+        ops=[],
+        confidence=0.9,
+        reply="Done.",
+        rejection_reasons=[{"op": "bundle", "reason": CORRECTION_NO_UNDO, "detail": "x"}],
+    )
+
+    monkeypatch.setattr(settings, "kria_german_replies_enabled", True)  # on in production
+    with reply_language_for(language):
+        outcome, response = _honest_outcome(output, [])
+
+    assert outcome == "failed"
+    assert kept in response and recover in response, response

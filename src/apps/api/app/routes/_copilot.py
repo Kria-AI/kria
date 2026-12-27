@@ -328,13 +328,13 @@ def _honest_outcome(
         return outcome, say(
             en=(
                 "I can't undo my last change from chat right now, so I left everything as it "
-                "was and didn't make the new change either. Tell me exactly what to change and "
-                "I'll do just that."
+                "was, your own edits included, and didn't make the new change either. Tell me "
+                "what to put back and what to change, and I'll do just that."
             ),
             tr=(
-                "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi "
-                "bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; "
-                "yalnızca onu yapayım."
+                "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden senin düzenlemelerin "
+                "dahil her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi eski "
+                "haline getireyim, neyi değiştireyim, söyle; yalnızca onları yapayım."
             ),
         )
     if outcome == "failed" and any(item.get("reason") == CORRECTION_INCOMPLETE for item in reasons):

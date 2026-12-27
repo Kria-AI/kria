@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.114.0] - 2026-12-26
+
+### Fixed
+- fix(api): deleting one of several added visuals saves instead of answering 500 (KRI-1771) (#2935) <!-- release-pr: 2935 -->
+
+## [0.92.113.0] - 2026-12-26
+
+### Changed
+- fix(ios): a chat edit reaches the open Editor after a lost read (KRI-1926) (#2933) <!-- release-pr: 2933 -->
+
+## [0.92.112.0] - 2026-12-26
+
+### Changed
+- fix(ios): the Editor splits a Talking video's captions like the finished video (KRI-1925) (#2932) <!-- release-pr: 2932 -->
+
+## [0.92.111.0] - 2026-12-26
+
+### Fixed
+- fix(ios): failed uploads keep their place in the chat after a relaunch (KRI-1924) (#2927) <!-- release-pr: 2927 -->
+
+## [0.92.110.0] - 2026-12-26
+
+### Changed
+- fix(editor-chat): a correction Kria can't undo says hand edits are kept and how to go on (KRI-1848) (#2929) <!-- release-pr: 2929 -->
+
+## [0.92.109.0] - 2026-12-26
+
+### Changed
+- fix(editor-chat): "no, not that, do X" undoes the last change on a Montage too (KRI-1848) (#2928) <!-- release-pr: 2928 -->
+
 ## [0.92.108.0] - 2026-12-26
 
 ### Changed

@@ -246,6 +246,19 @@ VisualBlock = Annotated[MontageBlock | TextCardBlock | MediaBlock, Field(discrim
 _VISUAL_BLOCK_LIST = TypeAdapter(list[VisualBlock])
 
 
+def parse_visual_blocks(raw: list[dict] | list[VisualBlock]) -> list[VisualBlock]:
+    """Strict read of stored or posted rows; raises ``ValueError`` on an invalid one.
+
+    ``VisualBlock`` is a union alias, not a model class, so it has no ``model_validate``.
+    """
+    return _VISUAL_BLOCK_LIST.validate_python(raw)
+
+
+def visual_block_rows(blocks: list[VisualBlock]) -> list[dict]:
+    """The plain JSON rows a variant stores."""
+    return [block.model_dump(by_alias=True, exclude_none=True) for block in blocks]
+
+
 def coerce_visual_blocks(raw: list[dict] | None) -> list[VisualBlock]:
     """Best-effort read/render coercion; invalid legacy entries are dropped."""
     if not raw:
@@ -263,7 +276,7 @@ def validate_visual_blocks(raw: list[dict] | list[VisualBlock], *, duration_s: f
     """Strict user/agent write validation, including bounds and overlap."""
     if len(raw) > MAX_VISUAL_BLOCKS:
         raise ValueError(f"Maximum {MAX_VISUAL_BLOCKS} visual blocks allowed")
-    blocks = _VISUAL_BLOCK_LIST.validate_python(raw)
+    blocks = parse_visual_blocks(raw)
     ordered_structured = sorted(
         (block for block in blocks if not isinstance(block, MediaBlock)),
         key=lambda block: (block.start_s, block.end_s, block.id),
@@ -280,7 +293,7 @@ def validate_visual_blocks(raw: list[dict] | list[VisualBlock], *, duration_s: f
         if block.start_s < previous_end - _FRAME_TOLERANCE_S:
             raise ValueError("structured visual blocks may not overlap")
         previous_end = block.end_s
-    return [block.model_dump(by_alias=True, exclude_none=True) for block in blocks]
+    return visual_block_rows(blocks)
 
 
 def validate_visual_block_text_links(blocks: list[dict], text_elements: list[dict]) -> None:
