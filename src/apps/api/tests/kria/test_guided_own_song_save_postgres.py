@@ -57,6 +57,7 @@ def own_song_world(
     song_mode: str = "background",
     song_start: float = 0.0,
     durations: tuple[float, ...] = DURATIONS,
+    broll: tuple[int, ...] = (),
 ) -> Iterator[Any]:
     """A Montage with her own song, saved from the phone; ``song_mode="lipsync"`` pins each clip
     as a take filmed to the song."""
@@ -88,7 +89,13 @@ def own_song_world(
         return store.metadata(path)
 
     monkeypatch.setattr(storage, "object_metadata", metadata)
-    montage._pin(built.edit, durations=durations, song_start=song_start, song_mode=song_mode)
+    montage._pin(
+        built.edit,
+        durations=durations,
+        song_start=song_start,
+        song_mode=song_mode,
+        broll=broll,
+    )
     with sync_session() as db:
         job = db.get(Job, built.edit.job_id)
         guided = job.assembly_plan["guided_edit"]

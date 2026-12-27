@@ -112,13 +112,14 @@ def _montage(
     durations: tuple[float, ...] = (2.0, 2.5, 2.0),
     song_start: float | None = None,
     song_mode: str = "background",
+    broll: tuple[int, ...] = (),
     contract: bool = False,
 ) -> dict[str, Any]:
     """The edit as the unified montage leaves it: a ``fast_montage`` approval of silent clips,
     the guided plan, the receipt and the pinned phone recipe (her song as the bed when
     ``song_start`` is set; her bound render contract, which pins the clip order and the
     length, with ``contract``). ``song_mode="lipsync"`` pins every clip as a take filmed to
-    the song where it plays."""
+    the song where it plays, except the clips at ``broll``."""
     from app.kria.device_render import make_device_request
     from app.kria.media_sources import OriginalMediaDescriptor
     from app.pipeline.guided_story import GuidedStoryExecutionPlan, compile_execution_plan
@@ -169,7 +170,8 @@ def _montage(
             starts = [sum(durations[:i]) for i in range(len(durations))]
             takes = {
                 ref.media_id: UserSongTake(delta_s=round(song_start + start - 1.0, 6))
-                for ref, start in zip(refs, starts, strict=True)
+                for i, (ref, start) in enumerate(zip(refs, starts, strict=True))
+                if i not in broll
             }
         extra["user_song"] = UserSongPlan(
             mode=song_mode,

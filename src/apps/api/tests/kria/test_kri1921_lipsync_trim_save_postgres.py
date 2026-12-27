@@ -76,8 +76,8 @@ def song_clip_start(world: Any) -> float:
     return clip.source_start
 
 
-def sync_errors(world: Any) -> list[float]:
-    """How far each take in the video is off the song it was filmed to."""
+def sync_errors(world: Any, deltas: dict[int, float] = DELTAS) -> list[float]:
+    """How far each take in the video is off the song it was filmed to (B-roll has no delta)."""
     with sync_session() as db:
         recipe = device_status(db.get(Job, world.edit.job_id), montage.VARIANT).request.recipe
     window = song_clip_start(world)
@@ -86,17 +86,27 @@ def sync_errors(world: Any) -> list[float]:
         lipsync_sync_error_s(
             output_start_s=c.timeline_start,
             source_start_s=c.source_start,
-            delta_s=DELTAS[int(c.source_asset_id.rsplit("-", 1)[1])],
+            delta_s=deltas[index],
             window_start_s=window,
         )
         for c in story.clips
+        if (index := int(c.source_asset_id.rsplit("-", 1)[1])) in deltas
     ]
 
 
-def saved_and_in_sync(world: Any, kept: list[dict[str, Any]], *, start: float) -> None:
+def saved_and_in_sync(
+    world: Any,
+    kept: list[dict[str, Any]],
+    *,
+    start: float,
+    deltas: dict[int, float] = DELTAS,
+) -> None:
+    """The draft, the reopened editor and the video hold ``kept``; every take is on the song,
+    which starts at ``start`` and stops with the video."""
     own.check(world, kept)
-    errors = sync_errors(world)
-    assert len(errors) == len(kept) and max(errors) <= 0.002, errors
+    errors = sync_errors(world, deltas)
+    takes = [row for row in kept if row["clip_index"] in deltas]
+    assert len(errors) == len(takes) and max(errors) <= 0.002, errors
     assert song_clip_start(world) == pytest.approx(start, abs=0.01)
     song = own.status(world)["user_song"]
     length = sum(duration for _, _, duration in own.picture(kept))
@@ -157,3 +167,119 @@ def test_10_the_next_save_builds_on_the_trim(lipsync):
     answer = own.send(lipsync, **trimmed(reopened, drop=[1]))
     assert answer.status_code == 200, answer.text
     saved_and_in_sync(lipsync, reopened[:1], start=DELTAS[1] + rows[1]["in_s"])
+
+
+# ── Review follow-up: B-roll, reorder, malformed requests ─────────────────────────────────
+# Added after the fix. Which of these failed on the fixed code is noted in the review doc.
+
+BROLL = (1,)
+BROLL_DURATIONS = (4.0, 3.5, 4.5, 3.0)
+BROLL_STARTS = [sum(BROLL_DURATIONS[:i]) for i in range(len(BROLL_DURATIONS))]
+BROLL_DELTAS = {
+    i: SONG_START + start - 1.0 for i, start in enumerate(BROLL_STARTS) if i not in BROLL
+}
+
+
+@pytest.fixture
+def with_broll(monkeypatch):  # noqa: ANN001, ANN201
+    with own.own_song_world(
+        monkeypatch,
+        song_mode="lipsync",
+        song_start=SONG_START,
+        durations=BROLL_DURATIONS,
+        broll=BROLL,
+    ) as built:
+        yield built
+
+
+def refused(answer: Any, status: int, words: str) -> None:
+    """The Save was refused with this status and reason."""
+    assert answer.status_code == status, answer.text
+    assert words in answer.text
+
+
+def snapshot(world: Any) -> tuple[Any, Any]:
+    return phone.variant(world), phone.read(world)
+
+
+@pytest.mark.parametrize(
+    ("drop", "kept_ids", "first"),
+    [
+        ([0], ["cut-1", "cut-2", "cut-3"], 1),  # B-roll now opens the video
+        ([0, 1], ["cut-2", "cut-3"], 2),  # the opening take and the B-roll after it
+        ([3], ["cut-0", "cut-1", "cut-2"], 0),  # the end: the song keeps its start
+    ],
+    ids=["start-to-broll", "start-past-broll", "end"],
+)
+def test_11_a_trim_with_broll_keeps_every_take_on_the_song(with_broll, drop, kept_ids, first):
+    rows = own.opened(with_broll)
+    answer = own.send(with_broll, **trimmed(rows, drop=drop))
+    assert answer.status_code == 200, answer.text
+    kept = [row for i, row in enumerate(rows) if i not in drop]
+    assert own.named(kept) == kept_ids
+    saved_and_in_sync(with_broll, kept, start=SONG_START + BROLL_STARTS[first], deltas=BROLL_DELTAS)
+
+
+def test_12_a_trim_and_a_reorder_in_one_save_is_refused_like_a_reorder(lipsync):
+    """A lip-sync reorder takes the takes off the song, so the take resync refuses it with
+    or without a trim; the trim must not let it through."""
+    rows = own.opened(lipsync)
+    before = snapshot(lipsync)
+    save = trimmed(rows, drop=[0])
+    save["timeline_slots"] = [rows[2], rows[1], {**rows[0], "removed": True}]
+    answer = own.send(lipsync, **save)
+    refused(answer, 422, "unsupported_phone_edit")
+    assert snapshot(lipsync) == before
+    assert own.named(own.opened(lipsync)) == own.named(rows)
+
+
+def test_13a_a_deletion_the_saved_timeline_does_not_hold_is_refused(lipsync):
+    rows = own.opened(lipsync)
+    before = snapshot(lipsync)
+    save = trimmed(rows, drop=[0])
+    save["deletions"].append({"kind": "clip", "id": "cut-unknown"})
+    refused(own.send(lipsync, **save), 422, REFUSED)
+    assert snapshot(lipsync) == before
+
+
+def test_13b_a_duplicate_deletion_is_refused(lipsync):
+    rows = own.opened(lipsync)
+    before = snapshot(lipsync)
+    save = trimmed(rows, drop=[0])
+    save["deletions"] = save["deletions"] * 2
+    refused(own.send(lipsync, **save), 409, "deletion_target_stale")
+    assert snapshot(lipsync) == before
+
+
+def test_13c_a_deletion_wins_over_its_row_still_sent_as_kept(lipsync):
+    """The shared deletion contract writes the tombstone itself (``apply_editor_deletions``),
+    so the named clip goes and the song follows, exactly as for the phone's own payload."""
+    rows = own.opened(lipsync)
+    answer = own.send(
+        lipsync, timeline_slots=rows, deletions=[{"kind": "clip", "id": rows[0]["slot_id"]}]
+    )
+    assert answer.status_code == 200, answer.text
+    assert own.named(own.opened(lipsync)) == ["cut-1", "cut-2"]
+    saved_and_in_sync(lipsync, rows[1:], start=DELTAS[1] + rows[1]["in_s"])
+
+
+def test_13d_a_tombstone_without_a_deletion_drops_the_clip_on_the_guided_path(lipsync):
+    """No deletion means no authored switch: the guided Save drops the row (KRI-561 sends the
+    trim this way) and the song follows."""
+    rows = own.opened(lipsync)
+    answer = own.send(lipsync, timeline_slots=[rows[1], rows[2], {**rows[0], "removed": True}])
+    assert answer.status_code == 200, answer.text
+    assert own.named(own.opened(lipsync)) == ["cut-1", "cut-2"]
+    saved_and_in_sync(lipsync, rows[1:], start=DELTAS[1] + rows[1]["in_s"])
+
+
+def test_13e_deleting_every_clip_with_tombstones_and_without_is_refused(lipsync):
+    rows = own.opened(lipsync)
+    before = snapshot(lipsync)
+    everything = [{"kind": "clip", "id": row["slot_id"]} for row in rows]
+    for save in (
+        trimmed(rows, drop=[0, 1, 2]),
+        {"timeline_slots": rows, "deletions": everything},
+    ):
+        refused(own.send(lipsync, **save), 422, REFUSED)
+        assert snapshot(lipsync) == before

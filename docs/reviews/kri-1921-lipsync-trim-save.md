@@ -50,8 +50,51 @@ is still refused with the same message.
 9. A lip-sync Save that deletes every clip is let through.
 10. The next Save, made from what the editor reopened, fails or brings the clip back.
 
+## Review follow-up: more ways it could fail (written before the tests)
+
+Each case checks the kept clip ids, in order, in the draft and the reopened editor, and the song
+alignment: every take within 2 ms, the song start, and the song ending with the video. A refused
+Save must change nothing.
+
+11. B-roll is present. B-roll cuts don't vote on the song start, so:
+    - a start trim that leaves B-roll as the opener puts the song on the wrong start;
+    - a start trim that drops a take and the B-roll after it does the same;
+    - an end trim moves the start.
+12. A trim plus a reorder in one Save. A lip-sync reorder is already refused by the take resync
+    (`unsupported_phone_edit`, "starts before it was filmed"), because it takes the takes off
+    the song. The trim must not let a reorder through, or let it take a middle clip with it.
+13. Malformed requests:
+    - a. A deletion id that is not in the saved timeline saves, or saves the rest of the trim.
+    - b. A duplicate deletion id saves twice, or crashes.
+    - c. A deletion whose row is still sent as kept (no tombstone) crashes, or keeps the clip
+      while the song moves.
+    - d. A tombstone without a deletion crashes, or drops the clip with the song off sync.
+    - e. Deleting everything saves, with or without tombstones.
+
+### What the follow-up tests found
+
+They were written after the fix. **All of them pass on the fixed code, and no code changed for
+them.** Against `origin/main` without the fix, 11 (3 cases), 12, 13b and 13c fail: the route
+answers the own-song 422 before it gets to the reorder refusal, the 409 for a duplicate, or the
+trim. 13a, 13d and 13e pass there too.
+
+The tests pin the current behaviour, which is the shared deletion contract:
+
+- 12: refused 422 `unsupported_phone_edit`, nothing changed.
+- 13a: refused with the own-song 422, nothing changed. An unknown id is not a song trim.
+- 13b: refused 409 `deletion_target_stale` (`apply_editor_deletions`: "duplicate deletion
+  target"), nothing changed.
+- 13c: saves. The deletion wins: `apply_editor_deletions` writes the tombstone itself, for every
+  editor. The clip goes and the song follows.
+- 13d: saves on the guided path. A tombstone without a deletion never goes to the authored
+  path, so the row is dropped as KRI-561 does, and the song follows. A middle tombstone without
+  a deletion is refused by the take resync, like a reorder.
+- 13e: refused with the own-song 422, nothing changed.
+
+Open question, not changed here (it is on `main` already): on a Montage with a **background**
+own song, a tombstone without a deletion drops a known clip and saves (200). The deliberate
+own-song refusal only looks at explicit `deletions`. This PR does not touch that path.
+
 ## Not covered
 
 - The iPhone check the ticket asks for (no device here).
-- A lip-sync edit that also holds B-roll: B-roll cuts don't vote on the song start, and the trim
-  shape check still applies to them.
