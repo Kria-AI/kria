@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.121.0] - 2026-12-27
+
+### Changed
+- fix(ios): a deleted joke clip takes its sound with it (KRI-1826) (#2936) <!-- release-pr: 2936 -->
+
 ## [0.92.120.0] - 2026-12-27
 
 ### Changed
