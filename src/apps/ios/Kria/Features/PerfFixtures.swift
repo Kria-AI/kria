@@ -586,6 +586,9 @@ extension PerfFixture {
             where key.hasPrefix("generated-card.") || key.hasPrefix("generated-overlays.") {
                 UserDefaults.standard.removeObject(forKey: key)
             }
+            // The chat the last run had open: the app reopens it, so this launch would start in that run's chat instead
+            // of the account's newest one (KRI-1841: a test that ends in Chat 2 then failed every run after its first).
+            UserDefaults.standard.removeObject(forKey: AppModel.lastProjectDefaultsKey)
             // A turn the last run left waiting would keep this launch "thinking" (cards and Add media stay shut) until
             // a reply with its id arrives, which a fresh fixture server never sends. Opt in: other tests relaunch on it.
             if ProcessInfo.processInfo.arguments.contains("-reset-chat-drafts") {

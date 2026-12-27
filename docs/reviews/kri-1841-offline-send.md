@@ -132,3 +132,26 @@ The ways it could fail, each with its test in `ChatSendDispatcherTests`:
 Regression B, "another chat sends while one waits", is still not root-caused. Its proof is the UI test
 itself: Chat 2 sends while Chat 1 waits, and Chat 1's message appears exactly once (`firstSent.count == 1`).
 It has to pass on the full iPhone run.
+
+### Regression B, root cause (2026-12-27)
+
+The app was right and the test started in the wrong chat. The workspace remembers the chat open last
+(`kria.workspace.last-project-id`) and reopens it at launch. `-perf-reset` cleared the seeded chats, their drafts and
+their stored sends, but not that key. The test ends in Chat 2, so the next launch on the same simulator opened Chat 2:
+the message that waits for the connection was written there, "open Chat 2" stayed in the same chat, and Send was off
+because that chat did have a message waiting. Chat 1 then had no message and no Retry.
+
+#2696's run 51834342447 (ui-2) shows each step. Attempt 1 failed only on a late read of the typed text (the message it
+then sent was whole) and passed every later step, ending in Chat 2. Attempts 2 and 3 failed at Send in Chat 2 and at the
+missing message in Chat 1, with no Retry button there. So one harmless miss made the retries fail.
+
+Failure modes, before the change:
+- a reset launch opens the last run's chat, so the test writes in the wrong one -> `-perf-reset` forgets the key, and
+  the test first checks that Chat 1 is on screen
+- the typed text arrives after `typeText` returns -> the helper waits up to 5 s for the whole text, then compares it
+- the waiting message goes twice, or into the other chat -> the test counts both messages in both chats after both sends:
+  one in its own chat, none in the other
+- a relaunch that must keep the open chat loses it -> those launches do not pass `-perf-reset`
+  (`testUnconfirmedSubmissionSurvivesAppRelaunch`)
+
+No app behaviour changes: `PerfFixtures` runs only in UI-test launches.
