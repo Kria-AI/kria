@@ -88,7 +88,8 @@ def speech_overlay(world, card, take) -> dict:  # noqa: ANN001
 
 
 def title_rows(world) -> dict[str, list[dict]]:  # noqa: ANN001
-    line = {"role": "generative_intro", "start_s": 0.4, "end_s": 2.9, "x_frac": 0.5}
+    line = {"role": "generative_intro", "start_s": 0.4, "end_s": 2.9}
+    line |= {"position": "custom", "x_frac": 0.5}
     return {
         "text_elements": [
             {**line, "id": "title-1", "text": "Lizbon", "y_frac": 0.3, "size_px": 110},
@@ -679,7 +680,9 @@ def test_14_two_moments_cannot_name_the_same_row(moments):
     assert "effect_group_invalid" in answer.text
 
 
-@pytest.mark.parametrize("start", ["soon", True, float("nan"), None])
+@pytest.mark.parametrize(
+    "start", ["soon", True, float("nan"), None, float("inf"), 10**400, -1, 86_401]
+)
 def test_a_time_that_is_no_number_leaves_the_record_as_it_was(start):
     group = {
         "id": "g",
@@ -699,6 +702,67 @@ def test_a_time_that_is_no_number_leaves_the_record_as_it_was(start):
 
 
 # ── Takes ───────────────────────────────────────────────────────────────────────
+
+
+def _full(world) -> list[dict]:  # noqa: ANN001
+    """A list with no room left, over the moment's own take."""
+    own = world.goals
+    more = [{**own, "id": f"old-{n}", "asset_id": f"visual-{n}"} for n in range(39)]
+    return [own, *more]
+
+
+@pytest.mark.parametrize("gone", ["dropped from a full list", "its Visual was deleted"])
+def test_a_phone_with_an_older_copy_still_saves_when_a_take_is_gone(moments, gone):
+    world = moments
+    second = phone_take(world)
+    stored = _full(world) if gone == "dropped from a full list" else [world.goals]
+    if gone == "its Visual was deleted":
+        assert phone.delete_visual(world, second["asset_id"]).status_code < 300
+    _store_takes(world, stored)
+    old = groups(world)["goals"]
+    for state in ("rejected", "accepted"):
+        sent = [{**old, "takes": [*old["takes"][:39], {**second, "state": state}]}]
+        sent += [group for key, group in groups(world).items() if key != "goals"]
+        answer = phone.save_edit(world, effect_groups=sent)
+        assert answer.status_code == 200, answer.text
+        assert by_id(phone.variant(world)["effect_groups"])["goals"]["takes"] == old["takes"]
+
+
+def test_a_foreign_take_is_still_refused_when_the_list_is_full(moments):
+    world = moments
+    _store_takes(world, _full(world))
+    old = groups(world)["goals"]
+    stranger = {**world.goals, "id": str(uuid.uuid4()), "state": "rejected"}
+    answer = phone.save_edit(
+        world, effect_groups=[{**old, "takes": [*old["takes"][:39], stranger]}]
+    )
+    assert answer.status_code == 422, answer.text
+
+
+def phone_take(world) -> dict:  # noqa: ANN001
+    """The receipt of a second finished take for the first moment."""
+    with sync_session() as db:
+        operation = db.get(GeneratedMediaOperation, uuid.UUID(world.goals["id"]))
+        cutaway_id = operation.request_metadata["cutaway"]["id"]
+    known = {row["id"] for row in receipts(world)}
+    world.another(cutaway_id)
+    phone.posters(world)
+    return next(row for row in receipts(world) if row["id"] not in known)
+
+
+def _store_takes(world, listed: list[dict]) -> None:  # noqa: ANN001
+    with sync_session() as db:
+        head = db.scalar(
+            select(CreatorEditDraft).where(
+                CreatorEditDraft.item_id == world.edit.item_id, CreatorEditDraft.is_head.is_(True)
+            )
+        )
+        snapshot = copy.deepcopy(head.snapshot_json)
+        for group in effect_groups.payload_groups(snapshot["editor_payload"]):
+            if group["id"] == "goals":
+                group["takes"] = listed
+        head.snapshot_json = snapshot
+        db.commit()
 
 
 @pytest.mark.parametrize("state", ["rejected", "accepted"])
@@ -737,8 +801,8 @@ def test_8_every_take_move_is_free_and_undoable(moments):
     world, stored = moments, groups(moments)
     layers = rows(world, stored["goals"])
     world.another(world.every_cutaway()[0]["cutaway_id"])
-    assert phone.undo(world).status_code == 200  # the finished take is a candidate, not the picture
-    assert groups(world) == stored
+    assert groups(world) == stored  # the finished take is a candidate, not the picture
+    assert rows(world, stored["goals"]) == layers
     first = world.goals["id"]
     second = next(
         str(op.id) for op in world.operations() if str(op.id) not in (first, world.opening["id"])
@@ -1015,7 +1079,6 @@ def test_13_a_link_or_a_path_is_refused(moments, address):
 def test_15_accepted_takes_keep_their_files_and_a_rejected_one_does_not(moments):
     world = moments
     world.another(world.every_cutaway()[0]["cutaway_id"])
-    phone.undo(world)
     by_take = {str(op.id): op for op in world.operations()}
     first = by_take[world.goals["id"]]
     known = {world.goals["id"], world.opening["id"]}

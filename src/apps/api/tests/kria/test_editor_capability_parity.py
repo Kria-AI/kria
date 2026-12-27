@@ -58,6 +58,7 @@ SWIFT_FILES = (
     "NativeEditorSession+CaptionTranslation.swift",
     "NativeEditorSession+IntroStyles.swift",
     "NativeEditorSession+BackgroundBars.swift",
+    "NativeSceneClips.swift",
 )
 _SESSION_DECL = re.compile(r"^extension NativeEditorSession\b", re.M)
 _FUNC = re.compile(

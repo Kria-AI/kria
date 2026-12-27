@@ -235,7 +235,7 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: error)
             return
         }
-        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? ChatCaptionMoveFixture.respond(served) ?? PerfFixture.respond(served) {
+        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? SceneClipUITestFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? ChatCaptionMoveFixture.respond(served) ?? PerfFixture.respond(served) {
             guard let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: perf.status, httpVersion: nil, headerFields: perf.headers.merging(["Content-Type": "application/json"]) { first, _ in first }) else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -316,7 +316,7 @@ enum DeltaCarryFixture {
         var request = original
         request.url = components.url
         request.httpMethod = "GET"
-        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? ChatCaptionMoveFixture.respond(request) ?? PerfFixture.respond(request))
+        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? SceneClipUITestFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? ChatCaptionMoveFixture.respond(request) ?? PerfFixture.respond(request))
             .map { ($0.status, $0.data) } ?? CreationChatFixture.shared.respond(request)
         guard let answer, answer.0 == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: answer.1)

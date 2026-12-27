@@ -567,8 +567,8 @@ one level under the scene and around it (one second silenced is the control that
 
 A phone Montage takes a scene as a clip of its sequence: an opening clip, or a clip between two of
 hers, played whole and silent. Nobody speaks in a Montage, so there are no words to quote: a scene
-is her own prompt made into a clip. This is the server half. It is dark for every build until an
-iPhone editor shows a scene clip (the contract below). Code: `app/services/scene_clips.py` (where,
+is her own prompt made into a clip. It is dark for every build until the gate opens for an iPhone
+build that shows a scene clip (the contract below, met by KRI-1741). Code: `app/services/scene_clips.py` (where,
 how long, identity, admission), `scene_host.py` (the host), `scene_placement.place_clip` (the
 draft), `add_scene_clip` in `app/agents/editor_ops_v2/scene_segments.py` (the op).
 
@@ -648,17 +648,17 @@ draft), `add_scene_clip` in `app/agents/editor_ops_v2/scene_segments.py` (the op
 4. **Resize behaviour.** None: a scene slot is never cut, trimmed, retimed or held (a Save is a 422
    `length_changed` beyond one 30 fps frame; chat is refused). Moving the whole clip is allowed.
 5. **Undo.** One draft revision per add and per remove; removing closes the gap.
-6. **Preview/render parity.** The export is proven (`--mode montage`: order, cut frames on beats,
-   the song under the scenes). The iPhone editor's preview is not, which is why the gate is 999.
+6. **Preview/render parity.** `--mode montage` holds the export and the editor's preview, before and
+   after the Save, to one check: order, cut frames on beats, the song under the scenes.
 
-### What the iPhone editor must do before the gate opens
+### What the iPhone editor does before the gate opens (KRI-1741)
 
-`scene_clips_min_client_protocol` stays at 999 until one iPhone build does all of this, names
-`sceneClips`, and takes its protocol with `scripts/bump-protocol.py scene-clips --config-field
+The iPhone half is `NativeSceneClips.swift`, `SceneSetCoordinator.openNew` and the `clip` row mode
+of `docs/pipelines/scene-sets.md`. `scene_clips_min_client_protocol` stays at 999 until the build
+that does all of this and names `sceneClips` takes its protocol with `scripts/bump-protocol.py scene-clips --config-field
 scene_clips_min_client_protocol`:
 
-1. **A video clip of its own length.** Today the timeline lane treats an admitted `.visual` source
-   as a 3 s photo (`NativeEditorSession.swift`). A slot whose `slot_id` is `scene-<asset id>`
+1. **A video clip of its own length.** A slot whose `slot_id` is `scene-<asset id>`
    (the draft row and, after a Save, the revision's `segment_id`; its source is `lane: "asset"`,
    `kind: "video"`) must be a video clip of the source's `duration_s`, from 0, at rate 1. That id
    is the only scene signal the editor read carries today: the generated pool that lists
@@ -671,7 +671,8 @@ scene_clips_min_client_protocol`:
 4. **Undo and chat remove it.** The editor's Undo steps back the one revision that added it. The
    scene set's Undo (`POST .../undo`) and chat's `remove_clip` take it out.
 5. **An entry point to open a montage scene set.** The server open writes nothing on a Montage (no
-   ideas), so the editor or the chat offers "Add a scene", which calls `POST /scene-sets {set_id}`
+   ideas), so the chat offers "Add a scene" (`chat-add-scene`) once the edit is loaded and its
+   `editor_capabilities.scene_clips` is true. It calls `POST /scene-sets {set_id}`
    (the set opens with `skipped: "no_speech"` and no rows) and lets her write her own prompts.
 6. **Preview equals export.** The editor's preview of the draft shows the scene clip where the
    export plays it (the KRI-1737 preview export pattern).
@@ -696,6 +697,7 @@ scene_clips_min_client_protocol`:
 | M14 | A Save under her bound render contract | The order is re-pinned with the scenes as `asset-<id>`, the length with them | `test_m1_a_save_under_her_render_contract...` |
 | M15 | The gate closes after a scene was placed | Its Save and its Undo still work | `test_m9_a_scene_placed_before_the_gate_closed...` |
 | M16 | A scene past the editor's length limit | `placement_refused` before the design | `test_m2_a_video_at_the_editor_s_length_limit...` |
+| M18 | Chat or a Save puts a transition on a scene clip's edge | A Save is a 422 `scene_hard_cut`; a chat edit that only softens such an edge is refused, one that also changes other clips is taken with the scene's edges left cut; a move cuts the scene's new edges | `test_m18_...` |
 
 All in `tests/routes/test_scene_montage.py` (real routes on Postgres, the designer with the
 provider replayed, the real render task with the FFmpeg ink stand-in, the real draft and Save).
@@ -704,8 +706,7 @@ provider replayed, the real render task with the FFmpeg ink stand-in, the real d
 Not covered: a creator who moved the song's start in an unsaved draft (beats are read from the
 saved revision); scenes made in parallel take `L` for the room as it was when each was designed
 (still whole beats); a scene added from Visuals through the editor's own picker is a plain Visuals
-video, not a scene clip. A scene that is ready but not yet placed does not reserve its room. A
-later chat or Save may put a transition on a scene clip's edges; nothing refuses it. Open product
+video, not a scene clip. A scene that is ready but not yet placed does not reserve its room. Open product
 calls: an opening title anchored at 0 s stays at 0 s and is drawn over an opening scene
 (`test_known_gap_an_opening_title...` pins it; the export evidence has no title); text that spans
 the whole video spans the scenes; song lyrics follow the song and keep playing in the caption
@@ -718,7 +719,14 @@ src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare 
 # then, from src/apps/ios, the cover mode's xcodebuild command with
 # -only-testing:KriaTests/DeviceMontageRenderE2ETests/testLicensedMusicBedReplacesOriginalAudioOnTheIPhone
 src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR
+# the editor's live preview, of the draft and after its Save, against the same checks and controls:
+# -only-testing:KriaTests/SceneClipPreviewE2ETests
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR --video preview-draft.mp4
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR --video preview-saved.mp4
 ```
+
+The journey itself (ask in the chat, the locked clip, a whole move, the Save) is
+`KriaUITests/SceneClipUITests`, against `SceneClipUITestFixture`.
 
 `prepare --mode montage` builds a unified-montage edit of three silent colour clips (4, 5 and 4
 beats long) under her song. The song is a click on every beat of 16 frames (112.5 BPM) over a quiet
