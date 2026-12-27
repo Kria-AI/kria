@@ -5116,7 +5116,8 @@
         "src/apps/api/app/services/loops.py",
         "src/apps/api/tests/fixtures/play_recipe.py",
         "src/apps/api/tests/kria/test_loops_postgres.py",
-        "src/apps/api/tests/kria/test_cut_effects_wire_postgres.py"
+        "src/apps/api/tests/kria/test_cut_effects_wire_postgres.py",
+        "src/apps/api/tests/fixtures/cut_effects_wire.json"
       ]
     },
     {
