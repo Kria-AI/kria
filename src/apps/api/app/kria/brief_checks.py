@@ -2879,7 +2879,7 @@ def _text_style_rows(
     from app.pipeline.canvas import canvas_for_orientation  # noqa: PLC0415
     from app.pipeline.text_stack_layout import row_canvas  # noqa: PLC0415
     from app.services.kria_editor_ops import is_caption_text_bar  # noqa: PLC0415
-    from app.services.kria_editor_ops_text import classify  # noqa: PLC0415
+    from app.services.kria_editor_ops_text import classify, title_facts  # noqa: PLC0415
 
     live = [
         row
@@ -2913,6 +2913,7 @@ def _text_style_rows(
                 if isinstance(start, (int, float)) and not isinstance(start, bool)
                 else None,
                 "caption": False,
+                **title_facts(row),
             }
         )
     kinds = classify(bars)

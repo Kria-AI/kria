@@ -1122,9 +1122,9 @@ def _plural(count: int, noun: str, noun_tr: str) -> str:
     )
 
 
-def _quote(text: str) -> str:
+def _quote(text: str, *, limit: int = 30) -> str:
     text = text.strip()
-    return "'" + (text if len(text) <= 30 else text[:29].rstrip() + "…") + "'"
+    return "'" + (text if len(text) <= limit else text[: limit - 1].rstrip() + "…") + "'"
 
 
 def describe_targets(entry: DiffEntry, live_text_count: int) -> str:
@@ -1284,6 +1284,9 @@ def _describe_text(entry: DiffEntry, who: str) -> str:
             )
         return say(en="Rewrote {who}", tr="{who} yeniden yazıldı", who=who)
     if name == "added":
+        if len(entry.targets) == 1 and first.text:
+            # KRI-1928: her words, also when they are now the title; a title in full.
+            who = _quote(first.text, limit=60 if first.kind == "title" else 30)
         return say(en="Added {who}", tr="{who} eklendi", who=who)
     if name == "removed":
         return say(en="Removed {who}", tr="{who} kaldırıldı", who=who)
