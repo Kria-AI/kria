@@ -3088,6 +3088,7 @@ struct NativeMiniStrip: View {
                     onTrailingDragXChange: { x in updateAutoScrollX(x) },
                     panelTitle: footageRows.titles[footageRows.row(slotID: clip.slotID)],
                     showsEndHandle: footageRows.isMember(slotID: clip.slotID),
+                    isScene: session.isSceneClip(slotID: clip.slotID),
                     isCleanupSection: cleanupJoinSet.contains(index) || cleanupJoinSet.contains(index + 1)
                 )
             }
@@ -4201,6 +4202,8 @@ private struct NativeClipSurface: View {
     /// A split member always carries its own end handle, so any panel can be shortened or extended without selecting
     /// it first. Ordinary clips show handles only while selected.
     var showsEndHandle = false
+    /// KRI-1741: a generated scene moves whole and has no trim handles.
+    var isScene = false
     var isCleanupSection = false
 
     private let minimumDuration: TimeInterval = EditorLimits.minClipSeconds
@@ -4259,8 +4262,10 @@ private struct NativeClipSurface: View {
                         }
                 )
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(accessibilityPrefix)Clip \(index + 1), \(duration, specifier: "%.1f") seconds")
-                .accessibilityHint(isCleanupSection ? Text("A cleanup cut joins this section to the recording.") : Text(""))
+                .accessibilityLabel(isScene ? Text("Generated scene, clip \(index + 1), \(duration, specifier: "%.1f") seconds")
+                                    : Text("\(accessibilityPrefix)Clip \(index + 1), \(duration, specifier: "%.1f") seconds"))
+                .accessibilityHint(isScene ? Text(NativeEditorSession.sceneClipLockedReason)
+                                   : isCleanupSection ? Text("A cleanup cut joins this section to the recording.") : Text(""))
                 .accessibilityValue(String(format: "%.3f", duration))
                 .accessibilityIdentifier("native-editor-clip-\(index + 1)")
                 .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
@@ -4268,7 +4273,7 @@ private struct NativeClipSurface: View {
                 .accessibilityAction(named: "Move clip earlier") { onMove(-1) }
                 .accessibilityAction(named: "Move clip later") { onMove(1) }
 
-            if isSelected {
+            if isSelected, !isScene {
                 let leading = NativeTrimHandleGeometry.selected(edge: .leading, blockWidth: max(44, frame.width))
                 let trailing = NativeTrimHandleGeometry.selected(edge: .trailing, blockWidth: max(44, frame.width))
                 NativeTrimHandle(

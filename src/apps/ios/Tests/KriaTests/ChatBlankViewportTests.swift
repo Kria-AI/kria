@@ -16,8 +16,10 @@ import XCTest
 /// 9. The log fields carry anything but numbers and names (no chat text).
 /// 10. Its timer redraws the transcript it watches (it lives in the watch, not in SwiftUI state), or fires for a stretch
 ///     a row already ended.
-/// 11. It stays silent on a chat that has its rows but is still hidden (TestFlight 2277: the rows are laid out, so they
-///     count as on screen, and nobody sees them), or a hidden stretch never ends for it once the chat shows.
+/// 11. It counts rows that lie under the paper behind the composer (14% strength, TestFlight 2273) as on screen and stays
+///     silent; or reports the paper where it belongs, or a brush of a few points over the last row.
+/// 12. It stays silent on a chat that has its rows but is still hidden (the rows are laid out, so they count as on
+///     screen, and nobody sees them), or a hidden stretch never ends for it once the chat shows.
 final class ChatBlankViewportTests: XCTestCase {
     private let past = ChatBlankViewportWatch.threshold
     private let glance = Duration.milliseconds(120)
@@ -92,6 +94,26 @@ final class ChatBlankViewportTests: XCTestCase {
             return XCTFail("still blank when the swipe ends: a new stretch is armed")
         }
         XCTAssertTrue(watch.shouldReport(arm: after, elapsed: past))
+    }
+
+    func testRowsUnderTheCoverAreReported() {
+        let watch = ChatBlankViewportWatch()
+        XCTAssertNil(watch.update { $0.isLoaded = true; $0.rowCount = 118; $0.contentHeight = 9_449; $0.visibleRows = 5 })
+        XCTAssertNil(watch.update { $0.coveredHeight = ChatBlankViewportWatch.coverTolerance }, "a brush over the last row")
+        guard let arm = watch.update({ $0.coveredHeight = 222 }) else {
+            return XCTFail("rows on screen but under the cover start a blank stretch")
+        }
+        XCTAssertFalse(watch.shouldReport(arm: arm, elapsed: glance))
+        XCTAssertTrue(watch.shouldReport(arm: arm, elapsed: past))
+        XCTAssertFalse(watch.shouldReport(arm: arm, elapsed: past), "once per stretch")
+        let fields = watch.fields(surface: .main, followsLatest: true, budgetLeft: 10)
+        XCTAssertEqual(fields["covered"], "222", "the line says the rows were covered, not missing")
+        XCTAssertEqual(fields["visible"], "5")
+        // The cover back in place ends the stretch: the next one is reported again.
+        XCTAssertNil(watch.update { $0.coveredHeight = 0 })
+        XCTAssertFalse(watch.looksBlank)
+        guard let next = watch.update({ $0.coveredHeight = 160 }) else { return XCTFail("a new stretch is armed") }
+        XCTAssertTrue(watch.shouldReport(arm: next, elapsed: past))
     }
 
     func testOneBlankStretchIsReportedOnce() {

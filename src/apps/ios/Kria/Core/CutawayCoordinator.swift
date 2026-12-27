@@ -4,7 +4,7 @@ import Foundation
 /// versions. The server's list is the state; this holds only what is on its way. A clip takes one request at a time, and
 /// every request is safe to repeat, so a lost answer sends the same one again.
 @MainActor final class CutawayCoordinator: ObservableObject {
-    enum Step: Equatable { case quoting, making, choosing(String), undoing, checking, answering(JokeChange), settingCue }
+    enum Step: Equatable { case quoting, making, choosing(String), undoing, checking, answering(JokeChange), settingCue, asking }
 
     private struct Edit {
         let client: any CutawayClient
@@ -15,6 +15,8 @@ import Foundation
     }
 
     private static let attempts = 3
+    /// The "Joke clips" page's form, which is no clip yet: its `step` and `problem` are kept under this.
+    static let jokeForm = "joke-form"
     /// The price on the card no longer holds: the edit, or the joke idea it was for, is another one now.
     private static let staleQuote: Set<String> = ["quote_changed", "idea_not_approved", "idea_rejected", "idea_not_found"]
     /// About a minute without any connection. Then the screen says so, and the creator checks again.
@@ -27,6 +29,10 @@ import Foundation
     @Published private var quotes: [String: CutawayQuote] = [:]
     /// The joke ideas by the clip they become (KRI-1826).
     @Published private var jokes: [String: JokeIdea] = [:]
+    /// Those clips in the server's order, oldest first. Nil until the server listed the ideas; an older one never does.
+    @Published private var jokeOrder: [String]?
+    /// Counts her answers and new ideas, so a list read across one is read again.
+    private var jokeChanges = 0
     @Published private var steps: [String: Step] = [:]
     @Published private var problems: [String: String] = [:]
     /// Clips the server still called `pending` when their checks stopped: refused, unreadable, or no connection for too long.
@@ -53,7 +59,7 @@ import Foundation
         if edit?.itemID != itemID {
             tasks.values.forEach { $0.cancel() }
             (tasks, offers, cutaways, quotes, steps, problems, unchecked, isLoaded, isSettled) = ([:], [:], [:], [:], [:], [:], [], false, false)
-            jokes = [:]
+            (jokes, jokeOrder) = ([:], nil)
         }
         edit = Edit(client: client, itemID: itemID, consent: consent, draftChanged: draftChanged)
     }
@@ -73,6 +79,13 @@ import Foundation
     func isClip(asset: String) -> Bool { cutaways.values.contains { $0.takes.contains { $0.assetID == asset } } }
     func quote(_ id: String) -> CutawayQuote? { quotes[id] }
     func joke(_ id: String) -> JokeIdea? { jokes[id] }
+    /// Every idea of the edit, newest first, or nil while the server has not listed them.
+    var jokeIdeas: [JokeIdea]? { jokeOrder.map { $0.reversed().compactMap { jokes[$0] } } }
+    /// The idea as the card the chat draws.
+    func offer(for idea: JokeIdea) -> CutawayOffer {
+        CutawayOffer(itemID: edit?.itemID ?? "", offerID: idea.id, cutawayID: idea.cutawayID, quote: idea.quote, saidAt: idea.saidAt,
+                     sequence: 0, ideaID: idea.id)
+    }
     func step(_ id: String) -> Step? { steps[id] }
     func problem(_ id: String) -> String? { problems[id] }
     /// Nobody asks about this clip any more, so it must not look as if it were being made.
@@ -202,7 +215,7 @@ import Foundation
             do {
                 let idea = try await clips.send { try await $0.client.changeJoke(itemID: $0.itemID, ideaID: ideaID, change) }
                 guard !Task.isCancelled else { return }
-                clips.jokes[id] = idea
+                clips.keep(idea)
                 clips.quotes[id] = nil
                 if clips.cutaways[id] != nil {
                     await clips.readList()
@@ -222,6 +235,49 @@ import Foundation
         await readJokes()
     }
 
+    /// All the ideas, for the "Joke clips" page.
+    func loadJokes() async {
+        guard edit != nil else { return }
+        await readJokes()
+    }
+
+    /// Asks for an idea without the chat. The server answers words that have an open idea with that idea, so one she can
+    /// already see is asked for again as another. Her own idea, and another one, are stored each time they are asked for:
+    /// those go out once, and the list says whether a lost answer had stored it. `added` runs once a new idea is there.
+    func askForJoke(_ request: JokeRequest, settle: @escaping () async -> Bool = { true }, added: @escaping () -> Void = {}) {
+        begin(Self.jokeForm, .asking) { clips in
+            guard await settle() else {
+                clips.problems[Self.jokeForm] = CutawayProblem.failed.message
+                return
+            }
+            let before = Set(clips.jokes.values.map(\.id))
+            do {
+                var idea = try await clips.send(attempts: request.own == nil && !request.another ? Self.attempts : 1) {
+                    try await $0.client.askForJoke(itemID: $0.itemID, request)
+                }
+                if request.own == nil, before.contains(idea.id) {
+                    var another = request
+                    another.another = true
+                    idea = try await clips.send(attempts: 1) { [another] in try await $0.client.askForJoke(itemID: $0.itemID, another) }
+                }
+                guard !Task.isCancelled else { return }
+                clips.keep(idea)
+                added()
+            } catch {
+                guard !Task.isCancelled else { return }
+                if CutawayProblem(error) == .unreachable, await clips.readJokes() == nil,
+                   clips.jokes.values.contains(where: { !before.contains($0.id) && $0.quote == request.quote }) {
+                    added()
+                } else if !Task.isCancelled {
+                    clips.problems[Self.jokeForm] = CutawayProblem(error).message
+                }
+            }
+        }
+    }
+
+    /// She changed what the form asks for, so what the server said about it no longer holds.
+    func forgetJokeProblem() { problems[Self.jokeForm] = nil }
+
     /// The joke's cue sound, or nil to take it out. The clip and its versions stay as they are.
     func setCue(_ id: String, sound: String?, settle: @escaping () async -> Bool = { true }) {
         guard cutaways[id]?.joke != nil else { return }
@@ -234,13 +290,24 @@ import Foundation
 
     @discardableResult private func readJokes() async -> Error? {
         do {
-            let ideas = try await send { try await $0.client.jokeIdeas(itemID: $0.itemID) }
-            guard !Task.isCancelled else { return nil }
+            var ideas: [JokeIdea], changes: Int
+            repeat {
+                changes = jokeChanges
+                ideas = try await send { try await $0.client.jokeIdeas(itemID: $0.itemID) }
+                guard !Task.isCancelled else { return nil }
+            } while changes != jokeChanges
             jokes = Dictionary(ideas.map { ($0.cutawayID, $0) }, uniquingKeysWith: { $1 })
+            jokeOrder = ideas.map(\.cutawayID)
             return nil
         } catch {
             return error
         }
+    }
+
+    private func keep(_ idea: JokeIdea) {
+        jokes[idea.cutawayID] = idea
+        if let order = jokeOrder, !order.contains(idea.cutawayID) { jokeOrder = order + [idea.cutawayID] }
+        jokeChanges += 1
     }
 
     private func move(_ id: String, _ step: Step, _ settle: @escaping () async -> Bool,
@@ -309,12 +376,12 @@ import Foundation
         }
     }
 
-    private func send<T: Sendable>(_ request: @MainActor (Edit) async throws -> T) async throws -> T {
+    private func send<T: Sendable>(attempts: Int = CutawayCoordinator.attempts, _ request: @MainActor (Edit) async throws -> T) async throws -> T {
         guard let edit else { throw CutawayProblem.failed }
         for attempt in 1... {
             do { return try await request(edit) } catch {
                 try Task.checkCancellation()
-                guard attempt < Self.attempts, CutawayProblem(error) == .unreachable else { throw error }
+                guard attempt < attempts, CutawayProblem(error) == .unreachable else { throw error }
                 try await Task.sleep(for: retryDelay)
             }
         }

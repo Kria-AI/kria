@@ -203,6 +203,7 @@ def _copilot_operations(tilt: dict | None = None):
 
     from app.agents.edit_copilot import _OP_FIELDS, _OP_REQUIRED, _STYLE_PATCH_FIELDS, _op_fields
     from app.schemas.edit_proposal import ProposalPace
+    from app.services.effect_group_edits import FIELDS as MOMENT_FIELDS
     from app.services.kria_editor_ops_text import EXTRA_PATCH_FIELDS
 
     string = {"type": "string"}
@@ -258,6 +259,7 @@ def _copilot_operations(tilt: dict | None = None):
         "muted",
         "remove",
         "removed",
+        "visible",
     }
     numbers = {
         "at_s",
@@ -305,6 +307,10 @@ def _copilot_operations(tilt: dict | None = None):
         "position_y_frac",
         "position_y_delta",
         "dim",
+        "brightness",
+        "contrast",
+        "saturation",
+        "warmth",
     }
     list_strings = {"target_ids", "segments", "slide_ids", "asset_ids", "media_ids"}
     map_fields = {
@@ -316,6 +322,8 @@ def _copilot_operations(tilt: dict | None = None):
         "target_identities",
         "focus",
         "source_crop",
+        "texts",
+        "framing",
     }
 
     def field(name):
@@ -451,6 +459,9 @@ def _copilot_operations(tilt: dict | None = None):
             "font",
             "color",
             "highlight_color",
+            "image",
+            "group_id",
+            "child_id",
             "alignment",
             "text_case",
             "effect",
@@ -539,6 +550,8 @@ def _copilot_operations(tilt: dict | None = None):
                                 "inherit",
                             )
                             if name == "set_speaker_frame" and k == "preset"
+                            else obj({key: field(key) for key in sorted(MOMENT_FIELDS)})
+                            if name == "patch_group_child" and k == "patch"
                             else field(k)
                         )
                         for k in sorted(set(fields) - {"integrity"})

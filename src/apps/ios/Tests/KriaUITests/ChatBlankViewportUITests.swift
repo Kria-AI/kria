@@ -16,6 +16,9 @@ import XCTest
 /// - FM11 (TestFlight 2244, 2 of 2 on 12-19): in a ~100-event chat, the next message sent while Kria is still answering
 ///   the previous one. It waits in the bar on top of the input box (Steer now); the chat stayed empty for 9 s, until
 ///   Kria's reply landed and a long scroll. Waiting for each reply never did it.
+/// - TestFlight 2273 (12-26): the rows are drawn, but the paper behind the composer lies over them, so they show at 14%
+///   strength. With the keyboard up it was laid 160 to 222 pt too high each time content was hidden below the composer:
+///   for a frame or two at a send that waits, or as long as a reader rested a little above the end.
 /// Each test fails for what the creator sees: a stretch of the visible chat with no ink between the header and the
 /// composer, and the app's own blank detector (`chat.blankViewport`) firing. Reading back into the history and resting
 /// there must not count as blank (the detector's false alarm).
@@ -51,6 +54,35 @@ final class ChatBlankViewportUITests: XCTestCase {
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60))
         watch.sample(app, test: self, seconds: 2.5, moment: "composer shrank")
         finish(app, watch: watch, before: before)
+    }
+
+    func testReadingBackWithTheKeyboardUpKeepsEveryRowAtFullStrength() {
+        let app = launch(history: "100")
+        defer { app.terminate() }
+        guard let field = waitForChat(app) else { return }
+        let before = counters(app)
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the software keyboard comes up")
+        // A short drag that ends above the keyboard scrolls back without putting the keyboard away.
+        guard let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: region.midX, dy: region.minY + 40))
+        let latest = app.buttons["chat-jump-to-latest"]
+        // The drag moves the chat 105 pt, and 80 count as reading back. On an overloaded Mac the app can stall through
+        // it and move less or not at all, on the old layout as on this one: drag again until the chat rests there.
+        for _ in 0..<4 where !latest.exists {
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 120)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "precondition: the keyboard is still up")
+        XCTAssertTrue(latest.exists, "precondition: the reader rests above the end")
+        let shot = app.screenshot()
+        attach(shot, "reading back, keyboard up")
+        // The upper rows stayed dark in the broken chat, so the whole region's ink hides it: look at the lower half.
+        let lower = CGRect(x: region.minX, y: region.midY, width: region.width, height: region.height / 2)
+        let ink = Self.inkFraction(in: shot.image, region: lower)
+        XCTAssertGreaterThan(ink, 0.01, "the rows just above the composer are at full strength (ink \(ink))")
+        XCTAssertGreaterThan(delta(app, before, "chat.main.coverMeasured"), 0, "precondition: the cover behind the composer was drawn")
+        finish(app, watch: DrawnWatch(), before: before)
     }
 
     func testSendingInALongMixedChatWithTheKeyboardUpKeepsTheRowsDrawn() {
@@ -117,6 +149,7 @@ final class ChatBlankViewportUITests: XCTestCase {
         while !card.exists, Date() < deadline { watch.sample(app, test: self, seconds: 1, moment: "Kria still answering") }
         XCTAssertTrue(card.exists, "Kria's reply to the first message lands while the second waits\n\(app.debugDescription)")
         watch.sample(app, test: self, seconds: 4, moment: "first reply landed")
+        XCTAssertGreaterThan(delta(app, before, "chat.main.coverMeasured"), 0, "precondition: the cover behind the composer was drawn")
         finish(app, watch: watch, before: before)
     }
 
@@ -274,12 +307,15 @@ final class ChatBlankViewportUITests: XCTestCase {
 
     private func finish(_ app: XCUIApplication, watch: DrawnWatch, before: [String: Int]) {
         let after = counters(app)
+        XCTAssertFalse(after.isEmpty, "the app's counters can be read: a missing one counts as 0 below")
         let blank = (after["chat.blankViewport"] ?? 0) - (before["chat.blankViewport"] ?? 0)
         print("KRI-1846 \(name) samples=\(watch.samples) blankStretches=\(watch.blankStretches) blankSingles=\(watch.singles) "
-              + "detector=\(blank) squeezed=\(delta(after, before, "chat.squeezedLayout")) "
+              + "detector=\(blank) coverOverRows=\(after["chat.main.coverOverRows"] ?? 0) squeezed=\(delta(after, before, "chat.squeezedLayout")) "
               + "scrollToEnd=\(delta(after, before, "chat.scrollToEnd")) maxStallMs=\(after["main.maxStallMs"] ?? -1)")
         XCTAssertEqual(watch.blankStretches, [], "the chat showed no rows between the header and the composer")
         XCTAssertEqual(blank, 0, "the app's blank detector fired \(blank) times")
+        // The furthest it reached since launch: a frame or two is too short for a screenshot to catch.
+        XCTAssertEqual(after["chat.main.coverOverRows"] ?? 0, 0, "the paper behind the composer lay over the rows (pt)")
     }
 
     // MARK: - Reading the screen
