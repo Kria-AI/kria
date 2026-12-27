@@ -68,3 +68,22 @@ Tests, in `NativeVisualTrimTests`:
   longer than its trim and once after the editor's Timing cap. Source range, length and held time
   are checked against the compiler's real output.
 - `testAShortTailAt2xStartsTheSourceEarlierInsteadOfHoldingTheLastFrame`.
+
+## Second follow-up: keep the creator's trim (Tadic, #prs 2026-12-26; agreed 2026-12-27)
+
+Moving the trim start back (failure mode 7's first fix) silently changed what the creator picked. Tadic
+asked for the impossible timing change to be refused with the selected source kept. Ways the refusal
+could fail, written before the code:
+
+8. A Timing change still moves `source_start_s` (or `clip_trim_start_s`): the creator's trim is lost.
+9. The refused change still lengthens the card, so the render holds the last frame for longer.
+10. The refusal blocks a shortening, which only brings the card closer to its source.
+11. The refusal reaches a card with enough source left, which must keep the plain cap.
+
+Change: when less than the shortest clip is left after the trim start, `setMediaOverlayTiming` keeps the
+trim and lets the card's end move only toward its start (to no less than the shortest clip). The
+`startOverlaySourceEarlier` helper is removed. Such a card still holds its existing difference until the
+creator moves the trim, which is their choice.
+
+Test: `testATimingChangeThatCannotFitTheTrimIsRefusedAndTheTrimIsKept` (8, 9, 10); 11 stays covered by
+`testDraggingAnOverlayEndStopsWhereItsSourceRunsOut` and `testAnOverlayLastsNoLongerThanTheSourceLeftAfterItsTrimStart`.

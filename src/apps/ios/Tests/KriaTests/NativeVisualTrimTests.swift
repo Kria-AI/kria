@@ -254,16 +254,20 @@ final class NativeVisualTrimTests: XCTestCase {
         XCTAssertEqual(compiled.holdDuration ?? 0, 0, accuracy: 0.000_001)
     }
 
-    func testAShortTailAt2xStartsTheSourceEarlierInsteadOfHoldingTheLastFrame() throws {
+    func testATimingChangeThatCannotFitTheTrimIsRefusedAndTheTrimIsKept() throws {
         // 0.1 s of a 5 s source is left after 4.9 s; at 2x that plays for 0.05 s, half the shortest clip.
         let session = timedCardSession(phoneCard("tail", start: 1, end: 1.5, extra: ["source_start_s": .number(4.9), "playback_rate": .number(2)]))
         session.setMediaOverlayTiming(id: "tail", endS: 3)
-        let card = try XCTUnwrap(session.document.phoneTimedCards.first)
-        XCTAssertEqual(card.endS - card.startS, EditorLimits.minClipSeconds, accuracy: 0.000_001)
-        XCTAssertEqual(try XCTUnwrap(card.raw["source_start_s"]?.numberValue), 5 - EditorLimits.minClipSeconds * 2, accuracy: 0.000_001,
-                       "the source starts early enough to fill the shortest clip at 2x")
-        let compiled = try compiledCard(EditorDocument(phoneTimedCards: [card]), card: card, sourceDuration: 5)
-        XCTAssertEqual(compiled.holdDuration ?? 0, 0, accuracy: 0.000_001, "no held last frame")
-        XCTAssertEqual(compiled.sourceStart + compiled.sourceDuration, 5, accuracy: 0.000_001)
+        var card = try XCTUnwrap(session.document.phoneTimedCards.first)
+        XCTAssertEqual(try XCTUnwrap(card.raw["source_start_s"]?.numberValue), 4.9, accuracy: 0.000_001, "the creator's trim is kept")
+        XCTAssertEqual(card.startS, 1, accuracy: 0.000_001)
+        XCTAssertEqual(card.endS, 1.5, accuracy: 0.000_001, "a longer card would only hold the last frame longer: refused")
+        session.setMediaOverlayTiming(id: "tail", endS: 1.2)
+        card = try XCTUnwrap(session.document.phoneTimedCards.first)
+        XCTAssertEqual(card.endS, 1.2, accuracy: 0.000_001, "shortening brings the card closer to its source and is allowed")
+        session.setMediaOverlayTiming(id: "tail", endS: 1.01)
+        card = try XCTUnwrap(session.document.phoneTimedCards.first)
+        XCTAssertEqual(card.endS - card.startS, EditorLimits.minClipSeconds, accuracy: 0.000_001, "never below the shortest clip")
+        XCTAssertEqual(try XCTUnwrap(card.raw["source_start_s"]?.numberValue), 4.9, accuracy: 0.000_001)
     }
 }
