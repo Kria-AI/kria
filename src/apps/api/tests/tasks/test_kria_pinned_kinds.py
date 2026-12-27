@@ -1162,10 +1162,10 @@ async def test_mute_a_newer_head_draft_under_the_lock_refuses_and_a_requeue_appl
 FILLER_PROMPT = "Cut the filler words"
 
 
-async def serve_filler(seeded, monkeypatch, **kwargs):  # noqa: ANN001, ANN003, ANN201
+async def serve_filler(seeded, monkeypatch, *, strategy=None, **kwargs):  # noqa: ANN001, ANN003, ANN201
     row = k.filler_world(monkeypatch, **kwargs)
     k.seed_talking_item(seeded)
-    k.seed_strategy_draft(seeded)
+    k.seed_strategy_draft(seeded, **(strategy or {}))
     await k.serve_cards(seeded, k.pick("filler_words"))
     return row, seeded.cards["filler_words"]
 
@@ -1214,6 +1214,44 @@ async def test_filler_tap_flips_the_setting_and_asks_for_the_normal_approval(
     assert h.events(seeded.thread_id, "user_message")[-1].content == FILLER_PROMPT
     assert h.events(seeded.thread_id, "approval_requested")
     assert published == [], "the scheduler had nothing to queue (preflight off)"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("saved", "words"),
+    [
+        ({"text": "Harika"}, "Harika"),
+        ({"text": "", "removed": True}, None),
+        ({}, h.HOOK["text"]),
+        (None, h.HOOK["text"]),
+    ],
+    ids=["reworded", "deleted", "untouched", "never_drawn"],
+)
+async def test_a_restated_plan_keeps_the_title_she_changed_by_hand(
+    world, monkeypatch, published, saved, words
+):
+    """KRI-1934: the plan is sent again as the chat wrote it, so her own title was lost. A title
+    the video never had is not one she deleted."""
+    was = h.HOOK["text"]
+    seeded = h.seed_ready_thread()
+    with sync_session() as db:
+        job = db.get(h.Job, seeded.job_id)
+        job.all_candidates = {"creator_strategy": {"opening_title": was}}
+        db.commit()
+
+    def save(variant):  # noqa: ANN001, ANN202
+        rows = [{**row, **saved} for row in variant["text_elements"]] if saved is not None else []
+        variant.update(text_elements=rows, text_elements_user_edited=True)
+
+    h.edit_variant(seeded, save)
+    await serve_filler(seeded, monkeypatch, strategy={"opening_title": was})
+
+    accepted, result = await tap_and_run(seeded, "filler_words")
+
+    assert result["status"] == "awaiting_approval", result
+    strategy = head(seeded.thread_id)["snap"]["strategy"]
+    assert strategy.get("opening_title") == words
+    assert ("opening_title" in (strategy.get("omitted_copy_targets") or [])) is (words is None)
 
 
 @pytest.mark.asyncio
