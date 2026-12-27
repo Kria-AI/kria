@@ -75,7 +75,12 @@ Simulator, iPhone 17 Pro, iOS 26.5, 2026-12-27. Not run on a physical iPhone.
 - Without the fix P and L fail where the report says: "3 files won't be sent" with Dismiss only, and "3 files couldn't
   upload" with two failed tiles. U1, U2, U4, U5 and U6 fail with the fix switched off. U1, U2 and U3 also fail when only
   the link to the original, only the clean-up of the files, or only the opt-in of the pickers is taken out.
-- With the fix all of them pass. B passes with and without it at the relaunch steps.
+- The two cases are tested on their own. With only the lost-clips part of the fix, P passes and L fails; with only the
+  count part, L passes and P fails.
+- With the fix all of them pass.
+- B covers KRI-1924, not this fix. It passed 3 of 3 runs on the app code of main (`9d688246b`), whose upload and chat files
+  are the same as in TestFlight 2277 (`69ff33810`), and it passes with the fix. After the relaunch, without and with a
+  connection, every failed clip is in the strip of its own batch, and Retry adds each clip once.
 - Unchanged and passing: the seven KRI-1916, KRI-1924 and montage upload UI tests, and the whole unit suite (4,179 tests, 47
   skipped). One guard for a late failed answer of a photo came after that run (U6 fails without it); the 116 upload unit
   tests and all ten UI tests were run again with it.
