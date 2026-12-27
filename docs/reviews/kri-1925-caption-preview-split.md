@@ -71,16 +71,37 @@ The chat has two ways to move every caption. "A little higher" stages `appearanc
   captions did not move, and Save kept the old height. Before #2932 the staged look was dropped and the height did show.
 - a Talking video (look in `caption_editor_style`): the same, already before #2932.
 
+On today's app the chat sends the lane-wide height for a Montage with the creator's own song whose lyrics are captions: those
+are text rows, so `patch_caption_line` is not offered (`_allowed_families`). On a Talk to Camera video it has
+`patch_caption_line` and uses that. A phone check of this follow-up needs the first kind of video.
+
 `mergedCaptionMeta` now writes that `y_frac` into the look's height too, as `caption_y_fields` does on the server
 (KRI-1008). A height the chat put in `appearance` itself still wins.
 
-`ChatDraftStagingTests.testAChatLaneHeightOverASavedHeightShowsSavesAndReopens` covers both kinds of video: the open Editor
-moves the captions from 0.8 to 0.6, Save sends 0.6 in both places, and the reopened Editor shows 0.6. The saved width, outline
-colour and size stay. Without the fix they stay at 0.8.
+One file ties the iPhone and the server together: `src/apps/ios/Tests/Fixtures/KRI1925CaptionHeights.json`. For a guided and a
+Talking video it holds the saved captions (height 0.8), what the chat stages, what Save sends and what the server answers on
+reopen. Two chat drafts: the lane-wide height alone (0.6), and the same with an explicit `appearance` height (0.5), which must
+win.
 
-The reopened state in that test is written by hand after what the server stores. It was checked once against the real server
-code, in a script that is not in the repo: the `caption_meta` the iPhone sends went through `prepare_editor_commit`. A guided
-video answers it back unchanged and draws the captions at 0.6. A Talking video stores 0.6 as margin 768 and in
-`caption_editor_style`, and its phone recipe puts every caption at 1152 px of 1920.
+- `ChatDraftStagingTests.testAChatLaneHeightOverASavedHeightShowsSavesAndReopens`: the open Editor moves the captions, Save
+  sends exactly the file's `sent`, and the Editor reopened on the file's `reopened` shows the same height and look. Without
+  the fix the lane-wide draft fails for both kinds of video: the captions stay at 0.8.
+- `test_caption_height_round_trip.py`, on the real server code:
+  - `test_a_chat_height_over_a_saved_one_survives_save_and_reopen`: the chat's ops compile to the file's `chat`; `sent` through
+    `prepare_editor_commit` is answered as `reopened`; the captions are drawn at 0.6 and 0.5, for a guided video in the
+    render's text rows and for a Talking video in the phone recipe.
+  - `test_an_explicit_look_height_beats_the_lane_wide_one`: a Save whose two heights differ (0.6 lane-wide, 0.5 explicit) is
+    drawn at 0.5. The iPhone never sends this: it puts the look's height in `y_frac` too before it saves.
 
-Not tried on a real iPhone.
+The server tests were tried against broken code, each time restored after:
+
+| Broken on purpose | Fails |
+| --- | --- |
+| Save lets the lane-wide height beat an explicit `appearance` height | explicit height, guided and Talking |
+| A guided render draws the lane-wide height first | explicit height, guided |
+| `sent` as the app sent it before the fix (look height left at 0.8) | round trip, guided, lane-wide draft |
+
+In the last row a Talking video passes, because there the server moves the look's height itself (`caption_y_fields`).
+
+Not tried on a real iPhone. The check: save the captions at a height that is not the default, then ask the chat for an absolute
+place ("put the captions in the middle") with the Editor open; they move, Save keeps them, and a reopen shows the same height.
