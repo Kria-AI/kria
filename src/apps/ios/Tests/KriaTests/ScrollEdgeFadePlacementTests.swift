@@ -113,7 +113,7 @@ final class ScrollEdgeFadePlacementTests: XCTestCase {
         })
         host.safeAreaRegions = []
         // Only a window in the running app's scene is drawn; without one the picture stays empty.
-        let scene = try await foregroundScene()
+        let scene = try await onScreenScene()
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: screen.size)
         window.windowLevel = .alert
@@ -125,14 +125,18 @@ final class ScrollEdgeFadePlacementTests: XCTestCase {
         return try await redrawnStrength()
     }
 
-    /// The first test of a run can start before the app's scene is active.
-    private func foregroundScene() async throws -> UIWindowScene {
+    /// The first test of a run can start before the app's scene is on screen. Inactive is enough, and drawn just the same:
+    /// on a fresh simulator an earlier test (`BackgroundUploadRetryTests`) brings up the Photos permission prompt, nobody
+    /// answers it, and the app stays inactive for the rest of the run.
+    private func onScreenScene() async throws -> UIWindowScene {
+        var states: [Int] = []
         for _ in 0..<50 {
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            if let active = scenes.first(where: { $0.activationState == .foregroundActive }) { return active }
+            if let shown = scenes.first(where: { [.foregroundActive, .foregroundInactive].contains($0.activationState) }) { return shown }
+            states = scenes.map(\.activationState.rawValue)
             try await Task.sleep(for: .milliseconds(100))
         }
-        return try XCTUnwrap(nil, "the test host never got an active scene, so nothing can be drawn")
+        return try XCTUnwrap(nil, "the test host's scene never came on screen, so nothing can be drawn; scene states: \(states)")
     }
 
     /// How dark the drawn content is at a height: 1 is full strength, 0 is paper.

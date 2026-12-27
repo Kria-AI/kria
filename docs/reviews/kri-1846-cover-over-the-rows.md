@@ -95,6 +95,11 @@ With the iPhone 14 sizes of the recording (screen 844, header 149, composer and 
 the rows on the old layout, where the recording shows it: the strength read at 151 pt (0.38) puts the gradient's top at
 about 135 pt; in the recording it is at 137 pt.
 
+**The pixel tests under a system prompt.** Their first full CI run (12-27) failed all 5 before drawing anything: they
+waited for an active app. On a fresh simulator `BackgroundUploadRetryTests` brings up the Photos permission prompt, nobody
+answers it, and the app stays inactive from then on. Repeated locally with permissions reset, that suite first: waiting
+for an active app fails 5 of 5 with CI's message; taking the inactive app, which is drawn just the same, passes 5 of 5.
+
 **Reading back still works.** On the overloaded Mac the reading-back test first failed on the fixed layout because the
 chat did not move under the drag. To tell a fault from a stall, the same 120 pt drag was repeated on both builds, one
 simulator, alternating, load average 5 to 12. On the fixed layout it moved the chat 105 pt in 18 of 18 drags; on the
