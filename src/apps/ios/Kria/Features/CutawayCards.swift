@@ -28,10 +28,12 @@ extension Cutaway {
     var isFirstOnItsWay: Bool { activeTakeID == nil && pending }
 }
 
-/// The chat's offer to make a clip over words she says, and what became of it.
+/// The offer to make a clip over words she says, and what became of it: in the chat, and on the "Joke clips" page.
 struct CutawayRow: View {
     let offer: CutawayOffer
     @ObservedObject var clips: CutawayCoordinator
+    /// In the editor, saves her edit before the server writes into the saved one.
+    var settle: () async -> Bool = { true }
     let open: (_ card: String) -> Void
 
     private var id: String { offer.cutawayID }
@@ -43,7 +45,7 @@ struct CutawayRow: View {
 
     var body: some View {
         KriaQuestionCard(title: CutawayText.quote(offer.quote), helper: time) {
-            if offer.ideaID != nil { JokeIdeaSection(id: id, clips: clips) }
+            if offer.ideaID != nil { JokeIdeaSection(id: id, clips: clips, settle: settle) }
             if let clip {
                 progress(clip)
                 if let reason = clip.speakerReason {
@@ -142,14 +144,14 @@ struct CutawayRow: View {
                 .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
                 .accessibilityIdentifier("cutaway-open")
             if clip.undoChangeID != nil {
-                Button("Undo") { clips.undo(id) }
+                Button("Undo") { clips.undo(id, settle: settle) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: step == .undoing))
                     .disabled(step != nil)
                     .accessibilityIdentifier("cutaway-undo")
             }
         } else if !clip.pending {
             if let ready = clip.takes.last(where: \.canChoose) {
-                Button("Use this version") { clips.choose(id, take: ready.id) }
+                Button("Use this version") { clips.choose(id, take: ready.id, settle: settle) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: step == .choosing(ready.id)))
                     .disabled(step != nil)
                     .accessibilityIdentifier("cutaway-use")

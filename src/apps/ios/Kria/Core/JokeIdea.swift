@@ -16,11 +16,14 @@ struct JokeIdea: Decodable, Equatable, Sendable, Identifiable {
 
     let id: String
     let cutawayID: String
+    /// The words she says, and when on the recording.
+    let quote: String
+    let saidAt: Double
     let object: String
     let action: String
     let status: Status
 
-    enum CodingKeys: String, CodingKey { case id = "idea_id", cutawayID = "cutaway_id", object, action, status }
+    enum CodingKeys: String, CodingKey { case id = "idea_id", cutawayID = "cutaway_id", quote, saidAt = "said_at_s", object, action, status }
 }
 
 struct JokeIdeaList: Decodable, Sendable { let ideas: [JokeIdea] }
@@ -33,8 +36,31 @@ enum JokeChange: Equatable, Sendable {
     case reaction(Double)
 }
 
+/// What the "Joke clips" page sends: the words she says and, when the idea is hers, what it shows.
+struct JokeRequest: Equatable, Sendable {
+    struct Own: Equatable, Sendable {
+        let object: String
+        let action: String
+    }
+
+    static let longestQuote = 300
+
+    let quote: String
+    var own: Own? = nil
+    /// A new idea beside the one these words already have.
+    var another = false
+
+    var body: [String: JSONValue] {
+        var body: [String: JSONValue] = ["quote": .string(quote)]
+        if let own { (body["object"], body["action"]) = (.string(own.object), .string(own.action)) }
+        if another { body["another"] = .bool(true) }
+        return body
+    }
+}
+
 protocol JokeClient: Sendable {
     func jokeIdeas(itemID: String) async throws -> [JokeIdea]
+    func askForJoke(itemID: String, _ request: JokeRequest) async throws -> JokeIdea
     func changeJoke(itemID: String, ideaID: String, _ change: JokeChange) async throws -> JokeIdea
     func makeJoke(itemID: String, ideaID: String, _ quote: CutawayQuote) async throws -> Cutaway
     /// The clip's cue sound, or none. The clip itself never changes.
@@ -43,6 +69,7 @@ protocol JokeClient: Sendable {
 
 extension JokeClient {
     func jokeIdeas(itemID: String) async throws -> [JokeIdea] { throw APIError.unsupported }
+    func askForJoke(itemID: String, _ request: JokeRequest) async throws -> JokeIdea { throw APIError.unsupported }
     func changeJoke(itemID: String, ideaID: String, _ change: JokeChange) async throws -> JokeIdea { throw APIError.unsupported }
     func makeJoke(itemID: String, ideaID: String, _ quote: CutawayQuote) async throws -> Cutaway { throw APIError.unsupported }
     func setJokeCue(itemID: String, cutawayID: String, soundID: String?) async throws -> Cutaway { throw APIError.unsupported }
@@ -52,6 +79,7 @@ extension KriaAPI {
     func jokeIdeas(itemID: String) async throws -> [JokeIdea] {
         try await request(path: "plan-items/\(itemID)/cutaways/ideas", method: "GET", bodyData: nil, decode: JokeIdeaList.self).ideas
     }
+    func askForJoke(itemID: String, _ request: JokeRequest) async throws -> JokeIdea { try await joke(itemID, "/ideas", request.body) }
     func changeJoke(itemID: String, ideaID: String, _ change: JokeChange) async throws -> JokeIdea {
         switch change {
         case .approve: try await joke(itemID, "/ideas/\(ideaID)/approve", [:])

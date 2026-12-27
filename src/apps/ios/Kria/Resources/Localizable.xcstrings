@@ -1,6 +1,22 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Add my idea" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Meine Idee hinzufügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fikrimi ekle"
+          }
+        }
+      }
+    },
     "Another visual is here, so the video shows you." : {
       "localizations" : {
         "de" : {
@@ -377,13 +393,45 @@
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Witz an der Abspielposition beenden"
+            "value" : "Witz hier beenden"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Şakayı oynatma konumunda bitir"
+          }
+        }
+      }
+    },
+    "Get an idea" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Idee holen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fikir al"
+          }
+        }
+      }
+    },
+    "Joke clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Witz-Clips"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şaka klipleri"
           }
         }
       }
@@ -434,6 +482,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "İnce mizah"
+          }
+        }
+      }
+    },
+    "Kria shows something funny while you say the words, then cuts back to you." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria zeigt etwas Lustiges, während du die Worte sagst, und schneidet dann zurück zu dir."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria sen bu sözleri söylerken komik bir şey gösterir, sonra sana döner."
+          }
+        }
+      }
+    },
+    "Let Kria think of one" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria eine ausdenken lassen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fikri Kria bulsun"
           }
         }
       }
@@ -658,6 +738,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Bu şaka olmasın"
+          }
+        }
+      }
+    },
+    "Pick a sentence" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Satz auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir cümle seç"
           }
         }
       }
@@ -1066,6 +1162,22 @@
         }
       }
     },
+    "Words you say" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Worte, die du sagst"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Söylediğin sözler"
+          }
+        }
+      }
+    },
     "Write it like a note to myself. Stick to what I’ve shared." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1312,6 +1424,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Başlangıç zamanı"
+          }
+        }
+      }
+    },
+    "Write my own idea" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Eigene Idee schreiben"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kendi fikrimi yaz"
           }
         }
       }
