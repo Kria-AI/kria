@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.120.0] - 2026-12-27
+
+### Changed
+- fix(api): undo of a clip mute plays the clip again on an own-song Montage (KRI-1923) (#2939) <!-- release-pr: 2939 -->
+
+## [0.92.119.0] - 2026-12-27
+
+### Changed
+- fix(api): a lip-sync song trim that drops a clip saves (KRI-1921) (#2938) <!-- release-pr: 2938 -->
+
 ## [0.92.118.0] - 2026-12-27
 
 ### Changed

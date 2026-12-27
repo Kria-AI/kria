@@ -5256,10 +5256,11 @@
     {
       "id": "guided-own-song-save",
       "needs_native": false,
-      "api_tests": "tests/kria/test_guided_own_song_save_postgres.py",
+      "api_tests": "tests/kria/test_guided_own_song_save_postgres.py tests/kria/test_kri1921_lipsync_trim_save_postgres.py",
       "paths": [
         "src/apps/api/app/services/editor_empty_drafts.py",
-        "src/apps/api/tests/kria/test_guided_own_song_save_postgres.py"
+        "src/apps/api/tests/kria/test_guided_own_song_save_postgres.py",
+        "src/apps/api/tests/kria/test_kri1921_lipsync_trim_save_postgres.py"
       ]
     }
   ]
