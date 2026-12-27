@@ -975,7 +975,7 @@ def test_10_switched_off_no_moment_is_added_and_none_is_lost(moments, monkeypatc
 
 def test_11_a_record_of_a_later_version_is_kept_and_never_edited(moments):
     world, stored = moments, groups(moments)
-    later = {"id": "goals", "version": 2, "layers": {"new": ["shape"]}}
+    later = {"id": "goals", "version": 3, "layers": {"new": ["shape"]}}
     world.set_variant(effect_groups=[later, stored["opening"]], render_generation_id="later")
     lanes = phone.sections(world) if phone.read(world)["head_current"] else {}
     assert lanes == {}  # the open draft belongs to the render before

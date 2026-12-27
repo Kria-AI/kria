@@ -37,12 +37,29 @@ struct CutawayRow: View {
     private var id: String { offer.cutawayID }
     private var clip: Cutaway? { clips.cutaway(id) }
     private var step: CutawayCoordinator.Step? { clips.step(id) }
+    /// A joke clip has a price only once she approved its idea (KRI-1826).
+    private var canMake: Bool { offer.ideaID == nil || clips.joke(id)?.status == .approved }
+    private var isUnread: Bool { offer.ideaID != nil && clips.joke(id) == nil }
 
     var body: some View {
         KriaQuestionCard(title: CutawayText.quote(offer.quote), helper: time) {
+            if offer.ideaID != nil { JokeIdeaSection(id: id, clips: clips) }
             if let clip {
                 progress(clip)
-            } else {
+                if let reason = clip.speakerReason {
+                    Text(reason).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("joke-speaker-shows")
+                }
+            } else if isUnread {
+                if step != nil {
+                    KriaActivity(size: 16)
+                } else if clips.problem(id) != nil {
+                    Button("Try again") { clips.make(id) }
+                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+                        .accessibilityIdentifier("joke-retry")
+                }
+            } else if canMake {
                 Button("Make clip") { clips.make(id) }
                     .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: step != nil))
                     .disabled(step != nil)
@@ -199,6 +216,7 @@ struct CutawayVersions: View {
             VStack(spacing: 8) {
                 ForEach(Array(clip.takes.enumerated()), id: \.element.id) { index, take in row(index, take) }
             }
+            if let joke = clip.joke { JokeClipControls(session: session, clips: clips, clip: clip, joke: joke) }
             if let problem = clips.problem(clip.id) {
                 KriaInlineFailure(text: problem).accessibilityIdentifier("cutaway-problem")
             }

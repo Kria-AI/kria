@@ -2838,6 +2838,8 @@ def build_editor_snapshot(
         # clips open (`app.kria.cutaway_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway"]
         snapshot["cutaways"] = cutaways
+        if isinstance(cutaways.get("jokes"), list):  # KRI-1826
+            snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway_joke"]
     if moments := clip_context.get("effect_groups"):
         # KRI-1819: change one part of a generated moment (`app.kria.effect_group_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "effect_group"]

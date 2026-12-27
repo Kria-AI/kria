@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-26-v155",
+  "prompt_version": "2026-12-27-v156",
   "input": {
     "utterance": "end the background of the opening at two seconds, leave the title alone",
     "prior_turns": [],

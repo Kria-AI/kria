@@ -4338,10 +4338,14 @@ final class NativeEditorSessionTests: XCTestCase {
     /// A text edit updates the live item in place, and its frame counts only once the paused still for it is drawn.
     private static func showLivePreviewFrame(_ session: NativeEditorSession) async throws {
         session.beginPreviewPresentation()
-        for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay || session.admissiblePreviewDisplayTicket == nil {
+        // Waiting for the still lets a rebuild start, which takes the ticket back until it settles: look again after it.
+        for _ in 0..<250 {
+            if session.player?.currentItem?.status == .readyToPlay, session.admissiblePreviewDisplayTicket != nil {
+                await session.finishScrubFramesForTesting()
+                if session.player?.currentItem?.status == .readyToPlay, session.admissiblePreviewDisplayTicket != nil { break }
+            }
             try await Task.sleep(for: .milliseconds(20))
         }
-        await session.finishScrubFramesForTesting()
         let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket, "setup: the live preview is on screen")
         session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket)
         XCTAssertFalse(session.isPreparingCurrentPreview, "setup: the frame on screen is the current preview's")
