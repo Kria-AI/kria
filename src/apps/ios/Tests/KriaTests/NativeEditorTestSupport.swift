@@ -16,14 +16,7 @@ final class NativeEditorTestRun: NSObject, XCTestObservation, @unchecked Sendabl
 
     private override init() {
         super.init()
-        // XCTest raises unless an observer is added on the main thread, and an async test in a class without
-        // `@MainActor` gets here from a background one: that class crashed when no main-thread test ran before it.
-        // XCTest runs the main queue while it waits for that test, so the observer is in place for the next one.
-        if Thread.isMainThread {
-            XCTestObservationCenter.shared.addTestObserver(self)
-        } else {
-            DispatchQueue.main.async { XCTestObservationCenter.shared.addTestObserver(self) }
-        }
+        XCTestObservationCenter.shared.addTestObserver(self)
     }
 
     var current: String { lock.withLock { String(number) } }
@@ -52,6 +45,17 @@ final class NativeEditorTestRun: NSObject, XCTestObservation, @unchecked Sendabl
         // Printed as it happens too: the end-of-bundle list is lost when the test process is stopped early.
         if let refused { print("Request from an earlier test, refused: \(refused)") }
         return refused == nil
+    }
+}
+
+/// The bundle's principal class (project.yml): XCTest makes one on the main thread when the bundle loads, so the
+/// observer is in place before the first test. Made on first use instead, it crashed a class run on its own whose
+/// async tests are off the main thread, because XCTest only takes observers on it.
+@objc(NativeEditorTestRunStart)
+final class NativeEditorTestRunStart: NSObject {
+    override init() {
+        super.init()
+        _ = NativeEditorTestRun.shared
     }
 }
 

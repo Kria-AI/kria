@@ -155,6 +155,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.emirerben.kria.tests
         GENERATE_INFOPLIST_FILE: YES
+        # XCTest makes one of these when the bundle loads; it starts numbering tests before the first one runs (KRI-1607).
+        INFOPLIST_KEY_NSPrincipalClass: NativeEditorTestRunStart
   KriaUITests:
     type: bundle.ui-testing
     platform: iOS
