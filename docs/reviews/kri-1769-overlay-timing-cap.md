@@ -88,3 +88,20 @@ creator moves the trim, which is their choice.
 
 Test: `testATimingChangeThatCannotFitTheTrimIsRefusedAndTheTrimIsKept` (8, 9, 10); 11 stays covered by
 `testDraggingAnOverlayEndStopsWhereItsSourceRunsOut` and `testAnOverlayLastsNoLongerThanTheSourceLeftAfterItsTrimStart`.
+
+## Third follow-up: tell the creator why (Tadic, #prs 2026-12-27)
+
+A silent refusal looks like a broken slider. Ways the message could fail, written before the code:
+
+12. A refused change shows no message, so the creator sees the card not move and no reason.
+13. The message stays after a change that applied (a shortening, a move, another card), so it blames the wrong edit.
+14. The message shows for a plain cap (enough source left, the end stops at the source), which is not a refusal.
+15. The message is English-only on a German or Turkish phone.
+
+Change: `NativeEditorSession.mediaOverlayTimingMessage` is set when `setMediaOverlayTiming` refuses a longer
+card and cleared by the next Timing change that applies, by another selection, and after 6 s. The inspector's
+Timing section shows it under the sliders, and the editor's top notice shows it after a drag on the timeline.
+German and Turkish are in the catalog as `needs_review`.
+
+Test: `testATimingChangeThatCannotFitTheTrimIsRefusedAndTheTrimIsKept` (12, 13) and
+`testDraggingAnOverlayEndStopsWhereItsSourceRunsOut` (14). 15 is the catalog `check`.

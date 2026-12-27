@@ -190,6 +190,7 @@ final class NativeVisualTrimTests: XCTestCase {
         session.setVisualTiming(cardA, outputTime: session.timelineProjection.projectBaseTime(3.5), isStart: false)
         XCTAssertEqual(try XCTUnwrap(session.mediaOverlay(id: "card-a")).endS, 1.5, accuracy: 0.000_001,
                        "1 s of source is left after 4 s, so the 0.5 s start can end at 1.5 s at most")
+        XCTAssertNil(session.mediaOverlayTimingMessage, "a plain cap at the source's end is not a refusal")
     }
 
     // KRI-1769, review follow-up (Tadic, #prs 2026-12-26). Written before the code, from the ways it could fail:
@@ -262,9 +263,11 @@ final class NativeVisualTrimTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(card.raw["source_start_s"]?.numberValue), 4.9, accuracy: 0.000_001, "the creator's trim is kept")
         XCTAssertEqual(card.startS, 1, accuracy: 0.000_001)
         XCTAssertEqual(card.endS, 1.5, accuracy: 0.000_001, "a longer card would only hold the last frame longer: refused")
+        XCTAssertNotNil(session.mediaOverlayTimingMessage, "the creator is told why the card did not get longer")
         session.setMediaOverlayTiming(id: "tail", endS: 1.2)
         card = try XCTUnwrap(session.document.phoneTimedCards.first)
         XCTAssertEqual(card.endS, 1.2, accuracy: 0.000_001, "shortening brings the card closer to its source and is allowed")
+        XCTAssertNil(session.mediaOverlayTimingMessage, "a change that applied clears the reason")
         session.setMediaOverlayTiming(id: "tail", endS: 1.01)
         card = try XCTUnwrap(session.document.phoneTimedCards.first)
         XCTAssertEqual(card.endS - card.startS, EditorLimits.minClipSeconds, accuracy: 0.000_001, "never below the shortest clip")
