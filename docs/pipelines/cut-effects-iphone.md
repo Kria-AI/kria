@@ -64,7 +64,9 @@ The faded music of a loop is heard after Save, not in the live preview.
 | T14 | The opening already closes the loop | It says so and offers nothing for sale |
 | T15 | A reorder puts another clip first or last | The original end shows, and the loop can be moved there with its versions |
 | T16 | The largest text, German, Turkish or VoiceOver hides an action | Every control has a name and is reachable |
+| T17 | The idea holds a line break, a joined emoji or more than the server takes, and the price request is refused | The field turns a line break into a space, drops what the server refuses and stops at 160 code points |
 
-Tests: `CutEffectTests.swift` (requests, order of things, frames), `CutEffectRenderTests.swift` (the
+Tests: `CutEffectTests.swift` (requests, order of things, frames), `CutEffectWireTests.swift`
+(one whole order of each, against answers recorded from the real routes), `CutEffectRenderTests.swift` (the
 compiled preview, exported and read back) and `CutEffectUITests.swift` (the screens, against
 `CutEffectUITestFixture`).

@@ -70,9 +70,24 @@ struct VideoLoop: Decodable, Equatable, Sendable {
 /// The creator's idea in the server's own fields: three for a transition, two for a loop.
 struct CutEffectIdea: Equatable, Sendable {
     static let transitionFields = ["detail", "opening", "reveal"], loopFields = ["detail", "motif"]
+    /// In code points, as the server counts.
     static let longest = 160
 
     var parts: [String: String]
+
+    /// What the field keeps of `text`. The server refuses a line break, a control character or a joiner, so a line break
+    /// becomes a space and the others go.
+    static func typed(_ text: String) -> String {
+        var kept = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars where kept.count < longest {
+            switch scalar.properties.generalCategory {
+            case .control where scalar.properties.isWhitespace: kept.append(" ")
+            case .control, .format, .surrogate, .privateUse, .unassigned: continue
+            default: kept.append(scalar)
+            }
+        }
+        return String(kept)
+    }
 
     func isComplete(_ fields: [String]) -> Bool {
         fields.allSatisfy { !(parts[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

@@ -201,7 +201,7 @@ struct CutEffectPanel: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(title).kriaType(.label).accessibilityHidden(true)
                         TextField(title, text: Binding(get: { idea.parts[field] ?? "" },
-                                                       set: { idea.parts[field] = String($0.prefix(CutEffectIdea.longest)) }), axis: .vertical)
+                                                       set: { idea.parts[field] = CutEffectIdea.typed($0) }), axis: .vertical)
                             .kriaType(.body)
                             .lineLimit(1...3)
                             .padding(.horizontal, 14).padding(.vertical, 12)

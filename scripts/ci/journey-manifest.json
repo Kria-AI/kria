@@ -5129,6 +5129,7 @@
         "src/apps/ios/Kria/Features/NativeCutEffects.swift",
         "src/apps/ios/Tests/KriaTests/CutEffectTests.swift",
         "src/apps/ios/Tests/KriaTests/CutEffectRenderTests.swift",
+        "src/apps/ios/Tests/KriaTests/CutEffectWireTests.swift",
         "src/apps/ios/Tests/KriaUITests/CutEffectUITests.swift"
       ]
     },
