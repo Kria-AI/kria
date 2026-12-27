@@ -47426,13 +47426,13 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Dieses Video kann nicht länger werden: Nach dem Zuschnitt ist zu wenig davon übrig. Ändere zuerst den Zuschnitt."
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Bu video uzatılamaz: Kırpmadan sonra çok az kısmı kaldı. Önce kırpmayı değiştir."
           }
         }
