@@ -124,6 +124,19 @@ def _says(message: str, text: str) -> bool:
 # -- the video ------------------------------------------------------------------------------
 
 
+def _moment_text_ids(variant: Mapping[str, Any]) -> set[str]:
+    """The texts of a generated moment (an illustrated intro's name, its stars): not the title."""
+    from app.pipeline.title_family import title_family_of  # noqa: PLC0415
+
+    refs = [
+        child.get("ref") or {}
+        for group in variant.get("effect_groups") or []
+        for child in group.get("children") or []
+    ]
+    ids = {str(ref.get("row_id")) for ref in refs if ref.get("lane") == "text_elements"}
+    return {row_id for row_id in ids if title_family_of(row_id) is None}
+
+
 def _title_rows(job: Any, variant: Mapping[str, Any], rows: Sequence[Any]) -> list[dict[str, Any]]:
     """The rows of the one opening title, in reading order."""
     from app.pipeline.title_family import _look_params, title_family_of  # noqa: PLC0415
@@ -134,15 +147,13 @@ def _title_rows(job: Any, variant: Mapping[str, Any], rows: Sequence[Any]) -> li
         sequence_source,
     )
 
-    bars = bars_from_variant(job, {**variant, "text_elements": list(rows)})
+    moments = _moment_text_ids(variant)
+    rows = [row for row in rows if isinstance(row, dict) and str(row.get("id")) not in moments]
+    bars = bars_from_variant(job, {**variant, "text_elements": rows})
     kinds = classify(bars)
     # A chat text nobody called a title may be her caption (KRI-1928): its words are not judged.
     titles = {b["id"] for b in bars if kinds[b["id"]] == "title" and not is_guessed_title(b)}
-    live = [
-        row
-        for row in rows
-        if isinstance(row, dict) and row.get("id") in titles and not row.get("removed")
-    ]
+    live = [row for row in rows if row.get("id") in titles and not row.get("removed")]
 
     def lineage(row: dict[str, Any]) -> str:
         source = sequence_source(row) or str(row["id"])
@@ -205,14 +216,15 @@ def read_title(
 
     # The last words Kria wrote on each row. A chat turn that found other words there than the
     # ones it knew was editing hers.
+    moments = _moment_text_ids(variant)
     wrote: dict[str, str | None] = {str(row["id"]): _clean(row.get("text")) for row in first}
     hers: set[str] = set()
     earlier: list[object] = [_reading(first), asked]
     for changes in chat_changes:
         for change in changes or ():
-            if change.get("role") != "title":
-                continue
             row_id = str(change.get("id"))
+            if change.get("role") != "title" or row_id in moments:
+                continue
             before = _clean(change.get("before")) or None
             after = _clean(change.get("after")) or None
             if before and row_id in wrote and wrote[row_id] != before:

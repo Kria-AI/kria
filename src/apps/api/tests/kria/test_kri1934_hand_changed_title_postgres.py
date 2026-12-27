@@ -38,6 +38,7 @@ H19 A chat edit of the title nobody saved is set aside by a remake whose card sh
     shows the older words again, and they are taken for a change by hand.
 H20 Her title is longer than a request can hold, or makes its description too long, and the
     remake fails.
+H21 The words of an illustrated intro (KRI-1741) are taken for her title.
 
 The only fakes are the models (the brief extractor, the copilot's JSON through its real parser, the
 Main Creator's answer through its real one) and the render. `_by_hand` runs the Save's own
@@ -608,6 +609,36 @@ async def test_a_title_removed_by_hand_stays_out_until_she_asks_for_one(project:
         assert project.title() is None
     again = await project.remake(f'Baştan yap, başlık "{WAS}" olsun')
     assert project.planned_title == WAS, again.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("title_stays", [True, False])
+async def test_the_words_of_an_illustrated_intro_are_not_the_title(
+    project: Project, title_stays: bool
+) -> None:
+    """H21: the intro's rows look like a title's, but they belong to the moment."""
+    project.save([r for r in project.rows() if title_stays or r["id"] != "guided-title"])
+    texts = {"title": "Lizbon", "stars": "★★★★★"}
+    ids = {name: f"intro-0123456789ab-{name}" for name in texts}
+    refs = {name: {"lane": "text_elements", "row_id": row_id} for name, row_id in ids.items()}
+    children = [{"id": name, "role": "text", "ref": ref} for name, ref in refs.items()]
+    with sync_session() as db:
+        job = db.get(Job, project.job_id)
+        plan = copy.deepcopy(job.assembly_plan)
+        [shown] = plan["variants"]
+        look = {"role": "generative_intro", "position": "custom", "start_s": 0.0, "end_s": 3.0}
+        shown["text_elements"] += [
+            {"id": ids[n], "text": text, **look} for n, text in texts.items()
+        ]
+        shown["effect_groups"] = [
+            {"id": "intro-0123456789ab", "version": 1, "kind": "illustrated_title"}
+            | {"children": [{"id": "picture", "role": "picture"}, *children], "takes": []}
+        ]
+        job.assembly_plan = plan
+        db.commit()
+    reply = await project.remake()
+    assert project.planned_title == (WAS if title_stays else None), reply.content
+    assert "Lizbon" not in str(reply.payload.get("hand_title"))
 
 
 @pytest.mark.asyncio
