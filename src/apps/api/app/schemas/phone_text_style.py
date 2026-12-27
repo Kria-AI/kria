@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -120,6 +120,16 @@ _ROLE_WORDS = (
     ("pinned", r"\bpinned\b"),
     ("lyric", r"\blyrics?\b"),
 )
+# The same roles in every way the chat's languages name them (`text_scope(any_language=True)`,
+# KRI-1929): Turkish "başlığı" is the title as an object, and subtitles are captions, not a title.
+# `explicit_text_rule` keeps the shorter list, which also reads saved preferences.
+_ROLE_WORDS_ANY_LANGUAGE = (
+    ("title", r"\btitles?\b|\btitel\w*|başl[ıi][kğ]"),
+    ("caption", r"\b(?:captions?|subtitles?)\b|\balt ?yaz[ıi]|\buntertitel\w*"),
+    ("label", r"\blabels?\b|etiket|\bbeschriftung\w*"),
+    ("pinned", r"\bpinned\b"),
+    ("lyric", r"\blyrics?\b"),
+)
 _PLACES = (
     ("lower left", "bottom_left"),
     ("bottom left", "bottom_left"),
@@ -148,22 +158,36 @@ _COLOURS = (
 _ALL_TEXT, _OTHER = "all_text", "other"
 
 
-def _roles_named(text: str) -> list[str]:
-    return [role for role, pattern in _ROLE_WORDS if re.search(pattern, text)]
+def _roles_named(text: str, words=_ROLE_WORDS) -> list[str]:
+    return [role for role, pattern in words if re.search(pattern, text)]
 
 
-def _subject(part: str) -> str | None:
+def _subject(part: str, words=_ROLE_WORDS) -> str | None:
     """The text role one segment names, "mixed" for several, ``_ALL_TEXT`` for plain text words,
     ``_OTHER`` for the speaker or another object, None for no subject."""
+    if roles := _roles_named(part, words):
+        return roles[0] if len(roles) == 1 else "mixed"
     if _TEXT_SUBJECT.search(part):
-        roles = _roles_named(part)
-        return roles[0] if len(roles) == 1 else "mixed" if roles else _ALL_TEXT
+        return _ALL_TEXT
     return _OTHER if _OTHER_SUBJECT.search(part) else None
 
 
-def _text_scope(text: str) -> list[tuple[str, str]]:
-    """The parts of a message about on-screen text, each with the text role it is about: a place
-    or colour counts only there.
+class TextPart(NamedTuple):
+    """One part of a message about on-screen text (`text_scope`)."""
+
+    text: str
+    role: str
+    line: int
+    names: tuple[str, ...]  # the roles its own words name; empty: it only follows a part that does
+
+
+def text_scope(
+    text: str, subject: str | None = None, *, any_language: bool = False
+) -> list[TextPart]:
+    """The parts of a casefolded message about on-screen text, each with the text role it is
+    about: a place or colour counts only there. ``subject`` is the role the message is already
+    known to be about; ``any_language`` reads `_ROLE_WORDS_ANY_LANGUAGE`, and then plain text words
+    are never a named role's ("the title yellow, the rest of the text white").
 
     Sentences split into segments (commas, colons, "and"); a segment naming no subject
     follows the subject before it, or the first one after it, and a sentence naming none
@@ -172,21 +196,28 @@ def _text_scope(text: str) -> list[tuple[str, str]]:
     black bold text ...", "Make the title bold. The text should be white"); only plain text
     named before any role is all text ("Small white text, no captions")."""
     scope = []
-    carried = None
-    named = None
+    carried = named = subject
+    words = _ROLE_WORDS_ANY_LANGUAGE if any_language else _ROLE_WORDS
+    joins = "and|ve|but|ama|und|aber" if any_language else "and|ve|but|ama"
     text = re.sub(r'"[^"]*"|“[^”]*”', " text ", text)
-    for sentence in re.split(r"[.!?;…]+(?=\s|$)|\n", text):
-        segments = re.split(r"[,:]|\s(?:and|ve|but|ama)\s", sentence)
-        kinds = [_subject(part) for part in segments]
+    sentences = (
+        (line, sentence)
+        for line, row in enumerate(text.split("\n"))
+        for sentence in re.split(r"[.!?;…]+(?=\s|$)", row)
+    )
+    for line, sentence in sentences:
+        segments = re.split(rf"[,:]|\s(?:{joins})\s", sentence)
+        kinds = [_subject(part, words) for part in segments]
         kind = next((k for k in kinds if k), carried)
         for part, own in zip(segments, kinds, strict=True):
-            if own == _ALL_TEXT and named is not None:
+            if own == _ALL_TEXT and named is not None and not any_language:
                 own = named
             elif own not in (None, _OTHER, _ALL_TEXT):
                 named = own
             kind = own or kind
             if kind not in (None, _OTHER):
-                scope.append((part, kind))
+                names = _roles_named(part, words) or [_ALL_TEXT] * (own == _ALL_TEXT)
+                scope.append(TextPart(part, kind, line, tuple(names)))
         carried = kind
     return scope
 
@@ -201,6 +232,18 @@ def _styled_role(named: str, owners: set[str], *, whole_message_values: bool) ->
     if named == _ALL_TEXT or not owners or named in owners:
         return named
     return None if whole_message_values else _ALL_TEXT
+
+
+TABLE_COLOURS = tuple(color for _words, color in _COLOURS)
+
+
+def table_colours(part: str) -> list[str]:
+    """The table's colours one casefolded part of a message paints its text with."""
+    return [
+        color
+        for words, color in _COLOURS
+        if re.search(rf"\b(?:{words})\b(?!\s+(?:{_NOT_TEXT_COLOUR}))", part)
+    ]
 
 
 def explicit_text_rule(instruction: str) -> tuple[str, dict] | None:
@@ -229,9 +272,12 @@ def explicit_text_rule(instruction: str) -> tuple[str, dict] | None:
     if re.search(r"\b(add|use|with) (?:text )?shadows?\b", text) and "shadow_enabled" not in values:
         values["shadow_enabled"] = True
     # Each place and colour, with the role of the text segment it sits in.
-    scope = _text_scope(text)
+    scope = text_scope(text)
     places = [
-        (position, owner) for part, owner in scope for phrase, position in _PLACES if phrase in part
+        (position, part.role)
+        for part in scope
+        for phrase, position in _PLACES
+        if phrase in part.text
     ]
     if len({position for position, _ in places}) == 1:
         values["position"] = places[0][0]
@@ -257,12 +303,7 @@ def explicit_text_rule(instruction: str) -> tuple[str, dict] | None:
             values["favorite_fonts"] = fonts
         elif len(fonts) == 1:
             values["font_family"] = fonts[0]
-    colors = [
-        (color, owner)
-        for part, owner in scope
-        for words, color in _COLOURS
-        if re.search(rf"\b(?:{words})\b(?!\s+(?:{_NOT_TEXT_COLOUR}))", part)
-    ]
+    colors = [(color, part.role) for part in scope for color in table_colours(part.text)]
     if len({color for color, _ in colors}) == 1:
         values["color"] = colors[0][0]
     if not values:
