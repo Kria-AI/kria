@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.123.0] - 2026-12-27
+
+### Changed
+- fix(api): the check of a generated transition no longer slows down on a busy machine (KRI-1830) (#2943) <!-- release-pr: 2943 -->
+
 ## [0.92.122.0] - 2026-12-27
 
 ### Changed
