@@ -27,8 +27,8 @@ recording say so:
 
 | Seen | What it rules out |
 |---|---|
-| The chat's update loop was running: the same request failed at 15.0 s and 15.1 s intervals, its longest wait. That loop starts only after the first read has ended | a chat still hidden at opacity 0 (this fault) |
-| Shortly before the recording the screen was not touched for 100 s, and later requests failed at once (no connection), so no first read (60 s timeout) could still be waiting | the same |
+| The chat's update loop was running: one request kept failing at the loop's longest wait (15 s). That loop starts only after the first read has ended | a chat still hidden at opacity 0 (this fault) |
+| The chat had been open for longer than a request may take (60 s timeout), and later requests failed at once (no connection), so no first read could still be waiting | the same |
 | The white area is pure white (255) in every sampled frame | rows under the bottom paper scrim (#2931): it lets 14 % through, black text would show |
 | "View question" left the chat at its very top. The jump goes to the newest rows' block first (`newestRowsID`), then glides to the question's row inside it. On the simulator the first step puts the chat at its top and the second moves it on. On the phone the second did nothing, so the question's row did not exist | rows that are drawn but covered or transparent |
 | The "Connection interrupted" card, due after every failed read and drawn at the end of the same block, was missing too. It was there after the restart | a chat whose rows were lost as data, with the block itself still built |
