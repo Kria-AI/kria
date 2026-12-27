@@ -852,6 +852,8 @@ class PlanFacts:
     # KRI-1936: which of the attached media are photos, so a live "no photos" ask takes them out
     # of that count (`build_receipts`). () where only clips are counted (a finished montage).
     attached_photo_ids: tuple[str, ...] = ()
+    # Set by `build_receipts` when it took them out: "use all" then says so, never a bare "Done".
+    photos_ruled_out: bool = False
     # KRI-1517: a finished phone Voiceover render whose accepted record says its narration is the
     # creator's recorded voiceover file (that writer narrates nothing else), and the language the
     # record heard in it (None = not known). False everywhere else: nothing is claimed.
@@ -18138,7 +18140,15 @@ def _check_all_clips_used(req: BriefRequirement, facts: PlanFacts) -> Requiremen
         return None
     missing = len(facts.unused_media_ids)
     if not missing:
-        return _receipt(req, "met", None, verification="checked", stage="checked")
+        reason = (
+            say(
+                en="All your videos are in. Your photos are left out, as you asked.",
+                tr="Bütün videoların var. Fotoğrafların istediğin gibi dışarıda.",
+            )
+            if facts.photos_ruled_out
+            else None
+        )
+        return _receipt(req, "met", reason, verification="checked", stage="checked")
     return _receipt(
         req,
         "partial",
@@ -19134,6 +19144,7 @@ def build_receipts(
             facts,
             attached_media_count=facts.attached_media_count - len(ruled_out),
             unused_media_ids=tuple(m for m in facts.unused_media_ids or () if m not in ruled_out),
+            photos_ruled_out=True,
         )
     restated = frozenset(
         req.id

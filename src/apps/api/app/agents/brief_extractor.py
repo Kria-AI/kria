@@ -17,6 +17,7 @@ from app.agents.main_creator import (
     _BRIEF_PROMPT_SECTION,
     BRIEF_RECORD_SENTENCE,
     CHANGED_REQUEST_SECTION,
+    NO_PHOTOS_STANDS_SECTION,
     PHOTO_PLACEMENT_BRIEF_SECTION,
     music_ask_taught,
     sfx_ask_taught,
@@ -39,6 +40,7 @@ from app.kria.brief import (
     start_fresh_updates,
 )
 from app.kria.reply_language import conversation_language_line, model_language
+from app.kria.select_asks import holds_no_photos
 from app.pipeline.prompt_loader import load_prompt
 
 # A fingerprint of these files (app/agents/_prompt_fingerprint.py): main_creator.py is listed
@@ -234,6 +236,8 @@ class BriefExtractorAgent(Agent[BriefExtractionInput, BriefExtractionOutput]):
         if input.changes_request:
             # KRI-1360: the message answers "Change my request"; unset, the prompt is unchanged.
             prompt = f"{prompt.rstrip(chr(10))}\n\n{CHANGED_REQUEST_SECTION}\n"
+        if holds_no_photos(input.current_brief):
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{NO_PHOTOS_STANDS_SECTION}\n"
         if input.require_request_scope:
             # A live rendered follow-up: this model is the one that reads the creator's message,
             # so it reports the chat's language. "" with the reply-language kill switch off.

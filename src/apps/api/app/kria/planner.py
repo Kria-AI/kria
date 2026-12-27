@@ -166,6 +166,7 @@ from app.kria.reply_language import (
 )
 from app.kria.select_asks import (
     ONLY_KIND_FACT,
+    holds_no_photos,
     only_video_ask,
     selection_author,
     skips_settled_by_videos_only,
@@ -4257,6 +4258,8 @@ async def _load_creator_inputs(
         extra["changes_request"] = True
         # KRI-1594: the order the old request set goes with it (before a render).
         clip_order_ledger.note_restarted(clip_order_ledger.RESTART_CHANGE_REQUEST)
+    if brief_on and holds_no_photos(prior_brief):
+        extra["no_photos_stands"] = True
     if picks_intro_look(thread_events):
         extra["picked_intro_look"] = True
     compact_copy_state = [
@@ -6672,7 +6675,11 @@ async def _plan_creator_action(
                 )
         # KRI-1936: "no photos" recorded as the typed ask is carried out by it, so the clip
         # planner's own skip for the photos is neither asked about nor reported as not done.
-        settled = skips_settled_by_videos_only(planned.resolution.intents, effective_brief)
+        settled = skips_settled_by_videos_only(
+            planned.resolution.intents,
+            effective_brief,
+            photo_ids={media.media_id for media in manifest.media if media.kind == "image"},
+        )
         if settled:
             log.info("kria_photo_skip_settled", thread_id=str(thread_id))
             planned = replace(

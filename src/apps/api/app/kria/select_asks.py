@@ -32,7 +32,7 @@ cut of it is a photo.
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -47,6 +47,8 @@ INCLUDE_KIND_FACT = "include_media_kind"
 # KRI-1523: the manifest media ids of the creator's own videos a `select` ask keeps ("Use only the
 # good take: the second clip"); every other own video is left out.
 SELECTED_MEDIA_FACT = "selected_media_ids"
+# How long the photos show: an ask that needs them in the video.
+_PHOTO_HOLD_FACTS = ("photo_hold_s", "photo_overlay_hold_s")
 # The clips the creator tapped or named, and the ones the server measured as too short to use
 # (KRI-1031): an exclusion settled this way can be judged against the finished timeline.
 _SETTLED_EVIDENCE = CREATOR_EVIDENCE | {LENGTH_EVIDENCE}
@@ -56,6 +58,11 @@ def only_video_ask(req: Any) -> bool:
     """The typed "video clips only, no photos" ask (a ``select`` requirement)."""
     facts = getattr(req, "facts", None) or {}
     return getattr(req, "kind", None) == "select" and facts.get(ONLY_KIND_FACT) == "video"
+
+
+def holds_no_photos(brief: CreativeBrief | None) -> bool:
+    """A typed "no photos" ask is live."""
+    return brief is not None and any(only_video_ask(req) for req in brief.live())
 
 
 def worded_selection(brief: CreativeBrief | None) -> bool:
@@ -119,7 +126,7 @@ def withdrawn_photo_asks(
 
 
 def states_photo_choice(updates: Iterable[BriefUpdate]) -> bool:
-    """KRI-1936: a turn's updates say themselves whether, or where, the video shows photos.
+    """KRI-1936: a turn's updates say themselves whether, where or how long photos show.
 
     Typed facts only, as in ``withdrawn_photo_asks``. "Use all of these" (``facts.all``) is no
     such choice: "make a montage from these videos" is recorded that way too.
@@ -131,6 +138,7 @@ def states_photo_choice(updates: Iterable[BriefUpdate]) -> bool:
         and (
             (update.facts or {}).get(ONLY_KIND_FACT) == "video"
             or (update.facts or {}).get(INCLUDE_KIND_FACT) == "photo"
+            or any(key in (update.facts or {}) for key in _PHOTO_HOLD_FACTS)
             or is_photo_placement_requirement(update)
         )
         for update in updates
@@ -161,45 +169,50 @@ def _assigned(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [a for a in raw if isinstance(a, Mapping)] if isinstance(raw, list) else []
 
 
-def _live_select_texts(brief: CreativeBrief) -> dict[str, str]:
-    return {req.id: _text_key(req.text()) for req in brief.live() if req.kind == "select"}
-
-
-def _linked_select(declared: object, attribute: object, texts: Mapping[str, str]) -> str | None:
-    """The one live ``select`` ask an ``exclude`` carries out: the id the planner declared, else
-    the only one whose text holds its attribute verbatim (see the module docstring)."""
-    if isinstance(declared, str) and declared in texts:
-        return declared
-    words = _text_key(attribute)
-    found = [rid for rid, text in texts.items() if words and words in text]
-    return found[0] if len(found) == 1 else None
+def _carries_no_photos(
+    intent: ResolvedClipIntent, only_video: Set[str], texts: Mapping[str, str]
+) -> bool:
+    """This ``exclude`` is the clip planner's copy of a typed "no photos" ask: declared for one,
+    or its attribute stands verbatim in one. Words that stand in another live ``select`` ask, and
+    in no "no photos" one, are that ask's, whatever the planner declared."""
+    words = _text_key(intent.attribute)
+    here = bool(words) and any(words in texts[rid] for rid in only_video)
+    elsewhere = bool(words) and any(
+        words in text for rid, text in texts.items() if rid not in only_video
+    )
+    if intent.requirement_id in texts:
+        return intent.requirement_id in only_video and (here or not elsewhere)
+    return here and not elsewhere
 
 
 def skips_settled_by_videos_only(
-    intents: Iterable[ResolvedClipIntent], brief: CreativeBrief | None
+    intents: Iterable[ResolvedClipIntent], brief: CreativeBrief | None, *, photo_ids: Set[str]
 ) -> frozenset[str]:
     """KRI-1936: ids of the exclusions a live typed "no photos" ask already carries out.
 
-    The clip planner writes "don't use photos" as an ``exclude`` too, which names no one clip and
-    so matches nothing. The typed ask takes every photo out by itself (``clip_scope`` and
-    ``turn_visuals``), so asking which clips "photo" means has no answer. Two exclusions on the
-    one ask settle neither: one of them may be about something else.
+    The clip planner writes "don't use photos" as an ``exclude`` too, which matches no clip, or
+    only photos. The typed ask takes every photo out by itself (``clip_scope`` and
+    ``turn_visuals``), so asking which clips "photo" means has no answer. Two different
+    exclusions on it settle neither: one of them may be about something else.
     """
-    if brief is None or not any(only_video_ask(req) for req in brief.live()):
+    live = brief.live() if brief is not None else []
+    only_video = {req.id for req in live if only_video_ask(req)}
+    if not only_video:
         return frozenset()
-    texts = _live_select_texts(brief)
-    linked: dict[str, list[ResolvedClipIntent]] = {}
-    for intent in intents:
-        if intent.op == "exclude" and intent.status == "resolved":
-            rid = _linked_select(intent.requirement_id, intent.attribute, texts)
-            if rid is not None:
-                linked.setdefault(rid, []).append(intent)
+    texts = {req.id: _text_key(req.text()) for req in live if req.kind == "select"}
+    carried = [
+        intent
+        for intent in intents
+        if intent.op == "exclude"
+        and intent.status == "resolved"
+        and _carries_no_photos(intent, only_video, texts)
+    ]
+    if len({_text_key(intent.attribute) for intent in carried}) != 1:
+        return frozenset()
     return frozenset(
-        linked[req.id][0].intent_id
-        for req in brief.live()
-        if only_video_ask(req)
-        and len(linked.get(req.id, ())) == 1
-        and not linked[req.id][0].assignments
+        intent.intent_id
+        for intent in carried
+        if all(assignment.media_id in photo_ids for assignment in intent.assignments)
     )
 
 
@@ -222,11 +235,16 @@ def exclusion_facts(
     ]
     if not rows:
         return ()
-    texts = _live_select_texts(brief)
+    texts = {req.id: _text_key(req.text()) for req in brief.live() if req.kind == "select"}
     media: dict[str, list[str]] = {}
     complete: dict[str, bool] = {}
     for row in rows:
-        linked = _linked_select(row.get("requirement_id"), row.get("attribute"), texts)
+        declared = row.get("requirement_id")
+        linked = declared if isinstance(declared, str) and declared in texts else None
+        if linked is None:
+            attribute = _text_key(row.get("attribute"))
+            found = [rid for rid, text in texts.items() if attribute and attribute in text]
+            linked = found[0] if len(found) == 1 else None
         if linked is None:
             continue
         assigned = _assigned(row)
@@ -293,6 +311,7 @@ __all__ = [
     "chosen_clips_on",
     "chosen_video_ids",
     "exclusion_facts",
+    "holds_no_photos",
     "include_photo_ask",
     "names_chosen_videos",
     "only_video_ask",
