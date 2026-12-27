@@ -58,7 +58,6 @@
     "ResearchPreviewApprovalUITests": "creation",
     "ResearchSelectionUITests": "creation",
     "ResearchSourcesUITests": "editor",
-    "SavedMomentUITests": "editor",
     "SavedUploadsUITests": "creation",
     "SceneChatUITests": "creation",
     "SceneClipUITests": "creation",
@@ -331,6 +330,7 @@
   },
   "journey_only": {
     "IllustratedIntroUITests": "kri-1828-illustrated-intro",
+    "SavedMomentUITests": "kri-1819-moment-inspector",
     "SceneChangeExportUITests": "kri-1713-scene-change-export"
   }
 }

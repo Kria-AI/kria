@@ -5138,6 +5138,25 @@
       ]
     },
     {
+      "id": "kri-1819-moment-inspector",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_effect_group_inspector_iphone.py",
+      "xctests": [
+        "KriaUITests/SavedMomentUITests/testAPartOpensItsOwnTool",
+        "KriaUITests/SavedMomentUITests/testI11TheLargestTextKeepsEveryActionReachable",
+        "KriaUITests/SavedMomentUITests/testI1WithoutAMomentACardOpensItsOwnTool",
+        "KriaUITests/SavedMomentUITests/testI3I9PartsAreEditedHiddenAndUndone",
+        "KriaUITests/SavedMomentUITests/testI5AStaleChangeShowsTheNewerTitle",
+        "KriaUITests/SavedMomentUITests/testI7AFinishedVersionIsFoundUsedAndTheOldOneBroughtBack"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/SavedMoment.swift",
+        "src/apps/ios/Kria/Features/MomentPanel.swift",
+        "src/apps/ios/Kria/Features/SavedMomentUITestFixture.swift",
+        "src/apps/ios/Tests/KriaUITests/SavedMomentUITests.swift"
+      ]
+    },
+    {
       "id": "kri-1828-illustrated-intro",
       "needs_native": true,
       "api_tests": "tests/kria/test_illustrated_intro_postgres.py tests/kria/test_illustrated_intro_iphone.py tests/pipeline/test_generated_clip_conform.py",

@@ -329,7 +329,8 @@ approval. The phone has no copy of the rules. An edit without moments sends no r
 The routes write the draft, so what the phone has not stored goes into the draft first
 (`storeMomentLanes`), and the editor reads the draft again afterwards.
 
-`SavedMomentTests.swift` holds the unit tests and `SavedMomentUITests.swift` the screens.
+`SavedMomentTests.swift` holds the unit tests and `SavedMomentUITests.swift` the screens. Pull requests
+do not run the screens: the nightly and a manual CI run do (journey `kri-1819-moment-inspector`).
 `test_effect_group_inspector_iphone.py` records what the real routes answer to the same steps.
 
 | # | What goes wrong | What must happen |
