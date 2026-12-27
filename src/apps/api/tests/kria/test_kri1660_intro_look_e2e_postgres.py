@@ -248,6 +248,7 @@ def _dispatch(
     protocol=INTRO_STYLES_PROTOCOL,
     shape=None,
     request=REQUEST,
+    brief=None,
 ):
     answers = strategy.get("choice_answers") or []
     with sync_session() as db:
@@ -257,7 +258,7 @@ def _dispatch(
         )
     binding = BriefBinding.create(
         thread_id,
-        CreativeBrief(version=1),
+        brief or CreativeBrief(version=1),
         latest_message=request,
         full_creator_request=request,
         media_snapshot=snapshot_media(item),

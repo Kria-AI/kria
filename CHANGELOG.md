@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.116.0] - 2026-12-27
+
+### Fixed
+- fix(phone-text): the last colour asked for the title is the one the video draws (KRI-1929) (#2940) <!-- release-pr: 2940 -->
+
+## [0.92.115.0] - 2026-12-27
+
+### Changed
+- fix(kria): an edit after Stop in Montage lands on the last finished video (KRI-1843) (#2915) <!-- release-pr: 2915 -->
+
 ## [0.92.114.0] - 2026-12-26
 
 ### Fixed

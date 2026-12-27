@@ -1532,8 +1532,14 @@ async def reconcile_render_state(db: AsyncSession, session: CreatorAgentSession)
         session.phase = "awaiting_feedback"
         session.target_variant_id = str(ready_variant["variant_id"])
         session.target_generation_id = str(ready_variant["render_generation_id"])
+        # The same shape the runtime observer writes (`tasks/kria_runtime`): the variant names
+        # the video a later chat edit falls back to after a Stop or a failed remake
+        # (`planner._last_ready_render`). Without it, an edit after Stop in Montage found
+        # nothing to edit and was refused (KRI-1843, thread d4b205f9).
         session.last_good = {
             "job_id": str(job.id),
+            "variant_id": session.target_variant_id,
+            "render_generation_id": session.target_generation_id,
             "plan_hash": (session.active_plan or {}).get("plan_hash"),
         }
         review_enabled = settings.main_creator_agent_review_enabled
