@@ -266,7 +266,15 @@ def visible_events(rows: list[Any]) -> list[Any]:
 
 async def _sending_build(db: AsyncSession) -> tuple[bool, bool]:
     """Did the message this turn answers come from a build that draws clips, and one that shows joke
-    ideas (its stamp)?"""
+    ideas?"""
+    protocol, features = await sending_build(db)
+    clips = build_ok(protocol, features)
+    return clips, clips and jokes_ok(features)
+
+
+async def sending_build(db: AsyncSession) -> tuple[int | None, frozenset[str]]:
+    """The protocol and features of the build the message this turn answers came from (its
+    stamp)."""
     from app.services.client_protocol import parse_client_features  # noqa: PLC0415
     from app.services.phone_rollout import stamped_client_protocol  # noqa: PLC0415
     from app.services.turn_checkpoint import turn_run_id  # noqa: PLC0415
@@ -279,9 +287,10 @@ async def _sending_build(db: AsyncSession) -> tuple[bool, bool]:
         else None
     )
     stamp = source.payload if source is not None and isinstance(source.payload, dict) else {}
-    features = parse_client_features(stamp.get("client_features"))
-    clips = build_ok(stamped_client_protocol(stamp.get("client_protocol")), features)
-    return clips, clips and jokes_ok(features)
+    return (
+        stamped_client_protocol(stamp.get("client_protocol")),
+        parse_client_features(stamp.get("client_features")),
+    )
 
 
 def _spoken_rows(owner_id: uuid.UUID, item_id: uuid.UUID) -> list[dict[str, Any]]:

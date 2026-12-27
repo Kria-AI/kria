@@ -28,6 +28,9 @@
     "clip_dim_unavailable",
     "clip_tilt_unavailable",
     "clip_tilt_zoom_unavailable",
+    "effect_group_foreign_media",
+    "effect_group_invalid",
+    "effect_group_version",
     "guided_story_revision_unavailable",
     "guided_story_source_stale",
     "music_track_unavailable",
@@ -90,6 +93,7 @@
     "original_audio_voiceover_unsupported",
     "phone_editor_media_unavailable",
     "phone_editor_required",
+    "scene_hard_cut",
     "song_added_when_posting",
     "timing_metadata_unavailable"
   ]
