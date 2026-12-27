@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.120.0] - 2026-12-27
+
+### Changed
+- fix(api): undo of a clip mute plays the clip again on an own-song Montage (KRI-1923) (#2939) <!-- release-pr: 2939 -->
+
+## [0.92.119.0] - 2026-12-27
+
+### Changed
+- fix(api): a lip-sync song trim that drops a clip saves (KRI-1921) (#2938) <!-- release-pr: 2938 -->
+
+## [0.92.118.0] - 2026-12-27
+
+### Changed
+- feat(cutaways): joke clips timed to the punchline, in chat and on the iPhone (KRI-1826, KRI-1822) (#2904) <!-- release-pr: 2904 -->
+
+## [0.92.117.0] - 2026-12-27
+
+### Changed
+- feat(api): generated transitions between Montage shots, and a seamless loop (KRI-1830, KRI-1831) (#2937) <!-- release-pr: 2937 -->
+
 ## [0.92.116.0] - 2026-12-27
 
 ### Fixed
