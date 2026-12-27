@@ -5109,13 +5109,14 @@
     {
       "id": "kri-1831-loop",
       "needs_native": false,
-      "api_tests": "tests/kria/test_loops_postgres.py",
+      "api_tests": "tests/kria/test_loops_postgres.py tests/kria/test_cut_effects_wire_postgres.py",
       "paths": [
         "src/apps/api/app/pipeline/phone_loops.py",
         "src/apps/api/app/routes/loops.py",
         "src/apps/api/app/services/loops.py",
         "src/apps/api/tests/fixtures/play_recipe.py",
-        "src/apps/api/tests/kria/test_loops_postgres.py"
+        "src/apps/api/tests/kria/test_loops_postgres.py",
+        "src/apps/api/tests/kria/test_cut_effects_wire_postgres.py"
       ]
     },
     {

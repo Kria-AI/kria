@@ -78,3 +78,7 @@ a transition answer 404 for the loop, so it is only bought here, under its own e
 compares the frames and the samples at the join. A doubled frame, the original end and a hard music
 edge are controls that it must catch. The player is not the phone's renderer, so a real export joined
 to itself is still to be checked.
+
+`test_cut_effects_wire_postgres.py` makes one whole order of a transition and of a loop with the
+requests the iPhone app sends, and compares the answers with `tests/fixtures/cut_effects_wire.json`,
+which the app's own test reads.
