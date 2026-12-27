@@ -2544,6 +2544,7 @@
     "I kept your edit unchanged. Which clip should I caption first?": "Ich habe deinen Schnitt unverändert gelassen. Welchen Clip soll ich zuerst untertiteln?",
     "there isn't {wanted} in this edit": "in diesem Edit gibt es {wanted} nicht",
     "that text isn't in this edit": "dieser Text ist nicht in diesem Edit",
-    "the title was only just added": "der Titel wurde gerade erst hinzugefügt"
+    "the title was only just added": "der Titel wurde gerade erst hinzugefügt",
+    "Here's a new version without a title.": "Hier ist eine neue Version ohne Titel."
   }
 }

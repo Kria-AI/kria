@@ -5205,6 +5205,11 @@
    "app/agents/edit_copilot.py",
    "the title was only just added",
    "başlık daha yeni eklendi"
+  ],
+  [
+   "app/kria/hand_title.py",
+   "Here's a new version without a title.",
+   "Başlıksız yeni bir sürüm hazırladım."
   ]
  ],
  "retired": [

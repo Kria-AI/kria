@@ -9157,7 +9157,11 @@ async def _keep_her_title(
                         "opening_title": title,
                         **({"omitted_copy_targets": omitted} if omitted else {}),
                     },
-                    "summary": hand_title.retold(arguments.get("summary"), old, title),
+                    **(
+                        {"summary": hand_title.retold(arguments["summary"], old, title)}
+                        if arguments.get("summary")
+                        else {}
+                    ),
                 }
             }
         )

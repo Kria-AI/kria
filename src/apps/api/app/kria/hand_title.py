@@ -181,6 +181,19 @@ def read_title(
     asked = ((getattr(job, "all_candidates", None) or {}).get("creator_strategy") or {}).get(
         "opening_title"
     )
+    edited = bool(variant.get("text_elements_user_edited"))
+    # The Talking worker sets that flag on its own first render; only a Save leaves this one.
+    saved = edited and bool(variant.get("editor_render_attempt"))
+    if not isinstance(drawn, list) and not saved:
+        # Nothing was saved over it yet: the stored video is what Kria drew.
+        drawn = next(
+            (
+                row.get("text_elements")
+                for row in plan.get("variants") or []
+                if isinstance(row, dict) and row.get("variant_id") == variant.get("variant_id")
+            ),
+            None,
+        )
     first = _title_rows(job, variant, drawn) if isinstance(drawn, list) else []
     shown = _title_rows(job, variant, variant.get("text_elements") or [])
     text = _reading(shown)
@@ -209,19 +222,20 @@ def read_title(
             return words != wrote[row_id] or words in hers
         return bool(_HAND_TEXT_ID.fullmatch(row_id))
 
-    edited = bool(variant.get("text_elements_user_edited"))
     by_hand = any(typed(row) for row in shown)
-    if not by_hand and shown and not wrote and edited and isinstance(asked, str) and asked:
-        # The other renderers keep no copy of what they drew, but they draw the asked words as
-        # they are (at most cut short), so other words on a saved text lane are hers.
-        by_hand = not _key(asked).startswith(_key(text))
+    if not by_hand and shown and not wrote and saved and isinstance(asked, str) and asked:
+        # The other renderers keep no copy of what they drew, but they draw the asked words (at
+        # most cut short, or in another order of lines), so other words after a Save are hers.
+        by_hand = not _key(asked).startswith(_key(text)) and sorted(_key(asked).split()) != sorted(
+            _key(text).split()
+        )
     present = {
         str(row.get("id"))
         for row in variant.get("text_elements") or []
         if isinstance(row, Mapping) and not row.get("removed")
     }
     cleared = not shown and any(words for row_id, words in wrote.items() if row_id not in present)
-    if not shown and not wrote and edited and asked:
+    if not shown and not wrote and saved and asked:
         # There a Save marks the title she deleted. One that is simply missing may never have been
         # drawn, and her ask for it still stands.
         cleared = any(

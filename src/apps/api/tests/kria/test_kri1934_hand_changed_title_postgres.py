@@ -30,6 +30,10 @@ H14 Words approved on a wording card and then changed by hand: the remake is ref
     the approved words, or uses them.
 H15 She closes the remake's card and asks again.
 H16 No video, no brief, or a video that can't be read: the turn is what it was before.
+H17 Talking keeps no copy of the title it drew and marks its own first render "edited by the user":
+    words Kria drew differently from the ask are taken for hers.
+H18 A suggestion card sends the chat's last plan again, old title included, without the planner
+    (`test_a_restated_plan_keeps_the_title_she_changed_by_hand` in `test_kria_pinned_kinds`).
 
 The only fakes are the models (the brief extractor, the copilot's JSON through its real parser, the
 Main Creator's answer through its real one) and the render. `_by_hand` runs the Save's own
@@ -707,12 +711,22 @@ async def test_a_title_chat_added_and_she_then_changed_by_hand(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("by_hand", [True, False])
+@pytest.mark.parametrize(
+    ("words", "how", "hers"),
+    [
+        (NOW, "saved", True),
+        (NOW, "not_saved", True),
+        (None, "saved", False),
+        (NOW, "drawn_by_kria", False),
+    ],
+    ids=["reworded", "reworded_not_saved", "saved_something_else", "kria_drew_other_words"],
+)
 async def test_a_talking_title_changed_by_hand(
-    monkeypatch: pytest.MonkeyPatch, by_hand: bool
+    monkeypatch: pytest.MonkeyPatch, words: str | None, how: str, hers: bool
 ) -> None:
     """The Talking renderer keeps no copy of the title it drew: the asked words stand in for it.
-    Saving another change by hand (``by_hand`` off) must not make Kria's title hers."""
+    Its first render already says "edited by the user", so only a Save counts: words Kria drew
+    differently are Kria's fault (H3), never her title."""
     from tests.kria.test_kri1660_intro_look_e2e_postgres import _saved_talking_edit
     from tests.kria.test_kri1843_remake_after_chat_edits_postgres import REDO
 
@@ -723,6 +737,7 @@ async def test_a_talking_title_changed_by_hand(
         "phone_rendering_enabled",
         "phone_subtitled_rendering_enabled",
         "subtitled_archetype_enabled",
+        "kria_editor_state_turns_enabled",
     ):
         monkeypatch.setattr(settings, key, True)
     monkeypatch.setattr(settings, "intro_scene_enabled", False)
@@ -741,20 +756,32 @@ async def test_a_talking_title_changed_by_hand(
         rows = plan["variants"][0]["text_elements"]
         lines = [row for row in rows if row["id"].startswith("opening-title")]
         asked = " ".join(row["text"] for row in lines)
-        if by_hand:
-            lines[0]["text"] = NOW
-        plan["variants"][0]["text_elements_user_edited"] = True
+        stored = copy.deepcopy(rows)
+        lines[0]["text"] = words or lines[0]["text"]
+        variant = plan["variants"][0]
+        editor_state = None
+        if how == "not_saved":
+            editor_state = {
+                "base_generation": variant["render_generation_id"],
+                "client_state_id": "typed",
+                "lanes": {"text_elements": rows},
+            }
+            variant["text_elements"] = stored
+        variant["text_elements_user_edited"] = True
+        if how == "saved":
+            variant["editor_render_attempt"] = {"generation_id": "saved"}
         job.assembly_plan = plan
         job.all_candidates = {"creator_strategy": {"opening_title": asked}}
         _event(db, db.get(CreationThread, saved.thread_id), "user", f'Title it "{asked}"')
         db.commit()
     script = copy.deepcopy(REDO)
     script["main_creator"]["action"]["strategy"]["opening_title"] = asked
-    reply = await saved.chat.send(REMAKE, script)
+    with _build(PHONE):
+        reply = await saved.chat.send(REMAKE, script, editor_state=editor_state)
     assert reply.event_type == "draft_applied", reply.content
     shown = " ".join(row["text"] for row in lines)
-    assert (shown != asked) is by_hand
-    assert saved.chat.strategy["opening_title"] == shown
+    assert (shown != asked) is (words is not None)
+    assert saved.chat.strategy["opening_title"] == (shown if hers else asked)
     record = reply.payload.get("hand_title")
     wanted = {"text": shown, "was": [asked], "job_id": str(saved.ready.id)}
-    assert record == (wanted if by_hand else None)
+    assert record == (wanted if hers else None)

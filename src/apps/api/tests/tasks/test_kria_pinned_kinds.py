@@ -1241,7 +1241,11 @@ async def test_a_restated_plan_keeps_the_title_she_changed_by_hand(
 
     def save(variant):  # noqa: ANN001, ANN202
         rows = [{**row, **saved} for row in variant["text_elements"]] if saved is not None else []
-        variant.update(text_elements=rows, text_elements_user_edited=True)
+        variant.update(
+            text_elements=rows,
+            text_elements_user_edited=True,
+            editor_render_attempt={"generation_id": variant["render_generation_id"]},
+        )
 
     h.edit_variant(seeded, save)
     await serve_filler(seeded, monkeypatch, strategy={"opening_title": was})
