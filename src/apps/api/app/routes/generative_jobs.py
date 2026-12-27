@@ -1745,6 +1745,9 @@ class EditorCommitRequest(BaseModel):
     # delete a row it can no longer render, but may not smuggle an edit or a
     # new row through that exception.
     _deletion_survivors: dict[str, Any] = PrivateAttr(default_factory=dict)
+    # KRI-1923: set only by the phone's Save route (`phone_mix_says_its_original_level`). A
+    # guided phone mix without `original_level` clears the saved level; server callers keep it.
+    _clear_original_level: bool = PrivateAttr(default=False)
 
     @field_validator("timeline_slots")
     @classmethod
@@ -10589,6 +10592,30 @@ def phone_clip_rows_say_their_mute(
     return payload.model_copy(update={"timeline_slots": slots})
 
 
+def phone_mix_says_its_original_level(
+    job: Job, variant: dict, payload: EditorCommitRequest
+) -> EditorCommitRequest:
+    """KRI-1923: a guided phone Save's `mix` says the whole original level.
+
+    The phone fills `mix.original_level` from the variant's saved `original_audio_level`, so a
+    `mix` sent without it means its document holds none: an Undo of the level (for example of
+    raising one clip while the video's own sound was off). A Save that did not touch the mix
+    sends no `mix` at all and keeps the level. Only guided revisions, and only this route:
+    authored timelines, other edit types and server callers keep "missing keeps".
+    """
+    if (
+        payload.mix is None
+        or payload.mix.original_level is not None
+        or variant.get("resolved_archetype") != "guided_story"
+        or variant.get("editor_timeline_mode") == "authored"
+        or _guided_v2_revision(job, variant) is None
+    ):
+        return payload
+    cleared = payload.model_copy()
+    cleared._clear_original_level = True
+    return cleared
+
+
 def _guided_v2_slot_rows(
     revision: dict,
     segment_layout: Callable[[dict[str, Any]], Literal["fullscreen", "supporting_card"]],
@@ -11853,8 +11880,12 @@ def _guided_v2_revision_from_commit(
     original_level = (
         float(payload.mix.original_level)
         if payload.mix is not None and payload.mix.original_level is not None
+        else None
+        if payload._clear_original_level
         else (raw.get("audio") or {}).get("original_level")
     )
+    if payload._clear_original_level and isinstance(raw.get("audio"), dict):
+        raw["audio"].pop("original_level", None)
     if payload.remove_music:
         raw["audio"] = {
             "mode": "none",
@@ -14741,6 +14772,11 @@ def _prepare_editor_commit(
                 updated["original_audio_level"] = float(payload.mix.original_level)
                 # KRI-821: the creator set it (a render-time level is the format's own).
                 updated["original_audio_level_source"] = "editor"
+            elif payload._clear_original_level:
+                # KRI-1923: the phone's document holds no level, so the edit plays at its
+                # default again and the reopened editor opens without one.
+                updated.pop("original_audio_level", None)
+                updated.pop("original_audio_level_source", None)
         if payload.music_track_id is not None:
             updated["music_track_id"] = payload.music_track_id
             if track_changed:
@@ -14973,7 +15009,8 @@ def _prepare_editor_commit(
         # Footage-level edits re-assemble the audio (the cloud renderer reads the
         # persisted `original_audio_level`), but carry no per-call override kwarg.
         "original_level_changed": bool(
-            payload.mix is not None and payload.mix.original_level is not None
+            payload.mix is not None
+            and (payload.mix.original_level is not None or payload._clear_original_level)
         ),
         "sfx_override": validated_sfx,
         "audio_sfx_override": (
