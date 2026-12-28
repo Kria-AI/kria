@@ -164,7 +164,13 @@ from app.kria.reply_language import (
     is_client_stock_message,
     say,
 )
-from app.kria.select_asks import ONLY_KIND_FACT, only_video_ask, selection_author
+from app.kria.select_asks import (
+    ONLY_KIND_FACT,
+    holds_no_photos,
+    only_video_ask,
+    selection_author,
+    skips_settled_by_videos_only,
+)
 from app.kria.story_context_ask import is_story_answer
 from app.kria.strategy_policy import (
     RefusedStrategy,
@@ -4270,6 +4276,8 @@ async def _load_creator_inputs(
         extra["changes_request"] = True
         # KRI-1594: the order the old request set goes with it (before a render).
         clip_order_ledger.note_restarted(clip_order_ledger.RESTART_CHANGE_REQUEST)
+    if brief_on and holds_no_photos(prior_brief):
+        extra["no_photos_stands"] = True
     if picks_intro_look(thread_events):
         extra["picked_intro_look"] = True
     compact_copy_state = [
@@ -6683,6 +6691,31 @@ async def _plan_creator_action(
                 planned = replace(
                     planned, resolution=replace(planned.resolution, intents=carried_intents)
                 )
+        # KRI-1936: "no photos" recorded as the typed ask is carried out by it, so the clip
+        # planner's own skip for the photos is neither asked about nor reported as not done.
+        settled = skips_settled_by_videos_only(
+            planned.resolution.intents,
+            effective_brief,
+            photo_ids={media.media_id for media in manifest.media if media.kind == "image"},
+        )
+        if settled:
+            log.info("kria_photo_skip_settled", thread_id=str(thread_id))
+            planned = replace(
+                planned,
+                requested_intents=[
+                    intent
+                    for intent in planned.requested_intents
+                    if intent.intent_id not in settled
+                ],
+                resolution=replace(
+                    planned.resolution,
+                    intents=[
+                        intent
+                        for intent in planned.resolution.intents
+                        if intent.intent_id not in settled
+                    ],
+                ),
+            )
         # Leverkusen M2: a part of a clip the head draft hid stays hidden, with the most seconds
         # the creator gave: a re-plan never shows it again.
         kept_hidden, carried_hidden = carry_hidden_parts(
