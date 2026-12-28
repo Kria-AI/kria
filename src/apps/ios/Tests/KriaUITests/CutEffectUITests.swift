@@ -169,6 +169,8 @@ final class CutEffectUITests: XCTestCase {
         element(app, "cut-effect-wish").typeText("The sun becomes a coin")
         tap("cut-effect-wish-send", in: app)
         XCTAssertTrue(element(app, "cut-effect-idea-0").waitForExistence(timeout: 15))
+        let inView = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: element(app, "cut-effect-make-0"))
+        XCTAssertEqual(XCTWaiter.wait(for: [inView], timeout: 5), .completed, "the panel shows the new idea")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'The sun becomes a coin'")).firstMatch.exists)
         shot(app, "cut-effect-own-idea")
         tap("cut-effect-make-0", in: app)

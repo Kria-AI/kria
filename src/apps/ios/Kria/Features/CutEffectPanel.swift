@@ -161,17 +161,27 @@ struct CutEffectIdeaList: View {
     let effects: CutEffectCoordinator
     let place: CutEffectPlace?
     @State private var wish = ""
+    @State private var asked = false
 
     private var isBusy: Bool { effects.step != nil || session.isSaving }
     private var found: CutEffectIdeas? { effects.ideas[place] }
 
     var body: some View {
+        ScrollViewReader { scroller in list.showsNewIdeas(first: found?.ideas.first?.id, asked: $asked, scroller) }
+    }
+
+    private func ask(_ request: @escaping () async -> Bool) {
+        asked = true
+        Task { if await !request() { asked = false } }
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let found {
                 CutEffectNote(text: found.message).accessibilityIdentifier("cut-effect-advice")
                 ForEach(Array(found.ideas.enumerated()), id: \.element.id) { index, idea in card(idea, index) }
                 if !found.ideas.isEmpty {
-                    Button("Other ideas") { Task { _ = await effects.think(place, another: true) } }
+                    Button("Other ideas") { ask { await effects.think(place, another: true) } }
                         .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
                         .disabled(isBusy)
                         .accessibilityIdentifier("cut-effect-other-ideas")
@@ -224,9 +234,24 @@ struct CutEffectIdeaList: View {
 
     @ViewBuilder private var own: some View {
         CreatorWishField(wish: $wish, id: "cut-effect-wish", isBusy: isBusy) {
-            Task { if await effects.think(place, wish: wish) { wish = "" } }
+            ask {
+                guard await effects.think(place, wish: wish) else { return false }
+                wish = ""
+                return true
+            }
         }
         CutEffectNote(text: String(localized: "You see the price before anything is made. If a version doesn’t work, the video stays as it is."))
+    }
+}
+
+extension View {
+    /// New ideas are above the button that asked for them. Without this the panel would stay on an old idea and its price.
+    func showsNewIdeas(first: String?, asked: Binding<Bool>, _ scroller: ScrollViewProxy) -> some View {
+        onChange(of: first) { _, first in
+            guard asked.wrappedValue, let first else { return }
+            asked.wrappedValue = false
+            scroller.scrollTo(first, anchor: .top)
+        }
     }
 }
 

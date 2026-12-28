@@ -80,7 +80,8 @@ final class IllustratedIntroUITests: XCTestCase {
         send.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "The tram melts into watercolour")).firstMatch.waitForExistence(timeout: 10))
         let make = app.buttons["intro-make-0"]
-        reveal(make, in: app, up: true)
+        let inView = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: make)
+        XCTAssertEqual(XCTWaiter.wait(for: [inView], timeout: 5), .completed, "the panel shows the new idea, not an old one and its price")
         XCTAssertTrue(make.label.contains("0.30") || make.label.contains("0,30"), "the price is on the button: \(make.label)")
         shot(app, "intro-own-idea")
         make.tap()

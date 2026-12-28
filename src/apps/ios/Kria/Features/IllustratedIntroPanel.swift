@@ -30,10 +30,20 @@ struct IllustratedIntroPanel: View {
     @State private var tab = Tab.intro
     @State private var makingAnother = false
     @State private var wish = ""
+    @State private var asked = false
 
     private var showsIdeas: Bool { intro.order == nil && intro.answer?.canMake == true && (intro.intro == nil || makingAnother) }
 
     var body: some View {
+        ScrollViewReader { scroller in panel.showsNewIdeas(first: intro.ideas?.ideas.first?.id, asked: $asked, scroller) }
+    }
+
+    private func ask(_ request: @escaping () async -> Bool) {
+        asked = true
+        Task { if await !request() { asked = false } }
+    }
+
+    private var panel: some View {
         NativeEditorLanePanel(title: "Intro", tabs: [Tab.intro], tab: $tab, onDone: onDone, heading: String(localized: "Illustrated intro")) {
             VStack(alignment: .leading, spacing: 20) {
                 if let problem = intro.problem {
@@ -128,7 +138,7 @@ struct IllustratedIntroPanel: View {
             CutEffectNote(text: found.message).accessibilityIdentifier("intro-advice")
             ForEach(Array(found.ideas.enumerated()), id: \.element.id) { index, idea in card(idea, index) }
             if !found.ideas.isEmpty {
-                Button("Other ideas") { Task { _ = await intro.think(another: true) } }
+                Button("Other ideas") { ask { await intro.think(another: true) } }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
                     .accessibilityIdentifier("intro-other-ideas")
             }
@@ -139,7 +149,11 @@ struct IllustratedIntroPanel: View {
         }
         if intro.step == .thinking { KriaWorkStatus(title: String(localized: "Kria is looking at your shots…")) }
         CreatorWishField(wish: $wish, id: "intro-wish", isBusy: isBusy) {
-            Task { if await intro.think(wish: wish) { wish = "" } }
+            ask {
+                guard await intro.think(wish: wish) else { return false }
+                wish = ""
+                return true
+            }
         }
         CutEffectNote(text: String(localized: "You see the price before anything is made. You can change the words afterwards for free."))
     }
