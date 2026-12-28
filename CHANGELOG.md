@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.141.0] - 2026-12-28
+
+### Changed
+- fix(ios): Play works again with unsaved edits after the preview player died (KRI-1771) (#2948) <!-- release-pr: 2948 -->
+
+## [0.92.140.0] - 2026-12-28
+
+### Fixed
+- fix(ios): Retry on a refused song-range answer keeps the reason on the card (KRI-1841) (#2917) <!-- release-pr: 2917 -->
+
 ## [0.92.139.0] - 2026-12-28
 
 ### Changed
