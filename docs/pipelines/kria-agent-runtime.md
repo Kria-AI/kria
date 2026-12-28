@@ -1644,28 +1644,35 @@ fly secret + restart api. Guards: `test_fm_r1_…` to `test_fm_r9_…` in
 with Undo where the closed card was (capability `plan_hide_undo`). Undo calls
 `POST /creation-threads/{id}/hidden-plans/{approval_id}/undo` (`runtime.undo_plan_hide`), which takes the
 locks in the order above and brings the card back through `_reissue_closed_approval`, with every check that
-function makes. No model call and no worker. Undo adds one rule of its own: no user event after the
-`approval_denied` event. A message sent after the hide, finished or not, means the creator has moved past
-the plan. Only a `denied` card can be undone; a timed-out card stays closed. A second tap answers with the
-card the first one brought back (`replayed: true`). Every other case is a 409 `plan_undo_unavailable`, and
+function makes. No model call and no worker. Undo adds one rule of its own: the creator has not asked past
+the plan. A message sent after the hide does that, finished or not. So does one sent while the card was
+still up: it waited behind the card (`queued_replaces_turn_id`), so its event is older than the
+`approval_denied` event, but Kria works on it next. One taken back while it waited does not count. Only a
+`denied` card can be undone; a timed-out card stays closed. A second tap answers with the card the first
+one brought back (`replayed: true`), as long as that card has not run out of time. Every other case is a 409 `plan_undo_unavailable`, and
 the app then says "This plan can't come back now." with no Undo. Switch off = 409 `plan_undo_disabled` and
 the capability reads false. Logs: `kria_plan_undo` / `kria_plan_undo_refused` (with the reason).
 
 The line is not only screen state. A chat that is reopened, or an app that is relaunched, reads it again
 from the thread's events (`HiddenPlanLine.reopenable`). It shows the line when three things hold:
 - the newest card event is the `approval_denied` of a card;
-- no user event follows that deny;
+- no user event follows that deny, and no message waited behind the card (`SteerNowPolicy.messageWaited`);
 - the card's `approval_requested` has no `retry_of_execution_id`.
 
-The server checks everything again when Undo is tapped.
+Every refresh reads the line again (`HiddenPlanLine.refreshed`), so it goes once the creator has asked past
+the plan: while a message has no answer yet, and when a message sent from another phone arrives. A line that
+says why Undo did nothing stays until the next message or card. The server checks everything again when Undo
+is tapped.
 
-When Undo's answer is lost after the server applied it, the next refresh shows the card. A second tap
-replays the same card instead, with no model call and no new turn.
+When Undo's answer is lost after the server applied it, the next refresh shows the card and takes the
+"couldn't bring the plan back" message away. A request that fails only after the card is back, such as a
+timeout, says nothing. A second tap replays the same card instead, with no model call
+and no new turn.
 
 Guards:
-- `tests/kria/test_plan_hide_undo_postgres.py` (U1–U11);
+- `tests/kria/test_plan_hide_undo_postgres.py` (U1–U14);
 - `HiddenPlanReopenTests`;
-- `ClipOrderUITests.testUndoAfterIDontWantThisPlanBringsTheCreateCardBack`, `…testAHiddenPlanCanStillComeBackAfterLeavingAndReopeningTheChat` and `…testALostUndoAnswerStillBringsTheSamePlanBackOnce`.
+- `ClipOrderUITests.testUndoAfterIDontWantThisPlanBringsTheCreateCardBack`, `…testAHiddenPlanCanStillComeBackAfterLeavingAndReopeningTheChat`, `…testALostUndoAnswerStillBringsTheSamePlanBackOnce`, `…testAnUndoThatFailsAfterTheCardIsBackSaysNothing` and `…testANewMessageTakesThePlanHiddenLineAwayForGood`.
 
 **Reading the thread.** The card event has its own type, so it closes no open question; its user event is
 `inert` with no content. `request_digest`

@@ -529,7 +529,7 @@ class CreationCapabilitiesOut(BaseModel):
     # KRI-1676: Send stays live while footage uploads; the app holds the message and posts it once
     # every clip has attached (KRIA_HELD_SEND_ENABLED + its user-id list). iOS only.
     held_send: bool = False
-    # KRI-1862: POST /kria-runtime/threads/{id}/hidden-plans/{approval_id}/undo brings back a create
+    # KRI-1862: POST /creation-threads/{id}/hidden-plans/{approval_id}/undo brings back a create
     # card "I don't want this plan" closed (the same switch as "use this order"'s re-issue).
     plan_hide_undo: bool = False
     # KRI-1682: `/delta?carry=...` carries the projection, approval and draft head the app

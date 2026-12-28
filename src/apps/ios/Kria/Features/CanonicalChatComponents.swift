@@ -1901,11 +1901,12 @@ struct HiddenPlanLine: Equatable {
     var isUndoing = false
 
     static var unavailableNote: String { String(localized: "This plan can’t come back now. Ask Kria for a new one.") }
+    static var undoFailed: String { String(localized: "Kria couldn’t bring the plan back. Try again.") }
 
     private static let cardEvents: Set<String> = ["approval_requested", "approval_approved", "approval_denied", "approval_cancelled", "approval_expired"]
 
     /// The create card a reopened (or relaunched) chat can still bring back, read from the thread's own events: its
-    /// deny is the newest card event, nothing the creator sent follows it, and it was not a retry card. The server
+    /// deny is the newest card event, the creator has not asked past it, and it was not a retry card. The server
     /// checks again under its locks (`runtime.undo_plan_hide`) and says so when the plan cannot come back.
     static func reopenable(in events: [ThreadEvent]) -> UUID? {
         guard let denied = events.last(where: { cardEvents.contains($0.eventType) }), denied.eventType == "approval_denied",
@@ -1915,15 +1916,36 @@ struct HiddenPlanLine: Equatable {
                   $0.eventType == "approval_requested" && $0.sequence < denied.sequence
                       && $0.payload?["approval_id"]?.stringValue.flatMap(UUID.init(uuidString:)) == id
               }),
-              request.payload?["retry_of_execution_id"] == nil
+              request.payload?["retry_of_execution_id"] == nil,
+              !SteerNowPolicy.messageWaited(behind: request.payload?["turn_id"]?.stringValue, in: events)
         else { return nil }
         return id
+    }
+
+    /// The line after a refresh. It goes once the creator has asked past the plan: `isSending` is a message with no
+    /// answer yet; one the server has, from this phone or another, came after the deny or waited behind the card. A line
+    /// that says why Undo did nothing stays until the next message or card.
+    static func refreshed(_ line: HiddenPlanLine?, events: [ThreadEvent], undoEnabled: Bool, isSending: Bool) -> HiddenPlanLine? {
+        guard !isSending else { return nil }
+        if let line {
+            // The line shows as soon as the deny is answered, a moment before the deny reaches the phone.
+            guard let denied = events.last(where: {
+                $0.eventType == "approval_denied" && $0.payload?["approval_id"]?.stringValue.flatMap(UUID.init(uuidString:)) == line.approvalID
+            }) else { return line }
+            let newerCard = events.contains { $0.sequence > denied.sequence && cardEvents.contains($0.eventType) }
+            if line.note != nil, !newerCard { return line }
+        }
+        // A line on screen outlives a failed read of the capabilities; only a new one needs them.
+        guard undoEnabled || line != nil, let hidden = reopenable(in: events) else { return nil }
+        return line?.approvalID == hidden ? line : HiddenPlanLine(approvalID: hidden)
     }
 }
 
 /// "Plan hidden" with Undo, one line where the create card was (KRI-1862).
 struct HiddenPlanRow: View {
     let line: HiddenPlanLine
+    /// A decision is still on its way: Undo waits for it instead of ignoring the tap.
+    var isBusy = false
     let undo: () -> Void
 
     var body: some View {
@@ -1937,7 +1959,7 @@ struct HiddenPlanRow: View {
                     .kriaType(.label)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
-                    .disabled(line.isUndoing)
+                    .disabled(line.isUndoing || isBusy)
                     .accessibilityIdentifier("plan-hidden-undo")
             }
         }

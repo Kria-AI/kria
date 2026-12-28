@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 import structlog
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -1026,7 +1026,8 @@ async def _reissue_closed_approval(
 
     "Use this order" is the creator saying go, and after a deny the order card was the only button
     left: it answered with a fresh strip and no way to make the video. The caller holds the thread
-    FOR UPDATE and has already found that no video exists, is being made or was approved. The card
+    FOR UPDATE; "use this order" has also found that no video exists, is being made or was approved
+    (Undo leaves that to the checks below: an approved card is never a closed one). The card
     comes back only when nothing else has moved since it closed: no card pending, no turn running
     or queued, this card still the thread's newest, its draft still the head. Its validity, under
     the same locks: the same edit session with the same pins, the render it authorizes still
@@ -1198,9 +1199,10 @@ async def undo_plan_hide(
     The card the creator denied, on its own turn, draft, render and words with a fresh expiry, the
     way "use this order" brings it back (`_reissue_closed_approval`, which redoes every check under
     the locks). No model call and no worker. Refused with ``plan_undo_unavailable`` when the plan
-    cannot come back: a newer card, a turn running or queued, or any message sent after the hide
-    (the creator has asked past it), or a card that was not hidden by a deny (a time-out, still
-    pending, approved). A second tap answers with the card the first one brought back.
+    cannot come back: a newer card, a turn running or queued, any message sent after the hide or
+    one that waited behind the card (the creator has asked past it), or a card that was not hidden
+    by a deny (a time-out, still pending, approved). A second tap answers with the card the first
+    one brought back, while that card can still be approved.
     """
     if not settings.kria_order_confirm_reissues_approval_enabled:
         raise RuntimeFailure(
@@ -1290,7 +1292,9 @@ async def undo_plan_hide(
         if _optional_uuid(renewed_id) is not None
         else None
     )
-    if brought_back is not None and brought_back.status != "pending":
+    if brought_back is not None and (
+        brought_back.status != "pending" or brought_back.expires_at <= datetime.now(UTC)
+    ):
         brought_back = None
     if brought_back is not None:
         out = PlanHideUndoOut(
@@ -1324,6 +1328,29 @@ async def undo_plan_hide(
         )
     ).first() is not None:
         raise unavailable("message_after_hide", revision)
+    # A message sent while the card was still up waited behind it: its event is older than the hide,
+    # yet it is what Kria works on next, so the creator has asked past the plan. One taken back
+    # while it waited asks for nothing.
+    if (
+        await db.execute(
+            select(CreatorAgentTurn.id)
+            .where(
+                CreatorAgentTurn.thread_id == thread.id,
+                CreatorAgentTurn.queued_replaces_turn_id == approval.turn_id,
+                ~select(CreationThreadEvent.id)
+                .where(
+                    CreationThreadEvent.thread_id == thread.id,
+                    CreationThreadEvent.event_type == "turn_cancelled",
+                    CreationThreadEvent.payload["turn_id"].astext
+                    == cast(CreatorAgentTurn.id, String),
+                    CreationThreadEvent.payload[REMOVED_WHILE_WAITING].astext == "true",
+                )
+                .exists(),
+            )
+            .limit(1)
+        )
+    ).first() is not None:
+        raise unavailable("message_waited_behind_card", revision)
     turn, draft, execution = (
         rows[CreatorAgentTurn],
         rows[CreatorEditDraft],
