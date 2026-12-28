@@ -64,9 +64,10 @@ def own_song_world(
     song_start: float = 0.0,
     durations: tuple[float, ...] = DURATIONS,
     broll: tuple[int, ...] = (),
+    **cuts: Any,
 ) -> Iterator[Any]:
     """A Montage with her own song, saved from the phone; ``song_mode="lipsync"`` pins each clip
-    as a take filmed to the song."""
+    as a take filmed to the song. ``cuts`` goes to the plan builder (``montage._montage``)."""
     built = cutaway_chain.start(monkeypatch, keep=None)
     for name in (
         "phone_rendering_enabled",
@@ -101,6 +102,7 @@ def own_song_world(
         song_start=song_start,
         song_mode=song_mode,
         broll=broll,
+        **cuts,
     )
     with sync_session() as db:
         job = db.get(Job, built.edit.job_id)
