@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.133.0] - 2026-12-28
+
+### Fixed
+- fix(ios): clips that lose the connection while preparing stay with Retry (KRI-1935) (#2953) <!-- release-pr: 2953 -->
+
 ## [0.92.132.0] - 2026-12-28
 
 ### Changed
