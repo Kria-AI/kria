@@ -44,13 +44,9 @@ def _parsed(path):  # noqa: ANN001, ANN202
 
 
 @pytest.mark.parametrize("path", GOLDEN, ids=_name)
-def test_transition_ideas_eval(path, eval_mode):  # noqa: ANN001
-    result = run_eval(
-        path,
-        mode=eval_mode,
-        with_judge=False,
-    )
-    assert result.passed, result.format_failures()
+def test_transition_ideas_eval(path) -> None:  # noqa: ANN001
+    result = run_eval(load_fixture(path))
+    assert result.passed, result
 
 
 @pytest.mark.parametrize("path", GOLDEN, ids=_name)
