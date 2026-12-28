@@ -100,6 +100,7 @@ from tests.kria.test_editor_state_turns_postgres import _seed_job
 from tests.kria.test_kri945_global_text_journey import (  # noqa: F401
     _ASKED_INTENT,
     _CLIP_LINE,
+    CASE,
     Chat,
     _dismiss_card,
     _dispose_async_engine,  # autouse
@@ -212,8 +213,17 @@ def _chat(monkeypatch: pytest.MonkeyPatch, *extra: dict[str, Any], has_video: bo
     return Chat(user_id, thread_id, models)
 
 
-async def _say(chat: Chat, message: str, extracted: dict[str, Any], *skips: dict[str, Any]):  # noqa: ANN202
-    """One message as the phone sends it. The Main Creator takes all media, as production's did."""
+async def _say(  # noqa: ANN202
+    chat: Chat,
+    message: str,
+    extracted: dict[str, Any],
+    *skips: dict[str, Any],
+    found: list[dict[str, Any]] | None = None,
+):
+    """One message as the phone sends it. The Main Creator takes all media, as production's did.
+
+    ``found``: the clips the matcher finds for a skip; none unless a test says so.
+    """
     if chat.turn_ids:
         await _dismiss_card(chat)
     token = bind_sending_build(PHONE)
@@ -224,6 +234,7 @@ async def _say(chat: Chat, message: str, extracted: dict[str, Any], *skips: dict
                 "brief_extractor": extracted,
                 "main_creator": _propose(intents=[], opening_title=None),
                 "clip_intent_planner": list(skips),
+                "resolver": found or [],
             },
         )
     finally:
@@ -413,6 +424,26 @@ async def test_a_fresh_start_that_names_one_photo(monkeypatch, kind) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_photo_named_with_the_fresh_start_is_in_the_rebuilt_edit(monkeypatch) -> None:
+    """Failure mode 19 on the edit the phone is handed."""
+    chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4"})
+    named = min(_photos(chat))
+    ask = {
+        "operation": "add",
+        "kind": "timing",
+        "scope": f"clip:{named}",
+        "description": "sahil fotoğrafı 3 saniye",
+        "facts": {"photo_hold_s": 3.0},
+    }
+    words = "Baştan başla, sahil fotoğrafı 3 saniye kalsın"
+    reply = await _say(chat, words, _extracted(ask, fresh=True))
+    assert reply.event_type == "draft_applied", reply.content
+    built = await _rebuild(monkeypatch, chat)
+    assert named in built.photos and named in _photos_drawn(chat, built)
+    assert len(built.videos) == 11
+
+
+@pytest.mark.asyncio
 async def test_an_older_photo_length_brings_no_photos_back(monkeypatch) -> None:
     """Failure mode 21."""
     paced = {"id": "r4", "kind": "timing", "description": "fotoğraflar kısa kalsın"}
@@ -495,6 +526,9 @@ async def test_no_photos_taken_back_stays_taken_back(monkeypatch) -> None:
     await _say(chat, REMAKE, _extracted(fresh=True))
     assert not _live(chat)
     assert _in_edit(chat, chat.strategy) == _photos(chat)
+    built = await _rebuild(monkeypatch, chat)
+    assert built.photos == _photos_drawn(chat, built) == _photos(chat)
+    assert len(built.videos) == 11
 
 
 @pytest.mark.asyncio
@@ -559,6 +593,28 @@ async def test_two_skips_on_the_one_ask_are_asked(monkeypatch) -> None:
         _skip("bulanık çekim", link="r4", intent_id="i2"),
     )
     _assert_asked_what_to_leave_out(chat, reply, "fotoğraf", "bulanık çekim")
+
+
+@pytest.mark.asyncio
+async def test_a_left_out_video_stays_out_beside_no_photos(monkeypatch) -> None:
+    """Failure modes 1 and 7 together: the remake leaves out one video too, and nothing else."""
+    clip, blurry = CASE["clips"][3], "bulanık çekim"
+    chat = _chat(monkeypatch, {**NO_PHOTOS_ROW, "id": "r4"})
+    ask = {"kind": "select", "scope": "global", "description": f"{blurry} olmasın"}
+    found = {"intent_id": "i1", "evidence": clip["summary"], "subjects": [clip["subject"]]}
+    reply = await _say(
+        chat,
+        f"Baştan yap, {blurry} olmasın",
+        _extracted({"operation": "add", **ask}, fresh=True),
+        _skip(blurry),
+        found=[found],
+    )
+    assert reply.event_type == "draft_applied", reply.content
+    built = await _rebuild(monkeypatch, chat)
+    assert (built.photos, _photos_drawn(chat, built)) == (set(), set())
+    left_out = f"analysis-proxy-ios-{clip['uuid']}.mp4"
+    assert left_out not in built.videos and left_out not in built.recipe
+    assert len(built.videos) == 10
 
 
 def test_a_left_out_video_is_still_counted() -> None:
