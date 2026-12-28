@@ -273,4 +273,144 @@ final class NativeVisualTrimTests: XCTestCase {
         XCTAssertEqual(card.endS - card.startS, EditorLimits.minClipSeconds, accuracy: 0.000_001, "never below the shortest clip")
         XCTAssertEqual(try XCTUnwrap(card.raw["source_start_s"]?.numberValue), 4.9, accuracy: 0.000_001)
     }
+
+    // KRI-1769, review of the merged diff (2026-12-27). Written before the code, from the ways it could fail:
+    // 16. a phone edit's rows carry a trim start only: the server never sends `clip_duration_s`, `source_duration_s` or a
+    //     trim end for them, so the limit reads no length and a real card is never capped, refused or explained;
+    // 17. a drag on the timeline writes the card's bounds itself (`updateTimedEdit`), not through `setMediaOverlayTiming`,
+    //     so the limit and its reason never reach it;
+    // 18. a card whose file has not been read yet is cut to a guessed length;
+    // 19. moving a card, which changes no length, shortens or refuses it;
+    // 20. the reason's notice opens under the finger and pushes the timeline away mid-drag.
+
+    /// The row a phone Talking edit really has for a video card (`phone_subtitled_editor.sections_from_lanes`).
+    private func phoneLaneRow(_ id: String, start: Double, end: Double, trimStart: Double) -> [String: JSONValue] {
+        ["id": .string(id), "kind": .string("video"), "clip_trim_start_s": .number(trimStart), "src_gcs_path": .string("uploads/\(id).mp4"),
+         "display_mode": .string("pip"), "position": .string("custom"), "x_frac": .number(0.5), "y_frac": .number(0.4), "scale": .number(0.35),
+         "start_s": .number(start), "end_s": .number(end), "z": .number(0), "entrance_token": .string("none"), "exit_token": .string("none"),
+         "source": .string("phone_lane")]
+    }
+
+    /// The row the server keeps for a phone timed card (`timed_card_rows`).
+    private func phoneTimedRow(_ id: String, start: Double, end: Double, trimStart: Double) -> [String: JSONValue] {
+        ["id": .string(id), "media_id": .string("m-\(id)"), "gcs_path": .string("uploads/\(id).mp4"), "generation": .string("1"),
+         "kind": .string("video"), "source_start_s": .number(trimStart), "start_s": .number(start), "end_s": .number(end),
+         "x_frac": .number(0.5), "y_frac": .number(0.4), "scale": .number(0.35), "fade": .bool(false), "z": .number(0), "effect_group_id": .null]
+    }
+
+    /// A phone edit with one card of each lane. `fileSeconds` is what the phone measured when it read the cards' files.
+    private func phoneSession(lane: [String: JSONValue], timed: [String: JSONValue], fileSeconds: Double?) async throws -> NativeEditorSession {
+        var draft = NativeEditorUITestFixtures.captionVisuals
+        var payload = draft.serverSnapshot["editor_payload"]?.objectValue ?? [:]
+        var sections = payload["sections"]?.objectValue ?? [:]
+        sections["media_overlays"] = .array([.object(lane)])
+        sections["phone_timed_cards"] = .array([.object(timed)])
+        payload["sections"] = .object(sections)
+        draft.serverSnapshot["editor_payload"] = .object(payload)
+        var caps = draft.serverSnapshot["editor_capabilities"]?.objectValue ?? [:]
+        caps["media_overlays"] = .bool(true)
+        caps["timed_overlay"] = .object(["editable": .bool(true)])
+        draft.serverSnapshot["editor_capabilities"] = .object(caps)
+        let session = NativeEditorSession(draft: draft)
+        guard let fileSeconds else { return session }
+        let video = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let fingerprint = try SHA256Fingerprinter().fingerprint(file: video)
+        var media: [String: ResolvedEditorSource] = [:]
+        for id in [lane["id"]?.stringValue, timed["id"]?.stringValue].compactMap({ $0 }) {
+            media["overlay:" + id] = ResolvedEditorSource(clipIndex: -1, mediaID: id, asset: MediaAsset(id: id, relativePath: video.lastPathComponent,
+                fingerprint: fingerprint, duration: fileSeconds), url: video)
+        }
+        await session.prepareFixtureSourcePreview(url: video, mediaSources: media)
+        return session
+    }
+
+    func testAPhoneEditsCardStopsWhereItsFileEndsThoughItsRowCarriesNoLength() async throws {
+        let lane = phoneLaneRow("pip", start: 0.5, end: 1.5, trimStart: 3), timed = phoneTimedRow("timed", start: 0.5, end: 1.5, trimStart: 3)
+        let session = try await phoneSession(lane: lane, timed: timed, fileSeconds: 5)
+        for id in ["pip", "timed"] {
+            session.setMediaOverlayTiming(id: id, endS: 3.5)
+            XCTAssertEqual(try XCTUnwrap(session.mediaOverlay(id: id)).endS, 2.5, accuracy: 0.000_001, "\(id): 2 s of the 5 s file are left after 3 s")
+        }
+
+        let unread = try await phoneSession(lane: lane, timed: timed, fileSeconds: nil)
+        unread.setMediaOverlayTiming(id: "pip", endS: 3.5)
+        XCTAssertEqual(try XCTUnwrap(unread.mediaOverlay(id: "pip")).endS, 3.5, accuracy: 0.000_001, "no length is guessed before the file is read")
+    }
+
+    func testDraggingACardsEdgeOnTheTimelineStopsWhereItsSourceRunsOut() async throws {
+        let session = try await phoneSession(lane: phoneLaneRow("pip", start: 0.5, end: 1.5, trimStart: 3),
+                                             timed: phoneTimedRow("timed", start: 0.5, end: 1.5, trimStart: 3), fileSeconds: 5)
+        let original = session.document
+        for id in ["pip", "timed"] {
+            XCTAssertTrue(session.beginTimedEdgeTrim(kind: .mediaOverlay, id: id, edge: .trailing))
+            session.updateTimedEdgeTrim(by: 2)
+            session.endTimedEdgeTrim()
+            let card = try XCTUnwrap(session.mediaOverlay(id: id))
+            XCTAssertEqual(card.startS, 0.5, accuracy: 0.000_001)
+            XCTAssertEqual(card.endS, 2.5, accuracy: 0.000_001, "\(id): the finger went to 3.5 s, the source ends at 2.5 s")
+            XCTAssertNil(session.mediaOverlayTimingMessage, "stopping at the source's end is not a refusal")
+        }
+        session.undo(); session.undo()
+        XCTAssertEqual(session.document, original, "each drag is one undo step")
+    }
+
+    func testATimelineDragThatCannotFitTheTrimIsRefusedAndSaysWhy() async throws {
+        // 0.05 s of the 5 s file is left after 4.95 s, half the shortest clip.
+        let session = try await phoneSession(lane: phoneLaneRow("tail", start: 1, end: 1.5, trimStart: 4.95),
+                                             timed: phoneTimedRow("timed", start: 0.5, end: 1.5, trimStart: 0), fileSeconds: 5)
+        let original = session.document
+        XCTAssertTrue(session.beginTimedEdgeTrim(kind: .mediaOverlay, id: "tail", edge: .trailing))
+        session.updateTimedEdgeTrim(by: 1)
+        XCTAssertNil(session.mediaOverlayTimingMessage, "the notice pushes the editor down, so it waits for the finger to lift")
+        session.endTimedEdgeTrim()
+        XCTAssertEqual(session.document, original, "a longer card would only hold the last frame longer: refused, the trim kept")
+        XCTAssertNotNil(session.mediaOverlayTimingMessage, "the creator is told why the edge did not move")
+        XCTAssertEqual(session.mediaOverlayTimingMessageID, "tail")
+
+        session.beginTimedBodyMove(kind: .mediaOverlay, id: "tail")
+        session.updateTimedBodyMove(by: 0.5)
+        session.endTimedBodyMove()
+        let moved = try XCTUnwrap(session.mediaOverlay(id: "tail"))
+        XCTAssertEqual(moved.startS, 1.5, accuracy: 0.000_001)
+        XCTAssertEqual(moved.endS, 2, accuracy: 0.000_001, "a move keeps the card's length")
+        XCTAssertNil(session.mediaOverlayTimingMessage, "a change that applied clears the reason")
+    }
+
+    // 21. opening a card's panel sets its sliders, which hands the session the card's own times: a card the server left
+    //     longer than its source (its compile shortens it, the row does not) is cut and the edit marked changed.
+    func testHandingACardItsOwnTimesChangesNothing() async throws {
+        // 2 s of the 5 s file are left after 3 s; the saved card runs 3 s.
+        let session = try await phoneSession(lane: phoneLaneRow("long", start: 1, end: 4, trimStart: 3),
+                                             timed: phoneTimedRow("timed", start: 1, end: 4, trimStart: 3), fileSeconds: 5)
+        let original = session.document
+        for id in ["long", "timed"] {
+            session.setMediaOverlayTiming(id: id, startS: 1)
+            session.setMediaOverlayTiming(id: id, endS: 4)
+        }
+        XCTAssertEqual(session.document, original, "looking at a card is not an edit")
+        XCTAssertFalse(session.canUndo)
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        // An edge taken out and brought back to where it was is not an edit either.
+        XCTAssertTrue(session.beginTimedEdgeTrim(kind: .mediaOverlay, id: "long", edge: .trailing))
+        session.updateTimedEdgeTrim(by: 0.2)
+        session.updateTimedEdgeTrim(by: 0)
+        session.endTimedEdgeTrim()
+        XCTAssertEqual(session.document, original)
+        XCTAssertFalse(session.canUndo)
+    }
+
+    /// Mode 21, the reason: the creator reads it and opens the card to change its trim. Opening must not take it away.
+    func testOpeningTheCardKeepsTheReasonItWasRefused() async throws {
+        let session = try await phoneSession(lane: phoneLaneRow("tail", start: 1, end: 1.5, trimStart: 4.95),
+                                             timed: phoneTimedRow("timed", start: 0.5, end: 1.5, trimStart: 0), fileSeconds: 5)
+        XCTAssertTrue(session.beginTimedEdgeTrim(kind: .mediaOverlay, id: "tail", edge: .trailing))
+        session.updateTimedEdgeTrim(by: 1)
+        session.endTimedEdgeTrim()
+        XCTAssertNotNil(session.mediaOverlayTimingMessage)
+        session.setMediaOverlayTiming(id: "tail", startS: 1)
+        session.setMediaOverlayTiming(id: "tail", endS: 1.5)
+        XCTAssertEqual(session.mediaOverlayTimingMessageID, "tail", "the panel handing back the card's own times changed nothing")
+        XCTAssertNotNil(session.mediaOverlayTimingMessage)
+    }
 }

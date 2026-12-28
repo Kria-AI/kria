@@ -99,9 +99,45 @@ A silent refusal looks like a broken slider. Ways the message could fail, writte
 15. The message is English-only on a German or Turkish phone.
 
 Change: `NativeEditorSession.mediaOverlayTimingMessage` is set when `setMediaOverlayTiming` refuses a longer
-card and cleared by the next Timing change that applies, by another selection, and after 6 s. The inspector's
-Timing section shows it under the sliders, and the editor's top notice shows it after a drag on the timeline.
-German and Turkish are in the catalog as `needs_review`.
+card and cleared by the next Timing change that applies and after 6 s. The inspector's Timing section shows it
+under the sliders of the card it is about, and the editor's top notice shows it after a drag on the timeline.
+German and Turkish are in the catalog (`translated` since `c457ad3dd`).
 
 Test: `testATimingChangeThatCannotFitTheTrimIsRefusedAndTheTrimIsKept` (12, 13) and
 `testDraggingAnOverlayEndStopsWhereItsSourceRunsOut` (14). 15 is the catalog `check`.
+
+## Fourth follow-up: real phone edits and the real timeline drag (own review after the merge with main, 2026-12-27)
+
+The limit worked in the tests and in none of the two places a creator meets it. Written before the code:
+
+16. A phone edit's cards carry a trim start and no length: `phone_subtitled_editor.sections_from_lanes` writes no
+    `clip_duration_s` or `clip_trim_end_s`, and `SubtitledOverlayCard` (`phone_timed_cards`) has no source end or
+    duration field. `overlaySourceSecondsLeft` then returned nil, so a real card was never capped, refused or
+    explained. The earlier tests passed because their fixtures add a length the server does not send.
+17. An edge drag on the timeline writes the card's bounds itself (`updateTimedEdit`, `setTimedBounds`). It does not go
+    through `setVisualTiming` / `setMediaOverlayTiming`; `setVisualTiming` has no caller in the app. Failure mode 5 was
+    tested on the function the timeline does not use.
+18. A card whose file has not been read yet is cut to a guessed length, or to the length of the file it had before.
+19. Moving a card, which changes no length, shortens or refuses it.
+20. The reason's notice opens under the finger and pushes the timeline down mid-drag (it is a top inset of the editor).
+21. Opening a card's panel sets its sliders, which hands `setMediaOverlayTiming` the card's own times. A card the server
+    left longer than its source (its compile shortens it, the row does not) is cut and the edit marked changed. The
+    same call takes away the reason of a refused drag just when the creator opens the card to act on it.
+
+Change:
+- The length of the file the preview plays counts too, and the smallest known end wins. It is the lookup a generated
+  scene's trim (KRI-1790) and the Trim sheet already used, now one helper (`cardMedia`). Until the file is read, a phone
+  edit's card stays unlimited, as before.
+- The limit moved to `fitOverlayToSource`, which the Timing sliders and the timeline's edge drag both call. A refused
+  drag says why once the finger lifts. A move never runs it. A generated scene keeps its own trim (KRI-1790).
+- Times equal to the card's own change nothing, and leave a shown reason up.
+
+A leading edge dragged earlier at the limit brings the end along, as it does for a visual block.
+
+Tests, in `NativeVisualTrimTests`, on rows copied from the two server writers:
+- `testAPhoneEditsCardStopsWhereItsFileEndsThoughItsRowCarriesNoLength` (16, 18)
+- `testDraggingACardsEdgeOnTheTimelineStopsWhereItsSourceRunsOut` (16, 17)
+- `testATimelineDragThatCannotFitTheTrimIsRefusedAndSaysWhy` (17, 19, 20)
+- `testHandingACardItsOwnTimesChangesNothing` and `testOpeningTheCardKeepsTheReasonItWasRefused` (21)
+
+Not tested: 18's second half, a replaced card whose new file is still unread. `cardMedia` returns no length for it.
