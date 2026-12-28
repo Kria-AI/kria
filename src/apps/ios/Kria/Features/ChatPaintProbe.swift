@@ -8,9 +8,11 @@ import UIKit
 @MainActor final class ChatPaintProbe {
     /// The probe has recognised painted rows in this run of the app. Until then its "nothing" may only mean that it does
     /// not know how this iOS draws, and is not believed on its own.
-    private(set) static var hasSeenPaint = false
+    static var hasSeenPaint = false
     /// A smaller room than this (pt) can lie between two rows.
     private static let smallestRoom: CGFloat = 120
+    /// A row that only reaches this far (pt) into the room is not one a creator can read.
+    private static let sliver: CGFloat = 8
 
     fileprivate weak var anchor: UIView?
 
@@ -20,11 +22,20 @@ import UIKit
         guard let anchor, let scene = anchor.window?.windowScene,
               scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive,
               !isBehindASheet(anchor), let scroll = Self.scrollView(around: anchor) else { return nil }
-        let room = scroll.bounds.inset(by: scroll.adjustedContentInset)
+        let room = scroll.bounds.inset(by: scroll.adjustedContentInset).insetBy(dx: 0, dy: Self.sliver)
         guard room.width > 0, room.height >= Self.smallestRoom else { return nil }
         let paints = scroll.subviews.contains { anchor.isDescendant(of: $0) && Self.paints($0.layer, in: room, of: scroll.layer) }
         if paints { Self.hasSeenPaint = true }
         return paints
+    }
+
+    /// The answer for the log. `unproven`: nothing found, by a probe that has never found anything.
+    var word: String {
+        switch paintsSomething() {
+        case true?: "1"
+        case false?: Self.hasSeenPaint ? "0" : "unproven"
+        case nil: "unknown"
+        }
     }
 
     /// Stops at the first layer that shows something, so a drawn chat costs a few layers and only a white one all of them.

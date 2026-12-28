@@ -12,12 +12,10 @@ import SwiftUI
 /// | `KRIA_CHAT_LOSE_ROWS=counted` | the same, but a row still counts as on screen |
 /// | `KRIA_CHAT_LOSE_ROWS=uncounted` | the other way round: a row is painted, and none counts as on screen |
 /// | `KRIA_CHAT_LOSE_ROWS=always`  | like `gone`, and the list built again paints nothing either |
-/// | `KRIA_CHAT_REBUILT=1`         | every chat starts with the list the safety net builds |
 @MainActor @Observable final class ChatRowLossFixture {
     enum Mode: String { case gone, counted, uncounted, always }
 
     static let notification = "com.kria.app.test.lose-chat-rows"
-    static let startsRebuilt = ProcessInfo.processInfo.environment["KRIA_CHAT_REBUILT"] == "1"
     static let shared = ChatRowLossFixture()
 
     /// The rows are gone now.

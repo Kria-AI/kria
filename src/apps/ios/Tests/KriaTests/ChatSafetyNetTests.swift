@@ -31,6 +31,7 @@ final class ChatSafetyNetTests: XCTestCase {
     func testAChatThatPaintsNoRowIsBuiltAgainAndRestsAtItsEnd() async throws {
         for rows in [7, 60] {
             let chat = try await show(rows: rows)
+            let made = scrollViewsMade
             let height = try scrollView().contentSize.height
             ChatRowLossFixture.shared.mode = .gone
             try await wait("the list is built again (\(rows) rows)") { self.records("chat-list-rebuilt").count == 1 }
@@ -38,6 +39,7 @@ final class ChatSafetyNetTests: XCTestCase {
             XCTAssertEqual(records("chat-list-rebuilt").first?["painted"], "0")
             XCTAssertEqual(records("chat-list-rebuilt-result").first?["painted"], "1", "\(rows) rows: the new list paints them")
             XCTAssertGreaterThan(try ink(), 0.01, "\(rows) rows are on screen again")
+            XCTAssertEqual(scrollViewsMade, made + 1, "in a new scroll view")
             XCTAssertEqual(try distanceFromEnd(), 0, accuracy: 2, "\(rows) rows: the chat rests at its end")
             if rows == 7 { XCTAssertEqual(try scrollView().contentSize.height, height, accuracy: 1, "the new list is as tall as the old one") }
             chat.model.rows += 1
@@ -65,13 +67,42 @@ final class ChatSafetyNetTests: XCTestCase {
         _ = try await show(rows: 60)
         let scroll = try scrollView()
         try await drag(scroll, by: -1_200)
-        let before = try distanceFromEnd()
-        XCTAssertGreaterThan(before, 800, "precondition: reading further up")
+        try await Task.sleep(for: .milliseconds(700))
+        let before = scroll.contentOffset.y
+        XCTAssertGreaterThan(try distanceFromEnd(), 800, "precondition: reading further up")
         ChatRowLossFixture.shared.mode = .gone
         try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
         XCTAssertEqual(records("chat-list-rebuilt").first?["follows"], "0", "precondition: not following the end")
         XCTAssertGreaterThan(try ink(), 0.01)
-        XCTAssertGreaterThan(try distanceFromEnd(), 400, "the reader is not taken to the end (was \(before) pt above it)")
+        // The new lazy stack guesses the rows it has not drawn, so the same offset is not the same line to the point.
+        XCTAssertEqual(try scrollView().contentOffset.y, before, accuracy: 60, "where the reader was")
+        XCTAssertGreaterThan(try distanceFromEnd(), 400, "not taken to the end")
+    }
+
+    /// FM33: someone at the end who swipes at the white chat is at the end again, not where the blind swipe led.
+    func testASwipeAtTheWhiteChatDoesNotMoveTheReader() async throws {
+        _ = try await show(rows: 60)
+        try await Task.sleep(for: .milliseconds(700))
+        ChatRowLossFixture.shared.mode = .gone
+        try await drag(try scrollView(), by: -900)
+        XCTAssertEqual(records("chat-list-rebuilt").count, 0, "precondition: not built again yet")
+        try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
+        XCTAssertEqual(records("chat-list-rebuilt").first?["follows"], "0", "precondition: the swipe led away from the end")
+        XCTAssertEqual(try distanceFromEnd(), 0, accuracy: 2)
+    }
+
+    /// FM33: "View question" into a list that goes white. The new list shows the question.
+    func testAJumpTheOldListSwallowedIsMadeAgain() async throws {
+        let model = ChatModel(rows: 60)
+        try await present(Chat(model: model))
+        try await Task.sleep(for: .milliseconds(700))
+        ChatRowLossFixture.shared.mode = .gone
+        model.jump = ChatQuestionJump(messageID: "55", isNewest: true)
+        try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
+        try await settle()
+        let row = try XCTUnwrap(model.frames[55])
+        // The top of the room below the header, as after a jump in the old list.
+        XCTAssertEqual(row, 100, accuracy: 40, "row 55 is at the top of the chat")
     }
 
     /// FM30.
@@ -87,7 +118,35 @@ final class ChatSafetyNetTests: XCTestCase {
         XCTAssertEqual(records("chat-list-rebuilt").count, 1)
     }
 
+    /// FM27: a sheet was open when the chat was looked at.
+    func testAChatThatWentWhiteBehindASheetIsBuiltAgainWhenTheSheetCloses() async throws {
+        let chat = try await show(rows: 7)
+        let sheet = UIViewController()
+        sheet.view.backgroundColor = .white
+        try XCTUnwrap(window?.rootViewController).present(sheet, animated: false)
+        ChatRowLossFixture.shared.mode = .counted
+        chat.model.token += 1
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertEqual(records("chat-list-rebuilt").count, 0, "nobody sees it")
+        sheet.dismiss(animated: false)
+        try await wait("seen again, and white") { self.records("chat-list-rebuilt").count == 1 }
+    }
+
     // MARK: It leaves other chats alone
+
+    /// FM37: on an iOS whose rows the probe has never recognised, its "nothing" starts nothing, and the log says so.
+    func testAProbeThatHasNeverSeenARowIsNotBelieved() async throws {
+        let chat = try await show(rows: 7)
+        try await Task.sleep(for: .milliseconds(700))
+        ChatRowLossFixture.shared.mode = .counted
+        ChatPaintProbe.hasSeenPaint = false
+        chat.model.token += 1
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(records("chat-list-rebuilt").count, 0)
+        ChatRowLossFixture.shared.mode = .gone
+        try await wait("the watch reports it") { self.records("chat-blank-viewport").count == 1 }
+        XCTAssertEqual(records("chat-blank-viewport").first?["painted"], "unproven")
+    }
 
     /// FM28: rows that come back within a second, again and again.
     func testRowsThatArriveLateDoNotBuildTheListAgain() async throws {
@@ -154,8 +213,31 @@ final class ChatSafetyNetTests: XCTestCase {
                 .background { ChatPaintProbeAnchor(probe: probe) }
         }.safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 100) })
         try attachLayers("rows")
+        ChatPaintProbe.hasSeenPaint = false
         XCTAssertEqual(probe.paintsSomething(), true)
         XCTAssertTrue(ChatPaintProbe.hasSeenPaint)
+        // Each kind of thing a row can be made of, alone on the screen.
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 90, height: 160)).image { context in
+            UIColor.brown.setFill(); context.fill(CGRect(x: 0, y: 0, width: 90, height: 160))
+        }
+        let kinds: [(String, AnyView)] = [
+            ("text", AnyView(Text("One line"))),
+            ("a filled card", AnyView(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(KriaColor.sky).frame(height: 60))),
+            ("a plain color", AnyView(Color.gray.frame(height: 60))),
+            ("an outline", AnyView(Capsule().stroke(Color.black, lineWidth: 1).frame(height: 60))),
+            ("a symbol", AnyView(Image(systemName: "arrow.up"))),
+            ("a photo", AnyView(Image(uiImage: photo).resizable().frame(width: 90, height: 160).clipShape(RoundedRectangle(cornerRadius: 12)))),
+            ("a button", AnyView(Button("Open editor") {}.buttonStyle(KriaButtonStyle(role: .secondary, onFill: true)))),
+            ("faded text", AnyView(Text("One line").opacity(0.5))),
+        ]
+        for (name, kind) in kinds {
+            try await present(ScrollView {
+                VStack(spacing: 0) { Color.clear.frame(height: 300); kind; Color.clear.frame(height: 300) }
+                    .background { ChatPaintProbeAnchor(probe: probe) }
+            })
+            try attachLayers(name)
+            XCTAssertEqual(probe.paintsSomething(), true, name)
+        }
         // Rows above and below the visible room do not count.
         try await present(ScrollView {
             VStack(spacing: 0) { Text("above"); Color.clear.frame(height: 3_000); Text("below") }
@@ -202,6 +284,9 @@ final class ChatSafetyNetTests: XCTestCase {
         var token = 0
         var isLoaded = true
         var isCovered = false
+        var jump: ChatQuestionJump?
+        /// Where the newest rows' tops are in the window.
+        @ObservationIgnored var frames: [Int: CGFloat] = [:]
         init(rows: Int) { self.rows = rows }
     }
 
@@ -211,12 +296,15 @@ final class ChatSafetyNetTests: XCTestCase {
         var body: some View {
             let start = max(0, model.rows - 8)
             ChatConversationScroll(isLoaded: model.isLoaded, updateToken: "\(model.rows)|\(model.token)", scrollRequest: 0,
-                                   isCovered: model.isCovered, rowCount: model.rows) {
+                                   questionJump: model.jump, isCovered: model.isCovered, rowCount: model.rows) {
                 EmptyView()
             } content: {
                 ForEach(0..<start, id: \.self) { row($0).chatTranscriptRow() }
             } latest: {
-                ForEach(start..<model.rows, id: \.self) { row($0) }
+                ForEach(start..<model.rows, id: \.self) { index in
+                    row(index).id(String(index))
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { model.frames[index] = $0 }
+                }
             }
             .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 100) }
             .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 98) }
@@ -302,6 +390,8 @@ final class ChatSafetyNetTests: XCTestCase {
         let end = max(-scroll.adjustedContentInset.top, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
         return end - scroll.contentOffset.y
     }
+
+    private var scrollViewsMade: Int { PerfCounters.shared.snapshot()["chat.scrollViewMade"] ?? 0 }
 
     private func records(_ stage: String) -> [[String: String]] {
         guard let url = NativePreviewDiagnostics.directoryOverride?.appendingPathComponent("native-preview-diagnostics.json"),

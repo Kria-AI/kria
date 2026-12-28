@@ -156,6 +156,29 @@ final class SceneChatUITests: XCTestCase {
         app.buttons["scene-editor-save"].tap()
     }
 
+    /// KRI-1846 (FM32): a scene's text field takes the keyboard when it opens. Drawn again by the chat's safety net it does
+    /// not: what is being typed below goes on there.
+    func testAListBuiltAgainLeavesTheKeyboardWhereItIs() {
+        let app = launch(["KRIA_CHAT_LOSE_ROWS": "gone"])
+        openIdeas(app)
+        app.buttons["scene-idea-0-edit"].tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        let words = field(app).value as? String
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("Keep")
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName("com.kria.app.test.lose-chat-rows" as CFString), nil, nil, true)
+        XCTAssertTrue(field(app).waitForNonExistence(timeout: 5), "precondition: the rows are gone")
+        XCTAssertTrue(field(app).waitForExistence(timeout: 15), "the list is built again, with the open field")
+        Thread.sleep(forTimeInterval: 1.5)
+        app.typeText(" going")
+        XCTAssertEqual(composer.value as? String, "Keep going", "the words still go into the composer")
+        XCTAssertEqual(field(app).value as? String, words, "and not into the scene")
+        shot(app, "kri1846-scene-field-after-rebuild")
+    }
+
     func testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne() {
         let app = launch()
         openIdeas(app)

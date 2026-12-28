@@ -311,6 +311,7 @@ final class ChatBlankViewportUITests: XCTestCase {
             XCTAssertGreaterThan(Self.inkFraction(in: app.screenshot().image, region: region), 0.004, "\(loss): rows are drawn")
             XCTAssertEqual(writes(counters(app)), writes(before), "\(loss): nothing was sent")
             XCTAssertEqual(delta(app, before, "chat.listRebuilt"), 1, "\(loss): once")
+            XCTAssertEqual(delta(app, before, "chat.scrollViewMade"), 1, "\(loss): with a new scroll view")
             let send = app.buttons["chat-send-message"]
             app.otherElements["Conversation history"].swipeDown()
             XCTAssertTrue(send.exists)
@@ -319,11 +320,15 @@ final class ChatBlankViewportUITests: XCTestCase {
     }
 
     /// FM36: the list the safety net builds is the chat's list from then on. The jump to a question it has not drawn yet,
-    /// reading back, "Latest" and a send work in it as in the old one.
+    /// reading back, "Latest", a send and its reply work in it as in the old one.
     func testTheListTheSafetyNetBuildsWorksInALongChat() {
-        let app = launch(history: "100", extra: ["KRIA_CHAT_MIXED_EARLY_ASK": "1", "KRIA_CHAT_CHOICE_QUESTION": "1", "KRIA_CHAT_REBUILT": "1"])
+        let app = launch(history: "100", extra: ["KRIA_CHAT_MIXED_EARLY_ASK": "1", "KRIA_CHAT_CHOICE_QUESTION": "1", "KRIA_CHAT_LOSE_ROWS": "gone"])
         defer { app.terminate() }
         guard let field = waitForChat(app) else { return }
+        loseRows()
+        XCTAssertTrue(wait(app, for: "chat.listRebuilt", 1), "the list is built again")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(app.buttons["chat-jump-to-latest"].exists, "the chat rests at its end")
         let before = counters(app)
         let viewQuestion = app.buttons["chat-answering-question"]
         XCTAssertTrue(viewQuestion.waitForExistence(timeout: 10), "the open question is offered above the composer")
