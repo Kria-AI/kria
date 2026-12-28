@@ -77,4 +77,4 @@ and the same after Kria was closed and opened again.
 - A Photos pick that a busy server refused has no tile in the chat, only a line in the notice. Its Retry picks the photo or
   video again, so it is placed like a new pick.
 - The saved places are never cleared, also not when a project or the account is deleted. One is an id and two numbers. Clearing
-  them without losing one that is still needed is a follow-up.
+  them without losing one that is still needed is KRI-1959.
