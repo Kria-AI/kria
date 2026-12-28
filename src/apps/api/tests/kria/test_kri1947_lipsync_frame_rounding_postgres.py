@@ -64,14 +64,30 @@ def real(monkeypatch):  # noqa: ANN001, ANN201
         yield built
 
 
+def phone_recipe(world: Any) -> Any:
+    """The recipe the phone renders, as the server hands it out."""
+    with sync_session() as db:
+        return device_status(db.get(Job, world.edit.job_id), montage.VARIANT).request.recipe
+
+
+def windows(world: Any) -> list[tuple[float, ...]]:
+    """What the phone shows: per clip its place, its first and last moment of footage, its hold."""
+    [story] = [t for t in phone_recipe(world).tracks if t.kind == "video"]
+    return [
+        (c.timeline_start, c.source_start, c.source_start + c.source_duration, c.hold_duration or 0)
+        for c in story.clips
+    ]
+
+
 def song_starts_at(world: Any, takes: dict[int, float]) -> float:
     """Checks that every take in the video is on the song, that no take starts before or runs
-    past its footage, and that the song stops with the video. Returns the song's start."""
-    with sync_session() as db:
-        recipe = device_status(db.get(Job, world.edit.job_id), montage.VARIANT).request.recipe
+    past its footage or stands still for more than a frame unless the creator froze it, and that
+    the song stops with the video. Returns the song's start."""
+    recipe = phone_recipe(world)
     [song] = [c for t in recipe.tracks if t.kind == "audio" for c in t.clips]
     [story] = [t for t in recipe.tracks if t.kind == "video"]
     lengths = {asset.id: asset.duration for asset in recipe.assets}
+    freezes = {row["slot_id"]: row.get("freeze_hold_s") for row in own.opened(world)}
     for clip in story.clips:
         index = int(clip.source_asset_id.rsplit("-", 1)[1])
         assert clip.source_start >= 0
@@ -83,6 +99,13 @@ def song_starts_at(world: Any, takes: dict[int, float]) -> float:
             window_start_s=song.source_start,
         )
         assert off <= 0.002, (index, off)
+        held = clip.hold_duration or 0.0
+        if freezes[clip.id]:  # the creator's own freeze; the cut's two ends each round to a frame
+            assert held == pytest.approx(freezes[clip.id], abs=2 * FRAME), (index, held)
+        elif held:  # only a take with no footage left may stand still, for a frame at most
+            assert held <= FRAME + 1e-6, (index, held)
+            end = clip.source_start + clip.source_duration
+            assert end == pytest.approx(lengths[clip.source_asset_id], abs=1e-6)
     shown = 0.0
     for clip in sorted(story.clips, key=lambda clip: clip.timeline_start):
         # A hole between two clips is black frames under the song.
@@ -113,12 +136,14 @@ def test_2_a_save_that_changes_nothing_saves(real):
 
 
 def test_6_saving_again_and_again_does_not_walk_the_song_forward(real):
-    starts = []
+    starts, shown = [], []
     for _ in range(4):
         answer = own.send(real, timeline_slots=own.opened(real))
         assert answer.status_code == 200, answer.text
         starts.append(song_starts_at(real, deltas(REAL)))
-    assert max(starts) - min(starts) <= 0.001, starts
+        shown.append(windows(real))
+    assert starts == starts[:1] * 4
+    assert shown == shown[:1] * 4
 
 
 @pytest.mark.parametrize("cut_s", [0.1, 0.5], ids=["three_frames", "half_a_second"])
@@ -273,10 +298,18 @@ AT_THEIR_TAIL = {
 def test_17_a_take_already_at_its_tail_shows_no_hole(monkeypatch, cuts, edit):
     with lipsync_world(monkeypatch, **cuts) as world:
         lanes = edit(own.opened(world))
-        answer = own.send(world, **lanes)
-        assert answer.status_code == 200, answer.text
-        assert own.named(own.opened(world)) == own.named(lanes["timeline_slots"])
-        assert song_starts_at(world, deltas(cuts)) == pytest.approx(SONG_START, abs=FRAME)
+        names = own.named(lanes["timeline_slots"])
+        starts, shown = [], []
+        for _ in range(4):  # the edit, then three Saves that change nothing
+            answer = own.send(world, **lanes)
+            assert answer.status_code == 200, answer.text
+            assert own.named(own.opened(world)) == names
+            starts.append(song_starts_at(world, deltas(cuts)))
+            shown.append(windows(world))
+            lanes = {"timeline_slots": own.opened(world)}
+        assert starts[0] == pytest.approx(SONG_START, abs=FRAME)
+        assert starts == starts[:1] * 4
+        assert shown == shown[:1] * 4
 
 
 def test_18_a_shift_past_the_tail_of_another_take_is_refused(monkeypatch):
@@ -356,12 +389,19 @@ REFUSED = {
 @pytest.mark.parametrize("edit", SAVES.values(), ids=SAVES)
 def test_20_a_clip_in_two_moments_split_or_moved_stays_on_the_song(monkeypatch, edit):
     with lipsync_world(monkeypatch, **TWICE) as world:
-        for change in (edit, list):  # the second Save starts from the edit the first one stored
-            rows = change(own.opened(world))
+        rows = edit(own.opened(world))
+        names = own.named(rows)
+        starts, shown = [], []
+        for _ in range(4):  # the edit, then three Saves that change nothing
             answer = own.send(world, timeline_slots=rows)
             assert answer.status_code == 200, answer.text
-            assert own.named(own.opened(world)) == own.named(rows)
-            assert song_starts_at(world, TWICE_AT) == pytest.approx(SONG_START, abs=FRAME)
+            rows = own.opened(world)
+            assert own.named(rows) == names
+            starts.append(song_starts_at(world, TWICE_AT))
+            shown.append(windows(world))
+        assert starts[0] == pytest.approx(SONG_START, abs=FRAME)
+        assert starts == starts[:1] * 4
+        assert shown == shown[:1] * 4
 
 
 @pytest.mark.parametrize("edit", REFUSED.values(), ids=REFUSED)

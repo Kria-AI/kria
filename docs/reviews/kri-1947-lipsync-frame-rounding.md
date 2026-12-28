@@ -69,6 +69,12 @@ needs no new app build. The start still never moves, so the take stays on the so
 If the shift needs more than one frame past another take's tail, or runs past the end of the song,
 the Save is refused with 422 and the video, the draft and the reopened Editor stay as they were.
 
+Every accepted Save is checked on the recipe the phone renders: each take on the song within 2 ms,
+no footage before its first or after its last frame, no hole over 5 ms between clips, and a hold of
+at most one frame, only for a take that has played to its end. The creator's own freezes keep their
+length, rounded to the Editor's frames. Cases 6, 17 and 20 save four times in a row, and the song
+start and every clip's window are exactly the same each time.
+
 | Take at its tail | Unchanged Save | Song end trimmed |
 |---|---|---|
 | the clip before the shifted one | saves, nothing to hold | saves, nothing to hold |
@@ -81,7 +87,7 @@ the Save is refused with 422 and the video, the draft and the reopened Editor st
 
 A clip has one place in the song, so every moment that uses it and every half of a split keeps the
 same offset. Seven splits and moves of a clip used twice save and stay on the song, also at the
-next Save. Five that put it, or the clip before it, ahead of its footage are refused and change
+next three Saves. Five that put it, or the clip before it, ahead of its footage are refused and change
 nothing. In 40,000 random plans with reused, split and moved clips, no unchanged or split edit was
 refused for footage before a first frame, and the song never moved by more than the rounding.
 
