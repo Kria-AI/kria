@@ -236,21 +236,37 @@ struct CreatorWishField: View {
     let id: String
     let isBusy: Bool
     let send: () -> Void
+    @FocusState private var isTyping: Bool
 
     var body: some View {
-        TextField("Or describe your own idea", text: Binding(get: { wish }, set: { wish = CutEffectWish.typed($0) }), axis: .vertical)
-            .kriaType(.body)
-            .lineLimit(1...5)
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .disabled(isBusy)
-            .accessibilityIdentifier(id)
-        if !CutEffectWish.isEmpty(wish) {
-            Button("Use my idea", action: send)
-                .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
-                .disabled(isBusy)
+        // The button is beside the text: below it, the keyboard would cover it.
+        HStack(alignment: .bottom, spacing: 4) {
+            TextField("Or describe your own idea", text: Binding(get: { wish }, set: { wish = CutEffectWish.typed($0) }), axis: .vertical)
+                .kriaType(.body)
+                .lineLimit(1...5)
+                .padding(.leading, 14).padding(.vertical, 12)
+                .focused($isTyping)
+                .accessibilityIdentifier(id)
+            if !CutEffectWish.isEmpty(wish) {
+                Button {
+                    isTyping = false
+                    send()
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(KriaColor.ink)
+                        .frame(width: 36, height: 36)
+                        .background(KriaColor.butter, in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Use my idea")
                 .accessibilityIdentifier("\(id)-send")
+            }
         }
+        .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .disabled(isBusy)
     }
 }
 
