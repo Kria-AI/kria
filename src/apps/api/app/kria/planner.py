@@ -4831,9 +4831,9 @@ _FRESH_VERSION_NOTE = (
 def _asks_instead_of_remaking(output: MainCreatorOutput, inputs: _CreatorInputs) -> bool:
     """KRI-1864: a question on the creator's bare redo word, so the model looks once more."""
     return (
-        inputs.agent_input.fresh_version
-        and isinstance(output.action, AskUser)
+        isinstance(output.action, AskUser)
         and getattr(output, "creative_decision", None) is None
+        and inputs.agent_input.fresh_version
     )
 
 
