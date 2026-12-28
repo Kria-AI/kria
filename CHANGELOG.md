@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.143.0] - 2026-12-28
+
+### Changed
+- ci(ios): plan a PR's UI tests at 45 minutes, on measured times (KRI-1943) (#2960) <!-- release-pr: 2960 -->
+
 ## [0.92.142.0] - 2026-12-28
 
 ### Changed
