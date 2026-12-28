@@ -546,9 +546,10 @@ enum ChatLayoutTrigger: String {
     case editorReturn = "editor-return"
 }
 
-/// KRI-1846: decides when the transcript is blank: loaded, with content, no row on screen for 300 ms, while the reader
-/// is not swiping it and the editor does not hide it. Rows that are on screen but lie under the paper behind the composer
-/// count as blank too: they are drawn at 14% strength (TestFlight 2273), and a count of rows on screen calls that fine.
+/// KRI-1846: decides when the transcript is blank: it has rows, and for 300 ms none can be read, while the reader is not
+/// swiping it and nothing covers it. A row cannot be read when it is off screen, when the whole chat is still hidden
+/// (`isLoaded` false: its rows are laid out, so they count as on screen), or when it lies under the paper behind the
+/// composer (drawn at 14% strength, TestFlight 2273).
 /// Each blank stretch (until a readable row is on screen again) is reported once.
 ///
 /// A class outside SwiftUI's state, like `HeightFollowBudget`: it is fed from scroll callbacks that fire every frame of
@@ -587,11 +588,11 @@ final class ChatBlankViewportWatch {
     var trigger = ChatLayoutTrigger.none
 
     var looksBlank: Bool {
-        state.isLoaded && state.rowCount > 0 && state.contentHeight > 0 && !showsARow && !state.userIsScrolling && !state.isCovered
+        state.rowCount > 0 && state.contentHeight > 0 && !showsARow && !state.userIsScrolling && !state.isCovered
     }
 
-    /// A row is on screen and nothing pale lies over the transcript.
-    private var showsARow: Bool { state.visibleRows > 0 && state.coveredHeight <= Self.coverTolerance }
+    /// The chat is shown, a row is on screen and nothing pale lies over the transcript.
+    private var showsARow: Bool { state.isLoaded && state.visibleRows > 0 && state.coveredHeight <= Self.coverTolerance }
 
     /// Applies a change. Returns the new arm when this change made the transcript start to look blank, nil otherwise.
     func update(_ change: (inout State) -> Void) -> Int? {
@@ -633,6 +634,6 @@ final class ChatBlankViewportWatch {
         return ["surface": surface.rawValue, "trigger": trigger.rawValue, "height": points(state.contentHeight),
                 "offset": points(layout.offset), "viewport": points(layout.viewport), "inset": points(layout.bottomInset),
                 "follows": followsLatest ? "1" : "0", "budget": String(budgetLeft), "rows": String(state.rowCount),
-                "visible": String(state.visibleRows), "covered": points(state.coveredHeight)]
+                "visible": String(state.visibleRows), "covered": points(state.coveredHeight), "hidden": state.isLoaded ? "0" : "1"]
     }
 }
