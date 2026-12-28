@@ -3,16 +3,6 @@ import KriaMediaEngine
 import SwiftUI
 
 enum CutEffectText {
-    static func field(_ field: String, of place: CutEffectPlace) -> String {
-        switch (field, place) {
-        case ("detail", .loop): String(localized: "What the last shot moves into")
-        case ("motif", _): String(localized: "What carries it back to the start")
-        case ("detail", _): String(localized: "What the camera moves into")
-        case ("opening", _): String(localized: "What fills the frame")
-        default: String(localized: "What it reveals")
-        }
-    }
-
     static func state(_ take: CutEffect.Take, isPlaying: Bool) -> String? {
         switch take.state {
         case .making: String(localized: "Making")
@@ -26,8 +16,8 @@ enum CutEffectText {
     }
 
     /// The server's decimal in dollars. nil: it is not a number, and then nothing is offered for sale.
-    static func price(_ quote: CutEffectQuote) -> String? {
-        Double(quote.estimateUSD).flatMap { $0.isFinite && $0 >= 0 ? SceneCardText.price($0) : nil }
+    static func price(_ idea: CutEffectIdea) -> String? {
+        Double(idea.estimateUSD).flatMap { $0.isFinite && $0 >= 0 ? SceneCardText.price($0) : nil }
     }
 
     static func seconds(_ value: Double) -> String { String(localized: "\(value, format: .number.precision(.fractionLength(1)))s") }
@@ -41,18 +31,8 @@ struct CutEffectPanel: View {
     let place: CutEffectPlace
     let stranded: [CutEffect]
     let load: () async -> Void
-    @State private var idea = CutEffectIdea(parts: [:])
-    @State private var trial: Trial?
-
-    struct Trial: Identifiable {
-        let effect: CutEffect
-        let take: CutEffect.Take
-        let name: String
-        var id: String { take.id }
-    }
 
     private var isLoop: Bool { place == .loop }
-    private var effect: CutEffect? { effects.effect(at: place) }
     private var isBusy: Bool { effects.step != nil || session.isSaving }
 
     var body: some View {
@@ -62,46 +42,19 @@ struct CutEffectPanel: View {
                 if let problem = effects.problem(at: place) {
                     KriaInlineFailure(text: problem).accessibilityIdentifier("cut-effect-problem")
                 }
-                if let effect { placed(effect) } else { empty }
+                if let effect = effects.effect(at: place) {
+                    placed(effect)
+                } else if isLoop, effects.loop?.openingCloses == true {
+                    CutEffectNote(text: String(localized: "The opening already picks up from the last shot, so this video loops by itself."))
+                        .accessibilityIdentifier("cut-effect-opening-closes")
+                } else {
+                    CutEffectIdeaList(session: session, effects: effects, place: place)
+                }
                 ForEach(stranded) { effect in strandedRow(effect) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task { await load() }
-        .onChange(of: place) { idea = CutEffectIdea(parts: [:]) }
-        .sheet(item: $trial) { trial in
-            CutEffectPreviewSheet(session: session, effect: trial.effect, take: trial.take, name: trial.name, isLoop: isLoop)
-        }
-    }
-
-    // MARK: Nothing here yet
-
-    @ViewBuilder private var empty: some View {
-        if isLoop, effects.loop?.openingCloses == true {
-            words(String(localized: "The opening already picks up from the last shot, so this video loops by itself."))
-                .accessibilityIdentifier("cut-effect-opening-closes")
-        } else {
-            let options = effects.options[place]
-            words(options?.message ?? (isLoop
-                ? String(localized: "A short generated clip can carry the last shot back to the first, so the video plays round and round.")
-                : String(localized: "A short generated clip can carry this shot into the next one.")))
-                .accessibilityIdentifier("cut-effect-advice")
-            if let options {
-                if let best = options.options.first {
-                    Button(isLoop ? "Add a loop" : "Add a transition") { Task { await effects.add(place, best) } }
-                        .buttonStyle(KriaButtonStyle(role: options.connects ? .primary : .secondary, fullWidth: true, isLoading: effects.step == .adding))
-                        .disabled(isBusy)
-                        .accessibilityIdentifier("cut-effect-add")
-                    words(isLoop ? String(localized: "This costs nothing yet. The video keeps its end until you use a version.")
-                                 : String(localized: "This costs nothing yet. The normal cut plays until you use a version."))
-                }
-            } else {
-                Button(isLoop ? "See if the end meets the start" : "See if these shots connect") { Task { await effects.look(place) } }
-                    .buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true, isLoading: effects.step == .looking))
-                    .disabled(isBusy)
-                    .accessibilityIdentifier("cut-effect-look")
-            }
-        }
     }
 
     // MARK: An effect
@@ -109,134 +62,20 @@ struct CutEffectPanel: View {
     @ViewBuilder private func placed(_ effect: CutEffect) -> some View {
         if let message = effect.message { words(message).accessibilityIdentifier("cut-effect-state") }
         if isLoop, effect.code == "loop_moved" {
-            Button("Move the loop here") { Task { await effects.add(.loop, .init(duration: effect.duration, balance: effect.balance)) } }
-                .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: effects.step == .adding))
+            Button("Move the loop here") { Task { await effects.moveLoop() } }
+                .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: effects.step == .moving))
                 .disabled(isBusy)
                 .accessibilityIdentifier("cut-effect-move-loop")
         }
-        versions(effect)
-        if effects.isUnchecked {
-            words(String(localized: "Kria couldn’t check the new version. Checking again costs nothing."))
-            Button("Check again") { Task { await effects.checkAgain(place) } }
-                .buttonStyle(KriaButtonStyle(role: .secondary, isLoading: effects.step == .checking))
-                .disabled(isBusy)
-                .accessibilityIdentifier("cut-effect-check")
-        }
-        maker(effect)
+        CutEffectVersions(session: session, effects: effects, effect: effect, place: place)
+        CutEffectCheckAgain(effects: effects, place: place, isBusy: isBusy)
+        if !effect.pending { CutEffectIdeaList(session: session, effects: effects, place: place) }
         settings(effect)
         words(effect.note)
         Button(isLoop ? "Remove loop" : "Remove transition") { Task { await effects.remove(place) } }
             .buttonStyle(KriaButtonStyle(role: .tertiaryDestructive, isLoading: effects.step == .removing))
             .disabled(isBusy)
             .accessibilityIdentifier("cut-effect-remove")
-    }
-
-    @ViewBuilder private func versions(_ effect: CutEffect) -> some View {
-        ForEach(Array(effect.takes.enumerated()), id: \.element.id) { index, take in
-            let name = CutawayText.version(index)
-            let isPlaying = take.id == effect.activeTakeID && take.canChoose
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name).kriaType(.button).foregroundStyle(KriaColor.ink)
-                    HStack(spacing: 6) {
-                        if take.state == .making, !effects.isUnchecked { KriaActivity(size: 14) }
-                        if let state = CutEffectText.state(take, isPlaying: isPlaying) { Text(state).kriaType(.label) }
-                    }
-                    if let message = take.message { Text(message).kriaType(.label) }
-                }
-                .foregroundStyle(KriaColor.mutedInk)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .combine)
-                if take.canChoose {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { actions(effect, take, name, isPlaying) }.fixedSize()
-                        VStack(alignment: .leading, spacing: 8) { actions(effect, take, name, isPlaying) }
-                    }
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isPlaying ? KriaColor.selectionSoft : KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("cut-effect-version-\(index)")
-        }
-    }
-
-    @ViewBuilder private func actions(_ effect: CutEffect, _ take: CutEffect.Take, _ name: String, _ isPlaying: Bool) -> some View {
-        Button("Compare") { trial = Trial(effect: effect, take: take, name: name) }
-            .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
-            .disabled(isBusy)
-            .accessibilityLabel("Compare \(name) with the original")
-            .accessibilityIdentifier("cut-effect-compare")
-        if !isPlaying {
-            Button("Use") { Task { await effects.choose(place, take: take.id) } }
-                .buttonStyle(KriaButtonStyle(role: .primary, size: .medium, isLoading: effects.step == .choosing(take.id)))
-                .disabled(isBusy)
-                .accessibilityLabel("Use \(name)")
-                .accessibilityIdentifier("cut-effect-use")
-        }
-    }
-
-    // MARK: Another version
-
-    @ViewBuilder private func maker(_ effect: CutEffect) -> some View {
-        if !effect.pending {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(effect.takes.isEmpty ? "Your idea" : "Another version").kriaType(.button).accessibilityAddTraits(.isHeader)
-                if let starters = effects.options[place]?.starters, !starters.isEmpty {
-                    PlanChipFlow(spacing: 8) {
-                        ForEach(starters) { starter in
-                            NativeEditorChip(title: starter.idea.parts["detail"] ?? starter.id, isOn: idea == starter.idea,
-                                             identifier: "cut-effect-starter-\(starter.id)") { idea = starter.idea }
-                        }
-                    }
-                } else if effects.options[place] == nil {
-                    Button("Show ideas") { Task { await effects.look(place) } }
-                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: effects.step == .looking))
-                        .disabled(isBusy)
-                        .accessibilityIdentifier("cut-effect-ideas")
-                }
-                ForEach(place.fields, id: \.self) { field in
-                    let title = CutEffectText.field(field, of: place)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(title).kriaType(.label).accessibilityHidden(true)
-                        TextField(title, text: Binding(get: { idea.parts[field] ?? "" },
-                                                       set: { idea.parts[field] = CutEffectIdea.typed($0) }), axis: .vertical)
-                            .kriaType(.body)
-                            .lineLimit(1...3)
-                            .padding(.horizontal, 14).padding(.vertical, 12)
-                            .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .accessibilityLabel(title)
-                            .accessibilityIdentifier("cut-effect-idea-\(field)")
-                    }
-                }
-                order
-            }
-            .disabled(effects.step == .making)
-        }
-    }
-
-    @ViewBuilder private var order: some View {
-        if let quote = effects.offer(for: place, idea), let price = CutEffectText.price(quote) {
-            if let made = quote.reuseTakeID {
-                words(String(localized: "You already have this version, so it costs nothing."))
-                Button("Use it") { Task { await effects.choose(place, take: made) } }
-                    .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: effects.step == .choosing(made)))
-                    .disabled(isBusy)
-                    .accessibilityIdentifier("cut-effect-reuse")
-            } else {
-                Button("Make it for about \(price)") { Task { await effects.make(place, idea) } }
-                    .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: effects.step == .making))
-                    .disabled(isBusy)
-                    .accessibilityIdentifier("cut-effect-make")
-                words(String(localized: "One version, \(quote.seconds) seconds long. If it doesn’t work, the video stays as it is and nothing else is ordered."))
-            }
-        } else {
-            Button("See price") { Task { await effects.price(place, idea) } }
-                .buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true, isLoading: effects.step == .pricing))
-                .disabled(isBusy || !idea.isComplete(place.fields))
-                .accessibilityIdentifier("cut-effect-price")
-        }
     }
 
     // MARK: Settings
@@ -283,10 +122,217 @@ struct CutEffectPanel: View {
         .accessibilityIdentifier("cut-effect-stranded")
     }
 
-    private func words(_ text: String) -> some View {
+    private func words(_ text: String) -> some View { CutEffectNote(text: text) }
+}
+
+struct CutEffectNote: View {
+    let text: String
+
+    var body: some View {
         Text(text).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The checks stopped while a version was still being made.
+struct CutEffectCheckAgain: View {
+    let effects: CutEffectCoordinator
+    let place: CutEffectPlace
+    let isBusy: Bool
+
+    var body: some View {
+        if effects.isUnchecked {
+            CutEffectNote(text: String(localized: "Kria couldn’t check the new version. Checking again costs nothing."))
+            Button("Check again") { Task { await effects.checkAgain(place) } }
+                .buttonStyle(KriaButtonStyle(role: .secondary, isLoading: effects.step == .checking))
+                .disabled(isBusy)
+                .accessibilityIdentifier("cut-effect-check")
+        }
+    }
+}
+
+// MARK: Ideas
+
+/// Ready ideas for one cut, for the loop, or for the whole video when `place` is nil, and one field for the creator's own.
+/// Kria looks at the shots by itself when this opens. Nothing has to be filled in.
+struct CutEffectIdeaList: View {
+    @ObservedObject var session: NativeEditorSession
+    let effects: CutEffectCoordinator
+    let place: CutEffectPlace?
+    @State private var wish = ""
+
+    private var isBusy: Bool { effects.step != nil || session.isSaving }
+    private var found: CutEffectIdeas? { effects.ideas[place] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let found {
+                CutEffectNote(text: found.message).accessibilityIdentifier("cut-effect-advice")
+                ForEach(Array(found.ideas.enumerated()), id: \.element.id) { index, idea in card(idea, index) }
+                if !found.ideas.isEmpty {
+                    Button("Other ideas") { Task { _ = await effects.think(place, another: true) } }
+                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
+                        .disabled(isBusy)
+                        .accessibilityIdentifier("cut-effect-other-ideas")
+                }
+            } else if effects.problem(at: place) != nil {
+                Button("Look at my shots again") { Task { _ = await effects.think(place) } }
+                    .buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("cut-effect-look")
+            }
+            if effects.step == .thinking { KriaWorkStatus(title: String(localized: "Kria is looking at your shots…")) }
+            own
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Not `.task(id:)`: asking changes the answer, and that would cancel the request.
+        .onChange(of: effects.wantsIdeas(place), initial: true) { _, wants in
+            if wants { Task { _ = await effects.think(place) } }
+        }
+    }
+
+    private func card(_ idea: CutEffectIdea, _ index: Int) -> some View {
+        let isWaiting = effects.effect(at: idea.place)?.pending == true
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(idea.title).kriaType(.button).foregroundStyle(KriaColor.ink)
+                Text(idea.line).kriaType(.body).foregroundStyle(KriaColor.ink)
+                if place == nil {
+                    Text(idea.place == .loop ? String(localized: "From the end back to the start")
+                                             : String(localized: "At \(CutEffectText.seconds(idea.cutS))"))
+                        .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            if let price = CutEffectText.price(idea) {
+                Button("Make it for about \(price)") { Task { await effects.make(idea, from: place) } }
+                    .buttonStyle(KriaButtonStyle(role: index == 0 ? .primary : .secondary, size: .medium, fullWidth: true,
+                                                 isLoading: effects.step == .making(idea.id)))
+                    .disabled(isBusy || isWaiting)
+                    .accessibilityHint(idea.title)
+                    .accessibilityIdentifier("cut-effect-make-\(index)")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("cut-effect-idea-\(index)")
+    }
+
+    @ViewBuilder private var own: some View {
+        TextField("Or describe your own idea", text: Binding(get: { wish }, set: { wish = CutEffectWish.typed($0) }), axis: .vertical)
+            .kriaType(.body)
+            .lineLimit(1...5)
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .disabled(effects.step == .thinking)
+            .accessibilityIdentifier("cut-effect-wish")
+        if !CutEffectWish.isEmpty(wish) {
+            Button("Use my idea") { Task { if await effects.think(place, wish: wish) { wish = "" } } }
+                .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
+                .disabled(isBusy)
+                .accessibilityIdentifier("cut-effect-wish-send")
+        }
+        CutEffectNote(text: String(localized: "You see the price before anything is made. If a version doesn’t work, the video stays as it is."))
+    }
+}
+
+/// The "Transition ideas" page in Visuals: the best places of the whole video, and what was made for them.
+struct CutEffectLibrary: View {
+    @ObservedObject var session: NativeEditorSession
+    let effects: CutEffectCoordinator
+    let load: () async -> Void
+
+    private var made: [CutEffect] { effects.all.filter { !$0.takes.isEmpty } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(made) { effect in
+                let place: CutEffectPlace = effect.sound == nil ? .cut(left: effect.leftSlotID, right: effect.rightSlotID) : .loop
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(place == .loop ? "Loop" : "Generated transition").kriaType(.button).accessibilityAddTraits(.isHeader)
+                    if let problem = effects.problem(at: place) { KriaInlineFailure(text: problem) }
+                    CutEffectVersions(session: session, effects: effects, effect: effect, place: place)
+                    if effect.pending { CutEffectCheckAgain(effects: effects, place: place, isBusy: effects.step != nil) }
+                }
+            }
+            if let problem = effects.problem(at: nil) {
+                KriaInlineFailure(text: problem).accessibilityIdentifier("cut-effect-problem")
+            }
+            CutEffectIdeaList(session: session, effects: effects, place: nil)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task { await load() }
+    }
+}
+
+// MARK: Versions
+
+struct CutEffectVersions: View {
+    @ObservedObject var session: NativeEditorSession
+    let effects: CutEffectCoordinator
+    let effect: CutEffect
+    let place: CutEffectPlace
+    @State private var trial: Trial?
+
+    struct Trial: Identifiable {
+        let take: CutEffect.Take
+        let name: String
+        var id: String { take.id }
+    }
+
+    private var isBusy: Bool { effects.step != nil || session.isSaving }
+
+    var body: some View {
+        ForEach(Array(effect.takes.enumerated()), id: \.element.id) { index, take in
+            let name = CutawayText.version(index)
+            let isPlaying = take.id == effect.activeTakeID && take.canChoose
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).kriaType(.button).foregroundStyle(KriaColor.ink)
+                    HStack(spacing: 6) {
+                        if take.state == .making, !effects.isUnchecked { KriaActivity(size: 14) }
+                        if let state = CutEffectText.state(take, isPlaying: isPlaying) { Text(state).kriaType(.label) }
+                    }
+                    if let message = take.message { Text(message).kriaType(.label) }
+                }
+                .foregroundStyle(KriaColor.mutedInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                if take.canChoose {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { actions(take, name, isPlaying) }.fixedSize()
+                        VStack(alignment: .leading, spacing: 8) { actions(take, name, isPlaying) }
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isPlaying ? KriaColor.selectionSoft : KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("cut-effect-version-\(index)")
+        }
+        .sheet(item: $trial) { trial in
+            CutEffectPreviewSheet(session: session, effect: effect, take: trial.take, name: trial.name, isLoop: place == .loop)
+        }
+    }
+
+    @ViewBuilder private func actions(_ take: CutEffect.Take, _ name: String, _ isPlaying: Bool) -> some View {
+        Button("Compare") { trial = Trial(take: take, name: name) }
+            .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+            .disabled(isBusy)
+            .accessibilityLabel("Compare \(name) with the original")
+            .accessibilityIdentifier("cut-effect-compare")
+        if !isPlaying {
+            Button("Use") { Task { await effects.choose(place, take: take.id) } }
+                .buttonStyle(KriaButtonStyle(role: .primary, size: .medium, isLoading: effects.step == .choosing(take.id)))
+                .disabled(isBusy)
+                .accessibilityLabel("Use \(name)")
+                .accessibilityIdentifier("cut-effect-use")
+        }
     }
 }
 

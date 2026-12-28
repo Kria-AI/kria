@@ -123,7 +123,7 @@ from app.routes.plan_items import (
 from app.schemas.creation_formats import CREATION_FORMATS
 from app.schemas.edit_proposal import SNAPSHOT_FALLBACK_TITLE, EditProposal, parse_edit_proposal
 from app.schemas.slide_post import parse_slide_post, sticker_asset_ids
-from app.services import cutaways
+from app.services import cutaways, transition_ideas
 from app.services.creation_thread_titles import (
     matches_conversation_revision,
     prepare_message_title,
@@ -3887,6 +3887,7 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop(scene_set.STATE_KEY, None)
     public_state.pop(cutaway_chat.STATE_KEY, None)
     public_state.pop(cutaways.IDEAS_STATE_KEY, None)
+    public_state.pop(transition_ideas.STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -4990,6 +4991,7 @@ async def list_threads(
                         # They hold the clip prompts.
                         cutaway_chat.STATE_KEY,
                         cutaways.IDEAS_STATE_KEY,
+                        transition_ideas.STATE_KEY,
                     }
                 },
                 content_plan_id=str(row.content_plan_id) if row.content_plan_id else None,

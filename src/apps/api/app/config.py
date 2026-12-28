@@ -863,6 +863,9 @@ class Settings(BaseSettings):
     # KRI-1718: the scene frame check's monthly capability (`scene_frame_check`), always
     # metered, inside AI_OPENAI_MONTHLY_BUDGET_USD. 0 rejects every reserve, so nothing is checked.
     ai_openai_scene_frame_check_budget_usd: float = Field(default=0, ge=0, le=1000)
+    # KRI-1830: looking at the cuts to write transition ideas (`transition_ideas`), always metered,
+    # inside AI_OPENAI_MONTHLY_BUDGET_USD. 0 looks at nothing: only typed prompts give ideas.
+    ai_openai_transition_ideas_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_openai_image_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_openai_narration_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_anthropic_evaluation_budget_usd: float = Field(default=0, ge=0, le=1000)

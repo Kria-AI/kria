@@ -65,6 +65,13 @@ _REGISTRATIONS: tuple[tuple[str, str, str], ...] = (
         "app.agents.scene_frame_check",
         "SceneFrameCheckAgent",
     ),
+    # KRI-1830: looks at both sides of a cut and writes the move between them. Same bounded image
+    # transport; see app/services/transition_ideas.py.
+    (
+        "nova.compose.transition_ideas",
+        "app.agents.transition_ideas",
+        "TransitionIdeasAgent",
+    ),
     # KRI-1593: ranks the clips nobody placed into a story order; `services/story_order.py`
     # decides what may move and whether the ranking is used.
     ("nova.kria.story_sequencer", "app.agents.story_sequencer", "StorySequencerAgent"),

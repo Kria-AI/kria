@@ -16,6 +16,42 @@ _WORDS: dict[str, tuple[str, str, str]] = {
         "Bu iki çekim birbirine bağlanacak kadar benziyor.",
         "Diese zwei Aufnahmen ähneln sich genug, um sie zu verbinden.",
     ),
+    # What Kria saw when it looked at the shots (`services/transition_ideas.py`).
+    "ideas": (
+        "Kria looked at your shots. Pick an idea, or describe your own.",
+        "Kria çekimlerine baktı. Bir fikir seç ya da kendininkini anlat.",
+        "Kria hat sich deine Aufnahmen angesehen. Wähle eine Idee oder beschreibe deine eigene.",
+    ),
+    "no_ideas": (
+        "Kria looked at your shots and found no cut where a transition beats the normal cut.",
+        "Kria çekimlerine baktı ve geçişin normal kesmeden daha iyi olacağı bir yer bulamadı.",
+        "Kria hat sich deine Aufnahmen angesehen. An keiner Stelle wäre ein Übergang besser als "
+        "der normale Schnitt.",
+    ),
+    "no_cuts": (
+        "There is no cut in this video that can hold a transition right now.",
+        "Bu videoda şu anda geçiş sığacak bir kesme yok.",
+        "In diesem Video gibt es gerade keinen Schnitt, auf den ein Übergang passt.",
+    ),
+    "ideas_unavailable": (
+        "Kria can't look at your shots right now. You can still describe your own idea.",
+        "Kria şu anda çekimlerine bakamıyor. Yine de kendi fikrini anlatabilirsin.",
+        "Kria kann sich deine Aufnahmen gerade nicht ansehen. Du kannst trotzdem deine eigene "
+        "Idee beschreiben.",
+    ),
+    "ideas_limit": (
+        "Kria has looked at this video many times already. Pick one of the ideas, or describe "
+        "your own.",
+        "Kria bu videoya zaten birçok kez baktı. Fikirlerden birini seç ya da kendininkini anlat.",
+        "Kria hat sich dieses Video schon oft angesehen. Wähle eine der Ideen oder beschreibe "
+        "deine eigene.",
+    ),
+    "own_idea": ("Your idea", "Senin fikrin", "Deine Idee"),
+    "idea_gone": (
+        "The shots changed since this idea was written. Ask for new ideas.",
+        "Bu fikir yazıldığından beri çekimler değişti. Yeni fikirler iste.",
+        "Die Aufnahmen haben sich seit dieser Idee geändert. Frag nach neuen Ideen.",
+    ),
     "baked_motion": (
         "The camera movement is part of the clip. You can change its length, place, sound and "
         "titles, but a different movement needs a new version.",

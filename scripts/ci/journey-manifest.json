@@ -5230,15 +5230,20 @@
     {
       "id": "kri-1830-transitions",
       "needs_native": false,
-      "api_tests": "tests/kria/test_transitions_postgres.py tests/pipeline/test_transition_frames.py",
+      "api_tests": "tests/kria/test_transitions_postgres.py tests/kria/test_transition_ideas_postgres.py tests/pipeline/test_transition_frames.py tests/evals/test_transition_ideas_evals.py",
       "paths": [
+        "src/apps/api/app/agents/transition_ideas.py",
         "src/apps/api/app/pipeline/boundary_pictures.py",
         "src/apps/api/app/pipeline/transition_frames.py",
         "src/apps/api/app/routes/transitions.py",
         "src/apps/api/app/services/transition_checks.py",
+        "src/apps/api/app/services/transition_ideas.py",
         "src/apps/api/app/services/transition_words.py",
         "src/apps/api/app/services/transitions.py",
         "src/apps/api/tests/fixtures/transition_clips.py",
+        "src/apps/api/prompts/transition_ideas.txt",
+        "src/apps/api/tests/evals/test_transition_ideas_evals.py",
+        "src/apps/api/tests/kria/test_transition_ideas_postgres.py",
         "src/apps/api/tests/kria/test_transitions_postgres.py",
         "src/apps/api/tests/pipeline/test_transition_frames.py"
       ]
@@ -5264,7 +5269,8 @@
       "xctests": [
         "KriaUITests/CutEffectUITests/testT1T3T7ATransitionIsMadeComparedUsedAndRemoved",
         "KriaUITests/CutEffectUITests/testT14TheLoopIsPlayedAcrossItsJoin",
-        "KriaUITests/CutEffectUITests/testT6T16ARefusedVersionLeavesTheCutInGermanAtTheLargestText"
+        "KriaUITests/CutEffectUITests/testT6T16ARefusedVersionLeavesTheCutInGermanAtTheLargestText",
+        "KriaUITests/CutEffectUITests/testT18OneTypedPromptIsEnough"
       ],
       "paths": [
         "src/apps/ios/Kria/Core/CutEffect.swift",

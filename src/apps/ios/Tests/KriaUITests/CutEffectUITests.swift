@@ -78,27 +78,23 @@ final class CutEffectUITests: XCTestCase {
         }
     }
 
-    private func makeVersion(_ app: XCUIApplication) {
-        tap("cut-effect-look", in: app)
-        XCTAssertTrue(element(app, "cut-effect-add").waitForExistence(timeout: 10))
-        shot(app, "cut-effect-advice")
-        tap("cut-effect-add", in: app)
-        XCTAssertTrue(element(app, "cut-effect-state").waitForExistence(timeout: 10), "the normal cut plays and says so")
-        XCTAssertFalse(element(app, "cut-effect-make").exists, "nothing is for sale before a price")
-        tap("cut-effect-starter-first", in: app)
-        tap("cut-effect-price", in: app)
-        XCTAssertTrue(element(app, "cut-effect-make").waitForExistence(timeout: 10))
-        shot(app, "cut-effect-price")
-        tap("cut-effect-make", in: app)
-        XCTAssertTrue(element(app, "cut-effect-version-0").waitForExistence(timeout: 10))
+    /// The ideas are there without a tap or a word typed, and one tap on a price makes a version.
+    private func makeVersion(_ app: XCUIApplication, version: Int = 0) {
+        XCTAssertTrue(element(app, "cut-effect-idea-0").waitForExistence(timeout: 15))
+        if version == 0 {
+            XCTAssertFalse(element(app, "cut-effect-version-0").exists, "nothing is made before a tap on a price")
+            shot(app, "cut-effect-ideas")
+        }
+        tap("cut-effect-make-0", in: app)
+        XCTAssertTrue(element(app, "cut-effect-version-\(version)").waitForExistence(timeout: 10))
     }
 
-    /// T1, T3, T7: without the feature the tab is as before. With it a transition is looked at, priced, made, compared with
+    /// T1, T3, T7: without the feature the tab is as before. With it an idea is waiting, and it is made, compared with
     /// the normal cut, used and removed.
     func testT1T3T7ATransitionIsMadeComparedUsedAndRemoved() {
         let off = launch(enabled: false)
         openTransition(off, clip: 0)
-        XCTAssertFalse(element(off, "cut-effect-look").exists)
+        XCTAssertFalse(element(off, "cut-effect-wish").exists)
         off.terminate()
 
         let app = launch()
@@ -129,7 +125,7 @@ final class CutEffectUITests: XCTestCase {
         let closed = launch(["OPENING"])
         openTransition(closed, clip: 2)
         XCTAssertTrue(element(closed, "cut-effect-opening-closes").waitForExistence(timeout: 10))
-        XCTAssertFalse(element(closed, "cut-effect-look").exists)
+        XCTAssertFalse(element(closed, "cut-effect-wish").exists)
         closed.terminate()
 
         let app = launch()
@@ -156,13 +152,26 @@ final class CutEffectUITests: XCTestCase {
         XCTAssertTrue(reason.waitForExistence(timeout: 20))
         XCTAssertFalse(element(app, "cut-effect-use").exists)
         XCTAssertFalse(element(app, "cut-effect-version-1").exists)
-        tap("cut-effect-starter-first", in: app)
-        tap("cut-effect-price", in: app)
-        XCTAssertTrue(element(app, "cut-effect-make").waitForExistence(timeout: 10))
-        tap("cut-effect-make", in: app)
+        makeVersion(app, version: 1)
         XCTAssertTrue(element(app, "cut-effect-use").waitForExistence(timeout: 20))
         reveal(element(app, "cut-effect-use"), in: app)
         shot(app, "cut-effect-german-large")
         reveal(element(app, "cut-effect-remove"), in: app)
+    }
+
+    /// T18: shots that don't connect say so, and one typed prompt is enough to get a version all the same.
+    func testT18OneTypedPromptIsEnough() {
+        let app = launch(["PLAIN"])
+        openTransition(app, clip: 0)
+        XCTAssertTrue(element(app, "cut-effect-advice").waitForExistence(timeout: 15))
+        XCTAssertFalse(element(app, "cut-effect-idea-0").exists)
+        tap("cut-effect-wish", in: app)
+        element(app, "cut-effect-wish").typeText("The sun becomes a coin")
+        tap("cut-effect-wish-send", in: app)
+        XCTAssertTrue(element(app, "cut-effect-idea-0").waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'The sun becomes a coin'")).firstMatch.exists)
+        shot(app, "cut-effect-own-idea")
+        tap("cut-effect-make-0", in: app)
+        XCTAssertTrue(element(app, "cut-effect-version-0").waitForExistence(timeout: 10))
     }
 }
