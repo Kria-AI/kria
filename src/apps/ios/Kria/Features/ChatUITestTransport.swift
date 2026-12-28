@@ -186,6 +186,19 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
             return
         }
+        // `KRIA_CHAT_UNDO_LOST=late` (KRI-1862): Undo is applied at once but its request fails only 15 s later (a timeout),
+        // after a refresh has already brought the card.
+        if request.httpMethod == "POST", request.url?.pathComponents.contains("hidden-plans") == true,
+           ProcessInfo.processInfo.environment["KRIA_CHAT_UNDO_LOST"] == "late" {
+            _ = CreationChatFixture.shared.respond(buffered ?? request)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            }
+            delayedResponse = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: work)
+            return
+        }
         if PerfFixture.isFullProjectionRead(request) {
             Perf.mark("fixture.full.arrived")
             PerfCounters.shared.setOnce("fixture fullDelayMS", Int(PerfFixture.delay(for: request) * 1000))
@@ -204,6 +217,15 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
             delayedResponse = work
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
+            return
+        }
+        // `KRIA_CHAT_READS_STALL` (KRI-1846): reads of a reopened chat on a phone whose connection comes and goes.
+        switch CreationChatFixture.shared.reopenedChatRead(request) {
+        case .answered: break
+        case .silent: return
+        case .dropped:
+            countOutcome(nil)
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
             return
         }
         // `KRIA_SLIDE_POST_CAPS=slow`: capabilities answer after 6s (the slide editor must not wait for them).
@@ -478,6 +500,39 @@ final class CreationChatFixture: @unchecked Sendable {
         defer { answeredCapabilitiesRead = true }
         return answeredCapabilitiesRead
     }
+    enum ReopenedChatRead { case answered, silent, dropped }
+    /// `KRIA_CHAT_READS_STALL` (KRI-1846): what a GET of a reopened chat gets, that is any chat but the newest one made.
+    /// `reopened` = never an answer; `after-first` = its first full read is answered, nothing after it;
+    /// `first-drops` = its first full read is lost, everything after it is answered.
+    func reopenedChatRead(_ request: URLRequest) -> ReopenedChatRead {
+        guard let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_READS_STALL"] else { return .answered }
+        lock.lock(); defer { lock.unlock() }
+        guard (request.httpMethod ?? "GET") == "GET", let parts = request.url?.pathComponents, parts.count > 2, parts[1] == "creation-threads",
+              let newest = createdThreadIDs.last, let index = createdThreadIDs.firstIndex(where: { $0.caseInsensitiveCompare(parts[2]) == .orderedSame }),
+              createdThreadIDs[index] != newest
+        else { return .answered }
+        guard mode != "reopened" else { return .silent }
+        let isFirstFullRead = parts.count == 3 && reopenedFullReads == 0
+        if parts.count == 3 { reopenedFullReads += 1 }
+        if mode == "after-first" { return isFirstFullRead ? .answered : .silent }
+        return isFirstFullRead ? .dropped : .answered
+    }
+    private var createdThreadIDs: [String] = []
+    private var reopenedFullReads = 0
+    /// `KRIA_CHAT_SAVED_COPY` (KRI-1846): `none` = this phone has no saved transcript; `late` = it is read off the disk
+    /// only after the reopened chat's first full read was answered. False when there is nothing to read.
+    func savedCopyIsReadable() async -> Bool {
+        switch ProcessInfo.processInfo.environment["KRIA_CHAT_SAVED_COPY"] {
+        case "none": return false
+        case "late":
+            while !Task.isCancelled, lock.withLock({ reopenedFullReads }) == 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            // The answer is on its way to the chat: let it land first.
+            try? await Task.sleep(for: .seconds(2))
+            PerfCounters.shared.increment("chat.savedCopyReadLate")
+            return true
+        default: return true
+        }
+    }
     /// KRI-460: pictures the fixture "uploaded" (reserve -> register), per item. They join the pool as ready photos the
     /// moment they are registered, exactly like a pasted sticker whose upload finished.
     private var slideStickerAssets: [String: [[String: Any]]] = [:]
@@ -511,6 +566,7 @@ final class CreationChatFixture: @unchecked Sendable {
     private var clipOrderSeen: [String: String] = [:]
     private var researchSelection = ResearchSelectionUITestFixture()
     private var clipOrderLostOnce = false
+    private var undoLostOnce = false
     private var clipOrderLostKey: String?
     private var clipOrderLostDigest: String?
     /// `KRIA_CHAT_TURN_STAMPS=1`: approvals and finished renders carry their turn and job, as the server writes them
@@ -744,6 +800,7 @@ final class CreationChatFixture: @unchecked Sendable {
             let heldSend = ProcessInfo.processInfo.environment["KRIA_CHAT_HELD_SEND"]
                 ?? (ProcessInfo.processInfo.environment["KRIA_FIXTURE_UPLOAD_BENCH"] == "1" ? "1" : "0")
             if heldSend == "1" { capabilities["held_send"] = true }
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_ORDER"] == "reissue" { capabilities["plan_hide_undo"] = true }
             // KRI-1682: `KRIA_CHAT_DELTA_CARRY=1` offers `delta_carries_state` and carries the state (`DeltaCarryFixture`);
             // `omit` offers it but the delta never carries anything, as from a server whose flag is off for the account.
             if ["1", "omit"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_DELTA_CARRY"] ?? "") {
@@ -927,6 +984,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 }
                 let thread: [String: Any] = ["id": id, "title": "Untitled project", "status": "active", "revision": seededEvents.count, "runtime_version": runtime, "state": seededState, "events": seededEvents, "active_plan_item_id": id, "updated_at": "2026-09-10T10:00:00Z"]
                 threads[id] = thread
+                createdThreadIDs.append(id)
                 return response(thread, status: 201)
             }
             return response(Array(threads.values))
@@ -2161,6 +2219,33 @@ final class CreationChatFixture: @unchecked Sendable {
                     "plan_hash": "fixture-plan-\(version)"
                 ])
             }
+        } else if parts.contains("hidden-plans"), parts.last == "undo" {
+            // KRI-1862: Undo after "I don’t want this plan" re-issues the denied card (`runtime.undo_plan_hide`); a
+            // second tap answers with the card the first brought back; anything else is `plan_undo_unavailable`.
+            let lastDecision = events.last { ($0["event_type"] as? String ?? "").hasPrefix("approval_") }
+            let denied = events.last(where: { $0["event_type"] as? String == "approval_denied" })?["payload"] as? [String: Any]
+            if lastDecision?["event_type"] as? String == "approval_requested",
+               (lastDecision?["payload"] as? [String: Any])?["reissued_from_approval_id"] != nil {
+                return response(["approval_id": Self.reissuedApprovalID, "turn_id": denied?["turn_id"] ?? id,
+                                 "thread_revision": revision, "replayed": true])
+            }
+            guard lastDecision?["event_type"] as? String == "approval_denied", let denied,
+                  !events.contains(where: { $0["role"] as? String == "user" && ($0["sequence"] as? Int ?? 0) > (lastDecision?["sequence"] as? Int ?? 0) }) else {
+                return response(["detail": ["code": "plan_undo_unavailable",
+                                            "message": "This plan can't come back now. Ask Kria for a new one."]], status: 409)
+            }
+            append("approval_requested", role: "system", payload: [
+                "approval_id": Self.reissuedApprovalID, "turn_id": denied["turn_id"] ?? id,
+                "draft_id": denied["draft_id"] ?? id, "draft_revision": denied["draft_revision"] ?? 1,
+                "reissued_from_approval_id": denied["approval_id"] ?? approvalID])
+            thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
+            // `KRIA_CHAT_UNDO_LOST`: the first Undo is applied but its answer never arrives (the network dropped it).
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_UNDO_LOST"] == "1", !undoLostOnce {
+                undoLostOnce = true
+                return nil
+            }
+            return response(["approval_id": Self.reissuedApprovalID, "turn_id": denied["turn_id"] ?? id,
+                             "thread_revision": revision, "replayed": false])
         } else if parts.contains("approvals"), steerMode != nil {
             // Steer now: the card names its own approval (the first turn's, or the waiting message's after a Steer).
             let approvalKey = parts.count >= 4 ? parts[3] : approvalID
@@ -2526,6 +2611,8 @@ final class CreationChatFixture: @unchecked Sendable {
     /// both sides, bulleted replies and status lines, ending on an exchange that is done, so the next send gets the
     /// clip-order draft, its strip and the create card (with `KRIA_CHAT_CLIP_ORDER`). `.firstMessage`: a new chat with
     /// its clips added and no message yet (TestFlight 2240 went white on the first message of such a chat).
+    /// `.openQuestion`: four clips, a message and a question with four options nobody has answered (TestFlight 2277
+    /// went white when a clip was added to such a chat).
     static func mixedHistory(_ shape: PerfFixture.MixedHistory) -> (events: [[String: Any]], state: [String: Any]) {
         var events: [[String: Any]] = []
         var media: [[String: Any]] = []
@@ -2538,16 +2625,42 @@ final class CreationChatFixture: @unchecked Sendable {
                 let number = media.count + 1
                 // The clip-order card names `fixture-clip`, `fixture-clip-2`...: the first four are those.
                 let id = number == 1 ? "fixture-clip" : "fixture-clip-\(number)"
-                let clip: [String: Any] = ["kind": "video", "filename": "IMG_\(4100 + number).MOV", "media_id": id, "duration_s": 6.4,
-                                           "content_type": "video/mp4", "upload_contract": ["purpose": "analysis_proxy"]]
+                var clip: [String: Any] = ["kind": "video", "filename": "IMG_\(4100 + number).MOV", "media_id": id, "duration_s": 6.4,
+                                           "content_type": "video/mp4"]
+                // This server offers no iPhone rendering, so a chat of phone clips takes no more footage; `ask` must.
+                if shape != .openQuestion { clip["upload_contract"] = ["purpose": "analysis_proxy"] }
                 media.append(clip)
                 append("media_added", role: "user", payload: ["media": [clip], "media_count": media.count])
             }
         }
-        append("action_select_format", role: "user", payload: ["action": "select_format", "format": "montage"])
+        // Eight rows, the most the chat draws as its newest rows: one more moves the first of them to the history.
+        if shape == .openQuestion { append("format_prompt", role: "assistant", content: "What are we making?") }
+        let format = shape == .openQuestion ? "talking_to_camera" : "montage"
+        append("action_select_format", role: "user", payload: ["action": "select_format", "format": format])
         switch shape {
         case .firstMessage:
             addClips(12)
+        case .openQuestion:
+            addClips(4)
+            append("user_message", role: "user", content: "Hi, how are my clips?",
+                   payload: ["turn_id": "mixed-ask", "turn_status": "accepted", "runtime_version": 2])
+            // `KRIA_CHAT_MIXED_PLAIN_ASK=1`: the older kind of question, whose options are plain strings under its text.
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_MIXED_PLAIN_ASK"] == "1" {
+                append("assistant_question", role: "assistant", content: "Which clip should the video be built around?",
+                       payload: ["options": ["Bowling", "Family moment"]])
+                break
+            }
+            append("assistant_response", role: "assistant",
+                   content: "The bowling clip has a clear moment, from the throw to the smile. In the family clip the impression stands out. "
+                       + "The street and the factory are about something else. Which one should the video be built around?\n"
+                       + "1. Bowling\n2. Family moment\n3. Street\n4. Factory\nTap an option or say it in your own words.",
+                   payload: ["turn_id": "mixed-ask", "turn_value": "question", "schema_version": 2,
+                             "choice_question": ["version": 1, "question_id": "mixed-ask-q", "allow_free_text": true, "options": [
+                                 ["key": "bowling", "label": "Bowling", "recommended": false],
+                                 ["key": "family", "label": "Family moment", "recommended": false],
+                                 ["key": "street", "label": "Street", "recommended": false],
+                                 ["key": "factory", "label": "Factory", "recommended": false],
+                             ]] as [String: Any]])
         case .long(let count):
             let long = "I kept the market opening because it sets the place in the first second, then cut on the vendor's laugh. "
                 + "The tram shot is shorter now so the middle keeps moving, and the last clip holds a beat longer for the sunset. "
@@ -2585,7 +2698,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 }
             }
         }
-        return (events, ["format": "montage", "media": media])
+        return (events, ["format": format, "media": media])
     }
 
     /// KRI-693: the Visuals photo the `photo` fixture's picker offers next to three chat clips.

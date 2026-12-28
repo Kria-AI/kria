@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.139.0] - 2026-12-28
+
+### Changed
+- feat: "Plan hidden" with Undo after "I don't want this plan" (KRI-1862) (#2918) <!-- release-pr: 2918 -->
+
+## [0.92.138.0] - 2026-12-28
+
+### Changed
+- fix(kria): a bare "redo" plans a new version (KRI-1864) (#2959) <!-- release-pr: 2959 -->
+
+## [0.92.137.0] - 2026-12-28
+
+### Changed
+- fix(ios): a trimmed Visuals overlay shows no longer than its source lasts (KRI-1769) (#2916) <!-- release-pr: 2916 -->
+
+## [0.92.136.0] - 2026-12-28
+
+### Fixed
+- fix(ios): the editor keeps the last picture until a rebuilt preview has drawn (KRI-1927) (#2934) <!-- release-pr: 2934 -->
+
+## [0.92.135.0] - 2026-12-28
+
+### Fixed
+- fix(ios): show a reopened chat's rows before the server answers (KRI-1846) (#2952) <!-- release-pr: 2952 -->
+
 ## [0.92.134.0] - 2026-12-28
 
 ### Changed

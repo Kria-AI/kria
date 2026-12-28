@@ -273,6 +273,11 @@ enum EditorOpenIntent { case warm, open }
     /// A non-blocking, self-dismissing note that the editor moved to the latest version.
     @Published private(set) var convergeNotice: String?
     private var convergeNoticeTask: Task<Void, Never>?
+    /// KRI-1769: why a video card's Timing did not get longer (its trim leaves less than the shortest clip); the card
+    /// it is about, and a self-dismissing timer. Cleared by the next Timing change that applies.
+    @Published private(set) var mediaOverlayTimingMessage: String?
+    @Published private(set) var mediaOverlayTimingMessageID: String?
+    private var mediaOverlayTimingMessageTask: Task<Void, Never>?
     /// Where a converge lands. A parameter of the call, never session state: nothing waits on it.
     private struct ConvergeTarget {
         /// The document the creator's unsaved edits were made against.
@@ -586,7 +591,9 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
-    @Published private(set) var scrubPreviewFrame: UIImage?
+    @Published private(set) var scrubPreviewFrame: UIImage? {
+        didSet { if scrubPreviewFrame != nil { releasePictureBeforeSwap() } }
+    }
     private(set) var scrubPreviewTime: TimeInterval?
     /// The exact still for a seek or a released drag, at full preview size; it also acknowledges a pending edit.
     private var scrubFrameGenerator: AVAssetImageGenerator?
@@ -2016,6 +2023,27 @@ enum EditorOpenIntent { case warm, open }
     /// Past it the picture offers Retry. Internal so tests can shorten it.
     var retainedPreviewPreparationBound: Duration = .seconds(8)
     private var retainedPreviewPreparationTask: Task<Void, Never>?
+    /// What the canvas showed when a rebuilt video took it over. It stays up until that video has a picture of its own,
+    /// so an edit never leaves the canvas black (KRI-1927). Only while "Preparing preview…" says a new one is coming.
+    enum PictureBeforeSwap {
+        case still(UIImage)
+        /// Paused at the swap. It keeps its item until the new picture is there; without it its layer is empty.
+        case video(AVPlayer)
+        /// No picture yet: the loading surface.
+        case loading
+
+        var still: UIImage? { if case .still(let image) = self { image } else { nil } }
+        var video: AVPlayer? { if case .video(let player) = self { player } else { nil } }
+        var isLoading: Bool { if case .loading = self { true } else { false } }
+    }
+    private struct HeldPicture {
+        let picture: PictureBeforeSwap
+        let incoming: AVPlayerItem
+        // Keeps the old video's providers alive for as long as its frame is shown.
+        let composition: LivePreviewComposition?
+    }
+    @Published private var heldPicture: HeldPicture?
+    var pictureBeforeSwap: PictureBeforeSwap? { isPreparingCurrentPreview ? heldPicture?.picture : nil }
     /// What warming the live item left behind. From the moment the warm-up builds `player` on the item, that player
     /// is the only one that may ever hold it: AVFoundation detaches an item from its player asynchronously, so giving
     /// the same item to a new `AVPlayer` right after `replaceCurrentItem(with: nil)` throws "cannot be associated
@@ -2109,6 +2137,38 @@ enum EditorOpenIntent { case warm, open }
         }
         retainedPreview = nil
         previousPreviewStatus = nil
+        releasePictureBeforeSwap()
+    }
+    /// Call right before `item` replaces the video on screen, while the canvas still shows what it is about to lose.
+    private func holdPictureBeforeSwap(to item: AVPlayerItem) {
+        guard previewPresentationActive, retainedPreview == nil else { return releasePictureBeforeSwap() }
+        let before: HeldPicture
+        if !canPlayCanvasVideo {
+            before = HeldPicture(picture: .loading, incoming: item, composition: nil)
+        } else if let heldPicture {
+            // The video of the edit before this one never got to show anything: the picture is still the older one.
+            before = HeldPicture(picture: heldPicture.picture, incoming: item, composition: heldPicture.composition)
+        } else if let scrubPreviewFrame {
+            before = HeldPicture(picture: .still(scrubPreviewFrame), incoming: item, composition: nil)
+        } else if let player {
+            before = HeldPicture(picture: .video(player), incoming: item, composition: sourcePreview)
+        } else { return }
+        if before.picture.isLoading { releasePictureBeforeSwap() }
+        heldPicture = before
+    }
+    private func releasePictureBeforeSwap() {
+        guard let held = heldPicture else { return }
+        heldPicture = nil
+        if let old = held.picture.video, old !== player { old.replaceCurrentItem(with: nil) }
+    }
+    /// A video that plays is not kept under an old picture, whatever its edit still waits for.
+    private func releasePictureBeforeSwap(ifPlayingAfter delay: Duration) {
+        guard let incoming = heldPicture?.incoming else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, self.heldPicture?.incoming === incoming, (self.player?.rate ?? 0) != 0 else { return }
+            self.releasePictureBeforeSwap()
+        }
     }
     func retainAdmittedPreview(throughSave: Bool = false) {
         guard retainedPreview == nil, sourcePreviewSettled, let admittedPreview,
@@ -2174,6 +2234,7 @@ enum EditorOpenIntent { case warm, open }
         guard previewWork.end(ticket) else { return }
         sourcePreview?.cancelPendingPlaybackFrame()
         awaitedPreviewFrame = nil
+        releasePictureBeforeSwap()
         previewResumeIntent = nil
         if retainedPreview != nil { previousPreviewStatus = .cancelled }
     }
@@ -2195,6 +2256,8 @@ enum EditorOpenIntent { case warm, open }
             // A swap's report stays on offer until a frame of the new video is accepted with it.
             return !pending.isSwap || awaitedPreviewFrame == nil
         }
+        // Superseded by another edit before it was accepted, yet it plays and its own layer has drawn.
+        if layerStartedEmpty, shownPlayer === player { releasePictureBeforeSwap(ifPlayingAfter: Self.playedFrameSettle) }
         return admitPreviewFrame(player: shownPlayer, ticket: ticket)
     }
     @discardableResult private func admitPreviewFrame(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?) -> Bool {
@@ -2247,6 +2310,7 @@ enum EditorOpenIntent { case warm, open }
     private func awaitFrameOfSwap(_ ticket: NativeEditorPreviewWork, item: AVPlayerItem, replacing outgoing: AVPlayer?, playing: Bool = false) {
         guard outgoing != nil, let player, let composition = item.videoComposition else { return }
         awaitedPreviewFrame = AwaitedPreviewFrame(ticket: ticket, player: player, item: item, composition: composition, isSwap: true)
+        if playing { releasePictureBeforeSwap(ifPlayingAfter: Self.retainedPreviewBound) }
         if playing, !observeAwaitedPlaybackFrame(ticket) { stopWaitingForSwapFrame(ticket) }
     }
     /// While playing, the awaited frame is one the item's own compositor drew. False when it cannot say so.
@@ -2772,6 +2836,8 @@ enum EditorOpenIntent { case warm, open }
         var recordedUndo = false
         /// KRI-1790: an edge of a video card whose kind her Visuals have not answered yet; it moves nothing meanwhile.
         var waitingForSceneKind = false
+        /// KRI-1769: the edge asks for more than its source has left, and nothing of the drag applies; said when it ends.
+        var refusedBySource = false
     }
 
     init(
@@ -5497,6 +5563,7 @@ enum EditorOpenIntent { case warm, open }
                 guard branding == exportBranding, owner == api.mediaLibraryOwner,
                       workTicket == currentPreviewWork, !Task.isCancelled, document == rawBaseline,
                       !hasUnsavedChanges, chatStagedDocument == nil else { return }
+                holdPictureBeforeSwap(to: preview.preview.playerItem)
                 sourcePreview = preview
                 liveSongVolumeActive = false
                 previewBuiltDocument = rawBaseline
@@ -6034,6 +6101,13 @@ enum EditorOpenIntent { case warm, open }
         return !path.isEmpty && pooledPath(card.id) != path
     }
 
+    /// The prepared file a card plays, under the key the render compiler reads it by; nil until it has been read.
+    private func cardMedia(_ card: EditorTimedEffect) -> ResolvedEditorSource? {
+        let key = "overlay:" + card.id
+        // What is resolved for the id of a card read by path belongs to the file it had before.
+        return (readsCardByPath(card) ? cardMediaByPath[Self.cardPath(card)] : resolvedMedia[key]) ?? authoredVisualSources[key]
+    }
+
     /// The file behind each card read by path. A saved card reads from the source pool like any card; one a look just
     /// added, or a scene the chat placed or changed, is one of her Visuals, read from her library (the
     /// speaker-background precedent). A file that cannot be read leaves its card undrawn, never the preview failed: the
@@ -6459,6 +6533,7 @@ enum EditorOpenIntent { case warm, open }
             // Not adopted: the plain swap (seek or position below) runs on the player already holding the item, set up
             // like a fresh one, instead of attaching that item to a second player.
             if adopted == nil { warmHolder?.automaticallyWaitsToMinimizeStalling = true }
+            holdPictureBeforeSwap(to: preview.preview.playerItem)
             sourcePreview = preview
             let outgoing = player
             installPlayer(item: preview.preview.playerItem, preferredDuration: TimelineMath.totalDuration(of: program.recipe),
@@ -6640,6 +6715,7 @@ enum EditorOpenIntent { case warm, open }
             }
         }
         player.play()
+        releasePictureBeforeSwap(ifPlayingAfter: Self.retainedPreviewBound)
         // AVAudioSession.setCategory/setActive block the calling thread for tens
         // of ms while they round-trip to mediaserverd. Deferring just that call
         // one run-loop turn lets SwiftUI flush the isPlaying=true icon swap
@@ -10486,9 +10562,7 @@ enum EditorOpenIntent { case warm, open }
               (card.raw["playback_rate"]?.numberValue ?? 1) == 1,
               let path = card.raw["src_gcs_path"]?.stringValue,
               let scene = visualLibrary.first(where: { $0.generatedScene == true && $0.gcsPath == path }) else { return nil }
-        let key = "overlay:" + card.id
-        let played = ((readsCardByPath(card) ? cardMediaByPath[path] : nil) ?? resolvedMedia[key] ?? authoredVisualSources[key])?.asset.duration
-        let lengths = [played, scene.durationS, card.raw["clip_trim_end_s"]?.numberValue]
+        let lengths = [cardMedia(card)?.asset.duration, scene.durationS, card.raw["clip_trim_end_s"]?.numberValue]
             .compactMap { $0 }.filter { $0.isFinite && $0 > 0 }
         // The Save refuses a full-screen card over any card, and any card over a full-screen one (`validate_fullscreen_constraints`);
         // a scene that pauses the take is a full-screen moment too. Cards it already overlaps are not a wall.
@@ -11802,10 +11876,63 @@ enum EditorOpenIntent { case warm, open }
 
     func setMediaOverlayTiming(id: String, startS: Double? = nil, endS: Double? = nil) {
         let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
+        var refused: Bool?
+        defer { if let refused { showMediaOverlayTimingMessage(refused ? id : nil) } }
         mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["lanes.overlays.timing", "overlays.timing", "media_overlays.timing", "lanes.overlays"]) { effect in
+            let before = (start: effect.startS, end: effect.endS)
             if let startS { effect.startS = max(0, startS) }
             if let endS { effect.endS = max(effect.startS + minimumClipDuration, endS) }
+            // Opening the card's panel hands back its own times: no edit, and a reason on screen stays.
+            guard Self.timesDiffer((effect.startS, effect.endS), before) else { effect.startS = before.start; effect.endS = before.end; return }
+            refused = !fitOverlayToSource(&effect, timedCard: timedCard, before: before)
         }
+    }
+    /// KRI-1769: like a visual block, a video card shows no longer than its trimmed source lasts at its speed; longer, the
+    /// render holds the last frame (`NativeEditorRenderCompiler` `holdDuration`). False when the change was refused and
+    /// `before` put back. Both ways to change a card's length end here: the Timing sliders and an edge drag on the timeline.
+    private func fitOverlayToSource(_ effect: inout EditorTimedEffect, timedCard: Bool, before: (start: Double, end: Double)) -> Bool {
+        // A card saved longer than its source is cut by an edit of its times, not by a touch that leaves them.
+        guard Self.timesDiffer((effect.startS, effect.endS), before) else { return true }
+        guard let left = Self.overlaySourceSecondsLeft(effect.raw, timedCard: timedCard, measured: cardMedia(effect)?.asset.duration) else { return true }
+        if left < minimumClipDuration - 0.000_001 {
+            // Less than the shortest clip is left (a late trim at 2x). The creator's trim is kept: a change that
+            // makes the card longer is refused, since it would only hold the last frame longer.
+            guard effect.endS - effect.startS > max(minimumClipDuration, before.end - before.start) + 0.000_001 else { return true }
+            effect.startS = before.start; effect.endS = before.end
+            return false
+        }
+        effect.endS = min(effect.endS, effect.startS + max(minimumClipDuration, left))
+        return true
+    }
+    private static func timesDiffer(_ a: (start: Double, end: Double), _ b: (start: Double, end: Double)) -> Bool {
+        abs(a.start - b.start) > 0.000_001 || abs(a.end - b.end) > 0.000_001
+    }
+    private func showMediaOverlayTimingMessage(_ id: String?) {
+        mediaOverlayTimingMessageTask?.cancel()
+        guard let id else { mediaOverlayTimingMessage = nil; mediaOverlayTimingMessageID = nil; return }
+        mediaOverlayTimingMessage = String(localized: "This video can’t get longer: too little of it is left after its trim. Change the trim first.")
+        mediaOverlayTimingMessageID = id
+        mediaOverlayTimingMessageTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            self?.mediaOverlayTimingMessage = nil; self?.mediaOverlayTimingMessageID = nil
+        }
+    }
+    /// Timeline seconds a video card's source plays for after its trim start, at its speed; nil when unknown or a photo.
+    /// Keys as Trim writes them (`footageTrimTarget`). `measured` is the length of the file the preview plays: the server
+    /// sends no length with a phone edit's cards (`phone_subtitled_editor`), so there it is the only one known.
+    static func overlaySourceSecondsLeft(_ raw: [String: JSONValue], timedCard: Bool, measured: Double? = nil) -> Double? {
+        guard (raw["media_kind"] ?? raw["kind"]) == .string("video"), raw["display_mode"]?.stringValue != "segment" else { return nil }
+        let keys = timedCard
+            ? (start: "source_start_s", end: "source_end_s", duration: "source_duration_s")
+            : (start: "clip_trim_start_s", end: "clip_trim_end_s", duration: "clip_duration_s")
+        func positive(_ key: String) -> Double? { raw[key]?.numberValue.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+        let file = measured.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        guard let end = [positive(keys.end), positive(keys.duration), file].compactMap({ $0 }).min() else { return nil }
+        let start = max(0, raw[keys.start]?.numberValue ?? 0)
+        let rate = positive("playback_rate") ?? 1
+        guard end > start else { return nil }
+        return (end - start) / rate
     }
     func setMediaOverlayPosition(id: String, x: Double, y: Double) {
         let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
@@ -13092,8 +13219,7 @@ enum EditorOpenIntent { case warm, open }
     func footageSourceURL(for selection: EditorSelection) -> URL? {
         switch selection.kind {
         case .mediaOverlay:
-            return (mediaOverlay(id: selection.id).flatMap { readsCardByPath($0) ? cardMediaByPath[Self.cardPath($0)] : nil }
-                ?? resolvedMedia["overlay:" + selection.id] ?? authoredVisualSources["overlay:" + selection.id])?.url
+            return mediaOverlay(id: selection.id).flatMap(cardMedia)?.url
         case .visualBlock:
             if let path = visualRaw(selection)?["src_gcs_path"]?.stringValue, let version = visualVersionsByPath[path] { return version.url }
             for key in ["visual:" + selection.id + ":" + selection.id, "visual:" + selection.id] {
@@ -13446,6 +13572,12 @@ enum EditorOpenIntent { case warm, open }
             }
         } else {
             setTimedBounds(active.selection, start: start, end: end, in: &next)
+            // KRI-1769: a dragged edge stops where the card's source runs out, as its Timing sliders do; a move keeps its length.
+            if active.kind == .trim, active.selection.kind == .mediaOverlay {
+                mutateMediaOverlay(id: active.selection.id, in: &next) {
+                    active.refusedBySource = !fitOverlayToSource(&$0, timedCard: section == .phoneTimedCards, before: bounds)
+                }
+            }
             // KRI-1656: the span a window gave up shows her own take; the span it now covers does not.
             if active.selection.kind == .speakerBackgroundWindow, barsMode, var background = next.speakerBackground,
                background.windows.contains(where: { $0.localID == active.selection.id }) {
@@ -13493,6 +13625,10 @@ enum EditorOpenIntent { case warm, open }
         }
         // KRI-1790: a scene's limit stays said for a moment after the finger, which covered it, lifts.
         clearSceneHintSoon()
+        // KRI-1769: the notice pushes the editor down, so the reason waits for the finger to lift.
+        if let ended, ended.selection.kind == .mediaOverlay, ended.refusedBySource || ended.recordedUndo {
+            showMediaOverlayTimingMessage(ended.refusedBySource ? ended.selection.id : nil)
+        }
         flushDeferredSourcePreviewUpdate()
     }
 
@@ -14213,6 +14349,7 @@ enum EditorOpenIntent { case warm, open }
         previewResumeIntent = nil
         sourcePreview?.cancelPendingPlaybackFrame()
         awaitedPreviewFrame = nil
+        releasePictureBeforeSwap()
         if previewWork.end(currentPreviewWork), retainedPreview != nil {
             previousPreviewStatus = error is CancellationError ? .cancelled : .failed
         }
@@ -14578,8 +14715,10 @@ enum EditorOpenIntent { case warm, open }
             "playing": isPlaying ? "1" : "0"])
         // SwiftUI may retain the outgoing VideoPlayer after this replacement.
         // Stop and detach it first so its audio cannot outlive the visible player.
+        // One whose picture is still up is only stopped; it is detached once the new video has one.
         player?.pause()
-        if retainedPreview?.player !== player { player?.replaceCurrentItem(with: nil) }
+        if heldPicture?.incoming !== item { releasePictureBeforeSwap() }
+        if retainedPreview?.player !== player, heldPicture?.picture.video !== player { player?.replaceCurrentItem(with: nil) }
         let next = holder ?? AVPlayer(playerItem: item)
         player = next
         awaitedPreviewFrame = nil
