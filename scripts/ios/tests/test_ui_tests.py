@@ -720,30 +720,63 @@ class ShardOverheadTests(unittest.TestCase):
         ]
         self.assertLessEqual(max(loads), ui.PR_SHARD_TARGET_SECONDS)
 
+    def pr_legs(self, value, durations=None):
+        target, most = ui.PR_SHARD_TARGET_SECONDS, ui.PR_MAX_SHARDS
+        return ui.shard_count(value, ui.ROOT, durations, target, most)
+
+    def job_seconds(self):
+        workflow = (ui.ROOT / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("\n  journey-native:\n", 1)[1]
+        return int(re.search(r"^    timeout-minutes: (\d+)$", job, re.M)[1]) * 60
+
+    def check_pr_legs(self, tests, legs, durations):
+        """The legs a PR gets run every test once, and the slowest fits its job."""
+        parts = [
+            ui.shard_tests(tests, f"{i}/{legs}", durations, overhead=0)
+            for i in range(1, legs + 1)
+        ]
+        self.assertEqual(set().union(*parts), tests)
+        self.assertEqual(sum(map(len, parts)), len(tests))
+        # The plan gives a test without a recorded time the median. Assume here
+        # that it is as slow as the slowest twentieth.
+        known = sorted(map(float, durations.values()))
+        slow = known[int(0.95 * (len(known) - 1))]
+        fullest = max(sum(durations.get(test, slow) for test in part) for part in parts)
+        # One leg means the unit leg's Mac: build and unit tests come first.
+        seen = ui.PR_UNIT_LEGS_SEEN if legs == 1 else ui.PR_UI_LEGS_SEEN
+        worst = max(fixed + pace * fullest for fixed, pace in seen)
+        self.assertLessEqual(worst, self.job_seconds())
+
     def test_pr_ui_legs_finish_inside_their_job(self):
         # The test above plans with MAX_SHARDS parts; a PR gets at most
         # PR_MAX_SHARDS Macs, and one that hits the job's timeout reports nothing.
-        workflow = (ui.ROOT / ".github/workflows/ci.yml").read_text()
-        job = workflow.split("\n  journey-native:\n", 1)[1]
-        timeout = int(re.search(r"^    timeout-minutes: (\d+)$", job, re.M)[1]) * 60
-        for value in ui.FOCUSED:
-            tests = ui.expected_tests(value)
-            legs = ui.shard_count(
-                value,
-                target=ui.PR_SHARD_TARGET_SECONDS,
-                max_shards=ui.PR_MAX_SHARDS,
-            )
-            parts = [
-                ui.shard_tests(tests, f"{i}/{legs}", overhead=0)
-                for i in range(1, legs + 1)
-            ]
+        durations = ui.load_durations()
+        for value in ("smoke", *ui.FOCUSED):
+            legs = self.pr_legs(value)
             with self.subTest(value=value, legs=legs):
-                self.assertEqual(set().union(*parts), tests)
-                self.assertEqual(sum(map(len, parts)), len(tests))
-                longest = max(sum(ui.weights(part).values()) for part in parts)
-                self.assertLessEqual(
-                    ui.PR_UI_SETUP_SECONDS + longest * ui.PR_UI_RUN_FACTOR, timeout
-                )
+                self.check_pr_legs(ui.expected_tests(value), legs, durations)
+
+    def test_pr_selection_leaves_the_unit_leg_before_it_gets_long(self):
+        # No group is 15 to 190 min long today, so made-up ones stand in. Up to
+        # UNIT_LEG_SECONDS the UI tests follow the build and the unit tests on
+        # one Mac; a longer selection gets Macs of its own.
+        tests = {f"test{i}" for i in range(60)}
+        limit = ui.UNIT_LEG_SECONDS
+        with patch.object(ui, "expected_tests", return_value=tests):
+            for seconds, legs in (
+                (limit, 1),
+                (limit + 60, 2),
+                (40 * 60, 2),
+                (ui.PR_SHARD_TARGET_SECONDS, 2),
+                (ui.PR_SHARD_TARGET_SECONDS + 60, 2),
+                (2 * ui.PR_SHARD_TARGET_SECONDS + 60, 3),
+                (9 * ui.PR_SHARD_TARGET_SECONDS, ui.PR_MAX_SHARDS),
+            ):
+                durations = dict.fromkeys(tests, seconds / len(tests))
+                with self.subTest(seconds=seconds):
+                    self.assertEqual(self.pr_legs("any", durations), legs)
+                    if seconds <= 2 * ui.PR_SHARD_TARGET_SECONDS + 60:
+                        self.check_pr_legs(tests, legs, durations)
 
 
 class ResultCoverageTests(unittest.TestCase):

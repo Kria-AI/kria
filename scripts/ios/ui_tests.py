@@ -31,18 +31,23 @@ MAX_SHARDS = 5
 # nightly/manual full regression may use MAX_SHARDS.
 PR_MAX_SHARDS = 3
 # A PR UI leg runs only its shard after a cached compile, so it targets more
-# recorded time per Mac than nightly. This decides when a selection leaves the
-# unit leg's Mac; PR_MAX_SHARDS caps what it then gets, so a leg of the editor
-# and creation groups carries more than the target. The real bound is the job's
-# timeout: test_pr_ui_legs_finish_inside_their_job checks the legs a PR runs.
-# Short selections (smoke, projects: about 15 min) stay on the unit leg's Mac.
+# recorded time per Mac than nightly. PR_MAX_SHARDS caps the legs a selection
+# gets, so a leg of the editor and creation groups carries more than the target.
+# The real bound is the job's timeout: test_pr_ui_legs_finish_inside_their_job
+# checks the legs a PR really runs.
 PR_SHARD_TARGET_SECONDS = 45 * 60
-# What a hosted PR UI leg spends besides its tests' own time, the worst of 46
-# legs from 2026-12-21 to 12-27: 24 min before its first test (median 13), and
-# 1.25 s of running for each second the passing tests report (median 1.09;
-# launches between tests, failed attempts and retries).
-PR_UI_SETUP_SECONDS = 24 * 60
-PR_UI_RUN_FACTOR = 1.25
+# A single leg shares its Mac with the build and the unit tests, so it takes no
+# more recorded time than this (smoke, projects: up to 15 min today). That other
+# work grows with the unit suite and took up to 88 min on a slow Mac. A longer
+# selection moves to Macs of its own.
+UNIT_LEG_SECONDS = 35 * 60
+# The slowest hosted PR legs seen up to 2026-12-28, as (seconds of the job outside
+# its UI tests, running seconds per recorded second of those tests). None of the 46
+# UI legs since 12-23 was slower in both at once than one of these pairs.
+PR_UI_LEGS_SEEN = ((22.5 * 60, 1.25), (29.5 * 60, 1.15))
+# The same for the 80 unit legs since 12-21 that also ran UI tests, both at their
+# slowest together.
+PR_UNIT_LEGS_SEEN = ((88 * 60, 1.3),)
 # Shard 1 of ios.yml also runs the unit suite; PR UI legs pass 0.
 UNIT_OVERHEAD_SECONDS = 7 * 60
 FEATURES = ("creation", "projects", "editor")
@@ -965,10 +970,15 @@ def shard_count(
     max_shards=MAX_SHARDS,
 ):
     """Native legs for an executed selection: one per `target` seconds of
-    recorded UI time, at most `max_shards` and never more legs than tests."""
+    recorded UI time, at most `max_shards` and never more legs than tests.
+    A single leg shares its Mac with the build and the unit tests, so it takes
+    at most UNIT_LEG_SECONDS."""
     tests = expected_tests(value, root)
     estimate = sum(weights(tests, durations).values())
-    return max(1, min(max_shards, len(tests), math.ceil(estimate / target)))
+    legs = math.ceil(estimate / target)
+    if estimate > UNIT_LEG_SECONDS:
+        legs = max(2, legs)
+    return max(1, min(max_shards, len(tests), legs))
 
 
 def shard_tests(tests, spec, durations=None, overhead=UNIT_OVERHEAD_SECONDS):
