@@ -704,6 +704,7 @@ def compile_phone_guided_plan(
             source_duration = round(moment.duration_s * rate, 6)
         source_start = moment.source_start_s
         lipsync_take = lipsync_takes.get(moment.media_id)
+        lipsync_pad = 0.0
         if lipsync_take is not None:
             # Lip-sync: the song sets where in the take this cut starts. The
             # recipe must keep `source_start - timeline_start == window - delta`
@@ -722,8 +723,8 @@ def compile_phone_guided_plan(
             if moment.source_end_s > source.duration_s or source_start >= source.duration_s:
                 # END-only refit. Shifting the start (what `refit_source_window`
                 # does) would slide the singer's mouth off the audio.
-                available = max(0.0, source.duration_s - _EXPORT_SAFETY_MARGIN_S)
-                if available - source_start < 0.1:
+                available = source.duration_s - source_start
+                if available < 0.1:
                     raise UnsupportedPhonePlan(
                         "a lip-sync clip is shorter on this phone than when it was matched "
                         "to the song, so it can no longer stay in sync",
@@ -731,11 +732,11 @@ def compile_phone_guided_plan(
                         lane="moment",
                         item_id=moment.moment_id,
                     )
-                refit_duration = round(min(source_duration, available - source_start), 6)
-                # The export safety margin is an intended trim; anything beyond
-                # one frame past it is footage the singer never filmed, and
-                # trimming it would leave a hole while the song keeps playing.
-                if source_duration - refit_duration - _EXPORT_SAFETY_MARGIN_S > _FRAME_S:
+                # Up to one frame of frame rounding or device measurement: the clip plays to
+                # its last frame and holds it, or the slot would end in black frames under
+                # the song. Anything more is footage the singer never filmed.
+                lipsync_pad = round(max(0.0, source_duration - available), 6)
+                if lipsync_pad > _FRAME_S:
                     raise UnsupportedPhonePlan(
                         "a lip-sync clip runs past the end of its footage, so it can no "
                         "longer stay in sync with the song",
@@ -743,7 +744,7 @@ def compile_phone_guided_plan(
                         lane="moment",
                         item_id=moment.moment_id,
                     )
-                source_duration = refit_duration
+                source_duration = round(source_duration - lipsync_pad, 6)
         elif moment.source_end_s > source.duration_s or source_start >= source.duration_s:
             if freeze_hold:
                 # The frozen frame is the creator's moment: never slide it. A device file
@@ -900,6 +901,8 @@ def compile_phone_guided_plan(
             source_duration = min(source_duration, moment.duration_s * rate)
             hold = max(0.0, moment.duration_s - source_duration / rate)
             hold_duration = hold if hold > _TIMING_ROUNDING_TOLERANCE_S else None
+        elif lipsync_pad > _TIMING_ROUNDING_TOLERANCE_S:
+            hold_duration = lipsync_pad
         clips.append(
             TimelineClip(
                 id=moment.moment_id,
