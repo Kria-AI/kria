@@ -87,6 +87,7 @@ from app.kria.brief import (
     apply_updates,
     bind_updates,
     brief_context,
+    load_brief_history,
     load_latest_brief,
     new_requirements,
     plan_shape_from_editor_snapshot,
@@ -6695,10 +6696,11 @@ async def _plan_creator_action(
         # KRI-1936: "no photos" recorded as the typed ask is carried out by it, so the clip
         # planner's own skip for the photos is neither asked about nor reported as not done.
         # KRI-1950: nor is one its parser threw out.
-        dropped_settled = dropped_skips_settled_by_videos_only(
+        dropped_settled = planned.dropped_exclusion_rows and dropped_skips_settled_by_videos_only(
             planned.dropped_exclusion_rows,
             planned.resolution.intents,
             effective_brief,
+            recorded=await _asks_as_recorded(db, thread_id, effective_brief),
             messages={
                 **{
                     str(payload["turn_id"]): payload.get(CONTENT_KEY) or ""
@@ -7595,6 +7597,26 @@ async def _earlier_exclusions(db: AsyncSession, item_id: uuid.UUID) -> list[Reso
     except Exception as exc:  # noqa: BLE001 - an earlier match is a convenience, never a gate
         log.info("kria_earlier_exclusions_unreadable", error_type=type(exc).__name__)
         return []
+
+
+async def _asks_as_recorded(
+    db: AsyncSession, thread_id: uuid.UUID, brief: CreativeBrief | None
+) -> list[BriefRequirement]:
+    """Every ask of the chat in the words and with the facts each turn gave it (KRI-1950).
+
+    ``brief`` is this turn's: an ask it records has no turn yet, and a changed one no longer says
+    what it was. Read like ``_earlier_exclusions``; unreadable reads as ``brief`` alone.
+    """
+    try:
+        async with db.begin_nested():
+            history = await load_brief_history(db, thread_id)
+        await db.rollback()
+    except Exception as exc:  # noqa: BLE001 - see _earlier_exclusions: never a gate
+        log.info("kria_brief_history_unreadable", error_type=type(exc).__name__)
+        history = []
+    saved = [req for version in history for req in version.requirements]
+    now = brief.requirements if brief is not None else []
+    return [req for req in (*saved, *now) if req.source_turn_id or req not in saved]
 
 
 async def _earlier_hidden_parts(db: AsyncSession, item_id: uuid.UUID) -> list[ResolvedClipIntent]:

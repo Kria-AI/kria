@@ -1084,11 +1084,13 @@ def _repair_exclusion(data: dict[str, Any]) -> str | None:
 
 
 def _dropped_exclusion(data: dict[str, Any], sources: tuple[str, ...]) -> DroppedExclusion:
-    """What an ``exclusion_dropped`` row said, with its quote only when the creator wrote it."""
+    """What an ``exclusion_dropped`` row said: its quote only when the creator wrote it, its
+    attribute only when it names something ("videos" is any clip)."""
     quote = data.get("source_quote")
     words = _norm(quote) if isinstance(quote, str) else ""
+    attribute = data.get("attribute")
     return DroppedExclusion(
-        attribute=data.get("attribute"),
+        attribute=attribute if isinstance(attribute, str) and _content_words(attribute) else "",
         source_quote=words if any(words in source for source in sources) else None,
         requirement_id=data.get("requirement_id"),
     )

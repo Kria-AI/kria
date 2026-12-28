@@ -33,6 +33,14 @@ Found by an independent review of the first version, written before their fix:
 8. The planner writes the one ask twice, one of the two thrown out, and the sentence is back.
 9. After "with my photos too" the planner reads the old message again, and Kria says that it could
    not tell which clips to leave out.
+Found by its second look, written before their fix:
+10. The message holds a second skip that was never saved, and a line break or a dash is all that
+    parts the two (a line break is a space by the time it is read): that skip goes silent.
+11. The ask is saved by changing an older one, or is changed later, so its first words are gone
+    from the newest version and the sentence is back.
+12. The newest message is "no photos", the thrown-out row is about an older skip that still stands.
+13. "No photos" was taken back and is said again, but not saved this time: the photos play.
+14. A row about "the videos" is taken for the photos, because the ask reads "only the videos".
 """
 
 from __future__ import annotations
@@ -157,6 +165,13 @@ async def test_the_production_chat(monkeypatch) -> None:
     assert built.photos == _photos_drawn(chat, built) == _photos(chat)
 
 
+CHANGED_BACK = {
+    **PHOTOS_TOO_ASK,
+    "operation": "change",
+    "target_requirement_id": "r2",
+    "expected_version": 2,
+}
+
 # What she typed, how the ask is saved, and what the planner quotes of it.
 SAVED_IN_OTHER_WORDS = {
     "full-stop": (ASK, f"{ASK}.", ASK),
@@ -191,15 +206,33 @@ async def test_the_one_ask_written_twice(monkeypatch, kept) -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_old_message_read_again_after_the_photos_are_back(monkeypatch) -> None:
-    """Failure mode 9."""
+@pytest.mark.parametrize(
+    ("back", "fresh"),
+    [(PHOTOS_TOO_ASK, True), (CHANGED_BACK, True), (CHANGED_BACK, False)],
+    ids=["added-remake", "changed-remake", "changed"],
+)
+async def test_the_old_message_read_again_after_the_photos_are_back(
+    monkeypatch, back, fresh
+) -> None:
+    """Failure modes 9 and 11."""
     chat = _chat(monkeypatch)
     row = _row("photos", ASK)
     _assert_planned_without_photos(chat, await _say(chat, ASK, _extracted(RECORDED), row))
-    reply = await _say(chat, PHOTOS_TOO, _extracted(PHOTOS_TOO_ASK, fresh=True), row)
+    reply = await _say(chat, PHOTOS_TOO, _extracted(back, fresh=fresh), row)
     assert reply.event_type == "draft_applied", reply.content
     assert _in_edit(chat, chat.strategy) == _photos(chat)
     assert "çıkarmamı istediğini anlayamadım" not in reply.content, reply.content
+
+
+@pytest.mark.asyncio
+async def test_the_ask_said_again_in_other_words(monkeypatch) -> None:
+    """Failure mode 11."""
+    chat = _chat(monkeypatch)
+    row = _row("photos", ASK, "r2")
+    _assert_planned_without_photos(chat, await _say(chat, ASK, _extracted(RECORDED), row))
+    again = {**RECORDED, "expected_version": 2, "description": "Hiç fotoğraf olmasın"}
+    reply = await _say(chat, "Hiç fotoğraf olmasın", _extracted(again), row)
+    _assert_planned_without_photos(chat, reply)
 
 
 BLURRY = "bulanık çekimi çıkar"
@@ -221,6 +254,14 @@ BOTH = f"{ASK}, bulanık olan çekimi de çıkar"
         (BOTH, [_row("blurry shot", BOTH)], [BLURRY]),
         (BOTH, [_row("blurry shot", BOTH, "r4")], [BLURRY]),
         (BLURRY, [_row("blurry shot", "skip the blurry shot", "r4")], [BLURRY]),
+        # The newest message is the ask, the row may still be about the older one.
+        (ASK, [_row("blurry shot", "skip the blurry shot")], [BLURRY]),
+        # "videos" is any clip.
+        (
+            "Karanlık videoları kullanma",
+            [_row("videoları", "Karanlık videoları kullanma")],
+            ["Karanlık çekimleri çıkar", f"Videoları kullan, {ASK}"],
+        ),
         # Saved twice, once together with "no photos".
         (BLURRY, [_row("blurry shot", BLURRY)], [BLURRY, f"{ASK}, {BLURRY}"]),
         # Beside the photos: one of the two is something else.
@@ -258,6 +299,8 @@ BOTH = f"{ASK}, bulanık olan çekimi de çıkar"
         "quoted-other-words",
         "quoted-wrong-link",
         "worded-ask",
+        "older-worded-ask",
+        "any-clip",
         "saved-twice",
         "beside",
         "beside-dropped",
@@ -267,7 +310,7 @@ BOTH = f"{ASK}, bulanık olan çekimi de çıkar"
 async def test_a_thrown_out_skip_for_other_clips_is_still_said(
     monkeypatch, message, rows, saved
 ) -> None:
-    """Failure modes 2 and 7."""
+    """Failure modes 2, 7, 12 and 14."""
     others = [{"id": "r5", "kind": "select", "description": text} for text in saved[:1]]
     stands = {**STANDS, "description": saved[1]} if saved[1:] else STANDS
     chat = _chat(monkeypatch, stands, *others)
@@ -332,3 +375,24 @@ async def test_two_skips_in_the_one_message_that_saved_the_ask(monkeypatch, mess
     reply = await _say(chat, message, _extracted(RECORDED, *others), row)
     _assert_said_nothing_was_left_out(reply)
     assert not _in_edit(chat, chat.strategy)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("between", ["\n", " - ", " "], ids=["line-break", "dash", "space"])
+async def test_an_unsaved_skip_beside_the_ask_is_still_said(monkeypatch, between) -> None:
+    """Failure mode 10, then the remake after it."""
+    chat = _chat(monkeypatch)
+    row = _row("blurry shot", BLURRY)
+    reply = await _say(chat, f"{ASK}{between}{BLURRY}", _extracted(RECORDED), row)
+    _assert_said_nothing_was_left_out(reply)
+    reply = await _say(chat, REMAKE, _extracted(fresh=True), row)
+    _assert_said_nothing_was_left_out(reply)
+
+
+@pytest.mark.asyncio
+async def test_the_ask_said_again_but_not_saved(monkeypatch) -> None:
+    """Failure mode 13."""
+    chat = _chat(monkeypatch, {**STANDS, "status": "superseded"})
+    reply = await _say(chat, ASK, _extracted(), _row("photos", ASK))
+    _assert_said_nothing_was_left_out(reply)
+    assert _in_edit(chat, chat.strategy) == _photos(chat)
