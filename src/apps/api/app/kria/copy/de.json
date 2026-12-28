@@ -2541,6 +2541,9 @@
     "I can only show these spoken lines with their own clips in a regular montage.": "Nur in einer normalen Montage kann ich diese Sätze zusammen mit den zugehörigen Clips zeigen.",
     "I couldn't find a complete transcribed line in every requested cut. I left the edit unchanged. Which other clip should I check?": "Ich konnte nicht in jedem gewünschten Ausschnitt einen vollständigen transkribierten Satz finden. Ich habe den Schnitt unverändert gelassen. Welchen anderen Clip soll ich prüfen?",
     "I couldn't isolate those captions. Which clip should I caption first?": "Ich konnte diese Untertitel nicht einzeln zuordnen. Welchen Clip soll ich zuerst untertiteln?",
-    "I kept your edit unchanged. Which clip should I caption first?": "Ich habe deinen Schnitt unverändert gelassen. Welchen Clip soll ich zuerst untertiteln?"
+    "I kept your edit unchanged. Which clip should I caption first?": "Ich habe deinen Schnitt unverändert gelassen. Welchen Clip soll ich zuerst untertiteln?",
+    "I need a clearer request. Try a saved event name, a place and month, or a video between two photos. Nothing changed.": "Nenne den gespeicherten Namen eines Ereignisses, einen Ort und Monat oder bitte um ein Video zwischen zwei Fotos. Es wurde nichts geändert.",
+    "I couldn’t read this recap request. Nothing changed. Please try again.": "Ich konnte die Anfrage für den Rückblick nicht lesen. Es wurde nichts geändert. Bitte versuche es erneut.",
+    "Review the plan on your iPhone. Kria will check Photos before saving a new copy.": "Sieh dir den Plan auf deinem iPhone an. Kria prüft deine Fotos, bevor eine neue Kopie gespeichert wird."
   }
 }

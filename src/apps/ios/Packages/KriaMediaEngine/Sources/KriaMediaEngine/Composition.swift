@@ -91,6 +91,10 @@ public struct PreviewComposition: @unchecked Sendable {
         let musicSpeechDuck = AudioDuckEnvelope.speech(windows: recipe.audio.speechWindows.map { ($0.start, $0.end) },
                                                        level: recipe.audio.speechDuckGain ?? 0.3)
         func addAudio(asset: AVURLAsset, clip recipeClip: TimelineClip, gain: Double, originalGain: Bool = false, speechDuck: AudioDuckEnvelope? = nil) async throws {
+            // A muted camera clip contributes no samples to the mix. Opening a
+            // decoder for each of them exhausts device resources on long recaps.
+            // Changing the clip volume rebuilds the mix from the original asset.
+            if originalGain && recipeClip.volume == 0 { return }
             guard let source = try await asset.loadTracks(withMediaType: .audio).first else { return }
             guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw MediaEngineError.exportUnavailable }
             let cut = cutHandles[recipeClip.id] ?? .none
@@ -394,6 +398,64 @@ public struct PreviewComposition: @unchecked Sendable {
                     }
                 }
                 if let text = clip.text { textLayers.append(try RecipeTextLayer.make(text, start: clip.timelineStart, end: end, canvas: canvas)) }
+            }
+        }
+        // The timeline keeps one editable source per arrival. Persist only
+        // the decoded still layers, never a paused movie frame. Independent
+        // movie tracks continue underneath later prints until the cut.
+        for section in recipe.splitScreenSections where section.presentation == .photoCascade || section.presentation == .singlePrint {
+            let clips = recipe.tracks.flatMap(\.clips).filter { $0.splitScreen?.sectionID == section.id }
+                .sorted { $0.timelineStart < $1.timelineStart }
+            for (rank,clip) in clips.enumerated() {
+                for i in layers.indices where layers[i].clipID == clip.id {
+                    guard let size = layers[i].naturalSize else { continue }
+                    let preferred = layers[i].preferredTransform
+                    let bounds = CGRect(origin:.zero,size:size).applying(preferred)
+                    let rect = section.cascadeRect(index:rank,count:clips.count,
+                        aspect:max(1,bounds.width) / max(1,bounds.height),canvas:canvasRect)
+                    layers[i].panelViewport = rect
+                    layers[i].transform = Self.transform(naturalSize:size,preferred:preferred,canvas:rect.size,clip:clip)
+                    layers[i].visualOrder = rank
+                    if section.presentation == .singlePrint {
+                        if rank + 1 < clips.count { layers[i].end = min(layers[i].end,clips[rank+1].timelineStart) }
+                    } else if layers[i].image != nil {
+                        // Bound the simultaneous layer count even after manual inserts.
+                        layers[i].end = rank + 16 < clips.count ? clips[rank+16].timelineStart : section.end
+                    }
+                }
+            }
+        }
+        // A reel has a single editable track. Reuse the already decoded still
+        // layers for the narrow side views, including after replacement or trim.
+        for section in recipe.splitScreenSections where section.presentation == .yearReel {
+            let clips = recipe.tracks.flatMap(\.clips).filter { $0.splitScreen?.sectionID == section.id }
+                .sorted { $0.timelineStart < $1.timelineStart }
+            let stills = clips.compactMap { clip -> (TimelineClip, RecipeVideoLayer)? in
+                guard let layer = layers.first(where: { $0.clipID == clip.id && $0.image != nil }) else { return nil }
+                return (clip,layer)
+            }
+            for clip in clips {
+                for i in layers.indices where layers[i].clipID == clip.id {
+                    layers[i].reel = .init(section:section, panel:1, media:clip.layerTransform)
+                }
+            }
+            for (i,clip) in clips.enumerated() where !stills.isEmpty {
+                for panel in [0,2] {
+                    let jump = max(1,stills.count * (panel == 0 ? 1 : 2) / 4)
+                    let (peer,source) = stills[(i+jump) % stills.count]
+                    var side = RecipeVideoLayer(trackID:nil,image:source.image,transform:.identity,
+                        start:clip.timelineStart,end:clip.timelineStart+clip.duration,fadeIn:0,
+                        naturalSize:source.naturalSize)
+                    side.sourceCrop = source.sourceCrop
+                    side.dim = source.dim
+                    side.reel = .init(section:section,panel:panel,media:peer.layerTransform)
+                    layers.append(side)
+                }
+            }
+            // Carry the opening's closing edge onto the first actual image,
+            // even when that image belongs to another split or a video track.
+            for i in layers.indices where layers[i].isPrimary && abs(layers[i].start-section.end) < 0.00001 {
+                layers[i].revealFromReel = section.end
             }
         }
         for section in recipe.splitScreenSections {

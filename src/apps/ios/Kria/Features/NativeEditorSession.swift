@@ -1696,6 +1696,46 @@ enum EditorOpenIntent { case warm, open }
     private(set) var undoHistoryVersion = 0
     private var redoStack: [EditorDocument] = []
     private var saveHistory: EditorSaveHistory<EditorDocument>?
+    private var recapStore: RecapStore?
+    private var recapDraft: RecapDraft?
+    var isLocalRecap: Bool { recapDraft != nil }
+
+    convenience init(recap: RecapDraft, store: RecapStore, sources: [Int: ResolvedEditorSource]) {
+        // Long mixed-media recaps can crash in AVAssetReader.startReading
+        // when a speculative scrub read overlaps export. Keep exact-frame
+        // seeks and the interactive image generators, without read-ahead.
+        self.init(draft: EditorDraft(projectID: recap.id, clips: [], text: [],
+            captions: CaptionStyle(enabled: false, style: "sentence"), music: nil, revision: 0),
+            readsScrubFramesInOrder: false)
+        recapStore = store
+        recapDraft = recap
+        var value = EditorDocument(snapshot: recap.snapshot)
+        for key in ["timeline", "text_elements", "split_screen", "clips.source_crop", "clips.playback_rate",
+                    "clips.audio", "original_audio", "drawings.add", "drawings.edit", "drawings.delete",
+                    "orientation", "landscape_fit"] {
+            value.capabilities[key] = EditorCapability(editable: true)
+        }
+        document = value
+        cleanDocument = value
+        resolvedSources = sources
+        rendersOnDevice = true
+        refreshDuration()
+    }
+
+    func prepareRecapPreview() async {
+        guard isLocalRecap, !hasSourcePreview else { return }
+        sourcePreviewSequence += 1
+        let ticket = beginPreviewWork()
+        sourcePreviewState = .preparing
+        do {
+            sourceCompiler = try Self.previewCompiler()
+            await rebuildSourcePreview(sequence: sourcePreviewSequence)
+        } catch {
+            abandonPreviewWork(ticket)
+            failSourcePreview(error)
+        }
+    }
+
     private var cleanDocument: EditorDocument
     /// What the live preview was last built from: the server document as it arrived (`raw`) and the clean
     /// document after source hydration (`hydrated`). Hydration rewrites `cleanDocument`, so a reopen can only
@@ -2396,7 +2436,7 @@ enum EditorOpenIntent { case warm, open }
         case .idle, .preparing:
             displayedVideoIsCurrent = false
         }
-        return videoDownloadTarget != nil && displayedVideoIsCurrent
+        return (isLocalRecap || videoDownloadTarget != nil) && displayedVideoIsCurrent
             && !hasUnsavedChanges && !isSaving && pendingPreviewGeneration == nil
     }
 
@@ -2522,6 +2562,10 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func videoDownloadRoute(deviceLocalFile: URL?) throws -> NativeEditorVideoDownloadRoute {
+        if isLocalRecap {
+            guard canDownloadCurrentVideo else { throw NativeEditorVideoDownloadError.unavailable }
+            return .sourcePreview
+        }
         guard !isShowingPreviousPreview else { throw NativeEditorVideoDownloadError.unavailable }
         if !exportBranding.watermark {
             guard rendersOnDevice, !hasUnsavedChanges, !isSaving, chatStagedDocument == nil,
@@ -8619,11 +8663,13 @@ enum EditorOpenIntent { case warm, open }
         Self.object(Self.object(previewVariant["editor_capabilities"])?["phone_editor_media"] ?? .null) ?? [:]
     }
     private var canRegisterPhoneSources: Bool {
-        rendersOnDevice && phoneEditorMedia["enabled"] == .bool(true)
+        if isLocalRecap { return true }
+        return rendersOnDevice && phoneEditorMedia["enabled"] == .bool(true)
             && phoneEditorMedia["source_registration"] == .bool(true)
             && !document.revision.baseGeneration.isEmpty && guidedRevisionNumber != nil
     }
     private func phoneAllowsVisualKind(_ kind: String) -> Bool {
+        if isLocalRecap { return kind == "image" || kind == "video" }
         guard let allowed = phoneEditorMedia["visual_kinds"]?.arrayValue?.compactMap(\.stringValue) else { return false }
         return allowed.contains(kind)
     }
@@ -8651,7 +8697,7 @@ enum EditorOpenIntent { case warm, open }
         return rendersOnDevice && !canRegisterPhoneSources ? String(localized: "Adding media isn’t available for this edit on this iPhone.") : nil
     }
 
-    var remainingTimelineClipCapacity: Int { max(0, Self.maxTimelineClips - draft.clips.count) }
+    var remainingTimelineClipCapacity: Int { max(0, (isLocalRecap ? 150 : Self.maxTimelineClips) - draft.clips.count) }
     var canAddTimelinePhotos: Bool { !rendersOnDevice || phoneAllowsVisualKind("image") }
 
     var canAddTimelineMedia: Bool {
@@ -8929,8 +8975,63 @@ enum EditorOpenIntent { case warm, open }
     /// Device renders retain a local footage original and send only its
     /// analysis proxy through the existing project reservation.  Completion is
     /// admitted to this variant, never attached to its creation thread.
+    private func importRecapMedia(_ url: URL, replacing id: String?,
+                                   panel: (sectionID: String, panel: Int, offset: Double)?) async throws {
+        guard let store = recapStore, let project = recapDraft?.id else { throw RecapFailure.save }
+        let folder = store.folder(project)
+        let asset = try await RecapStore.importFile(url, into: folder)
+        let file = folder.appending(path: asset.relativePath)
+        var retained = false
+        defer { if !retained { try? FileManager.default.removeItem(at: file) } }
+        try Task.checkCancellation()
+        guard var recap = recapDraft, recap.id == project, canAddTimelineMedia else { throw RecapFailure.save }
+        let index = (recap.media.keys.max() ?? -1) + 1
+        var slot = RecapBuilder.makeSlot(asset: asset, index: index, length: min(5, asset.duration ?? 2), peak: 0)
+        if let id {
+            guard let old = document.clips.first(where: { $0.id == id }) else { throw RecapFailure.save }
+            slot.id = id
+            if old.raw["recap_role"] == .string("opening") {
+                slot.raw["recap_role"] = .string("opening")
+            }
+            slot.durationS = min(old.durationS ?? 2, asset.duration ?? .infinity)
+            if let section = old.splitSectionID, let lane = old.splitPanelIndex {
+                slot.setSplitMembership(sectionID: section, panelIndex: lane, offset: old.splitOffsetS)
+            }
+        } else if let panel {
+            guard let section = document.splitScreenSections.first(where: { $0.id == panel.sectionID }),
+                  section.durationS > panel.offset else { throw RecapFailure.save }
+            slot.durationS = min(slot.durationS ?? 2, section.durationS - panel.offset)
+        }
+        resolvedSources?[index] = ResolvedEditorSource(clipIndex: index, mediaID: asset.id, asset: asset, url: file)
+        guard transactDocument(sections: [.timeline], { value in
+            if let id, let target = value.clips.firstIndex(where: { $0.id == id }) {
+                value.clips[target] = slot
+            } else if let panel {
+                Self.insertSplitMember(slot, into: &value, sectionID: panel.sectionID, panel: panel.panel, offset: panel.offset)
+            } else {
+                value.clips.append(slot)
+            }
+        }) else {
+            resolvedSources?.removeValue(forKey: index)
+            throw RecapFailure.save
+        }
+        retained = true
+        recap.media[index] = asset
+        recapDraft = recap
+        if let id = slot.id { select(.init(kind: .clip, id: id)) }
+    }
+
     func addDeviceTimelineMedia(fileURL: URL, source: UploadSource, alreadyPreparing: Bool = false, replacingSlotID: String? = nil,
                                 splitPanel: (sectionID: String, panel: Int, offset: Double)? = nil) async {
+        if isLocalRecap {
+            guard canAddTimelineMedia, !isAddingClip || alreadyPreparing else { return }
+            if !alreadyPreparing { isAddingClip = true }
+            defer { if !alreadyPreparing { isAddingClip = false } }
+            addClipError = nil
+            do { try await importRecapMedia(fileURL, replacing: replacingSlotID, panel: splitPanel) }
+            catch { addClipError = error.localizedDescription }
+            return
+        }
         guard canAddTimelineMedia, let uploads = mediaUploads else {
             addClipError = String(localized: "Adding media isn’t available for this edit right now.")
             return
@@ -12126,6 +12227,21 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func save() async {
+        if let store = recapStore, var recap = recapDraft {
+            guard !isAddingClip else { return }
+            recap.snapshot = document.encodeSnapshot()
+            recap.updated = Date()
+            do {
+                try store.write(recap)
+                recapDraft = recap
+                cleanDocument = document
+                explicitlyDirtySections.removeAll()
+                changedSections.removeAll()
+                refreshDirtyState()
+                saveState = .saved
+            } catch { saveState = .failed(RecapFailure.save.localizedDescription) }
+            return
+        }
         await save(retrying: [])
     }
 
@@ -15231,6 +15347,22 @@ extension NativeEditorSession {
         return true
     }
 
+    func isYearOpening(_ section: EditorSplitScreenSection) -> Bool {
+        guard isLocalRecap, section.panelCount == 3, !section.collapseEmptyPanels,
+              section.presentation == nil || section.presentation == .yearReel else { return false }
+        let shots = document.clips.filter { !$0.removed && $0.splitSectionID == section.id }
+        return shots.contains { $0.raw["recap_role"] == .string("opening") } &&
+            shots.allSatisfy { !$0.isBlank && $0.splitPanelIndex == 1 }
+    }
+
+    func setYearReel(sectionID: String, enabled: Bool) {
+        guard canEditSplitScreen, let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
+              isYearOpening(document.splitScreenSections[index]) else { return }
+        transactDocument(sections: [.timeline], rebasesSplitLanes:false, rebasesGuidedLabels:false) { value in
+            value.splitScreenSections[index].presentation = enabled ? .yearReel : nil
+        }
+    }
+
     func setMontageRevealPanel(sectionID: String, panel: Int) {
         guard canEditSplitScreen, let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
               document.splitScreenSections[index].presentation == .contactSheetReveal, (0...2).contains(panel) else { return }
@@ -15249,10 +15381,32 @@ extension NativeEditorSession {
         }
     }
 
+    func setRecapCascade(sectionID: String, enabled: Bool) {
+        guard isLocalRecap, canEditSplitScreen,
+              let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
+              let style = document.splitScreenSections[index].presentation,
+              style == .photoCascade || style == .singlePrint else { return }
+        transactDocument(sections:[.timeline], rebasesSplitLanes:false, rebasesGuidedLabels:false) { value in
+            value.splitScreenSections[index].presentation = enabled ? .photoCascade : .singlePrint
+        }
+    }
+
+    func setRecapCards(sectionID: String, overlapping: Bool) {
+        guard isLocalRecap, canEditSplitScreen,
+              let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
+              let style = document.splitScreenSections[index].presentation,
+              style == .cardDeck || style == .photoGrid else { return }
+        transactDocument(sections:[.timeline], rebasesSplitLanes:false, rebasesGuidedLabels:false) { value in
+            value.splitScreenSections[index].presentation = overlapping ? .cardDeck : .photoGrid
+        }
+    }
+
     func shiftMontagePostcard(sectionID: String, panel: Int, x: Double, y: Double) {
         guard canEditSplitScreen, let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
-              document.splitScreenSections[index].presentation == .postcards, (0...2).contains(panel) else { return }
-        var offsets = document.splitScreenSections[index].panelOffsets ?? Array(repeating: SplitScreenPanelOffset(x: 0, y: 0), count: 3)
+              let style = document.splitScreenSections[index].presentation,
+              style == .postcards || style == .cardDeck,
+              document.splitScreenSections[index].panelWeights.indices.contains(panel) else { return }
+        var offsets = document.splitScreenSections[index].panelOffsets ?? Array(repeating: SplitScreenPanelOffset(x: 0, y: 0), count: document.splitScreenSections[index].panelCount)
         let offset = offsets[panel]
         offsets[panel] = SplitScreenPanelOffset(x: max(-0.25, min(0.25, offset.x + x)),
                                                y: max(-0.25, min(0.25, offset.y + y)))
@@ -15533,6 +15687,9 @@ extension NativeEditorSession {
                 else if panel == b { value.clips[i].raw["split_panel_index"] = .number(Double(a)) }
             }
             if let index = value.splitScreenSections.firstIndex(where: { $0.id == sectionID }) {
+                if section.presentation == .cardDeck || section.presentation == .photoGrid {
+                    value.splitScreenSections[index].panelWeights.swapAt(a,b)
+                }
                 let reveal = value.splitScreenSections[index].revealPanel
                 if reveal == a { value.splitScreenSections[index].revealPanel = b }
                 else if reveal == b { value.splitScreenSections[index].revealPanel = a }

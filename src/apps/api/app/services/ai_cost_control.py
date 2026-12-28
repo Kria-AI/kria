@@ -663,7 +663,7 @@ _FEATURE_CAPABILITIES = {
 }
 # Ledger feature names (``AgentSpec.name``) of the chat planners. Their OpenAI/Anthropic calls
 # spend the `planning` capability; on Gemini they keep the environment cap only.
-_PLANNING_FEATURES = frozenset({"nova.creator.main", "nova.edit.copilot"})
+_PLANNING_FEATURES = frozenset({"nova.creator.main", "nova.edit.copilot", "nova.chat.recap"})
 _CAPABILITIES = frozenset(
     {
         "image",

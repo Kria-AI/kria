@@ -48,6 +48,7 @@ from app.kria.plan_contract import (
     PlanSectionUndoOut,
     PlanSnapshotOut,
 )
+from app.kria.recap_events import RecapEventMatch, RecapEventQuery
 from app.kria.recipes import EditRecipeV1
 from app.kria.registry import KRIA_TOOLS
 from app.routes.auth import (
@@ -216,6 +217,8 @@ MOBILE_API_MODELS = (
     CreateBody,
     CreationCapabilitiesOut,
     CreationThreadOut,
+    RecapEventMatch,
+    RecapEventQuery,
     UploadBody,
     UploadTarget,
     AttachBody,
@@ -641,6 +644,14 @@ def mobile_openapi_json() -> str:
                     "requestBody": _json_request(CreateBody),
                     "responses": _json_responses(CreationThreadOut, status_code="201"),
                 },
+            },
+            "/creation-threads/recap-events": {
+                "post": {
+                    "operationId": "researchRecapEvent",
+                    "security": bearer,
+                    "requestBody": _json_request(RecapEventQuery),
+                    "responses": _json_responses(RecapEventMatch),
+                }
             },
             "/creation-threads/capabilities": {
                 "get": {
@@ -1313,12 +1324,12 @@ def _ts_type(schema: dict[str, Any]) -> str:
 # `suggestion` = KRI-756 chip taps; `steer` / `only_if_queued` = Steer now
 # (docs/pipelines/steer-now.md).
 _WEB_HIDDEN_FIELDS = {
-    "SubmitTurnBody": ("suggestion", "research_selection"),
+    "SubmitTurnBody": ("suggestion", "research_selection", "recap"),
     "TurnCancelBody": ("steer", "only_if_queued"),
     "EditorCaptionAppearance": ("rhythm", "rhythm_layout"),
     "EditorCaptionLinePlacement": ("scatter_group",),
 }
-_WEB_HIDDEN_DEFS = frozenset({"SuggestionTapIn", "ResearchSelectionIn"})
+_WEB_HIDDEN_DEFS = frozenset({"SuggestionTapIn", "ResearchSelectionIn", "RecapContext"})
 
 
 def typescript_contract() -> str:

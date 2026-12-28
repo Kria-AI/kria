@@ -1043,6 +1043,7 @@ def _complete_response_turn(
                     else {}
                 ),
                 **({"choice_question": plan.choice_question} if plan.choice_question else {}),
+                **({"recap_plan": plan.recap_plan} if plan.recap_plan else {}),
                 **({"visual_request": plan.visual_request} if plan.visual_request else {}),
                 # KRI-901: the "Mark the plate" card.
                 **(
@@ -5270,6 +5271,10 @@ async def _plan_with_live_agent(
                     scope=scoped["scope"],
                     manual_edit_count=len(scoped["manual_edits"]),
                 )
+            if snapshot.get("recap"):
+                from app.kria.recap_chat import plan_recap
+
+                return await plan_recap(snapshot, user_message, turn_id=str(turn_id))
             if snapshot.get("camera_roll_story"):
                 from app.services.media_collection_preparation import plan_selected_story
 
@@ -5999,6 +6004,8 @@ def _claim(
         source_payload = getattr(source, "payload", None)
         if isinstance(source_payload, dict) and source_payload.get("camera_roll_story"):
             claimed_snapshot["camera_roll_story"] = source_payload["camera_roll_story"]
+        if isinstance(source_payload, dict) and source_payload.get("recap"):
+            claimed_snapshot["recap"] = source_payload["recap"]
         claimed_snapshot["source_sequence"] = int(source.sequence)
         live_scope = _scoped_turn_fields(source)
         if live_scope is not None:
@@ -6624,9 +6631,13 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
     # planner.
     pinned_tap = snapshot.get("pinned_suggestion") if snapshot.get("item_id") else None
     try:
-        if pinned_tap is not None or (
-            (settings.main_creator_agent_enabled or snapshot.get("camera_roll_story"))
-            and snapshot.get("item_id")
+        if (
+            snapshot.get("recap")
+            or pinned_tap is not None
+            or (
+                (settings.main_creator_agent_enabled or snapshot.get("camera_roll_story"))
+                and snapshot.get("item_id")
+            )
         ):
             if pinned_tap is not None:
                 with _lease_heartbeat_thread(

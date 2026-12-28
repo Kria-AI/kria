@@ -613,7 +613,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "exportDisplayedSourcePreview exportSavedRecipe prepareVideoDownloadRoute handingOff "
         "videoDownloadRoute videoDownloadRouteAfterReload showDeviceOutput useDeviceRendering "
         "useMediaUploads deviceRenderPresentationChanged installFinishedRenderPlayer "
-        "handleMediaServicesReset handlePlayerItemFailure prepareSourcePreview "
+        "handleMediaServicesReset handlePlayerItemFailure prepareSourcePreview prepareRecapPreview "
         "prepareFixtureSourcePreview prepareGamedayFixture addGamedayFixtureClip "
         "saveGamedayFixture stageSceneSegmentFixtureDrafts stageSceneSegmentBeforeFixtureDraft "
         "replaceDocumentForTesting "

@@ -84,6 +84,8 @@ from app.pipeline.best_parts import (
     BestPart,
     BestPartsResult,
     select_best_parts,
+    unusable_spans,
+    window_priority,
 )
 from app.pipeline.font_coverage import drop_color_emoji
 from app.pipeline.hidden_parts import (
@@ -1207,7 +1209,11 @@ def _window_start_s(clip: UnifiedClip, duration_s: float) -> float:
     """Start of the cut inside the clip: its strongest analysed moment, else 0."""
     start = 0.0
     moments = clip.analysis.get("best_moments") if isinstance(clip.analysis, Mapping) else None
-    best_energy = -1.0
+    blocked = (
+        unusable_spans(clip.analysis, clip.duration_s) if isinstance(clip.analysis, Mapping) else []
+    )
+    latest = max(0.0, float(clip.duration_s) - duration_s)
+    best = None
     for moment in moments if isinstance(moments, list) else []:
         if not isinstance(moment, dict):
             continue
@@ -1217,11 +1223,13 @@ def _window_start_s(clip: UnifiedClip, duration_s: float) -> float:
             continue
         energy = moment.get("energy", 0)
         energy_value = float(energy) if isinstance(energy, (int, float)) else 0.0
-        if math.isfinite(moment_start) and energy_value > best_energy:
-            best_energy = energy_value
-            start = moment_start
-    latest = max(0.0, float(clip.duration_s) - duration_s)
-    return round(min(max(0.0, start), latest), 3)
+        if not math.isfinite(moment_start) or not math.isfinite(energy_value):
+            continue
+        at = min(max(0.0, moment_start), latest)
+        rank = window_priority(energy_value, at, at + duration_s, blocked)
+        if best is None or rank > best:
+            best, start = rank, at
+    return round(start, 3)
 
 
 def _frame_bound_best_parts(parts: BestPartsResult) -> BestPartsResult:

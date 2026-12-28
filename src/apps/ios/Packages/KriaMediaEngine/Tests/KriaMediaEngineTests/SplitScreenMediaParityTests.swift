@@ -237,6 +237,8 @@ final class SplitScreenMediaParityTests: XCTestCase {
                 try await assertPixel(frames, time: time, x: 48, y: 80, expected: [255, 0, 0])
             }
             switch treatment {
+            case .yearReel, .pairAbove, .pairBelow:
+                XCTFail("This fixture has no saved montage for this presentation")
             case .postcards:
                 try await assertPixel(frames, time: 0.8, x: 3, y: 3, expected: [255, 255, 255])
             case .contactSheetReveal:

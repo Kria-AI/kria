@@ -1226,6 +1226,7 @@ struct NativeEditorView: View {
     }
 
     private func loadEditor() async {
+        if session.isLocalRecap { await session.prepareRecapPreview(); return }
         session.isClipCard = { [weak clips = cutaways ?? ownCutaways] card in
             guard let clips else { return false }
             return clips.isClip(card: card)
