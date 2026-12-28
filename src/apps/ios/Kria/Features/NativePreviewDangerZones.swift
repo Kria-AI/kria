@@ -134,11 +134,14 @@ struct NativePreviewDangerGuide: View {
         }
         .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
         .overlay(alignment: .topLeading) {
-            Label(message, systemImage: edges.isEmpty ? "info.circle" : "exclamationmark.triangle.fill")
+            // The icon runs with the text and the text may shrink: with a panel open the preview is only about 130 pt wide.
+            Text("\(Image(systemName: edges.isEmpty ? "info.circle" : "exclamationmark.triangle.fill")) \(message)")
                 .font(KriaFont.body(11).weight(.medium))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-                .padding(6)
+                .lineLimit(3)
+                .minimumScaleFactor(0.6)
+                .padding(5)
                 .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 6))
                 .frame(width: area.rect.width, height: area.rect.height, alignment: area.isTop ? .top : .bottom)
                 .offset(x: area.rect.minX, y: area.rect.minY)

@@ -105,7 +105,7 @@ final class NativePreviewDangerZoneTests: XCTestCase {
         }
     }
 
-    /// KRI-1953: at the editor's preview size the warning wraps to two lines. Draws the real guide and finds the message
+    /// KRI-1953: the preview is about 128 pt wide with a panel open and 190 pt without, so the warning wraps. Draws the real guide and finds the message
     /// by its dark box, for a title across the bottom line, one across the top line, and one in the button column.
     @MainActor func testMessageHidesNeitherTheGuideLinesNorTheDraggedObject() throws {
         let titles: [(String, CGRect)] = [
@@ -113,7 +113,7 @@ final class NativePreviewDangerZoneTests: XCTestCase {
             ("top", CGRect(x: 0.2, y: 0.08, width: 0.6, height: 0.14)),
             ("buttons", CGRect(x: 0.35, y: 0.55, width: 0.6, height: 0.10)),
         ]
-        for size in [CGSize(width: 190, height: 338), CGSize(width: 338, height: 190)] {
+        for size in [CGSize(width: 128, height: 228), CGSize(width: 190, height: 338), CGSize(width: 338, height: 190)] {
             for type in [DynamicTypeSize.large, .xxxLarge] where size.height > size.width || type == .large {
                 for (name, fraction) in titles {
                     let title = CGRect(x: fraction.minX * size.width, y: fraction.minY * size.height,
@@ -126,6 +126,7 @@ final class NativePreviewDangerZoneTests: XCTestCase {
                     XCTAssertTrue(NativePreviewDangerZones.safeRect(in: size).insetBy(dx: 1, dy: 1).contains(message), label)
                     XCTAssertFalse(NativePreviewDangerZones.buttonColumn(in: size).insetBy(dx: -1, dy: -1).intersects(message), label)
                     XCTAssertFalse(title.intersects(message), label)
+                    XCTAssertLessThan(message.height, size.height * 0.27, "small beside the picture: \(label)")
                 }
             }
         }
