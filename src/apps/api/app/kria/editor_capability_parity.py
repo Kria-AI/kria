@@ -597,6 +597,15 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "overlayOutputTime overlayDocumentFingerprint mediaOverlayXRange prepareOverlayPicture",
         reason="Read-only proposal planning, identity checks and editor clock conversion.",
     ),
+    # KRI-1830/KRI-1831: the panel sends the priced and approved requests itself
+    # (`CutEffectCoordinator`); the session stores the edit before one, shows what the server
+    # answered, and finds the cut a clip stands for.
+    "generated_cut_effects": _g(
+        "not_an_edit",
+        "cutEffectPlace strandedCutEffects showCutEffects showFixtureCutEffects "
+        "storeForCutEffects buildCutEffectPreview",
+        reason="Which generated transition or loop plays, its preview, and storing the edit first.",
+    ),
     # ----------------------------------------------------------- not an edit
     "lifecycle_and_sync": _g(
         "not_an_edit",

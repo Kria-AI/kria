@@ -7366,10 +7366,15 @@ def _with_settled_title(
     """Materialize the selected title in the native editor's timed text lane."""
     from types import SimpleNamespace  # noqa: PLC0415
 
-    from app.services.kria_editor_ops_text import title_bar_ids  # noqa: PLC0415
+    from app.services.kria_editor_ops_text import (  # noqa: PLC0415
+        is_guessed_title,
+        title_bar_ids,
+    )
     from app.services.suggestions.context import title_bar  # noqa: PLC0415
 
     existing = title_bar(SimpleNamespace(snapshot=snapshot), editor_ids=title_bar_ids(snapshot))
+    if existing is not None and is_guessed_title(existing[1]):
+        existing = None  # it may be her caption: her words stay (KRI-1928)
     title_id = existing[1].get("id") if existing is not None else None
     title_index = next(
         (

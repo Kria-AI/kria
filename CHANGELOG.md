@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.131.0] - 2026-12-27
+
+### Changed
+- fix(ios): a chat caption height moves captions that already have a saved height (KRI-1925) (#2944) <!-- release-pr: 2944 -->
+
+## [0.92.130.0] - 2026-12-27
+
+### Changed
+- feat(ios): generated transitions and the Montage loop in the clip panel (KRI-1830, KRI-1831) (#2925) <!-- release-pr: 2925 -->
+
+## [0.92.129.0] - 2026-12-27
+
+### Changed
+- fix(editor-chat): a title added in chat counts as the title afterwards (KRI-1928) (#2947) <!-- release-pr: 2947 -->
+
 ## [0.92.128.0] - 2026-12-27
 
 ### Fixed

@@ -37,6 +37,7 @@ from app.kria.clip_tilt import ClipTilt
 from app.kria.editor_head import payload_current
 from app.kria.split_screen import is_blank_row
 from app.pipeline.camera_effects import easing_bounds, resolve_easing
+from app.pipeline.title_family import ASKED_TITLE_PARAM, is_asked_title, mark_asked_title
 from app.routes.generative_jobs import (
     EditorCommitBackgroundMusic,
     EditorCommitCaptionMeta,
@@ -2148,6 +2149,9 @@ def _text_appearance_inventory(text_bars: list[dict[str, Any]], *, cues_present:
     the parser compares so a stale inventory cannot address a changed bar.
     Caption and motion targets are not modelled on this path yet.
     """
+    from app.services.kria_editor_ops_text import title_bar_ids  # noqa: PLC0415
+
+    titles = title_bar_ids({"text_bars": text_bars})
     targets = []
     for row in text_bars:
         bar_id = row.get("id")
@@ -2174,6 +2178,8 @@ def _text_appearance_inventory(text_bars: list[dict[str, Any]], *, cues_present:
             "identity": hashlib.sha256(identity_source.encode("utf-8")).hexdigest()[:16],
         }
         group = _appearance_group(bar_id)
+        if group is None and bar_id.startswith("kria-") and bar_id in titles:
+            group = "title"  # KRI-1928: the title she asked chat for
         if group is not None:
             target["group"] = group
         targets.append(target)
@@ -2430,6 +2436,7 @@ def build_editor_snapshot(
                 and isinstance(row["source_params"].get("sequence_source_id"), str)
                 else {}
             ),
+            **({ASKED_TITLE_PARAM: True} if is_asked_title(row) else {}),
             # Caption/narration bars: selector groups must not sweep them up.
             **({"caption_cue": True} if is_caption_text_bar(row) else {}),
             # Tombstoned generated text: selector ops must not match it.
@@ -4269,8 +4276,7 @@ def _op_add_text(state: _DraftState, op: dict[str, Any]) -> None:
         "text": str(op["text"]),
         "start_s": float(op["start_s"]),
         "end_s": float(op["end_s"]),
-        # Only the server's confirmed title planner supplies this marker.
-        "role": "title" if op.get("as_title") is True else "generative_intro",
+        "role": "generative_intro",
         "font_family": "Playfair Display",
         "size_px": 72,
         "color": "#FFFFFF",
@@ -4281,6 +4287,8 @@ def _op_add_text(state: _DraftState, op: dict[str, Any]) -> None:
     from app.pipeline.informative_text import mark_default_fields  # noqa: PLC0415
 
     mark_default_fields(row, row, (getattr(state, "variant", None) or {}).get("phone_text_style"))
+    if op.get("as_title") is True:
+        mark_asked_title(row)
     keep_authored_breaks(row)
     state.text.append(row)
     state.explicit_text_ids.add(str(state.text[-1]["id"]))

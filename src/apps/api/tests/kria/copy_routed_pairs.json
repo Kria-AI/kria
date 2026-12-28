@@ -5385,6 +5385,21 @@
    "app/services/scene_placement.py",
    "Fitted the clip to the words",
    "Klip sözlere uyduruldu"
+  ],
+  [
+   "app/services/kria_editor_ops_text.py",
+   "that text isn't in this edit",
+   "o yazı bu düzenlemede yok"
+  ],
+  [
+   "app/services/kria_editor_ops_text.py",
+   "there isn't {wanted} in this edit",
+   "bu düzenlemede {wanted_tr} yok"
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "the title was only just added",
+   "başlık daha yeni eklendi"
   ]
  ],
  "retired": [

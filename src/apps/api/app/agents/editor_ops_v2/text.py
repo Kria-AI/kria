@@ -23,7 +23,7 @@ import unicodedata
 from typing import Any
 
 from app.agents._schemas.text_animation_phases import phases_patch
-from app.agents.editor_ops_v2 import OpSpec, is_v2_snapshot
+from app.agents.editor_ops_v2 import OpSpec, is_v2_snapshot, surface_of
 from app.kria.reply_language import say
 
 _FAMILY = frozenset({"text", "text_timeline"})
@@ -42,6 +42,8 @@ ADD_TEXT_EXTRAS = (
     # here so a reorder in the same bundle can never move the text to a neighbour.
     "slide_id",
     "slide_index",
+    # KRI-1928: the creator asked for the video's title and this text is it.
+    "as_title",
 )
 
 
@@ -120,6 +122,7 @@ def _selected(
         normalize_selector,
         resolve_selector,
         zero_match_message,
+        zero_match_reason,
     )
 
     selector = normalize_selector(payload.get("selector"), snapshot)
@@ -132,7 +135,10 @@ def _selected(
         by_id = {bar["id"]: bar for bar in bars}
         matched = [bar_id for bar_id in matched if contains_find(by_id[bar_id]["text"], find)]
     if not matched:
-        _clarify(state, zero_match_message(selector, find=find))
+        state.selector_miss(
+            question=zero_match_message(selector, find=find),
+            why=zero_match_reason(selector, find=find),
+        )
         return None
     if selector.get("group") == "labels" and not any(
         bar["clip_id"] or str(bar["id"]).startswith("clip-label-")
@@ -481,6 +487,13 @@ def coerce_add_text_extras(out: dict, snapshot: dict, state: Any) -> dict | None
             return None
         result["clip_id"] = clip_id
         result.setdefault("style_from", "labels")
+    if "as_title" in out:
+        if not isinstance(out["as_title"], bool):
+            state.invalid_value()
+            return None
+        # A clip's own label is never the title, and a slide post has none.
+        if out["as_title"] and clip_id is None and surface_of(snapshot) != "slide_post":
+            result["as_title"] = True
     if "slide_id" in out or "slide_index" in out:
         from app.agents.editor_ops_v2.slides import resolve_text_slide_target  # noqa: PLC0415
 
