@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.135.0] - 2026-12-28
+
+### Fixed
+- fix(ios): show a reopened chat's rows before the server answers (KRI-1846) (#2952) <!-- release-pr: 2952 -->
+
 ## [0.92.134.0] - 2026-12-28
 
 ### Changed
