@@ -645,6 +645,8 @@ enum EditorOpenIntent { case warm, open }
         var frameSeconds = 0.01
     }
     private var scrubRead: ScrubRead?
+    private(set) var scrubReadsStartedForTesting = 0
+    var scrubReadIsRunningForTesting: Bool { scrubRead != nil }
     private var scrubLaneGenerators: [AVAssetImageGenerator] = []
     /// The drag's composition over the clips' scrub copies (`TimelineScrubCopies`, KRI-1788), and the live composition
     /// it stands in for. Built in the background from the live preview's recipe whenever copies exist; a drag reads the
@@ -2108,9 +2110,12 @@ enum EditorOpenIntent { case warm, open }
         if loadState == .loaded, sourcePreviewState == .ready, sourcePreviewSettled, canDisplayCurrentPlayer {
             previewDisplayTicket = currentPreviewWork
         }
+        // The still landed while the Editor was only being prepared: read around it now that a drag can follow.
+        if scrubExactShown, let item = scrubFramePlayerItem, player?.currentItem === item { planScrubRead() }
     }
     func endPreviewPresentation() {
         previewPresentationActive = false
+        cancelScrubRead()
         clearPreviewAdmission()
         runRevalidationAfterFrame()
     }
@@ -3191,6 +3196,7 @@ enum EditorOpenIntent { case warm, open }
         ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.handleMediaServicesReset() }
         }
+        _ = MediaServices.shared // listens from the first editor on
     }
 
     deinit {
@@ -7302,8 +7308,10 @@ enum EditorOpenIntent { case warm, open }
 
     /// Keeps the frames ahead of the finger read in order, then a few behind it so a turn finds them; while paused,
     /// the same around the paused frame. A read that still has frames to deliver in that reach is left to finish.
+    /// Only for an Editor on screen: the chat prepares one behind itself, where nobody can drag (KRI-1951).
     private func planScrubRead() {
         guard readsScrubFramesInOrder, scrubFrameTask == nil || interactiveScrub,
+              interactiveScrub || previewPresentationActive, MediaServices.shared.areRunning,
               let item = scrubFramePlayerItem, let composition = scrubFrameComposition else { return }
         let moving = scrubLastInput.map { ContinuousClock.now - $0 < .milliseconds(80) } ?? false
         let speed = interactiveScrub && moving ? abs(scrubVelocity) / scrubFrameDuration.seconds : 0
@@ -7369,6 +7377,7 @@ enum EditorOpenIntent { case warm, open }
             self.fillScrubLanes()
         }
         scrubRead = ScrubRead(frames: frames, token: token, next: frames.lowerBound, task: task)
+        scrubReadsStartedForTesting += 1
     }
 
     /// A read that is delivering decodes its next frames in a few milliseconds each; a lane would duplicate them. A lane
@@ -14465,6 +14474,9 @@ enum EditorOpenIntent { case warm, open }
     /// rebuild every player and composition. The old ones never play again, so recovery budgets that
     /// were spent on failures from before the reset start over.
     func handleMediaServicesReset() {
+        // The next frames read in order come from the rebuilt composition.
+        cancelScrubRead()
+        scrubReader = nil
         clearPreviewAdmission()
         previewWork.reset()
         NativePreviewDiagnostics.record("media-services-reset", fields: ["state": sourcePreviewStateLabel])

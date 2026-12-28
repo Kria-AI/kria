@@ -1,0 +1,99 @@
+# KRI-1951: the app closed itself while a chat was open
+
+Issue: [KRI-1951](https://linear.app/kria/issue/KRI-1951). iPhone 14 (iPhone14,7), iOS 27.2.1, TestFlight 2281, Low
+Power Mode, in the foreground, 89 minutes after launch, 2026-12-28 11:09:27 UTC.
+
+## What the crash report says
+
+- `EXC_BAD_ACCESS`, `KERN_INVALID_ADDRESS at 0x10`, in `-[AVAssetReader startReading] + 500`, on the queue
+  `kria.scrub-frame-reader`. That queue belongs to `ScrubFrameReader` (KRI-1788): it reads the frames around the paused
+  picture in order, so a drag finds them ready.
+- At the same moment another thread was handling the end of a connection to the phone's media service
+  (`__figXPCConnection_HandleConnectionDemise`, `AVFigRouteDiscovererRouteServerDied`).
+- A chat was on screen, not the Editor.
+
+## Cause
+
+1. **The address.** `startReading()` asks AVFCore's internal reader for its function table. When the `AVAssetReader` is
+   emptied while it starts (it moved to failed, cancelled or finished), that internal reader is null and the lookup reads
+   address `0x10`. Seen in the disassembly of iOS 26.5's AVFCore and reproduced on macOS 26 with the program below: a
+   composition reader emptied inside `startReading()` crashes at `0x10` every time (3 of 3), one call below
+   `startReading()`; on the phone it was `startReading()` itself. The app only ever touches a reader on its own queue, so
+   here it was not the app that emptied it. The media service dying at that moment is the best-supported reason; it
+   cannot be reproduced on a simulator, which has no separate media service.
+2. **Why a reader was starting at all.** The chat prepares its Editor behind itself. When that hidden Editor's paused
+   still was drawn, it read up to 36 frames around it, in chunks of 15, each chunk with a new `AVAssetReader`. The same
+   happened after every rebuild, including the one the app makes when the media service comes back. Nobody can drag a
+   hidden Editor, so those reads were of no use.
+3. **Nothing stopped them.** The app listened only for the service coming back (`mediaServicesWereReset`), not for it
+   going away, and a read that failed planned the next one at once: a new reader while the service was still down.
+
+An access violation inside AVFCore cannot be caught, so the fix is about when a reader is started.
+
+## Fix
+
+- Frames around a paused picture are read only for an Editor on screen. The read starts as the Editor opens and ends when
+  it closes. A drag reads as before.
+- From the moment the system says the media service is gone until it is back, no reader is started and a running read
+  ends. The flag is set on the thread that posts the notification and is checked on the reader's own queue right before
+  `startReading()`.
+- A reader that already failed is not started: `startReading()` throws an Objective-C exception then, which also closes
+  the app.
+- After the service is back, the next read uses the rebuilt composition.
+- The loss is written to the preview diagnostics (`media-services-lost`), so the next report shows it.
+
+## Ways this can fail (written before the code)
+
+| # | Failure mode | Guard (`ScrubReadMediaServicesTests`) |
+| --- | --- | --- |
+| 1 | An Editor prepared behind the chat reads frames. | `testAnEditorPreparedBehindTheChatReadsFramesOnlyOnceItOpens` |
+| 2 | The frames are never read once it opens, so the first drag is slow again. | same test; `TimelineScrubFollowTests` |
+| 3 | Leaving the Editor leaves its read running. | `testLeavingTheEditorEndsItsRead` |
+| 4 | The service goes away during a read, which then starts the next reader. | `testALostMediaServiceEndsTheReadAndNoneStartsUntilItIsBack` |
+| 5 | A seek or a drag starts a reader while the service is away. | same test |
+| 6 | A read already queued starts although the loss was announced. | `testAReaderDeliversNothingWhileTheMediaServiceIsAwayAndEverythingAfterwards` |
+| 7 | Reading stays off after the service is back. | both tests above |
+
+## Not covered
+
+- The service dying in the few milliseconds of a `startReading()` call in an open Editor, before the system has told the
+  app. That call is Apple's and cannot be guarded; the change removes the calls nobody needed and the ones made after the
+  loss was announced.
+- Why the phone's media service went away. The crash report does not say.
+- Other places that use `AVAssetReader` (scrub copies, sound waveforms, exports). They run on demand, not in the
+  background of a chat, and no crash was reported there.
+- The crash was not reproduced on an iPhone.
+
+## Reproducing the address
+
+`xcrun swiftc -O empty.swift -o empty && ./empty clip.mp4` on a Mac prints the crash (exit 139). It empties the reader
+from its own status change, inside `startReading()`.
+
+```swift
+import AVFoundation
+
+final class Emptier: NSObject, @unchecked Sendable {
+    override func observeValue(forKeyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,
+                               context: UnsafeMutableRawPointer?) {
+        if let reader = object as? AVAssetReader, reader.status == .reading { reader.cancelReading() }
+    }
+}
+
+func start(_ path: String) async throws {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    let track = try await asset.loadTracks(withMediaType: .video)[0]
+    let edit = AVMutableComposition()
+    let copy = edit.addMutableTrack(withMediaType: .video, preferredTrackID: 1)!
+    try copy.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 2, timescale: 1)), of: track, at: .zero)
+    let reader = try AVAssetReader(asset: edit)
+    let output = AVAssetReaderVideoCompositionOutput(videoTracks: [copy],
+        videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    output.videoComposition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: edit)
+    reader.add(output)
+    let emptier = Emptier()
+    reader.addObserver(emptier, forKeyPath: "status", options: [], context: nil)
+    print(reader.startReading(), asset) // EXC_BAD_ACCESS at 0x10
+}
+
+try await start(CommandLine.arguments[1])
+```

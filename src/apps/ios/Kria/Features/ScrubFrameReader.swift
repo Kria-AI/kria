@@ -2,6 +2,36 @@ import AVFoundation
 import CoreVideo
 import VideoToolbox
 
+/// KRI-1951: whether the system's media service is up. It can go away under a running app; everything that decodes then
+/// fails until the system starts it again. Process-wide and set on the thread that posts the notification, so a reader's
+/// own queue sees it without waiting for the main thread.
+final class MediaServices: @unchecked Sendable {
+    static let shared = MediaServices()
+    private let lock = NSLock()
+    private var lost = false
+
+    private init() {
+        let center = NotificationCenter.default
+        for (name, isLost) in [(AVAudioSession.mediaServicesWereLostNotification, true),
+                               (AVAudioSession.mediaServicesWereResetNotification, false)] {
+            _ = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.set(lost: isLost)
+                if isLost { NativePreviewDiagnostics.record("media-services-lost") }
+            }
+        }
+    }
+
+    var areRunning: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !lost
+    }
+
+    private func set(lost value: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        lost = value
+    }
+}
+
 /// KRI-1788: composition frames read in order through the editor's compositor, for a drag's still cache.
 ///
 /// `AVAssetImageGenerator` decodes from the key frame for every request, also for neighbouring frames and for a batch
@@ -84,9 +114,12 @@ final class ScrubFrameReader: @unchecked Sendable {
         guard reader.canAdd(output), isCurrent(token) else { return }
         reader.add(output)
         defer { if reader.status == .reading { reader.cancelReading() } }
-        guard reader.startReading() else { return }
+        // KRI-1951: a reader that already failed throws an Objective-C exception from `startReading()`, and one the media
+        // service empties while it starts reads a null pointer inside AVFCore. Neither can be caught here, so none is
+        // started from the moment the service is reported gone.
+        guard MediaServices.shared.areRunning, reader.status == .unknown, reader.startReading() else { return }
         let step = frameDuration.seconds
-        while isCurrent(token), let sample = output.copyNextSampleBuffer() {
+        while isCurrent(token), MediaServices.shared.areRunning, let sample = output.copyNextSampleBuffer() {
             guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
             let index = Int((CMSampleBufferGetPresentationTimeStamp(sample).seconds / step + 1e-3).rounded(.down))
             guard frames.contains(index), let image = scaled(pixels), isCurrent(token) else { continue }
