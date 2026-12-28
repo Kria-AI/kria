@@ -33,8 +33,9 @@ Failure list (written before the code; each row is a test below):
   M8  a Turkish own prompt: the design is asked in Turkish with her Turkish words; nothing reads a
       word list.
   M9  a build below ``scene_clips_min_client_protocol``, one that does not name ``sceneClips``,
-      or the scene switch off: a Montage is not offered scenes and no make designs. The editor's
-      capability map says ``scene_clips`` only while the open route would take the edit.
+      an account outside ``scene_clips_user_ids`` (KRI-1851), or the scene switch off: a Montage
+      is not offered scenes and no make designs. The editor's capability map says ``scene_clips``
+      only while the open route would take the edit.
   M10 a lip-sync song montage, a montage with a voice over it and a montage the unified montage
       did not plan are not hosts.
   M11 the design input holds no clip analysis: a sentinel in her clips' records and in the
@@ -335,6 +336,7 @@ def world(monkeypatch):  # noqa: ANN001, ANN201
         ),
     )
     monkeypatch.setattr(settings, "scene_clips_min_client_protocol", chain.PROTOCOL)
+    monkeypatch.setattr(settings, "scene_clips_user_ids", [str(built.user_id)])
     set_client_protocol(chain.PROTOCOL)
     set_client_features([SCENE_SETS_FEATURE, SCENE_CLIPS_FEATURE])
     for prompt in PROMPTS:
@@ -867,7 +869,7 @@ async def test_m8_a_turkish_prompt_is_designed_in_turkish_from_her_words(world):
 # ── M9 ────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("closed", ["old_build", "no_token", "scenes_off"])
+@pytest.mark.parametrize("closed", ["old_build", "no_token", "not_invited", "scenes_off"])
 async def test_m9_an_old_build_or_the_switch_off_is_not_offered_scenes(world, monkeypatch, closed):
     set_id, picked = await _picked(world, PROMPTS[0])
     assert _offers_clips(world)
@@ -875,6 +877,8 @@ async def test_m9_an_old_build_or_the_switch_off_is_not_offered_scenes(world, mo
         monkeypatch.setattr(settings, "scene_clips_min_client_protocol", chain.PROTOCOL + 1)
     elif closed == "no_token":
         set_client_features([SCENE_SETS_FEATURE])
+    elif closed == "not_invited":
+        monkeypatch.setattr(settings, "scene_clips_user_ids", [str(uuid.uuid4())])
     else:
         monkeypatch.setattr(settings, "phone_subtitled_video_overlays_enabled", False)
     assert not _offers_clips(world)
