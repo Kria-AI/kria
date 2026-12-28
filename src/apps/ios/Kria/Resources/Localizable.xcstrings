@@ -49267,7 +49267,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieses Video kann nicht länger werden: Nach dem Zuschnitt ist zu wenig davon übrig. Ändere zuerst den Zuschnitt."
+            "value" : "Dieses Video kann nicht länger werden: Nach dem Kürzen ist zu wenig davon übrig. Ändere zuerst den gekürzten Bereich."
           }
         },
         "tr" : {

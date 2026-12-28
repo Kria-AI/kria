@@ -102,6 +102,8 @@ Change: `NativeEditorSession.mediaOverlayTimingMessage` is set when `setMediaOve
 card and cleared by the next Timing change that applies and after 6 s. The inspector's Timing section shows it
 under the sliders of the card it is about, and the editor's top notice shows it after a drag on the timeline.
 German and Turkish are in the catalog (`translated` since `c457ad3dd`).
+The German text said "Zuschnitt", which is Crop in this app; it now says "Kürzen", the Trim button (approved by Yasin,
+2026-12-28).
 
 Test: `testATimingChangeThatCannotFitTheTrimIsRefusedAndTheTrimIsKept` (12, 13) and
 `testDraggingAnOverlayEndStopsWhereItsSourceRunsOut` (14). 15 is the catalog `check`.
