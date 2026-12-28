@@ -83,6 +83,11 @@ def song_starts_at(world: Any, takes: dict[int, float]) -> float:
             window_start_s=song.source_start,
         )
         assert off <= 0.002, (index, off)
+    shown = 0.0
+    for clip in sorted(story.clips, key=lambda clip: clip.timeline_start):
+        # A hole between two clips is black frames under the song.
+        assert clip.timeline_start - shown <= 0.005, (clip.id, shown)
+        shown = clip.timeline_start + clip.source_duration + (clip.hold_duration or 0.0)
     saved = own.status(world)["user_song"]
     assert saved["window_start_s"] == pytest.approx(song.source_start, abs=1e-6)
     assert saved["window_end_s"] - saved["window_start_s"] == pytest.approx(
@@ -236,3 +241,135 @@ def test_16_trimming_the_opening_clips_head_still_saves(monkeypatch, dropped, he
         takes = deltas(OPENING, 20.0)
         expected = takes[first] + rows[first]["in_s"]
         assert song_starts_at(world, takes) == pytest.approx(expected, abs=FRAME + 0.001)
+
+
+# ── A shift next to a take at its tail, and one clip in several moments (review on #2963) ──────
+
+
+def unchanged(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"timeline_slots": rows}
+
+
+def last_dropped(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    return trim.trimmed(rows, drop=[len(rows) - 1])
+
+
+# Every plan needs the 16 ms shift for clip 2, which plays from its first frame. The clip named
+# plays to the last frame of its file.
+AT_THEIR_TAIL = {
+    "the_clip_before": {**REAL, "freeze_holds": {}, "clip_lengths": (3.916, 9.0, 6.0)},
+    "the_same_clip": {**REAL, "freeze_holds": {}, "clip_lengths": (6.0, 8.184, 6.0)},
+    "the_last_clip": {**REAL, "freeze_holds": {}, "clip_lengths": (6.0, 9.0, 4.466)},
+    "a_clip_after": {
+        "durations": (3.616, 3.0, 2.017, 3.0),
+        "source_starts": (0.3, 0.0, 0.4, 0.3),
+        "clip_lengths": (6.0, 6.0, 2.417, 6.0),
+    },
+}
+
+
+@pytest.mark.parametrize("edit", [unchanged, last_dropped])
+@pytest.mark.parametrize("cuts", AT_THEIR_TAIL.values(), ids=AT_THEIR_TAIL)
+def test_17_a_take_already_at_its_tail_shows_no_hole(monkeypatch, cuts, edit):
+    with lipsync_world(monkeypatch, **cuts) as world:
+        lanes = edit(own.opened(world))
+        answer = own.send(world, **lanes)
+        assert answer.status_code == 200, answer.text
+        assert own.named(own.opened(world)) == own.named(lanes["timeline_slots"])
+        assert song_starts_at(world, deltas(cuts)) == pytest.approx(SONG_START, abs=FRAME)
+
+
+def test_18_a_shift_past_the_tail_of_another_take_is_refused(monkeypatch):
+    """The last clip needs 48 ms. The first has no footage left, and one frame is all it holds."""
+    cuts = {
+        "durations": (2.017, 2.016, 2.016, 2.016, 2.0),
+        "source_starts": (0.3, 0.3, 0.3, 4.349, 0.0),
+        "clip_of": (0, 1, 2, 1, 3),
+        "clip_lengths": (2.317, 7.0, 6.0, 6.0),
+    }
+    with lipsync_world(monkeypatch, song_start=20.0, **cuts) as world:
+        before = (phone.variant(world), phone.read(world))
+        rows = own.opened(world)
+        answer = own.send(world, timeline_slots=rows)
+        assert answer.status_code == 422, answer.text
+        assert (phone.variant(world), phone.read(world)) == before
+        assert own.opened(world) == rows
+
+
+def test_19_a_shift_past_the_end_of_the_song_is_refused(monkeypatch):
+    start = round(montage.SONG_S - sum(REAL["durations"]), 3)
+    with lipsync_world(monkeypatch, song_start=start, **REAL) as world:
+        before = (phone.variant(world), phone.read(world))
+        rows = own.opened(world)
+        answer = own.send(world, timeline_slots=rows)
+        assert answer.status_code == 422, answer.text
+        assert (phone.variant(world), phone.read(world)) == before
+        assert own.opened(world) == rows
+
+
+# Clip 1 plays twice: from its first frame, and again after clip 2.
+TWICE = {
+    "durations": (3.616, 3.0, 2.0, 2.5),
+    "source_starts": (0.3, 0.0, 3.1, 5.0),
+    "clip_of": (0, 1, 2, 1),
+    "clip_lengths": (12.0, 12.0, 12.0),
+}
+TWICE_AT = {0: 74.0, 1: 77.916, 2: 77.816}
+
+
+def halved(rows: list[dict[str, Any]], at: int) -> list[dict[str, Any]]:
+    """The cut at ``at`` split one second in; the new half has no id the server knows."""
+    row = rows[at]
+    right = {
+        **row,
+        "slot_id": f"half-{at}",
+        "parent_segment_id": row["slot_id"],
+        "in_s": round(row["in_s"] + 1.0, 6),
+        "duration_s": round(row["duration_s"] - 1.0, 6),
+    }
+    return [*rows[:at], {**row, "duration_s": 1.0}, right, *rows[at + 1 :]]
+
+
+def moved(rows: list[dict[str, Any]], at: int, to: int) -> list[dict[str, Any]]:
+    rest = [*rows[:at], *rows[at + 1 :]]
+    return [*rest[:to], rows[at], *rest[to:]]
+
+
+SAVES = {
+    "unchanged": lambda rows: rows,
+    "first_use_split": lambda rows: halved(rows, 1),
+    "second_use_split": lambda rows: halved(rows, 3),
+    "both_uses_split": lambda rows: halved(halved(rows, 3), 1),
+    "second_use_before_clip_2": lambda rows: moved(rows, 3, 2),
+    "split_half_of_the_second_use_right_after_the_first": lambda rows: moved(halved(rows, 3), 4, 2),
+    "split_half_of_the_first_use_to_the_end": lambda rows: moved(halved(rows, 1), 2, 4),
+}
+REFUSED = {
+    "first_use_opens_the_video": lambda rows: moved(rows, 1, 0),
+    "second_use_opens_the_video": lambda rows: moved(rows, 3, 0),
+    "split_half_of_the_second_use_opens_the_video": lambda rows: moved(halved(rows, 3), 4, 0),
+    "split_half_of_the_first_use_opens_the_video": lambda rows: moved(halved(rows, 1), 2, 0),
+    "the_other_clip_split_and_half_of_it_moved_behind": lambda rows: moved(halved(rows, 0), 1, 2),
+}
+
+
+@pytest.mark.parametrize("edit", SAVES.values(), ids=SAVES)
+def test_20_a_clip_in_two_moments_split_or_moved_stays_on_the_song(monkeypatch, edit):
+    with lipsync_world(monkeypatch, **TWICE) as world:
+        for change in (edit, list):  # the second Save starts from the edit the first one stored
+            rows = change(own.opened(world))
+            answer = own.send(world, timeline_slots=rows)
+            assert answer.status_code == 200, answer.text
+            assert own.named(own.opened(world)) == own.named(rows)
+            assert song_starts_at(world, TWICE_AT) == pytest.approx(SONG_START, abs=FRAME)
+
+
+@pytest.mark.parametrize("edit", REFUSED.values(), ids=REFUSED)
+def test_21_a_clip_in_two_moments_moved_before_its_footage_is_refused(monkeypatch, edit):
+    with lipsync_world(monkeypatch, **TWICE) as world:
+        before = (phone.variant(world), phone.read(world))
+        rows = own.opened(world)
+        answer = own.send(world, timeline_slots=edit(rows))
+        trim.refused(answer, 422, "before it was filmed")
+        assert (phone.variant(world), phone.read(world)) == before
+        assert own.opened(world) == rows

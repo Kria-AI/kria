@@ -122,6 +122,7 @@ def _montage(
     source_starts: tuple[float, ...] | None = None,
     freeze_holds: dict[int, float] | None = None,
     clip_lengths: tuple[float, ...] | None = None,
+    clip_of: tuple[int, ...] | None = None,
     contract: bool = False,
 ) -> dict[str, Any]:
     """The edit as the unified montage leaves it: a ``fast_montage`` approval of silent clips,
@@ -130,7 +131,8 @@ def _montage(
     length, with ``contract``). ``song_mode="lipsync"`` pins every clip as a take filmed to
     the song where it plays, except the clips at ``broll``. Every clip is 10 s long and plays
     from 1 s in, unless ``clip_lengths`` and ``source_starts`` say otherwise; ``freeze_holds``
-    is how long a cut holds its last frame."""
+    is how long a cut holds its last frame. ``clip_of`` names the clip each cut plays when one
+    clip plays more than once (``clip_lengths`` and ``broll`` then go by clip, the rest by cut)."""
     from app.kria.device_render import make_device_request
     from app.kria.media_sources import OriginalMediaDescriptor
     from app.pipeline.guided_story import GuidedStoryExecutionPlan, compile_execution_plan
@@ -148,7 +150,9 @@ def _montage(
     from tests.pipeline.user_song_helpers import song_bed
 
     source_starts = source_starts or (1.0,) * len(durations)
-    clip_lengths = clip_lengths or (10,) * len(durations)
+    clip_of = clip_of or tuple(range(len(durations)))
+    clips = max(clip_of) + 1
+    clip_lengths = clip_lengths or (10,) * clips
     freeze_holds = freeze_holds or {}
     refs = [
         MediaRef(
@@ -160,7 +164,7 @@ def _montage(
             duration_s=clip_lengths[i],
             analysis={"description": SENTINEL},
         )
-        for i in range(len(durations))
+        for i in range(clips)
     ]
     cuts = [
         FastMontageCut(
@@ -172,7 +176,9 @@ def _montage(
             freeze_hold_s=freeze_holds.get(i),
             role="hook" if i == 0 else "build",
         )
-        for i, (ref, duration) in enumerate(zip(refs, durations, strict=True))
+        for i, (ref, duration) in enumerate(
+            zip((refs[clip] for clip in clip_of), durations, strict=True)
+        )
     ]
     total = round(sum(durations), 3)
     extra: dict[str, Any] = {}
@@ -185,8 +191,10 @@ def _montage(
             starts = [sum(durations[:i]) for i in range(len(durations))]
             takes = {
                 ref.media_id: UserSongTake(delta_s=round(song_start + start - source_starts[i], 6))
-                for i, (ref, start) in enumerate(zip(refs, starts, strict=True))
-                if i not in broll
+                for i, (ref, start) in reversed(
+                    list(enumerate(zip((refs[clip] for clip in clip_of), starts, strict=True)))
+                )
+                if clip_of[i] not in broll
             }
         extra["user_song"] = UserSongPlan(
             mode=song_mode,
@@ -205,7 +213,7 @@ def _montage(
         direction="fast_montage",
         duration_s=total,
         title="Match day",
-        video_reuse_policy="once",
+        video_reuse_policy="once" if clips == len(durations) else "distinct_windows",
         media=refs,
         fast_cuts=cuts,
         story_beats=[

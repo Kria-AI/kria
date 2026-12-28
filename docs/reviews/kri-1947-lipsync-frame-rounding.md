@@ -54,6 +54,37 @@ In 3,000 random plans per length (2 to 12 clips), no unchanged Save and no song 
 refused. With one frame really cut before a take that opens on its first frame, the song start
 never moved to let that take through.
 
+## A take next to it that is already at its tail
+
+The shift moves every take's source start, so a take that already plays to the last frame of its
+file is asked for up to a frame more. Tadic asked for this case in the review of #2963. The first
+version saved it, but the phone plan then cut 50 ms off that take as well (the export margin) and
+left the rest of its slot empty: about two black frames in the middle of the video. An unchanged
+Save could already do this on main, without any shift, when rounding made such a take's slot longer.
+
+The phone plan now plays the take to its last frame and holds that frame for the rest of the slot,
+one frame at most (`compile_phone_guided_plan`). A hold that short is frame padding on the phone and
+needs no new app build. The start still never moves, so the take stays on the song.
+
+If the shift needs more than one frame past another take's tail, or runs past the end of the song,
+the Save is refused with 422 and the video, the draft and the reopened Editor stay as they were.
+
+| Take at its tail | Unchanged Save | Song end trimmed |
+|---|---|---|
+| the clip before the shifted one | saves, nothing to hold | saves, nothing to hold |
+| the shifted clip itself | black frames before, now holds 16 ms | same |
+| a clip after it | black frames before, now holds 16 ms | same |
+| the last clip | video ended 66 ms early, now holds 16 ms | the clip is dropped |
+| a clip that is 48 ms short | 422, nothing changed | |
+
+## One clip in several moments
+
+A clip has one place in the song, so every moment that uses it and every half of a split keeps the
+same offset. Seven splits and moves of a clip used twice save and stay on the song, also at the
+next Save. Five that put it, or the clip before it, ahead of its footage are refused and change
+nothing. In 40,000 random plans with reused, split and moved clips, no unchanged or split edit was
+refused for footage before a first frame, and the song never moved by more than the rounding.
+
 ## Ways this could fail (each is a test)
 
 1. The Save after a song end trim is still refused (the reported bug).
@@ -72,9 +103,15 @@ never moved to let that take through.
 14. A clip stretched past its last frame is let through.
 15. One frame of real trim hides behind a song start trim in the same Save.
 16. Trimming the head of the opening clip, which takes the song along, is refused.
+17. The shift pushes a take that is already at its tail past it, and black frames show at the cut.
+18. The shift needs more than a frame past another take's tail, and the Save changes the edit anyway.
+19. The shift runs past the end of the song, and the Save changes the edit anyway.
+20. A clip used in two moments is refused or leaves the song after a split or a move.
+21. A clip used in two moments, or half of it, is let through ahead of its footage.
 
-With the fix switched off, 12 of the 24 test cases fail with the reported 422. The refusals (7, 11,
-12, 14, 15) and 8 pass both ways.
+With the fix switched off, 12 of the first 24 test cases (1 to 16) fail with the reported 422. The
+refusals (7, 11, 12, 14, 15) and 8 pass both ways. On the first version of this PR (3882b408e), 5 of
+the 22 cases of 17 to 21 fail, all of them 17.
 
 ## Not covered
 
@@ -83,4 +120,6 @@ With the fix switched off, 12 of the 24 test cases fail with the reported 422. T
   spread them further: about 2% of 3-clip, 8% of 4-clip and 33% of 6-clip start trims in the same
   random plans. The iPhone's preview uses the same one-frame rule
   (`NativeLipsyncSongAnchor.derivedStart`), so both sides have to change together.
+- A video that plays its song to the very end. An unchanged Save can need a little more song than
+  there is, and is refused ("That edit runs past the end of your song.").
 - No phone check yet. The fix is on the server, so TestFlight 2281 can check it after the deploy.
