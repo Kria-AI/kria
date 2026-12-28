@@ -13,6 +13,8 @@ import pytest
 from app.agents._runtime import ModelInvocation
 from app.kria.recap_chat import RecapAgent, RecapInput, checked_plan
 
+pytestmark = pytest.mark.journey("kri-1952-year-recap")
+
 CASES = json.loads(Path(__file__).with_name("recap_chat_replies.json").read_text())
 EXPECTED = [
     [

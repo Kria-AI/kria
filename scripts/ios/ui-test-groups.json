@@ -78,7 +78,8 @@
     "TalkRerecordUITests": "creation",
     "TeleprompterUITests": "creation",
     "VoiceoverScriptCardUITests": "creation",
-    "WhatsNewUITests": "projects"
+    "WhatsNewUITests": "projects",
+    "YearRecapUITests": "creation"
   },
   "also": {
     "CreationUITests/testChangedEditorPreviewRetainsOldPictureAndBlocksExportThenSupportsManualUndo": "editor",
@@ -141,7 +142,9 @@
     "SlidePostUITests/testTappingAnotherTextWhilePanelIsOpenSwitchesToItsEditField": "editor",
     "SlidePostUITests/testTappingTextOnACreatedPostOpensEditTextWithKeyboard": "editor",
     "SlidePostUITests/testTiltZoomShowsOnlyWithItsCapabilityAndSurvivesSaveAndReset": "editor",
-    "SlidePostUITests/testTypedLongLineWrapsInsideTheFrameAndShrinksToFewerRows": "editor"
+    "SlidePostUITests/testTypedLongLineWrapsInsideTheFrameAndShrinksToFewerRows": "editor",
+    "YearRecapUITests/testDrawerToNativeRecapEditor": "editor",
+    "YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat": "editor"
   },
   "overrides": {
     "AccountPrivacyUITests/testATypeFollowsAllTextUntilItIsChangedByHand": "creation",

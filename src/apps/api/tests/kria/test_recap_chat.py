@@ -10,6 +10,8 @@ from app.kria.api_schemas import SubmitTurnBody
 from app.kria.recap_chat import RecapInstructions, checked_plan
 from app.kria.runtime import request_digest
 
+pytestmark = pytest.mark.journey("kri-1952-year-recap")
+
 BASE = dict(message="Add Kyoto.", client_event_id="r1", expected_thread_revision=1)
 REF = dict(year=2024, draft=str(uuid.uuid4()), revision=1777777777777)
 

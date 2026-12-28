@@ -479,11 +479,15 @@ enum RecapBuilder {
         }
         #endif
         if (revision != nil || handpicked) && media.count != picks.count { throw RecapRequest.Problem.unavailable }
+        if revision == nil && !handpicked {
+            scenes = batchStills(scenes,media:&media,peaks:&peaks)
+        }
+        let arranged = scenes.flatMap(\.items)
         let document = timeline(year: year, scenes: scenes, media: media, peaks: peaks, middle:middle || revision?.request.middle == true)
         guard document.clips.count >= 2 else { throw RecapFailure.unavailable }
         let used = Set(document.clips.map(\.clipIndex))
         if let audit {
-            let keys = Set(used.map { picks[$0].key })
+            let keys = Set(used.map { arranged[$0].key })
             #if DEBUG
             if let firstUseAuditID {
                 // Output only. Compare on the host after the movie is finished.
@@ -497,7 +501,7 @@ enum RecapBuilder {
             }
             #endif
             let prior = profile.reference
-            let wideClips = document.clips.filter { picks[$0.clipIndex].wide && $0.raw["recap_role"] != .string("opening") }
+            let wideClips = document.clips.filter { arranged[$0.clipIndex].wide && $0.raw["recap_role"] != .string("opening") }
             let unsafe = wideClips.filter { clip in
                 clip.splitSectionID == nil || clip.raw["source_crop"] != nil || clip.raw["media_transform"] == nil
             }
@@ -1133,6 +1137,66 @@ enum RecapBuilder {
         return .object(["x":.number(x),"y":.number(y),"width":.number(width),"height":.number(height)])
     }
 
+    // Run after import: a multi-shot event can shrink to a single still
+    // when an original is offline. Keep that memory in the month montage,
+    // never under another event's title. Reindex the media and trim peaks
+    // together so the editor and future chat edits resolve the same sources.
+    static func batchStills(_ input: [Scene], media: inout [Int:MediaAsset],
+                            peaks: inout [Int:Double]) -> [Scene] {
+        var source = [String:Int]()
+        var index = 0
+        var scenes = input.compactMap { scene -> Scene? in
+            let visible = scene.items.filter { item in
+                defer { index += 1 }
+                guard media[index] != nil else { return false }
+                source[item.key] = index
+                return true
+            }
+            guard !visible.isEmpty else { return nil }
+            return Scene(month:scene.month,quick:scene.quick,items:visible,title:scene.title,link:scene.link,
+                         sport:scene.sport,intro:scene.intro,layout:scene.layout,context:scene.context,
+                         privateOccasion:scene.privateOccasion)
+        }
+        guard source.count == media.count else { return input }
+        var folded = Set<Int>()
+        for month in Set(scenes.filter { !$0.intro }.map(\.month)) {
+            let group = scenes.indices.filter { !scenes[$0].intro && scenes[$0].month == month }
+            let plain = group.filter { i in
+                let scene = scenes[i]
+                return scene.title == nil && !scene.privateOccasion && scene.layout == nil &&
+                    scene.items.allSatisfy { !$0.video }
+            }
+            let singles = plain.filter { scenes[$0].items.count == 1 }
+            guard let first = singles.first else { continue }
+            let transition = group.first { scenes[$0].quick && scenes[$0].title == nil }
+            // A month opener with just one image is itself a solo hold.
+            // Use a small untitled group if there is no montage to join.
+            let needsGroup = transition.map { singles.contains($0) } ?? true
+            let companion = needsGroup ? plain.first {
+                !scenes[$0].quick && (2...5).contains(scenes[$0].items.count)
+            } : nil
+            let anchor = companion ?? transition ?? first
+            let additions = singles.filter { $0 != anchor }
+            guard !additions.isEmpty else { continue }
+            let photos = scenes[anchor].items + additions.flatMap { scenes[$0].items }
+            let hasFeature = group.contains { !scenes[$0].quick && !singles.contains($0) }
+            scenes[anchor] = Scene(month:month,quick:anchor == transition && hasFeature,
+                items:photos.sorted { $0.date < $1.date },context:photos)
+            folded.formUnion(additions)
+        }
+        guard !folded.isEmpty else { return input }
+        let result = scenes.indices.filter { !folded.contains($0) }.map { scenes[$0] }
+        var assets = [Int:MediaAsset](), times = [Int:Double]()
+        for (new,item) in result.flatMap(\.items).enumerated() {
+            guard let old = source[item.key], let asset = media[old] else { return input }
+            assets[new] = asset
+            times[new] = peaks[old]
+        }
+        media = assets
+        peaks = times
+        return result
+    }
+
     static func timeline(year: Int, scenes: [Scene], media: [Int: MediaAsset], peaks: [Int: Double], middle: Bool = false) -> EditorDocument {
         var doc = EditorDocument()
         var cursor = 0.0, index = 0
@@ -1225,6 +1289,14 @@ enum RecapBuilder {
             let whole = Beat(scene:scene, ids:ids, base:base, frames:budget)
             guard !scene.quick, ids.count <= 4 else { return [whole] }
             guard ids.count > 1 else { return [whole] }
+            // Decide before splitting portrait movies into separate beats.
+            // Leave requested layouts and edits with a centered video intact.
+            if ids.count == 4 && !middle && scene.layout == nil &&
+                ids.filter({ media[$0]?.duration != nil }).count <= 2 {
+                var group = whole
+                group.prints = .photoCascade
+                return [group]
+            }
             func portraitVideo(_ i: Int) -> Bool {
                 media[i]?.duration != nil && scene.items[i-base].aspect < 1
             }
@@ -1366,7 +1438,7 @@ enum RecapBuilder {
                 return
             }
             let first = seen.insert(scene.month).inserted
-            if ids.count > 4 {
+            if ids.count > 4 || beat.prints == .photoCascade {
                 cascade(ids,frames:max(beat.frames,3 * (ids.count-1)+10),section:section)
                 let start = first && scene.title != nil ? min(begin+0.64,begin+(cursor-begin)*0.40) : begin
                 if first {

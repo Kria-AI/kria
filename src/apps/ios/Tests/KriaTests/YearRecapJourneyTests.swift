@@ -210,6 +210,49 @@ final class YearRecapJourneyTests: XCTestCase {
         add(attachment)
     }
 
+    func testLonePhotoJoinsItsMonthAfterFilteringWithoutChangingEventOrSources() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Kria Recap QA",
+              PHPhotoLibrary.authorizationStatus(for:.readWrite) == .authorized else {
+            throw XCTSkip("Requires the dedicated seeded recap simulator")
+        }
+        let library = try await RecapBuilder.inventory(year:2026)
+        let assets = (0..<library.count).map { library.object(at:$0) }
+        let movie = try XCTUnwrap(assets.first { $0.mediaType == .video })
+        let images = Array(assets.filter { $0.mediaType == .image }.prefix(11))
+        XCTAssertEqual(images.count,11)
+        let shots = (images + [movie]).enumerated().map { i,asset in
+            RecapBuilder.Moment(asset:asset,date:Date(timeIntervalSince1970:Double(i)),score:1,hash:UInt64(i))
+        }
+        let scenes: [RecapBuilder.Scene] = [
+            .init(month:4,quick:true,items:Array(shots[0...4])),
+            .init(month:4,quick:false,items:[shots[11]],title:"Live music"),
+            .init(month:4,quick:false,items:[shots[5],shots[6]]),
+            .init(month:5,quick:false,items:Array(shots[7...10]))
+        ]
+        // One alternate was unavailable at import. A different month, an
+        // unrelated performance or one still held on white all fail here.
+        var media = Dictionary(uniqueKeysWithValues:scenes.flatMap(\.items).enumerated().compactMap { i,m -> (Int,MediaAsset)? in
+            guard i != 7 else { return nil }
+            return (i,MediaAsset(id:m.key,relativePath:String(i),duration:m.video ? 4 : nil))
+        })
+        var peaks = [5:2.5]
+        let plan = RecapBuilder.batchStills(scenes,media:&media,peaks:&peaks)
+        XCTAssertEqual(plan.map(\.month),[4,4,5])
+        XCTAssertEqual(plan.first?.items.map(\.key),shots[0...5].map(\.key))
+        XCTAssertEqual(plan.last?.items.map(\.key),shots[7...10].map(\.key))
+        XCTAssertEqual(plan.flatMap(\.items).map(\.key),media.keys.sorted().compactMap { media[$0]?.id })
+        XCTAssertEqual(peaks,[6:2.5])
+        let doc = RecapBuilder.timeline(year:2026,scenes:plan,media:media,peaks:peaks)
+        let reopened = EditorDocument(snapshot:doc.encodeSnapshot())
+        XCTAssertEqual(reopened.clips.count,11)
+        XCTAssertTrue(reopened.splitScreenIsValid)
+        XCTAssertFalse(reopened.splitScreenSections.contains { $0.presentation == .singlePrint })
+        XCTAssertEqual(reopened.textElements.filter { $0.text == "Live music" }.count,1)
+        let chapter = try XCTUnwrap(RecapChapter.capture(plan,reopened).first { $0.title == "Live music" })
+        XCTAssertEqual(chapter.keys,[movie.localIdentifier])
+        XCTAssertEqual(chapter.indices,[6])
+    }
+
     func testMixedPortraitGridKeepsEachPrintAtTheSameWidth() throws {
         let canvas = CGRect(x:0,y:0,width:1080,height:1920)
         for ratios in [[0.75,0.5625], [0.5625,0.75,0.8], [1.33,1.78,1.5]] {

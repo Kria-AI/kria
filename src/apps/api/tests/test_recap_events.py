@@ -8,6 +8,8 @@ from pydantic import ValidationError
 from app.kria.recap_events import RecapEventQuery, supported_event
 from app.schemas.research import ResearchFact, ResearchSource
 
+pytestmark = pytest.mark.journey("kri-1952-year-recap")
+
 
 def test_only_one_cited_local_fixture_can_be_named():
     query = RecapEventQuery(place="Central Stadium, Example", day=date(2025, 8, 5), kind="football")
