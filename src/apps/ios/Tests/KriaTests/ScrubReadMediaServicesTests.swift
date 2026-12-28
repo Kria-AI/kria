@@ -14,6 +14,7 @@ import XCTest
 /// 6. A read already queued on the reader's own queue starts although the loss was announced (the main thread is busy).
 /// 7. Reading stays off after the service is back.
 /// 8. A read fails before the loss is announced and is started again at once, over and over.
+/// 9. After the service is back the preview no longer plays, or a drag no longer follows the finger.
 /// The simulator has no separate media service, so the tests post the system's own notifications.
 @MainActor
 final class ScrubReadMediaServicesTests: XCTestCase {
@@ -114,6 +115,40 @@ final class ScrubReadMediaServicesTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(session.scrubReadsStartedForTesting, 1)
         XCTAssertLessThanOrEqual(session.scrubReadsStartedForTesting, 3, "A failed read must not start the next one")
         XCTAssertFalse(session.scrubReadIsRunningForTesting)
+    }
+
+    func testPlaybackAndDraggingWorkOnceTheServiceIsBack() async throws {
+        let session = try await preparedSession()
+        session.beginPreviewPresentation()
+        defer { session.endPreviewPresentation() }
+        func played() -> TimeInterval { session.player?.currentTime().seconds ?? 0 }
+        session.togglePlayback()
+        try await waitUntil("the preview plays") { played() > 0.1 }
+
+        post(AVAudioSession.mediaServicesWereLostNotification)
+        post(AVAudioSession.mediaServicesWereResetNotification)
+        try await Task.sleep(for: .milliseconds(100))
+        let resumed = played()
+        try await waitUntil("the preview plays on") { session.isPlaying && played() > resumed + 0.1 }
+        session.pausePlayback()
+
+        // The app rebuilds the preview after a reset (`handleMediaServicesReset`); here the fixture's own build does it.
+        await session.prepareFixtureSourcePreview(url: try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")))
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        let started = session.scrubReadsStartedForTesting
+        for frame in 9...27 {
+            session.scrub(to: Double(frame) / 30)
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        session.finishScrubbing()
+        await session.finishScrubFramesForTesting()
+        XCTAssertEqual(try XCTUnwrap(session.scrubPreviewTime), 0.9, accuracy: 1.0 / 30, "The drag settles under the finger")
+        XCTAssertNotNil(session.scrubPreviewFrame)
+        XCTAssertGreaterThan(session.scrubReadsStartedForTesting, started, "The drag reads its frames ahead again")
+
+        session.togglePlayback()
+        try await waitUntil("the preview plays from the drag") { session.isPlaying && played() > 1 }
+        session.pausePlayback()
     }
 
     // MARK: - Helpers

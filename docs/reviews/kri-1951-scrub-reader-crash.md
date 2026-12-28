@@ -11,6 +11,20 @@ Power Mode, in the foreground, 89 minutes after launch, 2026-12-28 11:09:27 UTC.
 - At the same moment another thread was handling the end of a connection to the phone's media service
   (`__figXPCConnection_HandleConnectionDemise`, `AVFigRouteDiscovererRouteServerDied`).
 - A chat was on screen, not the Editor.
+- The three Kria frames above `startReading()` are named from the source, not from the build's dSYM. Only one place in
+  the app runs on that queue, and only one line there starts a reader. The file is the same in build 2281
+  (`cc1af2dec`) and on `main` before this fix:
+
+  | Frame | Image offset | Code in `ScrubFrameReader.swift` |
+  | --- | --- | --- |
+  | 1 | `0x1486814` | `run(_:token:deliver:)`, line 87, `reader.startReading()` |
+  | 2 | `0x1486334` | the block in `read(_:deliver:)`, lines 46 to 47, which calls `run` |
+  | 3 | `0x7d0c38` | Swift's shared thunk that lets libdispatch call that block |
+
+  The dSYM (`9c3ba3ff-8283-3fcb-9b34-a4f16c00d0b8`) was made on GitHub's release runner and not kept there; the workflow
+  saves no artifact. A rebuild on the developer's Mac would not match, because it has Xcode 26.6 and the runner used
+  26.3. App Store Connect may hold the symbols: with a team account, Xcode's Organizer then names the frames of this
+  crash.
 
 ## Cause
 
@@ -56,9 +70,11 @@ An access violation inside AVFCore cannot be caught, so the fix is about when a 
 | 6 | A read already queued starts although the loss was announced. | `testAReaderDeliversNothingWhileTheMediaServiceIsAwayAndEverythingAfterwards` |
 | 7 | Reading stays off after the service is back. | both tests above |
 | 8 | A read fails before the loss is announced and is started again at once, over and over. | `testAFailedReadIsNotStartedAgainByItself` |
+| 9 | After the service is back the preview no longer plays, or a drag no longer follows the finger. | `testPlaybackAndDraggingWorkOnceTheServiceIsBack` |
 
-All five tests fail with the guards switched off and pass with them (iOS 26.5 simulator, 2026-12-28). Without the guard
+The tests for 1 to 8 fail with the guards switched off and pass with them (iOS 26.5 simulator, 2026-12-28). Without the guard
 for number 8, a clip that can no longer be read started 41 readers in one second; with it, at most 3.
+Number 9 guards against a regression; it is about behaviour the fix must not change.
 
 ## Not covered
 
