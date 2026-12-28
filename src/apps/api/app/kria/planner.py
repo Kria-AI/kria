@@ -3462,17 +3462,45 @@ def _is_redo_word(message: str) -> bool:
     return loose_text(message).strip(" .!?") in words
 
 
-async def _accepts_redo_offer(db: AsyncSession, thread_id: uuid.UUID, message: str) -> bool:
-    """KRI-1392: the creator replied with the exact word one of our replies asked for.
+def _with_redo_offer(reply: str) -> str:
+    """``reply`` ending with the words that start a fresh version, once, within the reply limit."""
+    if any(offer in reply for offer in _redo_offer_words()):
+        return trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS)
+    offer = _redo_offer()
+    return f"{trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS - len(offer))}{offer}"
+
+
+async def _has_scene_sets(db: AsyncSession, thread_id: uuid.UUID) -> bool:
+    """Whether Kria made or offered scenes in this chat. A new version is made without them and
+    the Main Creator, told nothing of scenes, reads the ask for one as missing footage (prod
+    thread 275f9d57). Until a new version can handle them, the bare word gets no new reading
+    there (KRI-1864)."""
+    from app.kria import scene_set  # noqa: PLC0415
+
+    sets = await db.execute(
+        select(CreationThread.state[scene_set.STATE_KEY]).where(CreationThread.id == thread_id)
+    )
+    return bool(sets.scalar_one_or_none())
+
+
+async def _accepts_redo_offer(
+    db: AsyncSession, thread_id: uuid.UUID, message: str, *, stands_alone: bool
+) -> bool:
+    """KRI-1392: the whole message is the word our replies teach for a fresh version.
 
     The one re-plan no model reads first. The copilot cannot rebuild, so its refusal and the
     unopenable-draft replies offer a fresh version; the word the offer quotes is our own, so
     matching it answers our question instead of guessing at free text. Any other wording is the
     brief extractor's or the copilot's to read, in any language.
 
-    KRI-1864: the offer stands after later replies (a chat edit, a question), since nothing after
-    it un-teaches the word. An undo after it does: "redo" may then mean the undone change, so the
-    model reads it.
+    KRI-1864: ``stands_alone`` (a chat with a video and no Kria scenes): the word needs no offer
+    before it. Creators send it on their own, and the copilot only asked "redo what?" (prod thread
+    f952536f). A plan card is the safe reading, since nothing is made or paid for before she
+    approves it. Elsewhere the word still only answers an offer.
+
+    One reading beats it. When the newest change to her edit is an undo, "redo" may mean the
+    undone change, so the model reads it, unless an offer was made after that undo. A change
+    applied after the undo replaces what was undone, so an older undo does not count.
     """
     if not _is_redo_word(message):
         return False
@@ -3494,11 +3522,13 @@ async def _accepts_redo_offer(db: AsyncSession, thread_id: uuid.UUID, message: s
         )
     ).all()
     for event_type, content in rows:
-        if event_type == "draft_undone" or is_undo_receipt(str(content)):
-            return False
         if any(offer in str(content) for offer in offers):
             return True
-    return False
+        if event_type == "draft_undone" or is_undo_receipt(str(content)):
+            return False
+        if stands_alone and event_type == "draft_applied":
+            return True
+    return stands_alone
 
 
 _WEB_PROPOSED_REPLY = "I prepared this edit. The editor will check it and apply it."
@@ -3954,14 +3984,19 @@ async def _plan_editor_revision(
             and response.outcome == "unsupported"
             and not placement_asks
             and not scoped
-            and _REDO_OFFER not in reply
-            and _REDO_OFFER_TR not in reply
             and _remake_can_help(
                 requirements, getattr(response, "rejection_reasons", None) or (), target.snapshot
             )
         ):
-            offer = _redo_offer()
-            reply = f"{trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS - len(offer))}{offer}"
+            reply = _with_redo_offer(reply)
+        elif (
+            not preview_only
+            and _is_redo_word(user_message)
+            and not await _has_scene_sets(db, thread_id)
+        ):
+            # KRI-1864: her redo word reached the copilot (right after an undo). Whatever it
+            # answers, the reply names the words that start a fresh version.
+            reply = _with_redo_offer(reply)
         else:
             reply = trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS)
         return finish(
@@ -4786,6 +4821,22 @@ def _venue_follow_on_as_closing_candidate(
     )
 
 
+_FRESH_VERSION_NOTE = (
+    "Your last answer asked the creator a question instead of planning the new version. Every "
+    "earlier ask and answer is in this chat. Propose the strategy now. Ask again only if the new "
+    "version cannot be planned at all without that one answer, and never ask what to redo."
+)
+
+
+def _asks_instead_of_remaking(output: MainCreatorOutput, inputs: _CreatorInputs) -> bool:
+    """KRI-1864: a question on the creator's bare redo word, so the model looks once more."""
+    return (
+        isinstance(output.action, AskUser)
+        and getattr(output, "creative_decision", None) is None
+        and inputs.agent_input.fresh_version
+    )
+
+
 async def _plan_from_creator_output(
     db: AsyncSession,
     *,
@@ -4852,6 +4903,17 @@ async def _plan_from_creator_output(
             creator_id=creator_id,
             inputs=rerun_inputs or inputs,
             creator_agent_session_id=creator_agent_session_id,
+        )
+    elif not misplaced_venue and _asks_instead_of_remaking(output, inputs):
+        replaced = await _rerun_after_stale_refusal(
+            db,
+            capability="fresh_version_question",
+            thread_id=thread_id,
+            item_id=item_id,
+            creator_id=creator_id,
+            inputs=rerun_inputs or inputs,
+            creator_agent_session_id=creator_agent_session_id,
+            note=_FRESH_VERSION_NOTE,
         )
     if replaced is not None:
         output = replaced
@@ -10575,8 +10637,15 @@ async def _plan_live_turn(
             or any(row.get("render_status") == "needs_attention" for row in latest_variants)
         )
     )
-    # The creator answered our fresh-version offer: a re-plan, never a correction or an edit.
-    accepts_redo = await _accepts_redo_offer(db, thread_id, user_message)
+    # The creator sent our fresh-version word: a re-plan, never a correction or an edit.
+    redo_stands_alone = (
+        item.current_job_id is not None
+        and _is_redo_word(user_message)
+        and not await _has_scene_sets(db, thread_id)
+    )
+    accepts_redo = await _accepts_redo_offer(
+        db, thread_id, user_message, stands_alone=redo_stands_alone
+    )
     correction_candidate = (
         compose_unmet_with_ops()
         and failed_render
@@ -10788,9 +10857,9 @@ async def _plan_live_turn(
                     tr="Neyi değiştirmemi istersin?",
                 )
                 if _is_redo_word(user_message):
-                    # KRI-1864: her redo word reached the model (no offer in this chat, or an
-                    # undo after it); its question names the reply that starts a fresh version.
-                    question += _redo_offer()
+                    # KRI-1864: her redo word reached the model (right after an undo); its
+                    # question names the reply that starts a fresh version.
+                    question = _with_redo_offer(question)
                 return PlannedKriaTurn(
                     plan=KriaTurnPlan(
                         mode="respond",
@@ -11055,6 +11124,11 @@ async def _plan_live_turn(
         )
         if isinstance(inputs, PlannedKriaTurn):
             return inputs
+        # Right after an undo the word is the model's to read; read as a rebuild, it means this too.
+        if redo_stands_alone and not creative_copy_pending:
+            inputs = replace(
+                inputs, agent_input=inputs.agent_input.model_copy(update={"fresh_version": True})
+            )
         if extraction_complete:
             inputs = replace(
                 inputs,
