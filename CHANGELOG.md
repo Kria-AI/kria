@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.138.0] - 2026-12-28
+
+### Changed
+- fix(kria): a bare "redo" plans a new version (KRI-1864) (#2959) <!-- release-pr: 2959 -->
+
 ## [0.92.137.0] - 2026-12-28
 
 ### Changed
