@@ -110,7 +110,9 @@ Test: `testATimingChangeThatCannotFitTheTrimIsRefusedAndTheTrimIsKept` (12, 13) 
 
 ## Fourth follow-up: real phone edits and the real timeline drag (own review after the merge with main, 2026-12-27)
 
-The limit worked in the tests and in none of the two places a creator meets it. Written before the code:
+The limit worked in the tests and not where a creator meets it. That place is the timeline's edge drag: since #1018 a
+selected card opens the Visuals panel (`routeSelection`), so the Timing sliders (`NativeSelectionInspector`) are not
+shown for a card today. They share the limit and are tested, for when a screen offers them again. Written before the code:
 
 16. A phone edit's cards carry a trim start and no length: `phone_subtitled_editor.sections_from_lanes` writes no
     `clip_duration_s` or `clip_trim_end_s`, and `SubtitledOverlayCard` (`phone_timed_cards`) has no source end or
@@ -149,5 +151,14 @@ Runs, iPhone 17 simulator (iOS 26.5), 2026-12-28, after the merge with main:
   goes).
 - With both: all 15 pass, and 722 neighbouring tests (session, render compiler, fixtures, gestures, visuals, cutaways,
   intro styles, backgrounds, speaker background, media view).
+
+A second review, by an agent that had written none of this, found no fault on phone edits. From it:
+- The refusal's notice hid "Some of your edits were replaced. Undo to restore them" when both came within 6 s. That one
+  now goes first. The order of the notices has no automated test.
+- Not changed: a sped-up card of a cloud-rendered edit cannot be made longer, since the server derives its
+  `clip_trim_end_s` from the card's window (`MediaOverlay._sanitize_trim_pair`). Speed is not offered on phone edits,
+  their rows carry no trim end, and cloud rendering is off.
+- Not changed: a card already at its source's end does not move when its edge is dragged out, and nothing says why. The
+  reason is shown only when less than the shortest clip is left.
 
 Not tested: 18's second half, a replaced card whose new file is still unread. `cardMedia` returns no length for it.

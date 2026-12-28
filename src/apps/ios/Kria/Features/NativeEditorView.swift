@@ -322,8 +322,9 @@ struct NativeEditorView: View {
                     secondary: NativeEditorNoticeAction(title: String(localized: "Keep mine"), identifier: "native-editor-keep-editing") {
                         session.keepEditingCurrentJob()
                     })
-            } else if let message = session.mediaOverlayTimingMessage {
+            } else if let message = session.mediaOverlayTimingMessage, session.convergeNotice == nil {
                 // KRI-1769: answers the drag the creator just made and leaves by itself, so a waiting moment comes after it.
+                // "Some of your edits were replaced" also leaves by itself and matters more: it keeps its place.
                 NativeEditorNoticeCard(message: message)
             } else if let waiting = moments.waiting, panel != .moment(waiting) {
                 NativeEditorNoticeCard(
@@ -340,7 +341,7 @@ struct NativeEditorView: View {
 
     private var topNoticeKey: String {
         if let newer = session.newerJobPrompt { return "newer:\(newer.id)" }
-        if let message = session.mediaOverlayTimingMessage { return "refresh:\(message)" }
+        if let message = session.mediaOverlayTimingMessage, session.convergeNotice == nil { return "refresh:\(message)" }
         if let waiting = moments.waiting, panel != .moment(waiting) { return "moment:\(waiting)" }
         return (session.convergeNotice ?? session.latestJobRefreshMessage).map { "refresh:\($0)" } ?? "none"
     }
