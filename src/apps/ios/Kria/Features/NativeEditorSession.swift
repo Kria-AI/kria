@@ -7354,6 +7354,7 @@ enum EditorOpenIntent { case warm, open }
         scrubCounter += 1
         let token = scrubCounter
         let step = scrubFrameDuration
+        let missing = frames.count { scrubStills[$0] == nil }
         let task = Task { @MainActor [weak self] in
             await reader.read(frames) { index, image in
                 guard let self, self.scrubRead?.token == token else { return }
@@ -7373,7 +7374,10 @@ enum EditorOpenIntent { case warm, open }
             await Task.yield()
             guard let self, self.scrubRead?.token == token else { return }
             self.scrubRead = nil
-            self.planScrubRead()
+            // A read that brought nothing failed, and the same frames would be asked for at once, again and again: with
+            // the media service dying, each new reader is another chance to crash (KRI-1951). The next seek or finger
+            // sample asks again.
+            if frames.count(where: { self.scrubStills[$0] == nil }) < missing { self.planScrubRead() }
             self.fillScrubLanes()
         }
         scrubRead = ScrubRead(frames: frames, token: token, next: frames.lowerBound, task: task)

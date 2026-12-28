@@ -39,6 +39,8 @@ An access violation inside AVFCore cannot be caught, so the fix is about when a 
   `startReading()`.
 - A reader that already failed is not started: `startReading()` throws an Objective-C exception then, which also closes
   the app.
+- A read that brought no new frame does not plan the next one. Before, a failing read started new readers without a
+  pause until the loss was announced. The next seek or finger movement asks again.
 - After the service is back, the next read uses the rebuilt composition.
 - The loss is written to the preview diagnostics (`media-services-lost`), so the next report shows it.
 
@@ -53,6 +55,7 @@ An access violation inside AVFCore cannot be caught, so the fix is about when a 
 | 5 | A seek or a drag starts a reader while the service is away. | same test |
 | 6 | A read already queued starts although the loss was announced. | `testAReaderDeliversNothingWhileTheMediaServiceIsAwayAndEverythingAfterwards` |
 | 7 | Reading stays off after the service is back. | both tests above |
+| 8 | A read fails before the loss is announced and is started again at once, over and over. | `testAFailedReadIsNotStartedAgainByItself` |
 
 ## Not covered
 

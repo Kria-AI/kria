@@ -13,6 +13,7 @@ import XCTest
 /// 5. A seek or a drag while the service is away starts a reader.
 /// 6. A read already queued on the reader's own queue starts although the loss was announced (the main thread is busy).
 /// 7. Reading stays off after the service is back.
+/// 8. A read fails before the loss is announced and is started again at once, over and over.
 /// The simulator has no separate media service, so the tests post the system's own notifications.
 @MainActor
 final class ScrubReadMediaServicesTests: XCTestCase {
@@ -92,6 +93,29 @@ final class ScrubReadMediaServicesTests: XCTestCase {
         XCTAssertEqual(back, Array(0..<10))
     }
 
+    func testAFailedReadIsNotStartedAgainByItself() async throws {
+        let bundled = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("kri1951-\(UUID().uuidString).mp4")
+        try FileManager.default.copyItem(at: bundled, to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let session = try await preparedSession(file)
+        try await pause(session, at: 0.5)
+        XCTAssertNotNil(session.scrubPreviewFrame)
+
+        // The clip can no longer be read, so every reader fails.
+        let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.write(contentsOf: Data(count: size))
+        try handle.close()
+
+        session.beginPreviewPresentation()
+        defer { session.endPreviewPresentation() }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertGreaterThanOrEqual(session.scrubReadsStartedForTesting, 1)
+        XCTAssertLessThanOrEqual(session.scrubReadsStartedForTesting, 3, "A failed read must not start the next one")
+        XCTAssertFalse(session.scrubReadIsRunningForTesting)
+    }
+
     // MARK: - Helpers
 
     private final class Delivered { var frames: [Int] = [] }
@@ -106,8 +130,8 @@ final class ScrubReadMediaServicesTests: XCTestCase {
     private func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: nil) }
 
     /// A session with its live preview built, not on screen.
-    private func preparedSession() async throws -> NativeEditorSession {
-        let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+    private func preparedSession(_ source: URL? = nil) async throws -> NativeEditorSession {
+        let file = try source ?? XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
         let session = NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
                                           operations: LocalEditorOperations())
         await session.prepareFixtureSourcePreview(url: file)
