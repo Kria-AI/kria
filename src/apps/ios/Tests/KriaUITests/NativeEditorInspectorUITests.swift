@@ -1910,6 +1910,11 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moved, object: textObject)], timeout: 3), .completed)
         XCTAssertLessThan(textObject.frame.midX, initialCenter.x - 15)
         XCTAssertLessThan(textObject.frame.midY, initialCenter.y - 20)
+        // KRI-1954: the released text stays where it was dropped until the preview has redrawn it there.
+        let keptUntilRedrawn = NSPredicate { _, _ in
+            (preview.value as? String ?? "").contains("textStillHolds:1;textStillReleasedBy:redrawn;")
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: keptUntilRedrawn, object: preview)], timeout: 15), .completed)
         func guideSamples() -> Int {
             let value = (preview.value as? String ?? "").components(separatedBy: ";")
                 .first(where: { $0.hasPrefix("dangerGuideSamples:") }) ?? ""

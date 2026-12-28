@@ -138,6 +138,11 @@ struct NativeVideoPreview: View {
     /// After a speaker gesture the moved still stays up until the preview has redrawn the speaker at its new place, so
     /// the release never flashes the old position (SF5).
     @State private var speakerStillHeld = false
+    /// The same for a text or caption gesture (KRI-1954): counts the holds, nil while nothing is held.
+    @State private var textStillHold: Int?
+    @State private var textStillHolds = 0
+    /// UI-test diagnostic: what ended the last hold ("redrawn" is the preview showing the edit).
+    @State private var textStillReleasedBy = "none"
     @GestureState private var directMoveGestureActive = false
     @GestureState private var directResizeGestureActive = false
     @Environment(\.scenePhase) private var previewScenePhase
@@ -312,7 +317,7 @@ struct NativeVideoPreview: View {
         #else
         let player = ""
         #endif
-        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewUpToDate:\(session.previewShowsCurrentEdit);seekFrameShown:\(session.previewShowsLastSeek);\(player)previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
+        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);textStillHolds:\(textStillHolds);textStillReleasedBy:\(textStillReleasedBy);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewUpToDate:\(session.previewShowsCurrentEdit);seekFrameShown:\(session.previewShowsLastSeek);\(player)previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
     }
 
     /// `id=x,y,scale` per picture, `*` after one the creator placed by hand; only for the picture-placement fixture.
@@ -510,6 +515,29 @@ struct NativeVideoPreview: View {
         liveMediaBox = nil
     }
 
+    /// Keeps the released text (still and box) where it was dropped until the preview shows the edit. False when there is
+    /// nothing to wait for: no move, or no live preview that will redraw it.
+    private func holdTextStill() -> Bool {
+        guard liveText.isActive, !liveText.isIdentity, session.hasSourcePreview, !session.previewShowsCurrentEdit else { return false }
+        textStillHolds += 1
+        textStillHold = textStillHolds
+        return true
+    }
+
+    private func releaseTextStill(_ reason: String) {
+        guard textStillHold != nil else { return }
+        textStillHold = nil
+        textStillReleasedBy = reason
+        clearLiveText()
+    }
+
+    private func clearLiveText() {
+        liveCaption = nil
+        liveTextBaseline = nil
+        liveText.reset()
+        liveTextFrame = nil
+    }
+
     /// Starts a picture-card gesture on the still prepared for it (a still held from the last gesture is dropped first:
     /// it was cut before that move and would jump).
     private func beginMediaStill(_ object: NativeEditorPreviewObject) {
@@ -705,6 +733,8 @@ struct NativeVideoPreview: View {
     private func handleDirectMoveChanged(_ value: DragGesture.Value, in size: CGSize) {
         guard directResizeObjectID == nil else { return }
         if directMoveObjectID == nil {
+            // A still held from the last gesture was cut before that move and would jump.
+            releaseTextStill("gesture")
             textAlignmentFeedback.reset()
             textAlignmentHaptic.prepare()
             if let selection = session.selection,
@@ -879,7 +909,6 @@ struct NativeVideoPreview: View {
         let committedMedia = pendingMediaCommit != nil
         pendingMediaCommit?()
         pendingMediaCommit = nil
-        liveCaption = nil
         captionCornerActive = false
         dangerBaseline = nil
         directMoveObjectID = nil
@@ -908,15 +937,13 @@ struct NativeVideoPreview: View {
         speakerGestureSelection = nil
         speakerCornerStartWidth = nil
         speakerSnapX = false; speakerSnapY = false
-        liveTextBaseline = nil
-        liveText.reset()
-        liveTextFrame = nil
         // liveTextSampleCount is a UI-test diagnostic: "did the immediate text
         // layer render during a manipulation," read from the accessibility
         // value right after gesture end. Resetting it here raced XCUITest's
         // synchronous read and always lost. It's otherwise unused, so it stays
         // monotonic like it was before settleDirectManipulation() existed.
         if session.isDirectManipulating { session.endDirectManipulation() }
+        if !holdTextStill() { clearLiveText() }
     }
 
     private func directResizeGesture(in size: CGSize) -> some Gesture {
@@ -926,6 +953,7 @@ struct NativeVideoPreview: View {
                 defer { recordDangerGuideSample(in: size) }
                 dragClock.lastChange = Date()
                 if directResizeObjectID == nil {
+                    releaseTextStill("gesture")
                     guard let selection = session.selection,
                           let object = objects.first(where: { $0.item.selection == selection }),
                           scaleHandler(for: object) != nil else { return }
@@ -1269,6 +1297,7 @@ struct NativeVideoPreview: View {
                         NativePreviewDangerGuide(canvas: proxy.size,
                             edges: NativePreviewDangerZones.overlaps(frame: footprint.frame(in: proxy.size),
                                 rotation: footprint.rotation, canvas: proxy.size),
+                            objectMidY: footprint.frame(in: proxy.size).midY,
                             followsFace: speakerGestureBaseline != nil && liveMediaFrame?.face != nil)
                     }
                     if speakerGestureBaseline != nil || directMoveObjectID != nil {
@@ -1483,12 +1512,15 @@ struct NativeVideoPreview: View {
             if still != nil, speakerStillHeld, liveMediaBox != nil, !session.isDirectManipulating { releaseSpeakerStill() }
         }
         .onChange(of: session.document.speakerBackground) { _, _ in if !session.isDirectManipulating { releaseSpeakerStill() } }
-        .onChange(of: session.isPlaying) { _, playing in if playing { releaseSpeakerStill() } }
-        .onChange(of: session.scrubPreviewFrame) { _, _ in
-            if !session.isDirectManipulating {
-                liveTextBaseline = nil; liveTextFrame = nil
-                liveText.reset()
-            }
+        .onChange(of: session.isPlaying) { _, playing in if playing { releaseSpeakerStill(); releaseTextStill("playing") } }
+        .onChange(of: session.previewShowsCurrentEdit) { _, shown in if shown { releaseTextStill("redrawn") } }
+        .onChange(of: session.sourcePreviewState.isFailure) { _, failed in if failed { releaseTextStill("failed") } }
+        .onChange(of: clock.currentTime) { _, _ in releaseTextStill("seek") }
+        .task(id: textStillHold) {
+            // The preview never answered: show what it has rather than a still nobody will replace.
+            guard textStillHold != nil else { return }
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { releaseTextStill("timeout") }
         }
     }
 }

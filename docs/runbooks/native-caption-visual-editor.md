@@ -66,7 +66,11 @@ Picture cards (pip overlays and media visual blocks) follow the same rule: the
 live still and the selection box follow the finger, the document is written
 once on release, and the moved still stays up until the rebuilt preview draws
 the card in its new place. Every corner handle resizes; it also rotates where
-the edit allows rotation.
+the edit allows rotation. A released title or caption stays up the same way,
+until `previewShowsCurrentEdit` says the preview has drawn the edit (KRI-1954).
+
+The safe-zone guide's message sits inside the guide lines, on the half of the
+picture away from the dragged object, so it covers neither (KRI-1953).
 
 Position buttons measure caption blocks against `NativePreviewDangerZones`.
 If a caption is too large for the safe area, the inspector asks for a smaller
