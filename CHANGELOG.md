@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.142.0] - 2026-12-28
+
+### Changed
+- fix(api): frame rounding no longer refuses a lip-sync Save (KRI-1947) (#2963) <!-- release-pr: 2963 -->
+
 ## [0.92.141.0] - 2026-12-28
 
 ### Changed
