@@ -183,6 +183,19 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
             return
         }
+        // `KRIA_CHAT_UNDO_LOST=late` (KRI-1862): Undo is applied at once but its request fails only 15 s later (a timeout),
+        // after a refresh has already brought the card.
+        if request.httpMethod == "POST", request.url?.pathComponents.contains("hidden-plans") == true,
+           ProcessInfo.processInfo.environment["KRIA_CHAT_UNDO_LOST"] == "late" {
+            _ = CreationChatFixture.shared.respond(buffered ?? request)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            }
+            delayedResponse = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: work)
+            return
+        }
         if PerfFixture.isFullProjectionRead(request) {
             Perf.mark("fixture.full.arrived")
             PerfCounters.shared.setOnce("fixture fullDelayMS", Int(PerfFixture.delay(for: request) * 1000))

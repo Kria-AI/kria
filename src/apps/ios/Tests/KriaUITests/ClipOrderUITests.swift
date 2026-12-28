@@ -540,8 +540,7 @@ final class ClipOrderUITests: XCTestCase {
         XCTAssertTrue(undo.exists)
         XCTAssertEqual(undo.label, "Undo")
         attach(app, "Plan hidden with Undo")
-        bringIntoView(undo, in: app)
-        undo.tap()
+        tapUndo(in: app)
         XCTAssertTrue(stage.waitForExistence(timeout: 20), "Undo brings the create card back")
         XCTAssertTrue(app.buttons["Create this video"].waitForExistence(timeout: 5), "with its button to make the video")
         XCTAssertTrue(wait("exists == false", on: hidden, timeout: 5), "and the line goes")
@@ -569,9 +568,7 @@ final class ClipOrderUITests: XCTestCase {
         let hidden = element(app, "plan-hidden")
         XCTAssertTrue(hidden.waitForExistence(timeout: 20), "the reopened chat still offers the hidden plan")
         attach(app, "Plan hidden after reopening the chat")
-        let undo = app.buttons["plan-hidden-undo"]
-        bringIntoView(undo, in: app)
-        undo.tap()
+        tapUndo(in: app)
         XCTAssertTrue(element(app, "direction-stage").waitForExistence(timeout: 20), "Undo brings the create card back")
         XCTAssertTrue(app.buttons["Create this video"].waitForExistence(timeout: 5))
         XCTAssertTrue(wait("exists == false", on: hidden, timeout: 5))
@@ -583,11 +580,12 @@ final class ClipOrderUITests: XCTestCase {
         let app = launch(mode: "reissue", extra: ["KRIA_CHAT_UNDO_LOST": "1"])
         let hidden = hidePlan(in: app)
         let undo = app.buttons["plan-hidden-undo"]
-        bringIntoView(undo, in: app)
-        undo.tap()
+        tapUndo(in: app)
+        // The card adds the reason after this sentence, so match its start.
+        let notBack = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Kria couldn’t bring the plan back. Try again.")).firstMatch
         let stage = element(app, "direction-stage")
         if !stage.waitForExistence(timeout: 10) {
-            XCTAssertTrue(app.staticTexts["Kria couldn’t bring the plan back. Try again."].waitForExistence(timeout: 10),
+            XCTAssertTrue(notBack.waitForExistence(timeout: 10),
                           "a lost answer says so, and Undo stays")
             attach(app, "Undo answer lost")
             XCTAssertTrue(wait("enabled == true", on: undo, timeout: 10))
@@ -600,7 +598,49 @@ final class ClipOrderUITests: XCTestCase {
         // `direction-stage` is on the card's container, so SwiftUI also gives it to each control inside: count the card's own
         // button instead, of which each create card has exactly one.
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "Create this video")).count, 1, "one card, not two")
+        XCTAssertTrue(notBack.waitForNonExistence(timeout: 5),
+                      "the card is back, so nothing on screen may still say it could not come back")
         attach(app, "The create card is back after a lost Undo answer")
+    }
+
+    /// KRI-1862 self-review: Undo's request can fail long after a refresh has brought the card back (a timeout). The card
+    /// is there, so nothing may say it could not come back.
+    func testAnUndoThatFailsAfterTheCardIsBackSaysNothing() {
+        let app = launch(mode: "reissue", extra: ["KRIA_CHAT_UNDO_LOST": "late"])
+        let hidden = hidePlan(in: app)
+        tapUndo(in: app)
+        XCTAssertTrue(element(app, "direction-stage").waitForExistence(timeout: 14), "a refresh brings the card while Undo waits")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Kria couldn’t bring the plan back.")).firstMatch
+            .waitForExistence(timeout: 16), "the late failure has nothing left to say")
+        XCTAssertFalse(hidden.exists)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "Create this video")).count, 1)
+    }
+
+    /// KRI-1862 self-review: a new message asks past the hidden plan, so the line goes with Send. A refresh that runs while
+    /// the message still has no answer must not bring its Undo back: the server would refuse it.
+    func testANewMessageTakesThePlanHiddenLineAwayForGood() {
+        let app = launch(mode: "reissue", extra: ["KRIA_CHAT_SEND_DELAY": "12"])
+        let hidden = hidePlan(in: app)
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("Make it slower")
+        let send = app.buttons["Send message"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        send.tap()
+        XCTAssertTrue(wait("exists == false", on: hidden, timeout: 3), "the line goes with Send")
+        // An idle chat refreshes at most 8 s apart, so at least one refresh falls inside this window, before the answer.
+        XCTAssertFalse(hidden.waitForExistence(timeout: 10), "a refresh before the answer must not bring Undo back")
+        XCTAssertTrue(element(app, "direction-stage").waitForExistence(timeout: 20), "the message gets its own create card")
+        XCTAssertFalse(hidden.exists)
+    }
+
+    /// Undo waits for the deny to finish its refresh (it is off for that moment), so wait for it before the tap.
+    private func tapUndo(in app: XCUIApplication) {
+        let undo = app.buttons["plan-hidden-undo"]
+        bringIntoView(undo, in: app)
+        XCTAssertTrue(wait("enabled == true", on: undo, timeout: 10))
+        undo.tap()
     }
 
     @discardableResult
