@@ -14,7 +14,13 @@ import XCTest
 /// 4. the chat reads the edit at the same moment, and its read takes over;
 /// 5. text being typed, or a drag, holds the document;
 /// 6. the chat's edit belongs to another video of the project, which has still to load;
-/// 7. the chat's edit can no longer be read (the chat runtime was switched off).
+/// 7. the chat's edit can no longer be read (the chat runtime was switched off);
+/// 8. there is no chat to read: the video was opened without one.
+/// And in the wait itself, each found in review and written before its code:
+/// 9. the creator goes to another project, signs in as someone else or closes the panel while Kria waits. A card with the
+///    same id there is not the one she asked for;
+/// 10. what Kria waits for (a Save, a read) goes on after that. The wait has to end with the question, not with the Save;
+/// 11. what Kria waits for never ends. The creator gets an answer all the same, and the next Open works.
 /// And what has to stay: a scene the creator took out, or one the chat's edit no longer has, can be added again.
 @MainActor
 final class PlacedCardTests: XCTestCase {
@@ -64,6 +70,13 @@ final class PlacedCardTests: XCTestCase {
     private func settle(_ condition: () -> Bool) async -> Bool {
         for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
         return condition()
+    }
+
+    /// An answer within two seconds, while what `placedCard` waited for still goes on.
+    private func assertUnreadSoon(_ message: String, file: StaticString = #filePath, line: UInt = #line,
+                                  _ found: () -> NativeEditorSession.PlacedCard?) async {
+        for _ in 0..<200 where found() == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(found(), .unread, message, file: file, line: line)
     }
 
     func testAPlacedCardTheEditorHadNotReadIsShown() async throws {
@@ -154,6 +167,112 @@ final class PlacedCardTests: XCTestCase {
         fake.draftError = .requestFailed(status: 404, detail: RequestFailureDetail(nil, code: "kria_runtime_unavailable"))
         let found = await session.placedCard(Self.card)
         XCTAssertEqual(found, .unread)
+    }
+
+    // 8
+    func testACardOfAVideoOpenedWithoutAChatIsNotGone() async throws {
+        let fake = EditorCommitSpy(draftSnapshot: Self.draft(), openReceipt: OpenInEditorResponse(planItemID: "item", variantID: "initial"),
+                                   authoritativeVariant: Self.variant())
+        let session = NativeEditorSession()
+        await session.load(libraryJobID: Self.jobID, api: fake)
+        session.refreshRetryDelays = [.milliseconds(30), .milliseconds(60)]
+        XCTAssertEqual(session.loadState, .loaded)
+        let found = await session.placedCard(Self.card)
+        XCTAssertEqual(fake.draftCallCount, 0, "there is no chat to read")
+        XCTAssertEqual(found, .unread)
+    }
+
+    // 9
+    func testACardOfAnotherProjectOrAccountIsNotShown() async throws {
+        for change in ["project", "account"] {
+            let (session, fake) = await opened()
+            session.refreshRetryDelays = [.milliseconds(400), .milliseconds(400)]
+            fake.draftError = .offline
+            let first = fake.draftCallCount
+            let opening = Task { await session.placedCard(Self.card) }
+            let refused = await settle { fake.draftCallCount > first }
+            XCTAssertTrue(refused)
+            // Before the next try she is somewhere else, where the same id is in the video.
+            fake.draftError = nil
+            if change == "project" { await session.load(api: fake, threadID: UUID()) } else {
+                fake.mediaLibraryOwner = "someone else"
+                await session.synchronizePromptRevision()
+            }
+            XCTAssertTrue(session.timelineItems.contains { $0.id == Self.card }, change)
+            let found = await opening.value
+            XCTAssertEqual(found, .unread, change)
+        }
+    }
+
+    // 9
+    func testAPanelThatIsClosedGetsNoCard() async throws {
+        let (session, _) = await opened()
+        assertShown(await session.placedCard(Self.card), "it is in the video")
+        let opening = Task { await session.placedCard(Self.card) }
+        opening.cancel()
+        let found = await opening.value
+        XCTAssertEqual(found, .unread)
+    }
+
+    // 10
+    func testTheWaitForASaveEndsWithTheProjectItWasFor() async throws {
+        for change in ["project", "account", "closed"] {
+            let (session, fake) = await opened()
+            session.setClipTiming(clipID: "s1", durationS: 5)
+            fake.suspendNextCommit = true
+            let saving = Task { await session.save() }
+            let held = await settle { fake.commitIsSuspended }
+            XCTAssertTrue(held)
+            var found: NativeEditorSession.PlacedCard?
+            let opening = Task { found = await session.placedCard(Self.card) }
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertNil(found, "it waits for the Save")
+            switch change {
+            case "project":
+                let other = EditorCommitSpy(draftSnapshot: Self.draft(placed: false, revision: 1), authoritativeVariant: Self.variant())
+                other.suspendNextDraft = true // the other project takes its time too
+                let loading = Task { await session.load(api: other, threadID: UUID()) }
+                let asked = await settle { other.draftIsSuspended }
+                XCTAssertTrue(asked)
+                await assertUnreadSoon(change) { found }
+                other.resumeDraft()
+                await loading.value
+            case "account":
+                fake.mediaLibraryOwner = "someone else"
+                await assertUnreadSoon(change) { found }
+            default:
+                opening.cancel()
+                await assertUnreadSoon(change) { found }
+            }
+            fake.resumeCommit()
+            await saving.value
+            await opening.value
+        }
+    }
+
+    // 11
+    func testNothingKeepsOpenWaitingForever() async throws {
+        for busy in ["a Save", "a read"] {
+            let (session, fake) = await opened()
+            session.placedCardBound = .milliseconds(300)
+            var saving: Task<Void, Never>?
+            if busy == "a Save" {
+                session.setClipTiming(clipID: "s1", durationS: 5)
+                fake.suspendNextCommit = true
+                saving = Task { await session.save() }
+            } else { fake.suspendNextDraft = true }
+            var found: NativeEditorSession.PlacedCard?
+            let opening = Task { found = await session.placedCard(Self.card) }
+            let held = await settle { fake.commitIsSuspended || fake.draftIsSuspended }
+            XCTAssertTrue(held, busy)
+            await assertUnreadSoon(busy) { found }
+            // It ends after all, and Open is tapped again.
+            if saving == nil { fake.resumeDraft() } else { fake.resumeCommit() }
+            await saving?.value
+            await opening.value
+            session.placedCardBound = .seconds(30)
+            assertShown(await session.placedCard(Self.card), "\(busy): the next Open shows it")
+        }
     }
 
     func testACardTheChatsEditNoLongerHasCanBeAddedAgain() async throws {
