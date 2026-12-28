@@ -14,6 +14,7 @@ struct ResearchSelectionCard: View {
     @State private var opened: ResearchPreview.Source?
     /// The server's reason (or the stale notice) is only true for the pick as it was: any tick hides it.
     @State private var pickChanged = false
+    @Environment(\.chatRowsReturn) private var rowsReturn
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(question: ResearchSelectionQuestion, phase: AskPhase<ResearchSelectionLabel.Receipt>, isBusy: Bool = false,
@@ -52,9 +53,10 @@ struct ResearchSelectionCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("research-selection-card")
         .keepsChatDraft($ticked, "\(question.selectionID)/facts")
-        .sensoryFeedback(.selection, trigger: ticked)
+        .keepsChatDraft($pickChanged, "\(question.selectionID)/facts-changed")
+        .sensoryFeedback(.selection, trigger: ticked) { _, _ in !rowsReturn }
         .onChange(of: phase) { _, _ in pickChanged = false }
-        .onChange(of: ticked) { _, _ in pickChanged = true }
+        .onChange(of: ticked) { _, _ in if !rowsReturn { pickChanged = true } }
         .sheet(item: $opened) { source in
             ResearchSourceSafariView(url: source.url).ignoresSafeArea()
         }

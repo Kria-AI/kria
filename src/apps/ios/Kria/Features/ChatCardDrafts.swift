@@ -15,7 +15,11 @@ import SwiftUI
     func listIsBuiltAgain() { returning = kept }
 
     /// Once: a card that is drawn again later must not undo a newer pick.
-    func take<Value>(_ key: String, as type: Value.Type) -> Value? { returning.removeValue(forKey: key) as? Value }
+    func take<Value>(_ key: String, as type: Value.Type) -> Value? {
+        // Not one line: a missing draft cast to an Optional `Value` succeeds, and would empty that card.
+        guard let draft = returning.removeValue(forKey: key) else { return nil }
+        return draft as? Value
+    }
 }
 
 extension EnvironmentValues {

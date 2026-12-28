@@ -2289,6 +2289,9 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("approval_approved", payload: ["approval_id": approvalID, "turn_id": approved?["turn_id"] as? String ?? id, "render_dispatched": false])
                 approvalDispatches[id] = 0
                 planTurnIDs[id] = approved?["turn_id"] as? String ?? id
+                if ProcessInfo.processInfo.environment["KRIA_CHAT_SPEECH_CLEANUP"] == "requested" {
+                    append("assistant_response", text: "Got it. cleanup[\(body["speech_cleanup_choice"] ?? "")]")
+                }
             } else if parts.last == "approve" {
                 if let mismatch = renderShapeMismatch(body) { return response(["detail": mismatch], status: 422) }
                 let approved = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
@@ -2528,12 +2531,14 @@ final class CreationChatFixture: @unchecked Sendable {
 
     /// `KRIA_CHAT_SPEECH_CLEANUP=choice`: the speech check is ready and the creator must choose "Clean up speech
     /// and create" or "Keep original speech and create" on the pending approval card (the tall card a real
-    /// subtitled project shows). Gone once a job exists, like the server's projection.
+    /// subtitled project shows). `=requested`: the creator asked for the cleanup in chat, so the card has a switch that
+    /// starts on, and the reply to "Create" echoes the choice. Gone once a job exists, like the server's projection.
     private func withSpeechCleanup(_ thread: [String: Any]) -> [String: Any] {
-        guard ProcessInfo.processInfo.environment["KRIA_CHAT_SPEECH_CLEANUP"] == "choice", thread["active_job_id"] == nil else { return thread }
+        guard let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_SPEECH_CLEANUP"], ["choice", "requested"].contains(mode),
+              thread["active_job_id"] == nil else { return thread }
         var result = thread
         result["speech_cleanup"] = [
-            "applicable": true, "requires_choice": true,
+            "applicable": true, "requires_choice": true, "requested_in_chat": mode == "requested",
             "analysis": ["id": "cccccccc-cccc-cccc-cccc-cccccccccccc", "status": "ready", "candidate_count": 13,
                          "estimated_removed_ms": 8765, "category_counts": ["filler_sounds": 9, "long_pauses": 4, "retakes": 0]],
         ] as [String: Any]

@@ -49,13 +49,52 @@ final class ChatCardDraftUITests: XCTestCase {
 
     func testAnAnswerThatCouldNotBeSent() {
         let app = ask(["KRIA_CHAT_CHOICE_QUESTION": "refuse-first"], card: "choice-card")
-        reveal(app.buttons["choice-option-bowling"], in: app).tap()
+        reveal(app.buttons["choice-option-chronological"], in: app).tap()
         XCTAssertTrue(app.buttons["answer-try-again"].waitForExistence(timeout: 15), "precondition: the first answer is refused")
 
         loseTheRows(app, card: "choice-card")
         XCTAssertTrue(element(app, "answer-send-failed").exists, "the card still says so")
         reveal(app.buttons["answer-try-again"], in: app).tap()
-        assertReceived(app, "choice[bowling]")
+        assertReceived(app, "choice[chronological]")
+    }
+
+    func testALookOverMyClipThatCouldNotBeSent() { aStyle("KRI1660IntroLookMontage.json") }
+
+    func testATextStyleThatCouldNotBeSent() { aStyle("KRI1582DesignPicker.json") }
+
+    /// A tapped still is sent at once, so what is there to lose is a send that was refused.
+    private func aStyle(_ fixture: String) {
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/\(fixture)").path
+        let app = ask(["KRIA_CHAT_DESIGN_PICKER": "1", "KRIA_CHAT_DESIGN_PICKER_FIXTURE": path, "KRIA_EDITOR_FIXTURE": "1",
+                       "KRIA_CHAT_CHOICE_QUESTION": "refuse-first"], card: "choice-card")
+        let still = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'choice-option-'")).element(boundBy: 1)
+        XCTAssertTrue(still.waitForExistence(timeout: 10))
+        let id = still.identifier
+        reveal(still, in: app).tap()
+        XCTAssertTrue(app.buttons["answer-try-again"].waitForExistence(timeout: 15), "precondition: the first answer is refused")
+
+        loseTheRows(app, card: "choice-card")
+        XCTAssertTrue(element(app, "answer-send-failed").exists, "the card still says so")
+        XCTAssertTrue(app.buttons[id].isSelected, "with the same one selected")
+        reveal(app.buttons["answer-try-again"], in: app).tap()
+        assertReceived(app, "design[\(id.dropFirst("choice-option-".count))]")
+    }
+
+    /// The switch starts on. Lost, "Create" would cut speech the creator had decided to keep.
+    func testSpeechCleanUpSwitchedOff() {
+        let app = ask(["KRIA_CHAT_SPEECH_CLEANUP": "requested"], card: nil)
+        // The card gives its own identifier to everything inside it, so these are found by their words.
+        let cleanUp = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Clean up speech'")).firstMatch
+        XCTAssertTrue(cleanUp.waitForExistence(timeout: 20))
+        XCTAssertEqual(cleanUp.value as? String, "1", "precondition: on, as asked in the chat")
+        reveal(cleanUp, in: app).coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertEqual(cleanUp.value as? String, "0", "precondition")
+
+        loseTheRows(app, cleanUp)
+        XCTAssertEqual(cleanUp.value as? String, "0")
+        reveal(app.buttons["Create this video"], in: app).tap()
+        assertReceived(app, "cleanup[keep_original]")
     }
 
     func testKeptFacts() {
@@ -195,7 +234,9 @@ final class ChatCardDraftUITests: XCTestCase {
     }
 
     /// Takes the rows away and waits for the new list. Nothing may be sent by it.
-    private func loseTheRows(_ app: XCUIApplication, card: String) {
+    private func loseTheRows(_ app: XCUIApplication, card: String) { loseTheRows(app, element(app, card)) }
+
+    private func loseTheRows(_ app: XCUIApplication, _ card: XCUIElement) {
         Thread.sleep(forTimeInterval: 1)
         attach(app, "before")
         let before = counters(app)
@@ -203,8 +244,8 @@ final class ChatCardDraftUITests: XCTestCase {
         XCTAssertEqual(before["chat.listRebuilt"] ?? 0, 0, "precondition: a healthy chat")
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              CFNotificationName("com.kria.app.test.lose-chat-rows" as CFString), nil, nil, true)
-        XCTAssertTrue(element(app, card).waitForNonExistence(timeout: 5), "precondition: the card went with the rows")
-        XCTAssertTrue(element(app, card).waitForExistence(timeout: 20), "the list is built again, with the card")
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5), "precondition: the card went with the rows")
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "the list is built again, with the card")
         Thread.sleep(forTimeInterval: 1.5)
         attach(app, "built again")
         let after = counters(app)

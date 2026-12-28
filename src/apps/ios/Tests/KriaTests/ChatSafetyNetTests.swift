@@ -163,6 +163,14 @@ final class ChatSafetyNetTests: XCTestCase {
         XCTAssertNil(drafts.take("question-1/clips", as: [String].self), "a newer pick is not undone when its card is drawn again")
     }
 
+    /// FM42, for a card whose state can be empty (`SongRangeDraft?`): "nothing kept" must not read as "kept empty".
+    func testACardIsNotEmptiedWhenNothingWasKeptForIt() async throws {
+        let model = PickModel()
+        model.maybe = "0:40"
+        try await present(MaybeCard(model: model).environment(\.chatCardDrafts, ChatCardDrafts()))
+        XCTAssertEqual(model.maybe, "0:40")
+    }
+
     /// FM44.
     func testAnAnswerBeingSentIsNotKept() async throws {
         let model = PickModel(), drafts = ChatCardDrafts()
@@ -175,7 +183,12 @@ final class ChatSafetyNetTests: XCTestCase {
         XCTAssertEqual(drafts.take("question/pick", as: String.self), "blue")
     }
 
-    @Observable final class PickModel { var pick = "" }
+    @Observable final class PickModel { var pick = ""; var maybe: String? }
+
+    private struct MaybeCard: View {
+        @Bindable var model: PickModel
+        var body: some View { Text(model.maybe ?? "").keepsChatDraft($model.maybe, "question/maybe") }
+    }
 
     private struct PickCard: View {
         @Bindable var model: PickModel

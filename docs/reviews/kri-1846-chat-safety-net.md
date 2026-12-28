@@ -44,10 +44,10 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM38 | Looking at the layers costs time in a long chat | `testLookingAtALongChatIsQuick` (400 rows: 0.25 to 0.8 ms on a Mac simulator) |
 | FM39 | The rebuild closes a sheet a card has opened | With a sheet open nothing is built again (`testAChatNobodyCanSeeIsLeftAlone`, `testAChatThatWentWhiteBehindASheetIsBuiltAgainWhenTheSheetCloses`) |
 | FM40 | A closed chat goes on being watched, and keeps its memory | `testAClosedChatIsWatchedAgainOnlyWhenItIsBack` |
-| FM41 | What was picked or typed inside a card and not sent yet is gone afterwards | `ChatCardDraftUITests`, one test for each card that holds such an answer: the rows are taken away, the answer is still there, and it is what the server then receives. A scene's words live outside the list: `testWordsInAnOpenSceneSurviveTheNewList` |
-| FM42 | A kept answer comes back where it does not belong: in a chat that was never built again, a second time over a newer pick when its card is scrolled away and back, or in another question | `testACardsAnswerComesBackOnceAndOnlyAfterTheListIsBuiltAgain` |
+| FM41 | What was picked or typed inside a card and not sent yet is gone afterwards | `ChatCardDraftUITests`, one test for each card that holds such an answer, down to the "Clean up speech" switch: the rows are taken away, the answer is still there, and it is what the server then receives. A scene's words live outside the list: `testWordsInAnOpenSceneSurviveTheNewList` |
+| FM42 | A kept answer comes back where it does not belong: in a chat that was never built again, a second time over a newer pick when its card is scrolled away and back, or in another question | `testACardsAnswerComesBackOnceAndOnlyAfterTheListIsBuiltAgain`, `testACardIsNotEmptiedWhenNothingWasKeptForIt` |
 | FM43 | Putting an answer back sends it, or sends it twice | `ChatCardDraftUITests`: no request but reads until the creator taps, then one |
-| FM44 | An answer whose send is under way comes back as "sending" and its card stays locked | Not kept while it is being sent (`testAnAnswerBeingSentIsNotKept`) |
+| FM44 | An answer whose send is under way comes back as "sending" and its card stays locked | Not kept while it is being sent (`testAnAnswerBeingSentIsNotKept`). **Accepted:** if that send then fails, the options can be tapped again, but there may be no "Try again" line |
 | FM45 | The keyboard is on a card's field when the rows go | **Accepted:** the words come back, the keyboard is down and the next tap brings it back |
 
 FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version, FM41 to FM45 from the

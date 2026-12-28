@@ -119,6 +119,7 @@ private struct MomentOrderActiveCard: View {
     @State private var picking: PickTarget?
     /// The server's reason (or the stale notice) is only true for the list as it was: any change hides it.
     @State private var noticeSeen = false
+    @Environment(\.chatRowsReturn) private var rowsReturn
     /// The row being dragged by its handle, how far it has moved, and each row's measured height.
     @State private var draggingKey: String?
     @State private var dragOffset: CGFloat = 0
@@ -167,8 +168,9 @@ private struct MomentOrderActiveCard: View {
         .excludesDrawerGesture()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("moment-order-card")
+        .keepsChatDraft($noticeSeen, "\(question.questionID)/moments-notice-seen")
         .onChange(of: phase) { _, _ in noticeSeen = false }
-        .onChange(of: draft) { _, _ in noticeSeen = true }
+        .onChange(of: draft) { _, _ in if !rowsReturn { noticeSeen = true } }
         .sheet(item: $picking) { target in
             if let url = localURL {
                 MomentWindowSheet(url: url, takeDuration: question.durationS, strings: strings,
