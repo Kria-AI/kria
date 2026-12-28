@@ -42,10 +42,16 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM36 | The new layout is worse than the old one: "Latest", "View question", new replies, long chats, a tall card at the end | The layout is the usual one. `testTheListTheSafetyNetBuildsWorksInALongChat`: the jump to a question, "Latest" and a send after a rebuild |
 | FM37 | UIKit draws rows in a way the probe does not see (another iOS version), and every chat is rebuilt | `testTheProbeSeesRowsOnlyWhereTheyArePainted` (each kind of thing a row is made of) on the iOS it runs on, `testAProbeThatHasNeverSeenARowIsNotBelieved`. If SwiftUI counts no row either, the list is still built again, once |
 | FM38 | Looking at the layers costs time in a long chat | `testLookingAtALongChatIsQuick` (400 rows: 0.25 to 0.8 ms on a Mac simulator) |
-| FM39 | The rebuild closes a sheet a card has opened, or drops answers picked in a card but not sent | With a sheet open nothing is built again. **Accepted:** what was picked or typed inside a card and not sent yet is lost (choices and their own words, a joke being changed, the order of moments, a song range), in a chat whose cards could not be seen |
+| FM39 | The rebuild closes a sheet a card has opened | With a sheet open nothing is built again (`testAChatNobodyCanSeeIsLeftAlone`, `testAChatThatWentWhiteBehindASheetIsBuiltAgainWhenTheSheetCloses`) |
 | FM40 | A closed chat goes on being watched, and keeps its memory | `testAClosedChatIsWatchedAgainOnlyWhenItIsBack` |
+| FM41 | What was picked or typed inside a card and not sent yet is gone afterwards | `ChatCardDraftUITests`, one test for each card that holds such an answer: the rows are taken away, the answer is still there, and it is what the server then receives. A scene's words live outside the list: `testWordsInAnOpenSceneSurviveTheNewList` |
+| FM42 | A kept answer comes back where it does not belong: in a chat that was never built again, a second time over a newer pick when its card is scrolled away and back, or in another question | `testACardsAnswerComesBackOnceAndOnlyAfterTheListIsBuiltAgain` |
+| FM43 | Putting an answer back sends it, or sends it twice | `ChatCardDraftUITests`: no request but reads until the creator taps, then one |
+| FM44 | An answer whose send is under way comes back as "sending" and its card stays locked | Not kept while it is being sent (`testAnAnswerBeingSentIsNotKept`) |
+| FM45 | The keyboard is on a card's field when the rows go | **Accepted:** the words come back, the keyboard is down and the next tap brings it back |
 
-FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version.
+FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version, FM41 to FM45 from the
+review of #2965: the first version dropped what cards held.
 
 **Known limits.** A card in the paper's own color, or a row that reaches a little into the room, counts as painted
 although the creator sees white. A chat with one row drawn and the rest missing is not noticed. Rows that vanish behind a sheet while SwiftUI still counts

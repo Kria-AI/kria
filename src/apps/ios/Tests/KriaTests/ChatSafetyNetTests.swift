@@ -149,6 +149,39 @@ final class ChatSafetyNetTests: XCTestCase {
         scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
     }
 
+    // MARK: What a card holds (each card in the whole app: ChatCardDraftUITests)
+
+    /// FM42.
+    func testACardsAnswerComesBackOnceAndOnlyAfterTheListIsBuiltAgain() {
+        let drafts = ChatCardDrafts()
+        drafts.keep(["a", "b"], as: "question-1/clips")
+        XCTAssertNil(drafts.take("question-1/clips", as: [String].self), "a card that is only scrolled back takes nothing")
+        drafts.listIsBuiltAgain()
+        XCTAssertNil(drafts.take("question-2/clips", as: [String].self), "another question has its own")
+        XCTAssertEqual(drafts.take("question-1/clips", as: [String].self), ["a", "b"])
+        drafts.keep(["c"], as: "question-1/clips")
+        XCTAssertNil(drafts.take("question-1/clips", as: [String].self), "a newer pick is not undone when its card is drawn again")
+    }
+
+    /// FM44.
+    func testAnAnswerBeingSentIsNotKept() async throws {
+        let model = PickModel(), drafts = ChatCardDrafts()
+        try await present(PickCard(model: model).environment(\.chatCardDrafts, drafts))
+        model.pick = "blue"
+        try await Task.sleep(for: .milliseconds(200))
+        model.pick = "sending blue"
+        try await Task.sleep(for: .milliseconds(200))
+        drafts.listIsBuiltAgain()
+        XCTAssertEqual(drafts.take("question/pick", as: String.self), "blue")
+    }
+
+    @Observable final class PickModel { var pick = "" }
+
+    private struct PickCard: View {
+        @Bindable var model: PickModel
+        var body: some View { Text(model.pick).keepsChatDraft($model.pick, "question/pick") { !$0.hasPrefix("sending") } }
+    }
+
     // MARK: It leaves other chats alone
 
     /// FM37: on an iOS whose rows the probe has never recognised, its "nothing" starts nothing, and the log says so.

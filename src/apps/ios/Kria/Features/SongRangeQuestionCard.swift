@@ -95,6 +95,7 @@ private struct SongRangeActiveCard: View {
         .excludesDrawerGesture()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("song-range-card")
+        .keepsChatDraft($draft, "\(question.questionID)/range")
         .onChange(of: problem) { _, _ in problemSeen = false }
     }
 

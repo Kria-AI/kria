@@ -51,6 +51,7 @@ struct ResearchSelectionCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("research-selection-card")
+        .keepsChatDraft($ticked, "\(question.selectionID)/facts")
         .sensoryFeedback(.selection, trigger: ticked)
         .onChange(of: phase) { _, _ in pickChanged = false }
         .onChange(of: ticked) { _, _ in pickChanged = true }

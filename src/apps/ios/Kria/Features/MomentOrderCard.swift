@@ -101,6 +101,7 @@ struct MomentOrderCard: View {
         } else {
             MomentOrderActiveCard(question: question, projectID: projectID, strings: MomentOrderStrings(language),
                                   phase: phase, isSending: isBusy, draft: $draft, submit: submit)
+                .keepsChatDraft($draft, "\(question.questionID)/moments")
         }
     }
 }

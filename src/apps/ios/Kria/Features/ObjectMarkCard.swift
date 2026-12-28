@@ -111,6 +111,9 @@ private struct ObjectMarkActiveCard: View {
         .excludesDrawerGesture()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("object-mark-card")
+        .keepsChatDraft($mediaIndex, "\(question.questionID)/mark-clip")
+        .keepsChatDraft($time, "\(question.questionID)/mark-time")
+        .keepsChatDraft($rect, "\(question.questionID)/mark-box")
         .onChange(of: problem) { _, _ in problemSeen = false }
         .onChange(of: rect) { _, _ in problemSeen = true }
         .task(id: mediaID) { await loadDuration() }

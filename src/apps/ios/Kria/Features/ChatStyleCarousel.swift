@@ -86,6 +86,7 @@ struct ChatStyleCarousel: View {
                     .accessibilityIdentifier("answer-try-again")
             }
         }
+        .keepsChatDraft($pick, "\(question.questionID)/pick") { !$0.isSubmitting }
         .onChange(of: isSending) { wasSending, nowSending in
             guard wasSending, !nowSending, pick.isSubmitting else { return }
             pick.sendEnded()

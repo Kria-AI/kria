@@ -90,6 +90,8 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     /// KRI-1846: the scroll view and its list were made anew because they painted no row. Once for each time the chat is
     /// opened.
     @State private var isRebuilt = false
+    /// What the cards hold and has not been sent: a list made anew gives it back to them.
+    @State private var cardDrafts = ChatCardDrafts()
     /// Until the new list has settled: its rows are not new to the creator (`chatRowsReturn`).
     @State private var rowsReturn = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -238,6 +240,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         // screens tall). Only the transcripts with the newest rows' block are watched.
         .environment(\.chatVisibleRows, visibleRows)
         .environment(\.chatRowsReturn, rowsReturn)
+        .environment(\.chatCardDrafts, cardDrafts)
         .onAppear {
             blankWatch.start()
             visibleRows.watch { count in
@@ -437,6 +440,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         heightFollows.refill()
         rowsReturn = true
         visibleRows.forgetAll()
+        cardDrafts.listIsBuiltAgain()
         isRebuilt = true
         watchBlank { $0.paintsNothing = false }
     }
