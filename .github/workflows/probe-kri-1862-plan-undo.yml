@@ -1,0 +1,73 @@
+# Temporary probe for Kria-AI/kria#2918 (KRI-1862, "Plan hidden" with Undo). Lives only on probe/kri-1862-plan-undo; never merged.
+# PR CI runs only the smoke UI tests for a full selection, so this shows the PR's own UI tests on its exact head, on one Mac.
+name: Probe KRI-1862 plan hidden undo
+on:
+  push:
+    branches: [probe/kri-1862-plan-undo]
+concurrency:
+  group: probe-kri-1862-plan-undo
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - name: The tree under test is the PR head exactly (only the probe files differ)
+        env:
+          PR_HEAD: 5e8d2a9db104ff862614a6c79bc25d84c990726a
+        run: |
+          test "$(git rev-parse HEAD~1)" = "$PR_HEAD"
+          git diff --exit-code --stat "$PR_HEAD" HEAD -- . ':!.github/probe' ':!.github/workflows/probe-kri-1862-plan-undo.yml'
+          git diff --stat "$PR_HEAD" HEAD
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Start simulator boot early
+        run: |
+          mkdir -p test-results/ios
+          nohup env KRIA_IOS_TEST_MODE=boot bash scripts/ios/verify.sh > test-results/ios/early-boot.log 2>&1 &
+      - run: brew install xcodegen
+      - name: Identify Xcode cache
+        id: xcode-cache
+        run: |
+          echo "image=${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$({ xcode-select -p; xcodebuild -version; } | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Hash Xcode cache inputs
+        id: xcode-inputs
+        run: |
+          git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
+          echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore Xcode build data (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            src/apps/ios/.derived-data/Build
+            src/apps/ios/.derived-data/SourcePackages
+            src/apps/ios/.derived-data/ModuleCache.noindex
+            src/apps/ios/.derived-data/SDKStatCaches.noindex
+            src/apps/ios/.derived-data/CompilationCache.noindex
+          key: probe-never-saved-${{ github.sha }}
+          restore-keys: |
+            ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
+      - name: Build the PR head
+        env:
+          KRIA_IOS_TEST_MODE: prepare-ui
+          KRIA_RESTORE_INPUT_TIMES: "1"
+          KRIA_IOS_UNIT_TESTS: "0"
+        run: bash scripts/ios/verify.sh
+      - name: The PR's five UI tests, three iterations each, no retries
+        run: bash .github/probe/kri-1862-undo-run.sh 3
+      - name: Upload probe logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-kri-1862-plan-undo-logs
+          path: |
+            test-results/ios/probe-*/ui.log
+            test-results/ios/probe-*/summary.md
+          retention-days: 14
+          if-no-files-found: ignore
