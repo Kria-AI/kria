@@ -237,11 +237,13 @@ final class ScrubReadMediaServicesTests: XCTestCase {
     /// A reader of the bundled clip's first second.
     private func reader() async throws -> ScrubFrameReader {
         let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
-        let tracks = try await AVURLAsset(url: file).loadTracks(withMediaType: .video)
+        let clip = AVURLAsset(url: file) // a track does not keep its asset
+        let tracks = try await clip.loadTracks(withMediaType: .video)
         let edit = AVMutableComposition()
         let track = try XCTUnwrap(edit.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid))
         try track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1)),
                                   of: XCTUnwrap(tracks.first), at: .zero)
+        withExtendedLifetime(clip) {}
         let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: edit)
         composition.frameDuration = CMTime(value: 1, timescale: 30)
         return try XCTUnwrap(ScrubFrameReader(asset: edit, composition: composition, frameDuration: composition.frameDuration,

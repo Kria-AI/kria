@@ -5572,14 +5572,14 @@ enum EditorOpenIntent { case warm, open }
                 } else if document != rawBaseline || hasUnsavedChanges || chatStagedDocument != nil {
                     throw APIError.baselineConflict
                 }
-                let media = MediaServices.shared.generation
+                let mediaRun = MediaServices.shared.generation
                 let preview = try await LivePreviewComposition(recipe: request.recipe, assetURLs: urls, branding: branding)
                 guard branding == exportBranding, owner == api.mediaLibraryOwner,
                       workTicket == currentPreviewWork, !Task.isCancelled, document == rawBaseline,
                       !hasUnsavedChanges, chatStagedDocument == nil else { return }
                 holdPictureBeforeSwap(to: preview.preview.playerItem)
                 sourcePreview = preview
-                sourcePreviewMediaGeneration = media
+                sourcePreviewMediaGeneration = mediaRun
                 liveSongVolumeActive = false
                 previewBuiltDocument = rawBaseline
                 serverBaseline = (rawBaseline, rawBaseline)
@@ -6496,7 +6496,7 @@ enum EditorOpenIntent { case warm, open }
             NativePreviewDiagnostics.record("composition-start")
             #endif
             Perf.event("editor.preview.rebuilt")
-            let media = MediaServices.shared.generation
+            let mediaRun = MediaServices.shared.generation
             let preview = try await Perf.measureAsync("editor.edit.composition") {
                 try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs, branding: branding)
             }
@@ -6551,7 +6551,7 @@ enum EditorOpenIntent { case warm, open }
             if adopted == nil { warmHolder?.automaticallyWaitsToMinimizeStalling = true }
             holdPictureBeforeSwap(to: preview.preview.playerItem)
             sourcePreview = preview
-            sourcePreviewMediaGeneration = media
+            sourcePreviewMediaGeneration = mediaRun
             let outgoing = player
             installPlayer(item: preview.preview.playerItem, preferredDuration: TimelineMath.totalDuration(of: program.recipe),
                           reusing: adopted ?? warmHolder)
@@ -6607,6 +6607,9 @@ enum EditorOpenIntent { case warm, open }
     /// canvas, so its recovery and every later edit updated it in place: "ready", and Play did nothing.
     private func isDead(_ item: AVPlayerItem) -> Bool { item.status == .failed || failureHandledItem === item }
     private func playerCanStillPlay(_ preview: LivePreviewComposition) -> Bool {
+        // KRI-1951: nor does one built with a media service that has been replaced since. Updated in place it would
+        // stay the old one, and its frames would never be read ahead again.
+        if let media = MediaServices.shared.generation, media != sourcePreviewMediaGeneration { return false }
         let item = preview.preview.playerItem
         return player?.currentItem === item && !isDead(item)
     }
