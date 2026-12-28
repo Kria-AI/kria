@@ -10,10 +10,14 @@ What can go wrong, each a test below:
  3. The next Save, made from what the editor reopened, fails or loses the edit before it.
  4. A Save that leaves the clips alone pins a draft without them.
  5. Her song is lost from the video.
- 6. A deleted clip, which this kind of edit refuses, crashes the Save or changes what was saved.
+ 6. Deleting every clip crashes the Save or changes what was saved. It is refused.
  7. The other edit a Save keeps guided, one with a narration, pins a draft without its clips.
- 8. The answer to a removed clip depends on how the Save says it (KRI-1933): the Delete button
-    names a deletion, a chat edit only marks the row removed, an Undo leaves the row out.
+ 8. A removed clip is refused, or treated differently depending on how the Save says it (KRI-1933):
+    the Delete button names a deletion, a chat edit only marks the row removed, an Undo leaves the
+    row out.
+ 9. Her song moves, changes level or outlives the shorter video when a clip goes.
+10. A removed clip comes back with the next Save.
+11. A deletion that names a clip the video does not hold removes something, or saves the rest.
 """
 
 from __future__ import annotations
@@ -240,18 +244,46 @@ def test_4_a_save_that_leaves_the_clips_alone_keeps_them(world):
     check(world, rows)
 
 
-def test_6_a_deleted_clip_is_refused_and_nothing_changes(world):
-    """The phone names the clip and sends its tombstone; the song cannot follow it yet."""
+def named_deletion(rows: list[dict[str, Any]], drop: list[int]) -> dict[str, Any]:
+    """The Delete button: a tombstone and a deletion for each clip the server knew."""
+    return {
+        **marked_removed(rows, drop),
+        "deletions": [{"kind": "clip", "id": rows[i]["slot_id"]} for i in drop],
+    }
+
+
+def marked_removed(rows: list[dict[str, Any]], drop: list[int]) -> dict[str, Any]:
+    """What the phone sends for a clip a chat edit removed: its tombstone, and no deletion."""
+    gone = [{**rows[i], "removed": True} for i in drop]
+    return {"timeline_slots": [*without(rows, drop), *gone]}
+
+
+def left_out(rows: list[dict[str, Any]], drop: list[int]) -> dict[str, Any]:
+    return {"timeline_slots": without(rows, drop)}
+
+
+def without(rows: list[dict[str, Any]], drop: list[int]) -> list[dict[str, Any]]:
+    return [row for i, row in enumerate(rows) if i not in drop]
+
+
+def song_in_the_video(world: Any) -> tuple[float, float, float, float]:
+    """Where her song starts in the video and in the file, how long it plays, how loud."""
+    with sync_session() as db:
+        recipe = device_status(db.get(Job, world.edit.job_id), montage.VARIANT).request.recipe
+    [song] = [track for track in recipe.tracks if track.kind == "audio"]
+    [clip] = song.clips
+    return clip.timeline_start, clip.source_start, clip.source_duration, clip.volume
+
+
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+def test_6_deleting_every_clip_is_refused_and_nothing_changes(world, say):
     rows = reordered(opened(world))
     assert send(world, timeline_slots=rows).status_code == 200
     before = (phone.variant(world), phone.read(world))
-    gone, *left = opened(world)
-    answer = send(
-        world,
-        timeline_slots=[*left, {**gone, "removed": True}],
-        deletions=[{"kind": "clip", "id": gone["slot_id"]}],
-    )
-    assert answer.status_code == 422 and "your own song" in answer.json()["detail"]
+    answer = send(world, **say(opened(world), [0, 1, 2]))
+    assert answer.status_code == 422, answer.text
+    if say is named_deletion:
+        assert "needs at least one clip" in answer.json()["detail"]
     assert (phone.variant(world), phone.read(world)) == before
     check(world, rows)
 
@@ -300,29 +332,38 @@ async def test_7_a_narrated_guided_edit_pins_its_clips_too(monkeypatch):
     assert (named(pinned), picture(pinned)) == (named(rows), picture(rows))
 
 
-def marked_removed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """What the phone sends for a clip a chat edit removed: its tombstone, and no deletion."""
-    gone, *left = rows
-    return [*left, {**gone, "removed": True}]
+@pytest.mark.parametrize("drop", [[0], [1], [2], [0, 2]], ids=["first", "middle", "last", "two"])
+@pytest.mark.parametrize("say", [named_deletion, marked_removed, left_out])
+def test_8_9_a_removed_clip_goes_and_her_song_stays(world, say, drop):
+    rows = opened(world)
+    song, (at, start, _, volume) = status(world)["user_song"], song_in_the_video(world)
+    answer = send(world, **say(rows, drop))
+    assert answer.status_code == 200, answer.text
+    kept = without(rows, drop)
+    check(world, kept)
+    length = sum(duration for _, _, duration in picture(kept))
+    assert song_in_the_video(world) == (at, start, pytest.approx(length, abs=0.002), volume)
+    end = pytest.approx(song["window_start_s"] + length, abs=0.002)
+    assert status(world)["user_song"] == {**song, "window_end_s": end}
 
 
-def left_out(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return rows[1:]
+def test_10_the_next_save_builds_on_the_deletion(world):
+    rows = opened(world)
+    assert send(world, **named_deletion(rows, [1])).status_code == 200
+    assert send(world, text_elements=[]).status_code == 200
+    check(world, without(rows, [1]))
+    swapped = opened(world)[::-1]
+    assert send(world, timeline_slots=swapped).status_code == 200
+    answer = send(world, **named_deletion(opened(world), [0]))
+    assert answer.status_code == 200, answer.text
+    check(world, swapped[1:])
 
 
-@pytest.mark.parametrize("removal", [marked_removed, left_out])
-def test_8_a_removed_clip_gets_one_answer_however_the_save_says_it(world, removal):
-    answers = []
-    for removed, named_deletion in ((marked_removed, True), (removal, False)):
-        rows = opened(world)
-        before = (phone.variant(world), phone.read(world))
-        lanes: dict[str, Any] = {"timeline_slots": removed(rows)}
-        if named_deletion:
-            lanes["deletions"] = [{"kind": "clip", "id": rows[0]["slot_id"]}]
-        answer = send(world, **lanes)
-        if answer.status_code == 200:
-            check(world, rows[1:])
-        else:
-            assert (phone.variant(world), phone.read(world)) == before
-        answers.append((answer.status_code, answer.json().get("detail")))
-    assert answers[0] == answers[1]
+def test_11_a_deletion_of_a_clip_the_video_does_not_hold_is_refused(world):
+    rows = opened(world)
+    before = (phone.variant(world), phone.read(world))
+    save = named_deletion(rows, [0])
+    save["deletions"].append({"kind": "clip", "id": "cut-unknown"})
+    answer = send(world, **save)
+    assert (answer.status_code, answer.json()["detail"]) == (409, "deletion_target_stale")
+    assert (phone.variant(world), phone.read(world)) == before

@@ -1,0 +1,47 @@
+# KRI-1933: deleting a clip in a Montage with the creator's own song
+
+## The decision, and what it reverses
+
+#1463 (commit `0d57ec871`) refused every clip deletion on a video with the creator's own song,
+because a deletion switched the edit to the authored timeline and that compiler can't carry the
+song. The ticket first asked to make the refusal consistent. **Yasin decided the opposite: allow
+the deletion, and keep the song in place.** This reverses the #1463 decision for a song that plays
+behind a Montage.
+
+## What was wrong
+
+The same removal got two answers, depending on how the Save said it:
+
+| How the clip goes | What the Save carries | Before | Now |
+| --- | --- | --- | --- |
+| Delete in the Editor | tombstone and a `deletions` entry | 422 "isn't supported yet" | saved |
+| A chat edit removed it | tombstone only | saved | saved |
+| Row left out | neither | saved | saved |
+
+The guided path already closed the gap and kept the song. Only the `deletions` entry sent the Save
+to the authored timeline.
+
+## The rule now
+
+`_own_song_deletion_stays_guided` (`plan_items.py`):
+
+- **Song behind a Montage:** any clip may go. The song keeps its start and level, and ends with the
+  shorter video.
+- **Lip-sync:** unchanged. Only a song trim (first and/or last cuts, KRI-1921) saves; a cut from the
+  middle would take the lips off the song, so it is still refused.
+- **Every clip:** still refused, now with "A video with your own song needs at least one clip."
+- **An unknown clip id:** 409 `deletion_target_stale`, as in every other edit. Nothing changes.
+
+The iPhone needs no change: it already sends the tombstone and the deletion.
+
+## Tests
+
+`tests/kria/test_guided_own_song_save_postgres.py`, through the real Save and read routes on
+Postgres. Its docstring lists the ways this can fail; 6 and 8 to 11 are this ticket's. Without the
+fix, the 4 Delete-button cases of 8/9, test 10 and test 11 fail.
+
+## Not covered
+
+- A video that is already on the authored timeline and still has her song (a split screen) keeps the
+  refusal: that compiler still can't carry the song.
+- A check on an iPhone.
