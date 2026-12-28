@@ -252,6 +252,37 @@ deleting the only visual worked. Failure modes, written before the fix:
 | `visual-change-lane-closed-refused` | the same, but the survivor was also moved | refused, 404 |
 | `visual-unreadable-survivor-is-422` | a stored survivor fails its schema | 422, readable sentence |
 
+## 14. Deleting an added photo from a Voiceover montage (found while testing section 13)
+
+A phone Voiceover montage refused every deletion of an added photo or video, even the only one, with
+422 `text_elements isn't supported on phone Voiceover edits yet`. The phone sent no text: deleting a
+visual always filled in the text lane as well, in case a text was linked to it, and that format has
+no editable text. Failure modes, written before the fix:
+
+1. **Delete one of two, or the only one**: saves; the survivor is unchanged on the phone.
+2. **The phone leaves the visuals lane out**: the server fills it in; same outcome.
+3. **A sound effect goes in the same Save**: both are gone.
+4. **The Save really carries a text**: still refused, the format has no editable text.
+5. **Other formats**: deleting a visual with no linked text must not count as a text edit. It used to
+   mark texts the creator never touched as edited by them.
+6. **A text linked to the visual**: still goes with it, and only that text.
+7. **A linked text the creator removed earlier**: it is stored but hidden, and the link check reads
+   the stored rows, so it must go too or the Save is refused.
+
+| Row id | Shape | Outcome |
+| --- | --- | --- |
+| `voiceover-montage-visual-delete-one-of-two` | two photos saved, delete one | ok; survivor byte-identical, one picture on device, no text section |
+| `voiceover-montage-visual-delete-one-lane-omitted` | the same, `visual_blocks` not sent | ok; same result |
+| `voiceover-montage-visual-delete-only-one` | one photo saved, delete it | ok; no picture left |
+| `voiceover-montage-visual-and-sound-deleted-together` | a photo and a sound deleted in one Save | ok; both gone |
+| `voiceover-montage-visual-delete-with-new-text-refused` | the same deletion plus a new text | refused, 422 |
+| `visual-delete-leaves-loose-texts-alone` | delete a photo beside texts not linked to it | ok; texts kept, not marked edited |
+| `visual-delete-takes-its-own-text` | delete a text card with a linked text | ok; only the linked text goes |
+| `visual-delete-with-a-removed-linked-text` | delete a photo whose linked text was removed earlier | ok; the hidden row goes too |
+
+`test_voiceover_montage_photo_delete_saves_and_reopens` runs the first and third shape through the
+real endpoint and Postgres.
+
 ## Not covered here on purpose
 
 * Cloud-rendered (non-device) Save: separate contract, separate tests (`test_editor_commit.py`).

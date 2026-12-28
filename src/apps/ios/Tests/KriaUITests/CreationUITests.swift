@@ -1141,6 +1141,143 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(now.retryable, tiles.retryable.subtracting([tapped]), now.report)
     }
 
+    /// KRI-1935, the check of KRI-1924 that is too short to do by hand: two batches, a message and Kria's reply between
+    /// them and after them, and failed clips in both.
+    /// Failure modes: after a relaunch the failed clips of one batch are in the other's strip, in one strip together, or
+    /// at the top or the end; Retry adds a clip twice, or takes along or moves the ones that are still failed.
+    /// Not checked: where a clip sent again is drawn. The chat draws an added clip where the server added it, so after the
+    /// later message, also without a relaunch.
+    func testFailedUploadsOfTwoBatchesStayInTheirOwnStripAfterReopening() {
+        continueAfterFailure = false
+        // The fourth and fifth pick fail, and the last two of the second batch.
+        let app = launchTalkingChatWithFailingUploads(videos: 8, keptAcrossLaunches: UUID().uuidString,
+                                                      fixture: ["KRIA_CHAT_PARTIAL_UPLOADS": "3,4,6,7", "KRIA_CHAT_FIXTURE_UPLOAD_FAILURE": "states"])
+        addVideos(0..<5, in: app)
+        _ = waitForThreeAttachedAndTwoFailed(in: app)
+        say("Cut the pauses", replies: 1, in: app)
+        addVideos(5..<8, in: app)
+        var strips = [UploadStrip.Tiles]()
+        func waitForStrips(_ expected: [[Int]], _ step: String) {
+            XCTAssertTrue(eventually(timeout: 90) {
+                strips = UploadStrip.strips(of: app)
+                return strips.map { [$0.attached.count, $0.retryable.count] } == expected
+            }, "\(step): \(strips)")
+        }
+        waitForStrips([[3, 2], [1, 2]], "attached and failed clips of each batch")
+        say("Make it shorter", replies: 2, in: app)
+        let before = app.settledChatOrder(), tiles = UploadStrip.strips(of: app)
+        log("two batches before closing", before.joined(separator: "\n"), in: app)
+        XCTAssertEqual(before, ["Kria: What are we making?", "You: Let’s make a talk to camera video", "3 clips · 3 videos",
+                                "You: Cut the pauses", "Kria: Got it. suggestion[none/none]", "1 clip · 1 video",
+                                "You: Make it shorter", "Kria: Got it. suggestion[none/none]"])
+
+        continueAfterFailure = true
+        for (name, offline) in [("offline", true), ("online", false)] {
+            app.reopen(offline: offline)
+            XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+            let after = app.settledChatOrder()
+            log("two batches reopened \(name)", after.joined(separator: "\n"), in: app)
+            XCTAssertEqual(after, before, "reopened \(name)")
+            XCTAssertEqual(UploadStrip.strips(of: app), tiles, "reopened \(name)")
+        }
+
+        // One clip of each batch is sent again, the later batch first.
+        continueAfterFailure = false
+        var failed = tiles.map(\.retryable), added = tiles.reduce(Set<String>()) { $0.union($1.attached) }
+        for batch in [1, 0] {
+            let tapped = failed[batch].sorted()[0]
+            failed[batch].remove(tapped)
+            added.insert(UploadStrip.attachedName(of: tapped))
+            app.buttons["media-strip-retry-\(tapped)"].tap()
+            XCTAssertTrue(eventually(timeout: 90) {
+                strips = UploadStrip.strips(of: app)
+                return strips.map(\.retryable).filter { !$0.isEmpty } == failed && strips.flatMap(\.attached).sorted() == added.sorted()
+            }, "a clip of batch \(batch + 1) sent again: \(strips)")
+            XCTAssertEqual(strips.prefix(2).map(\.attached), tiles.map(\.attached), "the clips that were added before stay")
+        }
+        log("two batches after Retry", app.settledChatOrder().joined(separator: "\n"), in: app)
+    }
+
+    /// KRI-1935: the connection goes while clips are still being prepared. They stay where they are with Retry, also
+    /// after Kria was closed, and go on by themselves once Kria is opened again with a connection.
+    /// Failure modes: the clips leave the strip, and the notice says they won't be sent; Retry attaches one twice or
+    /// elsewhere; closing Kria loses them; opened again online they stay behind.
+    func testClipsThatLoseTheConnectionWhilePreparingStayWithRetry() {
+        continueAfterFailure = false
+        let app = launchTalkingChatWithFailingUploads(videos: 4, keptAcrossLaunches: UUID().uuidString, fixture: [
+            "KRIA_CHAT_PARTIAL_UPLOADS": "", "KRIA_CHAT_LOST_RESERVES": "1,2,3", "KRIA_CHAT_FIXTURE_UPLOAD_FAILURE": "states",
+        ])
+        addVideos(0..<4, in: app)
+        var now = UploadStrip()
+        func wait(attached: Int, failed: Int, _ step: String) {
+            let settled = eventually(timeout: 90) {
+                now = UploadStrip(of: app)
+                return now.attached.count == attached && now.retryable.count == failed && now.failed == now.retryable
+            }
+            log(step, now.report, in: app)
+            XCTAssertTrue(settled, "\(step)\n\(now.report)")
+        }
+        let notice = app.descendants(matching: .any)["footage-upload-failures"].firstMatch
+        wait(attached: 1, failed: 3, "the connection went while preparing")
+        XCTAssertTrue(notice.staticTexts["3 files couldn’t upload"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(notice.buttons["Retry"].exists, notice.debugDescription)
+        let picks = now.retryable, order = app.settledChatOrder()
+
+        // Retry on one tile sends that clip only.
+        let tapped = picks.sorted()[0]
+        app.buttons["media-strip-retry-\(tapped)"].tap()
+        wait(attached: 2, failed: 2, "after Retry on one tile")
+        XCTAssertTrue(now.attached.contains(UploadStrip.attachedName(of: tapped)), now.report)
+
+        app.launchEnvironment["KRIA_CHAT_LOST_RESERVES"] = ""
+        // The chat is saved for reading offline one second after it last changed.
+        Thread.sleep(forTimeInterval: 2)
+        app.reopen(offline: true)
+        wait(attached: 2, failed: 2, "reopened offline")
+        XCTAssertEqual(now.retryable, picks.subtracting([tapped]), now.report)
+        XCTAssertEqual(app.settledChatOrder(), order.dropLast() + ["2 clips · 2 videos"])
+        app.reopen(offline: false)
+        wait(attached: 4, failed: 0, "reopened online")
+        XCTAssertTrue(now.attached.isSuperset(of: picks.map(UploadStrip.attachedName)), "every clip once\n\(now.report)")
+        XCTAssertEqual(app.settledChatOrder(), order.dropLast() + ["4 clips · 4 videos"])
+        XCTAssertFalse(notice.exists, app.debugDescription)
+    }
+
+    /// KRI-1935: the server added the first clip, but the phone never got the answer. Two more clips really failed.
+    /// Failure modes: the notice counts three files with two failed tiles; Add media lists the added clip as failed with
+    /// a Retry; the two that failed are cleared as well.
+    func testAClipTheServerAddedIsNotListedAsFailedWhenItsAnswerWasLost() {
+        continueAfterFailure = false
+        let app = launchTalkingChatWithFailingUploads(videos: 5, fixture: [
+            "KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_PARTIAL_UPLOADS": "3,4", "KRIA_CHAT_LOST_ATTACH_ANSWERS": "0",
+            "KRIA_CHAT_FIXTURE_UPLOAD_FAILURE": "states",
+        ])
+        addVideos(0..<5, in: app)
+        var now = UploadStrip()
+        XCTAssertTrue(eventually(timeout: 90) {
+            now = UploadStrip(of: app)
+            return now.attached.count == 3 && now.retryable.count == 2 && now.files("uploading").isEmpty && now.files("preparing").isEmpty
+        }, now.report)
+        let notice = app.descendants(matching: .any)["footage-upload-failures"].firstMatch
+        let agrees = notice.staticTexts["2 files couldn’t upload"].waitForExistence(timeout: 15)
+        now = UploadStrip(of: app)
+        log("one answer lost, two failed", now.report, in: app)
+        XCTAssertTrue(agrees, notice.debugDescription)
+        XCTAssertEqual(now.files("failed uploadFailed"), now.retryable, now.report)
+
+        // Add media lists the same two, and Retry sends one of them.
+        retryInAddMedia(of: app, failed: 2, retryable: 2)
+        XCTAssertTrue(eventually(timeout: 60) { now = UploadStrip(of: app); return now.attached.count == 4 && now.retryable.count == 1 }, now.report)
+        XCTAssertEqual(now.count, "4 clips · 4 videos", now.report)
+    }
+
+    private func say(_ text: String, replies: Int, in app: XCUIApplication) {
+        replaceSubmissionText(text, in: app.textFields["Message Kria"], app: app)
+        app.buttons["chat-send-message"].tap()
+        let reply = app.staticTexts.matching(NSPredicate(format: "label == %@", "Got it. suggestion[none/none]"))
+        XCTAssertTrue(eventually(timeout: 30) { reply.count == replies }, app.debugDescription)
+    }
+
     private func waitForThreeAttachedAndTwoFailed(in app: XCUIApplication) -> UploadStrip.Tiles {
         var now = UploadStrip()
         XCTAssertTrue(eventually(timeout: 90) {
@@ -1175,6 +1312,19 @@ final class CreationUITests: XCTestCase {
         init(of app: XCUIApplication) {
             guard let screen = try? app.snapshot() else { return }
             visit(screen)
+        }
+        /// The tiles of each footage strip on its own, from top to bottom.
+        static func strips(of app: XCUIApplication) -> [Tiles] {
+            var found = [XCUIElementSnapshot]()
+            func look(_ node: XCUIElementSnapshot) {
+                if node.identifier == "media-strip" { found.append(node) } else { node.children.forEach(look) }
+            }
+            if let screen = try? app.snapshot() { look(screen) }
+            return found.sorted { $0.frame.minY < $1.frame.minY }.map { node in
+                var strip = UploadStrip()
+                strip.visit(node)
+                return strip.tiles
+            }
         }
         private mutating func visit(_ node: XCUIElementSnapshot) {
             func id(after prefix: String) -> String? { node.identifier.hasPrefix(prefix) ? String(node.identifier.dropFirst(prefix.count)) : nil }
@@ -1246,7 +1396,9 @@ final class CreationUITests: XCTestCase {
     /// A Talking chat (KRI-1916) where the first three uploads attach and every later one fails until it is retried by
     /// hand. The third one to fail loses its server ID, so it cannot be resumed. With `keptAcrossLaunches` the phone and
     /// the fake server under that name keep the chat for `XCUIApplication.reopen`, and a message gets a short reply.
-    private func launchTalkingChatWithFailingUploads(videos: Int, keptAcrossLaunches server: String? = nil) -> XCUIApplication {
+    /// `fixture` changes what the fake server does (KRI-1935).
+    private func launchTalkingChatWithFailingUploads(videos: Int, keptAcrossLaunches server: String? = nil,
+                                                     fixture: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .photos)
         app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
@@ -1263,6 +1415,7 @@ final class CreationUITests: XCTestCase {
             app.launchEnvironment["KRIA_GENERATED_MEDIA_PERSIST"] = server
             app.launchEnvironment["KRIA_CHAT_FORMAT_PROMPT"] = "1"
         }
+        app.launchEnvironment.merge(fixture) { $1 }
         app.launch()
         createFreshChat(in: app)
         app.chooseFormat("talking_to_camera")
