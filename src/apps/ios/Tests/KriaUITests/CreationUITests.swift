@@ -1145,7 +1145,8 @@ final class CreationUITests: XCTestCase {
     /// them and after them, and failed clips in both.
     /// Failure modes: after a relaunch the failed clips of one batch are in the other's strip, in one strip together, or
     /// at the top or the end; Retry adds a clip twice, or takes along or moves the ones that are still failed.
-    /// KRI-1941: a clip sent again leaves its batch for the end of the chat, at once or after the next relaunch.
+    /// KRI-1941: a clip sent again leaves its batch for the end of the chat, at once or after the next relaunch; it is
+    /// drawn twice, or trades places inside its strip; the server's order of the footage follows the drawn one.
     func testFailedUploadsOfTwoBatchesStayInTheirOwnStripAfterReopening() {
         continueAfterFailure = false
         // The fourth and fifth pick fail, and the last two of the second batch.
@@ -1165,7 +1166,12 @@ final class CreationUITests: XCTestCase {
         waitForStrips([[3, 2], [1, 2]], "attached and failed clips of each batch")
         say("Make it shorter", replies: 2, in: app)
         let before = app.settledChatOrder(), tiles = UploadStrip.strips(of: app)
+        // Every tile, strip by strip, and the server's own list: three clips of the first batch and one of the second.
+        let clips = UploadStrip.clips(of: app), footage = UploadStrip.serverFootage(of: app)
         log("two batches before closing", before.joined(separator: "\n"), in: app)
+        XCTAssertEqual(clips.map(\.count), [5, 3], "\(clips)")
+        XCTAssertEqual(Set(clips.joined()).count, 8, "each clip has one tile: \(clips)")
+        XCTAssertEqual(footage.count, 4, "\(footage)")
         XCTAssertEqual(before, ["Kria: What are we making?", "You: Let’s make a talk to camera video", "3 clips · 3 videos",
                                 "You: Cut the pauses", "Kria: Got it. suggestion[none/none]", "1 clip · 1 video",
                                 "You: Make it shorter", "Kria: Got it. suggestion[none/none]"])
@@ -1178,19 +1184,23 @@ final class CreationUITests: XCTestCase {
             log("two batches reopened \(name)", after.joined(separator: "\n"), in: app)
             XCTAssertEqual(after, before, "reopened \(name)")
             XCTAssertEqual(UploadStrip.strips(of: app), tiles, "reopened \(name)")
+            XCTAssertEqual(UploadStrip.clips(of: app), clips, "reopened \(name)")
         }
 
         // One clip of each batch is sent again, the later batch first. It stays with its batch.
         continueAfterFailure = false
-        var expected = tiles
+        var expected = tiles, added = footage
         for batch in [1, 0] {
             let tapped = expected[batch].retryable.sorted()[0]
+            added.append(tapped)
             expected[batch].retryable.remove(tapped)
             expected[batch].attached.insert(UploadStrip.attachedName(of: tapped))
             app.buttons["media-strip-retry-\(tapped)"].tap()
             let stayed = eventually(timeout: 90) { strips = UploadStrip.strips(of: app); return strips == expected }
             log("batch \(batch + 1) after Retry", app.settledChatOrder().joined(separator: "\n"), in: app)
             XCTAssertTrue(stayed, "a clip of batch \(batch + 1) sent again: \(strips)")
+            XCTAssertEqual(UploadStrip.clips(of: app), clips, "one tile for each clip, where it was, after batch \(batch + 1)")
+            XCTAssertEqual(UploadStrip.serverFootage(of: app), added, "the server adds it after the others, batch \(batch + 1)")
         }
         var order = before
         order[2] = "4 clips · 4 videos"
@@ -1206,6 +1216,9 @@ final class CreationUITests: XCTestCase {
             log("after Retry, reopened \(name)", after.joined(separator: "\n"), in: app)
             XCTAssertEqual(after, order, "after Retry, reopened \(name)")
             XCTAssertEqual(UploadStrip.strips(of: app), expected, "after Retry, reopened \(name)")
+            XCTAssertEqual(UploadStrip.clips(of: app), clips, "after Retry, reopened \(name)")
+            // Without a connection the chat has nothing from the server.
+            if !offline { XCTAssertEqual(UploadStrip.serverFootage(of: app), added, "after Retry, reopened \(name)") }
         }
     }
 
@@ -1306,6 +1319,8 @@ final class CreationUITests: XCTestCase {
     @MainActor private struct UploadStrip {
         var attached = Set<String>(), retryable = Set<String>(), failed = Set<String>()
         var count = "", files = [String]()
+        /// The upload each tile belongs to, one entry per tile, in the order they are drawn (KRI-1941).
+        var clips = [String]()
         var stuck: Set<String> { failed.subtracting(retryable) }
         struct Tiles: Equatable { var attached = Set<String>(), retryable = Set<String>() }
         var tiles: Tiles { Tiles(attached: attached, retryable: retryable) }
@@ -1318,6 +1333,12 @@ final class CreationUITests: XCTestCase {
         }
         /// The fixture names an attached clip after the upload it came from.
         static func attachedName(of upload: String) -> String { "analysis-proxy-ios-\(upload).mp4" }
+        static func upload(ofAttached name: String) -> String { String(name.dropFirst("analysis-proxy-ios-".count).dropLast(".mp4".count)) }
+        /// The server's own list of the project's footage, as the chat last received it.
+        static func serverFootage(of app: XCUIApplication) -> [String] {
+            (app.descendants(matching: .any)["chat-server-footage-fixture"].firstMatch.value as? String ?? "")
+                .split(separator: "\n").map { upload(ofAttached: String($0)) }
+        }
 
         init() {}
         init(of app: XCUIApplication) {
@@ -1325,7 +1346,9 @@ final class CreationUITests: XCTestCase {
             visit(screen)
         }
         /// The tiles of each footage strip on its own, from top to bottom.
-        static func strips(of app: XCUIApplication) -> [Tiles] {
+        static func strips(of app: XCUIApplication) -> [Tiles] { each(of: app).map(\.tiles) }
+        static func clips(of app: XCUIApplication) -> [[String]] { each(of: app).map(\.clips) }
+        private static func each(of app: XCUIApplication) -> [UploadStrip] {
             var found = [XCUIElementSnapshot]()
             func look(_ node: XCUIElementSnapshot) {
                 if node.identifier == "media-strip" { found.append(node) } else { node.children.forEach(look) }
@@ -1334,21 +1357,26 @@ final class CreationUITests: XCTestCase {
             return found.sorted { $0.frame.minY < $1.frame.minY }.map { node in
                 var strip = UploadStrip()
                 strip.visit(node)
-                return strip.tiles
+                return strip
             }
         }
-        private mutating func visit(_ node: XCUIElementSnapshot) {
+        private mutating func visit(_ node: XCUIElementSnapshot, insideRetry: Bool = false) {
             func id(after prefix: String) -> String? { node.identifier.hasPrefix(prefix) ? String(node.identifier.dropFirst(prefix.count)) : nil }
+            let retry = id(after: "media-strip-retry-")
             if node.identifier == "footage-ready-count" { count = node.label }
             if node.identifier == "chat-upload-states-fixture" {
                 files = (node.value as? String ?? "").split(separator: "\n").map(String.init)
             } else if let media = id(after: "chat-media-") {
                 attached.insert(media)
-            } else if node.label.contains("Upload failed") {
-                if let upload = id(after: "media-strip-retry-") { retryable.insert(upload); failed.insert(upload) }
-                if let upload = id(after: "chat-upload-") { failed.insert(upload) }
+                clips.append(Self.upload(ofAttached: media))
+            } else if let clip = retry ?? id(after: "chat-upload-") {
+                if !insideRetry { clips.append(clip) }
+                if node.label.contains("Upload failed") {
+                    failed.insert(clip)
+                    if retry != nil { retryable.insert(clip) }
+                }
             }
-            for child in node.children { visit(child) }
+            for child in node.children { visit(child, insideRetry: insideRetry || retry != nil) }
         }
     }
 

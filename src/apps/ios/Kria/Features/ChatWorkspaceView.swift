@@ -2983,7 +2983,7 @@ private struct CreationWorkspaceView: View {
         // the way and still has its record (Retry). Neither may block Send.
         // KRI-1840: `full` = a file the phone had no room for (Retry).
         // KRI-1916: `unresumable` = with `KRIA_CHAT_PARTIAL_UPLOADS`, the last of three failed uploads cannot be resumed.
-        // KRI-1935: `states` = no fixture failure, only the list of picked files below.
+        // KRI-1935: `states` = no fixture failure, only the lists below: the picked files, and the server's footage (KRI-1941).
         .task(id: project.id) {
             switch ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] {
             case "1":
@@ -3003,15 +3003,10 @@ private struct CreationWorkspaceView: View {
         }
         .overlay(alignment: .topLeading) {
             if ["unresumable", "states"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"]) {
-                Text(verbatim: "Upload states")
-                    .font(.system(size: 1))
-                    .frame(width: 1, height: 1)
-                    .clipped()
-                    .opacity(0.01)
-                    .allowsHitTesting(false)
-                    .accessibilityLabel(Text(verbatim: "Upload states"))
-                    .accessibilityValue(Text(verbatim: model.uploads.uploadStatesForTesting(projectID: project.id)))
-                    .accessibilityIdentifier("chat-upload-states-fixture")
+                VStack(spacing: 0) {
+                    fixtureReadout("chat-upload-states-fixture", model.uploads.uploadStatesForTesting(projectID: project.id))
+                    fixtureReadout("chat-server-footage-fixture", CreationAttachedMedia.parse(threadState).map(\.id).joined(separator: "\n"))
+                }
             }
         }
         #endif
@@ -4922,6 +4917,18 @@ private struct CreationWorkspaceView: View {
 
     /// The newest `approval_requested` in `events` that no later event closed, with its approval id.
     #if DEBUG
+    /// What a UI test reads and nobody sees.
+    private func fixtureReadout(_ id: String, _ value: String) -> some View {
+        Text(verbatim: id)
+            .font(.system(size: 1))
+            .frame(width: 1, height: 1)
+            .clipped()
+            .opacity(0.01)
+            .allowsHitTesting(false)
+            .accessibilityValue(Text(verbatim: value))
+            .accessibilityIdentifier(id)
+    }
+
     /// Requests for the reads a delta with events used to be followed by (projection, approval, draft head), so the
     /// C3 bench can count what one event-bearing delta costs beyond itself.
     private static func deltaFollowReadCount() -> Int {

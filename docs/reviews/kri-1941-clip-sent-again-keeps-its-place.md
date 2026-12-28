@@ -43,9 +43,10 @@ UI test: B = `testFailedUploadsOfTwoBatchesStayInTheirOwnStripAfterReopening`. U
 | 3 | It stays while Kria is open and jumps to the end after a relaunch | B, T1 |
 | 4 | A clip that goes on by itself after a relaunch jumps, whether it failed before or was still uploading or being prepared; only the Retry button keeps the place | T1 |
 | 4b | Added while reviewing the fix: iOS finished the upload itself while Kria was closed, so nothing is sent again, and the clip jumps | T1 |
-| 5 | The clip is drawn twice: its old tile and the added one | B |
+| 5 | The clip is drawn twice: its old tile and the added one, also inside its own strip | B: every tile is listed, before and after Retry and after each reopening |
+| 5b | Added in review: it stays in its strip but trades places with a clip next to it | B: the same list, in order |
 | 6 | A clip of a normal session, added after a later message, moves up; also when a chat is opened while it is on its way | T2, T3 |
-| 7 | The order of the footage, or the order in which questions are read, changes with the drawn place | T3: the server order of the rows is the same |
+| 7 | The order of the footage, or the order in which questions are read, changes with the drawn place | T3: the server order of the rows is the same; B: the server's list of the footage only gets the two clips at its end, in the order they were sent, also after a reopening with a connection |
 | 8 | A montage video leaves the picked order of its strip | the mixed montage UI test, unchanged |
 | 9 | Places of uploads that ended pile up on the phone | T2: only clips that were sent again keep one |
 | 10 | The chat keeps showing the old place because its rows are only rebuilt when the events change | by reading: the number of saved places is part of what triggers a rebuild |
@@ -75,3 +76,5 @@ and the same after Kria was closed and opened again.
 - A failed clip that the server had added after all is not sent again (KRI-1935). It is drawn where the server added it.
 - A Photos pick that a busy server refused has no tile in the chat, only a line in the notice. Its Retry picks the photo or
   video again, so it is placed like a new pick.
+- The saved places are never cleared, also not when a project or the account is deleted. One is an id and two numbers. Clearing
+  them without losing one that is still needed is a follow-up.
