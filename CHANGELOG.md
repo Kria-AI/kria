@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.132.0] - 2026-12-28
+
+### Changed
+- fix(chat): "no photos" stays through a remake (KRI-1936) (#2954) <!-- release-pr: 2954 -->
+
 ## [0.92.131.0] - 2026-12-27
 
 ### Changed
