@@ -73,6 +73,7 @@ from app.agents.brief_extractor import (
     BriefExtractorAgent,
 )
 from app.agents.content_plan_generator import ContentPlanGeneratorAgent
+from app.agents.intro_ideas import INTRO_IDEAS_PROMPT_SOURCES
 from app.agents.main_creator import (
     MAIN_CREATOR_PROMPT_SOURCES,
     MAIN_CREATOR_PROMPT_VERSION,
@@ -119,6 +120,7 @@ LOADS_PROMPT_FILES = {
     "app/agents/scene_designer.py": SCENE_DESIGNER_PROMPT_SOURCES,
     "app/agents/scene_frame_check.py": SCENE_FRAME_CHECK_PROMPT_SOURCES,
     "app/agents/transition_ideas.py": TRANSITION_IDEAS_PROMPT_SOURCES,
+    "app/agents/intro_ideas.py": INTRO_IDEAS_PROMPT_SOURCES,
 }
 ALL_SOURCES = [
     *LOADS_PROMPT_FILES.values(),

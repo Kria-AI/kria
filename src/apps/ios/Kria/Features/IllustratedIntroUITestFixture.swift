@@ -19,13 +19,21 @@ enum IllustratedIntroUITestFixture {
 
         func intro(itemID: String) async throws -> IllustratedIntroAnswer { lock.withLock { answer() } }
 
-        func quoteIntro(itemID: String, _ request: IllustratedIntroRequest) async throws -> IllustratedIntroQuote {
-            .init(version: 1, attempt: 0, seconds: 3, estimateUSD: 0.3, approvedDigest: "digest", takeID: nil)
+        func introIdeas(itemID: String, wish: String, another: Bool) async throws -> IllustratedIntroIdeas {
+            func idea(_ id: String, _ name: String, _ line: String, _ media: String) -> IllustratedIntroIdea {
+                .init(id: id, name: name, line: line, title: "Lisboa", subtitle: "The gelato run", start: .init(mediaID: media, sourceS: 1, zoom: 1.5),
+                      seconds: 3, estimateUSD: "0.30")
+            }
+            let ready = [idea("ink", "Gelato into ink street", "The gelato melts into a drawn street.", "clip-1"),
+                         idea("chalk", "Tram light into chalk", "The lamp draws the street in chalk.", "clip-2")]
+            return .init(message: "Kria looked at your video. Pick an opening, or describe your own.",
+                         ideas: (wish.isEmpty ? [] : [idea("own", "Your idea", wish, "clip-1")]) + ready)
         }
 
-        func orderIntro(itemID: String, _ request: IllustratedIntroRequest, quote: IllustratedIntroQuote) async throws -> IllustratedIntroTake {
+        func makeIntro(itemID: String, _ idea: IllustratedIntroIdea, tap: UUID) async throws -> IllustratedIntroMade {
             lock.withLock { orders += 1; polls = 0 }
-            return .init(id: "take-1", state: .making)
+            return .init(order: .init(takeID: "take-1", placement: .insert, locale: "tr",
+                                      words: ["en": .init(title: idea.title, subtitle: idea.subtitle), "tr": .init(title: "Lizbon")]), state: .making)
         }
 
         func introTake(itemID: String, takeID: String) async throws -> IllustratedIntroTake {

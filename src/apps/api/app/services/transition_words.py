@@ -52,6 +52,20 @@ _WORDS: dict[str, tuple[str, str, str]] = {
         "Bu fikir yazıldığından beri çekimler değişti. Yeni fikirler iste.",
         "Die Aufnahmen haben sich seit dieser Idee geändert. Frag nach neuen Ideen.",
     ),
+    # The illustrated opening (`services/intro_ideas.py`).
+    "intro_ideas": (
+        "Kria looked at your video. Pick an opening, or describe your own.",
+        "Kria videona baktı. Bir açılış seç ya da kendininkini anlat.",
+        "Kria hat sich dein Video angesehen. Wähle eine Eröffnung oder beschreibe deine eigene.",
+    ),
+    "intro_no_ideas": (
+        "Kria looked at your video and found no object that could open it. You can describe your "
+        "own idea.",
+        "Kria videona baktı ve onu açabilecek bir nesne bulamadı. Kendi fikrini anlatabilirsin.",
+        "Kria hat sich dein Video angesehen und keinen passenden Gegenstand gefunden. Du kannst "
+        "deine eigene Idee beschreiben.",
+    ),
+    "intro_title": ("My story", "Hikayem", "Meine Geschichte"),
     "baked_motion": (
         "The camera movement is part of the clip. You can change its length, place, sound and "
         "titles, but a different movement needs a new version.",

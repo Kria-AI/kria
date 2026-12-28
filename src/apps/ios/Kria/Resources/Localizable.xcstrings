@@ -1286,6 +1286,22 @@
         }
       }
     },
+    "Title: %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Titel: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Başlık: %@"
+          }
+        }
+      }
+    },
     "Transition ideas" : {
       "localizations" : {
         "de" : {
@@ -1888,6 +1904,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Bir şey hazırlanmadan önce fiyatı görürsün. Bir sürüm olmazsa video olduğu gibi kalır."
+          }
+        }
+      }
+    },
+    "You see the price before anything is made. You can change the words afterwards for free." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Du siehst den Preis, bevor etwas erstellt wird. Die Wörter kannst du danach kostenlos ändern."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir şey yapılmadan önce fiyatı görürsün. Yazıları sonra ücretsiz değiştirebilirsin."
           }
         }
       }
@@ -58847,150 +58879,6 @@
         }
       }
     },
-    "What it turns into" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Was daraus wird"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Neye dönüşüyor"
-          }
-        }
-      }
-    },
-    "Object in the picture" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gegenstand im Bild"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Görüntüdeki nesne"
-          }
-        }
-      }
-    },
-    "the gelato cup" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "der Eisbecher"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "dondurma kabı"
-          }
-        }
-      }
-    },
-    "How it changes" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wie es sich verwandelt"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nasıl değişiyor"
-          }
-        }
-      }
-    },
-    "melting swirl" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "schmelzender Wirbel"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "eriyen girdap"
-          }
-        }
-      }
-    },
-    "Drawing style" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zeichenstil"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Çizim tarzı"
-          }
-        }
-      }
-    },
-    "loose blue ink lines" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "lockere blaue Tuschelinien"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "serbest mavi mürekkep çizgileri"
-          }
-        }
-      }
-    },
-    "What is drawn at the end" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Was am Ende gezeichnet ist"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sonunda ne çiziliyor"
-          }
-        }
-      }
-    },
-    "a steep Lisbon street" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "eine steile Straße in Lissabon"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Lizbon'da dik bir sokak"
-          }
-        }
-      }
-    },
     "Words" : {
       "localizations" : {
         "de" : {
@@ -59003,22 +58891,6 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Yazılar"
-          }
-        }
-      }
-    },
-    "Fill in more than one language to switch later for free." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fülle mehrere Sprachen aus, um später kostenlos zu wechseln."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sonradan ücretsiz geçiş yapmak için birden fazla dili doldur."
           }
         }
       }
@@ -59051,86 +58923,6 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Saniye"
-          }
-        }
-      }
-    },
-    "Your video clips are still loading." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Deine Videoclips werden noch geladen."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Video kliplerin hâlâ yükleniyor."
-          }
-        }
-      }
-    },
-    "This makes one %lld-second clip for about %@. Changing the words later is free." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Das macht einen Clip von %1$lld Sekunden für etwa %2$@. Den Text später zu ändern ist kostenlos."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bu, yaklaşık %2$@ karşılığında %1$lld saniyelik bir klip yapar. Yazıları sonradan değiştirmek ücretsiz."
-          }
-        }
-      }
-    },
-    "You already have this clip, so it’s free." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Diesen Clip hast du schon, er ist also kostenlos."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bu klip sende zaten var, yani ücretsiz."
-          }
-        }
-      }
-    },
-    "Make intro" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Intro machen"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Girişi yap"
-          }
-        }
-      }
-    },
-    "See the price" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Preis ansehen"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fiyatı gör"
           }
         }
       }

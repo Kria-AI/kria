@@ -333,6 +333,10 @@ def _build_agent_class_for(agent_name: str) -> type[Agent]:
         from app.agents.transition_ideas import TransitionIdeasAgent
 
         return TransitionIdeasAgent
+    if agent_name == "nova.compose.intro_ideas":
+        from app.agents.intro_ideas import IntroIdeasAgent
+
+        return IntroIdeasAgent
     if agent_name == "nova.compose.visual_treatment_planner":
         from app.agents.visual_treatment_planner import VisualTreatmentPlannerAgent
 

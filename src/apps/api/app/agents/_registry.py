@@ -72,6 +72,8 @@ _REGISTRATIONS: tuple[tuple[str, str, str], ...] = (
         "app.agents.transition_ideas",
         "TransitionIdeasAgent",
     ),
+    # KRI-1828: finds the object the illustrated opening starts on. app/services/intro_ideas.py.
+    ("nova.compose.intro_ideas", "app.agents.intro_ideas", "IntroIdeasAgent"),
     # KRI-1593: ranks the clips nobody placed into a story order; `services/story_order.py`
     # decides what may move and whether the ranking is used.
     ("nova.kria.story_sequencer", "app.agents.story_sequencer", "StorySequencerAgent"),

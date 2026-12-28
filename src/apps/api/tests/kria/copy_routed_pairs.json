@@ -5085,13 +5085,13 @@
    "app/kria/brief_checks.py",
    "The title lands on a face; that is where the look you picked puts it",
    "Başlık bir yüzün üstüne denk geliyor; seçtiğin görünümde yeri orası"
-   ],
-   [
+  ],
+  [
    "app/kria/planner.py",
    "I couldn't write a title in your video's language just now. Type your own, or ask me to try again.",
    "Şu an videonun dilinde bir başlık yazamadım. Kendin yazabilir ya da tekrar denememi isteyebilirsin."
-   ],
-   [
+  ],
+  [
    "app/agents/editor_ops_v2/montage_captions.py",
    "Added captions to selected clips",
    "Seçilen kliplere altyazı eklendi"
@@ -5390,6 +5390,16 @@
    "app/agents/edit_copilot.py",
    "the title was only just added",
    "başlık daha yeni eklendi"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The video changed since this idea was written. Ask for new ideas.",
+   "Bu fikir yazıldığından beri video değişti. Yeni fikirler iste."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Kria draws the picture without words and can't sort your words out right now. Describe only what you want to see. You can change the title afterwards.",
+   "Kria resmi yazısız çizer ve şu anda yazılarını ayıramıyor. Yalnızca görmek istediğini anlat. Başlığı sonra değiştirebilirsin."
   ]
  ],
  "retired": [

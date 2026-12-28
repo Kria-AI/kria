@@ -58,6 +58,7 @@ pytest tests/evals/test_narrated_storyboard_evals.py -v --with-judge
 | `nova.compose.scene_designer` | ✓ (every designer gate: checker, facts, fit, faces) | — | ten hand-authored replay cassettes, five scene kinds in English and Turkish, plus every failure-list case through the real `design_scene` loop; no live capture yet. Blind model compare: `app/cli/compare_scene_models.py` over `scene_designer/compare_passages.json` (KRI-1707) | — |
 | `nova.compose.scene_frame_check` | ✓ (the server's reply judge) | — | six hand-written golden replies and seven hostile ones over real frames recorded with `app/cli/record_scene_frames.py` (healthy, busy picture, low contrast, empty render); `meta.expect` pins the verdict, the codes and the paid-call count. Replies are not recorded output, so replay proves the contract and the remake policy, not detection (KRI-1718) | — |
 | `nova.compose.transition_ideas` | ✓ (the server's reply check) | — | three hand-written golden replies and four hostile ones; `meta.kept` pins which ideas survive. Replies are not recorded output, so replay proves the contract and the words that reach the video model, not that a model sees a good bridge (KRI-1830) | — |
+| `nova.compose.intro_ideas` | ✓ (the server's reply check) | — | two hand-written golden replies and two hostile ones; `meta.kept` pins which ideas survive. Not recorded output (KRI-1828) | — |
 
 ## Layer-2 text-overlay pipeline eval
 

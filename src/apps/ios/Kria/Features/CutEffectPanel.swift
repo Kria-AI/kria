@@ -223,20 +223,34 @@ struct CutEffectIdeaList: View {
     }
 
     @ViewBuilder private var own: some View {
+        CreatorWishField(wish: $wish, id: "cut-effect-wish", isBusy: isBusy) {
+            Task { if await effects.think(place, wish: wish) { wish = "" } }
+        }
+        CutEffectNote(text: String(localized: "You see the price before anything is made. If a version doesn’t work, the video stays as it is."))
+    }
+}
+
+/// One field for the creator's own prompt, and the button that sends it once there is something in it.
+struct CreatorWishField: View {
+    @Binding var wish: String
+    let id: String
+    let isBusy: Bool
+    let send: () -> Void
+
+    var body: some View {
         TextField("Or describe your own idea", text: Binding(get: { wish }, set: { wish = CutEffectWish.typed($0) }), axis: .vertical)
             .kriaType(.body)
             .lineLimit(1...5)
             .padding(.horizontal, 14).padding(.vertical, 12)
             .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .disabled(effects.step == .thinking)
-            .accessibilityIdentifier("cut-effect-wish")
+            .disabled(isBusy)
+            .accessibilityIdentifier(id)
         if !CutEffectWish.isEmpty(wish) {
-            Button("Use my idea") { Task { if await effects.think(place, wish: wish) { wish = "" } } }
+            Button("Use my idea", action: send)
                 .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
                 .disabled(isBusy)
-                .accessibilityIdentifier("cut-effect-wish-send")
+                .accessibilityIdentifier("\(id)-send")
         }
-        CutEffectNote(text: String(localized: "You see the price before anything is made. If a version doesn’t work, the video stays as it is."))
     }
 }
 

@@ -2770,6 +2770,17 @@ def check_transition_ideas(output: Any, input: Any) -> list[str]:  # noqa: A002
     return issues + [f"no reason for {pair.pair_id}" for pair in kept.pairs if not pair.why]
 
 
+def check_intro_ideas(output: Any, input: Any) -> list[str]:  # noqa: A002
+    """KRI-1828: `parse_reply` holds the whole contract, so it is run again on the parsed output."""
+    from app.agents.intro_ideas import InvalidReply, parse_reply  # noqa: PLC0415
+
+    try:
+        kept = parse_reply(output.model_dump_json(), input)
+    except InvalidReply as exc:
+        return [str(exc)]
+    return [] if len(kept.ideas) == len(output.ideas) else ["an idea does not survive a re-read"]
+
+
 def check_intro_scene(output: Any, input: Any) -> list[str]:  # noqa: A002
     """KRI-1612: structural checks on the intro-scene agent. Skia-free: it reads only the issued
     ids in the input, never the compiler. A decline carries no choice; a compose uses only what
@@ -3299,6 +3310,8 @@ def run_structural(
         return check_scene_frame_check(output, input)
     if agent_name == "nova.compose.transition_ideas":
         return check_transition_ideas(output, input)
+    if agent_name == "nova.compose.intro_ideas":
+        return check_intro_ideas(output, input)
     if agent_name == "nova.compose.phone_typography":
         return check_phone_typography(output, input)
     if agent_name == "nova.compose.narrated_storyboard":
