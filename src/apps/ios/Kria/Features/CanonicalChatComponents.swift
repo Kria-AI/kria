@@ -220,6 +220,8 @@ struct ProjectDrawerRow: View {
 struct ChatMessageRow: View {
     let message: ChatTranscriptMessage
     var onSelectOption: ((String) -> Void)? = nil
+    /// False while the chat is still what this phone kept (KRI-1846): the options are drawn, but not tappable.
+    var optionsAreOpen = true
     var responseStartedAt: Date? = nil
     /// KRI-207: names for the receipt chips, keyed by requirement id (the brief, once loaded).
     var requirements: [String: CreativeBriefRequirement] = [:]
@@ -338,6 +340,7 @@ struct ChatMessageRow: View {
                         recommendedOption: message.recommendedOption,
                         select: onSelectOption
                     )
+                    .disabled(!optionsAreOpen)
                 }
                 if !message.replyOptions.isEmpty, let replyOptionsMode {
                     ReplyOptionRows(options: message.replyOptions, mode: replyOptionsMode)

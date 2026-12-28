@@ -206,9 +206,15 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
             return
         }
-        // `KRIA_CHAT_READS_STALL=reopened` (KRI-1846): once a second chat was made, reads of an earlier one get no answer,
-        // as on a phone whose connection just went.
-        if ProcessInfo.processInfo.environment["KRIA_CHAT_READS_STALL"] == "reopened", CreationChatFixture.shared.isReopenedChatRead(request) { return }
+        // `KRIA_CHAT_READS_STALL` (KRI-1846): reads of a reopened chat on a phone whose connection comes and goes.
+        switch CreationChatFixture.shared.reopenedChatRead(request) {
+        case .answered: break
+        case .silent: return
+        case .dropped:
+            countOutcome(nil)
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         // `KRIA_SLIDE_POST_CAPS=slow`: capabilities answer after 6s (the slide editor must not wait for them).
         let slowCapabilities = request.url?.path.hasSuffix("/capabilities") == true
             && ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_CAPS"] == "slow"
@@ -468,15 +474,39 @@ final class CreationChatFixture: @unchecked Sendable {
         defer { answeredCapabilitiesRead = true }
         return answeredCapabilitiesRead
     }
-    /// `KRIA_CHAT_READS_STALL` (KRI-1846): a GET of any chat but the newest one made.
-    func isReopenedChatRead(_ request: URLRequest) -> Bool {
+    enum ReopenedChatRead { case answered, silent, dropped }
+    /// `KRIA_CHAT_READS_STALL` (KRI-1846): what a GET of a reopened chat gets, that is any chat but the newest one made.
+    /// `reopened` = never an answer; `after-first` = its first full read is answered, nothing after it;
+    /// `first-drops` = its first full read is lost, everything after it is answered.
+    func reopenedChatRead(_ request: URLRequest) -> ReopenedChatRead {
+        guard let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_READS_STALL"] else { return .answered }
         lock.lock(); defer { lock.unlock() }
         guard (request.httpMethod ?? "GET") == "GET", let parts = request.url?.pathComponents, parts.count > 2, parts[1] == "creation-threads",
-              let newest = createdThreadIDs.last, let index = createdThreadIDs.firstIndex(where: { $0.caseInsensitiveCompare(parts[2]) == .orderedSame })
-        else { return false }
-        return createdThreadIDs[index] != newest
+              let newest = createdThreadIDs.last, let index = createdThreadIDs.firstIndex(where: { $0.caseInsensitiveCompare(parts[2]) == .orderedSame }),
+              createdThreadIDs[index] != newest
+        else { return .answered }
+        guard mode != "reopened" else { return .silent }
+        let isFirstFullRead = parts.count == 3 && reopenedFullReads == 0
+        if parts.count == 3 { reopenedFullReads += 1 }
+        if mode == "after-first" { return isFirstFullRead ? .answered : .silent }
+        return isFirstFullRead ? .dropped : .answered
     }
     private var createdThreadIDs: [String] = []
+    private var reopenedFullReads = 0
+    /// `KRIA_CHAT_SAVED_COPY` (KRI-1846): `none` = this phone has no saved transcript; `late` = it is read off the disk
+    /// only after the reopened chat's first full read was answered. False when there is nothing to read.
+    func savedCopyIsReadable() async -> Bool {
+        switch ProcessInfo.processInfo.environment["KRIA_CHAT_SAVED_COPY"] {
+        case "none": return false
+        case "late":
+            while !Task.isCancelled, lock.withLock({ reopenedFullReads }) == 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            // The answer is on its way to the chat: let it land first.
+            try? await Task.sleep(for: .seconds(2))
+            PerfCounters.shared.increment("chat.savedCopyReadLate")
+            return true
+        default: return true
+        }
+    }
     /// KRI-460: pictures the fixture "uploaded" (reserve -> register), per item. They join the pool as ready photos the
     /// moment they are registered, exactly like a pasted sticker whose upload finished.
     private var slideStickerAssets: [String: [[String: Any]]] = [:]
@@ -2553,6 +2583,12 @@ final class CreationChatFixture: @unchecked Sendable {
             addClips(4)
             append("user_message", role: "user", content: "Hi, how are my clips?",
                    payload: ["turn_id": "mixed-ask", "turn_status": "accepted", "runtime_version": 2])
+            // `KRIA_CHAT_MIXED_PLAIN_ASK=1`: the older kind of question, whose options are plain strings under its text.
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_MIXED_PLAIN_ASK"] == "1" {
+                append("assistant_question", role: "assistant", content: "Which clip should the video be built around?",
+                       payload: ["options": ["Bowling", "Family moment"]])
+                break
+            }
             append("assistant_response", role: "assistant",
                    content: "The bowling clip has a clear moment, from the throw to the smile. In the family clip the impression stands out. "
                        + "The street and the factory are about something else. Which one should the video be built around?\n"

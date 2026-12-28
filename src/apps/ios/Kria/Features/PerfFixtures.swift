@@ -17,7 +17,9 @@ import SwiftUI
 /// | `KRIA_CHAT_LONG_HISTORY`         | `1` = 24 messages (legacy), any other integer = that many, in every chat        |
 /// | `KRIA_CHAT_MIXED_HISTORY`        | a new chat is a Montage chat of mixed row heights: `100` = about 100 events, `first` = clips, no message; `ask` = a short Talking chat ending on an open question (KRI-1846) |
 /// | `KRIA_CHAT_MIXED_EARLY_ASK`      | `1` = that long chat holds an open question twelve replies above its end (KRI-1894) |
-/// | `KRIA_CHAT_READS_STALL`          | `reopened` = once a second chat was made, reads of an earlier chat never get an answer (KRI-1846) |
+/// | `KRIA_CHAT_MIXED_PLAIN_ASK`      | `1` = the question `ask` ends on is the older kind, with plain options under its text (KRI-1846) |
+/// | `KRIA_CHAT_READS_STALL`          | reads of a reopened chat (KRI-1846): `reopened` = never answered, `after-first` = only its first full read is, `first-drops` = all but that one are |
+/// | `KRIA_CHAT_SAVED_COPY`           | the transcript saved on the phone (KRI-1846): `none` = there is none, `late` = it is read only after the server answered |
 /// | `KRIA_FIXTURE_EXPIRED_TOKEN`     | the stored session is expired: first request 401s until `auth/mobile/refresh`   |
 /// | `KRIA_GALLERY_ITEMS`             | the library holds this many finished videos, paged 60 at a time                  |
 /// | `KRIA_FIXTURE_UPLOAD_TICKS`      | `1` = an upload reports progress ten times a second                             |

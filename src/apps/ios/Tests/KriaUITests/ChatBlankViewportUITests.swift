@@ -197,7 +197,117 @@ final class ChatBlankViewportUITests: XCTestCase {
         finish(app, watch: watch, before: before)
     }
 
+    /// The answer is on the server only: the thread kept from the last attached clip still shows the question open, and
+    /// this phone saved no transcript. Until the server is heard, nothing says whether it was answered.
+    func testAnAnsweredQuestionStaysReadOnlyWhileTheReopenedChatIsOffline() {
+        let app = launchAskWithAnAttachedClip(reads: "reopened", savedCopy: "none")
+        defer { app.terminate() }
+        answerBowling(app)
+        openAnotherChatAndComeBack(app)
+        XCTAssertTrue(app.staticTexts["You: Hi, how are my clips?"].waitForExistence(timeout: 5), "the reopened chat shows its rows\n\(app.debugDescription)")
+        XCTAssertFalse(app.staticTexts["You: Bowling"].exists, "precondition: this phone does not know the answer")
+        assertBowlingStaysUnanswerable(app, seconds: 4)
+        attach(app, "answered question, reopened offline")
+    }
+
+    /// The same with the saved transcript, which has the answer.
+    func testASavedAnswerIsShownAndItsQuestionStaysReadOnlyWhileTheReopenedChatIsOffline() {
+        let app = launchAskWithAnAttachedClip(reads: "reopened")
+        defer { app.terminate() }
+        answerBowling(app)
+        openAnotherChatAndComeBack(app)
+        XCTAssertTrue(element(app, "You: Bowling").waitForExistence(timeout: 5), "the answer comes from the saved transcript\n\(app.debugDescription)")
+        assertBowlingStaysUnanswerable(app, seconds: 4)
+        attach(app, "saved answer, reopened offline")
+    }
+
+    /// The older kind of question keeps its options in every transcript. They stay where they are, so the chat does not
+    /// move when the server answers, but cannot be tapped before it does.
+    func testAPlainQuestionsOptionsCannotBeTappedWhileTheReopenedChatIsOffline() {
+        let app = launchAskWithAnAttachedClip(reads: "reopened", more: ["KRIA_CHAT_MIXED_PLAIN_ASK": "1"])
+        defer { app.terminate() }
+        let option = app.buttons["Bowling"]
+        XCTAssertTrue(option.waitForExistence(timeout: 10) && option.isEnabled, "precondition: the options can be tapped\n\(app.debugDescription)")
+        openAnotherChatAndComeBack(app)
+        XCTAssertTrue(option.waitForExistence(timeout: 5), "the reopened chat shows them\n\(app.debugDescription)")
+        XCTAssertFalse(option.isEnabled, "not before the server answered")
+        attach(app, "plain question, reopened offline")
+    }
+
+    /// Read-only lasts until the server is heard, not until the chat is opened again: the first read is lost, the
+    /// connection comes back, and the question is still open.
+    func testAnOpenQuestionCanBeAnsweredAgainOnceTheConnectionIsBack() {
+        let app = launchAskWithAnAttachedClip(reads: "first-drops")
+        defer { app.terminate() }
+        openAnotherChatAndComeBack(app)
+        XCTAssertTrue(app.staticTexts["You: Hi, how are my clips?"].waitForExistence(timeout: 5), "the reopened chat shows its rows\n\(app.debugDescription)")
+        XCTAssertTrue(bowling(app).waitForExistence(timeout: 20), "the question is open again once a read is answered\n\(app.debugDescription)")
+        answerBowling(app)
+    }
+
+    /// The saved transcript is read off the disk after the server has answered (the creator opened "+", which reads the
+    /// chat). It is the older of the two: the open question must stay answerable, though nothing after it is answered.
+    func testASavedTranscriptThatIsReadAfterTheServerAnsweredChangesNothing() {
+        let app = launchAskWithAnAttachedClip(reads: "after-first", savedCopy: "late")
+        defer { app.terminate() }
+        XCTAssertTrue(bowling(app).waitForExistence(timeout: 10), "precondition: the question is open\n\(app.debugDescription)")
+        openAnotherChatAndComeBack(app)
+        app.buttons["chat-attach"].tap()
+        let upload = app.buttons["attach-upload"]
+        XCTAssertTrue(upload.waitForExistence(timeout: 5)); upload.tap()
+        let photos = app.buttons["upload-source-photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 5)); photos.tap()
+        XCTAssertTrue(app.buttons["attachment-close"].waitForExistence(timeout: 10), "the footage sheet is up\n\(app.debugDescription)")
+        let end = Date().addingTimeInterval(30)
+        while (counters(app)["chat.savedCopyReadLate"] ?? 0) == 0, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
+        XCTAssertEqual(counters(app)["chat.savedCopyReadLate"], 1, "precondition: the saved transcript was read after the server's answer")
+        // The photo picker lies over the sheet; leaving it can close both.
+        app.buttons["Cancel"].firstMatch.tap()
+        let close = app.buttons["attachment-close"]
+        if !close.waitForNonExistence(timeout: 5) { close.tap() }
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "back in the chat")
+        XCTAssertTrue(bowling(app).waitForExistence(timeout: 5), "the question the server sent stays open\n\(app.debugDescription)")
+        let until = Date().addingTimeInterval(4)
+        while Date() < until {
+            XCTAssertTrue(bowling(app).exists && bowling(app).isEnabled, "the question can still be answered")
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        attach(app, "saved transcript read late")
+    }
+
     // MARK: - Steps
+
+    /// A chat with an open question whose last clip was attached here, so the app keeps that thread (KRI-1846).
+    private func launchAskWithAnAttachedClip(reads: String, savedCopy: String? = nil, more: [String: String] = [:]) -> XCUIApplication {
+        var extra = ["KRIA_CHAT_CHOICE_QUESTION": "1", "KRIA_CHAT_UPLOADS_LAND": "1", "KRIA_CHAT_READS_STALL": reads,
+                     "KRIA_SEED_PHOTO_VIDEO_COUNT": "3"]
+        extra["KRIA_CHAT_SAVED_COPY"] = savedCopy
+        extra.merge(more) { $1 }
+        let app = launch(history: "ask", extra: extra, arguments: ["-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"])
+        guard waitForChat(app) != nil else { return app }
+        addClip(app)
+        XCTAssertTrue(app.staticTexts["1 clip · 1 video"].waitForExistence(timeout: 20), "the clip attached\n\(app.debugDescription)")
+        return app
+    }
+
+    private func bowling(_ app: XCUIApplication) -> XCUIElement { app.buttons["choice-option-bowling"] }
+
+    /// Taps the first option of the open question and waits for the server to have it, and for the phone to save it.
+    private func answerBowling(_ app: XCUIApplication) {
+        XCTAssertTrue(bowling(app).waitForExistence(timeout: 10), "precondition: the question is open\n\(app.debugDescription)")
+        bowling(app).tap()
+        XCTAssertTrue(element(app, "clip-order-strip").waitForExistence(timeout: 20), "the server took the answer and replied\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 2)
+    }
+
+    private func assertBowlingStaysUnanswerable(_ app: XCUIApplication, seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            XCTAssertFalse(bowling(app).exists && bowling(app).isEnabled, "a question that may be answered already offers no answers offline")
+            Thread.sleep(forTimeInterval: 0.5)
+        } while Date() < end
+        XCTAssertGreaterThan(counters(app)["net.inFlight"] ?? 0, 0, "precondition: the server is still silent")
+    }
 
     /// Adds the first video of the photo library to the chat, as a creator does.
     private func addClip(_ app: XCUIApplication) {

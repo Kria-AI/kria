@@ -588,9 +588,11 @@ private struct CreationWorkspaceView: View {
     @StateObject private var clipOrder = ClipOrderCoordinator()
     @StateObject private var researchSelection = ResearchSelectionCoordinator()
     @State private var hasHistoryBaseline = false
-    /// False only while the transcript on screen came from the on-disk cache and the server has not answered yet:
-    /// the question cards stay read-only, because a cached "active" question may already be answered elsewhere.
-    @State private var transcriptIsFresh = true
+    /// False from opening a chat until the server's first answer (`apply`). What is on screen until then was kept on this
+    /// phone (the saved transcript, or the thread of the last attached clip) and may be minutes old: its questions stay
+    /// read-only, because a kept "active" question may already be answered, and none of it counts as just arrived.
+    @State private var transcriptIsFresh = false
+    @State private var historyConfirmation: Task<Void, Never>?
     @StateObject private var responsePresentation = ChatResponsePresentation()
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var reachability = NetworkReachability.shared
@@ -1919,6 +1921,7 @@ private struct CreationWorkspaceView: View {
         Perf.event("chat.rowBuilt")
         if message.role == .user { return ChatMessageRow(message: message) }
         return ChatMessageRow(message: message, onSelectOption: { option in Task { await send(message: option) } },
+                       optionsAreOpen: transcriptIsFresh,
                        responseStartedAt: responsePresentation.startTime(for: message.id),
                        requirements: briefRequirements,
                        briefSettled: briefSettled,
@@ -2661,7 +2664,9 @@ private struct CreationWorkspaceView: View {
     private func observeResponses() {
         responsePresentation.observe(events: events, isInitialLoad: !hasHistoryBaseline,
                                      isActive: scenePhase == .active && !projectsDrawerOpen && !showsAttachments)
-        hasHistoryBaseline = true
+        // The server's first answer is the baseline: a reply that landed while the chat was closed must not fire a reveal
+        // or haptic as if it had just arrived.
+        hasHistoryBaseline = transcriptIsFresh
     }
 
     private var attachedClipCount: Int {
@@ -2984,7 +2989,7 @@ private struct CreationWorkspaceView: View {
         .onReceive(model.uploads.$progress) { uploadProgress.values = $0 }
         .onReceive(model.uploads.$attachedThreads) { threads in
             guard let thread = threads[project.id] else { return }
-            apply(thread)
+            apply(thread, isKept: true)
         }
         .sheet(isPresented: visibleChatVisualSheet(inEditor: false), onDismiss: startLibraryPicturesIfRequested) { chatVisualSheet }
         .sheet(isPresented: $showsAttachments, onDismiss: openEditorIfKriaWasAsked) {
@@ -4361,6 +4366,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private func pollUntilDismissed() async {
+        defer { historyConfirmation?.cancel(); historyConfirmation = nil }
         await refreshNow()
         await refreshDeviceRender()
         if let routedKey = routedDeviceRenderKey { await refreshDeviceRender(routedKey) }
@@ -4368,6 +4374,7 @@ private struct CreationWorkspaceView: View {
         while !Task.isCancelled {
             do {
                 let changed = try await refreshDelta()
+                confirmHistoryIfOwed()
                 // A published device render never changes on its own; keep
                 // polling it only while it is unsettled or the thread moved.
                 let deviceSettled = serverDeviceRenderKey.map { model.deviceRenders.isSettled($0) } ?? false
@@ -4388,6 +4395,22 @@ private struct CreationWorkspaceView: View {
                 delay = min(delay * 2, 15_000_000_000)
             }
             try? await Task.sleep(nanoseconds: delay)
+        }
+    }
+
+    /// The first read failed and the connection is back. A delta only adds to what is on screen, so the whole chat is read
+    /// again: until then its questions stay read-only (`transcriptIsFresh`), for as long as the chat is open (KRI-1846).
+    /// Beside the poll loop, never in it: this read can hang where a delta does not, and new replies must not wait for it.
+    private func confirmHistoryIfOwed() {
+        guard !transcriptIsFresh, historyConfirmation == nil else { return }
+        historyConfirmation = Task {
+            let requestSequence = projectionOrder.begin()
+            if let thread = try? await model.api.project(threadID: project.id) {
+                if !Task.isCancelled { apply(thread, requestSequence: requestSequence) }
+            } else {
+                try? await Task.sleep(for: .seconds(8))
+            }
+            if !Task.isCancelled { historyConfirmation = nil }
         }
     }
 
@@ -4495,34 +4518,34 @@ private struct CreationWorkspaceView: View {
     }
 
     /// Shows the transcript this device saved last time while the network answers. Events only: the mutable
-    /// projection (state, job, variants) still comes from the server, and nothing here can be acted on until it has.
+    /// projection (state, job, variants) still comes from the server, and no question can be answered until it has.
     private func restoreCachedTranscript() async {
         defer { savedTranscriptWasRead = true }
         // Once the server has answered, a saved copy adds nothing (the chat only came back on screen).
         guard !initialConversationLoaded else { return }
-        // KRI-1846: a reopened chat can already hold the thread of its last attached clip. That is history too: it may be
-        // minutes old, so its questions stay read-only and nothing in it counts as just arrived.
-        if !events.isEmpty { transcriptIsFresh = false }
-        hasHistoryBaseline = false
         guard let owner = auth.localStorageIdentity,
-              let cached = await TranscriptCache.shared.load(owner: owner, threadID: project.id),
-              !cached.events.isEmpty, !Task.isCancelled else { return }
-        eventLog.merge(cached.events)
+              let cached = await savedTranscript(owner: owner),
+              // The server can answer another read while the file is being read. Its answer is the newer of the two.
+              !transcriptIsFresh, !cached.events.isEmpty, !Task.isCancelled else { return }
+        eventLog.merge(cached.events, at: cached.revision)
         responsePresentation.observe(events: events, isInitialLoad: true, isActive: false)
-        // The server's first projection is still the baseline: a reply that landed while the app was closed must
-        // not fire a reveal or haptic as if it had just arrived.
-        hasHistoryBaseline = false
         advanceAfterSequence()
-        transcriptIsFresh = false
         initialConversationLoaded = true
         markTranscriptVisible(source: "cache")
+    }
+
+    private func savedTranscript(owner: String) async -> CachedTranscript? {
+        #if DEBUG
+        if isUITesting, await !CreationChatFixture.shared.savedCopyIsReadable() { return nil }
+        #endif
+        return await TranscriptCache.shared.load(owner: owner, threadID: project.id)
     }
 
     /// Saves what the server last confirmed (debounced and written off the main thread by the cache).
     private func scheduleTranscriptSave() {
         guard transcriptIsFresh, !events.isEmpty, let owner = auth.localStorageIdentity else { return }
         let transcript = CachedTranscript(
-            threadID: project.id, savedAt: .now, revision: threadRevision,
+            threadID: project.id, savedAt: .now, revision: eventLog.revision,
             runtimeVersion: currentProject.runtimeVersion, events: Array(events.suffix(TranscriptCache.maxEvents))
         )
         Task { await TranscriptCache.shared.save(owner: owner, transcript) }
@@ -4549,7 +4572,6 @@ private struct CreationWorkspaceView: View {
             let thread = try await model.api.project(threadID: project.id)
             Perf.mark("refresh.fullread")
             apply(thread, requestSequence: requestSequence)
-            transcriptIsFresh = true
             // The full projection contains the complete transcript. Reveal it
             // before a slow delta or approval request returns, so the user
             // never sees an empty ready state followed by old AI messages.
@@ -4573,13 +4595,15 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    private func apply(_ thread: CreationThread, requestSequence: Int? = nil) {
+    /// `isKept`: the thread was kept on this phone since a clip attached. Every other one is the server's answer.
+    private func apply(_ thread: CreationThread, requestSequence: Int? = nil, isKept: Bool = false) {
+        if !isKept { transcriptIsFresh = true }
         let acceptsProjection = ThreadRevisionOrder.acceptsProjection(
             current: threadRevision,
             incoming: thread.revision
         )
         let knownEvents = events.count
-        eventLog.merge(thread.events)
+        eventLog.merge(thread.events, at: thread.revision)
         // An event this read brought first is not new to the delta that follows it.
         if initialConversationLoaded, events.count > knownEvents { editorSyncIsOwed = true }
         observeResponses()
@@ -5156,9 +5180,21 @@ final class ChatDerivedMemo {
 struct ChatEventLog {
     private(set) var events: [ThreadEvent] = []
     private(set) var fingerprint = ChatFingerprint.events([])
+    /// The thread revision of the newest whole transcript merged so far.
+    private(set) var revision = -1
 
+    /// Events the log does not have yet (a delta).
     mutating func merge(_ incoming: [ThreadEvent]) {
         events = ChatTranscriptHistory.merge(events, with: incoming)
+        fingerprint = ChatFingerprint.events(events)
+    }
+
+    /// A whole transcript as of a thread revision. One kept on this phone can come in after a newer one, and the server
+    /// can change what it says about an old event, so an older transcript only fills gaps (KRI-1846).
+    mutating func merge(_ transcript: [ThreadEvent], at transcriptRevision: Int) {
+        events = transcriptRevision >= revision
+            ? ChatTranscriptHistory.merge(events, with: transcript) : ChatTranscriptHistory.merge(transcript, with: events)
+        revision = max(revision, transcriptRevision)
         fingerprint = ChatFingerprint.events(events)
     }
 }
