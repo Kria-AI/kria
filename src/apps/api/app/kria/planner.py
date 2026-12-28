@@ -166,6 +166,7 @@ from app.kria.reply_language import (
 )
 from app.kria.select_asks import (
     ONLY_KIND_FACT,
+    dropped_skips_settled_by_videos_only,
     holds_no_photos,
     only_video_ask,
     selection_author,
@@ -6693,6 +6694,15 @@ async def _plan_creator_action(
                 )
         # KRI-1936: "no photos" recorded as the typed ask is carried out by it, so the clip
         # planner's own skip for the photos is neither asked about nor reported as not done.
+        # KRI-1950: nor is one its parser threw out.
+        dropped_settled = dropped_skips_settled_by_videos_only(
+            planned.dropped_exclusion_rows, planned.resolution.intents, effective_brief
+        )
+        if dropped_settled:
+            log.info("kria_dropped_photo_skip_settled", thread_id=str(thread_id))
+            planned = replace(
+                planned, dropped_exclusions=planned.dropped_exclusions - dropped_settled
+            )
         settled = skips_settled_by_videos_only(
             planned.resolution.intents,
             effective_brief,

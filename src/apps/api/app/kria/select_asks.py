@@ -34,13 +34,13 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from app.schemas.clip_intents import CREATOR_EVIDENCE, LENGTH_EVIDENCE
 
 if TYPE_CHECKING:
     from app.kria.brief import BriefRequirement, BriefUpdate, CreativeBrief
-    from app.schemas.clip_intents import ResolvedClipIntent
+    from app.schemas.clip_intents import DroppedExclusion, ResolvedClipIntent
 
 ONLY_KIND_FACT = "only_media_kind"
 INCLUDE_KIND_FACT = "include_media_kind"
@@ -186,25 +186,60 @@ def _assigned(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [a for a in raw if isinstance(a, Mapping)] if isinstance(raw, list) else []
 
 
-def _carries_no_photos(
-    intent: ResolvedClipIntent,
-    only_video: Set[str],
-    texts: Mapping[str, str],
-    *,
-    all_typed: bool,
-) -> bool:
+class _NoPhotosAsk(NamedTuple):
+    """The live typed "no photos" ask(s), beside what every live ``select`` ask says."""
+
+    ids: frozenset[str]
+    texts: Mapping[str, str]
+    # Every live ask has a typed fact, so none rests on the creator's words alone.
+    all_typed: bool
+
+    def names(self, attribute: str) -> tuple[bool, bool]:
+        """Whether these words stand verbatim in a "no photos" ask, and in another one."""
+        words = _text_key(attribute)
+        holding = {rid for rid, text in self.texts.items() if words and words in text}
+        return bool(holding & self.ids), bool(holding - self.ids)
+
+
+def _no_photos_ask(brief: CreativeBrief | None) -> _NoPhotosAsk | None:
+    live = brief.live() if brief is not None else []
+    ids = frozenset(req.id for req in live if only_video_ask(req))
+    if not ids:
+        return None
+    texts = {req.id: _text_key(req.text()) for req in live if req.kind == "select"}
+    return _NoPhotosAsk(ids, texts, all(req.facts for req in live))
+
+
+def _carries_no_photos(intent: ResolvedClipIntent, ask: _NoPhotosAsk) -> bool:
     """This ``exclude`` is the clip planner's copy of a typed "no photos" ask: its attribute stands
     verbatim in one, or it is declared for one and nothing says it is another's. Words that stand
     in another live ``select`` ask, and in no "no photos" one, are that ask's. Words that stand
     nowhere may be any ask's that only words carry (not ``all_typed``)."""
-    words = _text_key(intent.attribute)
-    here = bool(words) and any(words in texts[rid] for rid in only_video)
-    elsewhere = bool(words) and any(
-        words in text for rid, text in texts.items() if rid not in only_video
-    )
-    if intent.requirement_id in texts:
-        return intent.requirement_id in only_video and (here or (all_typed and not elsewhere))
+    here, elsewhere = ask.names(intent.attribute)
+    if intent.requirement_id in ask.texts:
+        return intent.requirement_id in ask.ids and (here or (ask.all_typed and not elsewhere))
     return here and not elsewhere
+
+
+def _dropped_carries_no_photos(row: DroppedExclusion, ask: _NoPhotosAsk) -> bool:
+    """As ``_carries_no_photos``, for a skip the planner's parser threw out.
+
+    Its words are often not the creator's ("photos" for "fotoğraf kullanma"), so the creator's
+    sentence it quotes decides: it must hold a "no photos" ask and no other. With no such quote,
+    nothing else may stand that only words carry.
+    """
+    here, elsewhere = ask.names(row.attribute)
+    if row.requirement_id in ask.texts and row.requirement_id not in ask.ids:
+        return False
+    if here:
+        return row.requirement_id in ask.ids or not elsewhere
+    if elsewhere:
+        return False
+    quote = _text_key(row.source_quote)
+    if not quote:
+        return ask.all_typed
+    quoted = {rid for rid, text in ask.texts.items() if text and text in quote}
+    return bool(quoted) and quoted <= ask.ids
 
 
 def skips_settled_by_videos_only(
@@ -217,18 +252,15 @@ def skips_settled_by_videos_only(
     ``turn_visuals``), so asking which clips "photo" means has no answer. Two different
     exclusions on it settle neither: one of them may be about something else.
     """
-    live = brief.live() if brief is not None else []
-    only_video = {req.id for req in live if only_video_ask(req)}
-    if not only_video:
+    ask = _no_photos_ask(brief)
+    if ask is None:
         return frozenset()
-    texts = {req.id: _text_key(req.text()) for req in live if req.kind == "select"}
-    all_typed = all(req.facts for req in live)
     carried = [
         intent
         for intent in intents
         if intent.op == "exclude"
         and intent.status == "resolved"
-        and _carries_no_photos(intent, only_video, texts, all_typed=all_typed)
+        and _carries_no_photos(intent, ask)
     ]
     if len({_text_key(intent.attribute) for intent in carried}) != 1:
         return frozenset()
@@ -237,6 +269,33 @@ def skips_settled_by_videos_only(
         for intent in carried
         if all(assignment.media_id in photo_ids for assignment in intent.assignments)
     )
+
+
+def dropped_skips_settled_by_videos_only(
+    rows: Iterable[DroppedExclusion],
+    intents: Iterable[ResolvedClipIntent],
+    brief: CreativeBrief | None,
+) -> int:
+    """KRI-1950: how many thrown-out skips a live typed "no photos" ask already carries out.
+
+    The photos are out of the plan, so "I couldn't tell which clips you asked me to leave out" is
+    false for them. As above, two different skips on the ask settle neither, whether the parser
+    kept the other one or not.
+    """
+    ask = _no_photos_ask(brief)
+    if ask is None:
+        return 0
+    dropped = [
+        _text_key(row.attribute or row.source_quote)
+        for row in rows
+        if _dropped_carries_no_photos(row, ask)
+    ]
+    kept = {
+        _text_key(intent.attribute)
+        for intent in intents
+        if intent.op == "exclude" and _carries_no_photos(intent, ask)
+    }
+    return len(dropped) if len({*dropped, *kept}) == 1 else 0
 
 
 def exclusion_facts(
@@ -333,6 +392,7 @@ __all__ = [
     "SelectionAuthor",
     "chosen_clips_on",
     "chosen_video_ids",
+    "dropped_skips_settled_by_videos_only",
     "exclusion_facts",
     "holds_no_photos",
     "include_photo_ask",

@@ -40,6 +40,7 @@ from app.schemas.clip_intents import (
     MAX_CLIP_INTENTS,
     ClipAssignment,
     ClipIntent,
+    DroppedExclusion,
     ResolvedClipIntent,
     asks_clip_description,
     creator_label_problem,
@@ -86,6 +87,8 @@ class PlannedIntentResolution:
     # KRI-680: "leave these clips out" asks the planner could not tie to clips
     # (`exclusion_dropped`); the turn's reply says so instead of dropping them silently.
     dropped_exclusions: int = 0
+    # KRI-1950: what those asks said (none on a checked list kept before this field).
+    dropped_exclusion_rows: tuple[DroppedExclusion, ...] = ()
     # KRI-950: the planner's checked list (`_checked_inventory`), set when planning passed and
     # the resolver ran, so a turn that ends on a clip picker can keep it for the tap.
     inventory: dict[str, Any] | None = None
@@ -1590,6 +1593,7 @@ async def plan_and_resolve_clip_intents(
             checked_intents=checked_intents,
             rejected_selections=rejected_selections,
             unexpressed_asks=tuple(output.unexpressed),
+            dropped_exclusion_rows=tuple(output.dropped_exclusions),
         )
 
     selected, visual_intents, dropped_ids = apply_creator_selections(

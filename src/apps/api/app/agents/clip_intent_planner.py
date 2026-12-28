@@ -25,6 +25,7 @@ from app.schemas.clip_intents import (
     MAX_CLIP_INTENTS,
     ClipIntent,
     ClipIntentOp,
+    DroppedExclusion,
 )
 from app.services.order_mode import key_order_mode
 from app.text_fold import loose_case
@@ -1077,6 +1078,17 @@ def _repair_exclusion(data: dict[str, Any]) -> str | None:
     return None
 
 
+def _dropped_exclusion(data: dict[str, Any], sources: tuple[str, ...]) -> DroppedExclusion:
+    """What an ``exclusion_dropped`` row said, with its quote only when the creator wrote it."""
+    quote = data.get("source_quote")
+    words = _norm(quote) if isinstance(quote, str) else ""
+    return DroppedExclusion(
+        attribute=data.get("attribute"),
+        source_quote=words if any(words in source for source in sources) else None,
+        requirement_id=data.get("requirement_id"),
+    )
+
+
 def _silent_non_clip_drop(data: dict[str, Any], *, exclusions: bool = False) -> str | None:
     """Why an intent is not a clip operation at all, or None to keep it (KRI-511).
 
@@ -1307,6 +1319,10 @@ class ClipIntentPlannerOutput(BaseModel):
     # raises a creator question. KRI-667 also counts `exclusion_repaired` here: an
     # `include` repaired into the `exclude` it asked for (kept, not dropped).
     silent_drops: dict[str, int] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # Parser-authored (KRI-1950): what each `exclusion_dropped` row said.
+    dropped_exclusions: list[DroppedExclusion] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     # Parser-authored previews (like the salvage question's) of asks whose op the schema
     # doesn't have (``unexpressible_op_dropped``, Leverkusen M2). Never a question: the
     # draft names them once (`unexpressed_notice`).
@@ -1467,7 +1483,9 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
         seen_ids: set[str] = set()
         silent: list[str] = []
         unexpressed: list[str] = []
+        dropped_exclusions: list[DroppedExclusion] = []
         for index, raw_intent in enumerate(raw_intents):
+            silent_before = len(silent)
             try:
                 intent = self._build_intent(raw_intent, sources, input, index=index, silent=silent)
             except _IntentUnexpressible:
@@ -1479,6 +1497,8 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
                 failures.append(f"intents[{index}]: {rejected.detail}")
                 continue
             if intent is None:
+                if "exclusion_dropped" in silent[silent_before:]:
+                    dropped_exclusions.append(_dropped_exclusion(raw_intent, sources))
                 continue
             key = (
                 intent.op,
@@ -1536,6 +1556,7 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
                 salvage_question=salvage,
                 salvage_reasons=reasons,
                 silent_drops={reason: silent.count(reason) for reason in sorted(set(silent))},
+                dropped_exclusions=dropped_exclusions,
                 unexpressed=list(dict.fromkeys(unexpressed))[:_UNEXPRESSED_MAX],
             )
         except ValidationError as exc:
