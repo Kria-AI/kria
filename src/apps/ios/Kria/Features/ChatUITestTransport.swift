@@ -371,6 +371,8 @@ final class CreationChatFixture: @unchecked Sendable {
     private var sendRefused = false
     /// `KRIA_CHAT_OFFLINE` (KRI-1841): after the first lost send the phone reads offline and every message POST is
     /// dropped: for the rest of the launch ("launch") or until the app next comes to the front ("until-foreground").
+    /// "reads-offline": only the phone's own reading is offline, as when iOS is late to see the network again. Kria then
+    /// re-sends nothing on its own, and a Retry tap gets through.
     private var connectionDown = false
     private var slideDrafts: [String: [String: Any]] = [:]
     private var slideRendered: Set<String> = []
@@ -660,7 +662,7 @@ final class CreationChatFixture: @unchecked Sendable {
     /// Called under `lock`.
     private func dropConnection() {
         guard let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_OFFLINE"] else { return }
-        connectionDown = true
+        connectionDown = mode != "reads-offline"
         DispatchQueue.main.async {
             MainActor.assumeIsolated { NetworkReachability.shared.setOnlineForUITests(false) }
             guard mode == "until-foreground" else { return }

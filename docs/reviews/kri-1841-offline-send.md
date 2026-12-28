@@ -188,3 +188,36 @@ Proof, the real test on a local simulator, no retries:
 The second session was meant to be the "after" run. Started right after a rebuild, the simulator loaded the replaced
 install (`containermanagerd/Dead/...`), so the old recorder ran again. A local run counts only when the session log's
 "Loading test bundle at" is not under `Dead/`; the last row's bundle UUID was also read from the running process.
+
+### Song-range Retry test: the tap races the automatic re-send (2026-12-28)
+
+On `812fb691a`, `testUnconfirmedRangeRetryKeepsTheRejectionOnTheCard` passed 3 of 5 local runs. In the two failures the
+app was right: Retry shows for about 1.2 s, then Kria sends the answer again by itself, the server refuses it, and the
+card says "That starts after your song ends." XCUITest first looked for Retry after about 1.4 s, so it was gone.
+
+The same runs showed a gap in the app: after an automatic re-send is refused, "Connection interrupted ... Tap Retry
+message" stayed until the next poll, asking for a tap on a button that no longer exists.
+
+Failure modes, before the change:
+- the automatic re-send goes before the test taps -> the manual path is not tested -> the phone reads offline in that
+  test (`KRIA_CHAT_OFFLINE=reads-offline`), so only the tap sends; the tapped POST still reaches the server
+- the automatic path is refused and the card shows nothing -> own test, with no tap
+  (`testARangeAnswerKriaSendsAgainKeepsTheRejectionOnTheCard`)
+- the refusal is on the card but the "Tap Retry message" box stays -> both tests check that it is gone
+- clearing that box hides another problem -> `clearChatRefreshRecoveryMessage` removes only connection and
+  unconfirmed-send lines; every other message stays
+
+No assertion was removed or loosened: the refusal text, the empty composer and the missing Retry are checked in both.
+
+Proof, local simulator, no retries, every run checked for the current test bundle:
+
+| Test | Chat view | Passed |
+| --- | --- | --- |
+| manual Retry tap | main's (red control) | 0 of 2 |
+| automatic re-send | main's (red control) | 0 of 2 |
+| both, 3 runs each | this branch without the line that clears the box | 0 of 6, all on the box check |
+| manual Retry tap | this branch | 5 of 5 |
+| automatic re-send | this branch | 5 of 5 |
+| all of `SongRangeQuestionUITests` | this branch | 10 of 10 |
+| two chats, each message once | this branch | 3 of 3, and 5 of 5 on `812fb691a` |
+| `ChatSendDispatcherTests` | this branch | 30 of 30 |

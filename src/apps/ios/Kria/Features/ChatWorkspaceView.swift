@@ -4728,6 +4728,8 @@ private struct CreationWorkspaceView: View {
     /// A card answer the server refused on a re-send says why on its card, as the same refusal does on Send.
     private func showRefusedAnswer(_ answer: ChatSendDispatcher.RefusedAnswer) {
         let error = answer.error
+        // The server answered, so "Kria couldn't confirm your message… Tap Retry message" goes now, not on the next poll.
+        clearChatRefreshRecoveryMessage(&failure)
         switch answer.cardLine {
         case .closeSongRange(let questionID): closedSongRangeQuestions.insert(questionID)
         case .songRangeProblem(let questionID): songRangeProblem = SongRangeProblem(questionID: questionID, error: error)
