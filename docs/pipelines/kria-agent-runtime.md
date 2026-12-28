@@ -457,9 +457,13 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   photo length a change carries over from its older target
   (`select_asks.states_photo_choice`). While the ask is live, the clip planner's own `exclude` for
   the photos is dropped when it matched nothing but photos and is the only one on that ask
-  (`skips_settled_by_videos_only`), so nobody is asked which clips "photo" means. "Use all these
-  clips" does not count the ruled-out photos as left out, and its receipt says they are out. Pin:
-  `tests/kria/test_kri1936_no_photos_remake_postgres.py`.
+  (`skips_settled_by_videos_only`), so nobody is asked which clips "photo" means. One the planner's
+  parser threw out (`exclusion_dropped`) is not reported as left undone either, when its words, or
+  the creator's sentence it quotes, are that ask's (`dropped_skips_settled_by_videos_only`,
+  KRI-1950); any other thrown-out skip is still said. "Use all these clips" does not count the
+  ruled-out photos as left out, and its receipt says they are out. Pins:
+  `tests/kria/test_kri1936_no_photos_remake_postgres.py`,
+  `tests/kria/test_kri1950_dropped_photo_skip_postgres.py`.
 - **Cost.** With a render present the flag adds one Main Creator call to
   editor-op turns (the planner extracts requirements before the router runs).
   If that call fails, a plain edit falls back to the legacy copilot-first path
