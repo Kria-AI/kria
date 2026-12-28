@@ -142,4 +142,12 @@ Tests, in `NativeVisualTrimTests`, on rows copied from the two server writers:
 - `testATimelineDragThatCannotFitTheTrimIsRefusedAndSaysWhy` (17, 19, 20)
 - `testHandingACardItsOwnTimesChangesNothing` and `testOpeningTheCardKeepsTheReasonItWasRefused` (21)
 
+Runs, iPhone 17 simulator (iOS 26.5), 2026-12-28, after the merge with main:
+- Without the fix: the first three fail (the end stays at 3.5 s instead of 2.5 s for both kinds of card, sliders and
+  drag; the drag that cannot fit applies and says nothing). The ten older tests pass.
+- With the limit, without the last change: only the two tests of 21 fail (the card is cut, Undo is offered, the reason
+  goes).
+- With both: all 15 pass, and 722 neighbouring tests (session, render compiler, fixtures, gestures, visuals, cutaways,
+  intro styles, backgrounds, speaker background, media view).
+
 Not tested: 18's second half, a replaced card whose new file is still unread. `cardMedia` returns no length for it.

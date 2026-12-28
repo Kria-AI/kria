@@ -11811,12 +11811,14 @@ enum EditorOpenIntent { case warm, open }
 
     func setMediaOverlayTiming(id: String, startS: Double? = nil, endS: Double? = nil) {
         let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
-        var refused = false
-        defer { showMediaOverlayTimingMessage(refused ? id : nil) }
+        var refused: Bool?
+        defer { if let refused { showMediaOverlayTimingMessage(refused ? id : nil) } }
         mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["lanes.overlays.timing", "overlays.timing", "media_overlays.timing", "lanes.overlays"]) { effect in
             let before = (start: effect.startS, end: effect.endS)
             if let startS { effect.startS = max(0, startS) }
             if let endS { effect.endS = max(effect.startS + minimumClipDuration, endS) }
+            // Opening the card's panel hands back its own times: no edit, and a reason on screen stays.
+            guard Self.timesDiffer((effect.startS, effect.endS), before) else { effect.startS = before.start; effect.endS = before.end; return }
             refused = !fitOverlayToSource(&effect, timedCard: timedCard, before: before)
         }
     }
@@ -11824,6 +11826,8 @@ enum EditorOpenIntent { case warm, open }
     /// render holds the last frame (`NativeEditorRenderCompiler` `holdDuration`). False when the change was refused and
     /// `before` put back. Both ways to change a card's length end here: the Timing sliders and an edge drag on the timeline.
     private func fitOverlayToSource(_ effect: inout EditorTimedEffect, timedCard: Bool, before: (start: Double, end: Double)) -> Bool {
+        // A card saved longer than its source is cut by an edit of its times, not by a touch that leaves them.
+        guard Self.timesDiffer((effect.startS, effect.endS), before) else { return true }
         guard let left = Self.overlaySourceSecondsLeft(effect.raw, timedCard: timedCard, measured: cardMedia(effect)?.asset.duration) else { return true }
         if left < minimumClipDuration - 0.000_001 {
             // Less than the shortest clip is left (a late trim at 2x). The creator's trim is kept: a change that
@@ -11834,6 +11838,9 @@ enum EditorOpenIntent { case warm, open }
         }
         effect.endS = min(effect.endS, effect.startS + max(minimumClipDuration, left))
         return true
+    }
+    private static func timesDiffer(_ a: (start: Double, end: Double), _ b: (start: Double, end: Double)) -> Bool {
+        abs(a.start - b.start) > 0.000_001 || abs(a.end - b.end) > 0.000_001
     }
     private func showMediaOverlayTimingMessage(_ id: String?) {
         mediaOverlayTimingMessageTask?.cancel()
