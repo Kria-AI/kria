@@ -374,10 +374,16 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("add_split_blank", "set_split_blank_color"),
         fields=("offset_s", "duration_s", "color", "grow_section"),
     ),
+    "recap_presentations": _g(
+        "agent_unsupported",
+        "setYearReel setRecapCascade setRecapCards",
+        reason="The recap chat plan selects moments and can center a video. It cannot change "
+        "the opening reel or an individual section's presentation in the local editor.",
+    ),
     "split_screen_queries": _g(
         "not_an_edit",
         "canExtendSplitToWholeVideo canAddToSplitPanel canMakeSplitFullScreen splitClipsRemoved "
-        "canFillSplitPanelWithBlank occupiedSplitEnd",
+        "canFillSplitPanelWithBlank occupiedSplitEnd isYearOpening",
         reason="Read-only checks the Split panel uses to decide what to offer.",
     ),
     # ---------------------------------------------------------------- audio
