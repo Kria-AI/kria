@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.139.0] - 2026-12-28
+
+### Changed
+- feat: "Plan hidden" with Undo after "I don't want this plan" (KRI-1862) (#2918) <!-- release-pr: 2918 -->
+
+## [0.92.138.0] - 2026-12-28
+
+### Changed
+- fix(kria): a bare "redo" plans a new version (KRI-1864) (#2959) <!-- release-pr: 2959 -->
+
 ## [0.92.137.0] - 2026-12-28
 
 ### Changed
