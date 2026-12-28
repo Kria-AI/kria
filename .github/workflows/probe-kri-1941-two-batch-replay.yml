@@ -1,0 +1,71 @@
+# Temporary probe (KRI-1941). Lives only on probe/kri-1941-two-batch-replay; never merged.
+# The exact head of #2962, no retries: the two-batch/reopen replay, which PR CI does not run, three times.
+name: Probe two-batch replay of KRI-1941
+on:
+  push:
+    branches: [probe/kri-1941-two-batch-replay]
+permissions:
+  contents: read
+env:
+  PR_2962_HEAD: f0046496e50e849e67751efe699cd9a9629f9722
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+      - name: "Put the exact iPhone code of the #2962 head in place"
+        run: |
+          git log --oneline -5
+          test "$(git rev-parse HEAD~1)" = "$PR_2962_HEAD"
+          git diff --exit-code --stat HEAD~1 HEAD -- . ':!.github/probe' ':!.github/workflows/probe-kri-1941-two-batch-replay.yml'
+          echo "PR head under test: $PR_2962_HEAD"
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Start simulator boot early
+        run: |
+          mkdir -p test-results/ios
+          nohup env KRIA_IOS_TEST_MODE=boot bash scripts/ios/verify.sh > test-results/ios/early-boot.log 2>&1 &
+      - run: brew install xcodegen
+      - name: Identify Xcode cache
+        id: xcode-cache
+        run: |
+          echo "image=${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$({ xcode-select -p; xcodebuild -version; } | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Hash Xcode cache inputs
+        id: xcode-inputs
+        run: |
+          git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
+          echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore Xcode build data (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            src/apps/ios/.derived-data/Build
+            src/apps/ios/.derived-data/SourcePackages
+            src/apps/ios/.derived-data/ModuleCache.noindex
+            src/apps/ios/.derived-data/SDKStatCaches.noindex
+            src/apps/ios/.derived-data/CompilationCache.noindex
+          key: probe-never-saved-${{ github.sha }}
+          restore-keys: |
+            ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
+      - name: "Build the #2962 head"
+        id: build
+        env:
+          KRIA_IOS_TEST_MODE: prepare-ui
+          KRIA_RESTORE_INPUT_TIMES: "1"
+          KRIA_IOS_UNIT_TESTS: "0"
+        run: bash scripts/ios/verify.sh
+      - name: "The two-batch replay, three times, no retries"
+        run: bash .github/probe/kri-1941.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-kri-1941-two-batch-replay
+          path: test-results/ios/probe/*/ui.log
+          retention-days: 7
+          if-no-files-found: ignore
