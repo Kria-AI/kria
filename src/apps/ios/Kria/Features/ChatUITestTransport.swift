@@ -206,6 +206,15 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
             return
         }
+        // `KRIA_CHAT_READS_STALL` (KRI-1846): reads of a reopened chat on a phone whose connection comes and goes.
+        switch CreationChatFixture.shared.reopenedChatRead(request) {
+        case .answered: break
+        case .silent: return
+        case .dropped:
+            countOutcome(nil)
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         // `KRIA_SLIDE_POST_CAPS=slow`: capabilities answer after 6s (the slide editor must not wait for them).
         let slowCapabilities = request.url?.path.hasSuffix("/capabilities") == true
             && ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_CAPS"] == "slow"
@@ -362,7 +371,20 @@ final class CreationChatFixture: @unchecked Sendable {
     static let shared = CreationChatFixture()
     /// `KRIA_CHAT_UPLOADS_LAND=1` (KRI-1351): picked footage uploads and attaches instead of failing offline.
     static var uploadsLand: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_UPLOADS_LAND"] == "1" }
-    private static var partialUploads: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_PARTIAL_UPLOADS"] == "1" }
+    /// `KRIA_CHAT_PARTIAL_UPLOADS`: which uploads, in the order they were reserved, fail until they are retried by hand.
+    /// `1` is every one from the fourth on; otherwise a list ("3,4,6", or empty for none). An upload is named after its
+    /// client upload ID.
+    private static var partialUploads: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_PARTIAL_UPLOADS"] != nil }
+    private static func uploadFails(_ index: Int) -> Bool {
+        ProcessInfo.processInfo.environment["KRIA_CHAT_PARTIAL_UPLOADS"] == "1" ? index >= 3 : isListed(index, in: "KRIA_CHAT_PARTIAL_UPLOADS")
+    }
+    private static func isListed(_ index: Int, in variable: String) -> Bool {
+        ProcessInfo.processInfo.environment[variable]?.split(separator: ",").contains { Int($0) == index } == true
+    }
+    /// KRI-1935 `KRIA_CHAT_LOST_RESERVES`: the connection drops on the first reservation of these uploads.
+    private var reservedUploads: [String] = []
+    /// KRI-1935 `KRIA_CHAT_LOST_ATTACH_ANSWERS`: these clips are added, but the phone never gets the answer.
+    private var attachKeys: [String] = []
     private var partialUploadIDs: [String] = []
     private var partialUploadAttempts: [String: Int] = [:]
     private let lock = NSLock()
@@ -464,6 +486,39 @@ final class CreationChatFixture: @unchecked Sendable {
         guard path == "/creation-threads/capabilities" else { return true }
         defer { answeredCapabilitiesRead = true }
         return answeredCapabilitiesRead
+    }
+    enum ReopenedChatRead { case answered, silent, dropped }
+    /// `KRIA_CHAT_READS_STALL` (KRI-1846): what a GET of a reopened chat gets, that is any chat but the newest one made.
+    /// `reopened` = never an answer; `after-first` = its first full read is answered, nothing after it;
+    /// `first-drops` = its first full read is lost, everything after it is answered.
+    func reopenedChatRead(_ request: URLRequest) -> ReopenedChatRead {
+        guard let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_READS_STALL"] else { return .answered }
+        lock.lock(); defer { lock.unlock() }
+        guard (request.httpMethod ?? "GET") == "GET", let parts = request.url?.pathComponents, parts.count > 2, parts[1] == "creation-threads",
+              let newest = createdThreadIDs.last, let index = createdThreadIDs.firstIndex(where: { $0.caseInsensitiveCompare(parts[2]) == .orderedSame }),
+              createdThreadIDs[index] != newest
+        else { return .answered }
+        guard mode != "reopened" else { return .silent }
+        let isFirstFullRead = parts.count == 3 && reopenedFullReads == 0
+        if parts.count == 3 { reopenedFullReads += 1 }
+        if mode == "after-first" { return isFirstFullRead ? .answered : .silent }
+        return isFirstFullRead ? .dropped : .answered
+    }
+    private var createdThreadIDs: [String] = []
+    private var reopenedFullReads = 0
+    /// `KRIA_CHAT_SAVED_COPY` (KRI-1846): `none` = this phone has no saved transcript; `late` = it is read off the disk
+    /// only after the reopened chat's first full read was answered. False when there is nothing to read.
+    func savedCopyIsReadable() async -> Bool {
+        switch ProcessInfo.processInfo.environment["KRIA_CHAT_SAVED_COPY"] {
+        case "none": return false
+        case "late":
+            while !Task.isCancelled, lock.withLock({ reopenedFullReads }) == 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            // The answer is on its way to the chat: let it land first.
+            try? await Task.sleep(for: .seconds(2))
+            PerfCounters.shared.increment("chat.savedCopyReadLate")
+            return true
+        default: return true
+        }
     }
     /// KRI-460: pictures the fixture "uploaded" (reserve -> register), per item. They join the pool as ready photos the
     /// moment they are registered, exactly like a pasted sticker whose upload finished.
@@ -697,7 +752,7 @@ final class CreationChatFixture: @unchecked Sendable {
         if let reply = rerecordRespond(request, path: path, body: body) { return reply }
         if Self.uploadsLand, request.url?.host == "fixture.invalid", request.httpMethod == "PUT" {
             if Self.partialUploads, let id = request.url?.lastPathComponent,
-               let index = partialUploadIDs.firstIndex(of: id), index >= 3 {
+               let index = partialUploadIDs.firstIndex(of: id), Self.uploadFails(index) {
                 partialUploadAttempts[id, default: 0] += 1
                 if partialUploadAttempts[id, default: 0] <= 2 { return nil }
             }
@@ -914,6 +969,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 }
                 let thread: [String: Any] = ["id": id, "title": "Untitled project", "status": "active", "revision": seededEvents.count, "runtime_version": runtime, "state": seededState, "events": seededEvents, "active_plan_item_id": id, "updated_at": "2026-09-10T10:00:00Z"]
                 threads[id] = thread
+                createdThreadIDs.append(id)
                 return response(thread, status: 201)
             }
             return response(Array(threads.values))
@@ -1206,6 +1262,10 @@ final class CreationChatFixture: @unchecked Sendable {
         // real server, one `media_added` per file, so the pending rows turn into the media strip.
         if Self.uploadsLand, parts.count == 3, parts[2] == "upload-urls", request.httpMethod == "POST" {
             let files = body["files"] as? [[String: Any]] ?? []
+            if let upload = files.first?["client_upload_id"] as? String, !reservedUploads.contains(upload) {
+                reservedUploads.append(upload)
+                if Self.isListed(reservedUploads.count - 1, in: "KRIA_CHAT_LOST_RESERVES") { return nil }
+            }
             let reservations = files.map { file -> [String: Any] in
                 let isProxy = (file["upload_contract"] as? [String: Any])?["purpose"] as? String == "analysis_proxy"
                 let clientID = file["client_upload_id"] as? String
@@ -1220,7 +1280,9 @@ final class CreationChatFixture: @unchecked Sendable {
         }
         if Self.uploadsLand, parts.count == 3, parts[2] == "media", request.httpMethod == "POST" {
             let key = body["client_event_id"] as? String
-            if let key, events.contains(where: { $0["client_event_id"] as? String == key }) { return response(thread) }
+            if let key, !attachKeys.contains(key) { attachKeys.append(key) }
+            let answerIsLost = attachKeys.firstIndex { $0 == key }.map { Self.isListed($0, in: "KRIA_CHAT_LOST_ATTACH_ANSWERS") } == true
+            if let key, events.contains(where: { $0["client_event_id"] as? String == key }) { return answerIsLost ? nil : response(thread) }
             guard (body["expected_revision"] as? Int) == revision else { return response(["detail": "Creation thread changed"], status: 409) }
             var media = state["media"] as? [[String: Any]] ?? []
             let incoming = (body["media"] as? [[String: Any]] ?? []).map { item -> [String: Any] in
@@ -1231,7 +1293,7 @@ final class CreationChatFixture: @unchecked Sendable {
             state["media"] = media
             append("media_added", role: "user", payload: ["media": incoming, "media_count": media.count], clientEventID: key)
             thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
-            return response(thread)
+            return answerIsLost ? nil : response(thread)
         }
         // KRI-580: the song's filming range. Mirrors the server: both ends null clears it, otherwise both are set,
         // at least 5 s apart, and an end past the song is clamped to the song (90 s here).
@@ -2507,6 +2569,8 @@ final class CreationChatFixture: @unchecked Sendable {
     /// both sides, bulleted replies and status lines, ending on an exchange that is done, so the next send gets the
     /// clip-order draft, its strip and the create card (with `KRIA_CHAT_CLIP_ORDER`). `.firstMessage`: a new chat with
     /// its clips added and no message yet (TestFlight 2240 went white on the first message of such a chat).
+    /// `.openQuestion`: four clips, a message and a question with four options nobody has answered (TestFlight 2277
+    /// went white when a clip was added to such a chat).
     static func mixedHistory(_ shape: PerfFixture.MixedHistory) -> (events: [[String: Any]], state: [String: Any]) {
         var events: [[String: Any]] = []
         var media: [[String: Any]] = []
@@ -2519,16 +2583,42 @@ final class CreationChatFixture: @unchecked Sendable {
                 let number = media.count + 1
                 // The clip-order card names `fixture-clip`, `fixture-clip-2`...: the first four are those.
                 let id = number == 1 ? "fixture-clip" : "fixture-clip-\(number)"
-                let clip: [String: Any] = ["kind": "video", "filename": "IMG_\(4100 + number).MOV", "media_id": id, "duration_s": 6.4,
-                                           "content_type": "video/mp4", "upload_contract": ["purpose": "analysis_proxy"]]
+                var clip: [String: Any] = ["kind": "video", "filename": "IMG_\(4100 + number).MOV", "media_id": id, "duration_s": 6.4,
+                                           "content_type": "video/mp4"]
+                // This server offers no iPhone rendering, so a chat of phone clips takes no more footage; `ask` must.
+                if shape != .openQuestion { clip["upload_contract"] = ["purpose": "analysis_proxy"] }
                 media.append(clip)
                 append("media_added", role: "user", payload: ["media": [clip], "media_count": media.count])
             }
         }
-        append("action_select_format", role: "user", payload: ["action": "select_format", "format": "montage"])
+        // Eight rows, the most the chat draws as its newest rows: one more moves the first of them to the history.
+        if shape == .openQuestion { append("format_prompt", role: "assistant", content: "What are we making?") }
+        let format = shape == .openQuestion ? "talking_to_camera" : "montage"
+        append("action_select_format", role: "user", payload: ["action": "select_format", "format": format])
         switch shape {
         case .firstMessage:
             addClips(12)
+        case .openQuestion:
+            addClips(4)
+            append("user_message", role: "user", content: "Hi, how are my clips?",
+                   payload: ["turn_id": "mixed-ask", "turn_status": "accepted", "runtime_version": 2])
+            // `KRIA_CHAT_MIXED_PLAIN_ASK=1`: the older kind of question, whose options are plain strings under its text.
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_MIXED_PLAIN_ASK"] == "1" {
+                append("assistant_question", role: "assistant", content: "Which clip should the video be built around?",
+                       payload: ["options": ["Bowling", "Family moment"]])
+                break
+            }
+            append("assistant_response", role: "assistant",
+                   content: "The bowling clip has a clear moment, from the throw to the smile. In the family clip the impression stands out. "
+                       + "The street and the factory are about something else. Which one should the video be built around?\n"
+                       + "1. Bowling\n2. Family moment\n3. Street\n4. Factory\nTap an option or say it in your own words.",
+                   payload: ["turn_id": "mixed-ask", "turn_value": "question", "schema_version": 2,
+                             "choice_question": ["version": 1, "question_id": "mixed-ask-q", "allow_free_text": true, "options": [
+                                 ["key": "bowling", "label": "Bowling", "recommended": false],
+                                 ["key": "family", "label": "Family moment", "recommended": false],
+                                 ["key": "street", "label": "Street", "recommended": false],
+                                 ["key": "factory", "label": "Factory", "recommended": false],
+                             ]] as [String: Any]])
         case .long(let count):
             let long = "I kept the market opening because it sets the place in the first second, then cut on the vendor's laugh. "
                 + "The tram shot is shorter now so the middle keeps moving, and the last clip holds a beat longer for the sunset. "
@@ -2566,7 +2656,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 }
             }
         }
-        return (events, ["format": "montage", "media": media])
+        return (events, ["format": format, "media": media])
     }
 
     /// KRI-693: the Visuals photo the `photo` fixture's picker offers next to three chat clips.

@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.135.0] - 2026-12-28
+
+### Fixed
+- fix(ios): show a reopened chat's rows before the server answers (KRI-1846) (#2952) <!-- release-pr: 2952 -->
+
+## [0.92.134.0] - 2026-12-28
+
+### Changed
+- fix(ios): a chat correction's undone clips stay undone in the Editor (KRI-1848) (#2949) <!-- release-pr: 2949 -->
+
+## [0.92.133.0] - 2026-12-28
+
+### Fixed
+- fix(ios): clips that lose the connection while preparing stay with Retry (KRI-1935) (#2953) <!-- release-pr: 2953 -->
+
 ## [0.92.132.0] - 2026-12-28
 
 ### Changed
