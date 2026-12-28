@@ -3762,7 +3762,11 @@ extension DraftSnapshot {
                 let rows = draftValue("timeline_slots") ?? baseSections["timeline_slots"]
                 if let merged = Self.mergedTimeline(draft: Self.array(rows), base: Self.array(baseSections["timeline_slots"]), authoritative: authoritative) {
                     candidate["timeline_slots"] = .array(merged)
-                } else if !authoritative { continue }
+                } else if !authoritative {
+                    // KRI-1848: rows equal to the saved ones put the clips back, like any other lane at its saved value.
+                    if !Self.array(rows).isEmpty { restored.insert(.timeline) }
+                    continue
+                }
                 if let explicitSections { candidate["split_screen_sections"] = explicitSections }
             } else {
                 for key in lane.sectionKeys {

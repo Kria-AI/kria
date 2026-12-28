@@ -1939,12 +1939,15 @@ enum EditorOpenIntent { case warm, open }
     /// Only an echoed, lifetime-scoped submitted state proves the chat's base. Without one the clean document is
     /// the base; the creator's edits and the chat's both land, the chat's winning any overlap.
     private func mergeChatDraft(_ staged: (document: EditorDocument, sections: Set<EditorSection>),
-                                submitted: SubmittedEditorState?, revision: Int) {
+                                restored: Set<EditorSection>, submitted: SubmittedEditorState?, revision: Int) {
         let proven = submitted.flatMap {
             $0.identity == editorOperationIdentity && $0.owner == api?.mediaLibraryOwner && $0.clean == cleanDocument ? $0 : nil
         }
         // A chat-only editor already holds the earlier draft, which a reused submitted state predates.
-        let base = hasOnlyChatStagedChanges ? document : (proven?.document ?? cleanDocument)
+        var base = hasOnlyChatStagedChanges ? document : (proven?.document ?? cleanDocument)
+        // KRI-1848: a lane this head put back brings no change to merge, so it stays as the editor shows it: the saved
+        // value, or the creator's own edit since. The state the turn was sent with still holds the undone edit.
+        for section in restored { copy(section, from: document, into: &base) }
         var latest = base
         for section in staged.sections { copy(section, from: staged.document, into: &latest) }
         // Chat changes authored fields; rendered authority remains the current one.
@@ -3773,7 +3776,7 @@ enum EditorOpenIntent { case warm, open }
             }
             if let staged, sameTarget, variantUnchanged(variant), pendingText == nil, transactionBaseline == nil, !isTimingGestureActive, !isSaving {
                 let submitted = snapshot.snapshot["client_state_id"]?.stringValue.flatMap { submittedEditorStates[$0] }
-                mergeChatDraft(staged, submitted: submitted, revision: snapshot.draftRevision)
+                mergeChatDraft(staged, restored: restored, submitted: submitted, revision: snapshot.draftRevision)
                 return .settled
             }
             let onlyChatStaged = hasOnlyChatStagedChanges
