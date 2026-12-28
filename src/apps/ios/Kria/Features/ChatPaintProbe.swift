@@ -42,7 +42,8 @@ import UIKit
     private static func paints(_ layer: CALayer, in room: CGRect, of scroll: CALayer) -> Bool {
         guard !layer.isHidden, layer.opacity > 0.01 else { return false }
         let isInRoom = layer.convert(layer.bounds, to: scroll).intersects(room)
-        if isInRoom, layer.contents != nil || (layer.backgroundColor?.alpha ?? 0) > 0.01 || (layer as? CAShapeLayer)?.path != nil { return true }
+        if isInRoom, layer.contents != nil || (layer.backgroundColor?.alpha ?? 0) > 0.01 || (layer as? CAShapeLayer)?.path != nil
+            || (layer.borderWidth > 0 && (layer.borderColor?.alpha ?? 0) > 0.01) { return true }
         if layer.masksToBounds, !isInRoom { return false }
         return layer.sublayers?.contains { paints($0, in: room, of: scroll) } ?? false
     }
@@ -72,11 +73,25 @@ import UIKit
 struct ChatPaintProbeAnchor: UIViewRepresentable {
     let probe: ChatPaintProbe
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        return view
-    }
+    func makeUIView(context: Context) -> Anchor { Anchor(probe: probe) }
+    func updateUIView(_ view: Anchor, context: Context) {}
 
-    func updateUIView(_ view: UIView, context: Context) { probe.anchor = view }
+    final class Anchor: UIView {
+        private weak var probe: ChatPaintProbe?
+
+        fileprivate init(probe: ChatPaintProbe) {
+            self.probe = probe
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not in a nib") }
+
+        /// The one that came on screen last counts. When the scroll view is made anew SwiftUI still updates the old one's
+        /// anchor after it has made the new one.
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { probe?.anchor = self }
+        }
+    }
 }

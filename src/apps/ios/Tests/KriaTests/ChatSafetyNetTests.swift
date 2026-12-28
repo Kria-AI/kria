@@ -93,16 +93,20 @@ final class ChatSafetyNetTests: XCTestCase {
 
     /// FM33: "View question" into a list that goes white. The new list shows the question.
     func testAJumpTheOldListSwallowedIsMadeAgain() async throws {
-        let model = ChatModel(rows: 60)
-        try await present(Chat(model: model))
-        try await Task.sleep(for: .milliseconds(700))
-        ChatRowLossFixture.shared.mode = .gone
-        model.jump = ChatQuestionJump(messageID: "55", isNewest: true)
-        try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
-        try await settle()
-        let row = try XCTUnwrap(model.frames[55])
-        // The top of the room below the header, as after a jump in the old list.
-        XCTAssertEqual(row, 100, accuracy: 40, "row 55 is at the top of the chat")
+        for isWhite in [false, true] {
+            let chat = try await show(rows: 60)
+            try await Task.sleep(for: .milliseconds(700))
+            if isWhite { ChatRowLossFixture.shared.mode = .gone }
+            chat.model.frames = [:]
+            chat.model.jump = ChatQuestionJump(messageID: "30", isNewest: false)
+            if isWhite {
+                try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
+                XCTAssertEqual(records("chat-list-rebuilt-result").first?["painted"], "1")
+            }
+            try await settle()
+            let row = try XCTUnwrap(chat.model.frames[30], "row 30 is drawn (white: \(isWhite))")
+            XCTAssertEqual(row, 100, accuracy: 40, "row 30 is at the top of the chat, below the header (white: \(isWhite))")
+        }
     }
 
     /// FM30.
@@ -285,7 +289,7 @@ final class ChatSafetyNetTests: XCTestCase {
         var isLoaded = true
         var isCovered = false
         var jump: ChatQuestionJump?
-        /// Where the newest rows' tops are in the window.
+        /// Where the tops of the drawn rows are in the window.
         @ObservationIgnored var frames: [Int: CGFloat] = [:]
         init(rows: Int) { self.rows = rows }
     }
@@ -299,12 +303,9 @@ final class ChatSafetyNetTests: XCTestCase {
                                    questionJump: model.jump, isCovered: model.isCovered, rowCount: model.rows) {
                 EmptyView()
             } content: {
-                ForEach(0..<start, id: \.self) { row($0).chatTranscriptRow() }
+                ForEach((0..<start).map(String.init), id: \.self) { row(Int($0) ?? 0).chatTranscriptRow() }
             } latest: {
-                ForEach(start..<model.rows, id: \.self) { index in
-                    row(index).id(String(index))
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { model.frames[index] = $0 }
-                }
+                ForEach(start..<model.rows, id: \.self) { row($0) }
             }
             .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 100) }
             .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 98) }
@@ -314,6 +315,7 @@ final class ChatSafetyNetTests: XCTestCase {
         private func row(_ index: Int) -> some View {
             Text("Row \(index). " + String(repeating: "The market opens at nine. ", count: 1 + index % 5))
                 .font(.system(size: 17)).foregroundStyle(Color.black)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { model.frames[index] = $0 }
         }
     }
 

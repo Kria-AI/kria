@@ -817,6 +817,8 @@ final class ChatBlankViewportWatch {
         settling = nil
         isArmed = false
         isStopped = true
+        // What was timed until now is not what comes back.
+        arm &+= 1
     }
 
     /// The timer started with `arm` ran for `elapsed`. True once per blank stretch, when it is still blank.
