@@ -49262,6 +49262,22 @@
         }
       }
     },
+    "This video can’t get longer: too little of it is left after its trim. Change the trim first." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Video kann nicht länger werden: Nach dem Kürzen ist zu wenig davon übrig. Ändere zuerst den gekürzten Bereich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu video uzatılamaz: Kırpmadan sonra çok az kısmı kaldı. Önce kırpmayı değiştir."
+          }
+        }
+      }
+    },
     "This video changed while it was loading. Retry to load the newest version." : {
       "localizations" : {
         "de" : {
