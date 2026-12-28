@@ -119,13 +119,20 @@ def _montage(
     song_start: float | None = None,
     song_mode: str = "background",
     broll: tuple[int, ...] = (),
+    source_starts: tuple[float, ...] | None = None,
+    freeze_holds: dict[int, float] | None = None,
+    clip_lengths: tuple[float, ...] | None = None,
+    clip_of: tuple[int, ...] | None = None,
     contract: bool = False,
 ) -> dict[str, Any]:
     """The edit as the unified montage leaves it: a ``fast_montage`` approval of silent clips,
     the guided plan, the receipt and the pinned phone recipe (her song as the bed when
     ``song_start`` is set; her bound render contract, which pins the clip order and the
     length, with ``contract``). ``song_mode="lipsync"`` pins every clip as a take filmed to
-    the song where it plays, except the clips at ``broll``."""
+    the song where it plays, except the clips at ``broll``. Every clip is 10 s long and plays
+    from 1 s in, unless ``clip_lengths`` and ``source_starts`` say otherwise; ``freeze_holds``
+    is how long a cut holds its last frame. ``clip_of`` names the clip each cut plays when one
+    clip plays more than once (``clip_lengths`` and ``broll`` then go by clip, the rest by cut)."""
     from app.kria.device_render import make_device_request
     from app.kria.media_sources import OriginalMediaDescriptor
     from app.pipeline.guided_story import GuidedStoryExecutionPlan, compile_execution_plan
@@ -142,6 +149,11 @@ def _montage(
     from app.services.phone_sources import PHONE_SOURCES_FIELD, PhoneSourceBinding
     from tests.pipeline.user_song_helpers import song_bed
 
+    source_starts = source_starts or (1.0,) * len(durations)
+    clip_of = clip_of or tuple(range(len(durations)))
+    clips = max(clip_of) + 1
+    clip_lengths = clip_lengths or (10,) * clips
+    freeze_holds = freeze_holds or {}
     refs = [
         MediaRef(
             lane="clip",
@@ -149,21 +161,24 @@ def _montage(
             gcs_path=f"generative-jobs/{world.job_id}/sources/analysis-proxy-clip-{i}.mp4",
             generation="123",
             kind="video",
-            duration_s=10,
+            duration_s=clip_lengths[i],
             analysis={"description": SENTINEL},
         )
-        for i in range(len(durations))
+        for i in range(clips)
     ]
     cuts = [
         FastMontageCut(
             cut_id=f"cut-{i}",
             media_id=ref.media_id,
-            source_start_s=1.0,
-            source_end_s=1.0 + duration,
+            source_start_s=source_starts[i],
+            source_end_s=round(source_starts[i] + duration - freeze_holds.get(i, 0.0), 6),
             output_duration_s=duration,
+            freeze_hold_s=freeze_holds.get(i),
             role="hook" if i == 0 else "build",
         )
-        for i, (ref, duration) in enumerate(zip(refs, durations, strict=True))
+        for i, (ref, duration) in enumerate(
+            zip((refs[clip] for clip in clip_of), durations, strict=True)
+        )
     ]
     total = round(sum(durations), 3)
     extra: dict[str, Any] = {}
@@ -172,12 +187,14 @@ def _montage(
     if song_start is not None:
         takes = {}
         if song_mode == "lipsync":
-            # Each clip plays from 1 s into its take: song time = take time + delta.
+            # Song time = take time + delta.
             starts = [sum(durations[:i]) for i in range(len(durations))]
             takes = {
-                ref.media_id: UserSongTake(delta_s=round(song_start + start - 1.0, 6))
-                for i, (ref, start) in enumerate(zip(refs, starts, strict=True))
-                if i not in broll
+                ref.media_id: UserSongTake(delta_s=round(song_start + start - source_starts[i], 6))
+                for i, (ref, start) in reversed(
+                    list(enumerate(zip((refs[clip] for clip in clip_of), starts, strict=True)))
+                )
+                if clip_of[i] not in broll
             }
         extra["user_song"] = UserSongPlan(
             mode=song_mode,
@@ -196,7 +213,7 @@ def _montage(
         direction="fast_montage",
         duration_s=total,
         title="Match day",
-        video_reuse_policy="once",
+        video_reuse_policy="once" if clips == len(durations) else "distinct_windows",
         media=refs,
         fast_cuts=cuts,
         story_beats=[
@@ -227,13 +244,13 @@ def _montage(
             original=OriginalMediaDescriptor(
                 sha256=hashlib.sha256(m.media_id.encode()).hexdigest(),
                 byte_count=1000,
-                duration_s=10,
+                duration_s=clip_length,
                 width=1080,
                 height=1920,
                 has_audio=False,
             ),
         )
-        for m in refs
+        for m, clip_length in zip(refs, clip_lengths, strict=True)
     )
     variant = {
         "variant_id": VARIANT,
