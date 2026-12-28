@@ -256,6 +256,8 @@ BOTH = f"{ASK}, bulanık olan çekimi de çıkar"
         (BLURRY, [_row("blurry shot", "skip the blurry shot", "r4")], [BLURRY]),
         # The newest message is the ask, the row may still be about the older one.
         (ASK, [_row("blurry shot", "skip the blurry shot")], [BLURRY]),
+        # Its own words name the older ask, whatever it quotes.
+        (ASK, [_row("bulanık çekimi", ASK)], [BLURRY]),
         # "videos" is any clip.
         (
             "Karanlık videoları kullanma",
@@ -300,6 +302,7 @@ BOTH = f"{ASK}, bulanık olan çekimi de çıkar"
         "quoted-wrong-link",
         "worded-ask",
         "older-worded-ask",
+        "older-ask-named",
         "any-clip",
         "saved-twice",
         "beside",
