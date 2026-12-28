@@ -8212,7 +8212,20 @@ def _active_clip_ids(job: Job, variant: dict) -> list[str]:
     ]
 
 
-def _own_song_deletion_stays_guided(job: Job, variant: dict, deletions: list) -> bool:
+def _named_clips(body: EditorCommitRequest) -> set[str]:
+    return {str(deletion.id) for deletion in body.deletions if deletion.kind == "clip"}
+
+
+def _a_clip_stays(job: Job, variant: dict, body: EditorCommitRequest) -> bool:
+    """Whether a clip is left after the Save's deletions, a new one included."""
+    if body.timeline_slots is None:
+        left = _active_clip_ids(job, variant)
+    else:
+        left = [row.slot_id for row in body.timeline_slots if not row.removed]
+    return bool(set(left) - _named_clips(body))
+
+
+def _own_song_deletion_stays_guided(job: Job, variant: dict, body: EditorCommitRequest) -> bool:
     """A guided edit with her own song whose clip deletions leave the song in place.
 
     Behind a Montage the song is one bed under the whole video: any clip may go, the rest close
@@ -8224,15 +8237,14 @@ def _own_song_deletion_stays_guided(job: Job, variant: dict, deletions: list) ->
     if variant.get("resolved_archetype") != "guided_story" or is_authored_timeline(variant):
         return False
     song = user_song_for_variant(job, variant, song_filename=None)
-    if not song:
-        return False
-    dropped = {str(deletion.id) for deletion in deletions if deletion.kind == "clip"}
-    order = _active_clip_ids(job, variant)
-    if not dropped or dropped >= set(order):
+    dropped = _named_clips(body)
+    if not song or not dropped:
         return False
     if song.get("mode") != "lipsync":
-        return True  # An unknown id is answered as stale where the deletions are applied.
-    if not dropped <= set(order):
+        # An unknown id is answered as stale where the deletions are applied.
+        return _a_clip_stays(job, variant, body)
+    order = _active_clip_ids(job, variant)
+    if not dropped < set(order):
         return False
     kept = [index for index, slot_id in enumerate(order) if slot_id not in dropped]
     return kept == list(range(kept[0], kept[-1] + 1))
@@ -8334,7 +8346,7 @@ async def _editor_commit_item(
     # timeline could not carry the song.
     guided_clip_deletion = phone_voiceover_cut_editable(
         locked_job, locked_variant
-    ) or _own_song_deletion_stays_guided(locked_job, locked_variant, initial_deletions)
+    ) or _own_song_deletion_stays_guided(locked_job, locked_variant, body)
     authored_clip_deletion = (
         any(deletion.kind == "clip" for deletion in initial_deletions) and not guided_clip_deletion
     )
@@ -8359,13 +8371,12 @@ async def _editor_commit_item(
     ):
         # The authored compiler cannot carry a creator's own song (it would render
         # silent and drift off the lyrics), so refuse instead of dropping it.
-        named = {str(deletion.id) for deletion in initial_deletions if deletion.kind == "clip"}
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=(
-                USER_SONG_NEEDS_A_CLIP
-                if named >= set(_active_clip_ids(locked_job, locked_variant))
-                else USER_SONG_CLIP_EDIT_UNSUPPORTED
+                USER_SONG_CLIP_EDIT_UNSUPPORTED
+                if _a_clip_stays(locked_job, locked_variant, body)
+                else USER_SONG_NEEDS_A_CLIP
             ),
         )
     if is_empty_editor_variant(locked_variant) or (

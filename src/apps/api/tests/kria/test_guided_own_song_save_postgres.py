@@ -18,6 +18,9 @@ What can go wrong, each a test below:
  9. Her song moves, changes level or outlives the shorter video when a clip goes.
 10. A removed clip comes back with the next Save.
 11. A deletion that names a clip the video does not hold removes something, or saves the rest.
+12. Every saved clip is deleted but a new one stays (half of a split clip), and the Save is refused
+    as if the video were empty.
+13. A reset of another clip's speed in the same Save is lost or refused, because a clip was deleted.
 """
 
 from __future__ import annotations
@@ -369,3 +372,31 @@ def test_11_a_deletion_of_a_clip_the_video_does_not_hold_is_refused(world):
     answer = send(world, **save)
     assert (answer.status_code, answer.json()["detail"]) == (409, "deletion_target_stale")
     assert (phone.variant(world), phone.read(world)) == before
+
+
+def test_12_the_new_half_of_the_only_clip_can_stay(world):
+    assert send(world, **left_out(opened(world), [1, 2])).status_code == 200
+    rows = split(opened(world))
+    answer = send(world, **named_deletion(rows, [0]))
+    assert answer.status_code == 200, answer.text
+    check(world, rows[1:])
+
+
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+def test_13_a_speed_reset_with_the_deletion_stays_reset(world, monkeypatch, say):
+    """The phone resets a speed with an explicit null; leaving the key out keeps the saved one."""
+    verified = [*settings.phone_render_verified_features, "variableSpeed"]
+    monkeypatch.setattr(settings, "phone_render_verified_features", verified)
+    first, second, third = opened(world)
+    length = second["duration_s"]
+    end = second["in_s"] + length
+    fast = {**second, "playback_rate": 2.0, "source_end_s": end, "duration_s": length / 2}
+    answer = send(world, timeline_slots=[first, fast, third])
+    assert answer.status_code == 200, answer.text
+    first, second, third = opened(world)
+    assert second["playback_rate"] == 2.0
+    reset = {**second, "playback_rate": None, "source_end_s": end, "duration_s": length}
+    answer = send(world, **say([first, reset, third], [0]))
+    assert answer.status_code == 200, answer.text
+    check(world, [reset, third])
+    assert opened(world)[0].get("playback_rate", 1.0) == 1.0

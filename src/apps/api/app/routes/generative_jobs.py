@@ -1873,6 +1873,13 @@ def editor_deletion_timeline(job: Job, variant: dict) -> list[dict]:
     ]
 
 
+def _sent_slot(slot: TimelineSlotEdit) -> dict[str, Any]:
+    """The row as it was sent. An explicit null resets a crop, tilt, dim or speed, so it has to
+    survive a deletion in the same Save (KRI-1933); the model's own dump leaves some out."""
+    nulls = [name for name in slot.model_fields_set if getattr(slot, name) is None]
+    return {**slot.model_dump(exclude_unset=True), **dict.fromkeys(nulls)}
+
+
 def normalize_editor_deletion_request(
     job: Job, variant_id: str, body: EditorCommitRequest
 ) -> EditorCommitRequest:
@@ -1918,7 +1925,7 @@ def normalize_editor_deletion_request(
     sections = {
         "text_elements": body.text_elements,
         "caption_cues": body.caption_cues,
-        "timeline_slots": [slot.model_dump(exclude_none=True) for slot in body.timeline_slots]
+        "timeline_slots": [_sent_slot(slot) for slot in body.timeline_slots]
         if body.timeline_slots is not None
         else None,
         "sound_effects": body.sound_effects,

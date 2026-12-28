@@ -29,19 +29,28 @@ to the authored timeline.
   shorter video.
 - **Lip-sync:** unchanged. Only a song trim (first and/or last cuts, KRI-1921) saves; a cut from the
   middle would take the lips off the song, so it is still refused.
-- **Every clip:** still refused, now with "A video with your own song needs at least one clip."
+- **Every clip:** still refused, now with "A video with your own song needs at least one clip." A
+  new clip counts: the new half of a split clip can stay when the saved half goes.
 - **An unknown clip id:** 409 `deletion_target_stale`, as in every other edit. Nothing changes.
+
+One more fix came with it. When a Save named a deletion, `normalize_editor_deletion_request` dropped
+every explicit `null` from the other clips. The phone uses `null` to reset a crop, tilt, dim or
+speed, so a reset sent together with a deletion was lost, or the Save was refused
+(`TIMELINE_INVALID_DURATION` for a speed). The rows now keep what was sent (`_sent_slot`).
 
 The iPhone needs no change: it already sends the tombstone and the deletion.
 
 ## Tests
 
 `tests/kria/test_guided_own_song_save_postgres.py`, through the real Save and read routes on
-Postgres. Its docstring lists the ways this can fail; 6 and 8 to 11 are this ticket's. Without the
-fix, the 4 Delete-button cases of 8/9, test 10 and test 11 fail.
+Postgres. Its docstring lists the ways this can fail; 6 and 8 to 13 are this ticket's. Without the
+fix, the 4 Delete-button cases of 8/9, tests 10, 11 and 12 and the Delete-button case of 13 fail.
 
 ## Not covered
 
 - A video that is already on the authored timeline and still has her song (a split screen) keeps the
   refusal: that compiler still can't carry the song.
+- Already on `main`, not changed: a Save that deletes a clip **and** a text, and leaves out the added
+  pictures, keeps those pictures at their old time instead of moving them with the clips. A clip
+  that a chat edit removed has the same problem.
 - A check on an iPhone.
