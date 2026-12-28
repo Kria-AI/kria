@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.134.0] - 2026-12-28
+
+### Changed
+- fix(ios): a chat correction's undone clips stay undone in the Editor (KRI-1848) (#2949) <!-- release-pr: 2949 -->
+
 ## [0.92.133.0] - 2026-12-28
 
 ### Fixed
