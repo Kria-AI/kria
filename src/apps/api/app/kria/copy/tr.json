@@ -127,6 +127,7 @@
     "Aligned {who} to the {side}": "{who} {side_tr_get_side_side} hizalandı",
     "All selected text already has that appearance; no changes were staged.": "Seçili yazıların hepsi zaten bu görünümde; hiçbir şey değişmedi.",
     "All your clips are already vertical, so they fill the frame": "Kliplerinin hepsi zaten dikey, o yüzden ekranı dolduruyorlar",
+    "All your videos are in. Your photos are left out, as you asked.": "Bütün videoların var. Fotoğrafların istediğin gibi dışarıda.",
     "Allow generated media to make clips.": "Klip hazırlamak için oluşturulan medyaya izin ver.",
     "Also changed: ": "Ayrıca değişti: ",
     "Also not applied on this video yet:": "Bu videoda henüz uygulanmayanlar:",

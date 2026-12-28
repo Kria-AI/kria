@@ -17,6 +17,11 @@
    "Bu yeni sürümde henüz sahne yok. Video hazır olunca benden yeniden isteyebilirsin."
   ],
   [
+   "app/kria/brief_checks.py",
+   "All your videos are in. Your photos are left out, as you asked.",
+   "Bütün videoların var. Fotoğrafların istediğin gibi dışarıda."
+  ],
+  [
    "app/services/slide_post_research.py",
    "I couldn't verify this. Which name, place or date should I check?",
    "Bunu doğrulayamadım. Hangi adı, yeri veya tarihi araştırayım?"
