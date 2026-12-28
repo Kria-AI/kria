@@ -634,7 +634,10 @@ import XCTest
 }
 
 /// Only the calls a held send makes; everything else is unsupported.
-final class FakeTurnAPI: KriaAPIClient, @unchecked Sendable {
+///
+/// On the main actor, because the launch sweep posts two chats' messages at the same time: off it, two appends could land
+/// together and keep one, so a message that went twice, or one of two, could be miscounted (main run 52171676109).
+@MainActor final class FakeTurnAPI: KriaAPIClient {
     struct Post { let clientEventID: String; let expectedThreadRevision: Int; var outcomeContext: RequestOutcomeContext? = nil }
     var posts: [Post] = []
     /// The JSON each POST sent, frozen body included.
@@ -651,7 +654,7 @@ final class FakeTurnAPI: KriaAPIClient, @unchecked Sendable {
     var projectFails = false
     private var suspended: [CheckedContinuation<Void, Never>] = []
 
-    @MainActor func resumePosts() {
+    func resumePosts() {
         suspendPosts = false
         suspended.forEach { $0.resume() }
         suspended.removeAll()

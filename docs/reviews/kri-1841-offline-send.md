@@ -158,3 +158,33 @@ Failure modes, before the change:
   (`testUnconfirmedSubmissionSurvivesAppRelaunch`)
 
 No app behaviour changes: `PerfFixtures` runs only in UI-test launches.
+
+### Main run 52171676109: "one of two messages sent" (2026-12-28)
+
+`testLaunchResendsEveryStoredUnconfirmedMessageAndNothingElse` failed on main `e0f9da201` with `["second"]` instead of
+both ids. The app sent both: the job's log has `chat-resend launch accepted` for both chats, and that line is written
+only after the POST call returned. The test's recorder lost one.
+
+`ChatSendDispatcher.sweep` starts one task per chat, so the two POSTs run at the same time. `FakeTurnAPI` was
+`@unchecked Sendable` and off the main actor, and appended to a plain array from both threads. The older tests post one
+message at a time and could not hit it.
+
+Failure modes:
+- two appends land together and one is kept -> a message that was sent looks lost, as on main
+- the same race with a double send -> the second POST is not counted and an exactly-once test passes wrongly
+- the app itself skips a chat in the sweep -> not hidden by the fix: no assertion changed, and `accepted` is still
+  logged per chat
+
+Fix: `FakeTurnAPI` is on the main actor and no longer `@unchecked`, so the compiler rules the race out.
+
+Proof, the real test on a local simulator, no retries:
+
+| Recorder | Runs | Failed | Sends the app logged as accepted |
+| --- | --- | --- | --- |
+| before the fix | 2,000 | 3 | 4,000 |
+| before the fix, second session | 868, then the test process crashed (`signal segv`) | 6 | 1,736 |
+| after the fix | 2,000 | 0 | 4,000 |
+
+The second session was meant to be the "after" run. Started right after a rebuild, the simulator loaded the replaced
+install (`containermanagerd/Dead/...`), so the old recorder ran again. A local run counts only when the session log's
+"Loading test bundle at" is not under `Dead/`; the last row's bundle UUID was also read from the running process.
