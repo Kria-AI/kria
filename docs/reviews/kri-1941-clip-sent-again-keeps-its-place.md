@@ -64,6 +64,15 @@ Simulator, iPhone 17 Pro, iOS 26.5, 2026-12-27, against the app's stand-in serve
 - With the fix: the whole unit suite (4,182 tests, 47 skipped), and the nine KRI-1916, KRI-1924, KRI-1935 and montage upload
   UI tests next to B.
 
+Asked for in review, 2026-12-29, on main at `e308b2388` (with #2952, #2918 and #2917), same simulator:
+
+- B now lists every tile and the server's own footage. Each of the eight clips has one tile, in the same spot before Retry,
+  after it and after each reopening. The server's list keeps its order and gets the two clips at its end, the one of the
+  second batch first, because that one was sent first; so it differs from the order in the chat.
+- Control: with the clip drawn one place earlier inside its own strip, and a server that puts it first in its list, the older
+  checks of B pass and both new ones fail.
+- B, four upload UI tests next to it and the 139 unit tests of the uploads and the chat rows pass.
+
 Before Retry, after Retry on a clip of the second batch without the fix, after Retry on one clip of each batch with the fix,
 and the same after Kria was closed and opened again.
 
