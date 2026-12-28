@@ -363,14 +363,20 @@ struct Harness {
 
     /// Several elements share the preview identifier; the canvas is the largest of them.
     var canvas: XCUIElement {
-        // The element list can change between enumeration and the frame read (the panel opens and the preview resizes): retry.
+        let shared = app.descendants(matching: .any).matching(identifier: "native-editor-preview")
         for _ in 0..<5 {
-            let all = app.descendants(matching: .any).matching(identifier: "native-editor-preview").allElementsBoundByIndex
-            let sized = all.filter { $0.exists }.map { (element: $0, area: $0.frame.width * $0.frame.height) }
-            if let best = sized.max(by: { $0.area < $1.area }) { return best.element }
+            // One snapshot for all of them. Read one by one, an element can leave between two reads (the loading surface when
+            // the first picture comes, its glow when an edit is drawn), and asking a missing one for its frame fails the test.
+            var areas: [CGFloat] = []
+            func collect(_ node: XCUIElementSnapshot) {
+                if node.identifier == "native-editor-preview" { areas.append(node.frame.width * node.frame.height) }
+                node.children.forEach(collect)
+            }
+            if let tree = try? app.snapshot() { collect(tree) }
+            if let best = areas.indices.max(by: { areas[$0] < areas[$1] }) { return shared.element(boundBy: best) }
             Thread.sleep(forTimeInterval: 0.3)
         }
-        return app.descendants(matching: .any)["native-editor-preview"].firstMatch
+        return shared.firstMatch
     }
 
     func launch() {

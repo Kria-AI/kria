@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.136.0] - 2026-12-28
+
+### Fixed
+- fix(ios): the editor keeps the last picture until a rebuilt preview has drawn (KRI-1927) (#2934) <!-- release-pr: 2934 -->
+
 ## [0.92.135.0] - 2026-12-28
 
 ### Fixed
