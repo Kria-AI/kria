@@ -4034,6 +4034,7 @@ def compile_guided_runtime_plan(
                 from app.pipeline.lipsync_montage import (  # noqa: PLC0415
                     window_start_for_first_cut_head,
                     window_start_from_pinned_cuts,
+                    window_start_past_take_heads,
                 )
 
                 # KRI-561: a song trim in the editor drops or head-trims the opening cuts and
@@ -4054,6 +4055,11 @@ def compile_guided_runtime_plan(
                     head_start = window_start_for_first_cut_head(song_row, moments)
                 if head_start is not None:
                     song_row["window_start_s"] = head_start
+                # KRI-1947: frame rounding alone must not ask a take for footage from before
+                # its first frame.
+                footage_start = window_start_past_take_heads(song_row, moments)
+                if footage_start is not None:
+                    song_row["window_start_s"] = footage_start
             song_duration_s = float(song_row["duration_s"])
             window_end = round(
                 float(song_row["window_start_s"]) + float(runtime_payload["resolved_duration_s"]),

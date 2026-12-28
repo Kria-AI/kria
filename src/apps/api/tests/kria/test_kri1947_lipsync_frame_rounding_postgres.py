@@ -1,0 +1,155 @@
+"""KRI-1947: a lip-sync Save is not refused because the Editor rounds clip lengths to whole frames.
+
+The plan cuts on milliseconds. The Editor's clock is 1/30 s, so a cut at 3.616 s sits at 3.6 s
+after any Save. A take that plays from its very first frame then needs 16 ms of footage from
+before it was filmed. The numbers below are the refused video's (job 50b152ff, Dec 28, 2026).
+
+Through the real routes on real Postgres. The failure modes are numbered as in
+``docs/reviews/kri-1947-lipsync-frame-rounding.md``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import pytest
+
+from app.config import settings
+from app.database import sync_session
+from app.models import Job
+from app.pipeline.lipsync_montage import lipsync_sync_error_s
+from app.services.device_render import device_status
+from tests.kria import effect_group_chain as phone
+from tests.kria import test_guided_own_song_save_postgres as own
+from tests.kria import test_kri1921_lipsync_trim_save_postgres as trim
+from tests.routes import test_scene_montage as montage
+from tests.services.scene_harness import require_test_database
+
+require_test_database()
+
+FRAME = 1 / 30
+SONG_START = 74.3
+REAL = {
+    "durations": (3.616, 8.184, 4.366),
+    "source_starts": (0.3, 0.0, 0.1),
+    "freeze_holds": {1: 1.051},
+    "clip_lengths": (3.916667, 7.233333, 4.766667),
+}
+
+
+@contextmanager
+def lipsync_world(monkeypatch: Any, song_start: float = SONG_START, **cuts: Any) -> Iterator[Any]:
+    with own.own_song_world(
+        monkeypatch, song_mode="lipsync", song_start=song_start, **cuts
+    ) as world:
+        verified = {*settings.phone_render_verified_features, "freezeFrame"}
+        monkeypatch.setattr(settings, "phone_render_verified_features", sorted(verified))
+        yield world
+
+
+def deltas(cuts: dict[str, Any], song_start: float = SONG_START) -> dict[int, float]:
+    """Where each take sits in the song, as the plan builder pins it."""
+    lengths = cuts["durations"]
+    return {
+        i: round(song_start + round(sum(lengths[:i]), 6) - source, 6)
+        for i, source in enumerate(cuts["source_starts"])
+    }
+
+
+@pytest.fixture
+def real(monkeypatch):  # noqa: ANN001, ANN201
+    with lipsync_world(monkeypatch, **REAL) as built:
+        yield built
+
+
+def song_starts_at(world: Any, takes: dict[int, float]) -> float:
+    """Checks that every take in the video is on the song, that no take starts before or runs
+    past its footage, and that the song stops with the video. Returns the song's start."""
+    with sync_session() as db:
+        recipe = device_status(db.get(Job, world.edit.job_id), montage.VARIANT).request.recipe
+    [song] = [c for t in recipe.tracks if t.kind == "audio" for c in t.clips]
+    [story] = [t for t in recipe.tracks if t.kind == "video"]
+    lengths = {asset.id: asset.duration for asset in recipe.assets}
+    for clip in story.clips:
+        index = int(clip.source_asset_id.rsplit("-", 1)[1])
+        assert clip.source_start >= 0
+        assert clip.source_start + clip.source_duration <= lengths[clip.source_asset_id] + 1e-6
+        off = lipsync_sync_error_s(
+            output_start_s=clip.timeline_start,
+            source_start_s=clip.source_start,
+            delta_s=takes[index],
+            window_start_s=song.source_start,
+        )
+        assert off <= 0.002, (index, off)
+    saved = own.status(world)["user_song"]
+    assert saved["window_start_s"] == pytest.approx(song.source_start, abs=1e-6)
+    assert saved["window_end_s"] - saved["window_start_s"] == pytest.approx(
+        recipe.duration, abs=0.002
+    )
+    return song.source_start
+
+
+def test_1_3_4_5_trimming_the_song_end_saves_and_every_take_stays_on_the_song(real):
+    rows = own.opened(real)
+    answer = own.send(real, **trim.trimmed(rows, drop=[2]))
+    assert answer.status_code == 200, answer.text
+    assert own.named(own.opened(real)) == own.named(rows[:2])
+    assert song_starts_at(real, deltas(REAL)) == pytest.approx(SONG_START, abs=FRAME)
+
+
+def test_2_a_save_that_changes_nothing_saves(real):
+    rows = own.opened(real)
+    answer = own.send(real, timeline_slots=rows)
+    assert answer.status_code == 200, answer.text
+    assert own.named(own.opened(real)) == own.named(rows)
+    assert song_starts_at(real, deltas(REAL)) == pytest.approx(SONG_START, abs=FRAME)
+
+
+def test_6_saving_again_and_again_does_not_walk_the_song_forward(real):
+    starts = []
+    for _ in range(4):
+        answer = own.send(real, timeline_slots=own.opened(real))
+        assert answer.status_code == 200, answer.text
+        starts.append(song_starts_at(real, deltas(REAL)))
+    assert max(starts) - min(starts) <= 0.001, starts
+
+
+@pytest.mark.parametrize("cut_s", [0.1, 0.5], ids=["three_frames", "half_a_second"])
+def test_7_a_clip_really_moved_before_its_first_frame_is_still_refused(real, cut_s):
+    """Shortening clip 1's end pulls clip 2 to a place in the song from before it was filmed."""
+    before = (phone.variant(real), phone.read(real))
+    first, *rest = own.opened(real)
+    shorter = {**first, "duration_s": round(first["duration_s"] - cut_s, 6)}
+    answer = own.send(real, timeline_slots=[shorter, *rest])
+    trim.refused(answer, 422, "before it was filmed")
+    assert (phone.variant(real), phone.read(real)) == before
+
+
+def test_8_a_save_with_footage_to_spare_keeps_the_song_start(monkeypatch):
+    cuts = {**REAL, "source_starts": (0.3, 0.05, 0.1)}
+    with lipsync_world(monkeypatch, **cuts) as world:
+        answer = own.send(world, **trim.trimmed(own.opened(world), drop=[2]))
+        assert answer.status_code == 200, answer.text
+        assert song_starts_at(world, deltas(cuts)) == pytest.approx(SONG_START, abs=1e-6)
+
+
+def test_9_the_rounding_of_many_cuts_adds_up(monkeypatch):
+    """Three cuts that each lose 16 ms put the fourth 48 ms early, at its first frame."""
+    cuts = {"durations": (2.016,) * 3 + (2.0,), "source_starts": (0.3,) * 3 + (0.0,)}
+    with lipsync_world(monkeypatch, song_start=20.0, **cuts) as world:
+        rows = own.opened(world)
+        answer = own.send(world, timeline_slots=rows)
+        assert answer.status_code == 200, answer.text
+        assert own.named(own.opened(world)) == own.named(rows)
+        assert song_starts_at(world, deltas(cuts, 20.0)) == pytest.approx(20.0, abs=0.05)
+
+
+def test_10_dropping_the_opening_clip_opens_on_a_takes_first_frame(real):
+    rows = own.opened(real)
+    answer = own.send(real, **trim.trimmed(rows, drop=[0]))
+    assert answer.status_code == 200, answer.text
+    assert own.named(own.opened(real)) == own.named(rows[1:])
+    takes = deltas(REAL)
+    assert song_starts_at(real, takes) == pytest.approx(takes[1], abs=FRAME)

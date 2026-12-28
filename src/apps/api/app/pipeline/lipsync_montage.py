@@ -261,6 +261,39 @@ def window_start_from_pinned_cuts(
     return round(derived, 3)
 
 
+def window_start_past_take_heads(
+    user_song: Mapping[str, Any], moments: Sequence[Mapping[str, Any]]
+) -> float | None:
+    """The song window start that leaves no take short of footage at its first frame (KRI-1947).
+
+    The plan cuts on milliseconds and the editor on 1/30 s frames, so a cut can sit a little
+    earlier in the video than planned. A take that plays from its very first frame then needs
+    footage from before it was filmed, though the creator moved nothing. Starting the song later by
+    the missing bit moves every take's source start with it, so all of them stay on the song.
+
+    Returns ``None`` (keep the start) when no take is short, or when one is short by more than
+    rounding explains: that clip was really moved, and the take resync refuses it as before.
+    """
+    if user_song.get("mode") != "lipsync":
+        return None
+    takes = user_song.get("takes") or {}
+    current = float(user_song["window_start_s"])
+    missing = 0.0
+    ordered = sorted(moments, key=lambda row: float(row.get("output_start_s") or 0.0))
+    for index, moment in enumerate(ordered):
+        take = takes.get(str(moment.get("media_id")))
+        if not isinstance(take, Mapping) or take.get("delta_s") is None:
+            continue
+        short = float(take["delta_s"]) - float(moment.get("output_start_s") or 0.0) - current
+        # Each cut before this one may have lost half a frame. A start that was just derived from
+        # the cuts can be a frame off by itself.
+        rounding = max(HEAD_TRIM_TOLERANCE_S, index * HEAD_TRIM_TOLERANCE_S / 2)
+        if short > rounding + SYNC_TOLERANCE_S:
+            return None
+        missing = max(missing, short)
+    return round(current + missing, 3) if missing > SYNC_TOLERANCE_S else None
+
+
 def resync_lipsync_moments(
     plan: Any, *, source_durations: Mapping[str, float] | None = None
 ) -> Any:
