@@ -54,9 +54,6 @@ struct SlidePostFormatCover: View {
             .onChange(of: proxy.frame(in: .global)) { _, frame in visibility(frame) }
         }
         .allowsHitTesting(false)
-        // The photos are wider than the card and clipping does not trim their accessibility frames, so they covered the
-        // pause button of the card before this one. The card's button already says which slide is shown.
-        .accessibilityHidden(true)
         .task(id: advances) {
             guard advances else { return }
             // An app/background pause can cancel the task during the repeated
