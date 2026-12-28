@@ -29,10 +29,13 @@ The phone's logs do not say why the read did not land that day. All the ways fou
 
 - `NativeEditorSession.placedCard(_:)` answers "shown", "absent" or "unread". It waits for an open or a Save, and reads
   again after 1 and 3 s when a read is lost. "Absent" needs a read that was used.
+- All of that is one wait. Before every answer it checks that the creator is still in the same project, video and account
+  and has not closed the panel, and it ends after 30 s. A read that lands later still brings the scene into the Editor.
 - The Visuals panel offers to add the scene only on "absent". On "unread" it says "Couldn't open this visual. Try again."
   While it looks, it says "Opening visual…". Open on a made clip follows the same rule; it used to say "This visual is
   unavailable." when the edit was only unread.
-- A read that finds the chat's edit on another video of the project now says so (`moved`) instead of `settled`.
+- A read that finds the chat's edit on another video of the project now says so (`moved`) instead of `settled`, and so does
+  one that had nothing to read (`notRead`): no chat, no loaded video, or a session that has stopped reading.
 
 No server change, no flag, no new text.
 
@@ -53,6 +56,16 @@ No server change, no flag, no new text.
 | - | the chat's edit no longer has the card | absent, one read | same | `PlacedCardTests.testACardTheChatsEditNoLongerHasCanBeAddedAgain` |
 | - | the creator took the card out | absent | same | `PlacedCardTests.testACardTheCreatorTookOutCanBeAddedAgain` |
 
+Found in review of #2961. "First version" is what `b4400b021` did in the same test:
+
+| # | While Kria looks for the card | Expected | First version | Test |
+| --- | --- | --- | --- | --- |
+| 8 | the video was opened without a chat, so nothing can be read | unread | absent | `PlacedCardTests.testACardOfAVideoOpenedWithoutAChatIsNotGone` |
+| 9 | the creator goes to another project, or signs in as someone else, where the same id exists | unread | shown | `PlacedCardTests.testACardOfAnotherProjectOrAccountIsNotShown` |
+| 9 | the panel is closed | unread | shown | `PlacedCardTests.testAPanelThatIsClosedGetsNoCard` |
+| 10 | the same three, during a Save that goes on | unread at once | waits for the Save (only the closed panel ends it) | `PlacedCardTests.testTheWaitForASaveEndsWithTheProjectItWasFor` |
+| 11 | a Save or a read never ends | unread after the limit; the next Open shows it | waits forever | `PlacedCardTests.testNothingKeepsOpenWaitingForever` |
+
 The whole journey, with the real chat, Editor and Visuals panel and a scripted server (`KRIA_CHAT_PLACED_SCENE`), is one
 UI test, `PlacedSceneOpenUITests.testOpenShowsThePlacedSceneAndSaveKeepsItOnce`:
 
@@ -69,6 +82,17 @@ It fails 2 of 2. With the fix it passes 3 of 3 there and 2 of 2 on main `f2c851e
 
 Next to it, on main `f2c851e5c` with the fix: all 597 tests of `PlacedCardTests`, `NativeEditorSessionTests` and
 `ChatDraftStagingTests` and all 6 of `SceneClipUITests` pass.
+
+After the review, on `2b31a77d2` (main `82a03d63b`, 2026-12-29, same simulator model):
+
+- The five new tests fail on the first version, `b4400b021`; its other 10 pass. On the new code all 15 pass, 5 times in a row.
+- The UI journey passes 3 of 3. Its Save holds one card, with the server's id at the server's time.
+- All 587 tests of `NativeEditorSessionTests` and `ChatDraftStagingTests` pass.
+- All 6 of `SceneClipUITests` and `OverlayChatUITests.testLetKriaDecideInTheSheetOpensTheEditorsLetKriaChooseWithAPlan`
+  pass, but not in one run. The simulator was new and came up in Turkish: the five tests that expect an English app failed
+  there and passed once it was set to English. In that second run the German and Turkish tests failed on their first step:
+  the test looked for "Open projects" while the app showed "Projekte öffnen". Both passed before it and in two runs after
+  it, on the same build. Why the test did not find its own translation that once is not known.
 
 ## Limits
 
