@@ -15,6 +15,12 @@ import XCTest
 /// 7. Reading stays off after the service is back.
 /// 8. A read fails before the loss is announced and is started again at once, over and over.
 /// 9. After the service is back the preview no longer plays, or a drag no longer follows the finger.
+/// 10. The service goes away and comes back before the reader's queue looks: a read asked for before that starts anyway.
+/// 11. A frame decoded before the loss waits for the main thread and lands after the reset.
+/// 12. A reader object is made while the service is away.
+/// 13. Between the reset and the rebuilt preview a drag reads the old composition.
+/// 14. Only the reset is announced, not the loss, and 10 or 11 happens.
+/// 15. A preview whose build began before the loss is installed after the reset and read as if it were new.
 /// The simulator has no separate media service, so the tests post the system's own notifications.
 @MainActor
 final class ScrubReadMediaServicesTests: XCTestCase {
@@ -68,30 +74,98 @@ final class ScrubReadMediaServicesTests: XCTestCase {
         XCTAssertNotNil(session.scrubPreviewFrame, "The picture stays")
 
         post(AVAudioSession.mediaServicesWereResetNotification)
-        try await Task.sleep(for: .milliseconds(100))
+        try await rebuildPreview(of: session)
         try await pause(session, at: 0.2)
         XCTAssertGreaterThan(session.scrubReadsStartedForTesting, started, "Reading resumes once the service is back")
     }
 
-    func testAReaderDeliversNothingWhileTheMediaServiceIsAwayAndEverythingAfterwards() async throws {
-        let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
-        let source = AVURLAsset(url: file)
-        let tracks = try await source.loadTracks(withMediaType: .video)
-        let edit = AVMutableComposition()
-        let track = try XCTUnwrap(edit.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid))
-        try track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1)),
-                                  of: XCTUnwrap(tracks.first), at: .zero)
-        let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: edit)
-        composition.frameDuration = CMTime(value: 1, timescale: 30)
-        let reader = try XCTUnwrap(ScrubFrameReader(asset: edit, composition: composition, frameDuration: composition.frameDuration,
-                                                    maximumSize: CGSize(width: 360, height: 640)))
+    func testAQuickLossAndResetLeavesTheOldPreviewUnread() async throws {
+        let session = try await preparedSession()
+        session.beginPreviewPresentation()
+        defer { session.endPreviewPresentation() }
+        try await pause(session, at: 0.5)
+        XCTAssertTrue(session.scrubReadIsRunningForTesting)
+        let started = session.scrubReadsStartedForTesting
 
+        // Both announced before anything else runs on the main thread.
         post(AVAudioSession.mediaServicesWereLostNotification)
-        let away = await frames(of: reader, 0..<10)
+        post(AVAudioSession.mediaServicesWereResetNotification)
+        try await waitUntil("the read from before ends") { !session.scrubReadIsRunningForTesting }
+        for handled in [false, true] {
+            if handled { session.handleMediaServicesReset() }
+            for step in 0..<10 {
+                session.scrub(to: 1 + Double(step) / 30)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            session.finishScrubbing()
+            await session.finishScrubFramesForTesting()
+            XCTAssertEqual(session.scrubReadsStartedForTesting, started, "The preview from before the reset is not read again")
+        }
+
+        try await rebuildPreview(of: session)
+        try await pause(session, at: 0.2)
+        XCTAssertGreaterThan(session.scrubReadsStartedForTesting, started, "The rebuilt preview is read")
+        try await waitUntil("the reads around the still finish") { !session.scrubReadIsRunningForTesting }
+    }
+
+    func testAPreviewBuiltAcrossALossIsNotRead() async throws {
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
+                                          operations: LocalEditorOperations())
+        session.beginPreviewPresentation()
+        defer { session.endPreviewPresentation() }
+        let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let build = Task { @MainActor in await session.prepareFixtureSourcePreview(url: file) }
+        var losses = 0
+        while session.sourcePreviewState != .ready, losses < 5_000 {
+            post(AVAudioSession.mediaServicesWereLostNotification)
+            post(AVAudioSession.mediaServicesWereResetNotification)
+            losses += 1
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        await build.value
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        try await pause(session, at: 0.5)
+        XCTAssertEqual(session.scrubReadsStartedForTesting, 0, "Installed after the reset, but built before it")
+
+        try await rebuildPreview(of: session)
+        try await pause(session, at: 0.2)
+        XCTAssertGreaterThan(session.scrubReadsStartedForTesting, 0)
+        try await waitUntil("the reads around the still finish") { !session.scrubReadIsRunningForTesting }
+    }
+
+    func testAReaderFromBeforeTheLossNeverStartsAgain() async throws {
+        let before = try await reader()
+        post(AVAudioSession.mediaServicesWereLostNotification)
+        let whileAway = try await reader()
+        let away = await frames(of: before, 0..<10)
         XCTAssertEqual(away, [])
         post(AVAudioSession.mediaServicesWereResetNotification)
-        let back = await frames(of: reader, 0..<10)
+        for old in [before, whileAway] {
+            let late = await frames(of: old, 0..<10)
+            XCTAssertEqual(late, [], "The service is back, but not the one this reader was made with")
+            XCTAssertEqual(old.assetReadersMadeForTesting, 0, "Not even the reader object may be made")
+        }
+        let new = try await reader()
+        let back = await frames(of: new, 0..<10)
         XCTAssertEqual(back, Array(0..<10))
+        XCTAssertEqual(new.assetReadersMadeForTesting, 1)
+    }
+
+    func testFramesDecodedBeforeTheLossNeverArriveAfterTheReset() async throws {
+        let lost = AVAudioSession.mediaServicesWereLostNotification, reset = AVAudioSession.mediaServicesWereResetNotification
+        let cases: [(announced: [Notification.Name], arrive: [Int])] = [([], Array(0..<30)), ([lost, reset], [0]), ([reset], [0])]
+        for (announced, expected) in cases {
+            let reader = try await reader(), delivered = Delivered()
+            await reader.read(0..<30) { index, _ in
+                delivered.frames.append(index)
+                guard index == 0 else { return }
+                // The other 29 are decoded meanwhile and wait for this thread.
+                Thread.sleep(forTimeInterval: 1)
+                announced.forEach { NotificationCenter.default.post(name: $0, object: nil) }
+            }
+            await Task.yield()
+            XCTAssertEqual(delivered.frames, expected, "Announced: \(announced.map(\.rawValue))")
+        }
     }
 
     func testAFailedReadIsNotStartedAgainByItself() async throws {
@@ -132,9 +206,7 @@ final class ScrubReadMediaServicesTests: XCTestCase {
         try await waitUntil("the preview plays on") { session.isPlaying && played() > resumed + 0.1 }
         session.pausePlayback()
 
-        // The app rebuilds the preview after a reset (`handleMediaServicesReset`); here the fixture's own build does it.
-        await session.prepareFixtureSourcePreview(url: try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")))
-        XCTAssertEqual(session.sourcePreviewState, .ready)
+        try await rebuildPreview(of: session)
         let started = session.scrubReadsStartedForTesting
         for frame in 9...27 {
             session.scrub(to: Double(frame) / 30)
@@ -160,6 +232,27 @@ final class ScrubReadMediaServicesTests: XCTestCase {
         await reader.read(range) { index, _ in delivered.frames.append(index) }
         await Task.yield()
         return delivered.frames
+    }
+
+    /// A reader of the bundled clip's first second.
+    private func reader() async throws -> ScrubFrameReader {
+        let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let tracks = try await AVURLAsset(url: file).loadTracks(withMediaType: .video)
+        let edit = AVMutableComposition()
+        let track = try XCTUnwrap(edit.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid))
+        try track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1)),
+                                  of: XCTUnwrap(tracks.first), at: .zero)
+        let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: edit)
+        composition.frameDuration = CMTime(value: 1, timescale: 30)
+        return try XCTUnwrap(ScrubFrameReader(asset: edit, composition: composition, frameDuration: composition.frameDuration,
+                                              maximumSize: CGSize(width: 360, height: 640)))
+    }
+
+    /// What the app does after a reset; the fixture's own build stands in for the one from the server's sources.
+    private func rebuildPreview(of session: NativeEditorSession) async throws {
+        session.handleMediaServicesReset()
+        await session.prepareFixtureSourcePreview(url: try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")))
+        XCTAssertEqual(session.sourcePreviewState, .ready)
     }
 
     private func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: nil) }

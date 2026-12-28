@@ -714,6 +714,7 @@ enum EditorOpenIntent { case warm, open }
     private var sourcePreview: LivePreviewComposition? {
         didSet {
             guard sourcePreview !== oldValue else { return }
+            sourcePreviewMediaGeneration = nil
             scrubCopiesBuild?.task.cancel()
             scrubCopiesBuild = nil
             scrubCopies = nil
@@ -721,6 +722,9 @@ enum EditorOpenIntent { case warm, open }
             refreshScrubCopies()
         }
     }
+    /// The media service the live preview was built with. Frames are only read ahead from a preview of the service that
+    /// is up now (KRI-1951).
+    private var sourcePreviewMediaGeneration: Int?
     private var sourceCompiler: NativeEditorRenderCompiler?
     private var textMeasurer: NativeEditorRenderCompiler?
     private var sourceResolver: NativeEditorSourceResolver?
@@ -5565,12 +5569,14 @@ enum EditorOpenIntent { case warm, open }
                 } else if document != rawBaseline || hasUnsavedChanges || chatStagedDocument != nil {
                     throw APIError.baselineConflict
                 }
+                let media = MediaServices.shared.generation
                 let preview = try await LivePreviewComposition(recipe: request.recipe, assetURLs: urls, branding: branding)
                 guard branding == exportBranding, owner == api.mediaLibraryOwner,
                       workTicket == currentPreviewWork, !Task.isCancelled, document == rawBaseline,
                       !hasUnsavedChanges, chatStagedDocument == nil else { return }
                 holdPictureBeforeSwap(to: preview.preview.playerItem)
                 sourcePreview = preview
+                sourcePreviewMediaGeneration = media
                 liveSongVolumeActive = false
                 previewBuiltDocument = rawBaseline
                 serverBaseline = (rawBaseline, rawBaseline)
@@ -6487,6 +6493,7 @@ enum EditorOpenIntent { case warm, open }
             NativePreviewDiagnostics.record("composition-start")
             #endif
             Perf.event("editor.preview.rebuilt")
+            let media = MediaServices.shared.generation
             let preview = try await Perf.measureAsync("editor.edit.composition") {
                 try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs, branding: branding)
             }
@@ -6541,6 +6548,7 @@ enum EditorOpenIntent { case warm, open }
             if adopted == nil { warmHolder?.automaticallyWaitsToMinimizeStalling = true }
             holdPictureBeforeSwap(to: preview.preview.playerItem)
             sourcePreview = preview
+            sourcePreviewMediaGeneration = media
             let outgoing = player
             installPlayer(item: preview.preview.playerItem, preferredDuration: TimelineMath.totalDuration(of: program.recipe),
                           reusing: adopted ?? warmHolder)
@@ -7032,6 +7040,7 @@ enum EditorOpenIntent { case warm, open }
     func installLivePreviewForTesting(_ preview: LivePreviewComposition) {
         player = AVPlayer(playerItem: preview.preview.playerItem)
         sourcePreview = preview
+        sourcePreviewMediaGeneration = MediaServices.shared.generation
     }
 
     /// Waits for the scrub copies' composition being built, if any; true when drags of the current preview read it.
@@ -7311,7 +7320,8 @@ enum EditorOpenIntent { case warm, open }
     /// Only for an Editor on screen: the chat prepares one behind itself, where nobody can drag (KRI-1951).
     private func planScrubRead() {
         guard readsScrubFramesInOrder, scrubFrameTask == nil || interactiveScrub,
-              interactiveScrub || previewPresentationActive, MediaServices.shared.areRunning,
+              interactiveScrub || previewPresentationActive,
+              let media = MediaServices.shared.generation, media == sourcePreviewMediaGeneration,
               let item = scrubFramePlayerItem, let composition = scrubFrameComposition else { return }
         let moving = scrubLastInput.map { ContinuousClock.now - $0 < .milliseconds(80) } ?? false
         let speed = interactiveScrub && moving ? abs(scrubVelocity) / scrubFrameDuration.seconds : 0

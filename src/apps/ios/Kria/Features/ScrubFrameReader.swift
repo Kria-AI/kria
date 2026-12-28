@@ -2,13 +2,14 @@ import AVFoundation
 import CoreVideo
 import VideoToolbox
 
-/// KRI-1951: whether the system's media service is up. It can go away under a running app; everything that decodes then
-/// fails until the system starts it again. Process-wide and set on the thread that posts the notification, so a reader's
-/// own queue sees it without waiting for the main thread.
+/// KRI-1951: which run of the system's media service is up. It can go away under a running app; everything that decodes
+/// then fails until the system starts it again, and what was made with the old one stays dead. Process-wide and set on
+/// the thread that posts the notification, so a reader's own queue sees it without waiting for the main thread.
 final class MediaServices: @unchecked Sendable {
     static let shared = MediaServices()
     private let lock = NSLock()
     private var lost = false
+    private var changes = 0
 
     private init() {
         let center = NotificationCenter.default
@@ -21,14 +22,17 @@ final class MediaServices: @unchecked Sendable {
         }
     }
 
-    var areRunning: Bool {
+    /// Nil while the service is away. Another number than before means it went away in between, even when it was back
+    /// before anyone looked.
+    var generation: Int? {
         lock.lock(); defer { lock.unlock() }
-        return !lost
+        return lost ? nil : changes
     }
 
     private func set(lost value: Bool) {
         lock.lock(); defer { lock.unlock() }
         lost = value
+        changes += 1
     }
 }
 
@@ -47,6 +51,9 @@ final class ScrubFrameReader: @unchecked Sendable {
     private let queue = DispatchQueue(label: "kria.scrub-frame-reader", qos: .userInitiated)
     private let lock = NSLock()
     private var generation = 0
+    /// The media service this reader was made with. Once that one is gone, nothing here starts or arrives any more.
+    private let mediaGeneration = MediaServices.shared.generation
+    private(set) var assetReadersMadeForTesting = 0
     private var transfer: VTPixelTransferSession?
 
     /// Nil when the asset is not an in-memory composition (its tracks would need an asynchronous load).
@@ -98,6 +105,7 @@ final class ScrubFrameReader: @unchecked Sendable {
     }
 
     private func isCurrent(_ token: Int) -> Bool {
+        guard let mediaGeneration, MediaServices.shared.generation == mediaGeneration else { return false }
         lock.lock(); defer { lock.unlock() }
         return generation == token
     }
@@ -105,6 +113,7 @@ final class ScrubFrameReader: @unchecked Sendable {
     private func run(_ frames: Range<Int>, token: Int, deliver: @escaping @MainActor (Int, CGImage) -> Void) {
         guard isCurrent(token), !frames.isEmpty,
               let reader = try? AVAssetReader(asset: asset) else { return }
+        assetReadersMadeForTesting += 1
         reader.timeRange = CMTimeRange(start: CMTimeMultiply(frameDuration, multiplier: Int32(clamping: frames.lowerBound)),
                                        end: CMTimeMultiply(frameDuration, multiplier: Int32(clamping: frames.upperBound)))
         let output = AVAssetReaderVideoCompositionOutput(videoTracks: tracks,
@@ -116,14 +125,16 @@ final class ScrubFrameReader: @unchecked Sendable {
         defer { if reader.status == .reading { reader.cancelReading() } }
         // KRI-1951: a reader that already failed throws an Objective-C exception from `startReading()`, and one the media
         // service empties while it starts reads a null pointer inside AVFCore. Neither can be caught here, so none is
-        // started from the moment the service is reported gone.
-        guard MediaServices.shared.areRunning, reader.status == .unknown, reader.startReading() else { return }
+        // made or started from the moment the service is reported gone (`isCurrent`).
+        guard isCurrent(token), reader.status == .unknown, reader.startReading() else { return }
         let step = frameDuration.seconds
-        while isCurrent(token), MediaServices.shared.areRunning, let sample = output.copyNextSampleBuffer() {
+        while isCurrent(token), let sample = output.copyNextSampleBuffer() {
             guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
             let index = Int((CMSampleBufferGetPresentationTimeStamp(sample).seconds / step + 1e-3).rounded(.down))
             guard frames.contains(index), let image = scaled(pixels), isCurrent(token) else { continue }
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [self] in
+                // The service may have gone away while the frame waited for the main thread.
+                guard isCurrent(token) else { return }
                 MainActor.assumeIsolated { deliver(index, image) }
             }
         }

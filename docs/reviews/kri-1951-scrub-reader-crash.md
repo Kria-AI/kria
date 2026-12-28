@@ -42,20 +42,24 @@ Power Mode, in the foreground, 89 minutes after launch, 2026-12-28 11:09:27 UTC.
 3. **Nothing stopped them.** The app listened only for the service coming back (`mediaServicesWereReset`), not for it
    going away, and a read that failed planned the next one at once: a new reader while the service was still down.
 
-An access violation inside AVFCore cannot be caught, so the fix is about when a reader is started.
+An access violation inside AVFCore cannot be caught, so the fix is about when a reader is started. It lowers the risk of
+this crash. It does not prove that Apple's race is gone.
 
 ## Fix
 
 - Frames around a paused picture are read only for an Editor on screen. The read starts as the Editor opens and ends when
   it closes. A drag reads as before.
-- From the moment the system says the media service is gone until it is back, no reader is started and a running read
-  ends. The flag is set on the thread that posts the notification and is checked on the reader's own queue right before
-  `startReading()`.
+- Every loss and every reset of the media service starts a new generation (`MediaServices`), counted on the thread that
+  posts the notification. A `ScrubFrameReader` belongs to the generation it was made in, and a live preview to the one
+  its build began in. Once that generation is over, or while the service is away, no `AVAssetReader` is made or started
+  for them, a running read ends, and a frame already decoded is dropped on the main thread instead of shown. This also
+  holds when the service goes away and comes back before anyone looked. The reader checks on its own queue, before it
+  makes the `AVAssetReader` and again right before `startReading()`.
 - A reader that already failed is not started: `startReading()` throws an Objective-C exception then, which also closes
   the app.
 - A read that brought no new frame does not plan the next one. Before, a failing read started new readers without a
   pause until the loss was announced. The next seek or finger movement asks again.
-- After the service is back, the next read uses the rebuilt composition.
+- After the service is back, only the rebuilt preview is read.
 - The loss is written to the preview diagnostics (`media-services-lost`), so the next report shows it.
 
 ## Ways this can fail (written before the code)
@@ -67,10 +71,16 @@ An access violation inside AVFCore cannot be caught, so the fix is about when a 
 | 3 | Leaving the Editor leaves its read running. | `testLeavingTheEditorEndsItsRead` |
 | 4 | The service goes away during a read, which then starts the next reader. | `testALostMediaServiceEndsTheReadAndNoneStartsUntilItIsBack` |
 | 5 | A seek or a drag starts a reader while the service is away. | same test |
-| 6 | A read already queued starts although the loss was announced. | `testAReaderDeliversNothingWhileTheMediaServiceIsAwayAndEverythingAfterwards` |
-| 7 | Reading stays off after the service is back. | both tests above |
+| 6 | A read already queued starts although the loss was announced. | `testAReaderFromBeforeTheLossNeverStartsAgain` |
+| 7 | Reading stays off after the service is back. | tests of 4, 6, 10 and 15 |
 | 8 | A read fails before the loss is announced and is started again at once, over and over. | `testAFailedReadIsNotStartedAgainByItself` |
 | 9 | After the service is back the preview no longer plays, or a drag no longer follows the finger. | `testPlaybackAndDraggingWorkOnceTheServiceIsBack` |
+| 10 | The service goes away and comes back before the reader's queue looks: a read asked for before that starts anyway. | `testAReaderFromBeforeTheLossNeverStartsAgain`, `testAQuickLossAndResetLeavesTheOldPreviewUnread` |
+| 11 | A frame decoded before the loss waits for the main thread and lands after the reset. | `testFramesDecodedBeforeTheLossNeverArriveAfterTheReset` |
+| 12 | A reader object is made while the service is away. | `testAReaderFromBeforeTheLossNeverStartsAgain` |
+| 13 | Between the reset and the rebuilt preview a drag reads the old composition. | `testAQuickLossAndResetLeavesTheOldPreviewUnread` |
+| 14 | Only the reset is announced, not the loss, and 10 or 11 happens. | `testFramesDecodedBeforeTheLossNeverArriveAfterTheReset` |
+| 15 | A preview whose build began before the loss is installed after the reset and read as if it were new. | `testAPreviewBuiltAcrossALossIsNotRead` |
 
 The tests for 1 to 8 fail with the guards switched off and pass with them (iOS 26.5 simulator, 2026-12-28). Without the guard
 for number 8, a clip that can no longer be read started 41 readers in one second; with it, at most 3.
