@@ -985,6 +985,29 @@ def shard_tests(tests, spec, durations=None, overhead=UNIT_OVERHEAD_SECONDS):
         members[target].append(test)
     if any(not part for part in members):
         raise ValueError(f"UI shard {spec} selects no tests")
+    # With no unit overhead, the last indivisible test can push one PR
+    # leg over budget even when the total fits. Swap a pair only if it
+    # reduces the gap, keeping coverage and recorded durations unchanged.
+    if not overhead and count > 1:
+        for _ in range(count):
+            heavy = max(range(count), key=loads.__getitem__)
+            light = min(range(count), key=loads.__getitem__)
+            gap = loads[heavy] - loads[light]
+            if gap <= 0 or loads[heavy] <= PR_SHARD_TARGET_SECONDS:
+                break
+            delta, a, b = min(
+                (abs(gap - 2 * (weight[a] - weight[b])), a, b)
+                for a in members[heavy]
+                for b in members[light]
+            )
+            if delta >= gap:
+                break
+            members[heavy].remove(a)
+            members[light].remove(b)
+            members[heavy].append(b)
+            members[light].append(a)
+            loads[heavy] -= weight[a] - weight[b]
+            loads[light] += weight[a] - weight[b]
     return set(members[index - 1])
 
 

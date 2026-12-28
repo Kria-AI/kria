@@ -1,7 +1,6 @@
 """Public-event lookup for an opt-in recap. No library access or media inputs."""
 
 import json
-import re
 import unicodedata
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -22,6 +21,37 @@ from app.services.researched_text import (
 log = structlog.get_logger(__name__)
 
 
+def _label(value: str) -> bool:
+    """Allowed characters for a public name, including non-Latin scripts."""
+    return all(c.isalnum() or c in "_ .,'’&()+–-·" for c in value)
+
+
+def _public_place(value: str) -> bool:
+    if not _label(value) or not any(c.isalpha() for c in value):
+        return False
+    # Refuse precise decimal coordinates even alongside a venue name.
+    return not any(
+        c == "."
+        and i > 0
+        and value[i - 1].isdecimal()
+        and value[i + 1 : i + 4].isdecimal()
+        and len(value) >= i + 4
+        for i, c in enumerate(value)
+    )
+
+
+def _clock(value: str) -> bool:
+    hour, _, minute = value.partition(":")
+    return (
+        len(hour) == len(minute) == 2
+        and value.isascii()
+        and hour.isdecimal()
+        and minute.isdecimal()
+        and int(hour) < 24
+        and int(minute) < 60
+    )
+
+
 class RecapEventQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
     place: str = Field(min_length=3, max_length=150)
@@ -40,11 +70,7 @@ class RecapEventQuery(BaseModel):
     @field_validator("place")
     @classmethod
     def public_label(cls, value: str) -> str:
-        if (
-            not re.fullmatch(r"[\w .,'’&()+–\-·]+", value)
-            or not any(c.isalpha() for c in value)
-            or re.search(r"\d{1,3}\.\d{3,}", value)
-        ):
+        if not _public_place(value):
             raise ValueError("Expected a public venue or city")
         return value
 
@@ -135,9 +161,7 @@ def supported_event(query: RecapEventQuery, facts: list[ResearchFact]) -> RecapE
             sites = [v.strip() for v in site.split("~")]
             if len(sites) > (5 if query.kind == "Street festival" else 1) or any(
                 not 3 <= len(v) <= 100
-                or not re.fullmatch(r"[\w .,'’&()+–\-·]+", v)
-                or not any(c.isalpha() for c in v)
-                or re.search(r"\d{1,3}\.\d{3,}", v)
+                or not _public_place(v)
                 or _fold(v)
                 in {_fold(query.place), _fold(query.place.split(",")[0]), "unknown", "tbc", "none"}
                 for v in sites
@@ -148,15 +172,17 @@ def supported_event(query: RecapEventQuery, facts: list[ResearchFact]) -> RecapE
         day, venue, start, title = parts
         if day != query.day.isoformat() or _fold(venue) != _fold(query.place):
             continue
-        if not 2 <= len(title) <= 64 or not re.fullmatch(r"[\w .,'’&()+–\-·]+", title):
+        if not 2 <= len(title) <= 64 or not _label(title):
             continue
         fixture = query.kind in {"stadium", "football", "baseball"}
-        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start) and (
+        if not _clock(start) and (
             fixture or query.kind in {"Concert", "Live music"} or start != "?"
         ):
             continue
         if fixture:
-            teams = re.split(r"\s*–\s*|\s+-\s+", title)
+            # Keep club-internal hyphens. The fixture separator is an en dash
+            # or a hyphen surrounded by spaces in the cited record.
+            teams = [team.strip() for team in title.replace(" - ", " – ").split("–")]
             if (
                 len(teams) != 2
                 or _fold(teams[0]) == _fold(teams[1])
