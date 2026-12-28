@@ -95,6 +95,20 @@ final class CaptionLineFitTests: XCTestCase {
         }
     }
 
+    /// KRI-1955: the captions of one sentence share a size, so both sides must end sentences at the same lines.
+    func testSentencesEndWhereTheSavedVideoEndsThem() throws {
+        let url = repo.appendingPathComponent("src/apps/ios/Tests/Fixtures/KRI1778OneLineCaptions.json")
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let ends = try XCTUnwrap(object["sentence_ends"] as? [[String: Any]])
+        XCTAssertGreaterThanOrEqual(ends.count, 13)
+        for row in ends {
+            let text = try XCTUnwrap(row["text"] as? String)
+            XCTAssertEqual(CaptionLineFit.endsSentence(text), row["ends"] as? Bool, text)
+        }
+        let lines = ["O sezon", "çok var.", "Sonra", "ama", "ne?"]
+        XCTAssertEqual(lines.indices.map { CaptionLineFit.sentence(containing: $0, in: lines) }, [0...1, 0...1, 2...4, 2...4, 2...4])
+    }
+
     /// Failure mode 1: every piece the fit measured is laid out on exactly one row, in a box as wide as the fit's
     /// limit plus the outline (what `NativeEditorRenderCompiler.captionParts` gives the layout).
     func testEveryPieceLaysOutOnOneRow() throws {

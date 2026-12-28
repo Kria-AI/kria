@@ -33,6 +33,21 @@ Linear: KRI-1778 (reported by Emir Erben, 2026-12-06).
 Before this change (KRI-1570) words were grouped at min(size, 44 px) and the whole cue was then shrunk
 to fit, down to 24 px, so a creator's 120 px caption could be drawn at 58 px.
 
+## One size per sentence (KRI-1955)
+
+At a large size rule 3 drew neighbouring words at very different sizes (at 240 px "var" at 240 and
+"sakatlanıyordum" at 84). A build that declares `CAPTION_SENTENCE_SIZE_PROTOCOL` **and** names
+`captionSentenceSize` now draws a whole Talking sentence at one size: the largest at which its longest
+word fits. Every other build keeps the rule above, unchanged.
+
+- A sentence runs over consecutive caption lines until a line ends it (`captions.text_ends_sentence`,
+  `CaptionLineFit.endsSentence`). Speech without any punctuation is therefore one sentence.
+- Lines share only with lines of the same chosen size, so a line sized by hand neither gives nor takes.
+- A word too wide even at 24 px (a link) is still split there and does not pull its sentence down.
+- Word by Word on a Talking video follows the same rule. Narrated/Voiceover captions are unchanged.
+- Grouping and box are as above, at the shared size. Shared cases: `sentence_documents`,
+  `sentence_layers` and `sentence_ends` in `KRI1778OneLineCaptions.json`.
+
 ## Which app builds get it (Tadic, #prs 2026-12-07)
 
 An app build from before this change previews the KRI-1570 rule, so the saved video must keep that
