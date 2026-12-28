@@ -42,11 +42,16 @@ word fits. Every other build keeps the rule above, unchanged.
 
 - A sentence runs over consecutive caption lines until a line ends it (`captions.text_ends_sentence`,
   `CaptionLineFit.endsSentence`). Speech without any punctuation is therefore one sentence.
+- Every caption line of the edit counts, drawn or not (hidden behind a full-screen picture, past the
+  end of the video), on both sides; otherwise sizes would change on Save.
 - Lines share only with lines of the same chosen size, so a line sized by hand neither gives nor takes.
 - A word too wide even at 24 px (a link) is still split there and does not pull its sentence down.
 - Word by Word on a Talking video follows the same rule. Narrated/Voiceover captions are unchanged.
-- Grouping and box are as above, at the shared size. Shared cases: `sentence_documents`,
-  `sentence_layers` and `sentence_ends` in `KRI1778OneLineCaptions.json`.
+- Grouping and box are as above, at the shared size; a caption background is scaled for that size.
+- Known limit: when only some captions of a font need a fallback face (another script), the preview
+  measures all of them in that face and the server only those, as before this change.
+- Shared cases: `sentence_documents`, `sentence_layers` and `sentence_ends` in
+  `KRI1778OneLineCaptions.json`.
 
 ## Which app builds get it (Tadic, #prs 2026-12-07)
 

@@ -106,7 +106,7 @@ final class CaptionLineFitTests: XCTestCase {
             XCTAssertEqual(CaptionLineFit.endsSentence(text), row["ends"] as? Bool, text)
         }
         let lines = ["O sezon", "çok var.", "Sonra", "ama", "ne?"]
-        XCTAssertEqual(lines.indices.map { CaptionLineFit.sentence(containing: $0, in: lines) }, [0...1, 0...1, 2...4, 2...4, 2...4])
+        XCTAssertEqual(CaptionLineFit.sentences(in: lines), [0...1, 0...1, 2...4, 2...4, 2...4])
     }
 
     /// Failure mode 1: every piece the fit measured is laid out on exactly one row, in a box as wide as the fit's

@@ -77,10 +77,12 @@ import KriaMediaEngine
             let cues = try XCTUnwrap(document["cues"] as? [[String: Any]]).enumerated().map { index, cue in
                 var raw: [String: JSONValue] = [:]
                 if let words = cue["words"] { raw["words"] = try Self.json(JSONValue.self, words) }
+                if let hidden = cue["hidden_spans"] { raw["hidden_spans"] = try Self.json(JSONValue.self, hidden) }
                 return EditorCaptionCue(id: "cue-\(index)", startS: try XCTUnwrap(cue["start_s"] as? Double),
                                         endS: try XCTUnwrap(cue["end_s"] as? Double), text: try XCTUnwrap(cue["text"] as? String), raw: raw)
             }
-            let duration = (cues.map(\.endS).max() ?? 0) + 1
+            // `duration_s`: a video that ends before its last caption line does.
+            let duration = try document["duration_s"].map { try XCTUnwrap($0 as? Double) } ?? (cues.map(\.endS).max() ?? 0) + 1
             var editorDocument = try make(document, cues)
             editorDocument.clips = [.init(id: "slot", clipIndex: 0, inS: 0, durationS: duration)]
             XCTAssertEqual(NativeEditorRenderCompiler.canvas(for: editorDocument),

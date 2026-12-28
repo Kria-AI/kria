@@ -767,6 +767,21 @@ def compile_caption_layers(
     from app.pipeline.portable_text_layout import compile_text_overlay
 
     translation = _active_translation(resolved_look)
+    one_word_at_a_time = (
+        resolved_look.single_word
+        and style == "word"
+        and resolved_look.highlight_spoken_word is not None
+    )
+    from app.services.phone_rollout import caption_row_budget_enabled
+
+    one_row = (
+        (single_line or (resolved_look.mixed_rhythm and one_row_caption_pieces()))
+        and caption_row_budget_enabled()
+        and not one_word_at_a_time
+    )
+    if (one_row or (one_word_at_a_time and single_line)) and one_size_per_sentence():
+        needed_size = _one_word_size if one_word_at_a_time else _one_row_size
+        cues = _with_sentence_sizes(cues, resolved_look, canvas=canvas, needed_size=needed_size)
     prepared = _prepare_cues(
         cues, timeline_duration_s=timeline_duration_s, keep_translation=translation is not None
     )
@@ -775,17 +790,7 @@ def compile_caption_layers(
     originals = prepared
     if translation is not None:
         prepared = [{**cue, _TRANSLATION_ORIGIN: index} for index, cue in enumerate(prepared)]
-    from app.services.phone_rollout import caption_row_budget_enabled
-
-    if (
-        (single_line or (resolved_look.mixed_rhythm and one_row_caption_pieces()))
-        and caption_row_budget_enabled()
-        and not (
-            resolved_look.single_word
-            and style == "word"
-            and resolved_look.highlight_spoken_word is not None
-        )
-    ):
+    if one_row:
         # KRI-1778: the saved video groups a cue as the app build that previews it does.
         fit = _fit_single_line_cues if one_row_caption_pieces() else _fit_kri1570_single_line_cues
         prepared = fit(prepared, resolved_look, canvas=canvas)
@@ -805,29 +810,22 @@ def compile_caption_layers(
         # What each cue became: a flat index into `layers`, or the one-word group whose
         # per-word layers sit at `layers[first:first + count]` until they are merged below.
         entries: list[int | _SingleWordCue] = []
-        one_word_at_a_time = (
-            resolved_look.single_word
-            and style == "word"
-            and resolved_look.highlight_spoken_word is not None
-        )
         from app.services.phone_rollout import caption_animation_renderable
 
         animate = caption_animation_renderable()
-        one_word_sizes = (
-            _one_word_sentence_sizes(prepared, resolved_look, canvas=canvas)
-            if one_word_at_a_time and single_line and one_size_per_sentence()
-            else None
-        )
         for index, cue in enumerate(prepared):
             if one_word_at_a_time:
                 cue = _single_word_timed(cue)
             overlay = _base_overlay(cue, resolved_look)
-            if one_word_sizes is not None:
-                overlay["text_size_px"] = one_word_sizes[index]
+            if one_word_at_a_time and cue.get(_SENTENCE_SIZE) is not None:
+                overlay["text_size_px"] = int(cue[_SENTENCE_SIZE])
             if cue.get("_single_line_size") is not None:
                 overlay["text_size_px"] = cue["_single_line_size"]
                 overlay["max_width_frac"] = cue["_single_line_width"]
                 overlay["position_x_frac"] = cue["_single_line_x"]
+            if cue.get(_SENTENCE_SIZE) is not None and "background_color" in overlay:
+                # The caption box is scaled for the letters in it, as the iPhone preview draws it.
+                overlay.update(_caption_box_metrics(overlay["text_size_px"]))
             phases = cue.get("animation_phases") or resolved_look.default_animation_phases
             phases = phases if animate else None
             if phases is not None:
@@ -1400,31 +1398,19 @@ def _single_word_px(
     return low
 
 
-def _one_word_sentence_sizes(cues: list[dict], look: PhoneCaptionLook, *, canvas: Any) -> list[int]:
-    """KRI-1955 for Talking shown one word at a time: the size every word of each cue's sentence
-    is drawn at. A word that overflows even at the floor (`_single_word_px`) does not pull its
-    sentence down."""
+def _one_word_size(cue: dict, look: PhoneCaptionLook, *, canvas: Any) -> tuple[float, float]:
+    """The size asked for, and the largest up to it at which every word of ``cue`` fits shown one
+    word at a time. A word that overflows even at the floor (`_single_word_px`) does not count."""
     from app.pipeline import text_overlay_skia as cloud
 
-    requested: list[float] = []
-    needed: list[float] = []
-    for cue in cues:
-        overlay = _base_overlay(cue, look)
-        typeface = cloud._resolve_typeface_for_overlay(overlay).typeface
-        size = cloud._resolve_font_size_px(overlay)
-        floor = min(size, cloud._MIN_FONT_SIZE)
-        fits = {
-            _single_word_px(overlay, word, typeface, canvas=canvas)
-            for word in set(str(cue["text"]).split())
-        }
-        requested.append(size)
-        needed.append(min([size, *(px for px in fits if px is not None and px > floor)]))
-    return [
-        int(size)
-        for size in sentence_sizes(
-            [str(cue["text"]) for cue in cues], requested, needed, [cue.get("id") for cue in cues]
-        )
-    ]
+    overlay = _base_overlay(cue, look)
+    typeface = cloud._resolve_typeface_for_overlay(overlay).typeface
+    size = cloud._resolve_font_size_px(overlay)
+    floor = min(size, cloud._MIN_FONT_SIZE)
+    fits = {
+        _single_word_px(overlay, word, typeface, canvas=canvas) for word in set(cue["text"].split())
+    }
+    return size, min([size, *(px for px in fits if px is not None and px > floor)])
 
 
 def _single_word_timed(cue: dict) -> dict:
@@ -2250,25 +2236,20 @@ def fitted_word_size(
     return fitted if measured <= limit else None
 
 
-def sentence_sizes(
-    texts: list[str], requested: list[float], needed: list[float], ids: list[Any]
-) -> list[float]:
+def sentence_sizes(texts: list[str], requested: list[float], needed: list[float]) -> list[float]:
     """KRI-1955: one size for every line of a sentence, set by its longest word.
 
-    A sentence runs over consecutive lines until one ends it (`captions.text_ends_sentence`);
-    the parts of one line cut in time share its id and stay together. ``needed`` is the size at
-    which each line's own words all fit. Lines asking for another size (one the creator sized on
-    its own) share only with lines asking for the same. Mirrors the iPhone's
-    `CaptionLineFit.sentence`.
+    A sentence runs over consecutive lines until one ends it (`captions.text_ends_sentence`).
+    ``needed`` is the size at which each line's own words all fit. Lines asking for another size
+    (one the creator sized on its own) share only with lines asking for the same. Mirrors the
+    iPhone's `CaptionLineFit.sentences`.
     """
     from app.pipeline.captions import text_ends_sentence
 
     sizes: list[float] = []
     first = 0
     for index in range(len(texts)):
-        last = index + 1 == len(texts)
-        same_line = not last and ids[index] is not None and ids[index] == ids[index + 1]
-        if not last and (same_line or not text_ends_sentence(texts[index])):
+        if index + 1 < len(texts) and not text_ends_sentence(texts[index]):
             continue
         group = range(first, index + 1)
         sizes += [min(needed[j] for j in group if requested[j] == requested[i]) for i in group]
@@ -2385,41 +2366,54 @@ def _one_row_box(cue: dict, look: PhoneCaptionLook, *, canvas: Any) -> _OneRowBo
     return _OneRowBox(requested, stroke, width_limit, anchor_x, width)
 
 
-def _one_row_sizes(cues: list[dict], boxes: list[_OneRowBox | None]) -> list[float]:
-    """The size each cue is drawn at. KRI-1955: one per sentence, for a build that previews it so.
-    A word too wide even at the floor is split there and does not pull its sentence down."""
-    requested = [box.requested if box else 0.0 for box in boxes]
-    if not one_size_per_sentence():
-        return requested
-    needed = []
-    for cue, box in zip(cues, boxes, strict=True):
-        fits = [
-            fitted_word_size(word, size=box.requested, limit=box.limit, width=box.width)
-            for word in (str(cue["text"]).split() if box else ())
-        ]
-        needed.append(min([box.requested if box else 0.0, *(f for f in fits if f is not None)]))
-    return sentence_sizes(
-        [str(cue["text"]) for cue in cues], requested, needed, [cue.get("id") for cue in cues]
+def _one_row_size(cue: dict, look: PhoneCaptionLook, *, canvas: Any) -> tuple[float, float]:
+    """The size asked for, and the largest up to it at which every word of ``cue`` fits alone on
+    one row. A word too wide even at the floor is split there and does not count."""
+    box = _one_row_box(cue, look, canvas=canvas)
+    fits = [
+        fitted_word_size(word, size=box.requested, limit=box.limit, width=box.width)
+        for word in cue["text"].split()
+    ]
+    return box.requested, min([box.requested, *(px for px in fits if px is not None)])
+
+
+# KRI-1955: on a cue, the size its sentence is drawn at.
+_SENTENCE_SIZE = "_sentence_size"
+
+
+def _with_sentence_sizes(
+    cues: list[dict], look: PhoneCaptionLook, *, canvas: Any, needed_size: Callable[..., Any]
+) -> list[dict]:
+    """``cues`` with the size of the sentence each belongs to.
+
+    Read from every caption line of the edit, before any is hidden, clamped or dropped
+    (`_prepare_cues`): the iPhone preview groups the document's lines, so a line that is not drawn
+    must neither lend nor withhold a size, nor join two sentences, on one side only.
+    """
+    lines = [{**cue, "text": text} for cue in cues if (text := str(cue.get("text") or "").strip())]
+    lines.sort(key=lambda cue: max(0.0, _finite(cue.get("start_s"), 0.0)))
+    pairs = [needed_size(cue, look, canvas=canvas) for cue in lines]
+    sizes = sentence_sizes(
+        [cue["text"] for cue in lines], [pair[0] for pair in pairs], [pair[1] for pair in pairs]
     )
+    return [{**cue, _SENTENCE_SIZE: size} for cue, size in zip(lines, sizes, strict=True)]
 
 
 def _fit_single_line_cues(cues: list[dict], look: PhoneCaptionLook, *, canvas: Any) -> list[dict]:
     """Show each spoken cue one row at a time: `single_line_pieces`, timed on the cue's words.
 
-    In the cue's `_one_row_box`, at its size from `_one_row_sizes`. A piece starts when its
+    In the cue's `_one_row_box`, at its sentence's size when it has one. A piece starts when its
     first word is spoken (a piece of one split word, at its share of that word's time); without
     word times, or with times out of order, the cue's time is shared out by word.
     """
     result: list[dict] = []
-    boxes = [
-        _one_row_box(cue, look, canvas=canvas) if str(cue["text"]).split() else None for cue in cues
-    ]
-    sizes = _one_row_sizes(cues, boxes)
-    for cue, box, size in zip(cues, boxes, sizes, strict=True):
+    for cue in cues:
         words = str(cue["text"]).split()
-        if box is None:
+        if not words:
             result.append(cue)
             continue
+        box = _one_row_box(cue, look, canvas=canvas)
+        size = cue.get(_SENTENCE_SIZE, box.requested)
         pieces = single_line_pieces(words, size=size, limit=box.limit, width=box.width)
         word_rows = cue.get("words") or []
         timed = len(word_rows) == len(words) and all(
@@ -2713,10 +2707,16 @@ def _base_overlay(cue: dict, look: PhoneCaptionLook) -> dict[str, Any]:
         overlay["shadow_enabled"] = look.shadow_enabled
     if look.box_color is not None:
         overlay["background_color"] = look.box_color
-        overlay["background_padding_x_px"] = _CAPTION_BOX_PAD_X_EM * look.text_size_px
-        overlay["background_padding_y_px"] = _CAPTION_BOX_PAD_Y_EM * look.text_size_px
-        overlay["background_radius_px"] = _CAPTION_BOX_RADIUS_EM * look.text_size_px
+        overlay.update(_caption_box_metrics(look.text_size_px))
     return overlay
+
+
+def _caption_box_metrics(size: float) -> dict[str, float]:
+    return {
+        "background_padding_x_px": _CAPTION_BOX_PAD_X_EM * size,
+        "background_padding_y_px": _CAPTION_BOX_PAD_Y_EM * size,
+        "background_radius_px": _CAPTION_BOX_RADIUS_EM * size,
+    }
 
 
 def _prepare_cues(
@@ -2743,6 +2743,8 @@ def _prepare_cues(
         for key in ("font_family", "text_color", "size_px", "stroke_width", "shadow_enabled"):
             if cue.get(key) is not None:
                 entry[key] = cue[key]
+        if cue.get(_SENTENCE_SIZE) is not None:
+            entry[_SENTENCE_SIZE] = cue[_SENTENCE_SIZE]
         phases = _phases_or_none(cue.get("animation_phases"))
         if phases is not None:
             entry["animation_phases"] = phases

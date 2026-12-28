@@ -1226,14 +1226,19 @@ enum CaptionGuides {
             let showsParts = (document.editFormat == "subtitled" || mixedRhythm) && !oneWordAtATime
             let sharesSentenceSize = showsParts || (oneWordAtATime && document.editFormat == "subtitled")
             let captionLines = renderedCues.map(\.text)
+            let captionSentences = sharesSentenceSize ? CaptionLineFit.sentences(in: captionLines) : []
+            let captionIndex = Dictionary(renderedCues.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
             var neededSizes: [Int: (requested: Double, needed: Double)] = [:]
+            var sharedSizes: [Int: [Double: Double]] = [:]
             /// KRI-1955: the one size a sentence's captions are drawn at, set by its longest word
-            /// (`phone_captions._one_row_sizes` / `_one_word_sentence_sizes`). A line the creator sized on its own shares
+            /// (`phone_captions._with_sentence_sizes`, over every line, drawn or not). A line the creator sized on its own shares
             /// only with lines of the same size.
             func sentenceSize(_ cue: EditorCaptionCue, requested: Double) throws -> Double {
-                guard sharesSentenceSize, let index = renderedCues.firstIndex(where: { $0.id == cue.id }) else { return requested }
+                guard sharesSentenceSize, let index = captionIndex[cue.id] else { return requested }
+                let sentence = captionSentences[index]
+                if let known = sharedSizes[sentence.lowerBound]?[requested] { return known }
                 var size = requested
-                for line in CaptionLineFit.sentence(containing: index, in: captionLines) {
+                for line in sentence {
                     if neededSizes[line] == nil {
                         let look = try styled(renderedCues[line])
                         neededSizes[line] = (look.style.size, try showsParts
@@ -1242,6 +1247,7 @@ enum CaptionGuides {
                     }
                     if let entry = neededSizes[line], entry.requested == requested { size = min(size, entry.needed) }
                 }
+                sharedSizes[sentence.lowerBound, default: [:]][requested] = size
                 return size
             }
             let byID = Dictionary(items.filter { $0.kind == .captionCue }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

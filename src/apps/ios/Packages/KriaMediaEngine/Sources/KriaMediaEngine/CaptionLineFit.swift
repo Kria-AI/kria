@@ -96,13 +96,15 @@ public enum CaptionLineFit {
         try words.reduce(size) { min($0, try fittedSize($1, size: size, limit: limit, width: width) ?? size) }
     }
 
-    /// KRI-1955: the consecutive caption lines of the sentence line `index` belongs to; it runs until a line ends it. All of
-    /// them are drawn at one size, set by the longest word. The server's `phone_captions.sentence_sizes`.
-    public static func sentence(containing index: Int, in lines: [String]) -> ClosedRange<Int> {
-        var first = index, last = index
-        while first > 0, !endsSentence(lines[first - 1]) { first -= 1 }
-        while last + 1 < lines.count, !endsSentence(lines[last]) { last += 1 }
-        return first...last
+    /// KRI-1955: for each caption line, the consecutive lines of the sentence it belongs to; a sentence runs until a line ends
+    /// it. All of them are drawn at one size, set by the longest word. The server's `phone_captions.sentence_sizes`.
+    public static func sentences(in lines: [String]) -> [ClosedRange<Int>] {
+        var ranges: [ClosedRange<Int>] = []
+        for index in lines.indices where index == lines.count - 1 || endsSentence(lines[index]) {
+            let range = ranges.count...index
+            ranges += Array(repeating: range, count: range.count)
+        }
+        return ranges
     }
 
     /// The server's `captions.text_ends_sentence`: `.`, `!`, `?` or the Arabic and Greek question marks, then any closing

@@ -289,12 +289,16 @@ def _old_build() -> tuple[int, tuple[str, ...]]:
 
 
 # KRI-1955, written before the code. Ways a sentence can still change size:
-#   S1 its words are drawn at their own fitted sizes (the report: "var" large, "sakatlanıyordum" small);
+#   S1 its words are drawn at their own fitted sizes (reported: "var" large, "sakatlanıyordum"
+#      small);
 #   S2 a sentence split over several caption lines shares a size only inside each line;
 #   S3 the size leaks into the next sentence, or "3 gün;" / a Greek question mark is misread;
 #   S4 a line the creator sized on its own is resized by its neighbours, or resizes them;
 #   S5 an unbreakable link (split at 24 px) pulls its whole sentence down to 24 px;
 #   S6 a word leaves the frame or a second row appears;
+#   S8 a line that is not drawn (hidden, past the end of the video, cut to nothing) counts on one
+#      side only, so sizes jump on Save (found in review);
+#   S9 a caption box keeps the padding of the size asked for;
 #   S7 the preview and the saved video pick different sizes, or an older build's captions change.
 _SENTENCE_CUES: list[dict[str, Any]] = [
     _timed_cue("O sezon çok var", 0.0, 0.5),
@@ -342,6 +346,11 @@ def _sentence_cases() -> list[dict[str, Any]]:
         }
         if word_by_word:
             style["highlight_spoken_word"] = True
+        cues = [dict(cue) for cue in _SENTENCE_CUES]
+        if family == "Anybody":
+            # Without Greek: the preview draws a whole font family in the face that covers all of
+            # its captions, the server each caption in its own.
+            cues[4] = _timed_cue("Oldu mu?", 9.0, 0.5)
         cases.append(
             {
                 "name": name,
@@ -351,9 +360,17 @@ def _sentence_cases() -> list[dict[str, Any]]:
                 "size_px": size,
                 "caption_style": "word" if word_by_word else "sentence",
                 "caption_editor_style": style,
-                "cues": _SENTENCE_CUES,
+                "cues": cues,
             }
         )
+        if size == 240:
+            # S8: the line with the longest word, which also ends its sentence, is hidden, and the
+            # last line starts after the video ends.
+            hidden = [dict(cue) for cue in cues]
+            hidden[1]["hidden_spans"] = [[0.0, 10.0]]
+            cases.append(
+                {**cases[-1], "name": f"{name}-hidden", "cues": hidden, "duration_s": 12.0}
+            )
     return cases
 
 
@@ -372,6 +389,8 @@ def _compiled_layers(
     look = caption_look_from_variant(_variant(case))
     if case.get("caption_style") == "word":  # what a build that shows one word at a time gets
         look = replace(look, single_word=True)
+    if case.get("box"):
+        look = replace(look, box_color="#111111")
     with caption_preview_build(protocol, features):
         return compile_caption_layers(
             case["cues"],
@@ -379,6 +398,7 @@ def _compiled_layers(
             canvas_height=case["canvas"]["height"],
             style=case.get("caption_style", "sentence"),
             look=look,
+            timeline_duration_s=case.get("duration_s"),
             single_line=True,
         )
 
@@ -646,6 +666,30 @@ def test_a_sentence_is_drawn_at_one_size(case: dict[str, Any]) -> None:
         # S3: sentences keep their own sizes; the short question stays larger than the long one.
         sizes = [max(sizes.values()) for sizes in _sizes_by_sentence(case, layers)]
         assert sizes[1] > sizes[0]
+
+
+@pytest.mark.parametrize("word_by_word", [False, True], ids=["sentence", "words"])
+def test_a_line_that_is_not_drawn_still_sets_its_sentence(word_by_word: bool) -> None:
+    """S8: hiding a line, or ending the video before it, changes no other line's size."""
+    prefix = "words" if word_by_word else "sentence"
+    cases = {case["name"]: case for case in _sentence_cases()}
+    whole = cases[f"{prefix}-tiktok-bold-240"]
+    cut = cases[f"{prefix}-tiktok-bold-240-hidden"]
+    shown = _sizes_by_sentence(whole, _compiled_layers(whole, _sentence_build()))
+    left = _sizes_by_sentence(cut, _compiled_layers(cut, _sentence_build()))
+    assert "sakatlanıyordum." not in left[0] and "güzeldi." not in left[4]
+    for before, after in zip(shown, left, strict=True):
+        assert after and after.items() <= before.items()
+
+
+def test_a_caption_box_is_scaled_for_the_letters_in_it() -> None:
+    """S9: the padding follows the size drawn, as the preview's does; older builds keep theirs."""
+    case = _sentence_cases()[0]
+    case = {**case, "box": True}
+    layer = _compiled_layers(case, _sentence_build())[0]
+    assert layer.runs[0].font_size < 240
+    assert layer.background.radius == pytest.approx(0.35 * layer.runs[0].font_size, abs=0.01)
+    assert _compiled_layers(case)[0].background.radius == pytest.approx(0.35 * 240, abs=0.01)
 
 
 def test_a_line_sized_by_hand_neither_gives_nor_takes_a_size() -> None:
