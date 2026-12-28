@@ -1696,7 +1696,7 @@ private struct CreationWorkspaceView: View {
         // A row gets here only by leaving the newest rows, so a sent message never rises out of the composer again.
         ForEach(rows) { row in
             conversationRow(row, echoes: echoes, entersWithMotion: false)
-                .chatTranscriptRow()
+                .chatTranscriptRow(row.id)
         }
     }
 

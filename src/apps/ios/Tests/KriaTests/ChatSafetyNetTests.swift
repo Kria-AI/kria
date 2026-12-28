@@ -62,21 +62,27 @@ final class ChatSafetyNetTests: XCTestCase {
         XCTAssertGreaterThan(try ink(), 0.01)
     }
 
-    /// FM33: someone reading further up.
+    /// FM33: someone reading further up, in the old messages and inside newest messages taller than the screen.
     func testAReaderFurtherUpStaysThere() async throws {
-        _ = try await show(rows: 60)
-        let scroll = try scrollView()
-        try await drag(scroll, by: -1_200)
-        try await Task.sleep(for: .milliseconds(700))
-        let before = scroll.contentOffset.y
-        XCTAssertGreaterThan(try distanceFromEnd(), 800, "precondition: reading further up")
-        ChatRowLossFixture.shared.mode = .gone
-        try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
-        XCTAssertEqual(records("chat-list-rebuilt").first?["follows"], "0", "precondition: not following the end")
-        XCTAssertGreaterThan(try ink(), 0.01)
-        // The new lazy stack guesses the rows it has not drawn, so the same offset is not the same line to the point.
-        XCTAssertEqual(try scrollView().contentOffset.y, before, accuracy: 60, "where the reader was")
-        XCTAssertGreaterThan(try distanceFromEnd(), 400, "not taken to the end")
+        for tallNewest in [false, true] {
+            let chat = try await show(rows: 60, tallNewest: tallNewest)
+            try await drag(try scrollView(), by: -1_200)
+            try await Task.sleep(for: .milliseconds(700))
+            // Rows that left did so at the bottom, so what was last seen in the room is still there.
+            let (row, top) = try XCTUnwrap(chat.model.frames.filter { (150...600).contains($0.value) }.min { $0.value < $1.value })
+            XCTAssertEqual(row >= 52, tallNewest, "precondition: row \(row) is one of the newest")
+            chat.model.frames = [:]
+            ChatRowLossFixture.shared.mode = .gone
+            try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
+            XCTAssertEqual(records("chat-list-rebuilt").first?["follows"], "0", "precondition: not following the end")
+            XCTAssertGreaterThan(try ink(), 0.01)
+            XCTAssertEqual(try XCTUnwrap(chat.model.frames[row], "row \(row) is drawn"), top, accuracy: 2, "row \(row) is where it was (tall: \(tallNewest))")
+            // Still reading: what arrives now does not take the chat to its end.
+            chat.model.token += 1
+            try await settle()
+            XCTAssertEqual(try XCTUnwrap(chat.model.frames[row]), top, accuracy: 2, "and stays there (tall: \(tallNewest))")
+            try await tearDown(); try await setUp()
+        }
     }
 
     /// FM33: someone at the end who swipes at the white chat is at the end again, not where the blind swipe led.
@@ -350,7 +356,8 @@ final class ChatSafetyNetTests: XCTestCase {
         var jump: ChatQuestionJump?
         /// Where the tops of the drawn rows are in the window.
         @ObservationIgnored var frames: [Int: CGFloat] = [:]
-        init(rows: Int) { self.rows = rows }
+        let tallNewest: Bool
+        init(rows: Int, tallNewest: Bool = false) { self.rows = rows; self.tallNewest = tallNewest }
     }
 
     private struct Chat: View {
@@ -362,7 +369,7 @@ final class ChatSafetyNetTests: XCTestCase {
                                    questionJump: model.jump, isCovered: model.isCovered, rowCount: model.rows) {
                 EmptyView()
             } content: {
-                ForEach((0..<start).map(String.init), id: \.self) { row(Int($0) ?? 0).chatTranscriptRow() }
+                ForEach((0..<start).map(String.init), id: \.self) { row(Int($0) ?? 0).chatTranscriptRow($0) }
             } latest: {
                 ForEach(start..<model.rows, id: \.self) { row($0) }
             }
@@ -372,7 +379,8 @@ final class ChatSafetyNetTests: XCTestCase {
         }
 
         private func row(_ index: Int) -> some View {
-            Text("Row \(index). " + String(repeating: "The market opens at nine. ", count: 1 + index % 5))
+            Text("Row \(index). " + String(repeating: "The market opens at nine. ",
+                                           count: (1 + index % 5) * (model.tallNewest && index >= model.rows - 8 ? 10 : 1)))
                 .font(.system(size: 17)).foregroundStyle(Color.black)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { model.frames[index] = $0 }
         }
@@ -380,8 +388,8 @@ final class ChatSafetyNetTests: XCTestCase {
 
     private struct Shown { let model: ChatModel }
 
-    private func show(rows: Int) async throws -> Shown {
-        let model = ChatModel(rows: rows)
+    private func show(rows: Int, tallNewest: Bool = false) async throws -> Shown {
+        let model = ChatModel(rows: rows, tallNewest: tallNewest)
         try await present(Chat(model: model))
         if rows > 0 { XCTAssertGreaterThan(try ink(), 0.01, "precondition: \(rows) rows are drawn") }
         return Shown(model: model)
