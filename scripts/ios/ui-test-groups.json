@@ -167,6 +167,7 @@
   "sources": {
     "src/apps/ios/Kria/Core/CreationFlow.swift": "creation",
     "src/apps/ios/Kria/DesignSystem/ScrollEdgeFade.swift": "creation",
+    "src/apps/ios/Kria/Features/FeaturedEditPreview.swift": "creation",
     "src/apps/ios/Kria/Core/SuggestionChips.swift": "creation",
     "src/apps/ios/Kria/Features/CreationAttachments.swift": "creation",
     "src/apps/ios/Kria/Features/CreationConfirmationStage.swift": "creation",
