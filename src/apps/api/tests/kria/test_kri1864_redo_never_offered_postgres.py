@@ -32,6 +32,7 @@ Ways this goes wrong, written before the fix:
     what the word means, and a question is looked at once more; one it still needs reaches her.
 11. The chat has a scene Kria made (thread 275f9d57). A new version is made without it and nothing
     says so yet, so there the word is read as before this change, offered or not.
+12. The new version drops something she asked for on the way ("Başlığı sarı yap").
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ from app.agents.edit_copilot import EditCopilotAgent
 from app.config import settings
 from app.database import sync_session
 from app.kria import planner
-from app.kria.brief import BriefUpdate
+from app.kria.brief import BriefUpdate, load_latest_brief_sync
 from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS
 from app.models import (
     CreationThread,
@@ -243,6 +244,22 @@ async def test_the_word_plans_right_after_the_video(monkeypatch) -> None:
     """Failure mode 1 with nothing else in the chat: the finished video, then the word."""
     chat = _montage(monkeypatch)
     _assert_plan_card(chat, await _say(chat, "yeniden yap.", _fresh_version()))
+
+
+@pytest.mark.asyncio
+async def test_the_new_version_keeps_every_saved_ask(monkeypatch) -> None:
+    """Failure mode 12: the asks of the first request and of a chat edit, word for word."""
+    chat = _montage(monkeypatch)
+
+    def asks() -> list[dict[str, Any]]:
+        with sync_session() as db:
+            return [r.model_dump() for r in load_latest_brief_sync(db, chat.thread_id).live()]
+
+    await _say(chat, YELLOW)
+    before = asks()
+    assert [ask["description"] for ask in before] == [YELLOW]
+    _assert_plan_card(chat, await _say(chat, REDO_WORD, _fresh_version()))
+    assert asks() == before
 
 
 @pytest.mark.asyncio
