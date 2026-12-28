@@ -1621,6 +1621,8 @@ struct ChatComposer: View {
     private var dictationIsBusy: Bool {
         dictation.map { $0.phase == .finalizing || $0.phase == .requestingPermission } ?? false
     }
+    private static let namesSendBlockForUITests = ProcessInfo.processInfo.arguments.contains("-ui-testing-chat")
+
     private var canSend: Bool {
         (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || canSendWithoutText) && !isSending && !blocksSubmission
             && !ChatSubmission.isBareCorrectionStub(text) && !dictationIsBusy
@@ -1729,6 +1731,8 @@ struct ChatComposer: View {
                     .disabled(!canSend)
                     .accessibilityLabel(isSending ? String(localized: "Sending message") : (canSendWithoutText && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Send clips") : String(localized: "Send message")))
                     .accessibilityIdentifier("chat-send-message")
+                    // UI tests only: which term holds Send off, so a failing run names it (KRI-1841 follow-up).
+                    .accessibilityValue(Self.namesSendBlockForUITests ? (disabledSendLine ?? "") : "")
             }
         }
         .padding(4)

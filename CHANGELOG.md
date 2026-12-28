@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.140.0] - 2026-12-28
+
+### Fixed
+- fix(ios): Retry on a refused song-range answer keeps the reason on the card (KRI-1841) (#2917) <!-- release-pr: 2917 -->
+
 ## [0.92.139.0] - 2026-12-28
 
 ### Changed
