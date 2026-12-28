@@ -42,14 +42,6 @@ final class FeaturedEditPreviewUITests: XCTestCase {
         screenshot.name = "Left-aligned talking preview"
         screenshot.lifetime = .keepAlways
         add(screenshot)
-        // PROBE, not for merge.
-        for id in ["format-montage", "format-narrated", "format-talking_to_camera", "format-slides", "format-preview-playback-talking_to_camera"] {
-            let found = app.buttons[id]
-            XCTContext.runActivity(named: "PROBE \(id) exists \(found.exists) frame \(found.exists ? "\(found.frame)" : "-") hittable \(found.isHittable)") { _ in }
-        }
-        for line in app.debugDescription.split(separator: "\n") where line.contains("{{") {
-            XCTContext.runActivity(named: "PROBE tree | \(line)") { _ in }
-        }
         app.buttons["format-preview-playback-talking_to_camera"].tap()
         XCTAssertEqual(talking.value as? String, "Paused preview")
     }

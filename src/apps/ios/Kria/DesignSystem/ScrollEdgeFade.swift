@@ -80,6 +80,9 @@ extension View {
     /// A blurred edge appears only once content has scrolled past it; at rest,
     /// with nothing past an edge, nothing is drawn. Under Reduce Transparency the
     /// blur becomes a plain fade. Frames and hit testing are never changed.
+    /// Put an `.accessibilityHidden(_:)` of the screen's own before this modifier:
+    /// after it, a value of `false` un-hides the fade's full-screen layers and
+    /// they cover the content for assistive tech.
     ///
     /// `onCoverOverRows` hears how far (pt) the solid paper behind the composer
     /// reaches above the composer's top edge, over the rows (KRI-1846). This layout
@@ -156,21 +159,16 @@ private struct KriaScrollEdgeFade: ViewModifier {
             // Both a mask and an overlay are laid out inside the safe-area-inset
             // region; the bands belong at the real frame edges (the screen edges).
             .modifier(ReducedFadeMask(active: reduced, mask: fadeMask))
-            .overlay { if !Self.probe || metrics.top > 0 || metrics.bottom > 0 { FullScreenBands { edgeOverlay }.allowsHitTesting(false).accessibilityHidden(true) } }
+            .overlay { FullScreenBands { edgeOverlay }.allowsHitTesting(false).accessibilityHidden(true) }
             // The paper scrim belongs to the composer's top edge, which is where that region ends.
             .overlay {
-                if !Self.probe || paperBottomScrim {
                 Color.clear
                     .overlay(alignment: .bottom) { if paperBottomScrim { paperScrim } }
                     .coordinateSpace(.named(Self.rows))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-                }
             }
     }
-
-    /// PROBE, not for merge: draw no clear view when there is nothing to fade.
-    private static let probe = ProcessInfo.processInfo.environment["KRIA_FADE_PROBE"] == "leafless"
 
     /// The room between the floating blocks, where the rows are read.
     private static let rows = "kria-scroll-edge-fade-rows"

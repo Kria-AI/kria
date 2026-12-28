@@ -103,6 +103,7 @@ final class CameraRollCollectionUITests: XCTestCase {
         app.buttons["workspace-menu-toggle"].tap()
         XCTAssertTrue(app.buttons["camera-roll-collection-open"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["camera-roll-collection-open"].isHittable)
+        XCTAssertTrue(card(app, saturday).waitForNonExistence(timeout: 5), "Behind the open drawer the events are hidden from assistive tech")
     }
 
     func testUseFromTheDrawerOpensTheIdeasChat() {
@@ -146,38 +147,6 @@ final class CameraRollCollectionUITests: XCTestCase {
         app.buttons["camera-roll-back"].tap()
         XCTAssertTrue(card(app, saturday).waitForExistence(timeout: 5))
     }
-
-    /// PROBE, not for merge.
-    private func probe(_ layout: String) {
-        let app = launch(["-collection-mixed-states"], environment: ["KRIA_FADE_PROBE": layout])
-        let card = card(app, sunday)
-        XCTAssertTrue(card.waitForExistence(timeout: 10))
-        let atRest = card.isHittable
-        dumpElements(app, over: card, "\(layout) at rest")
-        // A finger, not an element tap: it lands wherever it lands, whatever the accessibility tree says.
-        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let opened = element(app, "camera-roll-event-page-\(sunday)").waitForExistence(timeout: 5)
-        app.buttons["camera-roll-back"].tap()
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -60)))
-        let scrolled = card.isHittable
-        dumpElements(app, over: card, "\(layout) scrolled")
-        XCTFail("PROBE \(layout): touch opened \(opened), hittable at rest \(atRest), hittable scrolled \(scrolled)")
-    }
-
-    private func dumpElements(_ app: XCUIApplication, over card: XCUIElement, _ label: String) {
-        let height = card.frame.height
-        for line in app.debugDescription.split(separator: "\n") where line.contains("{{") {
-            guard let size = line.split(separator: "}, {").last?.split(separator: "}").first,
-                  let tall = size.split(separator: ",").last.flatMap({ Double($0.trimmingCharacters(in: .whitespaces)) }), tall >= height else { continue }
-            XCTContext.runActivity(named: "PROBE \(label) | \(line)") { _ in }
-        }
-    }
-
-    func testProbeMain() { probe("main") }
-    func testProbeInside() { probe("inside") }
-    func testProbeLeafless() { probe("leafless") }
 
     func testEventPageShowsOneRowOfMediaUntilShowAll() {
         let app = launch(["-collection-mixed-states"])

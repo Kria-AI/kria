@@ -158,14 +158,16 @@
     "AccountPrivacyUITests/testUnsavedTextTypesAreMarkedAndLeavingAsksBeforeDiscarding": "creation"
   },
   "smoke": [
-    "KriaUITests/CameraRollCollectionUITests/testProbeMain",
-    "KriaUITests/CameraRollCollectionUITests/testProbeInside",
-    "KriaUITests/CameraRollCollectionUITests/testProbeLeafless",
-    "KriaUITests/CameraRollCollectionUITests/testHomeListsEventCardsThatOpenTheirPages",
-    "KriaUITests/FeaturedEditPreviewUITests/testLeadingFormatOwnsPlayback"
+    "KriaUITests/CreationUITests/testLaunchEntersChatFirstWorkspace",
+    "KriaUITests/CreationUITests/testCreationWithAttachedFootageReachesConfirmationAndReadyForBothRuntimes",
+    "KriaUITests/EditorUITests/testNativeEditorBackButtonReturnsToPreviousSurface",
+    "KriaUITests/EditorUITests/testNativeEditorFixturePlaysAndAdvancesTheClock",
+    "KriaUITests/NativeEditorPlaybackAdmissionUITests/testPlayingTitleUpdateSettlesThroughTheRealSurfaceAndCompositor"
   ],
   "sources": {
     "src/apps/ios/Kria/Core/CreationFlow.swift": "creation",
+    "src/apps/ios/Kria/DesignSystem/ScrollEdgeFade.swift": "creation",
+    "src/apps/ios/Kria/Features/SlidePostFormatCover.swift": "creation",
     "src/apps/ios/Kria/Core/SuggestionChips.swift": "creation",
     "src/apps/ios/Kria/Features/CreationAttachments.swift": "creation",
     "src/apps/ios/Kria/Features/CreationConfirmationStage.swift": "creation",
