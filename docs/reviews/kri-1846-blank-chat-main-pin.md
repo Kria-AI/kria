@@ -78,6 +78,7 @@ names only:
 | `budget` | height follows left (KRI-1239 budget) |
 | `rows`, `visible` | timeline rows, rows on screen |
 | `covered` | how far (pt) the paper behind the composer reaches over the rows |
+| `painted` | what UIKit says: 1 when a row is painted, 0 when none is, `unknown` when nobody can see the chat (`kri-1846-chat-safety-net.md`) |
 | `hidden` | 1 when the chat had rows but was not shown yet (rows laid out in a hidden chat still count in `visible`) |
 
 `offset + viewport == height` with `visible=0` is the KRI-1842 signature: pinned at the end of a content height the

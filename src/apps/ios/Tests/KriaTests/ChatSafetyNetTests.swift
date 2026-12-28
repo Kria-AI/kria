@@ -1,0 +1,334 @@
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Kria
+
+/// KRI-1846: the safety net for the white chat, on the real transcript in a real window. The rows are taken away on
+/// purpose (`ChatRowLossFixture`), because the white chat of TestFlight 2277 was never reproduced.
+///
+/// Failure modes, written before the code: docs/reviews/kri-1846-chat-safety-net.md.
+@MainActor
+final class ChatSafetyNetTests: XCTestCase {
+    private var window: UIWindow?
+
+    override func setUp() async throws {
+        NativePreviewDiagnostics.directoryOverride = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat-safety-net-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: XCTUnwrap(NativePreviewDiagnostics.directoryOverride), withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        ChatRowLossFixture.shared.mode = nil
+        window?.isHidden = true
+        window = nil
+        if let directory = NativePreviewDiagnostics.directoryOverride { try? FileManager.default.removeItem(at: directory) }
+        NativePreviewDiagnostics.directoryOverride = nil
+    }
+
+    // MARK: The list is built again
+
+    /// FM26, FM33, FM35.
+    func testAChatThatPaintsNoRowIsBuiltAgainAndRestsAtItsEnd() async throws {
+        for rows in [7, 60] {
+            let chat = try await show(rows: rows)
+            let height = try scrollView().contentSize.height
+            ChatRowLossFixture.shared.mode = .gone
+            try await wait("the list is built again (\(rows) rows)") { self.records("chat-list-rebuilt").count == 1 }
+            try await wait("the result is written down") { self.records("chat-list-rebuilt-result").count == 1 }
+            XCTAssertEqual(records("chat-list-rebuilt").first?["painted"], "0")
+            XCTAssertEqual(records("chat-list-rebuilt-result").first?["painted"], "1", "\(rows) rows: the new list paints them")
+            XCTAssertGreaterThan(try ink(), 0.01, "\(rows) rows are on screen again")
+            XCTAssertEqual(try distanceFromEnd(), 0, accuracy: 2, "\(rows) rows: the chat rests at its end")
+            if rows == 7 { XCTAssertEqual(try scrollView().contentSize.height, height, accuracy: 1, "the new list is as tall as the old one") }
+            chat.model.rows += 1
+            try await settle()
+            XCTAssertEqual(try distanceFromEnd(), 0, accuracy: 2, "a new row is followed, as before")
+            try await tearDown(); try await setUp()
+        }
+    }
+
+    /// FM27: the watch alone cannot see this one.
+    func testAChatWhoseRowsOnlyCountAsOnScreenIsBuiltAgain() async throws {
+        let chat = try await show(rows: 7)
+        ChatRowLossFixture.shared.mode = .counted
+        try await settle()
+        XCTAssertEqual(records("chat-list-rebuilt").count, 0, "nothing asked yet")
+        chat.model.token += 1
+        try await wait("the next change of the chat finds it white") { self.records("chat-list-rebuilt").count == 1 }
+        try await wait("the result is written down") { self.records("chat-list-rebuilt-result").count == 1 }
+        XCTAssertEqual(records("chat-list-rebuilt-result").first?["painted"], "1")
+        XCTAssertGreaterThan(try ink(), 0.01)
+    }
+
+    /// FM33: someone reading further up.
+    func testAReaderFurtherUpStaysThere() async throws {
+        _ = try await show(rows: 60)
+        let scroll = try scrollView()
+        try await drag(scroll, by: -1_200)
+        let before = try distanceFromEnd()
+        XCTAssertGreaterThan(before, 800, "precondition: reading further up")
+        ChatRowLossFixture.shared.mode = .gone
+        try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
+        XCTAssertEqual(records("chat-list-rebuilt").first?["follows"], "0", "precondition: not following the end")
+        XCTAssertGreaterThan(try ink(), 0.01)
+        XCTAssertGreaterThan(try distanceFromEnd(), 400, "the reader is not taken to the end (was \(before) pt above it)")
+    }
+
+    /// FM30.
+    func testAListThatStaysWhiteIsBuiltAgainOnlyOnce() async throws {
+        let chat = try await show(rows: 7)
+        ChatRowLossFixture.shared.mode = .always
+        try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
+        XCTAssertEqual(records("chat-list-rebuilt-result").first?["painted"], "0", "the log says it did not help")
+        for _ in 0..<4 {
+            chat.model.token += 1
+            try await Task.sleep(for: .milliseconds(900))
+        }
+        XCTAssertEqual(records("chat-list-rebuilt").count, 1)
+    }
+
+    // MARK: It leaves other chats alone
+
+    /// FM28: rows that come back within a second, again and again.
+    func testRowsThatArriveLateDoNotBuildTheListAgain() async throws {
+        _ = try await show(rows: 60)
+        for _ in 0..<3 {
+            ChatRowLossFixture.shared.mode = .gone
+            try await Task.sleep(for: .milliseconds(700))
+            ChatRowLossFixture.shared.mode = nil
+            try await Task.sleep(for: .milliseconds(700))
+        }
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(records("chat-list-rebuilt").count, 0)
+    }
+
+    /// FM29, FM35: SwiftUI counts no row although one is painted. The report says so, and the list is left alone.
+    func testAChatThatIsPaintedIsLeftAloneWhateverTheCountSays() async throws {
+        _ = try await show(rows: 7)
+        ChatRowLossFixture.shared.mode = .uncounted
+        try await wait("the watch reports it") { self.records("chat-blank-viewport").count == 1 }
+        XCTAssertEqual(records("chat-blank-viewport").first?["painted"], "1")
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(records("chat-list-rebuilt").count, 0)
+    }
+
+    /// FM31: an empty chat, one that is still hidden, one under the editor, one behind a sheet. None is rebuilt
+    /// while nobody can see it; the last one is as soon as the sheet is gone.
+    func testAChatNobodyCanSeeIsLeftAlone() async throws {
+        let empty = try await show(rows: 0)
+        ChatRowLossFixture.shared.mode = .gone
+        empty.model.token += 1
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertEqual(records("chat-list-rebuilt").count, 0, "a chat without rows")
+
+        ChatRowLossFixture.shared.mode = nil
+        let chat = try await show(rows: 7)
+        chat.model.isLoaded = false
+        ChatRowLossFixture.shared.mode = .gone
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertEqual(records("chat-list-rebuilt").count, 0, "a chat that is still hidden")
+        chat.model.isCovered = true
+        chat.model.isLoaded = true
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertEqual(records("chat-list-rebuilt").count, 0, "a chat under the editor")
+
+        let sheet = UIViewController()
+        sheet.view.backgroundColor = .white
+        try XCTUnwrap(window?.rootViewController).present(sheet, animated: false)
+        chat.model.isCovered = false
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertEqual(records("chat-list-rebuilt").count, 0, "a chat behind a sheet")
+        sheet.dismiss(animated: false)
+        try await wait("seen again, and still white") { self.records("chat-list-rebuilt").count == 1 }
+    }
+
+    // MARK: What UIKit paints
+
+    /// FM37: the probe knows how this iOS draws a lazy list's rows. If this fails on a new iOS, the safety net is blind
+    /// there (it then trusts SwiftUI's count alone); the attached layers say what changed.
+    func testTheProbeSeesRowsOnlyWhereTheyArePainted() async throws {
+        let probe = ChatPaintProbe()
+        XCTAssertNil(probe.paintsSomething(), "not on screen: it cannot tell")
+        try await present(ScrollView {
+            LazyVStack(spacing: 20) { ForEach(0..<40, id: \.self) { Text("Row \($0)") } }
+                .background { ChatPaintProbeAnchor(probe: probe) }
+        }.safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 100) })
+        try attachLayers("rows")
+        XCTAssertEqual(probe.paintsSomething(), true)
+        XCTAssertTrue(ChatPaintProbe.hasSeenPaint)
+        // Rows above and below the visible room do not count.
+        try await present(ScrollView {
+            VStack(spacing: 0) { Text("above"); Color.clear.frame(height: 3_000); Text("below") }
+                .background { ChatPaintProbeAnchor(probe: probe) }
+        }.defaultScrollAnchor(.center, for: .initialOffset))
+        try attachLayers("empty middle")
+        XCTAssertEqual(probe.paintsSomething(), false)
+    }
+
+    /// FM38: a long chat, white, is the most layers the probe ever walks.
+    func testLookingAtALongChatIsQuick() async throws {
+        let probe = ChatPaintProbe()
+        try await present(ScrollView {
+            VStack(spacing: 20) { ForEach(0..<400, id: \.self) { Text("Row \($0)") }; Color.clear.frame(height: 3_000) }
+                .background { ChatPaintProbeAnchor(probe: probe) }
+        }.defaultScrollAnchor(.bottom, for: .initialOffset))
+        let start = ContinuousClock.now
+        for _ in 0..<10 { XCTAssertEqual(probe.paintsSomething(), false) }
+        let each = (ContinuousClock.now - start) / 10
+        print("KRI-1846 one look at 400 rows: \(each)")
+        XCTAssertLessThan(each, .milliseconds(20))
+    }
+
+    private func attachLayers(_ name: String) throws {
+        let scroll = try scrollView()
+        var lines = ["bounds \(scroll.bounds) insets \(scroll.adjustedContentInset)"]
+        func add(_ layer: CALayer, _ depth: Int) {
+            let owner = layer.delegate.map { String(describing: type(of: $0)) } ?? "-"
+            lines.append(String(repeating: "  ", count: depth) + "\(type(of: layer)) \(owner) \(layer.convert(layer.bounds, to: scroll.layer)) "
+                         + "contents=\(layer.contents != nil) hidden=\(layer.isHidden) opacity=\(layer.opacity)")
+            layer.sublayers?.forEach { add($0, depth + 1) }
+        }
+        add(scroll.layer, 0)
+        let attachment = XCTAttachment(string: lines.joined(separator: "\n"))
+        attachment.name = "layers, \(name)"
+        attachment.lifetime = .keepAlways
+        self.add(attachment)
+    }
+
+    // MARK: - The chat
+
+    @Observable final class ChatModel {
+        var rows: Int
+        var token = 0
+        var isLoaded = true
+        var isCovered = false
+        init(rows: Int) { self.rows = rows }
+    }
+
+    private struct Chat: View {
+        @Bindable var model: ChatModel
+
+        var body: some View {
+            let start = max(0, model.rows - 8)
+            ChatConversationScroll(isLoaded: model.isLoaded, updateToken: "\(model.rows)|\(model.token)", scrollRequest: 0,
+                                   isCovered: model.isCovered, rowCount: model.rows) {
+                EmptyView()
+            } content: {
+                ForEach(0..<start, id: \.self) { row($0).chatTranscriptRow() }
+            } latest: {
+                ForEach(start..<model.rows, id: \.self) { row($0) }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 100) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 98) }
+            .background(Color.white)
+        }
+
+        private func row(_ index: Int) -> some View {
+            Text("Row \(index). " + String(repeating: "The market opens at nine. ", count: 1 + index % 5))
+                .font(.system(size: 17)).foregroundStyle(Color.black)
+        }
+    }
+
+    private struct Shown { let model: ChatModel }
+
+    private func show(rows: Int) async throws -> Shown {
+        let model = ChatModel(rows: rows)
+        try await present(Chat(model: model))
+        if rows > 0 { XCTAssertGreaterThan(try ink(), 0.01, "precondition: \(rows) rows are drawn") }
+        return Shown(model: model)
+    }
+
+    private func present(_ view: some View) async throws {
+        let host = UIHostingController(rootView: view)
+        host.safeAreaRegions = []
+        let window = UIWindow(windowScene: try await onScreenScene())
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.windowLevel = .alert
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = host
+        window.isHidden = false
+        self.window?.isHidden = true
+        self.window = window
+        try await settle()
+    }
+
+    /// Inactive is enough (see `ScrollEdgeFadePlacementTests`).
+    private func onScreenScene() async throws -> UIWindowScene {
+        for _ in 0..<50 {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            if let shown = scenes.first(where: { [.foregroundActive, .foregroundInactive].contains($0.activationState) }) { return shown }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return try XCTUnwrap(nil, "the test host's scene never came on screen")
+    }
+
+    private func settle() async throws {
+        for _ in 0..<30 {
+            window?.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
+    private func wait(_ what: String, file: StaticString = #filePath, line: UInt = #line, for condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return XCTFail("never happened: \(what)", file: file, line: line) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private func scrollView() throws -> UIScrollView {
+        func find(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        return try XCTUnwrap(window?.rootViewController?.view.flatMap { find($0) })
+    }
+
+    /// A swipe as SwiftUI sees one: the drag begins and ends through the scroll view's delegate.
+    private func drag(_ scroll: UIScrollView, by distance: CGFloat) async throws {
+        scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+        for _ in 0..<20 {
+            scroll.contentOffset.y += distance / 20
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        try await settle()
+    }
+
+    /// How far (pt) the chat can still be scrolled towards its end; a chat shorter than the screen rests at its top.
+    private func distanceFromEnd() throws -> CGFloat {
+        let scroll = try scrollView()
+        let end = max(-scroll.adjustedContentInset.top, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+        return end - scroll.contentOffset.y
+    }
+
+    private func records(_ stage: String) -> [[String: String]] {
+        guard let url = NativePreviewDiagnostics.directoryOverride?.appendingPathComponent("native-preview-diagnostics.json"),
+              let data = try? Data(contentsOf: url), let events = try? JSONDecoder().decode([[String: String]].self, from: data) else { return [] }
+        return events.filter { $0["stage"] == stage }
+    }
+
+    /// Share of dark pixels between the header and the composer.
+    private func ink() throws -> Double {
+        let window = try XCTUnwrap(window)
+        let size = window.bounds.size
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.preferredRange = .standard
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let room = try XCTUnwrap(image.cgImage?.cropping(to: CGRect(x: 16, y: 170, width: size.width - 32, height: size.height - 170 - 180)))
+        var bytes = [UInt8](repeating: 0, count: room.width * room.height * 4)
+        let context = try XCTUnwrap(CGContext(data: &bytes, width: room.width, height: room.height, bitsPerComponent: 8, bytesPerRow: room.width * 4,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(room, in: CGRect(x: 0, y: 0, width: room.width, height: room.height))
+        let attachment = XCTAttachment(image: image)
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return Double(stride(from: 0, to: bytes.count, by: 4).filter { bytes[$0] < 128 }.count) / Double(room.width * room.height)
+    }
+}
