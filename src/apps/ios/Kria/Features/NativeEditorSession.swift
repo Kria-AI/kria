@@ -2084,6 +2084,8 @@ enum EditorOpenIntent { case warm, open }
     var previewShowsCurrentEdit: Bool {
         previewPresentationActive && admittedPreview?.ticket == currentPreviewWork && player?.currentItem === admittedPreview?.item
     }
+    /// Whether `previewShowsCurrentEdit` can turn true here: the chat's Visuals sheet shows the preview without tracking it.
+    var tracksPreviewRedraw: Bool { previewPresentationActive }
     /// Paused, and the picture on screen is the exact one drawn for the last position asked for, for the edit as it is now.
     /// The clock is at a new position before its picture is; until then an earlier picture stays (KRI-1910).
     var previewShowsLastSeek: Bool {

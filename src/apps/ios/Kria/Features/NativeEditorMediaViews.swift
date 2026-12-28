@@ -141,6 +141,10 @@ struct NativeVideoPreview: View {
     /// The same for a text or caption gesture (KRI-1954): counts the holds, nil while nothing is held.
     @State private var textStillHold: Int?
     @State private var textStillHolds = 0
+    /// Where the held text was dropped, as the document stores it: an Undo that moves it lets the still go.
+    @State private var textStillPlace: CGPoint?
+    /// The held text the creator took hold of again before the preview redrew it: its box and still where it was dropped.
+    @State private var regrabbedText: NativeRegrabbedText?
     /// UI-test diagnostic: what ended the last hold ("redrawn" is the preview showing the edit).
     @State private var textStillReleasedBy = "none"
     @GestureState private var directMoveGestureActive = false
@@ -347,7 +351,9 @@ struct NativeVideoPreview: View {
         if liveTextBaseline == nil {
             liveTextBaseline = baseline
             liveText.begin(baseline: nativeTextTransformBaseline(baseline),
-                           bounds: session.previewSelectionBounds(for: EditorSelection(kind: .text, id: baseline.id), at: clock.currentTime).map(TextTransformBounds.init))
+                           bounds: regrabbedText?.bounds
+                               ?? session.previewSelectionBounds(for: EditorSelection(kind: .text, id: baseline.id), at: clock.currentTime).map(TextTransformBounds.init))
+            liveTextFrame = regrabbedText?.still
         }
         if liveTextFrame == nil, let prepared = session.textInteractionFrame,
            prepared.element == baseline, abs(prepared.time - clock.currentTime) < 0.01 {
@@ -399,8 +405,9 @@ struct NativeVideoPreview: View {
         let still = selection.kind == .captionTranslation ? session.translationStill(id: id) : session.captionStill(id: id)
         liveCaption = still
         liveText.begin(baseline: TextTransformBaseline(id: id, anchor: still.position, sizePx: still.sizePx, widthFrac: 1, rotationDeg: 0),
-                       bounds: session.previewSelectionBounds(for: selection, at: clock.currentTime)
-                           .map(TextTransformBounds.init))
+                       bounds: regrabbedText?.bounds
+                           ?? session.previewSelectionBounds(for: selection, at: clock.currentTime).map(TextTransformBounds.init))
+        liveTextFrame = regrabbedText?.still
         if let prepared = session.textInteractionFrame, prepared.caption == still,
            abs(prepared.time - clock.currentTime) < 0.01 { liveTextFrame = prepared }
     }
@@ -518,7 +525,9 @@ struct NativeVideoPreview: View {
     /// Keeps the released text (still and box) where it was dropped until the preview shows the edit. False when there is
     /// nothing to wait for: no move, or no live preview that will redraw it.
     private func holdTextStill() -> Bool {
-        guard liveText.isActive, !liveText.isIdentity, session.hasSourcePreview, !session.previewShowsCurrentEdit else { return false }
+        guard liveText.isActive, !liveText.isIdentity, session.hasSourcePreview,
+              session.tracksPreviewRedraw, !session.previewShowsCurrentEdit else { return false }
+        textStillPlace = heldTextPlace
         textStillHolds += 1
         textStillHold = textStillHolds
         return true
@@ -531,7 +540,26 @@ struct NativeVideoPreview: View {
         clearLiveText()
     }
 
+    private var heldTextPlace: CGPoint? {
+        if let caption = liveCaption {
+            return (caption.translation ? session.translationStill(id: caption.id) : session.captionStill(id: caption.id)).position
+        }
+        return session.document.textElements.first { $0.id == liveTextBaseline?.id }.map(nativeTextPosition)
+    }
+
+    /// A gesture claimed `object` while a released text was still held. The still was cut before that move, so a new gesture
+    /// on the same text starts from the still and box as they are on screen; any other object lets them go.
+    private func takeHeldText(for object: NativeEditorPreviewObject, in canvas: CGSize) {
+        guard textStillHold != nil else { return }
+        let isHeld = liveTextBaseline.map { $0.id == object.item.id && object.item.kind == .text }
+            ?? liveCaption.map { $0.id == object.item.id && $0.translation == (object.item.kind == .captionTranslation) } ?? false
+        let regrabbed = isHeld ? NativeRegrabbedText(liveText, still: liveTextFrame, in: canvas) : nil
+        releaseTextStill("gesture")
+        regrabbedText = regrabbed
+    }
+
     private func clearLiveText() {
+        regrabbedText = nil
         liveCaption = nil
         liveTextBaseline = nil
         liveText.reset()
@@ -688,10 +716,12 @@ struct NativeVideoPreview: View {
         }
     }
 
+    /// Every gesture that claims an object starts here: its box on screen is read before a held text still is let go.
     private func beginDangerGuide(for object: NativeEditorPreviewObject, in canvas: CGSize) {
         guard dangerBaseline == nil else { return }
         dangerBaseline = NativePreviewFootprint(frame: frame(for: object, in: canvas),
                                                 rotation: object.rotation, canvas: canvas)
+        takeHeldText(for: object, in: canvas)
     }
 
     private func dangerFootprint(in canvas: CGSize) -> NativePreviewFootprint? {
@@ -733,8 +763,6 @@ struct NativeVideoPreview: View {
     private func handleDirectMoveChanged(_ value: DragGesture.Value, in size: CGSize) {
         guard directResizeObjectID == nil else { return }
         if directMoveObjectID == nil {
-            // A still held from the last gesture was cut before that move and would jump.
-            releaseTextStill("gesture")
             textAlignmentFeedback.reset()
             textAlignmentHaptic.prepare()
             if let selection = session.selection,
@@ -865,7 +893,8 @@ struct NativeVideoPreview: View {
         if object.item.kind == .text,
            let text = session.document.textElements.first(where: { $0.id == object.item.id }) {
             resizeText(text, scale: 1, rotation: 0, canvas: size)
-            liveText.move(to: position)
+            // The same range `setTextPosition` stores.
+            liveText.move(to: CGPoint(x: min(max(0, position.x), 1), y: min(max(0, position.y), 1)))
             updateTextAlignment(in: size)
         } else if object.item.kind == .speaker {
             guard let viewport = session.speakerViewport(for: object.item.selection, at: clock.currentTime) else { return }
@@ -953,7 +982,6 @@ struct NativeVideoPreview: View {
                 defer { recordDangerGuideSample(in: size) }
                 dragClock.lastChange = Date()
                 if directResizeObjectID == nil {
-                    releaseTextStill("gesture")
                     guard let selection = session.selection,
                           let object = objects.first(where: { $0.item.selection == selection }),
                           scaleHandler(for: object) != nil else { return }
@@ -1503,7 +1531,10 @@ struct NativeVideoPreview: View {
         .onChange(of: previewScenePhase) { _, phase in
             if phase != .active { settleDirectManipulation() }
         }
-        .onChange(of: session.document) { _, _ in refreshObjects() }
+        .onChange(of: session.document) { _, _ in
+            refreshObjects()
+            if textStillHold != nil, let place = heldTextPlace, place != textStillPlace { releaseTextStill("moved") }
+        }
         .onChange(of: session.mediaInteractionFrame?.rect) { _, _ in
             if speakerStillHeld, preparedSpeakerFrame() != nil { releaseSpeakerStill() }
         }
@@ -1522,6 +1553,26 @@ struct NativeVideoPreview: View {
             try? await Task.sleep(for: .seconds(5))
             if !Task.isCancelled { releaseTextStill("timeout") }
         }
+    }
+}
+
+/// A dropped text's box and still at the place it was dropped, for a gesture that starts before the preview is redrawn.
+struct NativeRegrabbedText {
+    let bounds: TextTransformBounds?
+    let still: NativeEditorSession.TextInteractionFrame?
+
+    init(_ live: NativeTextLiveTransform, still: NativeEditorSession.TextInteractionFrame?, in canvas: CGSize) {
+        bounds = live.frame(in: canvas).map {
+            TextTransformBounds(centerX: $0.midX / canvas.width, centerY: $0.midY / canvas.height,
+                                width: $0.width / canvas.width, height: $0.height / canvas.height)
+        }
+        // A turned still cannot be described by a rect; the box alone follows then.
+        guard let still, let anchor = live.baseline?.anchor, live.rotation == 0 else { self.still = nil; return }
+        let rect = CGRect(x: anchor.x + live.translation.x + (still.rect.minX - anchor.x) * live.scale,
+                          y: anchor.y + live.translation.y + (still.rect.minY - anchor.y) * live.scale,
+                          width: still.rect.width * live.scale, height: still.rect.height * live.scale)
+        self.still = .init(element: still.element, caption: still.caption, time: still.time,
+                           below: still.below, above: still.above, text: still.text, rect: rect)
     }
 }
 

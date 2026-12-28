@@ -13,6 +13,34 @@ import XCTest
 final class NativeTextTransformLayerTests: XCTestCase {
     private let canvas = CGSize(width: 360, height: 640)
 
+    /// KRI-1954: a title dropped and taken hold of again before the preview redrew it starts from the place and size it was
+    /// dropped at, box and still alike, not from the old picture's.
+    func testATextGrabbedAgainBeforeTheRedrawStartsWhereItWasDropped() throws {
+        var live = NativeTextLiveTransform()
+        live.begin(baseline: baseline(rotation: 0, anchor: CGPoint(x: 0.5, y: 0.25)),
+                   bounds: TextTransformBounds(centerX: 0.5, centerY: 0.25, width: 0.4, height: 0.1))
+        live.resize(current: baseline(rotation: 0, anchor: CGPoint(x: 0.5, y: 0.25)), scale: 1.5, rotation: 0, snapRotation: false)
+        live.move(to: CGPoint(x: 0.6, y: 0.65))
+        let still = NativeEditorSession.TextInteractionFrame(element: nil, time: 0, below: UIImage(), above: UIImage(), text: UIImage(),
+                                                             rect: CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.1))
+        let regrabbed = NativeRegrabbedText(live, still: still, in: canvas)
+        let bounds = try XCTUnwrap(regrabbed.bounds), rect = try XCTUnwrap(regrabbed.still?.rect)
+        for (value, expected) in [(bounds.centerX, 0.6), (bounds.centerY, 0.65), (bounds.width, 0.6), (bounds.height, 0.15),
+                                  (rect.midX, 0.6), (rect.midY, 0.65), (rect.width, 0.6), (rect.height, 0.15)] {
+            XCTAssertEqual(value, expected, accuracy: 0.0001)
+        }
+        // A new move from there lands exactly where the finger puts it.
+        var next = NativeTextLiveTransform()
+        next.begin(baseline: baseline(rotation: 0, anchor: CGPoint(x: 0.6, y: 0.65)), bounds: bounds)
+        next.move(to: CGPoint(x: 0.5, y: 0.5))
+        let center = try XCTUnwrap(next.center(in: canvas))
+        XCTAssertEqual(center.x, 180, accuracy: 0.01)
+        XCTAssertEqual(center.y, 320, accuracy: 0.01)
+        // A turned still cannot be placed by a rect: only the box is carried over.
+        live.resize(current: baseline(rotation: 0), scale: 1, rotation: 30, snapRotation: false)
+        XCTAssertNil(NativeRegrabbedText(live, still: still, in: canvas).still)
+    }
+
     // MARK: Legacy reference (verbatim pre-refactor arithmetic)
 
     private enum Legacy {
