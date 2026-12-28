@@ -30,6 +30,8 @@ Ways this goes wrong, written before the fix:
 9. The offer pushes a long question over the reply limit, or is written twice.
 10. The Main Creator reads the bare word and asks what to redo, as the copilot did. Its prompt says
     what the word means, and a question is looked at once more; one it still needs reaches her.
+11. The chat has a scene Kria made (thread 275f9d57). A new version is made without it and nothing
+    says so yet, so there the word is read as before this change, offered or not.
 """
 
 from __future__ import annotations
@@ -320,14 +322,13 @@ ASKS_WHAT = {
 
 @pytest.mark.asyncio
 async def test_the_main_creator_is_told_what_the_word_means(monkeypatch) -> None:
-    """Failure mode 10, and a chat with no scenes is told nothing about them."""
+    """Failure mode 10."""
     chat = _montage(monkeypatch)
     answers = _Answers(ASKS_WHAT, _fresh_version()["main_creator"])
     _assert_plan_card(chat, await _say(chat, REDO_WORD, answers))
     asked, again = chat.models.main_prompts
     assert "FRESH VERSION" in asked and "SERVER CHECK" not in asked
     assert "FRESH VERSION" in again and "SERVER CHECK" in again
-    assert "SCENES KRIA MAKES" not in asked
 
 
 @pytest.mark.asyncio
@@ -337,3 +338,22 @@ async def test_a_question_the_main_creator_repeats_reaches_her(monkeypatch) -> N
     asked = await _say(chat, REDO_WORD, _Answers(ASKS_WHAT))
     _assert_asked(chat, asked, "Neyi yeniden yapmamı istersin?")
     assert chat.models.calls["main_creator"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_chat_with_a_kria_scene_reads_the_word_as_before(monkeypatch) -> None:
+    """Failure mode 11: no plan without an offer, and after one no new reading of the word."""
+    chat = _montage(monkeypatch)
+    with sync_session() as db:
+        thread = db.get(CreationThread, chat.thread_id, with_for_update=True)
+        thread.state = {**thread.state, "scene_sets": {str(uuid.uuid4()): {"scenes": []}}}
+        db.commit()
+
+    _assert_asked(chat, await _say(chat, REDO_WORD), WHAT_AGAIN)
+
+    monkeypatch.setitem(COPILOT, SLOWER, WHICH_PART + planner._REDO_OFFER_TR)
+    await _say(chat, SLOWER)
+    asked = await _say(chat, REDO_WORD, _Answers(ASKS_WHAT))
+    _assert_asked(chat, asked, "Neyi yeniden yapmamı istersin?")
+    assert chat.models.calls["main_creator"] == 1
+    assert "FRESH VERSION" not in chat.models.main_prompts[-1]

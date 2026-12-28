@@ -8,7 +8,7 @@ import json
 import re
 import time
 import unicodedata
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -861,9 +861,7 @@ def _names(words: tuple[str, ...], thing: tuple[str, ...]) -> bool:
     return any(words[at : at + size] == thing for at in range(len(words) - size + 1))
 
 
-def withdrawn_clip_asks(
-    brief: CreativeBrief | None, *, answered_ids: Collection[str] = ()
-) -> WithdrawnClipAsks | None:
+def withdrawn_clip_asks(brief: CreativeBrief | None) -> WithdrawnClipAsks | None:
     """What the creator took out of the request, for `without_withdrawn_clip_asks` (KRI-1464).
 
     Kria TikTok video 1 (thread 78787267, 2026-11-14): the first prompt showed three screen
@@ -875,8 +873,7 @@ def withdrawn_clip_asks(
 
     Only the creator's own removal counts: a requirement the server waived (the simpler
     version) or one removed before the mark existed says nothing about what the creator
-    wants. ``answered_ids`` are the exception the server knows (KRI-1864): asks for a scene Kria
-    made, which no clip of hers answers. None when the brief records no such removal.
+    wants. None when the brief records no such removal.
     """
     from app.kria.brief import CREATOR_REMOVAL, SUPERSEDED_BY_FACT  # noqa: PLC0415
 
@@ -886,7 +883,7 @@ def withdrawn_clip_asks(
         words
         for req in brief.requirements
         if not req.live
-        and (req.facts.get(SUPERSEDED_BY_FACT) == CREATOR_REMOVAL or req.id in answered_ids)
+        and req.facts.get(SUPERSEDED_BY_FACT) == CREATOR_REMOVAL
         and (words := _ask_words(req))
     )
     if not withdrawn:

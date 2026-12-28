@@ -204,7 +204,6 @@ async def _turn(
         raw_creator_request=CASE["creator_request"],
         creator_request=CASE["creator_request"],
         creative_copy_state=None,
-        scene_ask_ids=frozenset(),
     )
     planned, _events = await planner._plan_turn_clip_intents(
         MagicMock(),

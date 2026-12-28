@@ -48,35 +48,25 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 import structlog
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.editor_ops_v2.scene_chat import made_scenes
 from app.kria import scene_backend, scene_change, scene_set
-from app.kria.brief import BriefUpdate, CreativeBrief, removed_target_ids
 from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS, KriaTurnPlan
 from app.kria.reply_language import current_reply_language, say
 from app.kria.scene_change import SceneChangeBody
 from app.kria.text_trim import trim_at_word
-from app.models import (
-    CreationThread,
-    CreationThreadEvent,
-    CreativeBriefVersion,
-    CreatorAgentTurn,
-)
+from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn
 from app.services.generated_scenes import generated_scenes_available
 
 log = structlog.get_logger()
 
-# The scenes of the current video a re-plan is told about.
-MAX_REMAKE_SCENES = 12
 CHAT_NAMESPACE = uuid.UUID("4f9c2e61-8a3d-5b17-9e40-6d1f8b2c7a95")
 
 
@@ -206,22 +196,6 @@ def _shown_rows(sets: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return rows
 
 
-async def _in_edit(
-    db: AsyncSession, thread: CreationThread, item_id: uuid.UUID, cards: dict[Any, dict[str, Any]]
-) -> dict[str, dict[str, Any]]:
-    """The scene each of the edit's ``cards`` shows, by card id."""
-    rows = _shown_rows((thread.state or {}).get(scene_set.STATE_KEY) or {})
-    rows.update(
-        await scene_change.reused_scene_rows(
-            db,
-            thread.creator_id,
-            item_id,
-            [card for key, card in cards.items() if key not in rows],
-        )
-    )
-    return {card_id: row for card_id, row in rows.items() if card_id in cards}
-
-
 async def view(
     db: AsyncSession,
     *,
@@ -241,8 +215,16 @@ async def view(
         row.get("id"): row for row in variant.get("media_overlays") or [] if isinstance(row, dict)
     }
     made = []
-    for card_id, row in (await _in_edit(db, thread, item_id, cards)).items():
-        card = cards[card_id]
+    rows = _shown_rows((thread.state or {}).get(scene_set.STATE_KEY) or {})
+    rows.update(
+        await scene_change.reused_scene_rows(
+            db, owner_id, item_id, [card for key, card in cards.items() if key not in rows]
+        )
+    )
+    for card_id, row in rows.items():
+        card = cards.get(card_id)
+        if card is None:
+            continue
         entry: dict[str, Any] = {
             "card_id": card_id,
             "title": row["title"],
@@ -445,137 +427,6 @@ async def check(
         )
         sentences.append(_started(body.kind, title))
     return SceneTurn(tuple(actions), tuple(sentences))
-
-
-# -- a new version of the whole video --------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class SceneRemake:
-    """What a re-plan of a chat with scenes needs to know (KRI-1864): a new version is made
-    without Kria's scenes (`generated_scenes.not_a_scene`), so their asks are not its work."""
-
-    # The scenes in the video now, as the Main Creator reads them.
-    made: tuple[dict[str, str], ...]
-    # The scene asks the chat already answered, taken off the new version's request.
-    removals: tuple[BriefUpdate, ...]
-    # Those asks and the ones an earlier new version already took off.
-    answered_ids: frozenset[str] = frozenset()
-
-    @property
-    def removed_ids(self) -> frozenset[str]:
-        return removed_target_ids(self.removals)
-
-    def off_request(self, updates: Iterable[BriefUpdate]) -> tuple[BriefUpdate, ...]:
-        """``updates`` with the scene asks taken off, whatever they say about those asks."""
-        kept = (u for u in updates if u.target_requirement_id not in self.removed_ids)
-        return (*kept, *self.removals)
-
-    @property
-    def reply(self) -> str:
-        """What the new version's plan says about her scenes."""
-        if not self.made:
-            return say(
-                en="This new version has no scene in it yet. Ask me for one again once the video "
-                "is ready.",
-                tr="Bu yeni sürümde henüz sahne yok. Video hazır olunca benden yeniden "
-                "isteyebilirsin.",
-            )
-        if len(self.made) == 1:
-            return say(
-                en="The scene I made isn't in this new version. It's still in your Visuals, so "
-                "you can put it back once the video is ready.",
-                tr="Yaptığım sahne bu yeni sürümde yok. Sahne hâlâ görsellerinde, video hazır "
-                "olunca yeniden ekleyebilirsin.",
-            )
-        return say(
-            en="The scenes I made aren't in this new version. They're still in your Visuals, so "
-            "you can put them back once the video is ready.",
-            tr="Yaptığım sahneler bu yeni sürümde yok. Hepsi hâlâ görsellerinde, video hazır "
-            "olunca yeniden ekleyebilirsin.",
-        )
-
-
-async def _answered_scene_asks(
-    db: AsyncSession, thread_id: uuid.UUID, brief: CreativeBrief
-) -> frozenset[str]:
-    """The requirements that are scene asks the chat answered: recorded by a turn whose whole
-    answer was starting scene asks (`SceneTurn.plan`), and by no other turn. A turn that also did
-    or refused something else carries ``scene_reply`` (`SceneTurn.carry`) or a picture request and
-    is left out: which of its requirements is the scene is not known. An older ask such a turn
-    reworded is hers from before the scene, so it stays too."""
-    rows = await db.execute(
-        select(CreatorAgentTurn.id, CreatorAgentTurn.plan_json).where(
-            CreatorAgentTurn.thread_id == thread_id,
-            func.jsonb_typeof(CreatorAgentTurn.plan_json["scene_actions"]) == "array",
-        )
-    )
-    turns = {
-        str(turn_id)
-        for turn_id, plan in rows
-        if not plan.get("scene_reply") and not plan.get("visual_request")
-    }
-    asks = {req.id for req in brief.requirements if req.source_turn_id in turns}
-    if not asks:
-        return frozenset()
-    versions = await db.scalars(
-        select(CreativeBriefVersion.requirements).where(CreativeBriefVersion.thread_id == thread_id)
-    )
-    older = {
-        row.get("id")
-        for requirements in versions
-        for row in requirements
-        if isinstance(row, dict) and row.get("source_turn_id") not in turns
-    }
-    return frozenset(asks - older)
-
-
-async def for_remake(
-    db: AsyncSession,
-    *,
-    thread_id: uuid.UUID,
-    item_id: uuid.UUID,
-    brief: CreativeBrief | None,
-    load_variant: Callable[[], Awaitable[dict[str, Any] | None]],
-) -> SceneRemake | None:
-    """The scenes a new version leaves behind, or None when this chat has none. ``load_variant``
-    reads the edit as the turn sees it, and only for a chat with a placed scene. With no edit to
-    read its cards from (it cannot be opened, or a Montage plays its scenes as clips) every scene
-    placed in this chat counts as in the video."""
-    from app.services.scene_host import scene_host  # noqa: PLC0415
-
-    thread = await db.get(CreationThread, thread_id)
-    if thread is None or not generated_scenes_available(getattr(thread, "creator_id", None)):
-        return None
-    rows = _shown_rows((thread.state or {}).get(scene_set.STATE_KEY) or {})
-    asks = (
-        await _answered_scene_asks(db, thread_id, brief)
-        if brief is not None and brief.requirements
-        else frozenset()
-    )
-    removals = tuple(
-        BriefUpdate(
-            operation="remove", target_requirement_id=req.id, expected_version=brief.version
-        )
-        for req in (brief.live() if brief is not None else ())
-        if req.id in asks
-    )
-    if rows:
-        variant = await load_variant()
-        if variant is not None and scene_host(variant) is not None:
-            cards = {
-                row.get("id"): row
-                for row in variant.get("media_overlays") or []
-                if isinstance(row, dict)
-            }
-            rows = await _in_edit(db, thread, item_id, cards)
-    if not rows and not removals:
-        return None
-    made = [
-        {"title": str(row["title"])[:120], "shows": str(row["prompt"])[:300]}
-        for row in rows.values()
-    ]
-    return SceneRemake(made=tuple(made[:MAX_REMAKE_SCENES]), removals=removals, answered_ids=asks)
 
 
 # -- after the commit ------------------------------------------------------------------------------

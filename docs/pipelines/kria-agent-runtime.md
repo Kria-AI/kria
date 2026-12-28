@@ -236,8 +236,8 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   what the bare word means (`fresh_version`), and a question it answers with is
   looked at once more. Any other message on an editor target that cannot be
   opened never re-plans, and its reply carries the same offer. Evidence:
-  `docs/reviews/kri-1384/routing-cues.md`. A re-plan of a chat with scenes Kria
-  made: `docs/pipelines/scene-sets.md`, "A new version of the video". With a render present the Main Creator runs first (it
+  `docs/reviews/kri-1384/routing-cues.md`. In a chat with Kria-made scenes the
+  word still only answers an offer, as a new version is made without them. With a render present the Main Creator runs first (it
   extracts the requirements) and the copilot only when the router says
   `editor_ops`. `_validate_draft_plan` rejects an editor-ops-only plan when the
   route is `replan`.
