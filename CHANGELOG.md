@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.137.0] - 2026-12-28
+
+### Changed
+- fix(ios): a trimmed Visuals overlay shows no longer than its source lasts (KRI-1769) (#2916) <!-- release-pr: 2916 -->
+
 ## [0.92.136.0] - 2026-12-28
 
 ### Fixed
