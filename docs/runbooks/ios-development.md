@@ -567,8 +567,16 @@ Geometry traps when the scroll view runs beneath insets (learned the hard way):
   `visibleRect` (`ScrollEdgeFadeMetrics(visibleRect:…)`); using `containerSize`
   made the bottom fade think hundreds of points were hidden at rest.
 - A `.mask` and an `.overlay` are laid out inside the safe-area-inset region, so
-  the modifier applies `.ignoresSafeArea()` to both; otherwise the band sits at
-  the inset edge (under the header/composer) instead of at the screen edge.
+  bands that belong at the screen edges need `.ignoresSafeArea()`; otherwise the
+  band sits at the inset edge (under the header/composer). Put it on a clear view
+  and lay the bands out over that (`FullScreenBands`), never on the stack of bands
+  itself: a stack whose fixed heights are taller than the room between header and
+  composer (always, with the keyboard up) does not grow to the screen's bottom
+  edge. That laid the paper behind the composer 160 to 222pt too high, over the
+  rows (KRI-1846, `docs/reviews/kri-1846-cover-over-the-rows.md`).
+- Size nothing opaque from `ScrollGeometry.contentInsets`: insets of layouts that
+  are not final are reported too. The chat's paper scrim hangs off the composer's
+  top edge in the layout instead. `ScrollEdgeFadePlacementTests` reads the pixels.
 - Scroll to the end with `ScrollPosition.scrollTo(edge: .bottom)`, not an end
   marker with `anchor: .bottom` (that aligns to the frame bottom and leaves the
   last content under the composer). "Near bottom" adds `contentInsets.bottom`.

@@ -21,6 +21,7 @@ M5  A turn whose undo would lose something the creator can see is still not offe
 M6  Undo not on offer and the creator rejects the change just made: the prompt told the copilot to
     make the new change on its own and "say what stays", and the receipt then dropped that
     sentence. The copilot leads with the undo either way; the parse refuses the pair whole.
+M7  The receipt names the first four changes it took back and drops the rest without a word.
 
 The only fakes are the copilot model (its JSON goes through the real parser on the real snapshot)
 and the render queue. `_echo` rebuilds what the iPhone's `NativeEditorDocument` sends.
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -38,8 +40,9 @@ from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
 from app.config import settings
 from app.database import engine as async_engine
 from app.database import sync_session
-from app.models import CreatorAgentSession, Job
+from app.models import CreatorAgentSession, Job, SoundEffect
 from app.routes import generative_jobs as gj
+from app.services.phone_rollout import PHONE_GUIDED_SFX_FEATURES
 from tests.kria.test_chat_undo_postgres import (  # noqa: F401 - fixtures
     UNDO,
     Copilot,
@@ -195,6 +198,73 @@ async def test_the_rejected_change_is_undone_and_the_title_made_red_in_one_turn(
         assert reply.event_type == "draft_applied"
         assert reply.content.startswith("I undid my last change ("), reply.content
         assert "Then: " in reply.content and "red" in reply.content, reply.content
+    finally:
+        await async_engine.dispose()
+
+
+# TestFlight 2273, thread 8e71ddd0: the undone turn changed the title four times over and added
+# three sound effects. The receipt named the title and stopped after four.
+BUSY_TITLE = {
+    "op": "patch_text",
+    "selector": {"group": "title"},
+    "patch": {"color": "#FFD600", "font_family": "Bebas Neue", "size_px": 150, "position": "top"},
+}
+POPS = [
+    {"op": "add_sfx", "effect_id": "undo-pop", "at_s": at, "gain": 1.0} for at in (0.5, 2.0, 4.0)
+]
+
+
+@pytest.fixture
+def pop_in_the_library(monkeypatch: pytest.MonkeyPatch) -> Any:
+    monkeypatch.setattr(settings, "sound_effects_enabled", True)
+    monkeypatch.setattr(settings, "phone_guided_sfx_enabled", True)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [*settings.phone_render_verified_features, *PHONE_GUIDED_SFX_FEATURES],
+    )
+    with sync_session() as db:
+        db.merge(
+            SoundEffect(
+                id="undo-pop",
+                name="Pop",
+                audio_gcs_path="sound-effects/undo-pop/audio.m4a",
+                duration_s=0.4,
+                status="ready",
+                published_at=datetime.now(UTC),
+            )
+        )
+        db.commit()
+    yield
+    with sync_session() as db:
+        db.delete(db.get(SoundEffect, "undo-pop"))
+        db.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("then", [[], [RED]], ids=["undo_alone", "undo_and_red"])
+async def test_the_receipt_names_every_change_the_undo_took_back(
+    copilot: Copilot,  # noqa: F811
+    montage: tuple[Any, Any, Any],
+    pop_in_the_library: None,
+    then: list[dict[str, Any]],
+) -> None:
+    """M7: a receipt that stops after four changes says nothing of the rest."""
+    user_id, thread_id, job_id = montage
+    copilot.answers = {FUN: [BUSY_TITLE, FLASHES, *POPS], NO_ONLY_RED: [UNDO, *then]}
+    try:
+        await _say(user_id, thread_id, FUN, _clean("s0"), protocol=BUILD_2273)
+        fun = _head(thread_id)
+        assert len(fun["snap"]["editor_payload"]["sound_effects"]) == 3, _reply(thread_id).content
+
+        state = _echo(fun, job_id, "s1")
+        state["lanes"]["sound_effects"] = fun["snap"]["editor_payload"]["sound_effects"]
+        await _say(user_id, thread_id, NO_ONLY_RED, state, protocol=BUILD_2273)
+        done = _head(thread_id)
+        assert not done["snap"]["editor_payload"].get("sound_effects")
+        undone = _reply(thread_id).content.partition("Then: ")[0]
+        assert "transition" in undone, undone
+        assert "3 sound effects" in undone, undone
     finally:
         await async_engine.dispose()
 

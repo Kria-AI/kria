@@ -141,6 +141,11 @@ class KriaTurnPlan(_KriaModel):
     cutaway_reply: SkipJsonSchema[str | None] = Field(
         default=None, exclude_if=lambda value: not value
     )
+    # The passages this turn answered with the creator's own footage instead of an offer. A later
+    # turn reads them to know she asks again. Same omit-when-unset rule.
+    cutaway_footage: SkipJsonSchema[list[dict[str, Any]] | None] = Field(
+        default=None, exclude_if=lambda value: not value
+    )
 
     @field_validator("intents")
     @classmethod

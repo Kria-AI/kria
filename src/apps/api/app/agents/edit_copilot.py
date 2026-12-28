@@ -221,7 +221,19 @@ log = structlog.get_logger()
 # v154 (KRI-1848): CORRECTIONS — a rejected change of the preceding turn never stays in silence:
 # with no undo on offer the copilot still leads with undo_last_edit (the parse refuses the pair
 # whole, `correction_no_undo`) unless the new ask replaces all of that change.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-26-v154"
+# v155 (KRI-1826): request_joke {quote, said_at_s?, idea?} asks for a joke idea over a figurative
+# phrase (JOKE CLIPS FROM CHAT, prompts/edit_copilot_ops/cutaway_joke.txt, and JOKE IDEAS), printed
+# only where the snapshot offers the `cutaway_joke` family, so every other prompt is
+# byte-identical.
+# v156 (KRI-1819): patch_group_child changes one part of a generated moment (GENERATED MOMENTS,
+# prompts/edit_copilot_ops/effect_groups.txt), printed only where the snapshot offers the
+# `effect_group` family, so every other prompt is byte-identical.
+# v156 (KRI-1828): the framing of a moment's picture and its colours are fields to send, in
+# the same block.
+# v157 (KRI-1928): add_text takes "as_title" (the creator asked for the video's title), so the
+# next request about the title finds the text; TEXT SELECTOR OPS says a step whose selector
+# matches nothing is left out and named when other steps apply.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-27-v157"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -2517,6 +2529,31 @@ def _format_snapshot(snapshot: dict) -> str:
         if not rows:
             lines.append("(none)")
 
+    if snapshot.get("effect_groups"):
+        # KRI-1819: only where moments are open (`app.kria.effect_group_chat.view`).
+        lines.append(
+            "\nGENERATED MOMENTS (one block per moment; its parts, with what each has now):"
+        )
+        for group in snapshot["effect_groups"]:
+            language = f" language={group['locale']}" if group.get("locale") else ""
+            lines.append(
+                f"- group_id={_field(group['group_id'], max_chars=80)!r} kind={group['kind']} "
+                f"start_s={_fmt_round3(group.get('start_s'))} "
+                f"end_s={_fmt_round3(group.get('end_s'))}{language}"
+            )
+            for child in group["children"]:
+                told = child["fields"]
+                now = " ".join(
+                    f"{key}={_moment_value(field['value'])}"
+                    for key, field in told.items()
+                    if field["edit"] == "local"
+                )
+                paid = " new_version_only=image" if told["image"]["edit"] == "new_take" else ""
+                lines.append(
+                    f"  part child_id={_field(child['child_id'], max_chars=80)!r} "
+                    f"role={child['role']} {now or '(nothing to change here)'}{paid}"
+                )
+
     if isinstance(snapshot.get("cutaways"), dict):
         # KRI-1822: only where chat clips are open (`app.kria.cutaway_chat.view`).
         offers = snapshot["cutaways"].get("offers")
@@ -2545,6 +2582,21 @@ def _format_snapshot(snapshot: dict) -> str:
             )
         if not spoken_rows:
             lines.append("(none)")
+        jokes = snapshot["cutaways"].get("jokes")
+        if isinstance(jokes, list):
+            # KRI-1826: only where the sending build shows joke ideas.
+            lines.append("\nJOKE IDEAS (what Kria proposed; status is the creator's answer):")
+            joke_rows = [row for row in jokes if isinstance(row, dict)]
+            for row in joke_rows[-8:]:
+                lines.append(
+                    f"- quote={_field(row.get('quote'), max_chars=120)!r} "
+                    f"said_at_s={_fmt_round3(_first_number(row, ('said_at_s',)))} "
+                    f"object={_field(row.get('object'), max_chars=120)!r} "
+                    f"action={_field(row.get('action'), max_chars=120)!r} "
+                    f"status={_field(row.get('status'), max_chars=20)}"
+                )
+            if not joke_rows:
+                lines.append("(none)")
 
     shape = snapshot.get("video_shape")
     if isinstance(shape, dict):
@@ -3071,6 +3123,21 @@ def _fmt_round3(value: float | None) -> str:
     return f"{_round_snapshot_float(value):.3f}"
 
 
+def _moment_value(value: object) -> str:
+    """One field of a moment's part: numbers short, words quoted and cleaned."""
+    if isinstance(value, float):
+        return f"{_round_snapshot_float(value):g}"
+    if isinstance(value, str):
+        return repr(_clean_prompt_data(value, max_chars=220))
+    if isinstance(value, dict):
+        inner = ", ".join(
+            f"{_clean_prompt_data(key, max_chars=20)}: {_moment_value(item)}"
+            for key, item in value.items()
+        )
+        return "{" + inner + "}"
+    return "none" if value is None else str(value).lower()
+
+
 def _pool_duration(asset: dict) -> str:
     seconds = _first_number(asset, ("duration_s",))
     return "" if seconds is None else f" duration={_fmt_round3(seconds)}s"
@@ -3160,9 +3227,12 @@ class _ParseState:
         self.current_note = ""
         self.current_rejected = False
         self.rejected_ops: list[RejectedOp] = []
-        # KRI-219: a v2 selector op that matched nothing sets this; parse() turns
-        # it into an honest clarification (never a silent no-op).
+        # KRI-219: a v2 op that needs an answer first sets this; parse() turns it into an
+        # honest clarification (never a silent no-op).
         self.selector_clarification: str | None = None
+        # KRI-1928: ops whose selector matched no text, each with the question that asks which
+        # one she meant. `parse` asks it only when no other step of the answer survives.
+        self.selector_misses: list[tuple[str, RejectedOp]] = []
         # A server-computed operation can be already satisfied while a sibling
         # operation remains valid. Keep that distinction so the sibling is not
         # discarded, while standalone no-op requests explain that nothing changed.
@@ -3210,6 +3280,18 @@ class _ParseState:
                 raw=self.current_raw,
             )
         )
+
+    def selector_miss(self, *, question: str, why: str) -> None:
+        """The op being parsed addresses a text this edit doesn't have."""
+        raw = self.current_raw or {}
+        missed = RejectedOp(
+            op=str(raw.get("op") or raw.get("type") or ""),
+            reason="stale_target",
+            detail="no text in this edit matches its selector",
+            note=why,
+            raw=self.current_raw,
+        )
+        self.selector_misses.append((question, missed))
 
     def end_op(self) -> None:
         self.current_raw, self.current_note, self.current_rejected = None, "", False
@@ -4646,11 +4728,22 @@ def _drop_normalized_no_effect_ops(
 
 
 def _guided_title_index(snapshot: dict) -> int | None:
-    """Return the semantic guided title bar, if this snapshot exposes one."""
-    for index, bar in enumerate(_snapshot_list(snapshot, _TEXT_INDEX_KEYS)):
-        if isinstance(bar, dict) and str(bar.get("id") or "") == "guided-title":
-            return index
-    return None
+    """Return the semantic guided title bar, if this snapshot exposes one, or the title the
+    creator asked chat for (KRI-1928) while it is one text. Never an unmarked one: it may be her
+    caption, and "set_title" would write over it."""
+    from app.services.kria_editor_ops_text import is_guessed_title, title_bar_ids  # noqa: PLC0415
+
+    bars = [
+        (index, str(bar.get("id") or ""))
+        for index, bar in enumerate(_snapshot_list(snapshot, _TEXT_INDEX_KEYS))
+        if isinstance(bar, dict) and not is_guessed_title(bar)
+    ]
+    guided = next((index for index, bar_id in bars if bar_id == "guided-title"), None)
+    if guided is not None or not any(bar_id.startswith("kria-") for _, bar_id in bars):
+        return guided
+    titles = title_bar_ids(snapshot)
+    asked = [index for index, bar_id in bars if bar_id in titles and bar_id.startswith("kria-")]
+    return asked[0] if len(asked) == len(titles) == 1 else None
 
 
 def _guided_revision_identity(snapshot: dict) -> tuple[int, str] | None:
@@ -4710,6 +4803,44 @@ def _with_direction_fragment(prompt: str, snapshot: object) -> str:
     except OSError:
         return prompt
     return f"{prompt}\n\n{text}"
+
+
+def _style_the_title_just_added(
+    ops: list[dict[str, Any]],
+    accepted: list[tuple[dict[str, Any], dict]],
+    snapshot: dict,
+    state: _ParseState,
+) -> None:
+    """KRI-1928: "add a title and make it red" can come as an add_text and a patch_text of the
+    title, which the editor resolves on the texts from before the answer. The look goes on the
+    new text itself; any other step on it is left out with the true reason."""
+    added = [pair for pair in accepted if pair[1].get("as_title") is True]
+    if len(added) != 1:
+        return
+    raw, parsed = added[0]
+    left: list[tuple[str, RejectedOp]] = []
+    for question, missed in state.selector_misses:
+        step = missed.raw or {}
+        if step.get("selector") != {"group": "title"}:
+            left.append((question, missed))
+            continue
+        if missed.op == "patch_text":
+            look = step["patch"]
+            merged = {key: value for key, value in raw.items() if key not in look}
+            merged["patch"] = {**(raw.get("patch") or {}), **look}
+            styled = _parse_op(merged, snapshot, state)
+            state.end_op()
+            if styled is not None:
+                ops[next(i for i, op in enumerate(ops) if op is parsed)] = styled
+                accepted[next(i for i, pair in enumerate(accepted) if pair[1] is parsed)] = (
+                    merged,
+                    styled,
+                )
+                raw, parsed = merged, styled
+                continue
+        why = say(en="the title was only just added", tr="başlık daha yeni eklendi")
+        left.append((question, missed.model_copy(update={"note": why})))
+    state.selector_misses[:] = left
 
 
 class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
@@ -5056,6 +5187,8 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             elif raw_name == "patch_text_appearance":
                 appearance_parse_failed = True
 
+        _style_the_title_just_added(ops, accepted, input.variant_snapshot, state)
+
         atomic_detail = None
         if bulk_parse_failed:
             # A bulk op means "all of them": a partial selection would claim every image or clip.
@@ -5112,6 +5245,15 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
         )
         if capacity_reply is None and state.selector_clarification:
             capacity_reply = state.selector_clarification
+        misses = state.selector_misses
+        if (
+            capacity_reply is None
+            and misses
+            and (not ops or "undo_last_edit" in _asked_names(raw_ops))
+        ):
+            # Nothing else to do, or a correction, which is all or nothing: ask which text.
+            capacity_reply = misses[-1][0]
+            misses = []
         if capacity_reply is None and not ops and state.no_effect_clarifications:
             no_effect_reply = no_effect_reply or state.no_effect_clarifications[-1]
         capacity_pending_actions: list[dict[str, Any]] = []
@@ -5152,6 +5294,15 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 )
             )
             ops = self._compiled_ops(ops, state)
+        if misses and capacity_reply is None:
+            # KRI-1928: "make it more fun" must not change nothing because one step of it aims
+            # at a title the video doesn't have. The rest applies; the reply names this one,
+            # also when the editor refused the rest.
+            state.rejected_ops.extend(missed for _, missed in misses)
+            state.rejection_reasons.extend(
+                {"op": missed.op, "reason": missed.reason, "detail": missed.detail}
+                for _, missed in misses
+            )
         if repair is not None:
             # A rejected op the answer neither corrected nor declared unmet stays not done.
             leftover = [
@@ -5707,6 +5858,7 @@ def _parse_op(raw_op: object, snapshot: dict, state: _ParseState) -> dict | None
             return None
 
     clarification_before = state.selector_clarification
+    misses_before = len(state.selector_misses)
     no_effect_count_before = len(state.no_effect_clarifications)
     rejections_before = len(state.rejection_reasons)
     invalid_before = state.invalid_values
@@ -5719,7 +5871,10 @@ def _parse_op(raw_op: object, snapshot: dict, state: _ParseState) -> dict | None
     if parsed is None:
         if len(state.rejection_reasons) > rejections_before:
             return None  # the coercer already recorded why
-        if state.selector_clarification not in (None, clarification_before):
+        if (
+            state.selector_clarification not in (None, clarification_before)
+            or len(state.selector_misses) > misses_before
+        ):
             # A selector that matched nothing already asked the creator which
             # text they meant. It is a clarification, not a failed value: a
             # spurious invalid_value here made `_honest_outcome` report
@@ -5800,6 +5955,8 @@ def _family_allowed(name: str, snapshot: dict) -> bool:
         return False
     if name in _VISUAL_REVIEWS and (snapshot or {}).get("scope"):
         return False
+    if name == "patch_group_child" and not (snapshot or {}).get("effect_groups"):
+        return False  # KRI-1819: an edit that lists no families allows them all
     if name == "request_new_picture":
         return name in (snapshot or {}).get("visual_media_actions", [])
     if name == "review_library_visuals":

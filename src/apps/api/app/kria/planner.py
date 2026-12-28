@@ -164,7 +164,13 @@ from app.kria.reply_language import (
     is_client_stock_message,
     say,
 )
-from app.kria.select_asks import ONLY_KIND_FACT, only_video_ask, selection_author
+from app.kria.select_asks import (
+    ONLY_KIND_FACT,
+    holds_no_photos,
+    only_video_ask,
+    selection_author,
+    skips_settled_by_videos_only,
+)
 from app.kria.story_context_ask import is_story_answer
 from app.kria.strategy_policy import (
     RefusedStrategy,
@@ -2574,6 +2580,19 @@ async def _copilot_clip_context(
         log.warning(
             "kria_copilot_chat_cutaways_unavailable", thread_id=str(thread_id), exc_info=True
         )
+    try:
+        # KRI-1819: change one part of a generated moment. Nothing is read without the switch.
+        if settings.effect_groups_for(thread.creator_id) and job.id == item.current_job_id:
+            from app.kria import effect_group_chat  # noqa: PLC0415
+
+            moments = await effect_group_chat.view(
+                db, thread=thread, item_id=item.id, variant=variant
+            )
+            if moments is not None:
+                context["effect_groups"] = moments.section
+                context["effect_group_pool"] = moments.pool
+    except Exception:  # noqa: BLE001 - fail closed: no section => no moment ops
+        log.warning("kria_copilot_moments_unavailable", thread_id=str(thread_id), exc_info=True)
     return context
 
 
@@ -3362,9 +3381,12 @@ async def _load_editor_target(
             job,
             variant,
             montage_captions=snapshot.get("montage_captions"),
-            pool_assets=generated_overlay_pool.pool_by_asset_id(
-                (clip_context or {}).get("generated_overlay_pool") or []
-            ),
+            pool_assets={
+                **generated_overlay_pool.pool_by_asset_id(
+                    (clip_context or {}).get("generated_overlay_pool") or []
+                ),
+                **((clip_context or {}).get("effect_group_pool") or {}),
+            },
         ),
     )
 
@@ -3407,6 +3429,8 @@ def _remake_can_help(
     """
     from app.agents.edit_copilot import remake_could_open  # noqa: PLC0415
 
+    if rejections and all(item.get("op") == "patch_group_child" for item in rejections):
+        return False  # its refusal names the way on, and that is the moment's own new version
     if not requirements:
         return True
     return any(
@@ -4252,6 +4276,8 @@ async def _load_creator_inputs(
         extra["changes_request"] = True
         # KRI-1594: the order the old request set goes with it (before a render).
         clip_order_ledger.note_restarted(clip_order_ledger.RESTART_CHANGE_REQUEST)
+    if brief_on and holds_no_photos(prior_brief):
+        extra["no_photos_stands"] = True
     if picks_intro_look(thread_events):
         extra["picked_intro_look"] = True
     compact_copy_state = [
@@ -6665,6 +6691,31 @@ async def _plan_creator_action(
                 planned = replace(
                     planned, resolution=replace(planned.resolution, intents=carried_intents)
                 )
+        # KRI-1936: "no photos" recorded as the typed ask is carried out by it, so the clip
+        # planner's own skip for the photos is neither asked about nor reported as not done.
+        settled = skips_settled_by_videos_only(
+            planned.resolution.intents,
+            effective_brief,
+            photo_ids={media.media_id for media in manifest.media if media.kind == "image"},
+        )
+        if settled:
+            log.info("kria_photo_skip_settled", thread_id=str(thread_id))
+            planned = replace(
+                planned,
+                requested_intents=[
+                    intent
+                    for intent in planned.requested_intents
+                    if intent.intent_id not in settled
+                ],
+                resolution=replace(
+                    planned.resolution,
+                    intents=[
+                        intent
+                        for intent in planned.resolution.intents
+                        if intent.intent_id not in settled
+                    ],
+                ),
+            )
         # Leverkusen M2: a part of a clip the head draft hid stays hidden, with the most seconds
         # the creator gave: a re-plan never shows it again.
         kept_hidden, carried_hidden = carry_hidden_parts(
@@ -7283,10 +7334,15 @@ def _with_settled_title(
     """Materialize the selected title in the native editor's timed text lane."""
     from types import SimpleNamespace  # noqa: PLC0415
 
-    from app.services.kria_editor_ops_text import title_bar_ids  # noqa: PLC0415
+    from app.services.kria_editor_ops_text import (  # noqa: PLC0415
+        is_guessed_title,
+        title_bar_ids,
+    )
     from app.services.suggestions.context import title_bar  # noqa: PLC0415
 
     existing = title_bar(SimpleNamespace(snapshot=snapshot), editor_ids=title_bar_ids(snapshot))
+    if existing is not None and is_guessed_title(existing[1]):
+        existing = None  # it may be her caption: her words stay (KRI-1928)
     title_id = existing[1].get("id") if existing is not None else None
     title_index = next(
         (

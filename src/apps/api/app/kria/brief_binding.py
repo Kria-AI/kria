@@ -12,6 +12,8 @@ from pydantic.json_schema import SkipJsonSchema
 
 from app.kria.brief import CreativeBrief, render_brief_request
 
+# Opens an approved request that carries the creator's own messages, before the rendered brief.
+OWN_WORDS_HEADING = "Full creator request (chronological):"
 # Opens the block appended to an approved request for the requirements the creator removed.
 SUPERSEDED_REQUIREMENTS_HEADING = "Superseded requirements (historical only; do not reintroduce)."
 
@@ -33,7 +35,7 @@ def bound_request(
     if full_creator_request is not None:
         raw = full_creator_request.strip()
         request = (
-            f"Full creator request (chronological):\n{raw}\n\n{brief_request}"
+            f"{OWN_WORDS_HEADING}\n{raw}\n\n{brief_request}"
             if raw and brief_request
             else raw or brief_request
         )
@@ -50,6 +52,20 @@ def bound_request(
                 + "\n".join(f"- {req.id}: {req.text()}" for req in omitted)
             )
     return request
+
+
+def creator_words(request: str) -> str:
+    """The creator's own messages inside a ``bound_request``, oldest first: never the rendered brief
+    or the withdrawn lines after it. A request that is only a rendered brief has none; any other
+    text is already the creator's."""
+    prefix = f"{OWN_WORDS_HEADING}\n"
+    if request.startswith(prefix):
+        words = request[len(prefix) :].partition("\n\nCreative brief v")[0]
+    elif request.startswith("Creative brief v"):
+        return ""
+    else:
+        words = request
+    return words.partition(f"\n\n{SUPERSEDED_REQUIREMENTS_HEADING}")[0]
 
 
 class BriefBindingRequestTooLongError(ValueError):

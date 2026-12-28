@@ -20,6 +20,9 @@ decided before it is designed, and the scene is designed and rendered at exactly
 * **Whole length.** A slot of a scene clip plays the scene from its first frame, at rate 1, for
   its own length (one frame of wire rounding). A Save or a chat edit that changes that is
   refused (``length_changed``): to change it, take it out.
+* **Hard cuts.** Both edges of a scene clip are cuts. A chat edit keeps them cuts
+  (`harden_scene_edges`), also after a move; a Save with anything else is refused
+  (``scene_hard_cut``).
 
 Lanes the editor cannot move with an inserted clip refuse the scene before it is designed
 (`blocked_lanes`): the colour moments and the exact-timed cards keep the video seconds they were
@@ -334,6 +337,42 @@ def changed_scene_slot(
         if not plays_whole(scenes, occurrence):
             return True
     return False
+
+
+def _soft_scene_edges(
+    scenes: dict[str, float], placed: Sequence[tuple[str, dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """The rows of ``placed`` (media id and row, in play order) whose transition touches a scene."""
+    return [
+        row
+        for (media_id, row), (after_id, _after) in zip(placed, placed[1:], strict=False)
+        if (media_id in scenes or after_id in scenes)
+        and not row.get("split_section_id")  # its transition is inside its own panel
+        and (row.get("transition_after") or "cut") != "cut"
+    ]
+
+
+def soft_scene_segment(variant: dict[str, Any], segments: Iterable[dict[str, Any]]) -> bool:
+    """Does a Save put a transition on a scene clip's edge?"""
+    scenes = scene_sources(variant)
+    return bool(_soft_scene_edges(scenes, [(str(s.get("media_id")), s) for s in segments]))
+
+
+def harden_scene_edges(
+    variant: dict[str, Any], rows: Iterable[dict[str, Any]], sources: Sequence[dict[str, Any]]
+) -> bool:
+    """Turn every transition on a scene clip's edge of a chat draft into a cut; were there any?"""
+    placed = [
+        (str(sources[row["clip_index"]].get("media_id")), row)
+        for row in rows
+        if not row.get("removed")
+        and isinstance(row.get("clip_index"), int)
+        and 0 <= row["clip_index"] < len(sources)
+    ]
+    soft = _soft_scene_edges(scene_sources(variant), placed)
+    for row in soft:
+        row.update(transition_after="cut", transition_duration_s=None)
+    return bool(soft)
 
 
 def blocked_lanes(job: Any, variant: dict[str, Any]) -> list[str]:

@@ -6,6 +6,7 @@ Failure list:
   P2 open: the cutaway family, OFFERED CLIPS and GENERATED CLIPS FROM CHAT appear.
   P3 the parser keeps request_cutaway with spoken words; it refuses an empty quote and every
      clip op on a snapshot without the cutaways section.
+  P6 (KRI-1826) the joke family, its section, tool and op only where the section lists jokes.
   P4 a clip op is no draft edit: the compile check never sees it.
   P5 hand-written EN and TR eval cases replay through the real parser.
 """
@@ -110,6 +111,24 @@ def test_p3_no_cutaways_section_means_no_clip_op(monkeypatch, families):
     )
 
 
+def test_p6_only_a_build_that_shows_jokes_gets_the_joke_family(monkeypatch):
+    plain = _snapshot(monkeypatch, {"chat_cutaways": OPEN})
+    joke = {"quote": "grass in my brain", "said_at_s": 9.8, "object": "a jar", "action": "it spins"}
+    jokes = _snapshot(monkeypatch, {"chat_cutaways": {**OPEN, "jokes": [joke]}})
+    without, tools = _request(plain)
+    assert "cutaway_joke" not in plain["allowed_op_families"]
+    assert "JOKE" not in without and "request_joke" not in without + tools
+    prompt, tools = _request(jokes)
+    assert "JOKE CLIPS FROM CHAT" in prompt and "object='a jar'" in prompt
+    assert "request_joke" in {tool["name"] for tool in json.loads(tools)[1]}
+    ask = {"op": "request_joke", "quote": "grass in my brain", "idea": "a mower"}
+    assert _parse_op(ask, jokes, _ParseState(0.9)) == ask
+    assert _parse_op(ask, plain, _ParseState(0.9)) is None
+    # "all" families or a stale section must not open it either.
+    plain["allowed_op_families"] = ["all"]
+    assert _parse_op(ask, plain, _ParseState(0.9)) is None
+
+
 def test_p4_the_compile_check_never_sees_a_clip_op(monkeypatch):
     snapshot = _snapshot(monkeypatch, {"chat_cutaways": OPEN})
     seen: list[list[dict]] = []
@@ -138,7 +157,9 @@ CUTAWAY_FIXTURES = [
 
 def test_p5_the_hand_written_cases_are_labelled_and_present():
     names = {path.stem for path in CUTAWAY_FIXTURES}
-    assert {"cutaway_chat_request_en", "cutaway_chat_request_tr"} <= names
+    assert {
+        f"cutaway_chat_{ask}_{language}" for ask in ("request", "joke") for language in ("en", "tr")
+    } <= names
     for path in CUTAWAY_FIXTURES:
         meta = load_fixture(path).meta
         assert meta["source"] == "hand_written_not_recorded"

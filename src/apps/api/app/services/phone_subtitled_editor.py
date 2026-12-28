@@ -60,6 +60,7 @@ from app.pipeline.phone_subtitled_lanes import (
 from app.pipeline.phone_subtitled_plan import SFX_DUCK_RECEIPT_FIELD
 from app.services.device_render import DEVICE_RENDER_FIELD
 from app.services.phone_sources import PHONE_VISUALS_FIELD, PhoneVisualBinding
+from app.services.punchline import is_group
 from app.services.render_library import inspect_library_asset
 
 # Per-VARIANT field. Preferred over deriving from the pinned device recipe
@@ -460,6 +461,8 @@ def sections_from_lanes(
             item["trim_start_s"] = request.trim_start_s
         if request.trim_end_s is not None:
             item["trim_end_s"] = request.trim_end_s
+        if request.effect_group_id is not None:
+            item["effect_group_id"] = request.effect_group_id
         sound_effects.append(item)
 
     media_overlays: list[dict] = []
@@ -507,6 +510,7 @@ def sections_from_lanes(
                     if (style := card.editor_style()) is not None
                     else {}
                 ),
+                **({"effect_group_id": card.effect_group_id} if card.effect_group_id else {}),
                 "source": "phone_lane",
             }
         )
@@ -1006,6 +1010,12 @@ def _card_style(item: dict, display_mode: str) -> dict[str, Any]:
     return {"rotation_deg": rotation, "zoom": style.zoom, "animation": style.animation}
 
 
+def _joke_group(item: dict) -> str | None:
+    """Only a joke's group is kept (KRI-1826), so every other row saves as it always did."""
+    group = item.get("effect_group_id")
+    return group if is_group(group) else None
+
+
 def _overlays_from_sections(
     media_overlays: list[dict] | None,
     *,
@@ -1097,6 +1107,7 @@ def _overlays_from_sections(
                 **_card_style(item, display_mode),
                 kind="video" if binding.kind == "video" else "image",
                 source_start_s=source_start_s,
+                effect_group_id=_joke_group(item),
                 **({"display_mode": "fullscreen"} if display_mode == "fullscreen" else {}),
                 # Qendresa item 15: the mark is the server's, never the client's -- it only
                 # survives on a pip card the previous lanes already marked, or is decided for
@@ -1146,6 +1157,7 @@ def _sound_effects_from_sections(
             volume=item.get("gain", 1.0),
             trim_start_s=item.get("trim_start_s"),
             trim_end_s=item.get("trim_end_s"),
+            effect_group_id=_joke_group(item),
         )
         reused = previous_by_catalog_id.get(catalog_id)
         if reused is not None:

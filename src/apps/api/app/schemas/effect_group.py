@@ -14,12 +14,15 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 VERSION = 1
+# A server from before the loop keeps a record of a version it does not know and never edits it.
+LOOP_VERSION = 2
 MAX_GROUPS = 40
 MAX_TAKES = 40
+MAX_SECONDS = 86_400
 
 Id = Annotated[str, Field(min_length=1, max_length=160, pattern=r"^\S+$")]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-Seconds = Annotated[float, Field(ge=0, le=86_400)]
+Seconds = Annotated[float, Field(ge=0, le=MAX_SECONDS)]
 Share = Annotated[float, Field(ge=0, le=1)]
 Amount = Annotated[float, Field(ge=-1, le=1)]
 Locale = Annotated[str, Field(pattern=r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")]
@@ -58,6 +61,19 @@ class Cut(_Part):
     duration_s: Annotated[float, Field(gt=0, le=60)]
     balance: Share = 0.5
     bypassed: bool = False
+
+
+class Loop(_Part):
+    """Replaces the end of the last clip, on to the first frame of the video, which is the next
+    picture when it plays again (KRI-1831). ``sound`` is the music at both ends, apart from the
+    picture."""
+
+    type: Literal["loop"]
+    left_slot_id: Id
+    right_slot_id: Id
+    duration_s: Annotated[float, Field(gt=0, le=60)]
+    bypassed: bool = False
+    sound: Literal["as_is", "fade"] = "as_is"
 
 
 class RowRef(_Part):
@@ -121,8 +137,12 @@ class Child(_Part):
             raise ValueError("a grade child, and only that, holds a grade")
         if (self.ref is None) != (self.role == "grade") and self.role != "picture":
             raise ValueError("a layer names its row")
-        if self.role != "picture" and (self.framing is not None or self.held is not None):
-            raise ValueError("only the picture is framed or set aside")
+        if self.role != "picture" and self.framing is not None:
+            raise ValueError("only the picture is framed")
+        if self.held is not None and not (
+            self.role == "picture" or (self.ref is not None and self.ref.lane == "text_elements")
+        ):
+            raise ValueError("only the picture and a line of text are set aside")
         if self.held is not None and any(_addresses(self.held)):
             raise ValueError("a held row has no link or path")
         return self
@@ -168,9 +188,9 @@ class Take(_Part):
 
 class EffectGroup(_Part):
     id: Id
-    version: Literal[1]
-    kind: Literal["speech_overlay", "illustrated_title", "cut_effect"]
-    placement: Annotated[Cover | Segment | Cut, Field(discriminator="type")]
+    version: Literal[1, 2]
+    kind: Literal["speech_overlay", "illustrated_title", "cut_effect", "loop"]
+    placement: Annotated[Cover | Segment | Cut | Loop, Field(discriminator="type")]
     locale: Locale | None = None
     children: Annotated[list[Child], Field(min_length=1, max_length=24)]
     sources: Annotated[list[Source], Field(max_length=8)] = Field(default_factory=list)
@@ -185,9 +205,12 @@ class EffectGroup(_Part):
         pictures = [child for child in self.children if child.role == "picture"]
         if len(pictures) != 1:
             raise ValueError("a group has one picture")
-        on_cut = isinstance(self.placement, Cut)
-        if on_cut != (self.kind == "cut_effect"):
+        loops = isinstance(self.placement, Loop)
+        if loops != (self.kind == "loop") or loops != (self.version == LOOP_VERSION):
+            raise ValueError("a loop, and only that, joins the end to the start")
+        if isinstance(self.placement, Cut) != (self.kind == "cut_effect"):
             raise ValueError("a cut effect, and only that, sits on a cut")
+        on_cut = isinstance(self.placement, Cut | Loop)
         if (pictures[0].ref is None) != on_cut:
             raise ValueError("the picture is a row, or the take itself on a cut")
         accepted = {take.id for take in self.takes if take.state == "accepted"}
