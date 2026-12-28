@@ -121,7 +121,16 @@ struct CameraRollSurfaceView: View {
 
     // MARK: Content
 
-    private var content: some View {
+    @ViewBuilder private var content: some View {
+        // PROBE, not for merge: which layout keeps the cards reachable.
+        if ProcessInfo.processInfo.environment["KRIA_FADE_PROBE"] == "inside" {
+            eventList.accessibilityHidden(drawerOpen).kriaScrollEdgeFade()
+        } else {
+            eventList.kriaScrollEdgeFade().accessibilityHidden(drawerOpen)
+        }
+    }
+
+    private var eventList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 banners
@@ -149,8 +158,6 @@ struct CameraRollSurfaceView: View {
             .padding(.horizontal, 20).padding(.bottom, 140)
         }
         .scrollDismissesKeyboard(.interactively)
-        .kriaScrollEdgeFade()
-        .accessibilityHidden(drawerOpen)
     }
 
     @ViewBuilder private var banners: some View {

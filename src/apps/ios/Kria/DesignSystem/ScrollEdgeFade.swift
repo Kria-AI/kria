@@ -156,16 +156,21 @@ private struct KriaScrollEdgeFade: ViewModifier {
             // Both a mask and an overlay are laid out inside the safe-area-inset
             // region; the bands belong at the real frame edges (the screen edges).
             .modifier(ReducedFadeMask(active: reduced, mask: fadeMask))
-            .overlay { FullScreenBands { edgeOverlay }.allowsHitTesting(false).accessibilityHidden(true) }
+            .overlay { if !Self.probe || metrics.top > 0 || metrics.bottom > 0 { FullScreenBands { edgeOverlay }.allowsHitTesting(false).accessibilityHidden(true) } }
             // The paper scrim belongs to the composer's top edge, which is where that region ends.
             .overlay {
+                if !Self.probe || paperBottomScrim {
                 Color.clear
                     .overlay(alignment: .bottom) { if paperBottomScrim { paperScrim } }
                     .coordinateSpace(.named(Self.rows))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+                }
             }
     }
+
+    /// PROBE, not for merge: draw no clear view when there is nothing to fade.
+    private static let probe = ProcessInfo.processInfo.environment["KRIA_FADE_PROBE"] == "leafless"
 
     /// The room between the floating blocks, where the rows are read.
     private static let rows = "kria-scroll-edge-fade-rows"
