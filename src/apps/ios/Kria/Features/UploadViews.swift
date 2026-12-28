@@ -666,7 +666,7 @@ struct FootagePickerView: View {
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 _ = await uploads.enqueue(fileURL: url, projectID: projectID, source: .files, consentGiven: true,
                                           purpose: target == .clip ? .analysisProxy : .cloudRenderSource, role: target,
-                                          itemID: itemID, limit: target == .clip ? limit : photos.limit, recordID: id)
+                                          itemID: itemID, limit: target == .clip ? limit : photos.limit, recordID: id, keepsWhenOffline: true)
             }
         }
     }
@@ -731,7 +731,7 @@ struct FootagePickerView: View {
         for (url, id) in zip(chosen, ids) { uploads.markInFlight(id, projectID: projectID, role: role, filename: url.lastPathComponent) }
         Task {
             for (url, id) in zip(chosen, ids) {
-                _ = await uploads.enqueue(fileURL: url, projectID: projectID, source: .files, consentGiven: true, purpose: purpose, role: role, itemID: itemID, limit: limit, recordID: id)
+                _ = await uploads.enqueue(fileURL: url, projectID: projectID, source: .files, consentGiven: true, purpose: purpose, role: role, itemID: itemID, limit: limit, recordID: id, keepsWhenOffline: true)
             }
             for id in ids { uploads.clearInFlight(id) }
         }
