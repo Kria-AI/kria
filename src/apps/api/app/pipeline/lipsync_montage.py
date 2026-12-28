@@ -81,6 +81,7 @@ from app.schemas.edit_proposal import (
     FastMontageCut,
     MediaRef,
 )
+from app.schemas.guided_edit_revision import GUIDED_EDITOR_FPS
 from app.schemas.text_style_intent import normalize_title_animation
 from app.schemas.user_song import (
     SongAlignment,
@@ -262,7 +263,11 @@ def window_start_from_pinned_cuts(
 
 
 def window_start_past_take_heads(
-    user_song: Mapping[str, Any], moments: Sequence[Mapping[str, Any]]
+    user_song: Mapping[str, Any],
+    moments: Sequence[Mapping[str, Any]],
+    planned: Sequence[Mapping[str, Any]],
+    *,
+    start_followed_cuts: bool = False,
 ) -> float | None:
     """The song window start that leaves no take short of footage at its first frame (KRI-1947).
 
@@ -271,27 +276,59 @@ def window_start_past_take_heads(
     footage from before it was filmed, though the creator moved nothing. Starting the song later by
     the missing bit moves every take's source start with it, so all of them stay on the song.
 
-    Returns ``None`` (keep the start) when no take is short, or when one is short by more than
-    rounding explains: that clip was really moved, and the take resync refuses it as before.
+    ``planned`` is the approved timeline. Its cuts laid end to end on the frame clock are the edit
+    nobody touched. A short take that sits even one frame before its place there was really moved:
+    returns ``None`` (keep the start), and the take resync refuses it as before. Also ``None``
+    when no take is short. ``start_followed_cuts`` says that the window start already moved with a
+    trim, so places count from the cut that opens the video now.
     """
-    if user_song.get("mode") != "lipsync":
+    if user_song.get("mode") != "lipsync" or not moments:
         return None
+
+    def frames(value: Any) -> int:
+        return round(float(value or 0.0) * GUIDED_EDITOR_FPS)
+
+    def by_output(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+        return sorted(rows, key=lambda row: float(row.get("output_start_s") or 0.0))
+
+    # moment id, and media id for a new half of a split cut -> (place, source start) in frames
+    untouched: dict[str, tuple[int, int]] = {}
+    cursor = 0
+    for cut in by_output(planned):
+        place = (cursor, frames(cut.get("source_start_s")))
+        untouched[str(cut.get("moment_id"))] = place
+        untouched.setdefault(str(cut.get("media_id")), place)
+        cursor += frames(cut.get("duration_s"))
+        if cut.get("transition_after") not in (None, "cut"):
+            cursor -= frames(cut.get("transition_duration_s"))
+
+    def place_of(moment: Mapping[str, Any]) -> tuple[int, int] | None:
+        return untouched.get(str(moment.get("moment_id"))) or untouched.get(
+            str(moment.get("media_id"))
+        )
+
+    ordered = by_output(moments)
+    opener, opener_place = ordered[0], place_of(ordered[0])
+    origin = 0
+    if opener_place is not None and (start_followed_cuts or opener_place[0] == 0):
+        # A trimmed head brings every later cut forward by the same frames.
+        origin = opener_place[0] + frames(opener.get("source_start_s")) - opener_place[1]
+
     takes = user_song.get("takes") or {}
     current = float(user_song["window_start_s"])
     missing = 0.0
-    ordered = sorted(moments, key=lambda row: float(row.get("output_start_s") or 0.0))
-    for index, moment in enumerate(ordered):
+    for moment in ordered:
         take = takes.get(str(moment.get("media_id")))
         if not isinstance(take, Mapping) or take.get("delta_s") is None:
             continue
         short = float(take["delta_s"]) - float(moment.get("output_start_s") or 0.0) - current
-        # Each cut before this one may have lost half a frame. A start that was just derived from
-        # the cuts can be a frame off by itself.
-        rounding = max(HEAD_TRIM_TOLERANCE_S, index * HEAD_TRIM_TOLERANCE_S / 2)
-        if short > rounding + SYNC_TOLERANCE_S:
+        if short <= SYNC_TOLERANCE_S:
+            continue
+        place = place_of(moment)
+        if place is None or frames(moment.get("output_start_s")) < place[0] - origin:
             return None
         missing = max(missing, short)
-    return round(current + missing, 3) if missing > SYNC_TOLERANCE_S else None
+    return round(current + missing, 3) if missing else None
 
 
 def resync_lipsync_moments(

@@ -153,3 +153,86 @@ def test_10_dropping_the_opening_clip_opens_on_a_takes_first_frame(real):
     assert own.named(own.opened(real)) == own.named(rows[1:])
     takes = deltas(REAL)
     assert song_starts_at(real, takes) == pytest.approx(takes[1], abs=FRAME)
+
+
+# ── Exact boundaries (review follow-up) ───────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("first", [3.616, 3.6], ids=["cut_between_frames", "cut_on_a_frame"])
+def test_11_one_frame_of_real_trim_is_refused(monkeypatch, first):
+    """The smallest trim the Editor can make on clip 1 puts clip 2 a frame before its footage."""
+    cuts = {**REAL, "durations": (first, 8.184, 4.366)}
+    with lipsync_world(monkeypatch, **cuts) as world:
+        before = (phone.variant(world), phone.read(world))
+        rows = own.opened(world)
+        shorter = {**rows[0], "duration_s": round(rows[0]["duration_s"] - FRAME, 6)}
+        answer = own.send(world, timeline_slots=[shorter, *rows[1:]])
+        trim.refused(answer, 422, "before it was filmed")
+        assert (phone.variant(world), phone.read(world)) == before
+
+
+@pytest.mark.parametrize("trimmed", [0, 1, 2])
+def test_12_a_real_trim_does_not_hide_in_the_rounding_of_many_cuts(monkeypatch, trimmed):
+    """Four cuts, 48 ms lost to rounding before the last. One more frame is a real trim."""
+    cuts = {"durations": (2.016,) * 3 + (2.0,), "source_starts": (0.3,) * 3 + (0.0,)}
+    with lipsync_world(monkeypatch, song_start=20.0, **cuts) as world:
+        rows = own.opened(world)
+        rows[trimmed] = {
+            **rows[trimmed],
+            "duration_s": round(rows[trimmed]["duration_s"] - FRAME, 6),
+        }
+        trim.refused(own.send(world, timeline_slots=rows), 422, "before it was filmed")
+
+
+def test_13_a_split_clip_keeps_its_share_of_the_rounding(real):
+    """Splitting clip 1 moves nothing, so clip 2 still opens on its first frame."""
+    for _ in range(2):  # the second Save opens the split the first one stored
+        rows = own.opened(real)
+        rows = own.split(rows) if len(rows) == 3 else rows
+        answer = own.send(real, timeline_slots=rows)
+        assert answer.status_code == 200, answer.text
+        assert own.named(own.opened(real)) == own.named(rows)
+        song_starts_at(real, deltas(REAL))
+
+
+def test_14_a_clip_stretched_past_its_last_frame_is_refused(real):
+    before = (phone.variant(real), phone.read(real))
+    first, *rest = own.opened(real)
+    longer = {**first, "duration_s": round(first["duration_s"] + 3 * FRAME, 6)}
+    answer = own.send(real, timeline_slots=[longer, *rest])
+    assert answer.status_code == 422, answer.text
+    assert (phone.variant(real), phone.read(real)) == before
+
+
+OPENING = {"durations": (2.0, 2.016, 2.0), "source_starts": (0.3, 0.3, 0.0)}
+
+
+@pytest.mark.parametrize("second", [2.016, 2.0, 1.99], ids=["rounds_down", "on_a_frame", "up"])
+def test_15_one_frame_of_real_trim_after_a_song_start_trim_is_refused(monkeypatch, second):
+    """Dropping the opening clip moves the song start. That must not hide a trim."""
+    cuts = {**OPENING, "durations": (2.0, second, 2.0)}
+    with lipsync_world(monkeypatch, song_start=20.0, **cuts) as world:
+        rows = own.opened(world)
+        rows[1] = {**rows[1], "duration_s": round(rows[1]["duration_s"] - FRAME, 6)}
+        answer = own.send(world, **trim.trimmed(rows, drop=[0]))
+        trim.refused(answer, 422, "before it was filmed")
+
+
+@pytest.mark.parametrize("dropped", [[], [0]], ids=["first_clip", "after_a_dropped_clip"])
+@pytest.mark.parametrize("head", [1, 2, 10])
+def test_16_trimming_the_opening_clips_head_still_saves(monkeypatch, dropped, head):
+    """The song starts with the opener, so nobody leaves the song: one frame or ten."""
+    with lipsync_world(monkeypatch, song_start=20.0, **OPENING) as world:
+        rows = own.opened(world)
+        first = len(dropped)
+        rows[first] = {
+            **rows[first],
+            "in_s": round(rows[first]["in_s"] + head * FRAME, 6),
+            "duration_s": round(rows[first]["duration_s"] - head * FRAME, 6),
+        }
+        sections = trim.trimmed(rows, drop=dropped) if dropped else {"timeline_slots": rows}
+        answer = own.send(world, **sections)
+        assert answer.status_code == 200, answer.text
+        takes = deltas(OPENING, 20.0)
+        expected = takes[first] + rows[first]["in_s"]
+        assert song_starts_at(world, takes) == pytest.approx(expected, abs=FRAME + 0.001)

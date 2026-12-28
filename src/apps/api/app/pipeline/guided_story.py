@@ -4057,7 +4057,12 @@ def compile_guided_runtime_plan(
                     song_row["window_start_s"] = head_start
                 # KRI-1947: frame rounding alone must not ask a take for footage from before
                 # its first frame.
-                footage_start = window_start_past_take_heads(song_row, moments)
+                footage_start = window_start_past_take_heads(
+                    song_row,
+                    moments,
+                    [cut.model_dump(mode="json") for cut in canonical.story_timeline],
+                    start_followed_cuts=head_start is not None,
+                )
                 if footage_start is not None:
                     song_row["window_start_s"] = footage_start
             song_duration_s = float(song_row["duration_s"])
