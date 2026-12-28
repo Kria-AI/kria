@@ -586,7 +586,9 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
-    @Published private(set) var scrubPreviewFrame: UIImage?
+    @Published private(set) var scrubPreviewFrame: UIImage? {
+        didSet { if scrubPreviewFrame != nil { releasePictureBeforeSwap() } }
+    }
     private(set) var scrubPreviewTime: TimeInterval?
     /// The exact still for a seek or a released drag, at full preview size; it also acknowledges a pending edit.
     private var scrubFrameGenerator: AVAssetImageGenerator?
@@ -2016,6 +2018,27 @@ enum EditorOpenIntent { case warm, open }
     /// Past it the picture offers Retry. Internal so tests can shorten it.
     var retainedPreviewPreparationBound: Duration = .seconds(8)
     private var retainedPreviewPreparationTask: Task<Void, Never>?
+    /// What the canvas showed when a rebuilt video took it over. It stays up until that video has a picture of its own,
+    /// so an edit never leaves the canvas black (KRI-1927). Only while "Preparing preview…" says a new one is coming.
+    enum PictureBeforeSwap {
+        case still(UIImage)
+        /// Paused at the swap. It keeps its item until the new picture is there; without it its layer is empty.
+        case video(AVPlayer)
+        /// No picture yet: the loading surface.
+        case loading
+
+        var still: UIImage? { if case .still(let image) = self { image } else { nil } }
+        var video: AVPlayer? { if case .video(let player) = self { player } else { nil } }
+        var isLoading: Bool { if case .loading = self { true } else { false } }
+    }
+    private struct HeldPicture {
+        let picture: PictureBeforeSwap
+        let incoming: AVPlayerItem
+        // Keeps the old video's providers alive for as long as its frame is shown.
+        let composition: LivePreviewComposition?
+    }
+    @Published private var heldPicture: HeldPicture?
+    var pictureBeforeSwap: PictureBeforeSwap? { isPreparingCurrentPreview ? heldPicture?.picture : nil }
     /// What warming the live item left behind. From the moment the warm-up builds `player` on the item, that player
     /// is the only one that may ever hold it: AVFoundation detaches an item from its player asynchronously, so giving
     /// the same item to a new `AVPlayer` right after `replaceCurrentItem(with: nil)` throws "cannot be associated
@@ -2109,6 +2132,38 @@ enum EditorOpenIntent { case warm, open }
         }
         retainedPreview = nil
         previousPreviewStatus = nil
+        releasePictureBeforeSwap()
+    }
+    /// Call right before `item` replaces the video on screen, while the canvas still shows what it is about to lose.
+    private func holdPictureBeforeSwap(to item: AVPlayerItem) {
+        guard previewPresentationActive, retainedPreview == nil else { return releasePictureBeforeSwap() }
+        let before: HeldPicture
+        if !canPlayCanvasVideo {
+            before = HeldPicture(picture: .loading, incoming: item, composition: nil)
+        } else if let heldPicture {
+            // The video of the edit before this one never got to show anything: the picture is still the older one.
+            before = HeldPicture(picture: heldPicture.picture, incoming: item, composition: heldPicture.composition)
+        } else if let scrubPreviewFrame {
+            before = HeldPicture(picture: .still(scrubPreviewFrame), incoming: item, composition: nil)
+        } else if let player {
+            before = HeldPicture(picture: .video(player), incoming: item, composition: sourcePreview)
+        } else { return }
+        if before.picture.isLoading { releasePictureBeforeSwap() }
+        heldPicture = before
+    }
+    private func releasePictureBeforeSwap() {
+        guard let held = heldPicture else { return }
+        heldPicture = nil
+        if let old = held.picture.video, old !== player { old.replaceCurrentItem(with: nil) }
+    }
+    /// A video that plays is not kept under an old picture, whatever its edit still waits for.
+    private func releasePictureBeforeSwap(ifPlayingAfter delay: Duration) {
+        guard let incoming = heldPicture?.incoming else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, self.heldPicture?.incoming === incoming, (self.player?.rate ?? 0) != 0 else { return }
+            self.releasePictureBeforeSwap()
+        }
     }
     func retainAdmittedPreview(throughSave: Bool = false) {
         guard retainedPreview == nil, sourcePreviewSettled, let admittedPreview,
@@ -2174,6 +2229,7 @@ enum EditorOpenIntent { case warm, open }
         guard previewWork.end(ticket) else { return }
         sourcePreview?.cancelPendingPlaybackFrame()
         awaitedPreviewFrame = nil
+        releasePictureBeforeSwap()
         previewResumeIntent = nil
         if retainedPreview != nil { previousPreviewStatus = .cancelled }
     }
@@ -2195,6 +2251,8 @@ enum EditorOpenIntent { case warm, open }
             // A swap's report stays on offer until a frame of the new video is accepted with it.
             return !pending.isSwap || awaitedPreviewFrame == nil
         }
+        // Superseded by another edit before it was accepted, yet it plays and its own layer has drawn.
+        if layerStartedEmpty, shownPlayer === player { releasePictureBeforeSwap(ifPlayingAfter: Self.playedFrameSettle) }
         return admitPreviewFrame(player: shownPlayer, ticket: ticket)
     }
     @discardableResult private func admitPreviewFrame(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?) -> Bool {
@@ -2247,6 +2305,7 @@ enum EditorOpenIntent { case warm, open }
     private func awaitFrameOfSwap(_ ticket: NativeEditorPreviewWork, item: AVPlayerItem, replacing outgoing: AVPlayer?, playing: Bool = false) {
         guard outgoing != nil, let player, let composition = item.videoComposition else { return }
         awaitedPreviewFrame = AwaitedPreviewFrame(ticket: ticket, player: player, item: item, composition: composition, isSwap: true)
+        if playing { releasePictureBeforeSwap(ifPlayingAfter: Self.retainedPreviewBound) }
         if playing, !observeAwaitedPlaybackFrame(ticket) { stopWaitingForSwapFrame(ticket) }
     }
     /// While playing, the awaited frame is one the item's own compositor drew. False when it cannot say so.
@@ -5497,6 +5556,7 @@ enum EditorOpenIntent { case warm, open }
                 guard branding == exportBranding, owner == api.mediaLibraryOwner,
                       workTicket == currentPreviewWork, !Task.isCancelled, document == rawBaseline,
                       !hasUnsavedChanges, chatStagedDocument == nil else { return }
+                holdPictureBeforeSwap(to: preview.preview.playerItem)
                 sourcePreview = preview
                 liveSongVolumeActive = false
                 previewBuiltDocument = rawBaseline
@@ -6459,6 +6519,7 @@ enum EditorOpenIntent { case warm, open }
             // Not adopted: the plain swap (seek or position below) runs on the player already holding the item, set up
             // like a fresh one, instead of attaching that item to a second player.
             if adopted == nil { warmHolder?.automaticallyWaitsToMinimizeStalling = true }
+            holdPictureBeforeSwap(to: preview.preview.playerItem)
             sourcePreview = preview
             let outgoing = player
             installPlayer(item: preview.preview.playerItem, preferredDuration: TimelineMath.totalDuration(of: program.recipe),
@@ -6640,6 +6701,7 @@ enum EditorOpenIntent { case warm, open }
             }
         }
         player.play()
+        releasePictureBeforeSwap(ifPlayingAfter: Self.retainedPreviewBound)
         // AVAudioSession.setCategory/setActive block the calling thread for tens
         // of ms while they round-trip to mediaserverd. Deferring just that call
         // one run-loop turn lets SwiftUI flush the isPlaying=true icon swap
@@ -14213,6 +14275,7 @@ enum EditorOpenIntent { case warm, open }
         previewResumeIntent = nil
         sourcePreview?.cancelPendingPlaybackFrame()
         awaitedPreviewFrame = nil
+        releasePictureBeforeSwap()
         if previewWork.end(currentPreviewWork), retainedPreview != nil {
             previousPreviewStatus = error is CancellationError ? .cancelled : .failed
         }
@@ -14578,8 +14641,10 @@ enum EditorOpenIntent { case warm, open }
             "playing": isPlaying ? "1" : "0"])
         // SwiftUI may retain the outgoing VideoPlayer after this replacement.
         // Stop and detach it first so its audio cannot outlive the visible player.
+        // One whose picture is still up is only stopped; it is detached once the new video has one.
         player?.pause()
-        if retainedPreview?.player !== player { player?.replaceCurrentItem(with: nil) }
+        if heldPicture?.incoming !== item { releasePictureBeforeSwap() }
+        if retainedPreview?.player !== player, heldPicture?.picture.video !== player { player?.replaceCurrentItem(with: nil) }
         let next = holder ?? AVPlayer(playerItem: item)
         player = next
         awaitedPreviewFrame = nil

@@ -1083,6 +1083,10 @@ struct NativeVideoPreview: View {
 
     var body: some View {
         let displayTicket = session.admissiblePreviewDisplayTicket
+        let showsPlayer = session.canDisplayCurrentPlayer || session.isShowingPreviousPreview || session.isShowingVersionBeforeStagedEdit
+        // One view for both, so it does not start over when the first video is installed under it.
+        let showsLoading = session.document.editorState != "empty"
+            && (session.pictureBeforeSwap?.isLoading == true || (session.sourcePreviewState == .preparing && !(showsPlayer && session.player != nil)))
         ZStack(alignment: .topLeading) {
             Color.black
             if session.document.editorState == "empty" {
@@ -1110,10 +1114,9 @@ struct NativeVideoPreview: View {
                 }
                 .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityElement(children: .contain)
-            } else if let player = session.player,
-                      session.canDisplayCurrentPlayer || session.isShowingPreviousPreview || session.isShowingVersionBeforeStagedEdit {
+            } else if let player = session.player, showsPlayer {
                 ZStack {
-                    NativeEditorPlayerSurface(player: player, readinessID: displayTicket,
+                    NativeEditorPlayerSurface(player: player, playerBefore: session.pictureBeforeSwap?.video, readinessID: displayTicket,
                         onReadyForDisplay: { startedEmpty in
                             session.previewFrameWasShown(player: player, ticket: displayTicket, layerStartedEmpty: startedEmpty)
                         })
@@ -1160,7 +1163,7 @@ struct NativeVideoPreview: View {
                         }
                         .accessibilityElement(children: .contain)
                     }
-                    if !session.isShowingPreviousPreview, let frame = session.scrubPreviewFrame {
+                    if !session.isShowingPreviousPreview, let frame = session.scrubPreviewFrame ?? session.pictureBeforeSwap?.still {
                         Image(uiImage: frame)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
@@ -1169,17 +1172,9 @@ struct NativeVideoPreview: View {
                             .accessibilityHidden(true)
                     }
                 }
+                .accessibilityHidden(showsLoading)  // covered by it: not a second canvas for VoiceOver to find
             } else if session.sourcePreviewState == .preparing {
-                // KRI-535: with an AI edit staged, say that is what is being applied.
-                Text(session.hasOnlyChatStagedChanges ? String(localized: "Applying your edit") : String(localized: "Preparing preview"))
-                    .kriaType(.label).foregroundStyle(KriaColor.ink)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(KriaColor.paper, in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background {
-                        if let loadingProject { ProjectLoadingPoster(project: loadingProject) }
-                    }
-                    .onAppear { Perf.event("editor.preparingLabel.shown") }
+                EmptyView()  // the loading surface below
             } else if case .failed(let message) = session.sourcePreviewState {
                 VStack(spacing: 12) {
                     Text("Preview unavailable").font(KriaFont.body(14).weight(.semibold))
@@ -1216,6 +1211,19 @@ struct NativeVideoPreview: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(24)
+            }
+
+            if showsLoading {
+                // KRI-535: with an AI edit staged, say that is what is being applied.
+                Text(session.hasOnlyChatStagedChanges ? String(localized: "Applying your edit") : String(localized: "Preparing preview"))
+                    .kriaType(.label).foregroundStyle(KriaColor.ink)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(KriaColor.paper, in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        if let loadingProject { ProjectLoadingPoster(project: loadingProject) } else { Color.black }
+                    }
+                    .onAppear { Perf.event("editor.preparingLabel.shown") }
             }
 
             if let frozen = liveMediaFrame {
@@ -1518,10 +1526,11 @@ struct NativeEditorFullscreenPreview: View {
         ZStack {
             Color.black
             if let player = previous?.player ?? session.player {
-                NativeEditorPlayerSurface(player: player, onReadyForDisplay: { _ in ready = true; return true })
+                NativeEditorPlayerSurface(player: player, playerBefore: session.pictureBeforeSwap?.video,
+                                          onReadyForDisplay: { _ in ready = true; return true })
                     .aspectRatio(previous?.aspectRatio ?? Double(session.previewAspectRatio), contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let frame = previous?.frame ?? (previous == nil ? session.scrubPreviewFrame : nil) {
+                if let frame = previous?.frame ?? (previous == nil ? session.scrubPreviewFrame ?? session.pictureBeforeSwap?.still : nil) {
                     Image(uiImage: frame)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
@@ -1565,6 +1574,8 @@ struct NativeEditorFullscreenPreview: View {
 /// action once the keyboard animated in (KRI-168).
 private struct NativeEditorPlayerSurface: UIViewRepresentable {
     let player: AVPlayer
+    /// The video `player` replaced, for as long as its last frame is still the picture (`pictureBeforeSwap`).
+    var playerBefore: AVPlayer? = nil
     /// Fires once the layer has a frame to show (immediately if it already does), with whether that layer had nothing to
     /// show when it got this player. Returning false means the owner rejected the report, so it is offered again on the
     /// next update instead of being consumed.
@@ -1573,12 +1584,12 @@ private struct NativeEditorPlayerSurface: UIViewRepresentable {
 
     func makeUIView(context: Context) -> NativeEditorPlayerLayerView {
         let view = NativeEditorPlayerLayerView()
-        view.configure(player: player, ticket: readinessID, onReady: onReadyForDisplay)
+        view.configure(player: player, playerBefore: playerBefore, ticket: readinessID, onReady: onReadyForDisplay)
         return view
     }
 
     func updateUIView(_ view: NativeEditorPlayerLayerView, context: Context) {
-        view.configure(player: player, ticket: readinessID, onReady: onReadyForDisplay)
+        view.configure(player: player, playerBefore: playerBefore, ticket: readinessID, onReady: onReadyForDisplay)
     }
 }
 
@@ -1589,12 +1600,15 @@ final class NativeEditorPlayerLayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
-    /// The video before stays under the new one until that has drawn, so the canvas does not flash black. Not for good.
+    /// The video before stays until the new one has drawn, so the canvas does not flash black: on top for as long as the
+    /// session says its frame is still the picture (`playerBefore`), else under the new one. Not for good.
     nonisolated private static let outgoingBound: Duration = .milliseconds(1500)
     nonisolated private static let outgoingSettle: Duration = .milliseconds(50)
 
     private var current = PlayerView()
     private var outgoing: PlayerView?
+    private weak var playerBefore: AVPlayer?
+    private var showsPlayerBefore: Bool { playerBefore != nil && outgoing?.playerLayer.player === playerBefore }
     private var layerStartedEmpty = true
     private var readiness: NSKeyValueObservation?
     private weak var observedPlayer: AVPlayer?
@@ -1605,9 +1619,14 @@ final class NativeEditorPlayerLayerView: UIView {
 
     var playerLayer: AVPlayerLayer { current.playerLayer }
 
-    func configure(player: AVPlayer, ticket: NativeEditorPreviewWork?, onReady: (@MainActor (Bool) -> Bool)?) {
+    func configure(player: AVPlayer, playerBefore: AVPlayer? = nil, ticket: NativeEditorPreviewWork?, onReady: (@MainActor (Bool) -> Bool)?) {
         let item = player.currentItem
         self.onReady = onReady
+        if showsPlayerBefore, playerBefore !== self.playerBefore {
+            remove(outgoing)
+            outgoing = nil
+        }
+        self.playerBefore = playerBefore
         guard observedPlayer !== player || observedItem !== item || observedTicket != ticket else {
             if !reportedReady, onReady != nil, playerLayer.isReadyForDisplay { reportSoon() }
             return
@@ -1627,11 +1646,15 @@ final class NativeEditorPlayerLayerView: UIView {
 
     private func show(_ player: AVPlayer) {
         if playerLayer.player != nil {
-            remove(outgoing)
-            outgoing = current
+            if showsPlayerBefore {
+                remove(current)  // it never got to show anything
+            } else {
+                remove(outgoing)
+                outgoing = current
+            }
             current = PlayerView()
             install(current)
-            removeOutgoing(after: Self.outgoingBound)
+            if showsPlayerBefore, let outgoing { bringSubviewToFront(outgoing) } else { removeOutgoing(after: Self.outgoingBound) }
         }
         layerStartedEmpty = !playerLayer.isReadyForDisplay
         playerLayer.player = player
@@ -1647,7 +1670,7 @@ final class NativeEditorPlayerLayerView: UIView {
     }
 
     private func removeOutgoing(after delay: Duration) {
-        guard let leaving = outgoing else { return }
+        guard !showsPlayerBefore, let leaving = outgoing else { return }
         Task { @MainActor [weak self, weak leaving] in
             try? await Task.sleep(for: delay)
             guard let self, let leaving, self.outgoing === leaving else { return }
