@@ -940,6 +940,11 @@ _TR_IMPERATIVES = frozenset(
 )
 
 
+def is_one_clause(text: str) -> bool:
+    """No punctuation or joining word splits ``text``, so it says one thing."""
+    return len(_clauses(text, _EN_JOINERS | _TR_JOINERS)) == 1
+
+
 def _ends_in_tr_verb(words: list[str]) -> bool:
     last = words[-1]
     return last in _TR_IMPERATIVES or last.endswith(_TR_VERB_ENDINGS)

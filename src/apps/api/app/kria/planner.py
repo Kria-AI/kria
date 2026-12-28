@@ -6696,7 +6696,17 @@ async def _plan_creator_action(
         # planner's own skip for the photos is neither asked about nor reported as not done.
         # KRI-1950: nor is one its parser threw out.
         dropped_settled = dropped_skips_settled_by_videos_only(
-            planned.dropped_exclusion_rows, planned.resolution.intents, effective_brief
+            planned.dropped_exclusion_rows,
+            planned.resolution.intents,
+            effective_brief,
+            messages={
+                **{
+                    str(payload["turn_id"]): payload.get(CONTENT_KEY) or ""
+                    for role, payload in thread_events
+                    if role == "user" and payload.get("turn_id")
+                },
+                None: user_message,
+            },
         )
         if dropped_settled:
             log.info("kria_dropped_photo_skip_settled", thread_id=str(thread_id))

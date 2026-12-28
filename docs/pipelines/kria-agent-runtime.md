@@ -458,9 +458,9 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   (`select_asks.states_photo_choice`). While the ask is live, the clip planner's own `exclude` for
   the photos is dropped when it matched nothing but photos and is the only one on that ask
   (`skips_settled_by_videos_only`), so nobody is asked which clips "photo" means. One the planner's
-  parser threw out (`exclusion_dropped`) is not reported as left undone either, when its words, or
-  the creator's sentence it quotes, are that ask's (`dropped_skips_settled_by_videos_only`,
-  KRI-1950); any other thrown-out skip is still said. "Use all these clips" does not count the
+  parser threw out (`exclusion_dropped`) is not reported as left undone either, when the creator's
+  sentence it quotes is that ask, as saved or as typed in the turn that recorded it
+  (`dropped_skips_settled_by_videos_only`, KRI-1950); any other thrown-out skip is still said. "Use all these clips" does not count the
   ruled-out photos as left out, and its receipt says they are out. Pins:
   `tests/kria/test_kri1936_no_photos_remake_postgres.py`,
   `tests/kria/test_kri1950_dropped_photo_skip_postgres.py`.

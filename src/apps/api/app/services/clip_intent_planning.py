@@ -1535,7 +1535,6 @@ async def plan_and_resolve_clip_intents(
                 question=output.question,
             ),
         )
-    dropped_exclusions = output.silent_drops.get("exclusion_dropped", 0)
     inventory = _checked_inventory(output, planner_input)
     intents = [ClipIntent.model_validate(intent.model_dump()) for intent in planned_intents]
     if not clip_facts_on:
@@ -1593,6 +1592,7 @@ async def plan_and_resolve_clip_intents(
             checked_intents=checked_intents,
             rejected_selections=rejected_selections,
             unexpressed_asks=tuple(output.unexpressed),
+            dropped_exclusions=output.silent_drops.get("exclusion_dropped", 0),
             dropped_exclusion_rows=tuple(output.dropped_exclusions),
         )
 
@@ -1665,12 +1665,9 @@ async def plan_and_resolve_clip_intents(
             return selected_result(
                 intents,
                 IntentResolution(intents=_as_listed(resolved_orders, intents)),
-                dropped_exclusions=dropped_exclusions,
                 inventory=inventory,
             )
-        return selected_result(
-            intents, IntentResolution(), dropped_exclusions=dropped_exclusions, inventory=inventory
-        )
+        return selected_result(intents, IntentResolution(), inventory=inventory)
     if require_clip_understanding:
         # KRI-282 L2: a clip whose background analysis has not landed has an empty
         # record, so the resolver would ask the creator about it. That is OUR gap, not
@@ -1768,6 +1765,5 @@ async def plan_and_resolve_clip_intents(
     return selected_result(
         intents,
         resolution,
-        dropped_exclusions=dropped_exclusions,
         inventory=_inventory_with_matches(inventory, resolution),
     )

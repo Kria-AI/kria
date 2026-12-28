@@ -24,11 +24,21 @@ Ways this goes wrong, written before the fix:
 4. The remake after it, or "with my photos too", loses the photos rule or keeps it too long.
 5. A turn that ends on a clip picker keeps its checked list for the tap, and the tap says the
    sentence the first turn did not.
+Found by an independent review of the first version, written before their fix:
+6. The ask is saved in other words than she typed (a full stop, a longer or shorter sentence, a
+   paraphrase, a curly apostrophe, letters typed without their dots), so the row no longer matches
+   it and the sentence is back, in this turn or after the remake.
+7. The row quotes a whole message that holds another skip too, saved in other words, and that skip
+   goes silent.
+8. The planner writes the one ask twice, one of the two thrown out, and the sentence is back.
+9. After "with my photos too" the planner reads the old message again, and Kria says that it could
+   not tell which clips to leave out.
 """
 
 from __future__ import annotations
 
 import asyncio
+import uuid
 from typing import Any
 
 import pytest
@@ -36,6 +46,7 @@ import pytest
 from app.kria.select_asks import only_video_ask
 from app.services.client_protocol import bind_sending_build, unbind_sending_build
 from app.tasks.kria_runtime import run_kria_turn
+from tests.kria import test_kri1936_no_photos_remake_postgres as kri1936
 from tests.kria.test_kri945_global_text_journey import (  # noqa: F401
     _dispose_async_engine,  # autouse
     _flags,  # autouse: the production profile
@@ -58,7 +69,12 @@ from tests.kria.test_kri1936_no_photos_remake_postgres import (
 )
 
 ASK = "Fotoğraf kullanma"
-STANDS = {**NO_PHOTOS_ROW, "id": "r4", "description": ASK}
+STANDS = {
+    **NO_PHOTOS_ROW,
+    "id": "r4",
+    "description": ASK,
+    "source_turn_id": "7f0c6a54-7f3c-4c0e-9a55-1d2f6f0b1950",
+}
 # As production recorded it: the older "use my photos too" ask became this one.
 RECORDED = {
     "operation": "change",
@@ -66,6 +82,15 @@ RECORDED = {
     "expected_version": 1,
     **NO_PHOTOS_ROW,
     "description": ASK,
+}
+
+PHOTOS_TOO = "Baştan yap, fotoğraflarım da olsun"
+PHOTOS_TOO_ASK = {
+    "operation": "add",
+    "kind": "select",
+    "scope": "global",
+    "description": "fotoğraflarım da olsun",
+    "facts": {"include_media_kind": "photo"},
 }
 
 # Rows the parser throws out: (attribute, source_quote).
@@ -76,6 +101,14 @@ THROWN_OUT = {
     "quote-not-hers": ("fotoğraf", "Don't use photos"),
     "neither-hers": ("photos", "Don't use photos"),
 }
+
+
+@pytest.fixture(autouse=True)
+def _saved_in_earlier_turns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As in production: every saved ask names the turn that recorded it."""
+    turn = str(uuid.uuid4())
+    saved = [{**row, "source_turn_id": turn} for row in kri1936.SAVED]
+    monkeypatch.setattr(kri1936, "SAVED", saved)
 
 
 def _row(attribute: str | None, quote: str, link: str | None = None, **more: Any) -> dict[str, Any]:
@@ -98,10 +131,13 @@ def _assert_said_nothing_was_left_out(reply) -> None:  # noqa: ANN001
 @pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
 @pytest.mark.parametrize("shape", THROWN_OUT)
 async def test_no_photos_is_not_reported_as_not_done(monkeypatch, shape, link) -> None:
-    """Failure mode 1."""
+    """Failure mode 1. The link is what still ties the row to the ask after a remake."""
     chat = _chat(monkeypatch)
     row = _row(*THROWN_OUT[shape], link)
     _assert_planned_without_photos(chat, await _say(chat, ASK, _extracted(RECORDED), row))
+    if link:
+        reply = await _say(chat, REMAKE, _extracted(fresh=True), row)
+        _assert_planned_without_photos(chat, reply)
 
 
 @pytest.mark.asyncio
@@ -114,22 +150,60 @@ async def test_the_production_chat(monkeypatch) -> None:
     _assert_planned_without_photos(chat, reply)
     assert [only_video_ask(req) for req in _live(chat)] == [True], _live(chat)
 
-    photos_too = {
-        "operation": "add",
-        "kind": "select",
-        "scope": "global",
-        "description": "fotoğraflarım da olsun",
-        "facts": {"include_media_kind": "photo"},
-    }
-    words = "Baştan yap, fotoğraflarım da olsun"
-    reply = await _say(chat, words, _extracted(photos_too, fresh=True))
+    reply = await _say(chat, PHOTOS_TOO, _extracted(PHOTOS_TOO_ASK, fresh=True))
     assert reply.event_type == "draft_applied", reply.content
     assert _in_edit(chat, chat.strategy) == _photos(chat)
     built = await _rebuild(monkeypatch, chat)
     assert built.photos == _photos_drawn(chat, built) == _photos(chat)
 
 
+# What she typed, how the ask is saved, and what the planner quotes of it.
+SAVED_IN_OTHER_WORDS = {
+    "full-stop": (ASK, f"{ASK}.", ASK),
+    "longer": (f"{ASK}, sadece videolar olsun", f"{ASK}, sadece videolar olsun", ASK),
+    "shorter": ("Hicbiri fotoğraf kullanma", ASK, "Hicbiri fotoğraf kullanma"),
+    "paraphrase": (ASK, "Sadece videolar kullanılsın", ASK),
+    "curly": ("Don’t use my pictures", "Don’t use my pictures", "Don’t use my pictures"),
+    "no-dots": ("FOTOGRAFLARI KULLANMA", "Fotoğrafları kullanma", "FOTOGRAFLARI KULLANMA"),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize("case", SAVED_IN_OTHER_WORDS)
+async def test_the_ask_saved_in_other_words(monkeypatch, case, link) -> None:
+    """Failure mode 6, then the remake after it."""
+    typed, saved, quote = SAVED_IN_OTHER_WORDS[case]
+    chat = _chat(monkeypatch)
+    recorded = {**RECORDED, "description": saved}
+    row = _row("still pictures", quote, link)
+    _assert_planned_without_photos(chat, await _say(chat, typed, _extracted(recorded), row))
+    _assert_planned_without_photos(chat, await _say(chat, REMAKE, _extracted(fresh=True), row))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kept", ["fotoğraf", "photos"], ids=["one-kept", "both-thrown-out"])
+async def test_the_one_ask_written_twice(monkeypatch, kept) -> None:
+    """Failure mode 8."""
+    chat = _chat(monkeypatch)
+    rows = (_row(kept, ASK, "r2"), _row("still pictures", ASK, intent_id="i2"))
+    _assert_planned_without_photos(chat, await _say(chat, ASK, _extracted(RECORDED), *rows))
+
+
+@pytest.mark.asyncio
+async def test_the_old_message_read_again_after_the_photos_are_back(monkeypatch) -> None:
+    """Failure mode 9."""
+    chat = _chat(monkeypatch)
+    row = _row("photos", ASK)
+    _assert_planned_without_photos(chat, await _say(chat, ASK, _extracted(RECORDED), row))
+    reply = await _say(chat, PHOTOS_TOO, _extracted(PHOTOS_TOO_ASK, fresh=True), row)
+    assert reply.event_type == "draft_applied", reply.content
+    assert _in_edit(chat, chat.strategy) == _photos(chat)
+    assert "çıkarmamı istediğini anlayamadım" not in reply.content, reply.content
+
+
 BLURRY = "bulanık çekimi çıkar"
+BOTH = f"{ASK}, bulanık olan çekimi de çıkar"
 
 
 @pytest.mark.asyncio
@@ -142,8 +216,13 @@ BLURRY = "bulanık çekimi çıkar"
         (BLURRY, [_row("blurry shot", BLURRY, "r4")], []),
         # Another saved ask: named by the planner, quoted, or only there.
         (BLURRY, [_row("blurry shot", "skip the blurry shot", "r2")], []),
+        (ASK, [_row("blurry shot", "skip the blurry shot", "r5")], [BLURRY]),
         (f"{ASK}, {BLURRY}", [_row("blurry shot", f"{ASK}, {BLURRY}")], [BLURRY]),
+        (BOTH, [_row("blurry shot", BOTH)], [BLURRY]),
+        (BOTH, [_row("blurry shot", BOTH, "r4")], [BLURRY]),
         (BLURRY, [_row("blurry shot", "skip the blurry shot", "r4")], [BLURRY]),
+        # Saved twice, once together with "no photos".
+        (BLURRY, [_row("blurry shot", BLURRY)], [BLURRY, f"{ASK}, {BLURRY}"]),
         # Beside the photos: one of the two is something else.
         (
             f"{ASK}, {BLURRY}",
@@ -161,15 +240,37 @@ BLURRY = "bulanık çekimi çıkar"
             ],
             [],
         ),
+        (
+            f"{ASK}, {BLURRY}",
+            [
+                _row("photos", ASK, "r4"),
+                _row("blurry shot", "skip the blurry shot", "r4", intent_id="i2"),
+            ],
+            [],
+        ),
     ],
-    ids=["own-words", "wrong-link", "linked", "quoted", "worded-ask", "beside", "beside-dropped"],
+    ids=[
+        "own-words",
+        "wrong-link",
+        "linked",
+        "linked-beside-the-ask",
+        "quoted",
+        "quoted-other-words",
+        "quoted-wrong-link",
+        "worded-ask",
+        "saved-twice",
+        "beside",
+        "beside-dropped",
+        "beside-no-quote",
+    ],
 )
 async def test_a_thrown_out_skip_for_other_clips_is_still_said(
     monkeypatch, message, rows, saved
 ) -> None:
-    """Failure mode 2."""
-    others = [{"id": "r5", "kind": "select", "description": text} for text in saved]
-    chat = _chat(monkeypatch, STANDS, *others)
+    """Failure modes 2 and 7."""
+    others = [{"id": "r5", "kind": "select", "description": text} for text in saved[:1]]
+    stands = {**STANDS, "description": saved[1]} if saved[1:] else STANDS
+    chat = _chat(monkeypatch, stands, *others)
     _assert_said_nothing_was_left_out(await _say(chat, message, _extracted(), *rows))
 
 
@@ -212,3 +313,22 @@ async def test_the_tap_after_a_picker_says_nothing_false_either(monkeypatch) -> 
     assert chat.models.calls["clip_intent_planner"] == planned, "the list was planned again"
     _assert_planned_without_photos(chat, chat._last_reply())
     assert tapped not in chat.strategy["selected_media_ids"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "saved"),
+    [(BOTH, [BLURRY]), (BOTH, []), (BOTH.replace(",", ""), [BLURRY])],
+    ids=["both-saved", "one-saved", "no-comma"],
+)
+async def test_two_skips_in_the_one_message_that_saved_the_ask(monkeypatch, message, saved) -> None:
+    """Failure mode 7, in the turn that records "no photos"."""
+    chat = _chat(monkeypatch)
+    others = [
+        {"operation": "add", "kind": "select", "scope": "global", "description": text}
+        for text in saved
+    ]
+    row = _row("blurry shot", message, "r2")
+    reply = await _say(chat, message, _extracted(RECORDED, *others), row)
+    _assert_said_nothing_was_left_out(reply)
+    assert not _in_edit(chat, chat.strategy)
