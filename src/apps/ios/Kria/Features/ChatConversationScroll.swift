@@ -390,7 +390,8 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
 
     private func log(_ name: String, record: String) {
         var fields = blankWatch.fields(surface: surface, followsLatest: followsLatest, budgetLeft: heightFollows.left)
-        fields["painted"] = paintProbe.word
+        // Between two rows of a swipe, or under the editor, the probe's answer says nothing about the list.
+        fields["painted"] = blankWatch.state.userIsScrolling || blankWatch.state.isCovered ? "unknown" : paintProbe.word
         let line = fields.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         chatLayoutLog.error("\(name, privacy: .public) \(line, privacy: .public)")
         NativePreviewDiagnostics.record(record, fields: fields)
@@ -435,6 +436,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         log("chat.listRebuilt", record: "chat-list-rebuilt")
         heightFollows.refill()
         rowsReturn = true
+        visibleRows.forgetAll()
         isRebuilt = true
         watchBlank { $0.paintsNothing = false }
     }
@@ -448,6 +450,10 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             followsLatest = blankWatch.reader.followsLatest
             if let jump = blankWatch.unseenJump {
                 go(to: jump, proxy)
+                // The new stack has measured none of its rows, so it can place the question by a wrong guess and rest
+                // there. By now the rows around it are drawn.
+                try? await Task.sleep(for: .milliseconds(500))
+                if !Task.isCancelled, !userIsScrolling, !followsLatest { proxy.scrollTo(jump.messageID, anchor: .top) }
             } else if followsLatest {
                 scrollToEnd(reason: "chat.end.rebuilt")
             } else {
@@ -546,6 +552,13 @@ extension ChatConversationScroll where Leading == EmptyView, Latest == EmptyView
 
     /// The rows still count, so a transcript that comes back is watched from what is on screen then.
     func stopWatching() { changed = nil }
+
+    /// The list is made anew: a row the old one never let go of must not count for the new one.
+    func forgetAll() {
+        guard !rows.isEmpty else { return }
+        rows = []
+        changed?(0)
+    }
 
     func set(_ row: UUID, visible: Bool) {
         guard visible ? rows.insert(row).inserted : rows.remove(row) != nil else { return }

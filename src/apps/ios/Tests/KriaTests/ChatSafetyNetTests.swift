@@ -136,6 +136,19 @@ final class ChatSafetyNetTests: XCTestCase {
         try await wait("seen again, and white") { self.records("chat-list-rebuilt").count == 1 }
     }
 
+    /// FM35: someone swipes at the new list when the log looks at it.
+    func testTheResultIsUnknownWhileTheChatMoves() async throws {
+        _ = try await show(rows: 60)
+        ChatRowLossFixture.shared.mode = .gone
+        try await wait("the list is built again") { self.records("chat-list-rebuilt").count == 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        let scroll = try scrollView()
+        scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+        try await wait("the result is written down") { self.records("chat-list-rebuilt-result").count == 1 }
+        XCTAssertEqual(records("chat-list-rebuilt-result").first?["painted"], "unknown")
+        scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+    }
+
     // MARK: It leaves other chats alone
 
     /// FM37: on an iOS whose rows the probe has never recognised, its "nothing" starts nothing, and the log says so.

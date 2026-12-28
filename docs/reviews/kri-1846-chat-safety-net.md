@@ -16,7 +16,7 @@ shows that it would have saved the 2277 chat**: the tests make rows go missing o
    what SwiftUI says is on screen. If SwiftUI itself is wrong about that, it stays silent, and the phone's log could not
    rule that out. So the chat also asks UIKit what is painted (`ChatPaintProbe`: does any layer in the visible part of
    the scroll view have something to show?) at the moments the 2277 chat stayed white through: a swipe that ended, new
-   rows, a jump to a question, the app coming back.
+   rows, a jump to a question, the app coming back. Also once the chat has loaded and when the editor over it closes.
 2. **Be sure.** The list is built again only after UIKit has found nothing painted three times in a row, half a second
    apart: about 1.3 s after the last row went when SwiftUI knows it, about 1.8 s after the next of the moments above
    when it does not. All that with the app in the foreground, nothing over the chat, no sheet open and
@@ -38,17 +38,18 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM32 | The text in the composer, its keyboard or its focus is lost | The UI test above (after a swipe at the chat the keyboard is down, as always), and `testAListBuiltAgainLeavesTheKeyboardWhereItIs`: an open scene field must not take the keyboard from the composer when it is drawn again |
 | FM33 | A reader who follows the end is not at the end afterwards, or one who reads further up is moved to the end | The reader goes back to where the chat was last seen painted: the FM26 test (the end), `testAReaderFurtherUpStaysThere` (the same offset; the line can differ a little), `testASwipeAtTheWhiteChatDoesNotMoveTheReader`, `testAJumpTheOldListSwallowedIsMadeAgain` |
 | FM34 | Building the rows again sends something again, or buzzes, types out or animates old replies | The UI test above: no request other than reads, in a chat of messages and a question. For the other cards it was read in the code, not tested: none sends, buzzes or types out again; a song preview that plays stops |
-| FM35 | The log says "white" when it was not, or carries chat text | `testAChatThatIsPainted…` (`painted=1`), `testTheLogLineIsNumbersAndNamesOnly` |
+| FM35 | The log says "white" when it was not, or carries chat text | `testAChatThatIsPainted…` (`painted=1`), `testAProbeThatHasNever…` (`unproven`), `testTheResultIsUnknownWhileTheChatMoves`; the other fields: `testTheLogLineIsNumbersAndNamesOnly` |
 | FM36 | The new layout is worse than the old one: "Latest", "View question", new replies, long chats, a tall card at the end | The layout is the usual one. `testTheListTheSafetyNetBuildsWorksInALongChat`: the jump to a question, "Latest" and a send after a rebuild |
 | FM37 | UIKit draws rows in a way the probe does not see (another iOS version), and every chat is rebuilt | `testTheProbeSeesRowsOnlyWhereTheyArePainted` (each kind of thing a row is made of) on the iOS it runs on, `testAProbeThatHasNeverSeenARowIsNotBelieved`. If SwiftUI counts no row either, the list is still built again, once |
-| FM38 | Looking at the layers costs time in a long chat | `testLookingAtALongChatIsQuick` (400 rows: 0.25 ms on a Mac simulator) |
+| FM38 | Looking at the layers costs time in a long chat | `testLookingAtALongChatIsQuick` (400 rows: 0.25 to 0.8 ms on a Mac simulator) |
 | FM39 | The rebuild closes a sheet a card has opened, or drops answers picked in a card but not sent | With a sheet open nothing is built again. **Accepted:** what was picked or typed inside a card and not sent yet is lost (choices and their own words, a joke being changed, the order of moments, a song range), in a chat whose cards could not be seen |
 | FM40 | A closed chat goes on being watched, and keeps its memory | `testAClosedChatIsWatchedAgainOnlyWhenItIsBack` |
 
 FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version.
 
 **Known limits.** A card in the paper's own color, or a row that reaches a little into the room, counts as painted
-although the creator sees white. A chat with one row drawn and the rest missing is not noticed.
+although the creator sees white. A chat with one row drawn and the rest missing is not noticed. Rows that vanish behind a sheet while SwiftUI still counts
+them are looked for during two minutes; after a longer sheet the next swipe, new row or return to the app finds them.
 
 **A layout that was tried and dropped.** The first version put the newest rows outside the lazy stack, so that they would be
 drawn whatever that stack does. With it forced on, 24 chat screen tests passed and `testTappingCreateInALongMixedChat…`
@@ -57,6 +58,23 @@ swipes. The usual layout made anew may in theory go white again for the same unk
 
 Tests: `ChatSafetyNetTests` (the real transcript in a real window) and `ChatBlankViewportUITests` (the whole app, fixture
 server). `ChatRowLossFixture` takes the rows away; it exists in debug builds only.
+
+## Results
+
+iPhone 17 simulator, iOS 26.5, with main at `536fa4b70`:
+
+| | Result |
+|---|---|
+| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests` | 78 of 78 pass |
+| `ChatBlankViewportUITests` (15), `EditorChatSheetUITests` (9), `ChatAppendOnlyUITests` (2), 2 of `SceneChatUITests` | 28 of 28 pass |
+| Three of them again after the last small changes (rows lost in a short, a long and a scene chat) | 3 of 3 pass |
+| The list is never built again (`isRebuilt = true` taken out) | 6 unit and 2 screen tests fail: the chat stays white |
+| It is built again, without what the review of the first version asked for | 7 unit tests and 1 screen test fail, each for its own reason |
+
+`testAJumpTheOldListSwallowedIsMadeAgain` first failed in 3 of 10 runs: the new stack placed the question by a wrong guess.
+The jump is corrected half a second later now, and 10 of 10 runs pass.
+
+Not run on iOS 27 or on a real iPhone at the time of writing. The pull request says what was added later.
 
 ## What it logs
 
