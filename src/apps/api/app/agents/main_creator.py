@@ -1663,6 +1663,16 @@ this message contradicts it or asks for that very thing. Record what the message
 usual."""
 
 
+# KRI-1936: only while a typed "no photos" ask is live. The server keeps that one through a fresh
+# start (`brief.start_fresh_updates`), which the `starts_fresh` paragraph says it withdraws.
+NO_PHOTOS_STANDS_SECTION = """NO PHOTOS STANDS
+The contract holds a live "no photos" requirement (`only_media_kind`). It is the one requirement
+`starts_fresh` does not withdraw: it limits what the video is made of, so it stands until the
+creator lifts it. When the CURRENT USER MESSAGE lifts it ("forget the no-photos thing", "you can
+use my photos again", "fotoğraf kullanabilirsin"), `remove` it as described above, also when
+`starts_fresh` is true. Otherwise leave it as it is."""
+
+
 # KRI-1912: only on the turn that taps a title look. The tap reaches the model as the bare label
 # ("Serif + script"), which it read as a font request it could only half keep.
 PICKED_INTRO_LOOK_SECTION = """PICKED TITLE LOOK
@@ -1745,6 +1755,8 @@ class MainCreatorInput(BaseModel):
     # KRI-1360: this message answers the creator's "Change my request" tap. False => the prompt
     # is byte-identical and the field is left out of input dumps.
     changes_request: bool = Field(default=False, exclude_if=lambda v: not v)
+    # KRI-1936: a typed "no photos" ask is live. False => as `changes_request`.
+    no_photos_stands: bool = Field(default=False, exclude_if=lambda v: not v)
     # KRI-1912: this message is a tap on a title look. False => as `changes_request`.
     picked_intro_look: bool = Field(default=False, exclude_if=lambda v: not v)
     # The runtime asks for this source distinction only when its uploaded-clip resolver can run.
@@ -2086,6 +2098,8 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
             prompt = f"{prompt.rstrip(chr(10))}\n\nSERVER CHECK\n{input.server_note}\n"
         if input.changes_request and input.brief_enabled:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{CHANGED_REQUEST_SECTION}\n"
+        if input.no_photos_stands and input.brief_enabled:
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{NO_PHOTOS_STANDS_SECTION}\n"
         if input.picked_intro_look:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{PICKED_INTRO_LOOK_SECTION}\n"
         if (
