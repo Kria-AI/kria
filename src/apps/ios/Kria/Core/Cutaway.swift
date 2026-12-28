@@ -36,6 +36,9 @@ struct Cutaway: Decodable, Equatable, Sendable, Identifiable {
         enum CodingKeys: String, CodingKey {
             case ideaID = "idea_id", object, action, reason, cueID = "cue_id", cueSoundID = "cue_sound_effect_id"
         }
+
+        /// A joke's card and its sound carry this and the clip's id as `effect_group_id` (`services/punchline.py`).
+        static let groupPrefix = "punchline:"
     }
 
     let id: String

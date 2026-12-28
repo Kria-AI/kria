@@ -2,6 +2,76 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.134.0] - 2026-12-28
+
+### Changed
+- fix(ios): a chat correction's undone clips stay undone in the Editor (KRI-1848) (#2949) <!-- release-pr: 2949 -->
+
+## [0.92.133.0] - 2026-12-28
+
+### Fixed
+- fix(ios): clips that lose the connection while preparing stay with Retry (KRI-1935) (#2953) <!-- release-pr: 2953 -->
+
+## [0.92.132.0] - 2026-12-28
+
+### Changed
+- fix(chat): "no photos" stays through a remake (KRI-1936) (#2954) <!-- release-pr: 2954 -->
+
+## [0.92.131.0] - 2026-12-27
+
+### Changed
+- fix(ios): a chat caption height moves captions that already have a saved height (KRI-1925) (#2944) <!-- release-pr: 2944 -->
+
+## [0.92.130.0] - 2026-12-27
+
+### Changed
+- feat(ios): generated transitions and the Montage loop in the clip panel (KRI-1830, KRI-1831) (#2925) <!-- release-pr: 2925 -->
+
+## [0.92.129.0] - 2026-12-27
+
+### Changed
+- fix(editor-chat): a title added in chat counts as the title afterwards (KRI-1928) (#2947) <!-- release-pr: 2947 -->
+
+## [0.92.128.0] - 2026-12-27
+
+### Fixed
+- fix(api): a Voiceover montage lets the creator delete an added photo (KRI-1771) (#2946) <!-- release-pr: 2946 -->
+
+## [0.92.127.0] - 2026-12-27
+
+### Changed
+- fix(editor-chat): an undo's receipt names every change it took back (KRI-1848) (#2945) <!-- release-pr: 2945 -->
+
+## [0.92.126.0] - 2026-12-27
+
+### Changed
+- test(ios): the editor Save tests no longer crash when they run on their own (KRI-1607) (#2941) <!-- release-pr: 2941 -->
+
+## [0.92.125.0] - 2026-12-27
+
+### Fixed
+- fix(ios): keep the chat's rows at full strength with the keyboard up (KRI-1846) (#2931) <!-- release-pr: 2931 -->
+
+## [0.92.124.0] - 2026-12-27
+
+### Changed
+- feat: editable generated moments and the illustrated intro, switched off (KRI-1828, KRI-1819, KRI-1817, KRI-1741) (#2926) <!-- release-pr: 2926 -->
+
+## [0.92.123.0] - 2026-12-27
+
+### Changed
+- fix(api): the check of a generated transition no longer slows down on a busy machine (KRI-1830) (#2943) <!-- release-pr: 2943 -->
+
+## [0.92.122.0] - 2026-12-27
+
+### Changed
+- feat(ios): ask for a joke clip in Visuals without the chat (KRI-1826) (#2942) <!-- release-pr: 2942 -->
+
+## [0.92.121.0] - 2026-12-27
+
+### Changed
+- fix(ios): a deleted joke clip takes its sound with it (KRI-1826) (#2936) <!-- release-pr: 2936 -->
+
 ## [0.92.120.0] - 2026-12-27
 
 ### Changed

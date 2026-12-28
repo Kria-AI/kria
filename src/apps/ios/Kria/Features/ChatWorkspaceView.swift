@@ -955,6 +955,13 @@ private struct CreationWorkspaceView: View {
         return ids
     }
 
+    /// Uploads the phone calls failed although the transcript shows them as added (KRI-1935). Their tiles are the attached
+    /// clips' already, so nothing may count them as failed.
+    private var failedUploadsAlreadyAdded: Set<UUID> {
+        let failed = Set(uploadRecords.filter { $0.projectID == project.id && $0.uploadFailed == true && $0.uploadCompleted == true }.map(\.id))
+        return failed.isEmpty ? [] : failed.intersection(events.compactMap(ChatTimeline.uploadRecordID))
+    }
+
     private var showsOverlaySets: Bool { capabilities?.overlaySetsEnabled == true }
 
     private var overlaySetEntries: [OverlaySetEntry] {
@@ -1936,6 +1943,14 @@ private struct CreationWorkspaceView: View {
         if overlaySets.openFailed {
             KriaInlineFailure(text: String(localized: "Couldn’t make your overlays.")).accessibilityIdentifier("overlay-open-failed")
         }
+        if sceneSets.openFailed {
+            KriaInlineFailure(text: String(localized: "Couldn’t open scenes. Try again.")).accessibilityIdentifier("scene-open-set-failed")
+        }
+        if let addSceneClip {
+            Button(action: addSceneClip) { Label("Add a scene", systemImage: "sparkles") }
+                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: sceneSets.isOpening))
+                .accessibilityIdentifier("chat-add-scene")
+        }
         if currentProject.status == .ready {
             FinishedEditSuggestionsView(api: model.api, refreshToken: "\(currentProject.serverRevision):\(finishedEditSuggestionRefresh)") {
                 finishedEditSuggestionUpdate += 1
@@ -2644,6 +2659,7 @@ private struct CreationWorkspaceView: View {
             if let loaded = try? await model.api.visuals(itemID: itemID) {
                 photoPool = loaded.assets
                 photoPoolStale = false
+                model.uploads.settleRegistered(loaded.assets, itemID: itemID)
                 for asset in loaded.assets where asset.isChosenPhoto && photoAnchorsByProject[project.id.uuidString]?[asset.id] == nil
                     && model.uploads.montagePhotoAnchors[project.id.uuidString]?[asset.id] == nil {
                     nextLocalOrder += 1
@@ -2963,6 +2979,9 @@ private struct CreationWorkspaceView: View {
         .onReceive(model.uploads.$inFlight) { uploadInFlight = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$photoSelections) { photoSelections = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$failures) { uploadFailures = $0 }
+        .onChange(of: failedUploadsAlreadyAdded, initial: true) { _, added in
+            if !added.isEmpty { Task { await model.uploads.settleAttached(added) } }
+        }
     }
 
     /// The second half of the chat's chain (see `chatBase`).
@@ -3005,6 +3024,7 @@ private struct CreationWorkspaceView: View {
         // the way and still has its record (Retry). Neither may block Send.
         // KRI-1840: `full` = a file the phone had no room for (Retry).
         // KRI-1916: `unresumable` = with `KRIA_CHAT_PARTIAL_UPLOADS`, the last of three failed uploads cannot be resumed.
+        // KRI-1935: `states` = no fixture failure, only the list of picked files below.
         .task(id: project.id) {
             switch ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] {
             case "1":
@@ -3023,7 +3043,7 @@ private struct CreationWorkspaceView: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] == "unresumable" {
+            if ["unresumable", "states"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"]) {
                 Text(verbatim: "Upload states")
                     .font(.system(size: 1))
                     .frame(width: 1, height: 1)
@@ -3832,6 +3852,22 @@ private struct CreationWorkspaceView: View {
         sceneSets.reconcile(sceneSetEntries.map(\.set))
     }
 
+    /// KRI-1741: a Montage gets no scene ideas (nobody speaks in it), so the creator asks. Offered only where the server
+    /// takes a scene as a clip of this edit, and not while a set is still being answered or made.
+    private var addSceneClip: (() -> Void)? {
+        guard showsSceneSets, currentProject.status == .ready, !isThinking, editorSession.loadState == .loaded,
+              editorSession.document.capabilities["scene_clips"]?.editable == true,
+              !sceneSetEntries.contains(where: { entry in
+                  let set = sceneSets.shown(entry.set)
+                  return set.isMaking || (set.phase == .ideas && askFold.standing(entry.id, set.id) == .open)
+              }) else { return nil }
+        return {
+            configureSceneSets()
+            scrollRequest += 1
+            sceneSets.openNew()
+        }
+    }
+
     private func loadCutaways() async {
         guard let cutawayItemID else { return }
         // `self` would keep the whole chat: it holds `cutaways`.
@@ -3845,7 +3881,7 @@ private struct CreationWorkspaceView: View {
         let set = sceneSets.shown(entry.set)
         if let phase = set.askPhase(standing: askFold.standing(entry.id, set.id), isSending: sceneSets.isSending(set.id),
                                     failure: sceneSets.failure(for: set.id)) {
-            SceneSetRow(current: set, phase: phase, coordinator: sceneSets, open: { scene in
+            SceneSetRow(current: set, phase: phase, coordinator: sceneSets, isMontage: selectedFormat == .montage, open: { scene in
                 editorSession.sceneToOpen = scene
                 openEditor()
             }, revealEditor: { scrollRequest += 1 })

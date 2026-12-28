@@ -235,7 +235,7 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: error)
             return
         }
-        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? ChatCaptionMoveFixture.respond(served) ?? PerfFixture.respond(served) {
+        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? SceneClipUITestFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? ChatCaptionMoveFixture.respond(served) ?? PerfFixture.respond(served) {
             guard let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: perf.status, httpVersion: nil, headerFields: perf.headers.merging(["Content-Type": "application/json"]) { first, _ in first }) else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -316,7 +316,7 @@ enum DeltaCarryFixture {
         var request = original
         request.url = components.url
         request.httpMethod = "GET"
-        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? ChatCaptionMoveFixture.respond(request) ?? PerfFixture.respond(request))
+        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? SceneClipUITestFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? ChatCaptionMoveFixture.respond(request) ?? PerfFixture.respond(request))
             .map { ($0.status, $0.data) } ?? CreationChatFixture.shared.respond(request)
         guard let answer, answer.0 == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: answer.1)
@@ -362,7 +362,20 @@ final class CreationChatFixture: @unchecked Sendable {
     static let shared = CreationChatFixture()
     /// `KRIA_CHAT_UPLOADS_LAND=1` (KRI-1351): picked footage uploads and attaches instead of failing offline.
     static var uploadsLand: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_UPLOADS_LAND"] == "1" }
-    private static var partialUploads: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_PARTIAL_UPLOADS"] == "1" }
+    /// `KRIA_CHAT_PARTIAL_UPLOADS`: which uploads, in the order they were reserved, fail until they are retried by hand.
+    /// `1` is every one from the fourth on; otherwise a list ("3,4,6", or empty for none). An upload is named after its
+    /// client upload ID.
+    private static var partialUploads: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_PARTIAL_UPLOADS"] != nil }
+    private static func uploadFails(_ index: Int) -> Bool {
+        ProcessInfo.processInfo.environment["KRIA_CHAT_PARTIAL_UPLOADS"] == "1" ? index >= 3 : isListed(index, in: "KRIA_CHAT_PARTIAL_UPLOADS")
+    }
+    private static func isListed(_ index: Int, in variable: String) -> Bool {
+        ProcessInfo.processInfo.environment[variable]?.split(separator: ",").contains { Int($0) == index } == true
+    }
+    /// KRI-1935 `KRIA_CHAT_LOST_RESERVES`: the connection drops on the first reservation of these uploads.
+    private var reservedUploads: [String] = []
+    /// KRI-1935 `KRIA_CHAT_LOST_ATTACH_ANSWERS`: these clips are added, but the phone never gets the answer.
+    private var attachKeys: [String] = []
     private var partialUploadIDs: [String] = []
     private var partialUploadAttempts: [String: Int] = [:]
     private let lock = NSLock()
@@ -697,7 +710,7 @@ final class CreationChatFixture: @unchecked Sendable {
         if let reply = rerecordRespond(request, path: path, body: body) { return reply }
         if Self.uploadsLand, request.url?.host == "fixture.invalid", request.httpMethod == "PUT" {
             if Self.partialUploads, let id = request.url?.lastPathComponent,
-               let index = partialUploadIDs.firstIndex(of: id), index >= 3 {
+               let index = partialUploadIDs.firstIndex(of: id), Self.uploadFails(index) {
                 partialUploadAttempts[id, default: 0] += 1
                 if partialUploadAttempts[id, default: 0] <= 2 { return nil }
             }
@@ -1207,6 +1220,10 @@ final class CreationChatFixture: @unchecked Sendable {
         // real server, one `media_added` per file, so the pending rows turn into the media strip.
         if Self.uploadsLand, parts.count == 3, parts[2] == "upload-urls", request.httpMethod == "POST" {
             let files = body["files"] as? [[String: Any]] ?? []
+            if let upload = files.first?["client_upload_id"] as? String, !reservedUploads.contains(upload) {
+                reservedUploads.append(upload)
+                if Self.isListed(reservedUploads.count - 1, in: "KRIA_CHAT_LOST_RESERVES") { return nil }
+            }
             let reservations = files.map { file -> [String: Any] in
                 let isProxy = (file["upload_contract"] as? [String: Any])?["purpose"] as? String == "analysis_proxy"
                 let clientID = file["client_upload_id"] as? String
@@ -1221,7 +1238,9 @@ final class CreationChatFixture: @unchecked Sendable {
         }
         if Self.uploadsLand, parts.count == 3, parts[2] == "media", request.httpMethod == "POST" {
             let key = body["client_event_id"] as? String
-            if let key, events.contains(where: { $0["client_event_id"] as? String == key }) { return response(thread) }
+            if let key, !attachKeys.contains(key) { attachKeys.append(key) }
+            let answerIsLost = attachKeys.firstIndex { $0 == key }.map { Self.isListed($0, in: "KRIA_CHAT_LOST_ATTACH_ANSWERS") } == true
+            if let key, events.contains(where: { $0["client_event_id"] as? String == key }) { return answerIsLost ? nil : response(thread) }
             guard (body["expected_revision"] as? Int) == revision else { return response(["detail": "Creation thread changed"], status: 409) }
             var media = state["media"] as? [[String: Any]] ?? []
             let incoming = (body["media"] as? [[String: Any]] ?? []).map { item -> [String: Any] in
@@ -1232,7 +1251,7 @@ final class CreationChatFixture: @unchecked Sendable {
             state["media"] = media
             append("media_added", role: "user", payload: ["media": incoming, "media_count": media.count], clientEventID: key)
             thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
-            return response(thread)
+            return answerIsLost ? nil : response(thread)
         }
         // KRI-580: the song's filming range. Mirrors the server: both ends null clears it, otherwise both are set,
         // at least 5 s apart, and an end past the song is clamped to the song (90 s here).
