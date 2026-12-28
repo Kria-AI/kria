@@ -3570,8 +3570,15 @@ def _answers_only_scenes(response: Any) -> bool:
 
 
 def _caption_scope(snapshot: dict, requirements: Sequence[BriefRequirement]) -> dict:
-    """Restrict a caption-only turn to the original videos named in this message."""
+    """Restrict a turn that adds captions from spoken lines to the videos named in this message.
+
+    KRI-1956: "captions on" is also how "move the captions" is filed. A message that can be about
+    captions already on the video (her song's words, lines added earlier) keeps every tool: it
+    names no clip, asks for a look, or no clip has a spoken line to add.
+    """
+    from app.kria.caption_look_ask import caption_look_ask
     from app.kria.route_capabilities._lines import asks_captions_on
+    from app.kria.spoken_text_ask import is_spoken_text_bar
 
     if (
         "montage_captions" not in snapshot
@@ -3580,6 +3587,15 @@ def _caption_scope(snapshot: dict, requirements: Sequence[BriefRequirement]) -> 
     ):
         return snapshot
     media = sorted({req.scope[5:] for req in requirements if req.scope.startswith("clip:")})
+    captioned = "captions" in snapshot or any(
+        is_spoken_text_bar(bar) for bar in snapshot.get("text_bars") or []
+    )
+    if captioned and (
+        not media
+        or not snapshot["montage_captions"]
+        or any(caption_look_ask(req) is not None for req in requirements)
+    ):
+        return snapshot
     choices = {
         key: line
         for key, line in snapshot["montage_captions"].items()

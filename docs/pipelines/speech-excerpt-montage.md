@@ -96,6 +96,10 @@ The server checks each ID against the current cut and source again before stagin
 If a named video has no complete line, chat asks for another clip. A caption request leaves
 existing text, picture cuts, sound, and duration alone. **Undo** removes the additions together.
 
+"Captions on" is also how "move the captions" is filed. When the video already has captions, a
+message that names no clip, asks for a look, or comes when no clip has a spoken line keeps every
+editor tool (`_caption_scope`, KRI-1956), so the words of the creator's own song can be moved.
+
 ## Asking instead of failing
 
 `needs_creator` becomes `SpeechMontageClarification` (an `UnsupportedPhonePlan`); the dispatcher
