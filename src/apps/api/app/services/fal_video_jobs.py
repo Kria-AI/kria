@@ -48,7 +48,7 @@ from app.models import (
 )
 from app.pipeline.canvas import LANDSCAPE, PORTRAIT
 from app.pipeline.generated_clip import UnusableClip, check_provider_clip, make_phone_copy
-from app.services import fal_transport
+from app.services import fal_transport, transition_checks
 from app.services.ai_cost_control import (
     PaidCallRequest,
     close_paid_call,
@@ -866,9 +866,12 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
         if not has_room_sync(db, item_id):
             raise VisualsFull()
     copy = original.with_name("copy.mp4")
+    # KRI-1827: an effect on a cut needs a copy of an exact length (`cut_effects.boundary_frames`).
+    frames = (operation.request_metadata.get("effect_group") or {}).get("frames")
     canvas = _CANVASES[operation.request_metadata["payload"]["aspect_ratio"]]
-    make_phone_copy(original, copy, canvas)
+    make_phone_copy(original, copy, canvas, **({"frames": frames} if frames else {}))
     video = inspect_full_screen_video(copy, canvas)
+    looked_at = transition_checks.inspection(operation, original, copy)
     copy_path = scene_video_path(owner_id, item_id, operation.id, video.sha256)
     original_path = f"{_folder(operation)}original-{operation.original_sha256}.mp4"
     store_verified_video(original, original_path, sha256=operation.original_sha256)
@@ -887,6 +890,7 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
         add_scene_visual(db, operation, video, metadata, prompt="", title=quote, cutaway=True)
         operation.original_path = original_path
         operation.pending_content = None
+        operation.request_metadata = {**operation.request_metadata, **looked_at}
         transition(operation, "ready")
         asset_id = operation.asset_id
         db.commit()

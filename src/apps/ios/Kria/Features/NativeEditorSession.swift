@@ -273,6 +273,11 @@ enum EditorOpenIntent { case warm, open }
     /// A non-blocking, self-dismissing note that the editor moved to the latest version.
     @Published private(set) var convergeNotice: String?
     private var convergeNoticeTask: Task<Void, Never>?
+    /// KRI-1769: why a video card's Timing did not get longer (its trim leaves less than the shortest clip); the card
+    /// it is about, and a self-dismissing timer. Cleared by the next Timing change that applies.
+    @Published private(set) var mediaOverlayTimingMessage: String?
+    @Published private(set) var mediaOverlayTimingMessageID: String?
+    private var mediaOverlayTimingMessageTask: Task<Void, Never>?
     /// Where a converge lands. A parameter of the call, never session state: nothing waits on it.
     private struct ConvergeTarget {
         /// The document the creator's unsaved edits were made against.
@@ -586,7 +591,9 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
-    @Published private(set) var scrubPreviewFrame: UIImage?
+    @Published private(set) var scrubPreviewFrame: UIImage? {
+        didSet { if scrubPreviewFrame != nil { releasePictureBeforeSwap() } }
+    }
     private(set) var scrubPreviewTime: TimeInterval?
     /// The exact still for a seek or a released drag, at full preview size; it also acknowledges a pending edit.
     private var scrubFrameGenerator: AVAssetImageGenerator?
@@ -841,6 +848,7 @@ enum EditorOpenIntent { case warm, open }
         guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner else { return }
         // Offline is the case disk-first exists for: a read the server could not answer, or a converge a gesture held
         // off, tries again on the refresh backoff until it lands or the session moves on.
+        var settled = false
         for delay in [Duration.zero] + refreshRetryDelays {
             if delay > .zero {
                 try? await Task.sleep(for: delay)
@@ -858,10 +866,12 @@ enum EditorOpenIntent { case warm, open }
                 case .cancelled, .appGate, .targetLost, .runtimeUnavailable: return
                 }
             case .deferred: continue
-            case .reloaded, .replaced, .alreadyTried, .superseded: break
+            case .reloaded, .replaced, .alreadyTried, .superseded: settled = true
             }
             break
         }
+        // Still unanswered after the last wait. The refresh schedule goes on, and the connection coming back runs it at once.
+        if !settled, editorOperationIdentity == identity, api.mediaLibraryOwner == owner { scheduleRefreshRetry(retryAfter: nil) }
         // A snapshot's signed source URL may have expired; a fresh pool builds the preview.
         guard api.mediaLibraryOwner == owner, loadState == .loaded, sourcePreviewState.isFailure else { return }
         await prepareSourcePreview()
@@ -933,6 +943,8 @@ enum EditorOpenIntent { case warm, open }
         didSet { timelineClipsCache = nil }
     }
     /// Narrated footage slows to fill its voiceover step (`timelineClips`).
+    /// She speaks to the camera, which a joke clip needs (KRI-1826): the server's `is_phone_subtitled_editor_variant`.
+    var isTalkingEdit: Bool { rendersOnDevice && previewVariant["resolved_archetype"] == .string("subtitled") }
     private var usesNarratedSourceFit: Bool { previewVariant["resolved_archetype"] == .string("narrated") }
     var speechCleanupRemovedSpans: [(start: Double, end: Double)] {
         NativePhoneTalkingSource.removedSpans(variant: previewVariant)
@@ -1779,6 +1791,7 @@ enum EditorOpenIntent { case warm, open }
     /// are the chat's, which the server already holds in its draft head, so
     /// they need no editor-commit before the next chat message.
     private var chatStagedDocument: EditorDocument?
+    private var cutEffectReading = CutEffectReading()
     private var chatStagedSections: Set<EditorSection> = []
     /// A submitted manual edit is not chat-owned merely because a reply echoes it.
     private var chatStagedHasNoManualBase = false
@@ -1803,7 +1816,84 @@ enum EditorOpenIntent { case warm, open }
     /// best-effort (it retries internally and never throws), so it can never block a send.
     func exportEditorStateSyncingDraft(maxBytes: Int? = nil) async -> EditorStateRequest? {
         await synchronizePromptRevision()
+        guard await storeEffectGroups() else { return nil }
         return exportEditorState(maxBytes: maxBytes)
+    }
+
+    /// KRI-1817: a turn takes the generated moments of the draft head, never the phone's, so an edit that changed them
+    /// here (an Undo) is written there first. False when it could not be: the caller then saves before it sends.
+    private func storeEffectGroups() async -> Bool {
+        guard conversationRuntimeVersion == 2, loadState == .loaded, !isSaving, let groups = document.effectGroups,
+              let api, let threadID else { return true }
+        let identity = editorOperationIdentity
+        guard let head = try? await api.draft(threadID: threadID) else { return groups == cleanDocument.effectGroups }
+        let standing = (head.headCurrent == false ? nil : head.effectGroups) ?? cleanDocument.effectGroups
+        guard groups != standing ?? [] else { return true }
+        guard head.headCurrent != false, let stored = try? await api.writeDraft(threadID: threadID,
+            snapshot: head.snapshot(withEffectGroups: groups), expectedRevision: head.draftRevision, etag: head.etag) else { return false }
+        guard editorOperationIdentity == identity else { return false }
+        if document.effectGroups == groups { document.effectGroups = stored.effectGroups }
+        appliedChatDraftRevision = stored.draftRevision
+        refreshDirtyState()
+        return true
+    }
+
+    /// KRI-1819: what changes one part of a moment writes the draft, so the lanes a moment has rows in are stored there
+    /// first when they are not what the draft holds: an unsaved edit, or an Undo of a change the draft still has. Nothing
+    /// is saved or rendered. False when it could not be.
+    func storeMomentLanes() async -> Bool {
+        await synchronizePromptRevision()
+        guard conversationRuntimeVersion == 2, loadState == .loaded, !isSaving, let api, let threadID else { return false }
+        let identity = editorOperationIdentity
+        let held = chatStagedDocument ?? cleanDocument
+        let sent = document
+        let lanes = [EditorSection.text, .mediaOverlays, .soundEffects, .effectGroups].filter { !lanesEqual($0, sent, held) }
+        guard !lanes.isEmpty else { return true }
+        guard let head = try? await api.draft(threadID: threadID), head.headCurrent != false,
+              let stored = try? await api.writeDraft(threadID: threadID,
+                snapshot: head.snapshot(with: Dictionary(uniqueKeysWithValues: lanes.map { ($0.wireKey, sent.snapshot(for: $0) ?? .array([])) })),
+                expectedRevision: head.draftRevision, etag: head.etag), editorOperationIdentity == identity else { return false }
+        appliedChatDraftRevision = stored.draftRevision
+        chatStagedDocument = sent
+        chatStagedSections = changedSections
+        return true
+    }
+
+    /// KRI-1828: the intro ends on the first clip and shares its lanes with it, so an unsaved change of the clips or the
+    /// visuals is saved first. Anything else goes into the draft, as for a moment. False when it could not be.
+    func storeForIntro() async -> Bool {
+        let held = chatStagedDocument ?? cleanDocument
+        guard [EditorSection.timeline, .visualBlocks].contains(where: { !lanesEqual($0, document, held) }) else { return await storeMomentLanes() }
+        await save()
+        return !hasUnsavedChanges
+    }
+
+    /// KRI-1828: her own videos in this edit, for the first picture of an intro. A generated clip is not one of them.
+    var introSources: [IllustratedIntroSource] {
+        let generated = Set(document.clips.filter(\.isSceneClip).map(\.clipIndex))
+        return (sourcePool?.clips ?? []).compactMap { clip in
+            guard let source = clip.nativeSource, clip.kind != "image", !generated.contains(clip.clipIndex),
+                  let resolved = resolvedSources?[clip.clipIndex], let length = resolved.asset.duration, length > 0 else { return nil }
+            return IllustratedIntroSource(mediaID: source.mediaID, url: resolved.url, duration: length)
+        }
+    }
+
+    /// The server refused the moments as sent: its own are taken, in Undo and Redo too, so the next Save goes through.
+    private func adoptServerEffectGroups() async {
+        guard let api, let jobID, let variantKey else { return }
+        let identity = editorOperationIdentity
+        guard let variant = try? await api.editorVariant(jobID: jobID, variantID: variantKey) else { return }
+        var head: DraftSnapshot?
+        if conversationRuntimeVersion == 2, let threadID { head = try? await api.draft(threadID: threadID) }
+        guard editorOperationIdentity == identity else { return }
+        let saved = EditorDocument(snapshot: variant).effectGroups
+        let groups = (head?.headCurrent == false ? nil : head?.effectGroups) ?? saved
+        func taking(_ value: EditorDocument) -> EditorDocument { var next = value; next.effectGroups = groups; return next }
+        cleanDocument.effectGroups = saved
+        document = taking(document)
+        undoStack = undoStack.map(taking); redoStack = redoStack.map(taking)
+        mapOpenBaselines(taking)
+        refreshDirtyState()
     }
 
     /// The editor's current UNSAVED state for a chat turn, or nil when it cannot be
@@ -1824,6 +1914,8 @@ enum EditorOpenIntent { case warm, open }
         // Save-only: the server rejects these on a turn's editor state.
         lanes.guidedRevisionNumber = nil; lanes.guidedRevision = nil
         lanes.acceptedSuggestionIDs = nil; lanes.copilotReceiptIDs = []; lanes.retryGuidedRevision = false
+        // Never read from here: `storeEffectGroups` put them in the draft.
+        lanes.effectGroups = .omitted
         let request = EditorStateRequest(baseGeneration: generation, clientStateID: UUID().uuidString,
             draftRevision: appliedChatDraftRevision, lanes: lanes)
         if let maxBytes, let encoded = try? JSONEncoder().encode(request), encoded.count > maxBytes {
@@ -1849,12 +1941,15 @@ enum EditorOpenIntent { case warm, open }
     /// Only an echoed, lifetime-scoped submitted state proves the chat's base. Without one the clean document is
     /// the base; the creator's edits and the chat's both land, the chat's winning any overlap.
     private func mergeChatDraft(_ staged: (document: EditorDocument, sections: Set<EditorSection>),
-                                submitted: SubmittedEditorState?, revision: Int) {
+                                restored: Set<EditorSection>, submitted: SubmittedEditorState?, revision: Int) {
         let proven = submitted.flatMap {
             $0.identity == editorOperationIdentity && $0.owner == api?.mediaLibraryOwner && $0.clean == cleanDocument ? $0 : nil
         }
         // A chat-only editor already holds the earlier draft, which a reused submitted state predates.
-        let base = hasOnlyChatStagedChanges ? document : (proven?.document ?? cleanDocument)
+        var base = hasOnlyChatStagedChanges ? document : (proven?.document ?? cleanDocument)
+        // KRI-1848: a lane this head put back brings no change to merge, so it stays as the editor shows it: the saved
+        // value, or the creator's own edit since. The state the turn was sent with still holds the undone edit.
+        for section in restored { copy(section, from: document, into: &base) }
         var latest = base
         for section in staged.sections { copy(section, from: staged.document, into: &latest) }
         // Chat changes authored fields; rendered authority remains the current one.
@@ -1928,6 +2023,27 @@ enum EditorOpenIntent { case warm, open }
     /// Past it the picture offers Retry. Internal so tests can shorten it.
     var retainedPreviewPreparationBound: Duration = .seconds(8)
     private var retainedPreviewPreparationTask: Task<Void, Never>?
+    /// What the canvas showed when a rebuilt video took it over. It stays up until that video has a picture of its own,
+    /// so an edit never leaves the canvas black (KRI-1927). Only while "Preparing preview…" says a new one is coming.
+    enum PictureBeforeSwap {
+        case still(UIImage)
+        /// Paused at the swap. It keeps its item until the new picture is there; without it its layer is empty.
+        case video(AVPlayer)
+        /// No picture yet: the loading surface.
+        case loading
+
+        var still: UIImage? { if case .still(let image) = self { image } else { nil } }
+        var video: AVPlayer? { if case .video(let player) = self { player } else { nil } }
+        var isLoading: Bool { if case .loading = self { true } else { false } }
+    }
+    private struct HeldPicture {
+        let picture: PictureBeforeSwap
+        let incoming: AVPlayerItem
+        // Keeps the old video's providers alive for as long as its frame is shown.
+        let composition: LivePreviewComposition?
+    }
+    @Published private var heldPicture: HeldPicture?
+    var pictureBeforeSwap: PictureBeforeSwap? { isPreparingCurrentPreview ? heldPicture?.picture : nil }
     /// What warming the live item left behind. From the moment the warm-up builds `player` on the item, that player
     /// is the only one that may ever hold it: AVFoundation detaches an item from its player asynchronously, so giving
     /// the same item to a new `AVPlayer` right after `replaceCurrentItem(with: nil)` throws "cannot be associated
@@ -2021,6 +2137,38 @@ enum EditorOpenIntent { case warm, open }
         }
         retainedPreview = nil
         previousPreviewStatus = nil
+        releasePictureBeforeSwap()
+    }
+    /// Call right before `item` replaces the video on screen, while the canvas still shows what it is about to lose.
+    private func holdPictureBeforeSwap(to item: AVPlayerItem) {
+        guard previewPresentationActive, retainedPreview == nil else { return releasePictureBeforeSwap() }
+        let before: HeldPicture
+        if !canPlayCanvasVideo {
+            before = HeldPicture(picture: .loading, incoming: item, composition: nil)
+        } else if let heldPicture {
+            // The video of the edit before this one never got to show anything: the picture is still the older one.
+            before = HeldPicture(picture: heldPicture.picture, incoming: item, composition: heldPicture.composition)
+        } else if let scrubPreviewFrame {
+            before = HeldPicture(picture: .still(scrubPreviewFrame), incoming: item, composition: nil)
+        } else if let player {
+            before = HeldPicture(picture: .video(player), incoming: item, composition: sourcePreview)
+        } else { return }
+        if before.picture.isLoading { releasePictureBeforeSwap() }
+        heldPicture = before
+    }
+    private func releasePictureBeforeSwap() {
+        guard let held = heldPicture else { return }
+        heldPicture = nil
+        if let old = held.picture.video, old !== player { old.replaceCurrentItem(with: nil) }
+    }
+    /// A video that plays is not kept under an old picture, whatever its edit still waits for.
+    private func releasePictureBeforeSwap(ifPlayingAfter delay: Duration) {
+        guard let incoming = heldPicture?.incoming else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, self.heldPicture?.incoming === incoming, (self.player?.rate ?? 0) != 0 else { return }
+            self.releasePictureBeforeSwap()
+        }
     }
     func retainAdmittedPreview(throughSave: Bool = false) {
         guard retainedPreview == nil, sourcePreviewSettled, let admittedPreview,
@@ -2086,6 +2234,7 @@ enum EditorOpenIntent { case warm, open }
         guard previewWork.end(ticket) else { return }
         sourcePreview?.cancelPendingPlaybackFrame()
         awaitedPreviewFrame = nil
+        releasePictureBeforeSwap()
         previewResumeIntent = nil
         if retainedPreview != nil { previousPreviewStatus = .cancelled }
     }
@@ -2107,6 +2256,8 @@ enum EditorOpenIntent { case warm, open }
             // A swap's report stays on offer until a frame of the new video is accepted with it.
             return !pending.isSwap || awaitedPreviewFrame == nil
         }
+        // Superseded by another edit before it was accepted, yet it plays and its own layer has drawn.
+        if layerStartedEmpty, shownPlayer === player { releasePictureBeforeSwap(ifPlayingAfter: Self.playedFrameSettle) }
         return admitPreviewFrame(player: shownPlayer, ticket: ticket)
     }
     @discardableResult private func admitPreviewFrame(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?) -> Bool {
@@ -2159,6 +2310,7 @@ enum EditorOpenIntent { case warm, open }
     private func awaitFrameOfSwap(_ ticket: NativeEditorPreviewWork, item: AVPlayerItem, replacing outgoing: AVPlayer?, playing: Bool = false) {
         guard outgoing != nil, let player, let composition = item.videoComposition else { return }
         awaitedPreviewFrame = AwaitedPreviewFrame(ticket: ticket, player: player, item: item, composition: composition, isSwap: true)
+        if playing { releasePictureBeforeSwap(ifPlayingAfter: Self.retainedPreviewBound) }
         if playing, !observeAwaitedPlaybackFrame(ticket) { stopWaitingForSwapFrame(ticket) }
     }
     /// While playing, the awaited frame is one the item's own compositor drew. False when it cannot say so.
@@ -2234,6 +2386,11 @@ enum EditorOpenIntent { case warm, open }
     /// editor loaded and the creator's edit is still there to save.
     private func endEditorLoad() {
         isSaving = false; isLoadingEditor = false
+        // An open replays what it held off by itself (`openOrWarm`).
+        if syncDroppedByOpen, openFlight == nil, loadState == .loaded {
+            syncDroppedByOpen = false
+            scheduleRefreshRetry(retryAfter: nil)
+        }
         guard saveRequestedDuringLoad else {
             recoverPublishedPreviewIfNeeded()
             return
@@ -2679,6 +2836,8 @@ enum EditorOpenIntent { case warm, open }
         var recordedUndo = false
         /// KRI-1790: an edge of a video card whose kind her Visuals have not answered yet; it moves nothing meanwhile.
         var waitingForSceneKind = false
+        /// KRI-1769: the edge asks for more than its source has left, and nothing of the drag applies; said when it ends.
+        var refusedBySource = false
     }
 
     init(
@@ -2921,6 +3080,7 @@ enum EditorOpenIntent { case warm, open }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-delayed-source") { loadState = .loading }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-layout") {
             previewVariant = NativeEditorUITestFixtures.montageLayoutVariant
+            if CutEffectUITestFixture.isEnabled { rendersOnDevice = true }
             if ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] == "1" {
                 jobID = draft.projectID
                 // The bundled opening video is only a placeholder. It never
@@ -3515,7 +3675,22 @@ enum EditorOpenIntent { case warm, open }
     /// after a manual edit never replaces it: the newer version becomes the base
     /// and the creator's unsaved lanes are replayed on top (KRI-935).
     private static let stagingLog = Logger(subsystem: "com.kria.app", category: "chat-staging")
-    private var syncNeedsRetry = false
+
+    /// What became of one read of the chat's draft. Every way out names one, so an answer nobody used is read again: a
+    /// chat edit whose one read was cut short, or arrived mid-save, used to stay hidden until the project was reopened.
+    private enum PromptSyncOutcome {
+        /// The answer was used, or there is nothing to read.
+        case settled
+        /// A newer sync, load or account owns the session now and reads for itself.
+        case superseded
+        /// The saved video changed under the read: read again at once.
+        case readAgain
+        /// The editor could not take the answer now (a save, a gesture, text being typed) or the read was cancelled:
+        /// read again on the retry schedule.
+        case deferred
+        /// The read failed, and `handleRefreshFailure` decided whether to try again.
+        case failed
+    }
 
     /// `carriedDraft`: the draft head the chat's delta already carried (KRI-1682), read instead of `GET .../draft` on
     /// the first attempt; a retry reads again.
@@ -3525,31 +3700,40 @@ enum EditorOpenIntent { case warm, open }
 
     private func synchronizePromptRevision(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async {
         guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return }
-        // The open holds the session until its preview is built; runPromptRevisionSync would drop this, so remember it.
-        if openFlight != nil, isSaving || loadState != .loaded { syncDroppedByOpen = true }
+        // A load holds the session until its preview is built, and may have read the draft before this edit; remember it.
+        if openFlight != nil || isLoadingEditor, isSaving || loadState != .loaded { syncDroppedByOpen = true }
         // A concurrent save/hydration can change the clean baseline while this
         // suspends; retain the initiating account through every baseline retry.
         for attempt in 0..<3 {
-            syncNeedsRetry = false
-            await runPromptRevisionSync(identity: identity, owner: owner, carriedDraft: attempt == 0 ? carriedDraft : nil)
-            guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner, syncNeedsRetry, !Task.isCancelled else { return }
-            Self.stagingLog.debug("sync retry attempt=\(attempt + 1, privacy: .public)")
+            let outcome = await runPromptRevisionSync(identity: identity, owner: owner, carriedDraft: attempt == 0 ? carriedDraft : nil)
+            guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return }
+            switch outcome {
+            case .settled, .superseded, .failed: return
+            case .deferred: break
+            case .readAgain:
+                guard !Task.isCancelled else { break }
+                Self.stagingLog.debug("sync retry attempt=\(attempt + 1, privacy: .public)")
+                continue
+            }
+            break
         }
+        Self.stagingLog.debug("sync deferred: reading again shortly")
+        scheduleRefreshRetry(retryAfter: nil)
     }
 
-    private func runPromptRevisionSync(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async {
-        guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return }
-        if isSaving, loadState == .loaded, !promptSyncStopped,
-           refreshSync == .reconnecting || isRunningRefreshRetry {
-            // A retry that lands mid-save would otherwise be dropped and leave the
-            // offline hint up with nothing scheduled to clear it: try again shortly.
-            scheduleRefreshRetry(retryAfter: nil)
-            return
-        }
-        guard loadState == .loaded, !isSaving, !promptSyncStopped, let api, let threadID else { return }
+    private func runPromptRevisionSync(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async -> PromptSyncOutcome {
+        guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
+        // Nothing loaded to sync: a load reads the draft itself.
+        guard loadState == .loaded, !promptSyncStopped, let api, let threadID else { return .settled }
+        guard !isSaving else { return .deferred }
         promptRefreshSequence &+= 1
         let sequence = promptRefreshSequence
         let baseline = cleanDocument
+        /// Why the answer that just arrived can no longer be used, nil while it can.
+        func lost() -> PromptSyncOutcome? {
+            guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence else { return .superseded }
+            return Task.isCancelled ? .deferred : nil
+        }
         do {
             let snapshot: DraftSnapshot
             let variant: [String: JSONValue]?
@@ -3557,7 +3741,7 @@ enum EditorOpenIntent { case warm, open }
                 // Legacy conversations have no runtime-v2 draft endpoint.
                 // Read the same rendered authority used when opening this editor.
                 let latest = try? await api.project(threadID: threadID)
-                guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, !Task.isCancelled else { return }
+                if let lost = lost() { return lost }
                 let targetJob: UUID
                 let targetVariant: String
                 let targetItem: String
@@ -3568,20 +3752,20 @@ enum EditorOpenIntent { case warm, open }
                     // is not seeded) is a normal moment, not an error: keep the
                     // loaded edit and wait for the next event.
                     guard let activeJob = latest.activeJobID.flatMap(UUID.init(uuidString:)),
-                          let activeItem = latest.activePlanItemID else { return }
+                          let activeItem = latest.activePlanItemID else { return .settled }
                     let variants = latest.job?.variants ?? []
                     let selected = latest.state?["selected_variant_id"]?.stringValue
                         ?? (variants.count == 1 ? variants.first?.variantID : nil)
-                    guard let selected, variants.contains(where: { $0.variantID == selected }) else { return }
+                    guard let selected, variants.contains(where: { $0.variantID == selected }) else { return .settled }
                     targetJob = activeJob; targetVariant = selected; targetItem = activeItem
                 } else {
                     // An unavailable projection can only reuse the complete
                     // currently loaded target; never mix old and new IDs.
-                    guard let jobID, let variantKey, let itemID else { return }
+                    guard let jobID, let variantKey, let itemID else { return .settled }
                     targetJob = jobID; targetVariant = variantKey; targetItem = itemID
                 }
                 let current = try await api.editorVariant(jobID: targetJob, variantID: targetVariant)
-                guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, !Task.isCancelled else { return }
+                if let lost = lost() { return lost }
                 noteRefreshReadSucceeded()
                 variant = current
                 snapshot = DraftSnapshot(
@@ -3591,13 +3775,13 @@ enum EditorOpenIntent { case warm, open }
                     snapshot: [:], canUndo: false, createdAt: .now)
             } else {
                 if let carriedDraft { snapshot = carriedDraft } else { snapshot = try await api.draft(threadID: threadID) }
-                guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, !Task.isCancelled else { return }
+                if let lost = lost() { return lost }
                 if let targetJob = snapshot.baseJobID.flatMap(UUID.init) {
                     variant = try await api.editorVariant(jobID: targetJob, variantID: snapshot.variantKey)
                 } else { variant = nil }
                 // Only a complete read proves the path works: a draft read followed by a failing
                 // variant read must not reset the streak, or a persistent conflict retries forever.
-                guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, !Task.isCancelled else { return }
+                if let lost = lost() { return lost }
                 noteRefreshReadSucceeded()
             }
             let nextJobID = snapshot.baseJobID.flatMap(UUID.init)
@@ -3607,11 +3791,11 @@ enum EditorOpenIntent { case warm, open }
             // A different job needs its video reloaded: adoptLatestJob owns that.
             if conversationRuntimeVersion == 2, nextJobID != jobID {
                 await adoptActiveJobFromThread(api: api, threadID: threadID)
-                return
+                return .settled
             }
             if conversationRuntimeVersion == 1, sameTarget, nextDraft.serverSnapshot == legacyPromptSnapshot,
                sequence == promptRefreshSequence, cleanDocument == baseline, !Task.isCancelled {
-                return
+                return .settled
             }
             let nextDocument = EditorDocument(snapshot: Self.snapshotPreservingClipMetadata(nextDraft))
             // A runtime-v2 chat turn parks its editor edit in the draft head
@@ -3626,23 +3810,23 @@ enum EditorOpenIntent { case warm, open }
             if hasUnsavedChanges, staged?.document.mediaOverlays.contains(where: sceneKindUnknown) == true {
                 await refreshVisualLibrary(quiet: true)
             }
-            guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, !Task.isCancelled else { return }
+            if let lost = lost() { return lost }
             // A save/load completed while this request was suspended. Its newer
             // authority wins, even when the local document is now clean.
-            guard cleanDocument == baseline else { syncNeedsRetry = true; return }
-            guard transactionBaseline == nil, !isTimingGestureActive else { return }
+            guard cleanDocument == baseline else { return .readAgain }
+            guard transactionBaseline == nil, !isTimingGestureActive else { return .deferred }
             if sameTarget { refreshEditingPermissions(from: variant, document: nextDocument) }
             if !restored.isEmpty, variantUnchanged(variant), pendingText == nil, !isSaving,
                dropRestoredChatSections(restored, revision: snapshot.draftRevision), staged == nil {
-                return
+                return .settled
             }
-            guard !sameTarget || nextDocument != cleanDocument || staged != nil else { return }
+            guard !sameTarget || nextDocument != cleanDocument || staged != nil else { return .settled }
             if sameTarget, staged == nil, sourcePreviewState == .ready, let known = serverBaseline,
                cleanDocument == known.hydrated, nextDraft.etag == etag {
                 // The draft setter stamps the server revision onto the document it builds; compare with that stamp.
                 var arrived = nextDocument
                 arrived.revision.number = nextDraft.revision
-                if arrived == known.raw { return }
+                if arrived == known.raw { return .settled }
             }
             let retentionSequence = sourcePreviewSequence
             if sameTarget { retainAdmittedPreview() }
@@ -3651,21 +3835,21 @@ enum EditorOpenIntent { case warm, open }
             }
             if let staged, sameTarget, variantUnchanged(variant), pendingText == nil, transactionBaseline == nil, !isTimingGestureActive, !isSaving {
                 let submitted = snapshot.snapshot["client_state_id"]?.stringValue.flatMap { submittedEditorStates[$0] }
-                mergeChatDraft(staged, submitted: submitted, revision: snapshot.draftRevision)
-                return
+                mergeChatDraft(staged, restored: restored, submitted: submitted, revision: snapshot.draftRevision)
+                return .settled
             }
             let onlyChatStaged = hasOnlyChatStagedChanges
-            if onlyChatStaged, staged == nil, sameTarget, variantUnchanged(variant) { return }
+            if onlyChatStaged, staged == nil, sameTarget, variantUnchanged(variant) { return .settled }
             guard !hasUnsavedChanges || onlyChatStaged, pendingText == nil, !isSaving else {
-                // Text still being typed or a save in flight owns the document; the
-                // next sync (every chat send runs one first) stages this draft then.
+                // Text still being typed or a save in flight owns the document; this
+                // draft is read again and staged once it lets go.
                 guard pendingText == nil, !isSaving else {
                     Self.stagingLog.debug("sync deferred: text entry or save in flight rev=\(snapshot.draftRevision, privacy: .public)")
-                    return
+                    return .deferred
                 }
                 // Same rendered generation and no new chat draft: nothing newer exists,
                 // so the creator's edits and their Undo history stay exactly as they are.
-                if staged == nil, sameTarget, variantUnchanged(variant) { return }
+                if staged == nil, sameTarget, variantUnchanged(variant) { return .settled }
                 // A newer version was rendered (or the chat moved the edit to another
                 // variant) while the creator has unsaved edits. Load it without asking:
                 // it becomes the clean base, the creator's lanes are replayed on top
@@ -3680,7 +3864,7 @@ enum EditorOpenIntent { case warm, open }
                 applyConverged(ConvergeTarget(base: cleanDocument, clean: nextDocument, latest: latest, variant: variant,
                     destination: (nextJobID, nextVariantKey, snapshot.itemID), forcePreview: !sameTarget,
                     stagedSections: staged?.sections ?? [], stagedRevision: staged == nil ? nil : snapshot.draftRevision))
-                return
+                return .settled
             }
             if onlyChatStaged, sameTarget, staged == nil {
                 // A newer render with no fresh head under the AI's staged edit: replay that edit on it rather than
@@ -3688,7 +3872,7 @@ enum EditorOpenIntent { case warm, open }
                 if conversationRuntimeVersion == 1 { legacyPromptSnapshot = nextDraft.serverSnapshot }
                 applyConverged(ConvergeTarget(base: cleanDocument, clean: nextDocument, latest: nextDocument, variant: variant,
                     destination: (nextJobID, nextVariantKey, snapshot.itemID)))
-                return
+                return .settled
             }
             let selected = selection
             let time = currentTime
@@ -3711,19 +3895,23 @@ enum EditorOpenIntent { case warm, open }
             else { select(nil) }
             currentTime = min(time, duration)
             await prepareSourcePreview()
+            return .settled
         } catch {
-            guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, cleanDocument == baseline, !Task.isCancelled else { return }
+            if let lost = lost() { return lost }
+            guard cleanDocument == baseline else { return .readAgain }
             let failure = Self.refreshFailure(error)
+            guard failure != .cancelled else { return .deferred }
             // The loaded job was superseded by a re-plan render (its editor
             // routes now answer "content plan unavailable"/409): follow the
             // thread to its current job instead of reporting anything.
             if conversationRuntimeVersion == 2, failure == .readConflict {
                 let before = jobID
                 await adoptActiveJobFromThread(api: api, threadID: threadID)
-                guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, !Task.isCancelled else { return }
-                if jobID != before || newerJobPrompt != nil || refreshSync == .newVersionRendering { return }
+                if let lost = lost() { return lost }
+                if jobID != before || newerJobPrompt != nil || refreshSync == .newVersionRendering { return .settled }
             }
             handleRefreshFailure(failure)
+            return .failed
         }
     }
 
@@ -3750,7 +3938,8 @@ enum EditorOpenIntent { case warm, open }
     static func refreshFailure(_ error: Error) -> RefreshFailure {
         if error is CancellationError { return .cancelled }
         if let urlError = error as? URLError, urlError.code == .cancelled { return .cancelled }
-        if RequestFailureCause(error) == .connection { return .transient(retryAfter: nil) }
+        // A transport error of any kind means the server never answered.
+        if error is URLError || RequestFailureCause(error) == .connection { return .transient(retryAfter: nil) }
         guard let apiError = error as? APIError else { return .other }
         switch apiError {
         case .sessionExpired, .nativeUpdateRequired:
@@ -3828,15 +4017,21 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
-    /// True while a scheduled or resumed retry runs, so a save in progress defers it instead of dropping it.
-    private var isRunningRefreshRetry = false
-
     private func runRefreshRetry(scope: RefreshRetryScope) async {
         guard editorOperationIdentity == scope.identity, api?.mediaLibraryOwner == scope.owner else { return }
-        let epoch = editorLoadEpoch
-        isRunningRefreshRetry = true
-        defer { if editorLoadEpoch == epoch { isRunningRefreshRetry = false } }
+        // A save, a gesture or text being typed still owns the document: wait for it without asking the server.
+        guard !isSaving, isQuietForConverge else { scheduleRefreshRetry(retryAfter: nil); return }
         await synchronizePromptRevision(identity: scope.identity, owner: scope.owner)
+    }
+
+    /// An open or a converge shows the edit even when the chat's draft could not be read with it. Unless that answer was
+    /// final, read the draft on its own, so a chat edit still arrives in an editor nobody reopens.
+    private func readChatDraftLater(after error: Error) {
+        switch Self.refreshFailure(error) {
+        case let .transient(retryAfter): scheduleRefreshRetry(retryAfter: retryAfter)
+        case .cancelled, .readConflict: scheduleRefreshRetry(retryAfter: nil)
+        case .appGate, .targetLost, .runtimeUnavailable, .other: break
+        }
     }
 
     private func stopPromptSync() {
@@ -3927,7 +4122,11 @@ enum EditorOpenIntent { case warm, open }
             return true
         }
         guard hasOwnEdits, !isSaving else { return false }
-        _ = await reloadLatestKeepingLocalEdits()
+        switch await reloadLatestKeepingLocalEdits() {
+        case let .failed(error): readChatDraftLater(after: error)
+        case .deferred: scheduleRefreshRetry(retryAfter: nil)
+        case .reloaded, .replaced, .alreadyTried, .superseded: break
+        }
         return true
     }
 
@@ -3952,7 +4151,7 @@ enum EditorOpenIntent { case warm, open }
     }
 
     private var openFlight: OpenFlight?
-    /// A chat sync arrived while an open held the session; it is replayed once the open is done.
+    /// A chat sync arrived while an open or a load held the session; it is replayed once that is done.
     private var syncDroppedByOpen = false
 
     /// The creator asked for the editor (the chat's Open editor tap): the flight in progress is theirs now.
@@ -4505,7 +4704,6 @@ enum EditorOpenIntent { case warm, open }
         loadRetryTask?.cancel(); loadRetryTask = nil
         refreshFailureStreak = 0
         promptSyncStopped = false
-        isRunningRefreshRetry = false
         refreshSync = .idle
     }
 
@@ -4582,10 +4780,10 @@ enum EditorOpenIntent { case warm, open }
             Task { try? await api.creationCapabilities() }
         }
         // An open from the phone stages a newer chat draft when it revalidates.
-        let draftTask: Task<DraftSnapshot?, Never>? = if disk == nil, conversationRuntimeVersion == 2, let threadID {
+        let draftTask: Task<DraftSnapshot, Error>? = if disk == nil, conversationRuntimeVersion == 2, let threadID {
             Task { [weak self] in
-                guard let self else { return nil }
-                return try? await self.readLoadObservation(epoch: epoch, target: "draft:\(threadID)") { try await api.draft(threadID: threadID) }
+                guard let self else { throw CancellationError() }
+                return try await self.readLoadObservation(epoch: epoch, target: "draft:\(threadID)") { try await api.draft(threadID: threadID) }
             }
         } else {
             nil
@@ -4687,9 +4885,9 @@ enum EditorOpenIntent { case warm, open }
             // A chat turn may already have drafted edits for this render:
             // stage them as unsaved. Never let this block opening the editor.
             appliedChatDraftRevision = nil; chatStagedDocument = nil; chatStagedSections = []
-            let head = await draftTask?.value
+            let draftRead = await draftTask?.result
             guard editorLoadEpoch == epoch else { return }
-            if conversationRuntimeVersion == 2, let head,
+            if conversationRuntimeVersion == 2, let head = try? draftRead?.get(),
                head.itemID == resolvedPlanItemID, head.variantKey == resolved.variantID,
                head.baseJobID.flatMap(UUID.init) == editorJobID,
                let staged = stagedChatDocument(snapshot: head, draft: loadedDraft, variant: variant) {
@@ -4709,6 +4907,7 @@ enum EditorOpenIntent { case warm, open }
             }
             loadState = .loaded
             loadSucceeded()
+            if case let .failure(error) = draftRead { readChatDraftLater(after: error) }
             if let disk {
                 diskOpenPool = (editorJobID, resolved.variantID, disk.sourcePool)
                 diskOpenDeviceRender = disk.deviceRender
@@ -5364,6 +5563,7 @@ enum EditorOpenIntent { case warm, open }
                 guard branding == exportBranding, owner == api.mediaLibraryOwner,
                       workTicket == currentPreviewWork, !Task.isCancelled, document == rawBaseline,
                       !hasUnsavedChanges, chatStagedDocument == nil else { return }
+                holdPictureBeforeSwap(to: preview.preview.playerItem)
                 sourcePreview = preview
                 liveSongVolumeActive = false
                 previewBuiltDocument = rawBaseline
@@ -5622,6 +5822,10 @@ enum EditorOpenIntent { case warm, open }
         let generation = document.revision.baseGeneration
         guard force || sourcePreviewGeneration != generation else { return }
         if afterSave, !force, saveRebaseKeepsPreview(saved: nil) { return keepPreviewThroughSaveRebase(generation: generation) }
+        // KRI-1849: a Save that rebuilds the preview (flag off; a song, narration, base video or phone talking) holds
+        // the frame on screen under "Updating preview" instead of clearing to the loading poster for the whole rebuild.
+        // Nothing admitted yet (first open): nothing to hold, the poster as before.
+        if afterSave { retainAdmittedPreview(throughSave: true) }
         saveRebaseSourcesTask?.cancel()
         sourcePreviewTask?.cancel()
         sourcePreviewSequence += 1
@@ -5645,6 +5849,10 @@ enum EditorOpenIntent { case warm, open }
         player?.pause()
         isPlaying = false
         sourcePreviewState = .preparing
+        // The held frame says "Updating preview" from this moment, not from when the rebuild task first runs. The work
+        // begun here is also what the preparation bound watches if that rebuild never starts, so the frame then offers
+        // Retry instead of updating forever (KRI-1230).
+        if afterSave, retainedPreview != nil { _ = beginPreviewWork() }
         // prepareSourcePreview owns cancellation of the rebuild task; do not
         // install this task there or it would cancel itself on entry.
         let identity = editorOperationIdentity
@@ -5891,6 +6099,13 @@ enum EditorOpenIntent { case warm, open }
         if IntroStyleCard.isCardID(card.id) { return true }
         let path = Self.cardPath(card)
         return !path.isEmpty && pooledPath(card.id) != path
+    }
+
+    /// The prepared file a card plays, under the key the render compiler reads it by; nil until it has been read.
+    private func cardMedia(_ card: EditorTimedEffect) -> ResolvedEditorSource? {
+        let key = "overlay:" + card.id
+        // What is resolved for the id of a card read by path belongs to the file it had before.
+        return (readsCardByPath(card) ? cardMediaByPath[Self.cardPath(card)] : resolvedMedia[key]) ?? authoredVisualSources[key]
     }
 
     /// The file behind each card read by path. A saved card reads from the source pool like any card; one a look just
@@ -6144,6 +6359,9 @@ enum EditorOpenIntent { case warm, open }
         var snapshot = baseline
         var items = timelineItems
         let clips = timelineClips
+        let cutEffectCards = self.cutEffectCards
+        snapshot.mediaOverlays += cutEffectCards.map(\.card)
+        items += cutEffectCards.map(\.item)
         if let pending, !pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             snapshot.textElements.append(pending)
             let projection = timelineProjection
@@ -6154,8 +6372,17 @@ enum EditorOpenIntent { case warm, open }
             let talkingCutaways = previewTalkingCutaways
             let needed = Set(clips.compactMap(\.sourceClipIndex) + baseline.clipAudio.map(\.sourceClipIndex)
                 + talkingCutaways.map(\.clipIndex))
-            if !needed.isSubset(of: Set(sources.keys)), let pool = sourcePool, let resolver = sourceResolver {
+            if !needed.isSubset(of: Set(sources.keys)), var pool = sourcePool, let resolver = sourceResolver {
                 sourcePreviewState = .preparing
+                // KRI-1741: the chat placed a scene after this pool was read, and the draft names a clip it does not list.
+                if !needed.subtracting(pendingClipIndices).isSubset(of: Set(pool.clips.map(\.clipIndex))), let api, let jobID, let variantKey {
+                    let fresh = try await api.editorSourcePool(jobID: jobID, variantID: variantKey)
+                    guard owner == api.mediaLibraryOwner, workTicket == currentPreviewWork, sequence == sourcePreviewSequence, !Task.isCancelled, document == baseline else { return }
+                    if fresh.baseGeneration == baseline.revision.baseGeneration {
+                        installSourcePool(fresh, cards: pooledCardPaths ?? [:])
+                        pool = fresh
+                    }
+                }
                 sources = try await resolver.resolve(pool, generation: baseline.revision.baseGeneration, requiredIndices: needed.subtracting(pendingClipIndices))
                 guard branding == exportBranding, owner == api?.mediaLibraryOwner, workTicket == currentPreviewWork, sequence == sourcePreviewSequence, !Task.isCancelled, document == baseline else { return }
                 resolvedSources = sources
@@ -6306,6 +6533,7 @@ enum EditorOpenIntent { case warm, open }
             // Not adopted: the plain swap (seek or position below) runs on the player already holding the item, set up
             // like a fresh one, instead of attaching that item to a second player.
             if adopted == nil { warmHolder?.automaticallyWaitsToMinimizeStalling = true }
+            holdPictureBeforeSwap(to: preview.preview.playerItem)
             sourcePreview = preview
             let outgoing = player
             installPlayer(item: preview.preview.playerItem, preferredDuration: TimelineMath.totalDuration(of: program.recipe),
@@ -6487,6 +6715,7 @@ enum EditorOpenIntent { case warm, open }
             }
         }
         player.play()
+        releasePictureBeforeSwap(ifPlayingAfter: Self.retainedPreviewBound)
         // AVAudioSession.setCategory/setActive block the calling thread for tens
         // of ms while they round-trip to mediaserverd. Deferring just that call
         // one run-loop turn lets SwiftUI flush the isPlaying=true icon swap
@@ -7317,7 +7546,8 @@ enum EditorOpenIntent { case warm, open }
     @discardableResult
     func beginTrim(clipID: UUID, edge: NativeTrimEdge, gestureID: NativeTimelineGestureID? = nil) -> Bool {
         guard !timelinePinching, activeTrim == nil, activeTimedEdit == nil,
-              canEditTimeline, draft.clips.contains(where: { $0.id == clipID }) else { return false }
+              canEditTimeline, draft.clips.contains(where: { $0.id == clipID }),
+              !isSceneClip(.init(kind: .clip, id: clipID.uuidString)) else { return false }
         activeTrim = ActiveTrim(
             gestureID: gestureID, undoBaseline: undoStack, clipID: clipID,
             edge: edge,
@@ -10332,9 +10562,7 @@ enum EditorOpenIntent { case warm, open }
               (card.raw["playback_rate"]?.numberValue ?? 1) == 1,
               let path = card.raw["src_gcs_path"]?.stringValue,
               let scene = visualLibrary.first(where: { $0.generatedScene == true && $0.gcsPath == path }) else { return nil }
-        let key = "overlay:" + card.id
-        let played = ((readsCardByPath(card) ? cardMediaByPath[path] : nil) ?? resolvedMedia[key] ?? authoredVisualSources[key])?.asset.duration
-        let lengths = [played, scene.durationS, card.raw["clip_trim_end_s"]?.numberValue]
+        let lengths = [cardMedia(card)?.asset.duration, scene.durationS, card.raw["clip_trim_end_s"]?.numberValue]
             .compactMap { $0 }.filter { $0.isFinite && $0 > 0 }
         // The Save refuses a full-screen card over any card, and any card over a full-screen one (`validate_fullscreen_constraints`);
         // a scene that pauses the take is a full-screen moment too. Cards it already overlaps are not a wall.
@@ -10633,7 +10861,7 @@ enum EditorOpenIntent { case warm, open }
         }
         switch selected.kind {
         case .clip:
-            guard let index = clipSlotIndex(selected.id) else { return false }
+            guard let index = clipSlotIndex(selected.id), !document.clips[index].isSceneClip else { return false }
             let slotID = document.clips[index].id ?? selected.id
             transactDocument(section: .timeline) { document in
                 appendIfPersisted(EditorDeletion(kind: "clip", id: slotID), selection: EditorSelection(kind: .clip, id: slotID), to: &document)
@@ -10687,10 +10915,16 @@ enum EditorOpenIntent { case warm, open }
         case .mediaOverlay:
             guard mediaOverlay(id: selected.id) != nil, !isSceneSegment(selected) else { return false }
             let section = mediaOverlaySection(id: selected.id)
-            transactDocument(section: section) { document in
+            // KRI-1826: a joke's sound leaves with its clip, in the same undo step.
+            let cueIDs = jokeCueIDs(leavingWith: selected.id)
+            transactDocument(sections: cueIDs.isEmpty ? [section] : [section, .soundEffects]) { document in
                 if section == .phoneTimedCards { document.phoneTimedCards.removeAll { $0.id == selected.id } }
                 else { document.mediaOverlays.removeAll { $0.id == selected.id } }
                 appendIfPersisted(EditorDeletion(kind: "media_overlay", id: selected.id), selection: selected, to: &document)
+                for cueID in cueIDs {
+                    document.soundEffects.removeAll { $0.id == cueID }
+                    appendIfPersisted(EditorDeletion(kind: "sound_effect", id: cueID), selection: .init(kind: .soundEffect, id: cueID), to: &document)
+                }
             }
         case .visualBlock:
             guard document.visualBlocks.contains(where: { $0.id == selected.id }) else { return false }
@@ -10741,6 +10975,13 @@ enum EditorOpenIntent { case warm, open }
         }
         select(nil)
         return true
+    }
+
+    /// The sounds only this card's joke has. A group that is no joke's keeps its sounds, as the server does.
+    private func jokeCueIDs(leavingWith cardID: String) -> [String] {
+        guard let group = mediaOverlay(id: cardID)?.raw["effect_group_id"], group.stringValue?.hasPrefix(Cutaway.Joke.groupPrefix) == true,
+              !document.previewMediaOverlays.contains(where: { $0.id != cardID && $0.raw["effect_group_id"] == group }) else { return [] }
+        return document.soundEffects.filter { $0.raw["effect_group_id"] == group }.map(\.id)
     }
 
     private func isBaselineSelection(_ selection: EditorSelection) -> Bool {
@@ -11635,10 +11876,63 @@ enum EditorOpenIntent { case warm, open }
 
     func setMediaOverlayTiming(id: String, startS: Double? = nil, endS: Double? = nil) {
         let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
+        var refused: Bool?
+        defer { if let refused { showMediaOverlayTimingMessage(refused ? id : nil) } }
         mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["lanes.overlays.timing", "overlays.timing", "media_overlays.timing", "lanes.overlays"]) { effect in
+            let before = (start: effect.startS, end: effect.endS)
             if let startS { effect.startS = max(0, startS) }
             if let endS { effect.endS = max(effect.startS + minimumClipDuration, endS) }
+            // Opening the card's panel hands back its own times: no edit, and a reason on screen stays.
+            guard Self.timesDiffer((effect.startS, effect.endS), before) else { effect.startS = before.start; effect.endS = before.end; return }
+            refused = !fitOverlayToSource(&effect, timedCard: timedCard, before: before)
         }
+    }
+    /// KRI-1769: like a visual block, a video card shows no longer than its trimmed source lasts at its speed; longer, the
+    /// render holds the last frame (`NativeEditorRenderCompiler` `holdDuration`). False when the change was refused and
+    /// `before` put back. Both ways to change a card's length end here: the Timing sliders and an edge drag on the timeline.
+    private func fitOverlayToSource(_ effect: inout EditorTimedEffect, timedCard: Bool, before: (start: Double, end: Double)) -> Bool {
+        // A card saved longer than its source is cut by an edit of its times, not by a touch that leaves them.
+        guard Self.timesDiffer((effect.startS, effect.endS), before) else { return true }
+        guard let left = Self.overlaySourceSecondsLeft(effect.raw, timedCard: timedCard, measured: cardMedia(effect)?.asset.duration) else { return true }
+        if left < minimumClipDuration - 0.000_001 {
+            // Less than the shortest clip is left (a late trim at 2x). The creator's trim is kept: a change that
+            // makes the card longer is refused, since it would only hold the last frame longer.
+            guard effect.endS - effect.startS > max(minimumClipDuration, before.end - before.start) + 0.000_001 else { return true }
+            effect.startS = before.start; effect.endS = before.end
+            return false
+        }
+        effect.endS = min(effect.endS, effect.startS + max(minimumClipDuration, left))
+        return true
+    }
+    private static func timesDiffer(_ a: (start: Double, end: Double), _ b: (start: Double, end: Double)) -> Bool {
+        abs(a.start - b.start) > 0.000_001 || abs(a.end - b.end) > 0.000_001
+    }
+    private func showMediaOverlayTimingMessage(_ id: String?) {
+        mediaOverlayTimingMessageTask?.cancel()
+        guard let id else { mediaOverlayTimingMessage = nil; mediaOverlayTimingMessageID = nil; return }
+        mediaOverlayTimingMessage = String(localized: "This video can’t get longer: too little of it is left after its trim. Change the trim first.")
+        mediaOverlayTimingMessageID = id
+        mediaOverlayTimingMessageTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            self?.mediaOverlayTimingMessage = nil; self?.mediaOverlayTimingMessageID = nil
+        }
+    }
+    /// Timeline seconds a video card's source plays for after its trim start, at its speed; nil when unknown or a photo.
+    /// Keys as Trim writes them (`footageTrimTarget`). `measured` is the length of the file the preview plays: the server
+    /// sends no length with a phone edit's cards (`phone_subtitled_editor`), so there it is the only one known.
+    static func overlaySourceSecondsLeft(_ raw: [String: JSONValue], timedCard: Bool, measured: Double? = nil) -> Double? {
+        guard (raw["media_kind"] ?? raw["kind"]) == .string("video"), raw["display_mode"]?.stringValue != "segment" else { return nil }
+        let keys = timedCard
+            ? (start: "source_start_s", end: "source_end_s", duration: "source_duration_s")
+            : (start: "clip_trim_start_s", end: "clip_trim_end_s", duration: "clip_duration_s")
+        func positive(_ key: String) -> Double? { raw[key]?.numberValue.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+        let file = measured.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        guard let end = [positive(keys.end), positive(keys.duration), file].compactMap({ $0 }).min() else { return nil }
+        let start = max(0, raw[keys.start]?.numberValue ?? 0)
+        let rate = positive("playback_rate") ?? 1
+        guard end > start else { return nil }
+        return (end - start) / rate
     }
     func setMediaOverlayPosition(id: String, x: Double, y: Double) {
         let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
@@ -11975,7 +12269,7 @@ enum EditorOpenIntent { case warm, open }
     /// raises it to 100% and mutes the other clips, so exactly this clip's sound is heard (one undo
     /// step). Otherwise it flips this clip's mute.
     func toggleClipAudio(clipID: String) {
-        guard canEditClipAudio, canEditOriginalAudio, let target = clipSlotIndex(clipID) else { return }
+        guard canEditClipAudio, canEditOriginalAudio, let target = clipSlotIndex(clipID), !document.clips[target].isSceneClip else { return }
         let turningOn = !isClipAudioOn(clipID: clipID)
         let gain: Double? = turningOn && (document.clips[target].raw["source_audio_volume"]?.numberValue ?? 0) <= 0 ? 1 : nil
         writeClipSound(target: target, turningOn: turningOn, gain: gain)
@@ -11991,7 +12285,8 @@ enum EditorOpenIntent { case warm, open }
     /// The Clip panel's Volume slider: 0 is off. Raising a silent clip makes it heard exactly as `toggleClipAudio` does
     /// (clears `muted`, and solos the clip when the whole video's sound is off); lowering to 0 only writes the gain.
     func setClipVolume(clipID: String, volume: Double) {
-        guard canEditClipAudio, volume.isFinite, (0...2).contains(volume), let target = clipSlotIndex(clipID) else { return }
+        guard canEditClipAudio, volume.isFinite, (0...2).contains(volume), let target = clipSlotIndex(clipID),
+              !document.clips[target].isSceneClip else { return }
         guard volume > 0, !isClipAudioOn(clipID: clipID) else {
             transactDocument(section: .timeline) { $0.clips[target].raw["source_audio_volume"] = .number(volume) }
             return
@@ -12371,6 +12666,11 @@ enum EditorOpenIntent { case warm, open }
             refreshDirtyState()
             songRemovalAlreadyApplied = true
             saveState = hasUnsavedChanges ? .idle : .saved
+        } catch let error as EditorSaveError where error.refusesEffectGroups {
+            guard saveHistory?.id == saveHistoryID, saveIdentityMatches(editorEpoch: saveEditorEpoch, itemID: saveItemID, jobID: saveJobID, variantKey: saveVariantKey, threadID: saveThreadID, documentGeneration: saveDocumentGeneration) else { return }
+            await adoptServerEffectGroups()
+            guard saveHistory?.id == saveHistoryID, saveIdentityMatches(editorEpoch: saveEditorEpoch, itemID: saveItemID, jobID: saveJobID, variantKey: saveVariantKey, threadID: saveThreadID, documentGeneration: saveDocumentGeneration) else { return }
+            saveState = .failed(error.localizedDescription)
         } catch {
             guard saveHistory?.id == saveHistoryID, saveIdentityMatches(editorEpoch: saveEditorEpoch, itemID: saveItemID, jobID: saveJobID, variantKey: saveVariantKey, threadID: saveThreadID, documentGeneration: saveDocumentGeneration) else { return }
             saveState = .failed(error.localizedDescription)
@@ -12475,14 +12775,21 @@ enum EditorOpenIntent { case warm, open }
             if conversationRuntimeVersion == 1 { legacyPromptSnapshot = latestDraft.serverSnapshot }
             var latestClean = EditorDocument(snapshot: Self.snapshotPreservingClipMetadata(latestDraft))
             latestClean.revision.baseGeneration = generation
-            // A chat draft newer than this render is staged on top of it, as on load. Unreadable: the next sync stages it.
+            // A chat draft newer than this render is staged on top of it, as on load. Unreadable: it is read again below.
             var staged: (document: EditorDocument, sections: Set<EditorSection>)?
             var stagedRevision: Int?
-            if conversationRuntimeVersion == 2, let threadID, let head = try? await api.draft(threadID: threadID) {
-                guard editorOperationIdentity == identity else { return .superseded }
-                let headDraft = head.editorDraft(projectID: editorIdentityProjectID, authoritativeVariant: variant)
-                staged = stagedChatDocument(snapshot: head, draft: headDraft, variant: variant)
-                stagedRevision = staged == nil ? nil : head.draftRevision
+            var unreadDraft: Error?
+            if conversationRuntimeVersion == 2, let threadID {
+                do {
+                    let head = try await api.draft(threadID: threadID)
+                    guard editorOperationIdentity == identity else { return .superseded }
+                    let headDraft = head.editorDraft(projectID: editorIdentityProjectID, authoritativeVariant: variant)
+                    staged = stagedChatDocument(snapshot: head, draft: headDraft, variant: variant)
+                    stagedRevision = staged == nil ? nil : head.draftRevision
+                } catch {
+                    guard editorOperationIdentity == identity else { return .superseded }
+                    unreadDraft = error
+                }
             }
             var latest = latestClean
             if let staged { for section in staged.sections { copy(section, from: staged.document, into: &latest) } }
@@ -12499,6 +12806,7 @@ enum EditorOpenIntent { case warm, open }
             let replaced = applyConverged(ConvergeTarget(base: cleanDocument, clean: latestClean, latest: latest, variant: variant,
                 destination: (jobID, variantKey, itemID), forcePreview: fencingPreviewConflict,
                 stagedSections: staged?.sections ?? [], stagedRevision: stagedRevision))
+            if let unreadDraft { readChatDraftLater(after: unreadDraft) }
             return replaced ? .replaced : .reloaded
         } catch {
             guard editorOperationIdentity == identity else { return .superseded }
@@ -12527,10 +12835,12 @@ enum EditorOpenIntent { case warm, open }
     private func applyingVideoReplacement(_ target: ConvergeTarget, to local: EditorDocument) -> EditorDocument? {
         guard !target.isNewVersion, target.stagedSections.contains(.mediaOverlays) else { return nil }
         let previous = chatStagedDocument ?? target.base
-        guard target.stagedSections.subtracting([.mediaOverlays]).allSatisfy({
+        guard target.stagedSections.subtracting([.mediaOverlays, .effectGroups]).allSatisfy({
             lanesEqual($0, previous, target.latest)
         }) else { return nil }
-        return replacingVideo(from: previous.mediaOverlays, to: target.latest.mediaOverlays, in: local)
+        var updated = replacingVideo(from: previous.mediaOverlays, to: target.latest.mediaOverlays, in: local)
+        updated?.effectGroups = target.latest.effectGroups
+        return updated
     }
 
     /// `local` with the one video the server put on a card in place of another; nil when the server changed anything else.
@@ -12605,6 +12915,20 @@ enum EditorOpenIntent { case warm, open }
             card.raw["clip_trim_start_s"] = .number(fromS)
         }
         return next
+    }
+
+    /// KRI-1819: the offline server wrote a moment's title into the draft, and the editor reads it.
+    func showFixtureMoment(_ rows: [JSONValue]) {
+        let read = EditorDocument(snapshot: ["editor_payload": .object(["sections": .object(["text_elements": .array(rows)])])])
+        cleanDocument.textElements = read.textElements
+        document.textElements = read.textElements
+    }
+
+    /// KRI-1830: the offline server wrote an effect on a cut into the draft, and the editor reads it.
+    func showFixtureCutEffects(_ groups: [JSONValue]) {
+        if visualLibrary.isEmpty { storeVisualLibrary(CutEffectUITestFixture.visuals) }
+        cleanDocument.effectGroups = groups
+        document.effectGroups = groups
     }
 
     /// A move changed the clip's card in the offline server's draft: the editor reads it again, as `synchronizePromptRevision`
@@ -12777,6 +13101,7 @@ enum EditorOpenIntent { case warm, open }
     func transactDocument(sections: Set<EditorSection>, rebasesSplitLanes: Bool = true, rebasesSerialOrder: Bool = false,
                           rebasesGuidedLabels: Bool = true, _ body: (inout EditorDocument) -> Void) -> Bool {
         var next = document; body(&next)
+        guard next.keepSceneClips(of: document) else { return false }
         // A section lives while a clip with footage does. Blanks alone have nothing to play, so they go with it.
         let retainedSplitIDs = Set(next.clips.filter { !$0.removed && !$0.isBlank }.compactMap(\.splitSectionID))
         next.splitScreenSections.removeAll { !retainedSplitIDs.contains($0.id) }
@@ -12839,6 +13164,7 @@ enum EditorOpenIntent { case warm, open }
     /// A photo can still crop, but has no source timeline to retime.
     func speedBlockedReason(for selection: EditorSelection?) -> String? {
         guard let selection, selection.kind == .clip else { return nil }
+        if isSceneClip(selection) { return Self.sceneClipLockedReason }
         if let found = sourceWindowSlot(for: selection), !found.slot.isBlank, isStillSlot(found.slot) {
             return String(localized: "Photos do not have playback speed.")
         }
@@ -12848,6 +13174,7 @@ enum EditorOpenIntent { case warm, open }
     /// Why Crop is greyed out for the selected clip, or nil when it is available.
     func cropBlockedReason(for selection: EditorSelection?) -> String? {
         guard let selection, selection.kind == .clip else { return String(localized: "Select a clip to crop it.") }
+        if isSceneClip(selection) { return Self.sceneClipLockedReason }
         if !canCropClips { return document.capabilities["clips.source_crop"]?.reason.map(nativeEditorWireLabel) ?? String(localized: "Crop isn’t available for this edit.") }
         if let slotID = timelineClips.first(where: { $0.id.uuidString == selection.id })?.slotID,
            document.clips.first(where: { $0.id == slotID })?.raw["layout"]?.stringValue == "supporting_card" {
@@ -12892,8 +13219,7 @@ enum EditorOpenIntent { case warm, open }
     func footageSourceURL(for selection: EditorSelection) -> URL? {
         switch selection.kind {
         case .mediaOverlay:
-            return (mediaOverlay(id: selection.id).flatMap { readsCardByPath($0) ? cardMediaByPath[Self.cardPath($0)] : nil }
-                ?? resolvedMedia["overlay:" + selection.id] ?? authoredVisualSources["overlay:" + selection.id])?.url
+            return mediaOverlay(id: selection.id).flatMap(cardMedia)?.url
         case .visualBlock:
             if let path = visualRaw(selection)?["src_gcs_path"]?.stringValue, let version = visualVersionsByPath[path] { return version.url }
             for key in ["visual:" + selection.id + ":" + selection.id, "visual:" + selection.id] {
@@ -12970,6 +13296,7 @@ enum EditorOpenIntent { case warm, open }
             // The timeline is closed for Talking; the leaf alone decides a window change on its own segments.
             if !leaf.editable { return NativePhoneTalkingSource.rangeClosedCopy(reason: leaf.reason) }
         } else if !canEditTimeline || !canEdit(.timeline) { return String(localized: "Clip edits are locked for this render.") }
+        if found.slot.isSceneClip { return Self.sceneClipLockedReason }
         if !found.slot.isBlank, isStillSlot(found.slot) { return String(localized: "Photos have no range to choose.") }
         return nil
     }
@@ -13245,6 +13572,12 @@ enum EditorOpenIntent { case warm, open }
             }
         } else {
             setTimedBounds(active.selection, start: start, end: end, in: &next)
+            // KRI-1769: a dragged edge stops where the card's source runs out, as its Timing sliders do; a move keeps its length.
+            if active.kind == .trim, active.selection.kind == .mediaOverlay {
+                mutateMediaOverlay(id: active.selection.id, in: &next) {
+                    active.refusedBySource = !fitOverlayToSource(&$0, timedCard: section == .phoneTimedCards, before: bounds)
+                }
+            }
             // KRI-1656: the span a window gave up shows her own take; the span it now covers does not.
             if active.selection.kind == .speakerBackgroundWindow, barsMode, var background = next.speakerBackground,
                background.windows.contains(where: { $0.localID == active.selection.id }) {
@@ -13292,6 +13625,10 @@ enum EditorOpenIntent { case warm, open }
         }
         // KRI-1790: a scene's limit stays said for a moment after the finger, which covered it, lifts.
         clearSceneHintSoon()
+        // KRI-1769: the notice pushes the editor down, so the reason waits for the finger to lift.
+        if let ended, ended.selection.kind == .mediaOverlay, ended.refusedBySource || ended.recordedUndo {
+            showMediaOverlayTimingMessage(ended.refusedBySource ? ended.selection.id : nil)
+        }
         flushDeferredSourcePreviewUpdate()
     }
 
@@ -13499,7 +13836,7 @@ enum EditorOpenIntent { case warm, open }
         // KRI-589: only the per-operation `drawings.*` capabilities open drawings.
         // KRI-1118: only the server's `speaker_background` capability opens the background.
         case .soundEffects, .mediaOverlays, .phoneTimedCards, .visualBlocks, .motionScenes, .cameraEffects, .drawings,
-             .speakerBackground, .carouselMoment, .lyrics, .title: return false
+             .speakerBackground, .effectGroups, .carouselMoment, .lyrics, .title: return false
         // KRI-306: the server capability decides; with no capability the section stays closed.
         case .orientation, .landscapeFit: return false
         // KRI-428: only the per-operation `user_song.*` capabilities open it.
@@ -13539,6 +13876,7 @@ enum EditorOpenIntent { case warm, open }
             case .cameraEffects: differs = document.cameraEffects != cleanDocument.cameraEffects
             case .drawings: differs = document.drawings != cleanDocument.drawings
             case .speakerBackground: differs = document.speakerBackground != cleanDocument.speakerBackground
+            case .effectGroups: differs = document.effectGroups != cleanDocument.effectGroups
             case .carouselMoment: differs = document.carouselMoment != cleanDocument.carouselMoment
             case .title: differs = document.title != cleanDocument.title
             case .userSong: differs = document.userSong != cleanDocument.userSong
@@ -13715,7 +14053,7 @@ enum EditorOpenIntent { case warm, open }
             // position field remains within its existing server contract.
             captionMeta?.removeValue(forKey: "y_frac")
         }
-        return EditorCommitRequest(
+        var request = EditorCommitRequest(
             timelineSlots: array("timeline_slots", .timeline).map(committedTimelineSlots),
             splitScreenSections: submittedSections.contains(.timeline) && (value["split_screen_sections"] != nil || !document.splitScreenSections.isEmpty || !cleanDocument.splitScreenSections.isEmpty) ? document.splitScreenSections.map(\.json) : nil,
             // A guided timeline commit always carries the rebased label lane, like the server's
@@ -13752,6 +14090,10 @@ enum EditorOpenIntent { case warm, open }
             deletions: document.deletions.isEmpty ? nil : document.deletions,
             baseGeneration: baseGeneration
         )
+        // Sent with every Save once they were read: the answer does not say which moments the server kept, so leaving
+        // them out could lose one whose layer an Undo just brought back.
+        if let groups = document.effectGroups { request.effectGroups = .replace(groups) }
+        return request
     }
 
     /// Older builds could leave video clock fields on a still in an unsaved edit. Save the
@@ -13809,6 +14151,8 @@ enum EditorOpenIntent { case warm, open }
         // KRI-428: a user_song the server accepted is saved even if it does not echo the section
         // (a rejected one answers 422 and never reaches here).
         if sections.userSong || submittedSections.contains(.userSong) { result.insert(.userSong) }
+        // The server does not echo these; a list it refuses answers 422.
+        result.insert(.effectGroups)
         return result.intersection(submittedSections)
     }
 
@@ -13904,6 +14248,7 @@ enum EditorOpenIntent { case warm, open }
         case .cameraEffects: baseline.cameraEffects = submitted.cameraEffects
         case .drawings: baseline.drawings = submitted.drawings
         case .speakerBackground: baseline.speakerBackground = submitted.speakerBackground
+        case .effectGroups: baseline.effectGroups = submitted.effectGroups
         case .carouselMoment: baseline.carouselMoment = submitted.carouselMoment
         case .title: baseline.title = submitted.title
         case .userSong: baseline.userSong = submitted.userSong
@@ -14004,6 +14349,7 @@ enum EditorOpenIntent { case warm, open }
         previewResumeIntent = nil
         sourcePreview?.cancelPendingPlaybackFrame()
         awaitedPreviewFrame = nil
+        releasePictureBeforeSwap()
         if previewWork.end(currentPreviewWork), retainedPreview != nil {
             previousPreviewStatus = error is CancellationError ? .cancelled : .failed
         }
@@ -14369,8 +14715,10 @@ enum EditorOpenIntent { case warm, open }
             "playing": isPlaying ? "1" : "0"])
         // SwiftUI may retain the outgoing VideoPlayer after this replacement.
         // Stop and detach it first so its audio cannot outlive the visible player.
+        // One whose picture is still up is only stopped; it is detached once the new video has one.
         player?.pause()
-        if retainedPreview?.player !== player { player?.replaceCurrentItem(with: nil) }
+        if heldPicture?.incoming !== item { releasePictureBeforeSwap() }
+        if retainedPreview?.player !== player, heldPicture?.picture.video !== player { player?.replaceCurrentItem(with: nil) }
         let next = holder ?? AVPlayer(playerItem: item)
         player = next
         awaitedPreviewFrame = nil
@@ -14841,6 +15189,9 @@ enum EditorOpenIntent { case warm, open }
             if keepsPreviewOnSave, talkingHydration != nil, sourcePreviewState == .ready {
                 retainAdmittedPreview(throughSave: true)
             }
+            // Held for the talking hand-off above. A frame the rebase holds below (KRI-1849) does not keep the Save's
+            // video from being installed.
+            let heldForTalking = retainedPreview != nil
             if !rebaseCleanDraft(from: variant) {
                 rebaseGenerationPreservingLocalEdits(currentGeneration)
                 adoptSpeakerReceipt(from: variant)
@@ -14848,11 +15199,14 @@ enum EditorOpenIntent { case warm, open }
             // A new render: the phone's copy of the previous one is no longer the video to retry.
             deviceOutputURL = nil
             startPlaybackRecoveryEpisode()
-            if keepsPreviewOnSave, retainedPreview != nil || (sourcePreview != nil && player?.currentItem === sourcePreview?.preview.playerItem) {
+            if keepsPreviewOnSave, heldForTalking || (sourcePreview != nil && player?.currentItem === sourcePreview?.preview.playerItem) {
                 // KRI-1678: the live preview kept through the rebase stays on screen; the new video is its fallback.
                 finishedRender = FinishedRender(url: url, generation: currentGeneration, duration: authoritativeDuration)
             } else {
                 installFinishedRenderPlayer(url: url, preferredDuration: authoritativeDuration)
+                // KRI-1849: where the Save's own video may stand in (a clean document), it is the picture; the held
+                // frame stays only where the canvas would otherwise be blank until the rebuild lands.
+                if canDisplayCurrentPlayer { retirePreviousPreview() }
             }
             pendingRenderRetrySections.removeAll()
             pendingPreviewGeneration = nil
@@ -15112,7 +15466,9 @@ extension NativeEditorSession {
         return NativeMontageLayoutPreview(baseline: baseline, candidate: candidate, composition: composition)
     }
 
-    private func candidatePreview(_ candidate: EditorDocument, adding item: NativeEditorTimelineItem? = nil) async throws -> LivePreviewComposition {
+    /// `cutEffects`: the versions to draw; nil draws the ones the edit plays.
+    private func candidatePreview(_ candidate: EditorDocument, adding item: NativeEditorTimelineItem? = nil,
+                                  cutEffects: [CutEffectCard]? = nil) async throws -> LivePreviewComposition {
         let baseline = document
         let sequence = sourcePreviewSequence
         let owner = api?.mediaLibraryOwner
@@ -15126,6 +15482,9 @@ extension NativeEditorSession {
         let clips = projectedClips(snapshot, through: projection)
         var items = timelineItems.filter { $0.kind != .clip }
         if let item { items.append(item) }
+        let effects = cutEffects ?? cutEffectReading.cards(in: candidate, library: visualLibrary)
+        snapshot.mediaOverlays += effects.map(\.card)
+        items += effects.map(\.item)
         var audio = try await preparePreviewAudio(document: snapshot, sequence: sequence)
         let songRemoved = userSongRemoved
         if songRemoved {
@@ -15134,6 +15493,8 @@ extension NativeEditorSession {
         }
         let media = try await preparePreviewMedia(document: snapshot, sequence: sequence)
         if let item, media["overlay:" + item.id] == nil { throw APIError.invalidResponse }
+        // Without its file a trial would show the normal cut under the version's name.
+        if let cutEffects, cutEffects.contains(where: { media["overlay:" + $0.card.id] == nil }) { throw APIError.invalidResponse }
         try Task.checkCancellation()
         guard document == baseline, owner == api?.mediaLibraryOwner, sequence == sourcePreviewSequence else {
             throw RecipeError.invalidTimeline
@@ -15150,6 +15511,58 @@ extension NativeEditorSession {
             throw RecipeError.invalidTimeline
         }
         return composition
+    }
+
+    // MARK: KRI-1830, KRI-1831 generated transitions and the loop
+
+    /// What the live preview draws over the cuts now.
+    var cutEffectCards: [CutEffectCard] { cutEffectReading.cards(in: document, library: visualLibrary) }
+
+    /// The server's answer, for the clips the draft holds. A version it lets play appears in the preview, or leaves it.
+    func showCutEffects(_ effects: [CutEffect]) {
+        let before = cutEffectCards
+        cutEffectReading = CutEffectReading(effects: effects, clips: (chatStagedDocument ?? cleanDocument).clips)
+        if cutEffectCards != before { scheduleSourcePreviewUpdate() }
+        guard cutEffectReading.isMissingFile(in: document, library: visualLibrary) else { return }
+        Task {
+            let before = cutEffectCards
+            await refreshVisualLibrary(quiet: true)
+            if cutEffectCards != before { scheduleSourcePreviewUpdate() }
+        }
+    }
+
+    /// Before a request about a cut. The pictures at the cut come from the draft, so a trim or a move not saved yet is
+    /// saved first, as Save does; what a moment's lanes hold is only stored. False: it could not be.
+    func storeForCutEffects() async -> Bool {
+        let held = chatStagedDocument ?? cleanDocument
+        let stored: Set<EditorSection> = [.text, .mediaOverlays, .soundEffects, .effectGroups]
+        if EditorSection.allCases.contains(where: { !stored.contains($0) && !lanesEqual($0, document, held) }) {
+            await save()
+            guard !hasUnsavedChanges else { return false }
+        }
+        return await storeMomentLanes()
+    }
+
+    /// Undo or Redo changed an effect here and the draft does not have it.
+    var hasUnstoredCutEffects: Bool { document.placedCutEffects != (chatStagedDocument ?? cleanDocument).placedCutEffects }
+
+    /// The seconds around `effect` with `take`, or with the normal cut. The edit and its own preview stay as they are.
+    func buildCutEffectPreview(effect id: String, take: String?) async throws -> CutEffectPreview {
+        guard let placed = document.placedCutEffects.first(where: { $0.id == id }), let frames = placed.frames(in: document) else {
+            throw RecipeError.invalidTimeline
+        }
+        if let take {
+            guard let usable = cutEffectReading.take(take, for: placed, in: document) else { throw RecipeError.invalidTimeline }
+            if !visualLibrary.contains(where: { $0.id == usable.assetID }) { await refreshVisualLibrary() }
+        }
+        let cards = cutEffectReading.cards(in: document, library: visualLibrary, trial: (id, take))
+        if let take, !cards.contains(where: { $0.card.id == CutEffectCard.id(take: take) }) { throw APIError.invalidResponse }
+        let total = timelineClips.map(\.end).max() ?? 0
+        var passes: [CutEffectPreview.Pass] = []
+        for window in CutEffectPreview.windows(frames, isLoop: placed.isLoop, total: total) {
+            passes.append(.init(composition: try await candidatePreview(document, cutEffects: cards), from: window.lowerBound, to: window.upperBound))
+        }
+        return CutEffectPreview(passes: passes)
     }
 
     @discardableResult func applyMontageLayout(_ preview: NativeMontageLayoutPreview, start: Double) -> Bool {
@@ -15211,7 +15624,8 @@ extension NativeEditorSession {
     }
 
     var canCreateSplitScreen: Bool {
-        guard canEditSplitScreen, let index = splitTargetSlotIndex, let duration = document.clips[index].durationS else { return false }
+        guard canEditSplitScreen, let index = splitTargetSlotIndex, !document.clips[index].isSceneClip,
+              let duration = document.clips[index].durationS else { return false }
         return duration >= minimumClipDuration
     }
 
@@ -15237,6 +15651,7 @@ extension NativeEditorSession {
         guard document.splitScreenSections.isEmpty else { return String(localized: "Remove the split to cover the whole video.") }
         let clips = document.clips.filter { !$0.removed }
         guard clips.count >= 2 else { return String(localized: "This edit has only one clip.") }
+        guard !clips.contains(where: \.isSceneClip) else { return String(localized: "A generated scene plays full screen, so the whole video can’t be split.") }
         guard clips.allSatisfy({ ($0.durationS ?? 0) >= minimumClipDuration }) else { return String(localized: "Some clips are too short to split.") }
         let probe = EditorSplitScreenSection(id: "whole-video", durationS: 1800, panelCount: 2)
         return wholeVideoDocument(into: probe) == nil ? String(localized: "The whole video can’t be split.") : nil
@@ -15296,7 +15711,7 @@ extension NativeEditorSession {
     }
 
     var canSplitSelectedClip: Bool {
-        guard canEditTimeline, let selection, let found = sourceWindowSlot(for: selection) else { return false }
+        guard canEditTimeline, let selection, let found = sourceWindowSlot(for: selection), !found.slot.isSceneClip else { return false }
         let offset = currentTime - found.clip.start
         return offset >= minimumClipDuration && found.clip.end - currentTime >= minimumClipDuration
     }
@@ -15304,6 +15719,7 @@ extension NativeEditorSession {
     var canDuplicateSelectedClip: Bool {
         guard canEditTimeline, let selection, let index = clipSlotIndex(selection.id) else { return false }
         let slot = document.clips[index]
+        guard !slot.isSceneClip else { return false }
         guard let id = slot.splitSectionID else { return true }
         guard let section = document.splitScreenSections.first(where: { $0.id == id }) else { return false }
         let start = slot.splitOffsetS + (slot.durationS ?? 0)
@@ -15320,7 +15736,8 @@ extension NativeEditorSession {
         }.map(\.clipIndex))
         let admitted = Set((sourcePool?.clips ?? []).filter { $0.nativeSource != nil }.map(\.clipIndex))
         // A pending add's provisional index is not a source anyone can pick again (KRI-1419).
-        return measured.union(admitted).subtracting(pendingClipIndices).sorted().map { ($0, String(localized: "Clip \($0 + 1)")) }
+        let scenes = document.clips.filter(\.isSceneClip).map(\.clipIndex)
+        return measured.union(admitted).subtracting(pendingClipIndices).subtracting(scenes).sorted().map { ($0, String(localized: "Clip \($0 + 1)")) }
     }
 
     var canCreateWholeVideoSplit: Bool { wholeVideoUnavailableReason == nil }

@@ -64,6 +64,7 @@ from app.models import (
     PlanItem,
     SpeechCleanupAnalysis,
 )
+from app.routes.generative_jobs import validate_text_elements_payload
 from app.services import opening_titles
 from app.services.choice_questions import match_open_choice
 from app.services.creative_copy_decisions import (
@@ -71,6 +72,7 @@ from app.services.creative_copy_decisions import (
     fold_creative_copy,
     media_digest,
 )
+from app.services.kria_editor_ops_text import title_bar_ids
 from app.tasks.kria_runtime import run_kria_turn
 from tests.kria.test_creative_brief import _MANIFEST
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
@@ -121,6 +123,17 @@ def _job(user_id, item_id):  # noqa: ANN001, ANN202
         all_candidates={"clip_paths": [clip["gcs_path"] for clip in FIXTURE["clips"]]},
         assembly_plan={"variants": variants},
     )
+
+
+def _saveable_titles(payload: dict) -> list[str]:
+    """The words of the title in a staged edit, once the Save's own check took the texts chat
+    added: a role the Save doesn't know was a 422 for the whole Save (KRI-1928)."""
+    rows = payload.get("text_elements") or []
+    added = [row for row in rows if row["id"].startswith("kria-")]
+    variant = {**FIXTURE["variant"], "text_elements": []}
+    validate_text_elements_payload(variant, added, require_base=False, strict_drop=True)
+    titles = title_bar_ids({"text_bars": rows})
+    return [row["text"] for row in rows if row["id"] in titles]
 
 
 def _seed():  # noqa: ANN202
@@ -409,9 +422,8 @@ async def test_selected_title_on_a_finished_montage_stages_only_the_title_lane(m
         assert len(drafts) == 1
         payload = dict(drafts[0].snapshot_json or {}).get("editor_payload") or {}
     assert payload.get("title") is None
-    assert [(row["role"], row["text"]) for row in payload["text_elements"]] == [
-        ("title", selected["label"])
-    ]
+    assert len(payload["text_elements"]) == 1
+    assert _saveable_titles(payload) == [selected["label"]]
     assert payload.get("timeline_slots") is None
     assert payload.get("mix") is None
     assert not [row for row in _events(case.thread_id) if row[1] == "approval_requested"]
@@ -550,9 +562,7 @@ async def test_generated_then_custom_title_confirmation_edits_the_existing_monta
     assert list(tools) == ["draft.apply_editor_ops"]
     assert payload.get("title") is None
     rows = payload["text_elements"]
-    assert [row["text"] for row in rows if row.get("role") == "title"] == [
-        custom if custom_wording else suggested,
-    ]
+    assert _saveable_titles(payload) == [custom if custom_wording else suggested]
     assert payload.get("timeline_slots") is None and payload.get("mix") is None
     assert [row for row in rows if row["id"] == label["id"]] == [label]
     assert len(rows) == 2, "only the opening title is added beside the existing label"
@@ -658,10 +668,7 @@ async def test_a_title_and_a_caption_size_asked_together_apply_once_after_her_ch
     assert payloads[0]["caption_meta"]["size_px"] == 80
     picked = option["label"] if answer == "title_2" else None
     assert payloads[0].get("title") is None
-    titles = [
-        row["text"] for row in payloads[0].get("text_elements") or [] if row.get("role") == "title"
-    ]
-    assert titles == ([picked] if picked else [])
+    assert _saveable_titles(payloads[0]) == ([picked] if picked else [])
     events = _events(case.thread_id)
     answered_at = max(i for i, row in enumerate(events) if row[0] == "user")
     applied = [i for i, row in enumerate(events) if row[1] == "draft_applied"]

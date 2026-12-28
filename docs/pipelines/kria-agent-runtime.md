@@ -228,10 +228,16 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   render, or the turn carries a rebuild verdict. Otherwise `editor_ops`. No
   wording decides a rebuild (KRI-1392): the brief extractor's `request_scope`
   does where it runs, and the copilot answers every other rendered turn with
-  ops, a question, or a refusal that offers a fresh version. Replying with the
-  word that offer quotes ("redo", "yeniden yap", "nochmal") re-plans; an
-  editor target that cannot be opened never re-plans, and its reply carries the
-  same offer. Evidence: `docs/reviews/kri-1384/routing-cues.md`. With a render present the Main Creator runs first (it
+  ops, a question, or a refusal that offers a fresh version. The word that offer
+  quotes ("redo", "yeniden yap", "nochmal") as the whole message re-plans in any
+  chat with a video, offered or not (KRI-1864). One exception: when the newest
+  change is an undo, the word may mean the undone change, so the model reads it
+  and its question or refusal names the word again. The Main Creator is told
+  what the bare word means (`fresh_version`), and a question it answers with is
+  looked at once more. Any other message on an editor target that cannot be
+  opened never re-plans, and its reply carries the same offer. Evidence:
+  `docs/reviews/kri-1384/routing-cues.md`. In a chat with Kria-made scenes the
+  word still only answers an offer, as a new version is made without them. With a render present the Main Creator runs first (it
   extracts the requirements) and the copilot only when the router says
   `editor_ops`. `_validate_draft_plan` rejects an editor-ops-only plan when the
   route is `replan`.
@@ -446,6 +452,20 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   render contract and the phone planner's target (`unified_montage.brief_view`). Pins:
   `tests/kria/test_kri777_freeze_frame_ask.py`, `tests/kria/test_kri777_freeze_frame_postgres.py`,
   `tests/tasks/test_kri777_freeze_render.py`.
+- **"No photos" outlives a fresh start (KRI-1936).** A typed `starts_fresh` turn withdraws every
+  saved ask (KRI-816) except a live `only_media_kind: video` one: it limits the material, not the
+  edit. "Remake the video from the start" is read as a fresh start, and prod thread f6398380 then
+  promised "without photos" over a plan and a video that held them. The turn lifts it by removing
+  it (`NO_PHOTOS_STANDS_SECTION` tells the model so, only while the ask is live) or with a typed
+  fact that needs photos (`include_media_kind`, `photo_placement`, `photo_hold_s`,
+  `photo_overlay_hold_s`), or by naming one file in Visuals (`clip:asset-…`, not `select`);
+  `facts.all` does not count, "from these videos" is recorded that way too, and neither does a
+  photo length a change carries over from its older target
+  (`select_asks.states_photo_choice`). While the ask is live, the clip planner's own `exclude` for
+  the photos is dropped when it matched nothing but photos and is the only one on that ask
+  (`skips_settled_by_videos_only`), so nobody is asked which clips "photo" means. "Use all these
+  clips" does not count the ruled-out photos as left out, and its receipt says they are out. Pin:
+  `tests/kria/test_kri1936_no_photos_remake_postgres.py`.
 - **Cost.** With a render present the flag adds one Main Creator call to
   editor-op turns (the planner extracts requirements before the router runs).
   If that call fails, a plain edit falls back to the legacy copilot-first path
@@ -1639,6 +1659,40 @@ reads no approval and writes byte-identical events (`test_fm_r9_…`). Logs:
 `kria_order_confirm_reissued_approval` / `kria_order_confirm_reissue_skipped` (with the reason). Apply:
 fly secret + restart api. Guards: `test_fm_r1_…` to `test_fm_r9_…` in
 `tests/kria/test_clip_order_card_turns_postgres.py` (the failure-mode list is above them).
+
+**Undo after "I don't want this plan" (same switch, KRI-1862 follow-up).** The iPhone shows "Plan hidden"
+with Undo where the closed card was (capability `plan_hide_undo`). Undo calls
+`POST /creation-threads/{id}/hidden-plans/{approval_id}/undo` (`runtime.undo_plan_hide`), which takes the
+locks in the order above and brings the card back through `_reissue_closed_approval`, with every check that
+function makes. No model call and no worker. Undo adds one rule of its own: the creator has not asked past
+the plan. A message sent after the hide does that, finished or not. So does one sent while the card was
+still up: it waited behind the card (`queued_replaces_turn_id`), so its event is older than the
+`approval_denied` event, but Kria works on it next. One taken back while it waited does not count. Only a
+`denied` card can be undone; a timed-out card stays closed. A second tap answers with the card the first
+one brought back (`replayed: true`), as long as that card has not run out of time. Every other case is a 409 `plan_undo_unavailable`, and
+the app then says "This plan can't come back now." with no Undo. Switch off = 409 `plan_undo_disabled` and
+the capability reads false. Logs: `kria_plan_undo` / `kria_plan_undo_refused` (with the reason).
+
+The line is not only screen state. A chat that is reopened, or an app that is relaunched, reads it again
+from the thread's events (`HiddenPlanLine.reopenable`). It shows the line when three things hold:
+- the newest card event is the `approval_denied` of a card;
+- no user event follows that deny, and no message waited behind the card (`SteerNowPolicy.messageWaited`);
+- the card's `approval_requested` has no `retry_of_execution_id`.
+
+Every refresh reads the line again (`HiddenPlanLine.refreshed`), so it goes once the creator has asked past
+the plan: while a message has no answer yet, and when a message sent from another phone arrives. A line that
+says why Undo did nothing stays until the next message or card. The server checks everything again when Undo
+is tapped.
+
+When Undo's answer is lost after the server applied it, the next refresh shows the card and takes the
+"couldn't bring the plan back" message away. A request that fails only after the card is back, such as a
+timeout, says nothing. A second tap replays the same card instead, with no model call
+and no new turn.
+
+Guards:
+- `tests/kria/test_plan_hide_undo_postgres.py` (U1–U14);
+- `HiddenPlanReopenTests`;
+- `ClipOrderUITests.testUndoAfterIDontWantThisPlanBringsTheCreateCardBack`, `…testAHiddenPlanCanStillComeBackAfterLeavingAndReopeningTheChat`, `…testALostUndoAnswerStillBringsTheSamePlanBackOnce`, `…testAnUndoThatFailsAfterTheCardIsBackSaysNothing` and `…testANewMessageTakesThePlanHiddenLineAwayForGood`.
 
 **Reading the thread.** The card event has its own type, so it closes no open question; its user event is
 `inert` with no content. `request_digest`

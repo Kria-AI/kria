@@ -22,6 +22,8 @@ struct NativeClipPanel: View {
 
     @ObservedObject var session: NativeEditorSession
     @Binding var tab: NativeClipTab
+    let effects: CutEffectCoordinator
+    let loadEffects: () async -> Void
     let onOpen: (NativeClipScreen, EditorSelection) -> Void
     let onDone: () -> Void
     @State private var showsReplaceSheet = false
@@ -36,8 +38,11 @@ struct NativeClipPanel: View {
     private var isSplitMember: Bool { slot?.splitSectionID != nil }
     private var gone: Bool { slot == nil }
 
+    private var isScene: Bool { slot?.isSceneClip == true }
+
     private var tabs: [NativeClipTab] {
-        NativeClipTab.allCases.filter {
+        if isScene { return [.edit] }
+        return NativeClipTab.allCases.filter {
             switch $0 {
             case .edit: true
             case .speed: !session.rendersOnDevice || session.serverOffersClipPlaybackRate
@@ -50,13 +55,15 @@ struct NativeClipPanel: View {
     var body: some View {
         let shown = tabs
         let current = Binding(get: { shown.contains(tab) ? tab : .edit }, set: { tab = $0 })
-        let onDelete: (() -> Void)? = session.canEditTimeline ? { if let selection { _ = session.deleteSelection(selection) } } : nil
+        let onDelete: (() -> Void)? = session.canEditTimeline && !isScene ? { if let selection { _ = session.deleteSelection(selection) } } : nil
         NativeEditorLanePanel(
             title: "Clip", tabs: shown, tab: current, onDone: { session.endTransaction(); onDone() },
             heading: String(localized: "Clip"), onDelete: onDelete,
             removeLabel: String(localized: "Delete clip"), removeID: "native-editor-selected-clip-delete"
         ) {
-            if let selection, slot != nil {
+            if isScene {
+                NativeSceneClipLock()
+            } else if let selection, slot != nil {
                 VStack(alignment: .leading, spacing: 12) {
                     switch current.wrappedValue {
                     case .edit: edit(selection)
@@ -237,6 +244,7 @@ struct NativeClipPanel: View {
     private var transitionLength: Double { min(max(0.1, slot?.transitionDurationS ?? 0.1), 0.3) }
 
     @ViewBuilder private func transition(_ selection: EditorSelection) -> some View {
+        let blocked = session.transitionBlockedReason(for: selection)
         NativeEditorTileGrid(columns: 4) {
             ForEach(NativeEditorWireContract.transitions, id: \.self) { value in
                 NativeEditorTile(
@@ -245,7 +253,8 @@ struct NativeClipPanel: View {
                 ) { session.setClipTransition(clipID: selection.id, transition: value, durationS: transitionLength) }
             }
         }
-        .disabled(!session.canEditTimeline)
+        .disabled(!session.canEditTimeline || blocked != nil)
+        if let blocked { caption(blocked).accessibilityIdentifier("native-editor-clip-transition-blocked") }
         if transitionValue != "cut" {
             let length = transitionLength
             let text = String(localized: "\(length, format: .number.precision(.fractionLength(2)))s")
@@ -257,6 +266,11 @@ struct NativeClipPanel: View {
             .disabled(!session.canEditTimeline)
         }
         if let overlap = overlapCaption { caption(overlap).accessibilityIdentifier("native-editor-clip-transition-caption") }
+        if blocked == nil, let place = session.cutEffectPlace(for: selection) {
+            CutEffectPanel(session: session, effects: effects, place: place,
+                           stranded: session.strandedCutEffects(for: selection, among: effects.transitions ?? []), load: loadEffects)
+                .id(selection.id)
+        }
         errorLine(session.splitScreenActionError, id: "native-editor-split-error")
     }
 

@@ -36,16 +36,11 @@ def bind_venue_copy(
     """Keep the exact place names from the creator's frozen words, never the brief's rewrite."""
     if brief is None or not bound_request:
         return brief, ()
-    prefix = "Full creator request (chronological):\n"
-    if bound_request.startswith(prefix):
-        source = bound_request[len(prefix) :].partition("\n\nCreative brief v")[0]
-    elif bound_request.startswith("Creative brief v"):
+    from app.kria.brief_binding import creator_words  # noqa: PLC0415
+
+    source = creator_words(bound_request)
+    if not source:
         return brief, ()
-    else:
-        source = bound_request
-    source = source.partition("\n\nSuperseded requirements (historical only; do not reintroduce).")[
-        0
-    ]
     rows = []
     anchored = []
     for req in brief.requirements:

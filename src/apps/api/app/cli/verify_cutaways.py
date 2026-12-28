@@ -15,7 +15,7 @@ the environment and a database named like ``nova_live_test``, and it never runs 
 second run resumes the first take instead of paying again; ``--take`` names another one. What was
 paid is remembered only in that database, so do not drop it between runs.
 
-The last ten place a clip on an edit through the creator's routes (KRI-1817). They use the test
+The last eleven place a clip on an edit through the creator's routes (KRI-1817). They use the test
 suite's edits, so they need the development dependencies. ``scene-regress`` runs on trunk too.
 
 ``image-regress`` uses only code that exists on trunk: copy this file into a trunk worktree, run
@@ -744,14 +744,14 @@ def _only_operation(run: Run) -> Any:
 
 
 @contextlib.contextmanager
-def _cutaway_edit(run: Run) -> Any:
+def _cutaway_edit(run: Run, start: Callable[[Any], Any] | None = None) -> Any:
     """A finished Talking edit with a pause cut, a fake fal and the real creator routes."""
     import pytest
 
     from tests.kria import cutaway_chain
 
     with pytest.MonkeyPatch.context() as patch:
-        world = cutaway_chain.start(patch)
+        world = (start or cutaway_chain.start)(patch)
         world.patch = patch
         try:
             yield world
@@ -791,6 +791,7 @@ def _edit_state(edit: Any) -> dict[str, Any]:
             [c["display_mode"], c["start_s"], c["end_s"], c["src_gcs_path"].rsplit("/", 2)[-2:]]
             for c in shown.get("media_overlays") or []
         ],
+        "sounds": [[s["at_s"], s.get("gain", 1.0)] for s in shown.get("sound_effects") or []],
     }
 
 
@@ -817,6 +818,10 @@ def _draw_edit(run: Run, edit: Any, title: str) -> None:
     row(74, "captions", [(t, a, b, "#fff4cc") for t, a, b in state["captions"]])
     colors = {"fullscreen": "#bfe3a8", "pip": "#d7d0f0"}
     row(114, "cards", [(m, a, b, colors.get(m, "#ddd")) for m, a, b, _ in state["cards"]])
+    for at, gain in state["sounds"]:
+        x = left + at * scale
+        draw.line((x, 108, x, 146), fill="#c2410c" if gain else "#aaa", width=3)
+        draw.text((x + 5, 143), "cue" if gain else "cue, muted", fill="#c2410c", font=font)
     for second in range(int(state["length_s"]) + 1):
         draw.text((left + second * scale, 156), f"{second}s", fill="#777", font=font)
     run.frames.append(sheet)
@@ -1082,6 +1087,141 @@ def not_a_scene(run: Run, _args: argparse.Namespace) -> None:
         _finish(run, world, "a generated clip is not a scene")
 
 
+# Request KRI-1826: the phrase takes 2.1 s, then she smiles for a second and a half.
+GRASS_WORDS = "beyninin içinde ot olması"
+GRASS_SAID = [
+    (0.0, 2.4, "Herkese selam, bugün konu futbol."),
+    (2.6, 6.0, "Bu ay üst üste üç maç kazandık."),
+    (7.1, 9.5, "Hocamız bana hep şunu söyler."),
+    (9.8, 11.9, "Beyninin içinde ot olması."),
+    (13.4, 16.8, "Pazartesi, çarşamba ve cuma antrenman var."),
+    (17.0, 19.0, "Haftaya görüşürüz."),
+]
+
+
+def punchline_tr(run: Run, _args: argparse.Namespace) -> None:
+    """A joke clip that ends as she reacts, and every way back to her."""
+    from app.agents.punchline_idea import PunchlineIdeaOutput, joke_prompt
+    from tests.fixtures.fake_fal import fake_clip
+    from tests.kria import cutaway_chain
+    from tests.kria.scene_set_chain import TAKE_S, transcript
+
+    idea = PunchlineIdeaOutput(
+        object="üzeri çimle kaplı minik bir beyin heykeli",
+        action="çimler hızla uzayıp gürleşiyor",
+        object_en="a little brain sculpture covered in grass",
+        action_en="fresh grass blades sprout upwards",
+    )
+
+    def begin(patch: Any) -> Any:
+        return cutaway_chain.start_joke(patch, fake_clip(duration_s=2), idea, GRASS_SAID)
+
+    with _cutaway_edit(run, begin) as world:
+        proposed = world.ok("/ideas", {"quote": GRASS_WORDS})
+        run.evidence["idea"] = proposed
+        early = world.refused("/quote", {"idea_id": proposed["idea_id"]})
+        run.check("no price before she approves the idea", early == "idea_not_approved", early)
+        card = world.make_joke(GRASS_WORDS)
+        run.evidence["cutaway"] = card
+        joke = card["punchline"]
+        words = {text.strip(".").lower(): (a, b) for text, a, b in _edit_state(world.edit)["words"]}
+        setup, reaction = words["beyninin"][0], words["olması"][1]
+        run.check("the reaction is the pause after the phrase", joke["basis"] == "pause")
+        run.check("the clip takes 2 s", abs(card["end_s"] - card["start_s"] - 2.0) < 0.002)
+        run.check("it ends at the reaction", abs(card["end_s"] - reaction) < 0.002, card["end_s"])
+        run.check("it never plays before the setup", card["start_s"] >= setup, card["start_s"])
+        sent = world.fake.submits[0]["payload"]["prompt"]
+        run.check(
+            "the approved idea is what fal got", sent == joke_prompt(idea.object_en, idea.action_en)
+        )
+
+        card = world.add_cue(card)
+        recipe, _ = world.save()
+        media = world.joke_media(recipe)
+        run.evidence["media"] = media
+        run.check("a Save plays it", len(media) == 1, media)
+        run.check(
+            "nothing covers her at the reaction", not _covered(world, recipe, reaction + 0.05)
+        )
+        _draw_edit(run, world.edit, "A 2 s joke clip with its cue; she is back at the reaction")
+
+        rows = world.projected()
+        cues = [dict(c) for c in rows["caption_cues"]]
+        at = next(i for i, c in enumerate(cues) if "ot olması" in c["text"])
+        cues[at] = {**cues[at], "text": "Beyninde OT olması!", "words": None}
+        muted = [{**s, "gain": 0.0} for s in rows["sound_effects"]]
+        recipe, _ = world.save(
+            media_overlays=rows["media_overlays"], sound_effects=muted, caption_cues=cues
+        )
+        run.check("caption edit and muted cue keep the media", world.joke_media(recipe) == media)
+        reopened = world.projected()
+        texts = [c["text"] for c in reopened["caption_cues"]]
+        run.check("the new caption is there when reopened", "Beyninde OT olması!" in texts)
+        recipe, _ = world.save()
+        run.check("so does a Save after reopening", world.joke_media(recipe) == media)
+        run.check("no new review is asked for", not world.poll(card)["needs_review"])
+        _draw_edit(run, world.edit, "Caption edited and cue muted, reopened")
+
+        path = f"/ideas/{joke['idea_id']}"
+        take = f"/{card['cutaway_id']}/takes/{card['takes'][0]['take_id']}/choose"
+
+        def falls_back(why: str, **sections: Any) -> None:
+            voice = _her_voice(world.pinned())
+            recipe, saved = world.save(**sections)
+            after = world.poll(card)
+            shown = after["punchline"]
+            gone = not world.joke_media(recipe) and not saved["sound_effects"]
+            run.check(f"{why}: the speaker is back", gone and shown["shows"] == "speaker")
+            run.check(f"{why}: says why", shown["reason"] == why, shown["reason"])
+            run.check(f"{why}: the paid take is kept", after["takes"][0]["state"] == "ready")
+            run.check(f"{why}: her voice sounds as before", _her_voice(recipe) == voice)
+            _draw_edit(run, world.edit, f"Back to the speaker: {why}")
+
+        held = world.posted()
+        world.ok(f"{path}/reject")
+        falls_back("idea_rejected", **held)
+        world.ok(f"{path}/approve")
+        world.ok(take)
+        held = world.posted()
+        world.cut(
+            [(0.0, 6.1), (7.1, 9.9), (10.5, 10.75), (11.0, 11.1), (11.6, 11.7), (12.0, TAKE_S)]
+        )
+        falls_back("too_short", **held)
+        world.cut(cutaway_chain.KEEP)
+        world.ok(take)
+        held = world.posted()
+        said = [{**w, "text": "gül"} if w["text"] == "ot" else w for w in transcript(GRASS_SAID)]
+        world.set_variant(overlay_transcript=said)
+        falls_back("words_changed", **held)
+        run.check("fal saw one submit", len(world.fake.submits) == 1)
+        _stack_frames(run)
+        _add_take_frames(run, world)
+
+
+def _her_voice(recipe: Any) -> tuple[Any, ...]:
+    """What plays of her recording, and how loud."""
+    (track,) = [t for t in recipe.tracks if t.id == "subtitled"]
+    clips = [(c.source_start, c.source_duration, c.timeline_start, c.volume) for c in track.clips]
+    return recipe.audio, clips
+
+
+def _stack_frames(run: Run) -> None:
+    """The timelines under each other, so the same second lines up."""
+    from PIL import Image
+
+    height = sum(f.height for f in run.frames)
+    sheet = Image.new("RGB", (max(f.width for f in run.frames), height), "white")
+    y = 0
+    for frame in run.frames:
+        sheet.paste(frame, (0, y))
+        y += frame.height
+    run.frames[:] = [sheet]
+
+
+def _covered(world: Any, recipe: Any, second: float) -> bool:
+    return any(a <= second < b for a, b in world.full_screen(recipe))
+
+
 SCENARIOS: dict[str, Callable[[Run, argparse.Namespace], None]] = {
     "image-regress": image_regress,
     "boot-ready": boot_ready,
@@ -1104,6 +1244,7 @@ SCENARIOS: dict[str, Callable[[Run, argparse.Namespace], None]] = {
     "needs-review": needs_review,
     "no-room": no_room,
     "not-a-scene": not_a_scene,
+    "punchline-tr": punchline_tr,
 }
 LIVE = "boot-ready"
 
