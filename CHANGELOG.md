@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.131.0] - 2026-12-27
+
+### Changed
+- fix(ios): a chat caption height moves captions that already have a saved height (KRI-1925) (#2944) <!-- release-pr: 2944 -->
+
 ## [0.92.130.0] - 2026-12-27
 
 ### Changed
