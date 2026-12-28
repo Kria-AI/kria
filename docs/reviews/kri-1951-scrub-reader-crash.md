@@ -57,6 +57,9 @@ An access violation inside AVFCore cannot be caught, so the fix is about when a 
 | 7 | Reading stays off after the service is back. | both tests above |
 | 8 | A read fails before the loss is announced and is started again at once, over and over. | `testAFailedReadIsNotStartedAgainByItself` |
 
+All five tests fail with the guards switched off and pass with them (iOS 26.5 simulator, 2026-12-28). Without the guard
+for number 8, a clip that can no longer be read started 41 readers in one second; with it, at most 3.
+
 ## Not covered
 
 - The service dying in the few milliseconds of a `startReading()` call in an open Editor, before the system has told the
