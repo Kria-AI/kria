@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-06-research-24",
+  "version": "2026-12-27-research-25",
   "_comment": "Persona pool / style types mined by the weekly /research-tiktok agent. Style references only — never reproduced verbatim. Seeded 2026-05-29 from 4 public accounts; 2026-05-30 added optional `performance` (best representative post per lane) so the persona generator surfaces proven lanes first. The agent grows this each week (dedup by id). PERSONA_PROMPT_VERSION is a fingerprint of this file, so an edit needs no prompt-version bump.",
   "archetypes": [
     {
@@ -351,6 +351,31 @@
         "engagement_rate": 0.022,
         "view_index": 2.0,
         "sampled_at": "2026-11-22"
+      }
+    },
+    {
+      "id": "archetype-self-narrator-01",
+      "niche": "lifestyle & cultural commentary",
+      "summary": "You frame your content through explicit cultural archetype negation — naming the type you are NOT, then analyzing your own choices like a character study. Your hauls become autobiographies and your everyday decisions become windows into your identity.",
+      "tone": "wry, self-aware, culturally fluent — the friend who has read their own character notes",
+      "content_pillars": [
+        "archetype negation hooks",
+        "character-analysis hauls and roundups",
+        "identity-driven product and style commentary",
+        "long-form character study vlog"
+      ],
+      "audience": "people who think about identity and culture and want content that names the type they recognize — in themselves or in you",
+      "sample_hooks": [
+        "opposite of [cultural type]",
+        "you can tell a lot about me from [purchase/choice]",
+        "character analysis of my own decisions",
+        "the [cultural type] i could never be"
+      ],
+      "source": "tiktok:@nermozdemir (2026-12)",
+      "performance": {
+        "engagement_rate": 0.138,
+        "view_index": 1.4,
+        "sampled_at": "2026-12-27"
       }
     }
   ]

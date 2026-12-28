@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-06-research-24",
+  "version": "2026-12-27-research-25",
   "_comment": "Idea bank mined by the weekly /research-tiktok agent from high-performing posts. Templated for adaptation, niche-tagged. Seeded 2026-05-29 from 4 public accounts; 2026-05-30 added optional `performance` (view_index = views / account median, engagement_rate) so the runtime ranking prefers ideas that actually performed. CONTENT_PLAN_PROMPT_VERSION is a fingerprint of this file, so an edit needs no prompt-version bump.",
   "ideas": [
     {
@@ -556,6 +556,62 @@
         "engagement_rate": 0.0237,
         "view_index": 2.3,
         "sampled_at": "2026-11-22"
+      }
+    },
+    {
+      "id": "seasonal-mood-minimalist-01",
+      "niche": "lifestyle & fashion",
+      "pillar": "seasonal moments",
+      "idea": "a 10-14s aesthetic clip captioned with just the season's name and a single word or emoji — no hashtags, no explanation; the month and the feeling are the entire message",
+      "hook_pattern": "[Season] [single feeling word or emoji]",
+      "filming_context": "10-14s natural-light clip of an outfit or atmospheric seasonal moment; no text overlay, no hashtags — the caption is the hook and nothing more is needed",
+      "source": "tiktok:@allexmarielle (2026-12)",
+      "performance": {
+        "engagement_rate": 0.230,
+        "view_index": 2.5,
+        "sampled_at": "2026-12-27"
+      }
+    },
+    {
+      "id": "offwork-identity-reveal-01",
+      "niche": "professional lifestyle & city aesthetics",
+      "pillar": "work/life contrast",
+      "idea": "a mini day-in-my-life captioned 'a day in my life when I'm not [main job or identity]' — reveal the hidden side that your audience rarely sees",
+      "hook_pattern": "a day in my life when I'm not [job/identity]",
+      "filming_context": "40-60s relaxed handheld vlog of a free day — walks, food, leisure; the contrast with the creator's known identity is the hook",
+      "source": "tiktok:@allexmarielle (2026-12)",
+      "performance": {
+        "engagement_rate": 0.181,
+        "view_index": 2.7,
+        "sampled_at": "2026-12-27"
+      }
+    },
+    {
+      "id": "nostalgia-pop-ref-dream-01",
+      "niche": "solo travel & outdoors",
+      "pillar": "core memories",
+      "idea": "open with a specific pop-culture childhood memory that planted the dream, then reveal that you are living it now — the nostalgia is the hook",
+      "hook_pattern": "since I saw [famous reference] as a kid, this was my dream",
+      "filming_context": "50-70s story-driven clip; set up the memory reference in the caption, let the footage be the reveal; works for travel, homes, or any life moment tied to a childhood aspiration",
+      "source": "tiktok:@nermozdemir (2026-12)",
+      "performance": {
+        "engagement_rate": 0.158,
+        "view_index": 2.5,
+        "sampled_at": "2026-12-27"
+      }
+    },
+    {
+      "id": "seasonal-problem-education-01",
+      "niche": "wellness & lifestyle education",
+      "pillar": "lifestyle ritual how-tos",
+      "idea": "name a universal, painful seasonal problem in the first sentence and spend the video solving it — the problem's universality is the discovery hook",
+      "hook_pattern": "[seasonal challenge]… [solution that changed things]",
+      "filming_context": "50-70s educational talking-head or tutorial; speak directly about the problem in personal terms; seasonal relevance makes the content discoverable through search and explore, not just following",
+      "source": "tiktok:@nermozdemir (2026-12)",
+      "performance": {
+        "engagement_rate": 0.0003,
+        "view_index": 92.0,
+        "sampled_at": "2026-12-27"
       }
     }
   ]

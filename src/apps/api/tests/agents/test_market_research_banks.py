@@ -217,8 +217,11 @@ def test_success_factor_bank_version_couples_to_intro_prompt_version():
     # Bump 2026-11-29-research-23: added serial-tutorial-promise-corpus-18 and
     #                  classic-destination-phrase-corpus-19.
     # Bump 2026-12-06-research-24: added no-hashtag-raw-caption-corpus-20.
-    assert success_factors_version() == "2026-12-06-research-24"
-    assert IntroTextWriterAgent.spec.prompt_version == "2026-12-06-research-24"
+    # Bump 2026-12-27-research-25: added seasonal-name-enough-corpus-20,
+    #   nostalgia-pop-culture-hook-corpus-21, discovery-spike-hashtag-location-corpus-22;
+    #   also added 1 persona + 4 content ideas; overlay bank unchanged.
+    assert success_factors_version() == "2026-12-27-research-25"
+    assert IntroTextWriterAgent.spec.prompt_version == "2026-12-27-research-25"
 
 
 def test_overlay_bank_version_couples_to_agent_versions():
@@ -261,8 +264,10 @@ def test_overlay_bank_version_couples_to_agent_versions():
     # Bump 2026-12-06-research-24 (intro only): weekly research refresh — added
     #   no-hashtag-raw-caption-corpus-20 to tiktok_success_factors.json; overlay
     #   bank and matcher unchanged.
+    # Bump 2026-12-27-research-25 (intro only): weekly research refresh — added 3
+    #   success factors + 1 persona + 4 content ideas; overlay bank and matcher unchanged.
     assert library_version() == "2026-11-29-research-23"
-    assert IntroTextWriterAgent.spec.prompt_version == "2026-12-06-research-24"
+    assert IntroTextWriterAgent.spec.prompt_version == "2026-12-27-research-25"
     assert OverlayFormatMatcherAgent.spec.prompt_version == "2026-11-29-research-23"
 
 
