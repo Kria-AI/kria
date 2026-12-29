@@ -2547,6 +2547,7 @@
     "there isn't {wanted} in this edit": "in diesem Edit gibt es {wanted} nicht",
     "that text isn't in this edit": "dieser Text ist nicht in diesem Edit",
     "the title was only just added": "der Titel wurde gerade erst hinzugefügt",
+    "Here's a new version without a title.": "Hier ist eine neue Version ohne Titel.",
     "Changed a moment's words in another language": "Den Text eines Moments in einer anderen Sprache geändert",
     "Changed how the picture of a moment is framed": "Den Bildausschnitt eines Moments geändert",
     "Changed the colours of a moment": "Die Farben eines Moments geändert",
@@ -2602,6 +2603,8 @@
     "{names} won't be in the new version, but it stays in your Visuals. You can add it again once the video is ready.": "{names} ist in der neuen Version nicht dabei, bleibt aber in deinen Visuals. Du kannst die Szene wieder hinzufügen, sobald das Video fertig ist.",
     "{names} won't be in the new version, but they stay in your Visuals. You can add them again once the video is ready.": "{names} sind in der neuen Version nicht dabei, bleiben aber in deinen Visuals. Du kannst sie wieder hinzufügen, sobald das Video fertig ist.",
     "“{title}” isn't in the video: you deleted it from your Visuals.": "„{title}“ ist nicht im Video: Du hast die Szene aus deinen Visuals gelöscht.",
-    "“{title}” isn't in the video: {why}.": "„{title}“ ist nicht im Video: {why}."
+    "“{title}” isn't in the video: {why}.": "„{title}“ ist nicht im Video: {why}.",
+    "I left all the photos out. If you meant another clip too, tell me which one.": "Ich habe alle Fotos weggelassen. Falls du noch einen anderen Clip gemeint hast, sag mir, welchen.",
+    "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.": "Ich habe alle Fotos weggelassen. Ich war mir nicht sicher, was du mit {names} meinst. Falls das ein anderer Clip ist, sag mir, welcher."
   }
 }
