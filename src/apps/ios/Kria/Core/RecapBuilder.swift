@@ -6,6 +6,25 @@ import SoundAnalysis
 import UIKit
 import KriaMediaEngine
 
+// Use the same export bridge as the editor and proxy writer. On Xcode 26.3
+// the back-deployed export(to:as:) helper can link an unchecked completion
+// into checked AVFoundation calls, crashing even unrelated video writers.
+private func exportRecapMedia(_ session: AVAssetExportSession, to url: URL, as type: AVFileType) async throws {
+    session.outputURL = url
+    session.outputFileType = type
+    // Only cancellation crosses the task boundary. The caller owns this
+    // session and keeps its temporary file until AVFoundation has finished.
+    nonisolated(unsafe) let cancellable = session
+    try await withTaskCancellationHandler {
+        try Task.checkCancellation()
+        await session.export()
+    } onCancel: {
+        cancellable.cancelExport()
+    }
+    try Task.checkCancellation()
+    guard session.status == .completed else { throw session.error ?? MediaEngineError.exportFailed }
+}
+
 /// The full library is only read during a user-initiated scan. Scoring and
 /// rendering use local representations and never request a network download.
 enum RecapBuilder {
@@ -362,7 +381,7 @@ enum RecapBuilder {
                 let from = max(0, min(peak - window / 2, pick.asset.duration - window))
                 export.timeRange = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600),
                     duration: CMTime(seconds: window, preferredTimescale: 600))
-                do { try await export.export(to: url, as: .mov) }
+                do { try await exportRecapMedia(export, to: url, as: .mov) }
                 catch { try Task.checkCancellation(); return nil }
                 var result = Prepared(asset: try await RecapStore.importFile(url, into: folder), peak: peak - from)
                 if musicKeys.contains(pick.key) {
@@ -1661,7 +1680,7 @@ private final class RecapSoundEvidence: NSObject, SNResultsObserving {
             guard let export = AVAssetExportSession(asset: AVURLAsset(url:movie), presetName: AVAssetExportPresetAppleM4A)
             else { return (false,false,false) }
             defer { try? FileManager.default.removeItem(at:audio) }
-            try await export.export(to:audio,as:.m4a)
+            try await exportRecapMedia(export, to: audio, as: .m4a)
             let analyzer = try SNAudioFileAnalyzer(url:audio)
             try analyzer.add(SNClassifySoundRequest(classifierIdentifier:.version1),withObserver:observer)
             _ = await analyzer.analyze()
