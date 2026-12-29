@@ -63,6 +63,9 @@ final class NativeGlyphFallback: @unchecked Sendable {
         return fallback
     }
 
+    /// False when `family` is known to lack a letter of `text`.
+    func draws(_ family: String, _ text: String) -> Bool { covers(family, text) != false }
+
     /// KRI-1192 (`glyph_safe_family`'s non-Latin branch): the partner, else the closest-weight covering
     /// `_script_fallbacks` face. Nil keeps the chosen face: not a registry face, or nothing listed covers the text.
     private func scriptFamily(_ family: String, for text: String) -> String? {

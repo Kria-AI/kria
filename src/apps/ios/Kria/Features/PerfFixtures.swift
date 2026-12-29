@@ -343,6 +343,10 @@ enum PerfFixture {
                 ])
             }
         }
+        if includeEvents, let scene = PlacedSceneFixture.event(sequence: events.count, createdAt: timestamp(hoursAgo: index)) {
+            events.append(scene)
+            revision += 1
+        }
         var thread: [String: Any] = [
             "id": id, "title": "Chat \(index + 1)", "status": "active", "revision": revision, "runtime_version": runtime,
             "state": state, "events": events,
