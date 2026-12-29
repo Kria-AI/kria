@@ -1,0 +1,43 @@
+{
+  "agent": "nova.compose.transition_ideas",
+  "prompt_version": "ti-b0975e9a2a78",
+  "input": {
+    "language": "tr",
+    "pairs": [
+      {
+        "pair_id": "p0",
+        "kind": "cut"
+      }
+    ],
+    "wish": "kar sahnedeki dumana dönüşsün",
+    "earlier": [],
+    "seconds": 2
+  },
+  "raw_text": "{\"schema_version\": 1, \"pairs\": [{\"pair_id\": \"p0\", \"connects\": true, \"why\": \"İkisinde de kareyi beyaz dolduruyor.\"}], \"ideas\": [{\"pair_id\": \"p0\", \"title\": \"Kar dumana dönüşür\", \"line\": \"Kar yoğunlaşıp konserdeki dumana dönüşüyor.\", \"prompt\": \"The camera whips upwards through heavy falling snow, live action in cold blue light. The flakes thicken until white covers the whole frame, then turn into drifting stage smoke lit from behind in red. The camera sinks through the smoke, slows down, and lands softly on the crowd with raised hands of the final frame. The people keep their places. No cuts or titles.\"}, {\"pair_id\": \"p0\", \"title\": \"Kar ve logo\", \"line\": \"Karın içinden logo çıkıyor.\", \"prompt\": \"The camera whips upwards through heavy falling snow, live action in cold blue light. The flakes thicken until white covers the whole frame, then turn into drifting stage smoke lit from behind in red. The camera sinks through the smoke, slows down, and lands softly on the crowd with raised hands of the final frame. The people keep their places. A big glowing logo floats in.\"}]}",
+  "output": {
+    "schema_version": 1,
+    "pairs": [
+      {
+        "pair_id": "p0",
+        "connects": true,
+        "why": "İkisinde de kareyi beyaz dolduruyor."
+      }
+    ],
+    "ideas": [
+      {
+        "pair_id": "p0",
+        "title": "Kar dumana dönüşür",
+        "line": "Kar yoğunlaşıp konserdeki dumana dönüşüyor.",
+        "prompt": "The camera whips upwards through heavy falling snow, live action in cold blue light. The flakes thicken until white covers the whole frame, then turn into drifting stage smoke lit from behind in red. The camera sinks through the smoke, slows down, and lands softly on the crowd with raised hands of the final frame. The people keep their places."
+      }
+    ]
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "HAND-WRITTEN answer, not recorded model output. The creator's own idea. The one that asks for lettering is dropped, and the sentence about what must not appear is said once.",
+    "kept": [
+      "Kar dumana dönüşür"
+    ]
+  },
+  "prompt_sha": "445d6948a2228f69"
+}

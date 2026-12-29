@@ -38,7 +38,12 @@ Written before the code. `tests/kria/test_illustrated_intro_postgres.py` has the
 
 ## How it is made
 
-1. **Two frames.** The start is any moment of one of the creator's clips, with her framing. The end is
+1. **An idea.** Kria looks at up to six moments of the video beside the shot it opens on, and writes finished
+   openings: the object, the drawing, the framing, the title and the subtitle
+   ([`intro_ideas.py`](../../src/apps/api/app/services/intro_ideas.py)). Or the creator types one prompt.
+   Nothing else is asked. A look is kept and paid from `AI_OPENAI_TRANSITION_IDEAS_BUDGET_USD` (default 0,
+   and then only typed prompts give ideas), 15 times for a video at most.
+   **Two frames.** The start is any moment of one of the creator's clips, with a framing. The end is
    not asked for: it is the frame the video goes on with. Before the first clip that is the first frame
    the clip shows. Over it, it is the frame 89 frames in, the last one the cover hides. Both come from
    the analysis proxy the server already has, and are saved as one join
@@ -78,8 +83,10 @@ not, so an intro that is there can always be taken out. A refusal is `{code, mes
 
 | Request | Body | Answer |
 | --- | --- | --- |
-| `POST /quote` | `{placement, start: {media_id, source_s, zoom, center_x, center_y}, look: {source_object, texture, medium, destination}}` | `{version, attempt, seconds, estimate_usd, approved_digest, take_id}`. `take_id` is a take she already has at this quote |
-| `POST /takes` | the quote's body with its `version`, `attempt` and `approved_digest` | `{take_id, state}` |
+| `POST /ideas` | `{wish, another}` | `{code, message, ideas: [{id, name, line, title, subtitle, start, seconds, estimate_usd}]}`. Buys no clip |
+| `POST /ideas/{idea_id}/make` | `{tap, estimate_usd}` | `{take_id, state, placement, locale, words}`, the body of `POST` below. The same `tap` finds the same take. `placement` is `insert`, or `cover` when an insert would be refused |
+| `POST /quote` (older apps) | `{placement, start: {media_id, source_s, zoom, center_x, center_y}, look: {source_object, texture, medium, destination}}` | `{version, attempt, seconds, estimate_usd, approved_digest, take_id}`. `take_id` is a take she already has at this quote |
+| `POST /takes` (older apps) | the quote's body with its `version`, `attempt` and `approved_digest` | `{take_id, state}` |
 | `GET /takes/{take_id}` | none | `state` is `making`, `ready` or `failed` |
 | `POST` | `{take_id, placement, locale, words: {"en": {title, subtitle}}, sound_effect_id}` | the answer of `GET`. On an edit that has an intro only the picture and its place change |
 | `POST /locale` | `{locale}` | the answer of `GET` |
@@ -112,8 +119,8 @@ in `PHONE_RENDER_VERIFIED_FEATURES` and the app sends protocol 80 or later. Unti
 1. The six points of [`generated-scenes.md`](generated-scenes.md), "What the iPhone editor must do
    before the gate opens". They are what an inserted intro is, and the gate is the same one. Point 1
    matters most: the clip is a video of its own length, not a 3 s photo.
-2. Show an approved price (`estimate_usd`) before `POST /takes`, and poll the take.
-3. Ask for one of the two placements by name. Neither is a default.
+2. Show `estimate_usd` on the button that makes an idea, and poll the take.
+3. Offer the other placement once the intro is in the video. Kria chooses the first one.
 4. After any answer here, read the draft again. The placing is a server revision.
 5. Post the clip's `slot_id` (`scene-<asset id>`) back unchanged on Save.
 6. Draw a grade in the editor's preview ([`clip-grade.md`](clip-grade.md)).
@@ -130,15 +137,15 @@ P12, `IllustratedIntroUITests` for P2, P7, P10 and P11 on the screen. Pull reque
 tests: the nightly and a manual CI run of the branch do (journey `kri-1828-illustrated-intro`).
 
 - **P1.** The app sends a body the server does not take, or cannot read an answer.
-- **P2.** A clip is ordered before its price was on screen, or at the price of an earlier request.
+- **P2.** The creator has to fill something in, or a clip is ordered without its price on the button.
 - **P3.** She says no to sending her picture, and it is ordered anyway.
 - **P4.** She already has the clip and pays again.
-- **P5.** An order without an answer is sent as a new one, or a refused price stays on screen.
+- **P5.** A tap without an answer is sent as a new one, or a refused idea stays on screen.
 - **P6.** The editor closes while the clip is made, and the clip or her words are lost.
 - **P7.** A finished clip goes into the video by itself.
 - **P8.** An edit of hers that is not saved yet is lost when the server writes the draft.
 - **P9.** The preview shows other colors than the export, colors a clip of hers, or a record it does
   not know stops the editor.
-- **P10.** The placement is chosen for her, or a change of language or place shows a price.
+- **P10.** A change of language or place shows a price.
 - **P11.** An action is cut off or has no name in Turkish at the largest text.
 - **P12.** An app or an account that cannot make an intro sees a way to one.
