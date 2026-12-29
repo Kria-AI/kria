@@ -2,6 +2,101 @@
  "note": "KRI-1362/KRI-1408: (file, en, tr) pairs this branch adds (pairs) or stops saying (retired); see test_codemod_kept_every_en_tr_pair. KRI-1408 split sentences with English fragments into whole sentences per case, so German gets whole sentences.",
  "pairs": [
   [
+   "app/kria/scene_remake.py",
+   "A scene I made isn't in your video now, so the new version starts without it. It's still in your Visuals.",
+   "Yaptığım bir sahne şu anki videonda yok, o yüzden yeni sürüm de onsuz başlıyor. Hâlâ Görseller'inde duruyor."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "I couldn't put it in",
+   "onu yerleştiremedim"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "I'll keep the scene I made ({names}) over the same words.",
+   "Yaptığım sahneyi ({names}) aynı sözlerin üzerinde tutacağım."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "I'll keep the scenes I made ({names}), each over the same words.",
+   "Yaptığım sahneleri ({names}) kendi sözlerinin üzerinde tutacağım."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "It's still in your Visuals. Choose a time for it there, or leave it out.",
+   "Hâlâ Görseller'inde duruyor. Orada ona bir zaman seç ya da dışarıda bırak."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Some of the scenes I made for this aren't in this video",
+   "Bunun için yaptığım sahnelerin bazıları bu videoda yok"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The scene I made for this isn't in this video",
+   "Bunun için yaptığım sahne bu videoda yok"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The scene I made for this stays over the same words",
+   "Bunun için yaptığım sahne aynı sözlerin üzerinde kalıyor"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "There's no scene for this in your Visuals. You can ask me for it in the finished video",
+   "Bunun için Görseller'inde bir sahne yok. Biten videoda benden isteyebilirsin"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "They're still in your Visuals. Choose a time for them there, or leave them out.",
+   "Hâlâ Görseller'inde duruyorlar. Orada onlara bir zaman seç ya da dışarıda bırak."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "another picture is there now",
+   "şimdi orada başka bir görsel var"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "the video ends before the scene does",
+   "video sahneden önce bitiyor"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "the words it was over aren't in this video",
+   "üzerinde durduğu sözler bu videoda yok"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "this kind of video can't show it",
+   "bu tür bir video onu gösteremiyor"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "you say its words more than once now, so I couldn't tell where it goes",
+   "sözleri artık birden fazla kez geçiyor, nereye gideceğini anlayamadım"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "{names} won't be in the new version, but it stays in your Visuals. You can add it again once the video is ready.",
+   "{names} yeni sürümde olmayacak ama Görseller'inde kalıyor. Video hazır olunca yeniden ekleyebilirsin."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "{names} won't be in the new version, but they stay in your Visuals. You can add them again once the video is ready.",
+   "{names} yeni sürümde olmayacak ama Görseller'inde kalıyorlar. Video hazır olunca yeniden ekleyebilirsin."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "“{title}” isn't in the video: you deleted it from your Visuals.",
+   "“{title}” videoda yok: onu Görseller'inden sildin."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "“{title}” isn't in the video: {why}.",
+   "“{title}” videoda yok: {why}."
+  ],
+  [
    "app/kria/brief_checks.py",
    "All your videos are in. Your photos are left out, as you asked.",
    "Bütün videoların var. Fotoğrafların istediğin gibi dışarıda."
@@ -5085,13 +5180,13 @@
    "app/kria/brief_checks.py",
    "The title lands on a face; that is where the look you picked puts it",
    "Başlık bir yüzün üstüne denk geliyor; seçtiğin görünümde yeri orası"
-   ],
-   [
+  ],
+  [
    "app/kria/planner.py",
    "I couldn't write a title in your video's language just now. Type your own, or ask me to try again.",
    "Şu an videonun dilinde bir başlık yazamadım. Kendin yazabilir ya da tekrar denememi isteyebilirsin."
-   ],
-   [
+  ],
+  [
    "app/agents/editor_ops_v2/montage_captions.py",
    "Added captions to selected clips",
    "Seçilen kliplere altyazı eklendi"
