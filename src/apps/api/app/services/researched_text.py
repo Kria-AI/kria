@@ -1386,18 +1386,33 @@ def with_story_parts(snapshot: dict, parts: Sequence[Any], topic: str, utterance
     what it would be searched for on its own (``part_search_query``, ``utterance`` being what
     the creator typed in this request). Which of them are searched is decided only once their
     windows are known (``_chosen_part_searches``).
+
+    KRI-1874 with KRI-1871: an undated photo now plays inside a part (``StoryPart.placed``).
+    With ``CREATOR_WORDS_TEXT_ENABLED`` it is still judged by what it shows, as its own
+    ``u<n>`` row, so the airport does not inherit the stadium's match facts.
     """
-    from app.services.story_parts import content_words  # noqa: PLC0415
+    from app.services.story_parts import base_id, content_words  # noqa: PLC0415
 
     if not settings.story_parts_text_enabled or len(parts) < 2:
         return snapshot
     members = _part_members(snapshot, parts)
     words = content_words(topic) - _TOPIC_FRAME_WORDS
+    placed_ids = _placed_ids(parts) if settings.creator_words_text_enabled else set()
     rows = []
+    dated_members: dict[str, list[dict]] = {}
     for part in parts:
         shown = members.get(part.part_id)
         if not shown:
             continue
+        if placed_ids:
+            shown = [
+                slot
+                for slot in shown
+                if not _slot_placed(slot.get("media_id"), placed_ids, base_id)
+            ]
+        if not shown:
+            continue
+        dated_members[part.part_id] = shown
         footage = " ".join(
             f"{(slot.get('seen') or {}).get('text') or ''} {slot.get('visible_text') or ''}"
             for slot in shown
@@ -1413,7 +1428,12 @@ def with_story_parts(snapshot: dict, parts: Sequence[Any], topic: str, utterance
             }
         )
     if settings.creator_words_text_enabled:
-        part_of = {media_id: part for part in parts for media_id in part.media_ids}
+        part_of = {
+            media_id: part
+            for part in parts
+            for media_id in part.media_ids
+            if media_id not in placed_ids
+        }
         rows += _loose_rows(snapshot, part_of, words)
     if len({row["topic_relevant"] for row in rows}) < 2:
         return snapshot
@@ -1423,15 +1443,28 @@ def with_story_parts(snapshot: dict, parts: Sequence[Any], topic: str, utterance
             # Loose undated rows (`u<n>`) are never searched: they have no place and no query.
             if not row["topic_relevant"] and row["part_id"] in by_id:
                 row["query"] = part_search_query(
-                    by_id[row["part_id"]], members[row["part_id"]], utterance
+                    by_id[row["part_id"]],
+                    dated_members.get(row["part_id"], members[row["part_id"]]),
+                    utterance,
                 )
     return {**snapshot, "story_parts": rows}
 
 
+def _placed_ids(parts: Sequence[Any]) -> set[str]:
+    """Undated members KRI-1871 seated inside a part, by media id."""
+    return {str(media_id) for part in parts for media_id in (getattr(part, "placed", None) or {})}
+
+
+def _slot_placed(media_id: object, placed_ids: set[str], base_id: Any) -> bool:
+    text = str(media_id or "")
+    return text in placed_ids or (base_id(media_id, placed_ids) or "") in placed_ids
+
+
 def _loose_rows(snapshot: dict, part_of: dict[str, Any], words: frozenset[str]) -> list[dict]:
-    """One row for each played slot in no story part (a photo with no capture time), judged by
-    what it shows alone (prod thread b165db1a: the fans in the stands carry the match, the
-    airport does not). Never searched, never named: it has no place and no words of hers."""
+    """One row for each played slot judged alone: a photo in no story part, or (KRI-1871) an
+    undated photo seated inside a part, judged by what it shows (prod thread b165db1a: the
+    fans in the stands carry the match, the airport does not). Never searched, never named:
+    it has no place and no words of hers."""
     from app.services.story_parts import base_id, content_words  # noqa: PLC0415
 
     rows = []
@@ -1599,8 +1632,13 @@ def _chosen_part_searches(snapshot: dict, text_design: str | None) -> tuple[dict
     Decided once the windows are known: the layout is worked out as if every part with a query
     were found, with the function the final layout uses, and only a part that would get a window
     there is searched, at most ``MAX_PART_SEARCHES`` of them, the most footage first. Two parts
-    asking the same words are one search."""
-    rows = [row for row in snapshot.get("story_parts") or [] if not row["topic_relevant"]]
+    asking the same words are one search. Loose undated rows (`u<n>`, KRI-1874) are never
+    searched and get no receipt."""
+    rows = [
+        row
+        for row in snapshot.get("story_parts") or []
+        if not row["topic_relevant"] and not str(row["part_id"]).startswith("u")
+    ]
     if not settings.story_part_research_enabled or not rows:
         return snapshot, []
     queried = [row for row in rows if row.get("query")]

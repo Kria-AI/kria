@@ -39,8 +39,11 @@ It keeps:
 **Stand-ins:**
 - The GETs hold no capture times or places. The nine photos and four videos reused from b44103a6
   carry that fixture's capture time and place, because they are the same originals.
-- The six items the card shows in no part carry none.
-- With that stand-in, the replay reproduces the ledger's recorded base order id for id (check 1).
+- The six items with no capture time carry none. KRI-1871 seats them inside the part they look
+  like (or last); with the words switch on they are still judged by what they show.
+- With that stand-in, the day's parts still form. The recorded `before_ids` are the incident's
+  card order; current main's card follows KRI-1871. Check 1 asks that the carried order still
+  hides those parts from the plan when the words switch is off.
 
 **Cut lengths:** prod's clip analysis (its chosen moments) is not in the GETs. The photos land on
 prod's exact times (0.0 to 14.4 s), but each video plays 1.2 s in the replay against prod's 1.5 s,
@@ -59,7 +62,8 @@ lines, in order, over the windows it is offered.
 ## What changes (`CREATOR_WORDS_TEXT_ENABLED`, default on)
 
 - **Parts under her order.** The footage's parts reach research even when her order carried:
-  Salzburg, the Linz streets, and the stadium. Undated items that are in no part are judged one by one.
+  Salzburg, the Linz streets, and the stadium. Undated items are judged one by one, even when
+  KRI-1871 seats them inside a part.
 - **No match text over Salzburg.** The opening plays over Salzburg, a part the facts are not
   about, so the writer is asked no hook there. Her thread as recorded opens bare; Salzburg and the
   Linz streets stay bare too.

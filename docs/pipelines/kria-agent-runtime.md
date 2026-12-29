@@ -1990,9 +1990,11 @@ nothing about how I went to the Christmas market before the game"); on b165db1a,
 details about the pregame visits doesn't follow my instructions". Off by default until a live run.
 
 **Which parts.** Research reads `UnifiedMontagePlan.text_parts`: the story parts the order
-followed, else (switch on) `footage_parts`, the parts the footage was filmed in when another order
-plays (hers, a carried ledger order: b165db1a played her order, so it had no story parts and no
-part was ever searched). Footage parts never reorder anything and stay out of the plan's record.
+followed, else `footage_parts`, the parts the footage was filmed in when another order plays
+(hers, a carried ledger order: b165db1a played her order, so it had no story parts and no part
+was ever searched). Footage parts are kept when `STORY_PART_RESEARCH_ENABLED` or
+`CREATOR_WORDS_TEXT_ENABLED` is on. Footage parts never reorder anything and stay out of the
+plan's record.
 
 **What is searched.** On a split snapshot, `with_story_parts` gives each part off the topic a
 `query` (`part_search_query`): what its footage shows, in its city and month. What it shows is the
@@ -2103,8 +2105,9 @@ parts, and nothing above engaged. With the switch on, four things change.
 **Parts under her order.** The plan also keeps the footage's own parts (`footage_parts`, by
 capture time and place), labelled with her story answers. Research reads `plan.text_parts`, which
 is the order's parts, else the footage parts (the same parts when the order followed them). A
-played slot in no part (an undated photo) becomes its own row `u<n>`. It is on the topic when
-what it shows has a content word of the topic.
+played slot judged alone becomes its own row `u<n>`: a photo in no part, or (KRI-1871) an undated
+photo seated inside a part. It is on the topic when what it shows has a content word of the topic,
+so the airport does not inherit the stadium's match facts.
 
 **No writer hook over a part the facts are not about** (`off_topic_opening`). When the opening
 plays over such a part, the writer is asked no hook and its caption budget is unchanged. Her

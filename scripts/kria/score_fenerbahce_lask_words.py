@@ -63,9 +63,10 @@ F16 Her words replace text or cover speech (never_covers_text_or_speech).
 
 Checks (VERIFIED / NOT VERIFIED):
 
-1.  main_hides_the_parts (red control): switch off, the ledger base order is the recorded
-    ``before_ids`` (the capture stand-in reproduces prod) and the carried order leaves the plan with
-    no story parts.
+1.  main_hides_the_parts (red control): switch off, the capture stand-in still forms the day's
+    parts, and the carried order leaves the plan with no story parts. The recorded ``before_ids``
+    are the incident's card order; KRI-1871 now seats the undated photos inside those parts, so
+    the card follows current main rather than that recording.
 2.  main_writer_input_matches_prod (red control): switch off, the writer is offered prod's 8
     windows (same items), none tagged with a part, the hook over the 3 Salzburg photos with no part,
     at most 5 captions.
@@ -403,8 +404,8 @@ def _red_controls(monkeypatch: Any, fixture: dict) -> list[dict]:
     )
     plan = _plan(fixture)
     why = None
-    if list(base.ids) != fixture["ledger_entry"]["before_ids"]:
-        why = "the stand-in captures do not reproduce the recorded base order"
+    if len(base.parts) < 2:
+        why = "the stand-in captures do not form the day's parts"
     elif plan.story_parts or plan.footage_parts:
         why = "the plan carries parts under her order"
     checks.append(
