@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.147.0] - 2026-12-29
+
+### Changed
+- test(ios): a chat correction's undone caption height stays undone (KRI-1848) (#2969) <!-- release-pr: 2969 -->
+
 ## [0.92.146.0] - 2026-12-29
 
 ### Fixed
