@@ -674,11 +674,13 @@ def test_captions_of_one_font_are_saved_in_one_face() -> None:
         assert len(faces(_sentence_build(), apart)) > 1
 
 
-@pytest.mark.parametrize("case", _sentence_cases(), ids=lambda case: case["name"])
+@pytest.mark.parametrize(
+    "case",
+    [case for case in _sentence_cases() if case["caption_style"] == "word"],
+    ids=lambda case: case["name"],
+)
 def test_word_by_word_shows_one_whole_word_at_its_time(case: dict[str, Any]) -> None:
     """S11: every spoken word once, whole, on its own row, from the moment it is said."""
-    if case["caption_style"] != "word":
-        pytest.skip("shown in rows, see test_a_sentence_is_drawn_at_one_size")
     end = case.get("duration_s", math.inf)
     spoken = [
         (word["text"], word["start_s"])
