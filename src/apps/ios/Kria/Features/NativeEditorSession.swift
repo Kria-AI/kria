@@ -6312,6 +6312,8 @@ enum EditorOpenIntent { case warm, open }
             sourcePreviewUpdateDeferred = true
             return
         }
+        // UI tests: only the redraw that follows a gesture waits, so the next edit is redrawn at once.
+        let redrawDelay = sourcePreviewUpdateDeferred ? Self.uiTestingRedrawDelay : .zero
         sourcePreviewUpdateDeferred = false
         // From the edit (or the end of its gesture) to the first admitted frame that shows it.
         Perf.begin("editor.edit.toFrame")
@@ -6331,12 +6333,21 @@ enum EditorOpenIntent { case warm, open }
             } else {
                 await Task.yield()
             }
+            if redrawDelay > .zero { try? await Task.sleep(for: redrawDelay) }
             guard !Task.isCancelled else { return }
             await self?.rebuildSourcePreview(sequence: sequence)
         }
     }
 
     static let previewCoalesceMilliseconds = 80
+
+    /// How long the preview waits before it redraws a finished gesture; zero outside `-ui-testing-editor-slow-redraw`.
+    static let uiTestingRedrawDelay: Duration = {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-slow-redraw") { return .seconds(30) }
+        #endif
+        return .zero
+    }()
 
     private func rebuildSourcePreview(sequence: Int) async {
         guard let compiler = sourceCompiler, var sources = resolvedSources else { return }

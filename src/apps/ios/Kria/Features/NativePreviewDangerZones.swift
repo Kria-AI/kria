@@ -135,7 +135,8 @@ struct NativePreviewDangerGuide: View {
         .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
         .overlay(alignment: .topLeading) {
             // The icon runs with the text and the text may shrink: with a panel open the preview is only about 130 pt wide.
-            Text("\(Image(systemName: edges.isEmpty ? "info.circle" : "exclamationmark.triangle.fill")) \(message)")
+            // Joined, not interpolated: "\(icon) \(message)" would be a string of its own to translate.
+            (Text(Image(systemName: edges.isEmpty ? "info.circle" : "exclamationmark.triangle.fill")) + Text(verbatim: " " + message))
                 .font(KriaFont.body(11).weight(.medium))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)

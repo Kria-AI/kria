@@ -141,8 +141,8 @@ struct NativeVideoPreview: View {
     /// The same for a text or caption gesture (KRI-1954): counts the holds, nil while nothing is held.
     @State private var textStillHold: Int?
     @State private var textStillHolds = 0
-    /// Where the held text was dropped, as the document stores it: an Undo that moves it lets the still go.
-    @State private var textStillPlace: CGPoint?
+    /// The held text as the document stored it on release: any later change to it, or its removal, lets the still go.
+    @State private var heldText: NativeHeldText?
     /// The held text the creator took hold of again before the preview redrew it: its box and still where it was dropped.
     @State private var regrabbedText: NativeRegrabbedText?
     /// UI-test diagnostic: what ended the last hold ("redrawn" is the preview showing the edit).
@@ -321,7 +321,7 @@ struct NativeVideoPreview: View {
         #else
         let player = ""
         #endif
-        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);textStillHolds:\(textStillHolds);textStillReleasedBy:\(textStillReleasedBy);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewUpToDate:\(session.previewShowsCurrentEdit);seekFrameShown:\(session.previewShowsLastSeek);\(player)previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
+        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);textStillHolds:\(textStillHolds);textStillReleasedBy:\(textStillReleasedBy);textStillHeld:\(textStillHold != nil);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewUpToDate:\(session.previewShowsCurrentEdit);seekFrameShown:\(session.previewShowsLastSeek);\(player)previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
     }
 
     /// `id=x,y,scale` per picture, `*` after one the creator placed by hand; only for the picture-placement fixture.
@@ -527,7 +527,7 @@ struct NativeVideoPreview: View {
     private func holdTextStill() -> Bool {
         guard liveText.isActive, !liveText.isIdentity, session.hasSourcePreview,
               session.tracksPreviewRedraw, !session.previewShowsCurrentEdit else { return false }
-        textStillPlace = heldTextPlace
+        heldText = currentHeldText
         textStillHolds += 1
         textStillHold = textStillHolds
         return true
@@ -536,15 +536,14 @@ struct NativeVideoPreview: View {
     private func releaseTextStill(_ reason: String) {
         guard textStillHold != nil else { return }
         textStillHold = nil
+        heldText = nil
         textStillReleasedBy = reason
         clearLiveText()
     }
 
-    private var heldTextPlace: CGPoint? {
-        if let caption = liveCaption {
-            return (caption.translation ? session.translationStill(id: caption.id) : session.captionStill(id: caption.id)).position
-        }
-        return session.document.textElements.first { $0.id == liveTextBaseline?.id }.map(nativeTextPosition)
+    private var currentHeldText: NativeHeldText? {
+        if let caption = liveCaption { return NativeHeldText(caption: caption.id, in: session.document) }
+        return liveTextBaseline.flatMap { NativeHeldText(text: $0.id, in: session.document) }
     }
 
     /// A gesture claimed `object` while a released text was still held. The still was cut before that move, so a new gesture
@@ -1533,7 +1532,7 @@ struct NativeVideoPreview: View {
         }
         .onChange(of: session.document) { _, _ in
             refreshObjects()
-            if textStillHold != nil, let place = heldTextPlace, place != textStillPlace { releaseTextStill("moved") }
+            if textStillHold != nil, currentHeldText != heldText { releaseTextStill("changed") }
         }
         .onChange(of: session.mediaInteractionFrame?.rect) { _, _ in
             if speakerStillHeld, preparedSpeakerFrame() != nil { releaseSpeakerStill() }
@@ -1550,9 +1549,34 @@ struct NativeVideoPreview: View {
         .task(id: textStillHold) {
             // The preview never answered: show what it has rather than a still nobody will replace.
             guard textStillHold != nil else { return }
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(5) + NativeEditorSession.uiTestingRedrawDelay)
             if !Task.isCancelled { releaseTextStill("timeout") }
         }
+    }
+}
+
+/// What the document says about a released text whose still is held (KRI-1954): the text itself and everything that decides
+/// how it is drawn. A still whose text changed since the release, in any way, shows something the edit no longer has.
+struct NativeHeldText: Equatable {
+    private let element: EditorTextElement?
+    private let cue: EditorCaptionCue?
+    /// Captions only: size, place, look and the translated lines are stored here for the track and for each line.
+    private let captionMeta: [String: JSONValue]?
+
+    /// Nil once the text is gone.
+    init?(text id: String, in document: EditorDocument) {
+        guard let element = document.textElements.first(where: { $0.id == id }) else { return nil }
+        self.element = element
+        cue = nil
+        captionMeta = element.isCaption ? document.captionMeta : nil
+    }
+
+    /// Nil once the caption line is gone.
+    init?(caption id: String, in document: EditorDocument) {
+        cue = document.captionCues.first { $0.id == id }
+        element = document.textElements.first { $0.id == id }
+        guard cue != nil || element != nil else { return nil }
+        captionMeta = document.captionMeta
     }
 }
 

@@ -13,6 +13,50 @@ import XCTest
 final class NativeTextTransformLayerTests: XCTestCase {
     private let canvas = CGSize(width: 360, height: 640)
 
+    /// KRI-1954 (review of #2966): the held still goes when its text changes in any way or is gone, not only when it moves,
+    /// and stays when something else changes.
+    func testAHeldTextIsLetGoWhenItChangesOrDisappears() throws {
+        let title = EditorTextElement(id: "title", text: "Title", startS: 0, endS: 3,
+                                      raw: ["x_frac": .number(0.5), "y_frac": .number(0.6), "size_px": .number(80)])
+        let other = EditorTextElement(id: "other", text: "Other", startS: 0, endS: 3)
+        let cue = EditorCaptionCue(id: "cue", startS: 0, endS: 1, text: "Hello")
+        let document = EditorDocument(textElements: [title, other], captionMeta: ["size_px": .number(78)], captionCues: [cue])
+        let heldTitle = try XCTUnwrap(NativeHeldText(text: "title", in: document))
+        let heldCaption = try XCTUnwrap(NativeHeldText(caption: "cue", in: document))
+
+        let titleChanges: [(String, (inout EditorDocument) -> Void)] = [
+            ("deleted", { $0.textElements.removeFirst() }),
+            ("resized", { $0.textElements[0].raw["size_px"] = .number(40) }),
+            ("turned", { $0.textElements[0].raw["rotation_deg"] = .number(30) }),
+            ("restyled", { $0.textElements[0].raw["color"] = .string("#FF0000") }),
+            ("retyped", { $0.textElements[0].text = "New" }),
+            ("retimed", { $0.textElements[0].startS = 1 }),
+            ("moved", { $0.textElements[0].raw["y_frac"] = .number(0.2) }),
+        ]
+        for (name, change) in titleChanges {
+            var edited = document
+            change(&edited)
+            XCTAssertNotEqual(NativeHeldText(text: "title", in: edited), heldTitle, name)
+            XCTAssertEqual(NativeHeldText(caption: "cue", in: edited), heldCaption, "\(name): the caption did not change")
+        }
+        let captionChanges: [(String, (inout EditorDocument) -> Void)] = [
+            ("deleted", { $0.captionCues.removeAll() }),
+            ("resized", { $0.captionMeta["size_px"] = .number(120) }),
+            ("line restyled", { $0.captionMeta["appearance"] = .object(["line_overrides": .object(["cue": .object(["color": .string("#FF0000")])])]) }),
+            ("retyped", { $0.captionCues[0].text = "Bye" }),
+        ]
+        for (name, change) in captionChanges {
+            var edited = document
+            change(&edited)
+            XCTAssertNotEqual(NativeHeldText(caption: "cue", in: edited), heldCaption, name)
+            XCTAssertEqual(NativeHeldText(text: "title", in: edited), heldTitle, "\(name): the title did not change")
+        }
+        var unrelated = document
+        unrelated.textElements[1].text = "Changed"
+        XCTAssertEqual(NativeHeldText(text: "title", in: unrelated), heldTitle)
+        XCTAssertEqual(NativeHeldText(caption: "cue", in: unrelated), heldCaption)
+    }
+
     /// KRI-1954: a title dropped and taken hold of again before the preview redrew it starts from the place and size it was
     /// dropped at, box and still alike, not from the old picture's.
     func testATextGrabbedAgainBeforeTheRedrawStartsWhereItWasDropped() throws {

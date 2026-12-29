@@ -68,6 +68,10 @@ once on release, and the moved still stays up until the rebuilt preview draws
 the card in its new place. Every corner handle resizes; it also rotates where
 the edit allows rotation. A released title or caption stays up the same way,
 until `previewShowsCurrentEdit` says the preview has drawn the edit (KRI-1954).
+It goes at once when that text changes in any way or is removed (`NativeHeldText`),
+so an Undo or Delete never leaves a picture of it behind. In the chat's Visuals
+sheet the preview does not track redraws, so nothing is held there: a title
+dragged in that sheet can still flash at its old place for a moment.
 
 The safe-zone guide's message sits inside the guide lines, on the half of the
 picture away from the dragged object, so it covers neither (KRI-1953).
