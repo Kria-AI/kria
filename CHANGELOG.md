@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.159.0] - 2026-12-29
+
+### Changed
+- fix(ios): a Save keeps the preview of an edit with a photo, and never shows an empty card (KRI-1939) (#2973) <!-- release-pr: 2973 -->
+
+## [0.92.158.0] - 2026-12-29
+
+### Changed
+- fix(kria): no match text over the parts the facts are not about, no misread sign as proof (KRI-1874) (#2801) <!-- release-pr: 2801 -->
+
+## [0.92.157.0] - 2026-12-29
+
+### Changed
+- fix(api): "move the captions" is no longer refused on an own-song Montage (KRI-1956) (#2974) <!-- release-pr: 2974 -->
+
 ## [0.92.156.0] - 2026-12-29
 
 ### Fixed

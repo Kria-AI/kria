@@ -128,10 +128,12 @@ pytestmark = pytest.mark.journey("kri-586-hook-copy")
 # Story parts (prod thread b44103a6): the editorial-plan guidance takes photos as beats: all four
 # KRI-1855 (no date question): restoring the old event paragraph and ask sentence reproduces
 # all four previous hashes (before: 76bc3771… / e024e55a… / e7bf58d9… / a293fd95…).
+# KRI-1934: the brief section teaches `restore_earlier_title`: the two brief-on hashes
+# re-pinned (before: 8cbfd65b… / 9078a53d…); brief-off unchanged.
 PRE_CHANGE_PROMPT_SHA = {
-    (True, True): "8cbfd65b88cc11c43c0078c72b6e759a4e60e39405efc145d6588435558553d0",
+    (True, True): "67836185868157139aa20b49d3147324238ba762802efd237d6a3ab55c926742",
     (True, False): "e5a1702489cb07a08363445497329632c13a3ab62aba73b7900240cb92c38469",
-    (False, True): "9078a53d1c22376d05349d239ee5529636b0779df8baf07320e0b1d22fca22c1",
+    (False, True): "5ace5c86f8909a48d056b1f87fc1fc681058ee1fa7bbfce669022b994892ea0f",
     (False, False): "6cbb67a6219356a5db64b9f9be6036a961ca91a6edee9860062d3c1b15543cfb",
 }
 

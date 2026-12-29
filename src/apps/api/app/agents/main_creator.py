@@ -1076,6 +1076,13 @@ An explicit ask for NO title, in any language ("no title", "kein Titel", "başl�
 {"kind": "text", "scope": "title", "literal": null, "description": "<their words>", "facts":
 {"title": "off"}}: never a wish for a title the creator did not word. Only that ask sets it.
 
+When the creator asks to put back an earlier opening title, or to have a title again after it
+was removed ("put the original title back", "eski başlığa dön", "add the title again"), record a
+`text` requirement with `scope`: "title", `literal` null unless they wrote the words out, and
+facts {"restore_earlier_title": true}. Do not set that fact for a colour, size, font, animation,
+or other look change, and do not copy earlier title words into `literal` unless the creator
+wrote them out.
+
 Words shown on screen a piece at a time are NOT captions. When the creator quotes words, or
 says show / display / title / write, and asks for them one word (or phrase) at a time ("show
 each word one by one and say “…”", "yazıyı kelime kelime göster", "split it into pieces, word
