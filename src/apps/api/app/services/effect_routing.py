@@ -25,6 +25,7 @@ TEMPLATE_VERSION = "fal-effect-routing.v1"
 KRIA_ASPECT_RATIO = "9:16"
 
 HAPPY_WAN_I2V = "alibaba/happy-wan/image-to-video"
+HAPPY_WAN_EDIT = "alibaba/happy-wan/edit-video"
 HAPPY_WAN_PRIME_T2V = "alibaba/happy-wan/prime/text-to-video"
 ELEVENLABS_MUSIC = "elevenlabs/music/v2.5"
 

@@ -13,7 +13,7 @@ Failure modes, numbered as in ``docs/reviews/kri-1921-lipsync-trim-save.md``:
  5. A tail trim moves the song start.
  6. A trim that also shortens the new first cut leaves the song on the old start.
  7. A deletion from the middle is let through.
- 8. A background own-song deletion is let through.
+ 8. (KRI-1933 lets a background own-song deletion through; ``test_guided_own_song_save_postgres``.)
  9. Deleting every clip is let through.
 10. The next Save from the reopened editor fails or brings the clip back.
 """
@@ -49,12 +49,6 @@ def lipsync(monkeypatch):  # noqa: ANN001, ANN201
     with own.own_song_world(
         monkeypatch, song_mode="lipsync", song_start=SONG_START, durations=DURATIONS
     ) as built:
-        yield built
-
-
-@pytest.fixture
-def background(monkeypatch):  # noqa: ANN001, ANN201
-    with own.own_song_world(monkeypatch) as built:
         yield built
 
 
@@ -143,13 +137,6 @@ def test_7_a_clip_deleted_from_the_middle_is_still_refused(lipsync):
     answer = own.send(lipsync, **trimmed(rows, drop=[1]))
     assert answer.status_code == 422 and REFUSED in answer.json()["detail"]
     assert (phone.variant(lipsync), phone.read(lipsync)) == before
-
-
-def test_8_a_background_song_edit_that_deletes_a_clip_is_still_refused(background):
-    before = (phone.variant(background), phone.read(background))
-    answer = own.send(background, **trimmed(own.opened(background), drop=[0]))
-    assert answer.status_code == 422 and REFUSED in answer.json()["detail"]
-    assert (phone.variant(background), phone.read(background)) == before
 
 
 def test_9_deleting_every_clip_is_refused(lipsync):

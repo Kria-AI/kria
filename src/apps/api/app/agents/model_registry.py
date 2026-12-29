@@ -240,6 +240,7 @@ SCENE_DESIGNER_CANDIDATES = (
 # The frame check (KRI-1718) looks at three frames of a made scene through the bounded image
 # transport, which sends only `_openai_vision.VISION_MODEL`.
 SCENE_FRAME_CHECK_MODEL = SOL
+TRANSITION_IDEAS_MODEL = SOL
 
 
 def cross_provider_fallback(name: str) -> tuple[str, ...]:

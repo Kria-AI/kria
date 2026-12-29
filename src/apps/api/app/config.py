@@ -825,6 +825,13 @@ class Settings(BaseSettings):
     # and save. Apply: fly secret + restart api and worker.
     generated_cutaways_enabled: bool = False
     generated_cutaways_user_ids: list[str] = []
+    # A picture change asked for in the chat of a Montage (`services/visual_asks.py`,
+    # docs/pipelines/visual-asks.md). Paid, and sends a piece of her footage to fal, under its own
+    # notice. Needs generated clips for the account too. Per-account JSON list of ids, ["*"] admits
+    # every account. Off = chat never offers one; a change already in an edit still plays and saves.
+    # Apply: fly secret + restart api and worker.
+    visual_asks_enabled: bool = False
+    visual_asks_user_ids: list[str] = []
     # KRI-1817: a generated moment is saved as a group of separately editable layers
     # (`services/effect_groups.py`, docs/pipelines/video-groups.md). Per-account JSON list of ids,
     # ["*"] admits every account. Off = no group is made or changed; groups already in an edit stay
@@ -863,6 +870,9 @@ class Settings(BaseSettings):
     # KRI-1718: the scene frame check's monthly capability (`scene_frame_check`), always
     # metered, inside AI_OPENAI_MONTHLY_BUDGET_USD. 0 rejects every reserve, so nothing is checked.
     ai_openai_scene_frame_check_budget_usd: float = Field(default=0, ge=0, le=1000)
+    # KRI-1830: looking at the cuts to write transition ideas (`transition_ideas`), always metered,
+    # inside AI_OPENAI_MONTHLY_BUDGET_USD. 0 looks at nothing: only typed prompts give ideas.
+    ai_openai_transition_ideas_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_openai_image_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_openai_narration_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_anthropic_evaluation_budget_usd: float = Field(default=0, ge=0, le=1000)
@@ -1026,10 +1036,22 @@ class Settings(BaseSettings):
         allowed = {value.strip() for value in self.generated_scenes_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
+    def scene_clips_for(self, user_id: object) -> bool:
+        if user_id is None:
+            return False
+        allowed = {value.strip() for value in self.scene_clips_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     def generated_cutaways_for(self, user_id: object) -> bool:
         if not self.generated_cutaways_enabled or user_id is None:
             return False
         allowed = {value.strip() for value in self.generated_cutaways_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    def visual_asks_for(self, user_id: object) -> bool:
+        if not self.visual_asks_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.visual_asks_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
     def effect_groups_for(self, user_id: object) -> bool:
@@ -2068,6 +2090,10 @@ class Settings(BaseSettings):
     # length, muted and locked. The iOS change sets it with `scripts/bump-protocol.py scene-clips
     # --config-field scene_clips_min_client_protocol`. Docs: docs/pipelines/generated-scenes.md.
     scene_clips_min_client_protocol: int = 999
+    # KRI-1851: the accounts scene clips and the illustrated intro are open to, among those
+    # GENERATED_SCENES_USER_IDS admits, so they open for one account before the others. JSON list,
+    # ["*"] = each of them, [] = none. Apply: fly secret + restart api and worker.
+    scene_clips_user_ids: list[str] = []
     # The suggestion agent (OpenAI Responses, strict json_schema). A model outside
     # `agents/model_registry.py` is refused at call time, not here.
     kria_suggester_model: str = "gpt-6.1-sol"
@@ -3767,6 +3793,15 @@ class Settings(BaseSettings):
     # until a live run measures the writer with the parts' facts. Needs STORY_PARTS_TEXT_ENABLED.
     # Apply: fly secret + restart api and worker.
     story_part_research_enabled: bool = False
+    # Text that matches the footage (prod thread b165db1a): the story parts reach the text
+    # whoever set the order (her "I first landed in Salzburg" seats an order), a clip in no part
+    # is judged by what it shows, a part the facts are not about shows her story answer for it
+    # word for word (the opening part as the hook), and a visual quote read only from a garbled
+    # sign is not evidence. No search, no model call. false = none of it, byte-identical. Needs
+    # STORY_PARTS_TEXT_ENABLED. Default false until every API and worker process runs the
+    # ``origin`` field on ``PreparedResearchText`` (``extra="forbid"``); then fly secret true +
+    # restart api and worker. Apply: fly secret + restart api and worker.
+    creator_words_text_enabled: bool = False
     # KRI-1358 (de1): approval readiness reads the same "the phone Voiceover compiler renders
     # this" fact the draft turn reads, so one clip's own sound under the voice is judged on the
     # phone draft instead of refused as "only works in a voiceover edit made on your iPhone".

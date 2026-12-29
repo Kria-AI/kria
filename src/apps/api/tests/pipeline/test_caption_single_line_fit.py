@@ -54,8 +54,10 @@ import math
 import os
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -171,6 +173,7 @@ def _variant(case: dict[str, Any]) -> dict[str, Any]:
     return {
         "caption_editor_style": case["caption_editor_style"],
         "voiceover_caption_font": case["font_family"],
+        "voiceover_caption_style": case.get("caption_style", "sentence"),
         "caption_size_px": case["size_px"],
     }
 
@@ -264,6 +267,17 @@ def _document_cases() -> list[dict[str, Any]]:
     return cases
 
 
+def _sentence_build() -> tuple[int, tuple[str, ...]]:
+    """KRI-1955: a build that previews every caption of a sentence at one size."""
+    from app.services.client_protocol import (
+        CAPTION_PIECES_FEATURE,
+        CAPTION_SENTENCE_SIZE_FEATURE,
+        CAPTION_SENTENCE_SIZE_PROTOCOL,
+    )
+
+    return CAPTION_SENTENCE_SIZE_PROTOCOL, (CAPTION_PIECES_FEATURE, CAPTION_SENTENCE_SIZE_FEATURE)
+
+
 def _new_build() -> tuple[int, tuple[str, ...]]:
     from app.services.client_protocol import CAPTION_PIECES_FEATURE, CAPTION_PIECES_PROTOCOL
 
@@ -275,11 +289,107 @@ def _old_build() -> tuple[int, tuple[str, ...]]:
     return protocol - 1, features
 
 
+# KRI-1955, written before the code. Ways a sentence can still change size:
+#   S1 its words are drawn at their own fitted sizes (reported: "var" large, "sakatlanıyordum"
+#      small);
+#   S2 a sentence split over several caption lines shares a size only inside each line;
+#   S3 the size leaks into the next sentence, or "3 gün;" / a Greek question mark is misread;
+#   S4 a line the creator sized on its own is resized by its neighbours, or resizes them;
+#   S5 an unbreakable link (split at 24 px) pulls its whole sentence down to 24 px;
+#   S6 a word leaves the frame or a second row appears;
+#   S8 a line that is not drawn (hidden, past the end of the video, cut to nothing) counts on one
+#      side only, so sizes jump on Save (found in review);
+#   S9 a caption box keeps the padding of the size asked for;
+#   S10 captions of one font in two scripts are measured in two faces on one side only, so a
+#      sentence changes size (and face) on Save; or no face draws both and only one side falls back;
+#   S11 the words of Word by Word are shown at other times than previewed, or several at once;
+#   S7 the preview and the saved video pick different sizes, or an older build's captions change.
+_SENTENCE_CUES: list[dict[str, Any]] = [
+    _timed_cue("O sezon çok var", 0.0, 0.5),
+    _timed_cue("ama sürekli sakatlanıyordum.", 2.0, 0.6),
+    _timed_cue("Sonra ne oldu?", 4.0, 0.5),
+    _timed_cue(f"Bak {_TOKEN} burada!", 6.0, 0.8),
+    _timed_cue("Τι έγινε;", 9.0, 0.5),
+    _timed_cue("Evet; ama", 10.5, 0.5),
+    _timed_cue("inanılmazmışçasına güzeldi.", 12.0, 0.7),
+]
+
+
+# S3: does this caption line end its sentence? Read by the preview's `CaptionLineFit.endsSentence`.
+_SENTENCE_ENDS = {
+    "Oldu.": True,
+    "Ne oldu?!": True,
+    "Dedi ki \u201coldu.\u201d": True,
+    "(bitti!)": True,
+    "Τι έγινε;": True,
+    "Τι έγινε\u037e": True,
+    "ماذا حدث؟": True,
+    "Evet;": False,
+    "sezon çok var": False,
+    "bekle…": False,
+    "ama,": False,
+    "...": True,
+    "\u201d": False,
+}
+
+
+def _sentence_cases() -> list[dict[str, Any]]:
+    cases = []
+    for name, family, size, word_by_word in [
+        ("sentence-tiktok-bold-240", "TikTok Sans Bold", 240, False),
+        ("sentence-anybody-160", "Anybody", 160, False),
+        ("sentence-inter-78", "Inter", 78, False),
+        ("words-tiktok-bold-240", "TikTok Sans Bold", 240, True),
+        ("words-anybody-160", "Anybody", 160, True),
+    ]:
+        style: dict[str, Any] = {
+            "alignment": "center",
+            "position_x_frac": 0.5,
+            "position_y_frac": 0.55,
+            "max_width_frac": 0.68,
+        }
+        if word_by_word:
+            style["highlight_spoken_word"] = True
+        cues = [dict(cue) for cue in _SENTENCE_CUES]
+        cases.append(
+            {
+                "name": name,
+                "orientation": "portrait",
+                "canvas": {"width": 1080, "height": 1920},
+                "font_family": family,
+                "size_px": size,
+                "caption_style": "word" if word_by_word else "sentence",
+                "caption_editor_style": style,
+                "cues": cues,
+            }
+        )
+        if family == "Anybody":
+            # S10: a Cyrillic word inside the first sentence (one face draws every caption), then
+            # Hangul and Arabic, which no single face draws.
+            mixed = [dict(cue) for cue in cues]
+            mixed[0] = _timed_cue("O sezon Москва var", 0.0, 0.5)
+            cases.append({**cases[-1], "name": f"{name}-mixed-script", "cues": mixed})
+            apart = [dict(cue) for cue in cues]
+            apart[2] = _timed_cue("정말 좋아요!", 4.0, 0.5)
+            apart[4] = _timed_cue("ماذا حدث؟", 9.0, 0.5)
+            cases.append({**cases[-1], "name": f"{name}-no-common-face", "cues": apart})
+        if size == 240:
+            # S8: the line with the longest word, which also ends its sentence, is hidden, and the
+            # last line starts after the video ends.
+            hidden = [dict(cue) for cue in cues]
+            hidden[1]["hidden_spans"] = [[0.0, 10.0]]
+            cases.append(
+                {**cases[-1], "name": f"{name}-hidden", "cues": hidden, "duration_s": 12.0}
+            )
+    return cases
+
+
 def _compiled_layers(
     case: dict[str, Any], build: tuple[int | None, tuple[str, ...]] | None = None
 ) -> list[Any]:
     """The caption layers saved for ``case``, for the app build ``build`` (default: one that
     previews one-row pieces; ``None`` protocol: no build)."""
+    from app.config import settings
     from app.pipeline.phone_captions import (
         caption_look_from_variant,
         caption_preview_build,
@@ -287,13 +397,24 @@ def _compiled_layers(
     )
 
     protocol, features = build if build is not None else _new_build()
-    with caption_preview_build(protocol, features):
+    look = caption_look_from_variant(_variant(case))
+    if case.get("caption_style") == "word":  # what a build that shows one word at a time gets
+        look = replace(look, single_word=True)
+    if case.get("box"):
+        look = replace(look, box_color="#111111")
+    # Hangul and Arabic need the script faces every build since protocol 35 ships.
+    verified = [*settings.phone_render_verified_features, "scriptFonts"]
+    with (
+        mock.patch.object(settings, "phone_render_verified_features", verified),
+        caption_preview_build(protocol, features),
+    ):
         return compile_caption_layers(
             case["cues"],
             canvas_width=case["canvas"]["width"],
             canvas_height=case["canvas"]["height"],
-            style="sentence",
-            look=caption_look_from_variant(_variant(case)),
+            style=case.get("caption_style", "sentence"),
+            look=look,
+            timeline_duration_s=case.get("duration_s"),
             single_line=True,
         )
 
@@ -307,6 +428,21 @@ def _layer_summary(layer: Any) -> dict[str, Any]:
         "start_s": round(layer.start, 4),
         "end_s": round(layer.end, 4),
     }
+
+
+def _sentence_layer(layer: Any) -> dict[str, Any]:
+    """What the preview must show too: one-row pieces, or one word at a time (`words`)."""
+    summary = {
+        **_layer_summary(layer),
+        "sizes_px": [run.font_size for run in layer.runs],
+        "fonts": sorted({run.font_asset_id for run in layer.runs}),
+    }
+    if layer.karaoke is not None and layer.karaoke.single_word:
+        summary["words"] = [
+            {"text": run.text, "start_s": round(layer.start + start, 4)}
+            for run, start in zip(layer.runs, layer.karaoke.starts, strict=True)
+        ]
+    return summary
 
 
 def build_fixture() -> dict[str, Any]:
@@ -331,8 +467,20 @@ def build_fixture() -> dict[str, Any]:
             "kri1570_layers": [
                 _layer_summary(layer) for layer in _compiled_layers(case, _old_build())
             ],
+            "sentence_layers": [
+                _sentence_layer(layer) for layer in _compiled_layers(case, _sentence_build())
+            ],
         }
         for case in _document_cases()
+    ]
+    sentence_documents = [
+        {
+            **case,
+            "sentence_layers": [
+                _sentence_layer(layer) for layer in _compiled_layers(case, _sentence_build())
+            ],
+        }
+        for case in _sentence_cases()
     ]
     return {
         "about": (
@@ -343,6 +491,9 @@ def build_fixture() -> dict[str, Any]:
         "minimum_size_px": 24,
         "pieces": pieces,
         "documents": documents,
+        "sentence_documents": sentence_documents,
+        # A list: Swift reads the two Greek question marks as one dictionary key.
+        "sentence_ends": [{"text": text, "ends": ends} for text, ends in _SENTENCE_ENDS.items()],
     }
 
 
@@ -481,6 +632,181 @@ def test_fixture_matches_the_caption_compiler(fresh: dict[str, Any]) -> None:
     if sys.platform == shared["generated_on"]:
         assert shared["pieces"] == fresh["pieces"]
         assert shared["documents"] == fresh["documents"]
+        assert shared["sentence_documents"] == fresh["sentence_documents"]
+
+
+# --- One size per sentence (KRI-1955) ----------------------------------------------------------
+
+
+# Which cues of `_SENTENCE_CUES` make one sentence.
+_SENTENCES = [(0, 1), (2,), (3,), (4,), (5, 6)]
+
+
+def _sizes_by_sentence(case: dict[str, Any], layers: list[Any]) -> list[dict[str, float]]:
+    """Per sentence, the size each of its shown pieces (or words) is drawn at."""
+    out = []
+    for members in _SENTENCES:
+        first, last = case["cues"][members[0]], case["cues"][members[-1]]
+        out.append(
+            {
+                run.text: run.font_size
+                for layer in layers
+                if first["start_s"] <= layer.start < last["end_s"]
+                for run in layer.runs
+            }
+        )
+    return out
+
+
+def test_captions_of_one_font_are_saved_in_one_face() -> None:
+    """S10: a Cyrillic word changes the face of every caption, not only of its own line. A build
+    from before this rule keeps its face per line (the negative control)."""
+    cases = {case["name"]: case for case in _sentence_cases()}
+    for prefix in ("sentence", "words"):
+        case = cases[f"{prefix}-anybody-160-mixed-script"]
+
+        def faces(build: tuple[int, tuple[str, ...]], case: dict[str, Any] = case) -> set[str]:
+            return {run.font_asset_id for x in _compiled_layers(case, build) for run in x.runs}
+
+        assert len(faces(_sentence_build())) == 1
+        assert len(faces(_new_build())) > 1
+        apart = cases[f"{prefix}-anybody-160-no-common-face"]
+        assert len(faces(_sentence_build(), apart)) > 1
+
+
+@pytest.mark.parametrize(
+    "case",
+    [case for case in _sentence_cases() if case["caption_style"] == "word"],
+    ids=lambda case: case["name"],
+)
+def test_word_by_word_shows_one_whole_word_at_its_time(case: dict[str, Any]) -> None:
+    """S11: every spoken word once, whole, on its own row, from the moment it is said."""
+    end = case.get("duration_s", math.inf)
+    spoken = [
+        (word["text"], word["start_s"])
+        for cue in case["cues"]
+        if not cue.get("hidden_spans") and cue["start_s"] < end
+        for word in cue["words"]
+    ]
+    layers = _compiled_layers(case, _sentence_build())
+    assert all(layer.karaoke.single_word and layer.karaoke.active_only for layer in layers)
+    shown = [
+        (word["text"], word["start_s"]) for x in layers for word in _sentence_layer(x)["words"]
+    ]
+    assert [text for text, _ in shown] == [text for text, _ in spoken]
+    assert [at for _, at in shown] == pytest.approx([at for _, at in spoken], abs=0.002)
+    for layer, following in zip(layers, layers[1:], strict=False):
+        assert layer.end <= following.start + 1e-6, "two lines at once"
+
+
+def _sentence_defects(case: dict[str, Any], layers: list[Any]) -> list[str]:
+    """S1, S2, S5, S6: sentences drawn at several sizes, and anything outside the frame."""
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.phone_captions import _caption_font
+
+    defects = []
+    for number, sizes in enumerate(_sizes_by_sentence(case, layers)):
+        # The parts of the unbreakable link (or the link whole, one word at a time) stand apart.
+        words = {text: px for text, px in sizes.items() if text not in _TOKEN}
+        if len(set(words.values())) != 1:
+            defects.append(f"sentence {number} changes size: {words}")
+        if min(words.values()) <= 24:
+            defects.append(f"sentence {number} pulled down to the floor")
+    everything = " ".join(cue["text"] for cue in case["cues"])
+
+    def drawn_face(run: Any) -> Any:
+        for text in (run.text, everything):
+            found = cloud._resolve_typeface_for_overlay(
+                {"font_family": case["font_family"], "text": text}
+            )
+            if run.font_asset_id == f"font-{Path(found.file).name}":
+                return found.typeface
+        raise AssertionError(f"{run.text!r} is drawn in {run.font_asset_id}")
+
+    for layer in layers:
+        if case["caption_style"] == "sentence" and len({r.baseline_y for r in layer.runs}) != 1:
+            defects.append("two rows")
+        for run in layer.runs:
+            drawn = cloud._measure_line(_caption_font(drawn_face(run), run.font_size), run.text)
+            if run.text != _TOKEN and not (-0.5 <= run.x and run.x + drawn <= 1080.5):
+                defects.append(f"outside the frame: {run.text!r}")
+    return defects
+
+
+@pytest.mark.parametrize("case", _sentence_cases(), ids=lambda case: case["name"])
+def test_a_sentence_is_drawn_at_one_size(case: dict[str, Any]) -> None:
+    """S1-S3, S5, S6, with the build before KRI-1955 as the negative control."""
+    layers = _compiled_layers(case, _sentence_build())
+    assert _sentence_defects(case, layers) == []
+    if case["size_px"] == 240:
+        before = _sentence_defects(case, _compiled_layers(case))
+        assert any("changes size" in defect for defect in before), "S1: what was reported"
+        # S3: sentences keep their own sizes; the short question stays larger than the long one.
+        sizes = [max(sizes.values()) for sizes in _sizes_by_sentence(case, layers)]
+        assert sizes[1] > sizes[0]
+
+
+@pytest.mark.parametrize("word_by_word", [False, True], ids=["sentence", "words"])
+def test_a_line_that_is_not_drawn_still_sets_its_sentence(word_by_word: bool) -> None:
+    """S8: hiding a line, or ending the video before it, changes no other line's size."""
+    prefix = "words" if word_by_word else "sentence"
+    cases = {case["name"]: case for case in _sentence_cases()}
+    whole = cases[f"{prefix}-tiktok-bold-240"]
+    cut = cases[f"{prefix}-tiktok-bold-240-hidden"]
+    shown = _sizes_by_sentence(whole, _compiled_layers(whole, _sentence_build()))
+    left = _sizes_by_sentence(cut, _compiled_layers(cut, _sentence_build()))
+    assert "sakatlanıyordum." not in left[0] and "güzeldi." not in left[4]
+    for before, after in zip(shown, left, strict=True):
+        assert after and after.items() <= before.items()
+
+
+def test_a_caption_box_is_scaled_for_the_letters_in_it() -> None:
+    """S9: the padding follows the size drawn, as the preview's does; older builds keep theirs."""
+    case = _sentence_cases()[0]
+    case = {**case, "box": True}
+    layer = _compiled_layers(case, _sentence_build())[0]
+    assert layer.runs[0].font_size < 240
+    assert layer.background.radius == pytest.approx(0.35 * layer.runs[0].font_size, abs=0.01)
+    assert _compiled_layers(case)[0].background.radius == pytest.approx(0.35 * 240, abs=0.01)
+
+
+def test_a_line_sized_by_hand_neither_gives_nor_takes_a_size() -> None:
+    """S4: "sakatlanıyordum" sized on its own at 60 px leaves its sentence at 240 px, and a short
+    line sized at 90 px stays 90 px in a sentence whose long word needs less than 240 px."""
+    case = _sentence_cases()[0]
+
+    def sizes(own: dict[int, int]) -> list[dict[str, float]]:
+        cues = [{**cue, "id": f"c{i}"} for i, cue in enumerate(case["cues"])]
+        for index, px in own.items():
+            cues[index]["size_px"] = px
+        edited = {**case, "cues": cues}
+        return _sizes_by_sentence(edited, _compiled_layers(edited, _sentence_build()))
+
+    shared = set(sizes({})[0].values())
+    assert len(shared) == 1 and shared.pop() < 240
+    long_line_small = sizes({1: 60})[0]
+    assert long_line_small.pop("ama sürekli") == long_line_small.pop("sakatlanıyordum.") == 60
+    assert min(long_line_small.values()) > max(sizes({})[0].values())
+    short_line_small = sizes({0: 90})[0]
+    assert {short_line_small[text] for text in short_line_small if "sezon" in text} == {90}
+
+
+def test_a_line_ends_its_sentence_where_the_captions_say_so() -> None:
+    """S3, on the server; the engine's `CaptionLineFitTests` reads the same table."""
+    from app.pipeline.captions import text_ends_sentence
+
+    assert {text: text_ends_sentence(text) for text in _SENTENCE_ENDS} == _SENTENCE_ENDS
+
+
+def test_only_a_build_that_previews_sentence_sizes_gets_them() -> None:
+    """S7: the protocol number and the feature name are both needed."""
+    case = _sentence_cases()[0]
+    protocol, features = _sentence_build()
+    before = [_layer_summary(layer) for layer in _compiled_layers(case)]
+    new = [_layer_summary(layer) for layer in _compiled_layers(case, (protocol, features))]
+    assert new != before
+    for build in ((protocol - 1, features), (protocol, features[:1])):
+        assert [_layer_summary(layer) for layer in _compiled_layers(case, build)] == before
 
 
 # --- The build gate (12)-(16) ------------------------------------------------------------------

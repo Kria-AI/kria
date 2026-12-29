@@ -80,13 +80,13 @@ server). `ChatRowLossFixture` takes the rows away; it exists in debug builds onl
 
 ## Results
 
-iPhone 17 simulator, iOS 26.5, with main at `1b6b3317c`:
+iPhone 17 simulator, iOS 26.5. The passes are on the code merged with main at `eba83e424`, the reds on earlier heads of this change:
 
 | | Result |
 |---|---|
-| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests`, `SongRangeQuestionTests` | 109 run, all pass |
+| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests`, `SongRangeQuestionTests` | 109 run, all pass. `VisualAskTests` of main's new picture-change card: 11 of 11 |
 | `ChatBlankViewportUITests` (16), `ChatCardDraftUITests` (13), 2 of `SceneChatUITests` | 31 of 31 pass |
-| The touched cards' own tests: a box around an object, order of moments, facts, part of a song, looks, speech clean-up | 29 of 29 pass |
+| The touched cards' own tests: a box around an object, order of moments, facts, part of a song, looks, speech clean-up | 29 of 29 pass, and 3 of 3 of the picture-change card (it keeps no unsent input of its own) |
 | Red: the parts of a row are not told apart | `testAReaderGoesBackToTheSamePartOfARow` fails, off by 81 and 101 pt. The screen test `testAReaderAtTheThoughtsUnderAMessageStaysThere` passes also without it, so the unit test is the proof |
 | Red: before what the last whole review asked for | `testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen`, `testASwipeRightAfterTheSwallowedJumpIsNotUndone` and `testTheReasonForARefusalAfterTheNewListIsShown` fail |
 | Red: a chat that rests at its end after a repeated jump is not followed again | `testAJumpToTheNewestMessageFollowsTheEndAgain` fails in 6 of 8 runs; 15 of 15 pass with it |

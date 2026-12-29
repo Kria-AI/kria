@@ -449,7 +449,9 @@ def _extractor_prompt(**kw) -> str:
 # KRI-1651 (per-photo/overlay duration paragraph); removing it reproduces 63a08717391b….
 # Removing the new story and event guidance reproduces the previous prompt digest(s).
 # KRI-1855: restoring the old event paragraph reproduces 86751cb4c3378a0c….
-_BRIEF_SECTION_BEFORE_INSERTS = "ceb6cc7e6b017aa9829d323943e07d76da952ee916283cdb224ce26205fe20dd"
+# KRI-1934: the shared brief section teaches `restore_earlier_title`. Removing that
+# one paragraph reproduces ceb6cc7e6b017aa9….
+_BRIEF_SECTION_BEFORE_INSERTS = "4f8afd3b951c8b916635c3afe45e622ff5d582f1b24e121af31ba7c0572195ad"
 
 
 def test_a_closed_rollout_leaves_the_brief_section_byte_identical_to_before_inserts():
