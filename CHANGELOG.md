@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.152.0] - 2026-12-29
+
+### Changed
+- fix(ios): camera roll cards and the format pause button can be reached again by screen tests and assistive tech (#2955) <!-- release-pr: 2955 -->
+
+## [0.92.151.0] - 2026-12-29
+
+### Changed
+- fix(chat): a change put back for "redo" also names a fresh version (KRI-1960) (#2977) <!-- release-pr: 2977 -->
+
 ## [0.92.150.0] - 2026-12-29
 
 ### Changed

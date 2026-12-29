@@ -99,6 +99,7 @@ from app.kria.planner import (
     no_longer_fits_reply,
     plan_live_turn,
     plan_pinned_suggestion_turn,
+    refused_edit_reply,
     start_degraded_retry,
     turn_deadline,
 )
@@ -4868,17 +4869,15 @@ def _complete_draft_turn(
             reply_text = f"{reply_text}\n{repair_note}"
             tail.add(repair_note, section(NOTE, repair_note))
             draft_execution.result = {**(draft_execution.result or {}), **repair_receipt}
-        if plan.scene_reply:
-            # The phone shows the lead instead of the prose when receipts are bound.
-            reply_text = f"{reply_text}\n{plan.scene_reply}"
-            tail.add(plan.scene_reply)
+        said_last = [
+            part for part in (plan.scene_reply, plan.cutaway_reply, plan.redo_offer) if part
+        ]
+        for part in said_last:
+            reply_text = f"{reply_text}\n{part}"
+            tail.add(part)
             if reply_lead:
-                reply_lead = f"{reply_lead} {plan.scene_reply}"
-        if plan.cutaway_reply:
-            reply_text = f"{reply_text}\n{plan.cutaway_reply}"
-            tail.add(plan.cutaway_reply)
-            if reply_lead:
-                reply_lead = f"{reply_lead} {plan.cutaway_reply}"
+                # The phone shows the lead instead of the prose when receipts are bound.
+                reply_lead = f"{reply_lead} {part}"
         if receipt_reply is not None and reply_lead is None and reply_text == receipt_reply[0]:
             reply_lead = receipt_reply[1] or None
         collapsed_reply = tail.collapsed(
@@ -4886,7 +4885,7 @@ def _complete_draft_turn(
             reply_text,
             receipts=requirement_receipts,
             client_protocol=client_protocol,
-            lead_suffix=" ".join(part for part in (plan.scene_reply, plan.cutaway_reply) if part),
+            lead_suffix=" ".join(said_last),
         )
         # KRI-1262: a chat that opened with the stock "Suggest an edit." is named from this plan.
         release_deferred_title(thread, arguments.summary)
@@ -6792,7 +6791,9 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                     planned = replace(
                         planned,
                         plan=stamp_outcome(
-                            _text_timing_conflict_plan(exc), "refused", "text_timing_conflict"
+                            refused_edit_reply(planned.plan, _text_timing_conflict_plan(exc)),
+                            "refused",
+                            "text_timing_conflict",
                         ),
                     )
                     completion = _complete_response_turn(
@@ -6812,11 +6813,14 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                     planned = replace(
                         planned,
                         plan=stamp_outcome(
-                            KriaTurnPlan(
-                                mode="respond",
-                                turn_value="recovery",
-                                # KRI-520: the constants are English; the planner maps them.
-                                response=localized_editor_state_reply(exc.reply),
+                            refused_edit_reply(
+                                planned.plan,
+                                KriaTurnPlan(
+                                    mode="respond",
+                                    turn_value="recovery",
+                                    # KRI-520: the constants are English; the planner maps them.
+                                    response=localized_editor_state_reply(exc.reply),
+                                ),
                             ),
                             "refused",
                             "editor_state_refused",
@@ -6838,19 +6842,22 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                     log.info("kria_editor_op_unsupported", turn_id=turn_id, error=str(exc)[:200])
                     planned = replace(
                         planned,
-                        plan=KriaTurnPlan(
-                            mode="respond",
-                            turn_value="recovery",
-                            response=say(
-                                en=(
-                                    "I can't do that on this edit: "
-                                    "{str_exc_strip_rstrip}. Nothing was changed."
+                        plan=refused_edit_reply(
+                            planned.plan,
+                            KriaTurnPlan(
+                                mode="respond",
+                                turn_value="recovery",
+                                response=say(
+                                    en=(
+                                        "I can't do that on this edit: "
+                                        "{str_exc_strip_rstrip}. Nothing was changed."
+                                    ),
+                                    tr=(
+                                        "Bu düzenlemede bunu yapamıyorum: "
+                                        "{str_exc_strip_rstrip}. Hiçbir şey değişmedi."
+                                    ),
+                                    str_exc_strip_rstrip=str(exc).strip().rstrip("."),
                                 ),
-                                tr=(
-                                    "Bu düzenlemede bunu yapamıyorum: "
-                                    "{str_exc_strip_rstrip}. Hiçbir şey değişmedi."
-                                ),
-                                str_exc_strip_rstrip=str(exc).strip().rstrip("."),
                             ),
                         ),
                     )
