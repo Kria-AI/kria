@@ -4558,7 +4558,8 @@ final class NativeEditorSessionTests: XCTestCase {
 
         let (session, fake, _) = try await saveHeldWhileItIsFiled(snapshots, threadID: threadID, jobID: jobID)
         await Self.openAsATapDoes(session, other, threadID: otherThread, jobID: otherJob)
-        XCTAssertEqual(session.sourcePreviewState, .ready, "setup: the other project is open")
+        let opened = await waitUntil(timeout: .seconds(10)) { session.sourcePreviewState == .ready }
+        XCTAssertTrue(opened, "setup: the other project is open: \(session.sourcePreviewProgressForTesting)")
         let player = session.player, builds = session.sourcePreviewBuildCountForTesting
         fake.resumeLastKnownCapabilities()
         try await Task.sleep(for: .milliseconds(300))
@@ -4573,11 +4574,11 @@ final class NativeEditorSessionTests: XCTestCase {
         for generation in ["generation-2", "their-generation"] {
             XCTAssertNil(phone(otherJob).load("media:\(generation):photo.png"), "none of it is among the other project's files")
         }
-        let mine = await snapshots.load(owner: "creator", jobID: jobID), opened = await snapshots.load(owner: "creator", jobID: otherJob)
+        let mine = await snapshots.load(owner: "creator", jobID: jobID), their = await snapshots.load(owner: "creator", jobID: otherJob)
         XCTAssertEqual(mine?.sourcePool.baseGeneration, "generation-2")
         XCTAssertEqual(mine?.sourcePool.nativeAssets.map(\.mediaID), ["photo.png"])
-        XCTAssertEqual(opened?.sourcePool.baseGeneration, "their-generation")
-        XCTAssertEqual(opened?.sourcePool.nativeAssets.map(\.mediaID), ["theirs.png"])
+        XCTAssertEqual(their?.sourcePool.baseGeneration, "their-generation")
+        XCTAssertEqual(their?.sourcePool.nativeAssets.map(\.mediaID), ["theirs.png"])
     }
 
     // MARK: KRI-1849 — a Save that rebuilds the preview holds its last frame
