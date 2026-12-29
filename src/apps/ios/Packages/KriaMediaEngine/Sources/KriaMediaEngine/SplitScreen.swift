@@ -284,7 +284,7 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
     /// Straight prints share the deck's membership and clock. Turning off
     /// overlap doesn't discard footage, crops or the saved card positions.
     fileprivate func gridPlacement(index: Int, canvas: CGRect) -> PostcardPlacement {
-        let ratios = panelWeights.map { min(2.4, max(0.42, $0)) }
+        let ratios = panelWeights.map { CGFloat(min(2.4, max(0.42, $0))) }
         let wide = ratios.indices.filter { ratios[$0] > 1 }
         let aspect = ratios[index]
         // Solve the entire spread before placing any one item. Every member
@@ -301,8 +301,11 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
             let factor: CGFloat = wide.isEmpty ? 1 : 2
             let lower = base.map { factor / ratios[$0] } ?? 0
             let extra = base.map { gap + (factor - 1) * gap / ratios[$0] } ?? 0
-            let width = floor(min((maxWidth - gap) / 2, (maxHeight - extra) / (tallest + lower)))
-            let top = center + (width * (tallest + lower) + extra) / 2
+            let heightPerWidth = tallest + lower
+            let columnLimit = (maxWidth - gap) / 2
+            let heightLimit = (maxHeight - extra) / heightPerWidth
+            let width = min(columnLimit, heightLimit).rounded(.down)
+            let top = center + (width * heightPerWidth + extra) / 2
             if index == base {
                 let w = width * factor + (factor - 1) * gap
                 rect = CGRect(x:canvas.midX-w/2,y:top-width*tallest-gap-w/aspect,width:w,height:w/aspect)
