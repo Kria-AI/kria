@@ -36,7 +36,7 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM30 | It fires again and again (a rebuild that does not help, a rebuild that goes white itself) | `testAListThatStaysWhiteIsBuiltAgainOnlyOnce` |
 | FM31 | It fires on a chat nobody can see: under the editor, behind a sheet, in the background, hidden until it has loaded, empty | `testAChatNobodyCanSeeIsLeftAlone`; in the background the probe cannot tell, so nothing happens (read, not tested) |
 | FM32 | The text in the composer, its keyboard or its focus is lost | The UI test above (after a swipe at the chat the keyboard is down, as always), and `testAListBuiltAgainLeavesTheKeyboardWhereItIs`: an open scene field must not take the keyboard from the composer when it is drawn again |
-| FM33 | A reader who follows the end is not at the end afterwards, or one who reads further up is moved to the end | The reader goes back to where the chat was last seen painted: the FM26 test (the end), `testAReaderFurtherUpStaysThere` (the same line at the same height, in the old messages and inside tall newest ones). By the row, not by the offset: on iOS 26.2 the new lazy stack guessed the whole chat 1,015 pt shorter, and the offset led almost to the end (unit job of `9501c0c8b`), `testASwipeAtTheWhiteChatDoesNotMoveTheReader`, `testAJumpTheOldListSwallowedIsMadeAgain` |
+| FM33 | A reader who follows the end is not at the end afterwards, or one who reads further up is moved to the end | The reader goes back to where the chat was last seen painted: the FM26 test (the end), `testAReaderFurtherUpStaysThere` (the same line at the same height, in the old messages and inside tall newest ones). By the row, not by the offset: on iOS 26.2 the new lazy stack guessed the whole chat 1,015 pt shorter, and the offset led almost to the end (unit job of `9501c0c8b`). By their own row also among the newest, which are one block to the list: `testAReaderStaysAtTheirMessageWhenAReplyComesIntoTheWhiteChat`. Where that height now lies past the end, the end: `testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone`. `testASwipeAtTheWhiteChatDoesNotMoveTheReader`, `testAJumpTheOldListSwallowedIsMadeAgain` |
 | FM34 | Building the rows again sends something again, or buzzes, types out or animates old replies | The UI test above: no request other than reads, in a chat of messages and a question. For the other cards it was read in the code, not tested: none sends, buzzes or types out again; a song preview that plays stops |
 | FM35 | The log says "white" when it was not, or carries chat text | `testAChatThatIsPainted…` (`painted=1`), `testAProbeThatHasNever…` (`unproven`), `testTheResultIsUnknownWhileTheChatMoves`; the other fields: `testTheLogLineIsNumbersAndNamesOnly` |
 | FM36 | The new layout is worse than the old one: "Latest", "View question", new replies, long chats, a tall card at the end | The layout is the usual one. `testTheListTheSafetyNetBuildsWorksInALongChat`: the jump to a question, "Latest" and a send after a rebuild |
@@ -45,14 +45,17 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM39 | The rebuild closes a sheet a card has opened | With a sheet open nothing is built again (`testAChatNobodyCanSeeIsLeftAlone`, `testAChatThatWentWhiteBehindASheetIsBuiltAgainWhenTheSheetCloses`) |
 | FM40 | A closed chat goes on being watched, and keeps its memory | `testAClosedChatIsWatchedAgainOnlyWhenItIsBack` |
 | FM41 | What was picked or typed inside a card and not sent yet is gone afterwards | `ChatCardDraftUITests`, one test for each card that holds such an answer, down to the "Clean up speech" switch: the rows are taken away, the answer is still there, and it is what the server then receives. A scene's words live outside the list: `testWordsInAnOpenSceneSurviveTheNewList` |
-| FM42 | A kept answer comes back where it does not belong: in a chat that was never built again, a second time over a newer pick when its card is scrolled away and back, or in another question | `testACardsAnswerComesBackOnceAndOnlyAfterTheListIsBuiltAgain`, `testACardIsNotEmptiedWhenNothingWasKeptForIt` |
+| FM42 | A kept answer comes back where it does not belong, or its coming back counts as the creator's own change (the reason for a refusal goes, facts buzz): in a chat that was never built again, a second time over a newer pick when its card is scrolled away and back, or in another question | `testACardsAnswerComesBackOnceAndOnlyAfterTheListIsBuiltAgain`, `testACardIsNotEmptiedWhenNothingWasKeptForIt`. The cards note a change where the creator makes it, not when the value changes |
 | FM43 | Putting an answer back sends it, or sends it twice | `ChatCardDraftUITests`: no request but reads until the creator taps, then one |
 | FM44 | An answer whose send is under way comes back as "sending" and its card stays locked | Not kept while it is being sent (`testAnAnswerBeingSentIsNotKept`). **Accepted:** if that send then fails, the options can be tapped again, but there may be no "Try again" line |
-| FM45 | The keyboard is on a card's field when the rows go | **Accepted:** the words come back, the keyboard is down and the next tap brings it back |
+| FM45 | The keyboard is on a card's field when the rows go | **Accepted:** the words come back, the keyboard is down and the next tap brings it back. A field tapped in the first second or so of the new list can be scrolled back while the reader's row is put in place |
 | FM46 | The answer changes faster than the frames, and what is kept is not the last one: a song wheel turned to 1:20 came back as 1:23 | Kept as it is drawn, not as `onChange` reports it, which skips changes within a frame. `ChatCardDraftUITests/testAPartOfTheSong` found it: it failed in 5 of 7 runs before and in 0 of 6 since. It depends on timing, and a unit test could not turn a wheel that fast |
+| FM47 | Knowing where the rows are disturbs the chat it watches | Read from UIKit only when it is needed (`ChatRowPlaces`). With a geometry callback on each row iOS dropped its own report that rows are on screen ("onScrollVisibility action tried to update multiple times per frame"), and a full chat was logged as blank. `ChatBlankViewportUITests/testTheFirstMessageOfANewMontageChatKeepsItsCardsDrawnAboveTheKeyboard` found it: 13 of 13 runs failed |
 
 FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version, FM41 to FM45 from the
-review of #2965: the first version dropped what cards held. FM46 was found by the tests for them.
+review of #2965: the first version dropped what cards held. FM46 was found by the tests for them. A last
+review of the reader's way back found the keyboard, the reply that comes meanwhile and the refusal's reason; FM47 was
+found by the existing tests after the fix for it.
 
 **Known limits.** A card in the paper's own color, or a row that reaches a little into the room, counts as painted
 although the creator sees white. A chat with one row drawn and the rest missing is not noticed. Rows that vanish behind a sheet while SwiftUI still counts
@@ -72,11 +75,13 @@ iPhone 17 simulator, iOS 26.5, with main at `1b6b3317c`:
 
 | | Result |
 |---|---|
-| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests` | 82 run, all pass |
+| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests` | 83 run, all pass |
 | `ChatCardDraftUITests` (13), `ChatBlankViewportUITests` (15), 2 of `SceneChatUITests` | 30 of 30 pass |
 | The touched cards' own tests: a box around an object, order of moments, facts, part of a song, looks, speech clean-up | 29 of 29 pass |
-| Red: the new list gives the cards nothing back | 13 of 13 card tests fail |
+| Red, before the last review: the new list gives the cards nothing back | 13 of 13 card tests fail |
 | Red: the reader's row is not remembered | `testAReaderFurtherUpStaysThere` fails |
+| Red: the way back as it was before the last review | `testAReaderStaysAtTheirMessageWhenAReplyComesIntoTheWhiteChat` and `testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone` fail |
+| Red: a geometry callback on each row (FM47) | `testTheFirstMessageOfANewMontageChatKeepsItsCardsDrawnAboveTheKeyboard` fails in 13 of 13 runs; 7 of 7 pass now |
 | Red, earlier version: the list is never built again (`isRebuilt = true` taken out) | 6 unit and 2 screen tests fail: the chat stays white |
 | Red, earlier version: built again, without what the review of the first version asked for | 7 unit tests and 1 screen test fail, each for its own reason |
 

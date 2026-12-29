@@ -68,7 +68,6 @@ private struct ObjectMarkActiveCard: View {
     @GestureState private var resizeActive = false
     /// The server's reason is only true for the box that was sent: any change hides it.
     @State private var problemSeen = false
-    @Environment(\.chatRowsReturn) private var rowsReturn
 
     private var mediaID: String { question.mediaIDs[min(mediaIndex, question.mediaIDs.count - 1)] }
     private var localURL: URL? { ObjectMarkSource.localURL(projectID: projectID, mediaID: mediaID) }
@@ -117,7 +116,6 @@ private struct ObjectMarkActiveCard: View {
         .keepsChatDraft($rect, "\(question.questionID)/mark-box")
         .keepsChatDraft($problemSeen, "\(question.questionID)/mark-problem-seen")
         .onChange(of: problem) { _, _ in problemSeen = false }
-        .onChange(of: rect) { _, _ in if !rowsReturn { problemSeen = true } }
         .task(id: mediaID) { await loadDuration() }
         .task(id: frameKey) { await loadFrame() }
     }
@@ -209,6 +207,7 @@ private struct ObjectMarkActiveCard: View {
                     .onChanged { value in
                         let start = dragStart ?? rect
                         dragStart = start
+                        problemSeen = true
                         rect = KriaCropGeometry.moved(start, dx: value.translation.width / max(drawn.width, 1),
                                                       dy: value.translation.height / max(drawn.height, 1))
                     }
@@ -239,6 +238,7 @@ private struct ObjectMarkActiveCard: View {
                     .onChanged { value in
                         let start = resizeStart ?? rect
                         resizeStart = start
+                        problemSeen = true
                         rect = KriaCropGeometry.resized(start, corner: corner,
                                                         dx: value.translation.width / max(drawn.width, 1),
                                                         dy: value.translation.height / max(drawn.height, 1))
