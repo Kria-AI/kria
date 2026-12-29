@@ -102,8 +102,7 @@ Two batches: before closing, reopened without a connection, reopened with one, a
 
 - A clip that is sent again after a later message moves to the end of the chat once it is added (last picture above). The
   chat draws an added clip where the server added it. It happens without a relaunch too and was so before KRI-1924, but the
-  phone check of KRI-1924 expected the clip to stay with its batch. Changing it moves uploads of a normal session as well,
-  so it is a decision of its own.
+  phone check of KRI-1924 expected the clip to stay with its batch. Changed in KRI-1941.
 
 ## Unchanged
 

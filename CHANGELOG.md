@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.147.0] - 2026-12-29
+
+### Changed
+- test(ios): a chat correction's undone caption height stays undone (KRI-1848) (#2969) <!-- release-pr: 2969 -->
+
+## [0.92.146.0] - 2026-12-29
+
+### Fixed
+- fix(ios): a clip that is sent again stays with its batch in the chat (KRI-1941) (#2962) <!-- release-pr: 2962 -->
+
+## [0.92.145.0] - 2026-12-29
+
+### Changed
+- fix(ios): no scrub reads behind a chat or without the media service (KRI-1951) (#2964) <!-- release-pr: 2964 -->
+
+## [0.92.144.0] - 2026-12-29
+
+### Changed
+- fix(ios): Open on a placed scene shows that scene, never a second one (KRI-1930) (#2961) <!-- release-pr: 2961 -->
+
+## [0.92.143.0] - 2026-12-28
+
+### Changed
+- ci(ios): plan a PR's UI tests at 45 minutes, on measured times (KRI-1943) (#2960) <!-- release-pr: 2960 -->
+
 ## [0.92.142.0] - 2026-12-28
 
 ### Changed
