@@ -1055,23 +1055,25 @@ def test_flag_off_the_brief_sections_are_the_bytes_they_were_before_the_opening(
     # Removing the public event guidance also recovers all six pre-event digests.
     # KRI-1855: restoring the old public event paragraph ("If the specific event is unclear, ask
     # which one") recovers all six previous digests.
+    # KRI-1934: the shared brief section teaches `restore_earlier_title`. Removing that
+    # one paragraph recovers all six previous digests.
     assert brief_prompt_section() is _BRIEF_PROMPT_SECTION
     assert digest(brief_prompt_section()) == (
-        "ceb6cc7e6b017aa9829d323943e07d76da952ee916283cdb224ce26205fe20dd"
+        "4f8afd3b951c8b916635c3afe45e622ff5d582f1b24e121af31ba7c0572195ad"
     )
     assert digest(brief_prompt_section(True)) == (
-        "2660cb0a2914ab5c210914e4662b15c140f2def05a36ca9223026ca4126b1851"
+        "a3056687085bb5c94016752028b7ac86fc81a2f6b32f36e912b94ccec35671c0"
     )
     assert digest(without_visuals_paragraph(_narrow_brief_section(False))) == (
-        "ce0f77de95dde87d63d6fdf8f2df358d237d0490a8b5401097966ed9e1555fd0"
+        "98ae3990fe8a9750e10e1200da5a5ddb0a60f8d56cba39521a26afea154d4d09"
     )
     assert digest(without_visuals_paragraph(_narrow_brief_section(True))) == (
-        "7964c0965dbc948f3dca67c5cb9ab179575c048331e23c791eec6a34d845694c"
+        "8bfd58700cdfd9f7642b00dc4c871f0e2d954099476292e912da26594d41127d"
     )
     # and the whole extractor prompt, byte for byte (captured from that same tree)
     for insert_open, expected in (
-        (False, "e140fb58c900419de87bb8cd27b66926e8f051b22f8cbb43f569490a4e656eb9"),
-        (True, "3c3a4f7329aebaa2a50aeacb0e0472bb04aa154ab7f0b021c54830e18dab1ffe"),
+        (False, "0088e4c1b9824b790922a273f993df3fc9f54495720f8835f80476e9b775aa8c"),
+        (True, "619f44fa6407eb76764663a0fffa635f51b42b01f8f0bd45b8112a35f491afe0"),
     ):
         rendered = BriefExtractorAgent(None).render_prompt(
             BriefExtractionInput(

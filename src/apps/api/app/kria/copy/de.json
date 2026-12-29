@@ -2442,6 +2442,7 @@
     "{n} videos": "{n} Videos",
     "I told you what was happening in each part.": "Ich habe dir erzählt, was in jedem Teil passiert ist.",
     "I still can't do this, as I said earlier": "Das kann ich immer noch nicht, wie ich vorhin gesagt habe",
+    "From your message": "Aus deiner Nachricht",
     "Another card, scene or clip is too close. Move it, take it out, or pick other words.": "Eine andere Karte, eine Szene oder ein Clip ist zu nah dran. Verschieb das, nimm es heraus oder wähle andere Worte.",
     "The edit has changed. Check the words and try again.": "Der Edit hat sich geändert. Prüf die Worte und versuch es noch einmal.",
     "Your Visuals are full. Remove one, then try again.": "Deine Visuals sind voll. Entferne eins und versuch es noch einmal.",
@@ -2546,6 +2547,7 @@
     "there isn't {wanted} in this edit": "in diesem Edit gibt es {wanted} nicht",
     "that text isn't in this edit": "dieser Text ist nicht in diesem Edit",
     "the title was only just added": "der Titel wurde gerade erst hinzugefügt",
+    "Here's a new version without a title.": "Hier ist eine neue Version ohne Titel.",
     "Changed a moment's words in another language": "Den Text eines Moments in einer anderen Sprache geändert",
     "Changed how the picture of a moment is framed": "Den Bildausschnitt eines Moments geändert",
     "Changed the colours of a moment": "Die Farben eines Moments geändert",
@@ -2581,6 +2583,8 @@
     "This sound is gone. Pick another one.": "Dieser Sound ist nicht mehr da. Wähle einen anderen.",
     "This version was made for another video shape. Make a new one.": "Diese Version wurde für ein anderes Videoformat erstellt. Erstelle eine neue.",
     "Took the intro out": "Intro entfernt",
-    "Update Kria to add an illustrated intro.": "Aktualisiere Kria, um ein gezeichnetes Intro hinzuzufügen."
+    "Update Kria to add an illustrated intro.": "Aktualisiere Kria, um ein gezeichnetes Intro hinzuzufügen.",
+    "I left all the photos out. If you meant another clip too, tell me which one.": "Ich habe alle Fotos weggelassen. Falls du noch einen anderen Clip gemeint hast, sag mir, welchen.",
+    "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.": "Ich habe alle Fotos weggelassen. Ich war mir nicht sicher, was du mit {names} meinst. Falls das ein anderer Clip ist, sag mir, welcher."
   }
 }
