@@ -8303,7 +8303,9 @@ SCENE_COMES_ALONG = "The scene I made for this stays over the same words"
 SCENE_STAYS_BEHIND = "The scene I made for this isn't in this video"
 SCENES_SOME_STAY_BEHIND = "Some of the scenes I made for this aren't in this video"
 SCENE_OUT = "The scene I made for this isn't in your video now, so the new one starts without it"
-SCENE_NOT_MADE = "This scene isn't made yet. You can ask me for it in the finished video"
+SCENE_NOT_MADE = (
+    "There's no scene for this in your Visuals. You can ask me for it in the finished video"
+)
 # KRI-1235: what a draft promises the render (or the approval card's Clean up speech choice)
 # does with an ask, and says after: never a shortfall to hold the first draft over. Approval
 # readiness approves a checked partial receipt whose reason is only these, each part exact and
@@ -8874,7 +8876,9 @@ _REASON_TR[SCENES_SOME_STAY_BEHIND] = "Bunun için yaptığım sahnelerin bazıl
 _REASON_TR[SCENE_OUT] = (
     "Bunun için yaptığım sahne şu anki videonda yok, o yüzden yenisi de onsuz başlıyor"
 )
-_REASON_TR[SCENE_NOT_MADE] = "Bu sahne henüz yapılmadı. Biten videoda benden isteyebilirsin"
+_REASON_TR[SCENE_NOT_MADE] = (
+    "Bunun için Görseller'inde bir sahne yok. Biten videoda benden isteyebilirsin"
+)
 
 
 def _loc(reason: str) -> str:

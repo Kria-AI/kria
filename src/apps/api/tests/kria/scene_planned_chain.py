@@ -451,6 +451,8 @@ def render_first_video(
         carried = (db.get(Job, job_id).all_candidates or {}).get(carried_scenes.FIELD)
     with pytest.MonkeyPatch.context() as mp:
         job, *_ = _setup_subtitled(mp, transcript_words=whisper_words(whisper), duration_s=TAKE_S)
+        # The recipe names the job it was made for; a Save on Postgres checks it.
+        job.id = job_id
         if carried is not None:
             job.all_candidates[carried_scenes.FIELD] = carried
         _flags(mp, world.user_id)
@@ -479,7 +481,8 @@ def render_first_video(
     assert job.status == "awaiting_device", job.error_detail
     with sync_session() as db:
         row = db.get(Job, job_id)
-        row.assembly_plan = copy.deepcopy(job.assembly_plan)
+        # What the dispatch wrote stays, as in production: the approved contract is in it.
+        row.assembly_plan = {**(row.assembly_plan or {}), **copy.deepcopy(job.assembly_plan)}
         row.status = "awaiting_device"
         db.get(PlanItem, world.item_id).current_job_id = job_id
         db.commit()
