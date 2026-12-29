@@ -799,12 +799,13 @@ enum EditorOpenIntent { case warm, open }
     /// Keeps what this open read, so the next open of the job plays with no request first. Only a variant and pool of
     /// one generation are kept: a pool read ahead of its variant (a Save still catching up) leaves the older snapshot.
     private func rememberOpenSnapshot(pool: NativeEditorSourcePool) async {
+        let asked = ContinuousClock.now
         guard let api, let owner = api.mediaLibraryOwner, let jobID, let variantKey, let itemID,
               let generation = pool.baseGeneration, !generation.isEmpty, variantBaseline(previewVariant) == generation else { return }
         // `loadForEditorOpen` already asked, and kept the account's folder in step; with the flag off nothing waits here.
         guard diskFirstOpenAnswer else { return }
         guard !previewDependsOnMoreThanItsClips(pool: sourcePool ?? pool) else {
-            await openSnapshots.remove(owner: owner, jobID: jobID)
+            await openSnapshots.remove(owner: owner, jobID: jobID, asked: asked)
             return
         }
         let threadID = threadID, runtimeVersion = conversationRuntimeVersion, variant = previewVariant, carried = diskOpenCapabilities
@@ -815,11 +816,12 @@ enum EditorOpenIntent { case warm, open }
         if let deviceRender, deviceRender.publishedGeneration != generation { return }
         let capabilities = await api.lastKnownCreationCapabilities() ?? carried
         // A newer version of this edit was taken over during that wait, and it keeps its own. Another project's edit is
-        // kept apart from this one, so this one is still worth keeping.
+        // kept apart from this one, so this one is still worth keeping, unless a newer version of it was filed by then:
+        // `asked` tells.
         guard self.jobID != jobID || variantBaseline(previewVariant) == generation else { return }
         await openSnapshots.save(EditorOpenSnapshot(jobID: jobID, threadID: threadID, planItemID: itemID, variantID: variantKey,
             runtimeVersion: runtimeVersion, variant: variant, sourcePool: pool, capabilities: capabilities,
-            deviceRender: deviceRender), owner: owner)
+            deviceRender: deviceRender), owner: owner, asked: asked)
     }
 
     /// KRI-1680: `work` waits for the open's first frame, so nothing is sent between the creator's tap and the picture.

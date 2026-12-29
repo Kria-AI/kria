@@ -4423,6 +4423,11 @@ final class NativeEditorSessionTests: XCTestCase {
     //    takes the newest preview for another version's, and the next open starts with the older one;
     // 8. another project is opened in the same session. The filing then writes this project's version into that one, and
     //    looks for this project's photo among that one's.
+    // Added after the second review, written before the fix. The first Save's filing is still held, and
+    // 9. the second Save's version is filed, then another project is opened. The first filing is let through, because it is
+    //    about a project no longer shown, and puts its older version over the newer one on disk;
+    // 10. the newer version is one that is never opened from the phone (a song, narration), so its older file was removed.
+    //     The first filing brings a file back.
 
     private func saveAndTakeItsVideo(_ session: NativeEditorSession, _ fake: EditorCommitSpy, _ published: [String: JSONValue],
                                  line: UInt = #line) async throws -> (builds: Int, samePlayer: Bool) {
@@ -4492,6 +4497,51 @@ final class NativeEditorSessionTests: XCTestCase {
         return (session, fake, published)
     }
 
+    /// A second Save, whose video arrives and whose version is filed while the first one's filing is still held.
+    private func saveAgain(_ session: NativeEditorSession, _ fake: EditorCommitSpy, _ published: [String: JSONValue], photo: String,
+                           in phone: NativePreviewAssetCache, _ snapshots: EditorOpenSnapshots, jobID: UUID, _ what: String) async throws {
+        session.updateTextContent(id: Self.keepTextID, content: "LISBON LATER")
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-3",
+            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+            revisionNumber: 3, revisionHash: "h3", expectedDuration: nil)
+        await session.save()
+        var later = published
+        later["render_generation_id"] = .string("generation-3")
+        later["text_elements"] = .array(session.document.textElements.map { .object($0.raw.merging(["text": .string("LISBON LATER")]) { $1 }) })
+        if photo != "photo.png" {
+            try await Self.storeKeepPreviewPhoto(photo, generation: "generation-3", color: .cyan, in: phone)
+            var block = try XCTUnwrap(published["visual_blocks"]?.arrayValue?.first?.objectValue)
+            block["src_gcs_path"] = .string("pool/\(photo)")
+            later["visual_blocks"] = .array([.object(block)])
+        }
+        fake.authoritativeVariant = later
+        let pool = try XCTUnwrap(fake.sourcePoolResult)
+        fake.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "generation-3", nativeAssets: [Self.keepPreviewPhotoAsset(photo)])
+        XCTAssertTrue(session.applyPreviewVariant(later, generation: "generation-3"), what)
+        var newest: EditorOpenSnapshot?
+        for _ in 0..<500 where newest?.sourcePool.baseGeneration != "generation-3" {
+            try await Task.sleep(for: .milliseconds(20))
+            newest = await snapshots.load(owner: "creator", jobID: jobID)
+        }
+        XCTAssertEqual(newest?.sourcePool.baseGeneration, "generation-3", "setup: the second Save's version is filed. \(what)")
+        XCTAssertTrue(fake.lastKnownCapabilitiesIsSuspended, "setup: the first one's filing is still held. \(what)")
+    }
+
+    /// Another project with a photo of its own on this phone, never opened here yet.
+    private func anotherProject(_ snapshots: EditorOpenSnapshots) async throws
+        -> (fake: EditorCommitSpy, threadID: UUID, jobID: UUID, phone: NativePreviewAssetCache) {
+        let threadID = UUID(), jobID = UUID()
+        let phone = NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(threadID), jobID: jobID)
+        let (_, fake, _) = try await Self.keepPreviewSession(keep: true, photo: "theirs.png", savedPhoto: "theirs.png",
+                                                             threadID: threadID, jobID: jobID, snapshots: snapshots)
+        fake.authoritativeVariant?["render_generation_id"] = .string("their-generation")
+        let pool = try XCTUnwrap(fake.sourcePoolResult)
+        fake.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "their-generation", nativeAssets: pool.nativeAssets)
+        await snapshots.remove(owner: "creator", jobID: jobID)
+        try await Self.storeKeepPreviewPhoto("theirs.png", generation: "their-generation", color: .green, in: phone)
+        return (fake, threadID, jobID, phone)
+    }
+
     /// 7
     func testASecondSaveIsNotUndoneByTheFilingOfTheFirst() async throws {
         for newPhoto in [false, true] {
@@ -4502,30 +4552,7 @@ final class NativeEditorSessionTests: XCTestCase {
             let (session, fake, published) = try await saveHeldWhileItIsFiled(snapshots, threadID: threadID, jobID: jobID)
             let player = try XCTUnwrap(session.player), builds = session.sourcePreviewBuildCountForTesting
 
-            session.updateTextContent(id: Self.keepTextID, content: "LISBON LATER")
-            fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-3",
-                sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
-                revisionNumber: 3, revisionHash: "h3", expectedDuration: nil)
-            await session.save()
-            var later = published
-            later["render_generation_id"] = .string("generation-3")
-            later["text_elements"] = .array(session.document.textElements.map { .object($0.raw.merging(["text": .string("LISBON LATER")]) { $1 }) })
-            if newPhoto {
-                try await Self.storeKeepPreviewPhoto(name, generation: "generation-3", color: .cyan, in: phone)
-                var block = try XCTUnwrap(published["visual_blocks"]?.arrayValue?.first?.objectValue)
-                block["src_gcs_path"] = .string("pool/\(name)")
-                later["visual_blocks"] = .array([.object(block)])
-            }
-            fake.authoritativeVariant = later
-            let pool = try XCTUnwrap(fake.sourcePoolResult)
-            fake.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "generation-3", nativeAssets: [Self.keepPreviewPhotoAsset(name)])
-            XCTAssertTrue(session.applyPreviewVariant(later, generation: "generation-3"), what)
-            var newest: EditorOpenSnapshot?
-            for _ in 0..<500 where newest?.sourcePool.baseGeneration != "generation-3" {
-                try await Task.sleep(for: .milliseconds(20))
-                newest = await snapshots.load(owner: "creator", jobID: jobID)
-            }
-            XCTAssertEqual(newest?.sourcePool.baseGeneration, "generation-3", "setup: the second Save's version is filed. \(what)")
+            try await saveAgain(session, fake, published, photo: name, in: phone, snapshots, jobID: jobID, what)
 
             fake.resumeLastKnownCapabilities()
             try await Task.sleep(for: .milliseconds(300))
@@ -4537,7 +4564,7 @@ final class NativeEditorSessionTests: XCTestCase {
             let shown = try XCTUnwrap(phone.load("media:generation-3:\(name)"), "the photo is on this phone for the newest version. \(what)")
             let files = session.displayedSourcePreviewRecipe?.assets.compactMap(\.fingerprint?.hex) ?? []
             XCTAssertTrue(files.contains(shown.fingerprint?.hex ?? "none"), "the preview shows the newest photo. \(what): \(files)")
-            newest = await snapshots.load(owner: "creator", jobID: jobID)
+            let newest = await snapshots.load(owner: "creator", jobID: jobID)
             XCTAssertEqual(newest?.sourcePool.baseGeneration, "generation-3", "the next open starts with the newest version. \(what)")
             XCTAssertEqual(newest?.sourcePool.nativeAssets.map(\.mediaID), [name], what)
         }
@@ -4545,19 +4572,12 @@ final class NativeEditorSessionTests: XCTestCase {
 
     /// 8
     func testOpeningAnotherProjectWhileASaveIsFiledKeepsTheTwoApart() async throws {
-        let threadID = UUID(), jobID = UUID(), otherThread = UUID(), otherJob = UUID()
+        let threadID = UUID(), jobID = UUID()
         let snapshots = EditorOpenSnapshots(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
-        func phone(_ job: UUID) -> NativePreviewAssetCache { NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(threadID), jobID: job) }
-        let (_, other, _) = try await Self.keepPreviewSession(keep: true, photo: "theirs.png", savedPhoto: "theirs.png",
-                                                              threadID: otherThread, jobID: otherJob, snapshots: snapshots)
-        other.authoritativeVariant?["render_generation_id"] = .string("their-generation")
-        let pool = try XCTUnwrap(other.sourcePoolResult)
-        other.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "their-generation", nativeAssets: pool.nativeAssets)
-        await snapshots.remove(owner: "creator", jobID: otherJob)
-        try await Self.storeKeepPreviewPhoto("theirs.png", generation: "their-generation", color: .green, in: phone(otherJob))
-
+        let phone = NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(threadID), jobID: jobID)
+        let other = try await anotherProject(snapshots)
         let (session, fake, _) = try await saveHeldWhileItIsFiled(snapshots, threadID: threadID, jobID: jobID)
-        await Self.openAsATapDoes(session, other, threadID: otherThread, jobID: otherJob)
+        await Self.openAsATapDoes(session, other.fake, threadID: other.threadID, jobID: other.jobID)
         let opened = await waitUntil(timeout: .seconds(10)) { session.sourcePreviewState == .ready }
         XCTAssertTrue(opened, "setup: the other project is open: \(session.sourcePreviewProgressForTesting)")
         let player = session.player, builds = session.sourcePreviewBuildCountForTesting
@@ -4567,18 +4587,74 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.sourcePreviewGenerationForTesting, "their-generation", "the other project's preview is still its own")
         XCTAssertTrue(session.player === player)
         XCTAssertEqual(session.sourcePreviewBuildCountForTesting, builds)
-        let theirs = try XCTUnwrap(phone(otherJob).load("media:their-generation:theirs.png"))
+        let theirs = try XCTUnwrap(other.phone.load("media:their-generation:theirs.png"))
         let files = session.displayedSourcePreviewRecipe?.assets.compactMap(\.fingerprint?.hex) ?? []
         XCTAssertTrue(files.contains(theirs.fingerprint?.hex ?? "none"), "it shows its own photo: \(files)")
-        XCTAssertNotNil(phone(jobID).load("media:generation-2:photo.png"), "the saved version has its photo")
+        XCTAssertNotNil(phone.load("media:generation-2:photo.png"), "the saved version has its photo")
         for generation in ["generation-2", "their-generation"] {
-            XCTAssertNil(phone(otherJob).load("media:\(generation):photo.png"), "none of it is among the other project's files")
+            XCTAssertNil(other.phone.load("media:\(generation):photo.png"), "none of it is among the other project's files")
         }
-        let mine = await snapshots.load(owner: "creator", jobID: jobID), their = await snapshots.load(owner: "creator", jobID: otherJob)
+        let mine = await snapshots.load(owner: "creator", jobID: jobID), their = await snapshots.load(owner: "creator", jobID: other.jobID)
         XCTAssertEqual(mine?.sourcePool.baseGeneration, "generation-2")
         XCTAssertEqual(mine?.sourcePool.nativeAssets.map(\.mediaID), ["photo.png"])
         XCTAssertEqual(their?.sourcePool.baseGeneration, "their-generation")
         XCTAssertEqual(their?.sourcePool.nativeAssets.map(\.mediaID), ["theirs.png"])
+    }
+
+    /// 9
+    func testTheFirstSavesFilingDoesNotReplaceTheSecondsAfterAnotherProjectIsOpened() async throws {
+        let threadID = UUID(), jobID = UUID()
+        let snapshots = EditorOpenSnapshots(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+        let phone = NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(threadID), jobID: jobID)
+        let other = try await anotherProject(snapshots)
+
+        let (session, fake, published) = try await saveHeldWhileItIsFiled(snapshots, threadID: threadID, jobID: jobID)
+        try await saveAgain(session, fake, published, photo: "other.png", in: phone, snapshots, jobID: jobID, "then another project")
+        await Self.openAsATapDoes(session, other.fake, threadID: other.threadID, jobID: other.jobID)
+        let opened = await waitUntil(timeout: .seconds(10)) { session.sourcePreviewState == .ready }
+        XCTAssertTrue(opened, "setup: the other project is open: \(session.sourcePreviewProgressForTesting)")
+        XCTAssertTrue(fake.lastKnownCapabilitiesIsSuspended, "setup: the first Save's filing is still held")
+        fake.resumeLastKnownCapabilities()
+        try await Task.sleep(for: .milliseconds(300))
+
+        let mine = await snapshots.load(owner: "creator", jobID: jobID), their = await snapshots.load(owner: "creator", jobID: other.jobID)
+        XCTAssertEqual(mine?.sourcePool.baseGeneration, "generation-3", "the next open starts with the newest version")
+        XCTAssertEqual(mine?.sourcePool.nativeAssets.map(\.mediaID), ["other.png"])
+        XCTAssertEqual(mine?.variant["render_generation_id"], .string("generation-3"))
+        XCTAssertEqual(their?.sourcePool.baseGeneration, "their-generation")
+        XCTAssertEqual(session.sourcePreviewGenerationForTesting, "their-generation")
+    }
+
+    /// 9, 10: the order in which they were asked for decides, not the one in which they come through.
+    func testAnOlderFilingNeverReplacesANewerOneOrBringsARemovedOneBack() async throws {
+        let snapshots = EditorOpenSnapshots(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+        let jobID = UUID(), first = ContinuousClock.now, second = first.advanced(by: .seconds(1)), third = first.advanced(by: .seconds(2))
+        func version(_ generation: String, of job: UUID) -> EditorOpenSnapshot {
+            EditorOpenSnapshot(jobID: job, threadID: nil, planItemID: "item", variantID: "variant", runtimeVersion: 2, variant: [:],
+                sourcePool: NativeEditorSourcePool(clips: [], baseGeneration: generation, nativeAssets: []), capabilities: nil, deviceRender: nil)
+        }
+        func filed(_ job: UUID, owner: String = "creator") async -> String? { await snapshots.load(owner: owner, jobID: job)?.sourcePool.baseGeneration }
+
+        await snapshots.save(version("generation-3", of: jobID), owner: "creator", asked: second)
+        await snapshots.save(version("generation-2", of: jobID), owner: "creator", asked: first)
+        var mine = await filed(jobID)
+        XCTAssertEqual(mine, "generation-3")
+        await snapshots.remove(owner: "creator", jobID: jobID, asked: first)
+        mine = await filed(jobID)
+        XCTAssertEqual(mine, "generation-3", "nor does an older removal take it away")
+
+        await snapshots.remove(owner: "creator", jobID: jobID, asked: third)
+        await snapshots.save(version("generation-2", of: jobID), owner: "creator", asked: second)
+        mine = await filed(jobID)
+        XCTAssertNil(mine, "the newest version is not kept, so none is")
+
+        let otherJob = UUID()
+        await snapshots.save(version("generation-1", of: otherJob), owner: "creator", asked: first)
+        await snapshots.save(version("generation-1", of: jobID), owner: "someone-else", asked: first)
+        await snapshots.save(version("generation-4", of: jobID), owner: "creator", asked: third.advanced(by: .seconds(1)))
+        let other = await filed(otherJob), theirs = await filed(jobID, owner: "someone-else")
+        mine = await filed(jobID)
+        XCTAssertEqual([other, theirs, mine], ["generation-1", "generation-1", "generation-4"], "each edit of each account has its own order")
     }
 
     // MARK: KRI-1849 — a Save that rebuilds the preview holds its last frame

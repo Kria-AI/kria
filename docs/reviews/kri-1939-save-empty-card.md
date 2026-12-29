@@ -28,6 +28,8 @@ recording, the clips and the one photo were the same files before and after the 
 - The kept preview's files are filed under the saved version too, so opening it later needs no new download.
 - The session takes the saved version over in one step, before it waits for any filing. After a wait, it goes on only if the
   same project still shows that version. (Added in review: a second Save or another project can come in during that wait.)
+- Of the filings of one edit, the one asked for last stays on disk, in whatever order they come through. (Added in the second
+  review.)
 
 No flag, no new text, no server change. `editor_keep_preview_on_save` still switches the keeping as a whole.
 
@@ -59,6 +61,13 @@ Added after the review of the PR, written before their fix. The first Save's ver
 |---|---|---|
 | 7. A second Save's video arrives, with the same photo or another one | `NativeEditorSessionTests.testASecondSaveIsNotUndoneByTheFilingOfTheFirst` | fails: the preview on screen counts as the older version's, and the next open starts with the older version and its photo |
 | 8. Another project is opened in the same session | `…testOpeningAnotherProjectWhileASaveIsFiledKeepsTheTwoApart` | fails: the other project's preview counts as this project's version, and the saved version has no photo on the phone |
+
+Added after the second review, written before the fix. The first Save's filing is still held:
+
+| Mode | Test | Without the fix |
+|---|---|---|
+| 9. The second Save's version is filed, then another project is opened | `…testTheFirstSavesFilingDoesNotReplaceTheSecondsAfterAnotherProjectIsOpened` | fails: the older version and its photo replace the newer ones on disk |
+| 10. The newer version is one that is never opened from the phone, so the file was removed | `…testAnOlderFilingNeverReplacesANewerOneOrBringsARemovedOneBack`, which also has 9 at the level of the store | fails: the older version is back |
 
 **The test of 5 does not depend on luck.** Looking at the canvas every few milliseconds missed the frame in 2 of 6 runs. The
 test draws the real canvas in the first moment the main thread is free after the preview empties, before anything the
