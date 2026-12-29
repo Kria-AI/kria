@@ -47,3 +47,21 @@ message}`. `state` is `offered`, `making`, `ready`, `placed`, `removed` or `fail
 | 13 | A task that runs twice posts two cards | One card per ask | `test_13_*` |
 | 14 | A failed clip can never be tried again | The next `make` is a new take | `test_14_*` |
 | 15 | Chat says "done" when nothing was changed yet | The reply says what the card will do | `test_1_*` |
+
+### On the iPhone
+
+`Core/VisualAsk.swift` (routes, chat events, coordinator) and `Features/VisualAskCard.swift`. The
+server's answer is the only state.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| P1 | An event of another video, a later version or without an id draws a card; one ask draws two | Only a whole event of this video is drawn, once | `testP1*` |
+| P2 | Two quick taps, or a tap without an answer, buy twice | One request at a time. After no answer the app reads the ask, and never buys by itself | `testP2*` |
+| P3 | She taps one price and pays another | `make` sends the price on her button. A refusal shows the reason and the new price, and waits for a new tap | `testP3*` |
+| P4 | Footage is sent without her yes to the notice that names it | The notice comes first. "Not now" sends nothing and shows no error | `testP4*` |
+| P5 | The app is closed while the clip is made | The card reads the ask when the chat opens and goes on | `testP5*` |
+| P6 | The card spins forever | A refused check, or about a minute without a connection, ends the spinner and offers "Check again" | `testP6*` |
+| P7 | The open editor still shows the old picture | Every answer that changed the video makes the editor read the draft | `testP7*` |
+| P8 | A state this app does not know | The server's sentence is shown, without a spinner or a price | `testP8*` |
+| P9 | A finished clip waits for a chat turn (`busy`) | The app keeps asking until it is placed | `testP9*` |
+| P10 | German or Turkish at the largest text cuts off a button | Every action stays on the card | `testP10*` (screen test) |

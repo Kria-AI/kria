@@ -5066,6 +5066,26 @@
       ]
     },
     {
+      "id": "visual-asks-chat",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
+      "paths": [
+        "src/apps/api/app/kria/visual_chat.py",
+        "src/apps/api/app/routes/visual_asks.py",
+        "src/apps/api/app/services/visual_asks.py",
+        "src/apps/api/app/services/clip_inputs.py",
+        "src/apps/api/prompts/edit_copilot_ops/visual_ask.txt",
+        "src/apps/api/tests/kria/test_visual_asks_postgres.py",
+        "src/apps/api/tests/services/test_fal_clip_edit_postgres.py",
+        "src/apps/ios/Kria/Core/VisualAsk.swift",
+        "src/apps/ios/Kria/Features/VisualAskCard.swift",
+        "src/apps/ios/Kria/Features/VisualAskUITestFixture.swift",
+        "src/apps/ios/Tests/KriaTests/VisualAskTests.swift",
+        "src/apps/ios/Tests/KriaUITests/VisualAskUITests.swift",
+        "docs/pipelines/visual-asks.md"
+      ]
+    },
+    {
       "id": "kri-1822-cutaway-chat",
       "needs_native": false,
       "api_tests": "tests/kria/test_cutaway_chat_postgres.py tests/kria/test_joke_chat_postgres.py tests/kria/test_cutaway_footage_words.py tests/agents/test_cutaway_chat_ops.py tests/agents/test_cutaway_prompt.py tests/services/test_cutaways_postgres.py tests/agents/test_punchline_idea.py tests/services/test_punchline.py tests/services/test_punchline_clips_postgres.py",

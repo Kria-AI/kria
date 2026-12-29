@@ -30,9 +30,9 @@ struct GeneratedMediaConsentView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 16) {
                     provider("fal (US)",
-                             "Receives the text prompt and up to two still frames you approve for a clip, or a music prompt. It does not receive your whole project or your voice.")
+                             "Receives the text prompt and up to two still frames you approve for a clip, or a music prompt. If you ask Kria to change a clip, it receives up to five seconds of that clip without sound. It does not receive your whole project or your voice.")
                     provider("Alibaba (Happy Wan video model)",
-                             "Receives the same prompt and frames, forwarded by fal.")
+                             "Receives the same prompt, frames and clip, forwarded by fal.")
                     provider(verbatim: "ElevenLabs",
                              "Receives the music prompt only.")
                 }
