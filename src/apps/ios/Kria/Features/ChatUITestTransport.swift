@@ -783,7 +783,7 @@ final class CreationChatFixture: @unchecked Sendable {
                                  chip(4, "transition", "Add transitions", "Add transitions between the clips")])
         }
         if events.contains(where: { $0["event_type"] as? String == "user_message" }) || media.isEmpty { return set("none", []) }
-        let lead = chip(1, "default_edit", "Let Kria decide", ChatSubmission.mediaOnlyMessage)
+        let lead = chip(1, "default_edit", "Let Kria cut the first version", ChatSubmission.mediaOnlyMessage)
         suggestionAsks[id, default: 0] += 1
         let pendingMode = ProcessInfo.processInfo.environment["KRIA_SUGGESTION_CHIPS_PENDING"]
         if pendingMode == "hold" || (suggestionAsks[id] == 1 && pendingMode != "0") {
@@ -854,6 +854,10 @@ final class CreationChatFixture: @unchecked Sendable {
             if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1"
                 || ProcessInfo.processInfo.environment["KRIA_CHAT_SAVED_UPLOADS"] == "1" {
                 capabilities["media_library"] = true
+            }
+            // Screenshot fixture for the composer tray: montage needs `media.song` so Pick a song is offered.
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_SAVED_UPLOADS"] == "1", capabilities["media"] == nil {
+                capabilities["media"] = ["song": ["max": 1, "max_file_bytes": 52_428_800, "content_types": ["audio/mpeg", "audio/mp4"]]]
             }
             // `-camera-roll-surface-fixture` (KRI-944): the Camera roll row in the drawer. The surface brings its own fixture API.
             if ProcessInfo.processInfo.arguments.contains("-camera-roll-surface-fixture") { capabilities["media_collections"] = true }

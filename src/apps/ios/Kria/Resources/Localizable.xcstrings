@@ -5123,6 +5123,22 @@
         }
       }
     },
+    "%lld of %lld saved uploads" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld von %lld gespeicherten Uploads"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld / %lld kayıtlı yükleme"
+          }
+        }
+      }
+    },
     "%lld of %lld · swipe for the next clip" : {
       "localizations" : {
         "de" : {
@@ -32614,6 +32630,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bir şekil seç, sonra Kaydet’e dokun. Video bu şekilde yeniden oluşturulur."
+          }
+        }
+      }
+    },
+    "Pick a song" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Song wählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şarkı seç"
           }
         }
       }

@@ -2,35 +2,42 @@ import Photos
 import SwiftUI
 
 /// Newest library clips on the empty footage stage, so Montage and other upload-only formats
-/// are not a single Upload tile. A tap opens the same library picker as Upload.
+/// are not a single Upload tile. A tap toggles selection; See all opens the library picker.
 struct RecentLibraryStrip: View {
     let takesPhotos: Bool
+    let maximumClipCount: Int
+    @Binding var selected: [String]
     let openLibrary: () -> Void
     @State private var identifiers: [String] = []
+    @State private var durations: [String: TimeInterval] = [:]
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         // Keep a real container so `.task` still runs while the strip is empty.
         VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Recent").kriaType(.label).foregroundStyle(KriaColor.ink)
+                Spacer(minLength: 0)
+                Button("See all", action: openLibrary)
+                    .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
+                    .accessibilityIdentifier(takesPhotos ? "choose-photos-videos" : "choose-videos")
+            }
             if !identifiers.isEmpty {
-                HStack {
-                    Text("Recent").kriaType(.label).foregroundStyle(KriaColor.ink)
-                    Spacer(minLength: 0)
-                    Button("See all", action: openLibrary)
-                        .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
-                        .accessibilityIdentifier("recent-library-see-all")
-                }
                 // The chat pins its own initial offset to the bottom; a nested horizontal strip
                 // inherits that as trailing unless it names a leading start of its own.
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(identifiers, id: \.self) { identifier in
-                                Button(action: openLibrary) {
+                                let number = selected.firstIndex(of: identifier).map { $0 + 1 }
+                                Button { toggle(identifier) } label: {
                                     RecentLibraryThumb(identifier: identifier)
+                                        .modifier(GalleryTileChrome(number: number, duration: durations[identifier]))
                                 }
                                 .buttonStyle(KriaControlPressStyle())
                                 .accessibilityLabel(String(localized: "Recent clip"))
+                                .accessibilityValue(number.map { String(localized: "Selected, \($0)") } ?? String(localized: "Not selected"))
+                                .accessibilityAddTraits(number != nil ? .isSelected : [])
                                 .accessibilityIdentifier("recent-library-\(identifier)")
                                 .id(identifier)
                             }
@@ -49,6 +56,14 @@ struct RecentLibraryStrip: View {
         .onAppear { Task { await loadUntilReady() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await loadUntilReady() } }
+        }
+    }
+
+    private func toggle(_ identifier: String) {
+        if let index = selected.firstIndex(of: identifier) {
+            selected.remove(at: index)
+        } else if selected.count < maximumClipCount {
+            selected.append(identifier)
         }
     }
 
@@ -78,13 +93,17 @@ struct RecentLibraryStrip: View {
             result = PHAsset.fetchAssets(with: options)
         }
         var ids: [String] = []
+        var lengths: [String: TimeInterval] = [:]
         result.enumerateObjects { asset, _, stop in
             if takesPhotos || asset.mediaType == .video {
                 ids.append(asset.localIdentifier)
+                if asset.mediaType == .video { lengths[asset.localIdentifier] = asset.duration }
             }
             if ids.count >= 12 { stop.pointee = true }
         }
         identifiers = ids
+        durations = lengths
+        selected.removeAll { !ids.contains($0) }
     }
 
     private func scrollToNewest(_ proxy: ScrollViewProxy) {

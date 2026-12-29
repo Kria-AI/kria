@@ -2529,6 +2529,24 @@ private struct CreationWorkspaceView: View {
         openAttachments(launch: .source(.photos), origin: .composerTray)
     }
 
+    /// Recent-strip picks use the same Photos-by-identifier loader as the gallery, then stay on the chat stage.
+    private func addRecentClips(_ identifiers: [String]) {
+        let destination = ProjectUploadDestination.resolve(
+            capabilities: capabilities?.phoneRendering, creationMode: capabilities?.creationMode,
+            capabilitiesLoaded: capabilitiesAreAuthoritative, sourcePurposes: [], role: .clip)
+        guard destination.canUpload else { return }
+        let purpose: UploadPurpose = destination == .phone ? .analysisProxy : .cloudRenderSource
+        let attached = Set(CreationAttachedMedia.parse(threadState).filter { $0.kind == "video" }.map(\.id))
+        let limit = capabilities?.mediaLimit(for: .clip, format: selectedFormat)
+        let itemID = fullThread?.activePlanItemID
+        for identifier in identifiers.prefix(selectedMaximumClipCount) {
+            model.uploads.select(.init(assetIdentifier: identifier, projectID: project.id, role: .clip, purpose: purpose,
+                                       itemID: itemID, limit: limit, attachedMediaIDs: attached)) {
+                try await PhotosLibraryAssetExporter().exportFile(localIdentifier: identifier)
+            }
+        }
+    }
+
     /// "Record again" / "Upload another" after a silent video. When the edit already holds its most clips (a one-clip
     /// Talk to camera), a new take would be refused, so open Add media on its clip list where the silent one can be removed.
     private func openAttachmentsToReplaceFootage(launch: AttachmentLaunch) {
@@ -3251,7 +3269,7 @@ private struct CreationWorkspaceView: View {
             record: selectedFormat == .talkingToCamera ? { openAttachments(launch: .record, origin: .composerTray) } : nil,
             upload: { openFootagePicker() },
             addScript: selectedFormat == .talkingToCamera ? { openAttachments(launch: .recordWithScript) } : nil,
-            addVoiceover: selectedFormat == .narrated ? { openAttachments(launch: .voiceover) } : nil,
+            addVoiceover: selectedFormat == .narrated || selectedFormat == .montage ? { openAttachments(launch: .voiceover) } : nil,
             addSong: capabilities?.songAttachAvailable(for: selectedFormat) == true ? { openAttachments(launch: .step(.song)) } : nil,
             addOverlays: !isSlidePostProject && canOpenVideoEditor && hasAccessibleVideo ? { showChatLibrary() }
                 : capabilities?.visualsEnabled == true && selectedFormat?.usesVisualPool == false ? { openAttachments(launch: .step(.overlays)) } : nil,
@@ -3335,6 +3353,7 @@ private struct CreationWorkspaceView: View {
                     previewVersion: previewVersion,
                     progress: uploadProgress,
                     addFootage: { openFootagePicker() },
+                    addRecentClips: { addRecentClips($0) },
                     recordFootage: canRecordFootage ? { openAttachments(launch: .record, origin: .composerTray) } : nil,
                     manageFootage: { openAttachments() },
                     isBusy: isSending || isActing || isThinking,

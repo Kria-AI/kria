@@ -766,8 +766,11 @@ struct FootageStage: View {
     let progress: UploadProgressStore
     /// Upload: opens the library picker (Photos, Saved uploads, Files).
     let addFootage: () -> Void
+    /// Adds the recent-strip picks with the same Photos loader the gallery uses. Nil keeps See all as the only add path.
+    var addRecentClips: (([String]) -> Void)? = nil
     /// Record: opens the camera. Nil on a surface that cannot film.
     var recordFootage: (() -> Void)?
+    @State private var recentSelection: [String] = []
     /// Opens Add media on its clip list, where clips can be removed. Offered once the edit holds its most clips.
     var manageFootage: (() -> Void)?
     var isBusy = false
@@ -853,13 +856,24 @@ struct FootageStage: View {
                 }
             } else if !hasMedia {
                 VStack(alignment: .leading, spacing: 8) {
-                    // Upload-only formats show recent library clips so the only next step is not a lone Upload tile.
                     if recordFootage == nil {
-                        RecentLibraryStrip(takesPhotos: format.usesVisualPool, openLibrary: addFootage)
+                        // Upload-only formats: recent clips replace the Upload card. See all opens the picker.
+                        RecentLibraryStrip(takesPhotos: format.usesVisualPool, maximumClipCount: maximumClipCount,
+                                           selected: $recentSelection, openLibrary: addFootage)
+                        Text(limitText).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        if !recentSelection.isEmpty, let addRecentClips {
+                            Button(String(localized: "Add \(recentSelection.count) clips")) {
+                                addRecentClips(recentSelection)
+                            }
+                            .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
+                            .disabled(isBusy)
+                            .accessibilityIdentifier("recent-library-add")
+                        }
+                    } else {
+                        // A failure notice never sits under the butter lead tile.
+                        KriaSourceRow(options: sourceOptions, leadsWithFirst: talkingLeads && recordFootage != nil && failures.isEmpty)
+                        Text(limitText).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
                     }
-                    // A failure notice never sits under the butter lead tile.
-                    KriaSourceRow(options: sourceOptions, leadsWithFirst: talkingLeads && recordFootage != nil && failures.isEmpty)
-                    Text(limitText).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
                 }
             }
             if !failures.isEmpty {
@@ -1760,7 +1774,10 @@ struct ChatComposer: View {
     }
 
     private var sendDisc: some View {
-        let ready = canSend || isSending
+        // Butter only when the composer has text (or a send is in flight). Clips alone keep
+        // Send enabled, but the disc stays fill with a zinc arrow so "Let Kria…" is the one primary.
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let ready = (hasText && canSend) || isSending
         return ZStack {
             Circle()
                 .fill(ready ? KriaColor.butter : KriaColor.fill)

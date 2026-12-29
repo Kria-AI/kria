@@ -163,10 +163,14 @@ struct AttachmentSheet: View {
     /// from offering primary footage or voiceover before the picker appears.
     private var usesVisualPoolOnly: Bool { format?.usesVisualPool == true }
     private var narrated: Bool { (format ?? thread.map { CreationFormat(thread: $0) }) == .narrated }
-    private var hasVoiceoverStep: Bool { narrated || voiceoverScript != nil || media.contains(where: \.isVoiceover) }
     /// "Add your song" appears only when the server advertises `media.song` (feature on for this account and
     /// protocol), and only for montage-style projects: a song replaces the soundtrack of cut footage.
     private var resolvedFormat: CreationFormat? { format ?? thread.flatMap { CreationFormat(thread: $0) } }
+    /// Montage keeps Footage / Song / Overlays unless the tray asked for voiceover, a script is open, or a take is already attached.
+    private var hasVoiceoverStep: Bool {
+        narrated || voiceoverScript != nil || media.contains(where: \.isVoiceover)
+            || (resolvedFormat == .montage && launch == .voiceover)
+    }
     private var hasSongStep: Bool {
         guard capabilities?.songUploadEnabled == true, !usesVisualPoolOnly else { return false }
         guard let resolved = resolvedFormat else { return thread == nil }
@@ -381,7 +385,8 @@ struct AttachmentSheet: View {
                 switch launch {
                 case .record: openCamera(withScript: false)
                 case .recordWithScript: showsScriptEntry = true
-                case .voiceover: step = .voiceover; role = .voiceover
+                case .voiceover:
+                    if steps.contains(.voiceover) { step = .voiceover; role = .voiceover }
                 case .step(let target): if steps.contains(target) { step = target; role = target.role }
                 case .chooseSource: pickerLaunch = .photos
                 case .source(let kind): pickerLaunch = kind == .sources ? .photos : kind

@@ -64,7 +64,6 @@ struct SavedUploadsView: View {
     private var busy: Bool { committing || restoring }
     private var filterKind: String? {
         if role.isAudio { return "audio" }
-        if role == .clip && montagePhotoCapacity == nil { return "video" }
         return kind == "all" ? nil : kind
     }
     private var totalCapacity: Int { capacity + (montagePhotoCapacity ?? 0) }
@@ -79,16 +78,19 @@ struct SavedUploadsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if role == .visual || montagePhotoCapacity != nil {
-                    if embeddedInPicker {
-                        savedFilterPills
-                    } else {
-                        Picker("Media type", selection: $kind) {
-                            Text("All").tag("all")
-                            Text("Photos").tag("image")
-                            Text("Videos").tag("video")
-                        }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
-                    }
+                if embeddedInPicker {
+                    savedFilterPills
+                    Text(String(localized: "\(activeCount) of \(quota) saved uploads"))
+                        .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.bottom, 8)
+                        .accessibilityIdentifier("saved-uploads-quota")
+                } else if role == .visual || montagePhotoCapacity != nil {
+                    Picker("Media type", selection: $kind) {
+                        Text("All").tag("all")
+                        Text("Photos").tag("image")
+                        Text("Videos").tag("video")
+                    }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
                 }
                 if let error { errorBar(error) }
                 content
@@ -144,17 +146,27 @@ struct SavedUploadsView: View {
             filterPill("All", tag: "all")
             filterPill("Photos", tag: "image")
             filterPill("Videos", tag: "video")
+            filterPill("Audio", tag: "audio")
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16).padding(.bottom, 8)
+        .padding(.horizontal, 16).padding(.bottom, 4)
     }
 
     private func filterPill(_ title: String, tag: String) -> some View {
         let on = kind == tag
-        return Button(title) { kind = tag }
-            .buttonStyle(KriaButtonStyle(role: on ? .ink : .secondary, size: .medium))
-            .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityIdentifier("saved-uploads-filter-\(tag)")
+        return Button { kind = tag } label: {
+            Text(title)
+                .kriaType(.label)
+                .foregroundStyle(on ? KriaColor.ink : KriaColor.mutedInk)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background(on ? KriaColor.paper : KriaColor.fill, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier("saved-uploads-filter-\(tag)")
     }
 
     private var savedPrimary: some View {
@@ -388,7 +400,12 @@ struct SavedUploadsView: View {
             let attachedIDs = try await attached
             guard loadID == identity, searchIdentity == search, !Task.isCancelled else { return }
             if let attachedIDs { alreadyAttached = attachedIDs; loadedAttached = true }
-            let allowed = page.assets.filter { (role != .visual && montagePhotoCapacity == nil) || $0.kind != "audio" }
+            let allowed = page.assets.filter { asset in
+                if role.isAudio { return asset.kind == "audio" }
+                if kind == "audio" { return asset.kind == "audio" }
+                if role == .visual || montagePhotoCapacity != nil { return asset.kind != "audio" }
+                return true
+            }
             assets = more ? assets + allowed.filter { candidate in !assets.contains { $0.id == candidate.id } } : allowed
             for asset in allowed { pool[asset.id] = asset }
             refreshLocal(allowed)

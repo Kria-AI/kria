@@ -959,7 +959,7 @@ struct LibraryPhotosPickerSheet: View {
                             set: { next in
                                 segment = next
                                 if next == .saved, savedUploads == nil { onSwitch?(.savedUploads) }
-                            }), fillsWidth: true)
+                            }), fillsWidth: true, paperSelection: true)
                             .accessibilityIdentifier("gallery-segments")
                     } else {
                         Spacer(minLength: 0)
