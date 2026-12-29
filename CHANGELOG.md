@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.156.0] - 2026-12-29
+
+### Fixed
+- fix(chat): a later "move all captions" replaces the older unsaved height (KRI-1942) (#2975) <!-- release-pr: 2975 -->
+
+## [0.92.155.0] - 2026-12-29
+
+### Fixed
+- fix(editor): deleting a clip in a Montage with her own song saves, and the song stays (KRI-1933) (#2971) <!-- release-pr: 2971 -->
+
 ## [0.92.154.0] - 2026-12-29
 
 ### Fixed
