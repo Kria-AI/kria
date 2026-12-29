@@ -431,6 +431,7 @@ def _craft_review_telemetry(variant: dict[str, Any], verdict: Any) -> dict[str, 
     try:
         from app.pipeline.craft_rules import craft_active, craft_format_for_context
         from app.pipeline.craft_validators import (
+            attach_decoded_review_inputs,
             build_craft_review,
             run_craft_validators,
             timeline_from_plan,
@@ -443,9 +444,26 @@ def _craft_review_telemetry(variant: dict[str, Any], verdict: Any) -> dict[str, 
         )
         plan = variant.get("plan") if isinstance(variant.get("plan"), dict) else variant
         timeline = timeline_from_plan(plan or {}, fmt=fmt)
+        if timeline.first_word_s is None and isinstance(variant, dict):
+            raw_word = variant.get("first_word_s")
+            try:
+                timeline.first_word_s = float(raw_word) if raw_word is not None else None
+            except (TypeError, ValueError):
+                timeline.first_word_s = None
+        video_path = None
+        if isinstance(variant, dict):
+            video_path = variant.get("video_path") or variant.get("output_path")
+        frames_checked_s = attach_decoded_review_inputs(
+            timeline, str(video_path) if video_path else None
+        )
         validators = run_craft_validators(timeline)
         joins = variant.get("joins") if isinstance(variant.get("joins"), list) else []
-        review = build_craft_review(fmt=fmt, validators=validators, joins=joins)
+        review = build_craft_review(
+            fmt=fmt,
+            validators=validators,
+            joins=joins,
+            frames_checked_s=frames_checked_s,
+        )
         log.info(
             "craft_review_steps",
             craft_review_steps={step: row.get("status") for step, row in review["steps"].items()},

@@ -243,11 +243,76 @@ def coerce_slot_speed(
             transition_in=token,
         )
         return slot
+    evidence = _trim_source_for_normal_speed(slot, previous_speed=speed)
     slot["speed_factor"] = 1.0
     if token in _SPEED_RAMP_TOKENS:
         slot["transition_in"] = "hard-cut"
-    log.info("speed_ramp_coerced_to_normal", previous_speed=speed, previous_transition=token)
+    slot["craft_speed_coercion"] = evidence
+    log.info(
+        "speed_ramp_coerced_to_normal",
+        previous_speed=speed,
+        previous_transition=token,
+        trimmed_source_span_s=evidence.get("trimmed_source_span_s"),
+        source_start_s=evidence.get("source_start_s"),
+        source_end_s=evidence.get("source_end_s"),
+    )
     return slot
+
+
+def _trim_source_for_normal_speed(slot: dict, *, previous_speed: float) -> dict:
+    """Keep the planned on-screen duration after a ramp reset.
+
+    A ramp reads ``planned * speed`` seconds of source. At 1.0x that same
+    window would stretch the slot, so the out-point moves in until the source
+    span equals the planned on-screen duration.
+    """
+    planned = _planned_on_screen_s(slot, previous_speed)
+    evidence: dict = {
+        "previous_speed": previous_speed,
+        "planned_duration_s": planned,
+        "trimmed_source_span_s": planned,
+    }
+    start = _slot_float(slot, "source_start_s")
+    end = _slot_float(slot, "source_end_s")
+    if planned is None:
+        return evidence
+    if start is None:
+        slot["trimmed_source_span_s"] = planned
+        evidence["source_start_s"] = None
+        evidence["source_end_s"] = None
+        return evidence
+    previous_end = end if end is not None else start + planned * max(previous_speed, 0.0)
+    trimmed_end = start + planned
+    slot["source_start_s"] = start
+    slot["source_end_s"] = trimmed_end
+    slot["trimmed_source_span_s"] = planned
+    evidence.update(
+        source_start_s=start,
+        previous_source_end_s=previous_end,
+        source_end_s=trimmed_end,
+        trimmed_source_span_s=planned,
+    )
+    return evidence
+
+
+def _planned_on_screen_s(slot: dict, previous_speed: float) -> float | None:
+    target = _slot_float(slot, "target_duration_s")
+    if target is not None and target > 0:
+        return target
+    start = _slot_float(slot, "source_start_s")
+    end = _slot_float(slot, "source_end_s")
+    if start is None or end is None or previous_speed <= 0:
+        return None
+    return (end - start) / previous_speed
+
+
+def _slot_float(slot: dict, key: str) -> float | None:
+    if key not in slot or slot.get(key) is None:
+        return None
+    try:
+        return float(slot[key])
+    except (TypeError, ValueError):
+        return None
 
 
 def coerce_flash_interstitial(

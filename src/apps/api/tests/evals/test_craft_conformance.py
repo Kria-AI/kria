@@ -250,9 +250,36 @@ def test_join_failure_feeds_the_single_replan_feedback_path():
     assert feedback.count("visual reviewer") == 1
 
 
+def test_craft_review_fills_steps_from_layer2_results():
+    validators = [
+        {"check": "blunt_silence_cutoff", "status": "pass", "evidence": {"end_fade_s": 0.5}},
+        {"check": "sfx_fights_action", "status": "pass", "evidence": {}},
+        {"check": "legibility_floor", "status": "pass", "evidence": {"verdict": "pass"}},
+        {
+            "check": "payoff_hold",
+            "status": "advisory",
+            "evidence": {"payoff_hold_s": 1.2},
+        },
+        {"check": "frame0_preamble", "status": "pass", "evidence": {"frames": 1}},
+    ]
+    review = build_craft_review(
+        fmt="montage",
+        validators=validators,
+        joins=[{"after_cut_id": "c0", "carrier": "direction", "note": "walkway leads forward"}],
+        frames_checked_s=[0.0],
+    )
+    assert review["steps"]["cut_join"]["status"] == "pass"
+    assert review["steps"]["solo_audio"]["status"] == "pass"
+    assert review["steps"]["legibility"]["status"] == "pass"
+    assert review["steps"]["payoff"]["status"] == "advisory"
+    assert review["steps"]["payoff"]["payoff_hold_s"] == 1.2
+
+
 def test_craft_review_schema_and_final_video_keys_unchanged():
     review = build_craft_review(fmt="montage", validators=[], joins=[])
     assert set(review["steps"]) == {"cut_join", "solo_audio", "legibility", "payoff"}
+    assert review["steps"]["solo_audio"]["status"] == "skipped"
+    assert review["steps"]["solo_audio"]["reason"] == "solo_audio_inputs_missing"
     text = (Path(__file__).parent / "rubrics" / "final_video.md").read_text(encoding="utf-8")
     for key in (
         "hook_strength",

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import statistics
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -542,14 +543,88 @@ def timeline_from_plan(plan: Any, *, fmt: str = "montage") -> CraftTimeline:
     pacing = receipt.get("pacing") if isinstance(receipt.get("pacing"), dict) else {}
     speeds = receipt.get("clip_speeds") if isinstance(receipt.get("clip_speeds"), list) else []
     creator_speed = any(isinstance(row, dict) and row.get("status") == "ramp" for row in speeds)
+    first_word = receipt.get("first_word_s")
+    try:
+        first_word_s = float(first_word) if first_word is not None else None
+    except (TypeError, ValueError):
+        first_word_s = None
+    sfx = receipt.get("sfx") if isinstance(receipt.get("sfx"), list) else []
     return CraftTimeline(
         format=fmt,
         cuts=cuts,
+        sfx=[row for row in sfx if isinstance(row, dict)],
         creator_asked_speed=creator_speed,
         pacing_curve=pacing.get("pacing_curve") if isinstance(pacing, dict) else None,
+        first_word_s=first_word_s,
         duration_s=cursor or None,
         end_fade_s=0.5,
     )
+
+
+def attach_decoded_review_inputs(timeline: CraftTimeline, video_path: str | None) -> list[float]:
+    """Measure title contrast and the opening frame from a rendered video.
+
+    Returns the timestamps that were decoded. Missing media leaves the timeline
+    unchanged so the review can skip with a reason.
+    """
+    if not video_path or not Path(video_path).is_file():
+        return []
+    checked: list[float] = []
+    try:
+        from app.pipeline.caption_legibility import (  # noqa: PLC0415
+            GRID_H,
+            GRID_W,
+            MIN_CONTRAST,
+            GreyFrame,
+            sample_grey,
+            worst_contrast,
+        )
+        from app.pipeline.phone_title_legibility import title_legibility_pass  # noqa: PLC0415
+    except Exception as exc:  # noqa: BLE001 — review measurement never fails a review
+        log.warning("craft_review_measure_unavailable", error=str(exc)[:200])
+        return []
+    title_at = 0.2
+    pixels = sample_grey(video_path, title_at)
+    if pixels:
+        frame = GreyFrame(
+            pixels=pixels,
+            width=GRID_W,
+            height=GRID_H,
+            start_s=title_at,
+            end_s=title_at + _FRAME_S,
+        )
+        contrast = worst_contrast("#FFFFFF", (0.15, 0.40, 0.85, 0.62), [frame])
+        row = {
+            "id": "title",
+            "text": "TITLE",
+            "color": "#FFFFFF",
+            "size_px": 64,
+            "start_s": 0.0,
+            "end_s": 2.0,
+            "source_params": {"title_look": {"face": "inter"}},
+        }
+        try:
+            title_legibility_pass(
+                [row],
+                [frame],
+                canvas=type("Canvas", (), {"width": 1080, "height": 1920})(),
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("craft_title_legibility_failed", error=str(exc)[:200])
+        if contrast is not None:
+            timeline.legibility_verdict = "pass" if contrast >= MIN_CONTRAST else "fail"
+            checked.append(title_at)
+    if timeline.format == "montage" and not timeline.opening_frames:
+        opening = sample_grey(video_path, 0.0)
+        if opening:
+            values = list(opening)
+            mean = sum(values) / len(values)
+            variance = sum((value - mean) ** 2 for value in values) / len(values)
+            timeline.opening_frames = [
+                {"blank": variance < 8.0, "title_only": False, "motion": variance >= 8.0}
+            ]
+            checked.append(0.0)
+    return checked
 
 
 def timeline_from_recipe(recipe: Any, *, fmt: str = "montage") -> CraftTimeline:
@@ -614,11 +689,33 @@ def build_craft_review(
 ) -> dict[str, Any]:
     stamp = craft_stamp()
     join_rows = list(joins or [])
+    by_check = {
+        str(row.get("check")): row
+        for row in validators
+        if isinstance(row, dict) and row.get("check")
+    }
     cut_join_fail = any(row.get("carrier") == "none" for row in join_rows)
-    payoff_status = "skipped"
-    if payoff_hold_s is not None:
+    solo_status, solo_reason = _review_step_status(
+        [by_check.get("blunt_silence_cutoff"), by_check.get("sfx_fights_action")],
+        missing_reason="solo_audio_inputs_missing",
+    )
+    if fighting_sfx or blunt_cutoffs_s:
+        solo_status, solo_reason = "fail", None
+    legibility_status, legibility_reason = _review_step_status(
+        [by_check.get("legibility_floor")],
+        missing_reason="no_legibility_measurement",
+    )
+    payoff_rows = [by_check.get("payoff_hold"), by_check.get("frame0_preamble")]
+    payoff_status, payoff_reason = _review_step_status(
+        payoff_rows,
+        missing_reason="payoff_inputs_missing",
+    )
+    if payoff_hold_s is not None and payoff_status in {"skipped", "not_applicable"}:
         payoff_status = "fail" if payoff_hold_s < _PAYOFF_HOLD_S else "pass"
-    solo_fail = bool(fighting_sfx or blunt_cutoffs_s)
+        payoff_reason = None
+    hold_evidence = (by_check.get("payoff_hold") or {}).get("evidence") or {}
+    if payoff_hold_s is None and isinstance(hold_evidence, dict):
+        payoff_hold_s = hold_evidence.get("payoff_hold_s")
     return {
         "version": stamp["version"],
         "hash": stamp["hash"],
@@ -629,28 +726,67 @@ def build_craft_review(
                 "status": "fail" if cut_join_fail else ("pass" if join_rows else "skipped"),
                 "joins": join_rows,
                 "failed_rule_ids": ["craft_13_optin_ramps_flash"] if cut_join_fail else [],
+                **({} if join_rows else {"reason": "no_join_carriers"}),
             },
             "solo_audio": {
-                "status": "fail" if solo_fail else "skipped",
+                "status": solo_status,
                 "fighting_sfx": list(fighting_sfx or []),
                 "blunt_cutoffs_s": list(blunt_cutoffs_s or []),
-                "failed_rule_ids": ["craft_17_reverb_tail"] if blunt_cutoffs_s else [],
+                "failed_rule_ids": ["craft_17_reverb_tail"] if solo_status == "fail" else [],
+                **({"reason": solo_reason} if solo_reason else {}),
             },
             "legibility": {
-                "status": "skipped",
+                "status": legibility_status,
                 "frames_checked_s": list(frames_checked_s or []),
-                "failed_rule_ids": [],
+                "failed_rule_ids": (
+                    ["craft_12_separate_graphics"] if legibility_status == "fail" else []
+                ),
+                **({"reason": legibility_reason} if legibility_reason else {}),
             },
             "payoff": {
                 "status": payoff_status,
                 "opening_earns_attention": opening_earns_attention,
                 "payoff_hold_s": payoff_hold_s,
-                "failed_rule_ids": ["craft_06_payoff_hold"] if payoff_status == "fail" else [],
+                "failed_rule_ids": (
+                    ["craft_06_payoff_hold"]
+                    if payoff_status == "fail"
+                    else (
+                        ["craft_05_zero_preamble"]
+                        if (by_check.get("frame0_preamble") or {}).get("status") == "fail"
+                        else []
+                    )
+                ),
+                **({"reason": payoff_reason} if payoff_reason else {}),
             },
         },
         "validators": validators,
         "repair": repair or {"attempted": False, "applied": [], "rounds": 0},
     }
+
+
+def _review_step_status(
+    rows: list[dict[str, Any] | None], *, missing_reason: str
+) -> tuple[str, str | None]:
+    """Fold Layer 2 results into one review step. Skip only when inputs are missing."""
+    present = [row for row in rows if isinstance(row, dict)]
+    if not present:
+        return "skipped", missing_reason
+    statuses = [str(row.get("status") or "") for row in present]
+    if any(status == "fail" for status in statuses):
+        return "fail", None
+    if any(status == "advisory" for status in statuses):
+        return "advisory", None
+    if any(status == "pass" for status in statuses):
+        return "pass", None
+    if statuses and all(status == "not_applicable" for status in statuses):
+        return "not_applicable", None
+    reasons = []
+    for row in present:
+        evidence = row.get("evidence") if isinstance(row.get("evidence"), dict) else {}
+        reason = evidence.get("reason")
+        if reason:
+            reasons.append(str(reason))
+    return "skipped", ",".join(reasons) if reasons else missing_reason
 
 
 def coerce_timeline_defaults(timeline: CraftTimeline) -> tuple[CraftTimeline, list[str]]:

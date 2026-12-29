@@ -50,6 +50,50 @@ def test_unasked_speed_ramp_resets_in_enforce_and_logs_in_shadow(monkeypatch, ca
     assert "speed_ramp_coerced_to_normal" in capsys.readouterr().out
 
 
+def _output_windows(slots: list[dict]) -> list[tuple[float, float]]:
+    cursor = 0.0
+    windows = []
+    for slot in slots:
+        span = float(slot["source_end_s"]) - float(slot["source_start_s"])
+        duration = span / float(slot["speed_factor"])
+        windows.append((cursor, cursor + duration))
+        cursor += duration
+    return windows
+
+
+def test_ramp_reset_keeps_slot_timing_within_one_frame(monkeypatch):
+    """Resetting 1.8x to 1.0x must trim source, not stretch the edit."""
+    monkeypatch.setattr(settings, "craft_rules_mode", "enforce")
+    frame = 1.0 / 30.0
+    planned = [1.2, 1.2, 1.2, 1.2, 1.2, 1.2]
+    slots = []
+    for index, duration in enumerate(planned):
+        slots.append(
+            {
+                "transition_in": "speed-ramp" if index else "hard-cut",
+                "speed_factor": 1.8 if index else 1.0,
+                "target_duration_s": duration,
+                "source_start_s": 0.0,
+                "source_end_s": duration * (1.8 if index else 1.0),
+            }
+        )
+    before = _output_windows(slots)
+    coerced = [
+        coerce_slot_speed(dict(slot), creator_asked_speed=False, template_authored=False)
+        for slot in slots
+    ]
+    after = _output_windows(coerced)
+    assert abs(sum(end - start for start, end in after) - sum(planned)) <= frame
+    assert abs(after[-1][1] - before[-1][1]) <= frame
+    for (start_a, end_a), (start_b, end_b), slot in zip(before, after, coerced):
+        assert abs(start_a - start_b) <= frame
+        assert abs(end_a - end_b) <= frame
+        if slot["speed_factor"] == 1.0 and slot.get("craft_speed_coercion"):
+            evidence = slot["craft_speed_coercion"]
+            assert evidence["trimmed_source_span_s"] == slot["target_duration_s"]
+            assert slot["source_end_s"] == slot["source_start_s"] + slot["target_duration_s"]
+
+
 def test_creator_speed_ask_and_template_authored_keep_the_ramp(monkeypatch):
     monkeypatch.setattr(settings, "craft_rules_mode", "enforce")
     asked = coerce_slot_speed(

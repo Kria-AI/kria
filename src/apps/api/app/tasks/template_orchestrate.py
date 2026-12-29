@@ -3377,8 +3377,21 @@ def _plan_slots(
                     cursor=clip_cursors.get(clip_id, 0.0),
                 )
 
-            clip_cursors[clip_id] = start_s + source_duration
             end_s = min(start_s + source_duration, clip_dur)
+            # A craft ramp reset keeps the planned on-screen duration. At 1.0x
+            # the source span equals that duration, even if an earlier window
+            # was sized for the ramp.
+            if (
+                step.slot.get("craft_speed_coercion")
+                and float(step.slot.get("speed_factor", 1.0)) == 1.0
+            ):
+                planned = float(step.slot.get("target_duration_s") or slot_target_dur)
+                end_s = min(end_s, start_s + planned, clip_dur)
+                source_duration = max(0.0, end_s - start_s)
+                step.slot["source_start_s"] = start_s
+                step.slot["source_end_s"] = end_s
+                step.slot["trimmed_source_span_s"] = source_duration
+            clip_cursors[clip_id] = start_s + source_duration
 
         aspect_ratio = probe.aspect_ratio if probe else "16:9"
         color_transfer = probe.color_transfer if probe else ""
