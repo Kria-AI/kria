@@ -71,6 +71,10 @@ Found by rereading the fix for 19 to 25, written before their fix:
     the photos last or a clip with a photo in it: the row about the other one goes silent.
 28. A mark, a joining word or a second verb parts the ask in two, and the row that says "photos"
     quotes the other half, which another saved ask holds too: it goes silent.
+29. The brief read a skip of something else as "no photos" ("Fotoğraf duvarını kullanma", the photo
+    wall): the photos are out, that clip is not, and nobody says so.
+30. The message holds another wish, so only the saved ask is the photos alone, and the planner's
+    "any photos" is asked about.
 """
 
 from __future__ import annotations
@@ -823,3 +827,38 @@ async def test_a_photos_row_that_quotes_the_other_half_is_said(monkeypatch, ask,
     chat = _chat(monkeypatch)
     recorded = _extracted({**RECORDED, "description": ask}, other)
     _assert_said(chat, await _say(chat, ask, recorded, _row("photos", half)), "photos")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize(
+    ("ask", "label"),
+    [
+        ("Fotoğraf duvarını kullanma", "fotoğraf duvarını"),
+        ("Skip photo wall", "photo wall"),
+        ("Stadyumu kullanma", "stadyumu"),
+    ],
+    ids=["photo-wall-tr", "photo-wall", "stadium"],
+)
+async def test_a_skip_misread_as_no_photos_is_said(monkeypatch, ask, label, link) -> None:
+    """Failure mode 29."""
+    chat = _chat(monkeypatch)
+    recorded = _extracted({**RECORDED, "description": ask})
+    _assert_said(chat, await _say(chat, ask, recorded, _row(label, ask, link)), label)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+async def test_the_photos_in_the_saved_words_beside_another_wish(monkeypatch, link) -> None:
+    """Failure mode 30."""
+    ask = "Don't use any photos"
+    wish = {
+        "operation": "add",
+        "kind": "style",
+        "scope": "global",
+        "description": "keep it cheerful",
+    }
+    chat = _chat(monkeypatch)
+    recorded = _extracted({**RECORDED, "description": ask}, wish)
+    reply = await _say(chat, f"{ask}, keep it cheerful", recorded, _row("any photos", ask, link))
+    _assert_planned_without_photos(chat, reply)

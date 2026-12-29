@@ -960,18 +960,14 @@ def names_only_photos(label: str) -> bool:
 
 
 def _skip_parts(ask: str) -> tuple[list[str], list[str]]:
-    """(what ``ask`` leaves out, its verb), as written. The verb is the words without which it asks
-    to leave nothing out; there is none when the code cannot read the ask, or it asks twice."""
+    """(what ``ask`` leaves out, its verb), as written. The verb is the words without which it is no
+    "leave this out" any more. An ask the code cannot read is all verb: it leaves out nothing."""
     words = _norm(ask).casefold().split()
-    if not _is_exclusion_ask(" ".join(words)):
-        return [], []
     verb = {
         at
         for at in range(len(words))
         if not _is_exclusion_ask(" ".join(words[:at] + words[at + 1 :]))
     }
-    if not verb:
-        return [], []
     return [word for at, word in enumerate(words) if at not in verb], [words[at] for at in verb]
 
 
