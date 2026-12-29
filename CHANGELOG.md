@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.155.0] - 2026-12-29
+
+### Fixed
+- fix(editor): deleting a clip in a Montage with her own song saves, and the song stays (KRI-1933) (#2971) <!-- release-pr: 2971 -->
+
 ## [0.92.154.0] - 2026-12-29
 
 ### Fixed
