@@ -140,3 +140,86 @@ Open a Montage that has a photo or a scene, and record the screen.
 2. Tap Save, and change the title again while the video is made. The picture stays when the video arrives.
 3. Add a photo and tap Save. The preview may say "Updating preview", with the old picture under it, never an empty card.
 4. Close the app, open the project again. The photo is there.
+
+## After the merge: two of the picture tests failed on main
+
+On main `011143e27` (30 December) one hosted run failed twice in `NativeEditorPreviewSwapPictureTests`:
+
+- `testPlayTappedDuringTheRebuildNeverLeavesTheCanvasBare` saw `[red, blue, green, green]`. Blue is the video's second 0.
+- `testASaveThatMustRebuildHoldsThePictureFromItsFirstFrame` still had the old player after its 10 s.
+
+Both passed 20 of 20 on a local Mac. A build that prints the time of every step ran them 30 times each on a GitHub Mac (run
+52614181539).
+
+### Play showed the wrong second: a fault in the app
+
+Paused in the editor, the canvas shows a drawn picture over a player that still stands where it last played, or at second 0.
+Play tells the player to go to the second in the picture. The picture was removed as soon as the player said "playing", which
+can be before it got there. In the hosted run: tap at 2050.386, blue at 2050.525, the seek done at 2050.586. The code is from
+v0.76.10.0. #2948 and #2973 did not add it.
+
+| Mode | Test | Without the fix |
+|---|---|---|
+| 12. Play on a drawn picture shows where the video stood before | `testPlayOnADrawnPictureNeverShowsWhereTheVideoStoodBefore` | 0 of 5: `[red, blue, green]` |
+| 13. An edit while playing: the frame the new player draws at second 0 is taken for the edit's | `testAPlayingSwapNeverShowsTheNewVideosSecondZero` | 0 of 5: `[green, blue, green]` |
+| 13, when a second edit comes before the first one's seek has landed | `testASwapASecondEditOvertakesNeverShowsSecondZeroEither` | guards the fix |
+| 12, with a pause before the seek has landed | `testAPauseBeforeTheVideoIsThereKeepsThePicture` | guards the fix |
+| 12, when the player never reports the seek | `testASeekThatNeverLandsUncoversTheVideoWithinTheBound` | guards the fix |
+| 14. The new video plays, but its first frame takes longer than 1.5 s: the old picture goes and nothing is under it | `testAPlayingSwapWhoseFirstFrameIsLateKeepsThePictureUntilIt` | 0 of 3: `[red, red, black, green]` |
+
+The tests of 12 and 13 make every seek 300 ms slower (120 ms where edits follow each other), the one of 14 makes the first frame
+2.5 s late. 14 was not in the report. The repeated hosted run showed it several times.
+
+The fix:
+
+- The drawn picture stays until the seek has landed, and 50 ms more for the layer to draw.
+- While a seek is on its way, a frame of any other second does not count as the edit's.
+- After 1.5 s without a report of the seek, the video is uncovered anyway.
+- The old picture of a swap stays past its 1.5 s only while not one frame of the new video has been drawn, and at most 7.5 s.
+
+One thing looks different: when edits follow each other faster than the phone can seek, the old picture now stays, with
+"Preparing preview…", where the video's first second used to flash.
+
+### The Save test ran out of time: its setup, not the app
+
+| Milestone | Hosted runs |
+|---|---|
+| Rebuild requested | always, about 0.2 s after the saved version arrived |
+| Ready | not within the test's 10 s: the wait was in finding the saved clip's file, before the rebuild itself starts |
+| Shown | at once when ready; the old picture stayed the whole time |
+
+The clip that this test saves is HDR. The editor converts such a clip once per install, before its first preview. That takes
+1.2 s on a local Mac, and most of the test's 10 s on a GitHub Mac, which starts from an empty install each time. Hosted runs of
+this test took 7.8, 9.0 and 10.5 s (passed) and 11.2 s (failed). A local simulator had the converted copy from an earlier run,
+so it never waited; with the app removed first, the conversion shows up here too.
+
+- The setup converts the clip before anything is timed.
+- The test's server gives out the saved version only when the test says so. The editor asks for it by itself one second after a
+  Save, and on a busy Mac that came before the test had its picture (2 of 30).
+- What the test says about the pictures is unchanged.
+
+`testVoiceOverFindsTheLoadingSurfaceOrTheVideoNeverBoth` looked for a moment that lasts about 7 ms and missed it in 1 of 5 runs.
+It now looks exactly at the swap. With `accessibilityHidden` taken out of the canvas it fails 5 of 5.
+
+### Runs
+
+Local iPhone 17 simulator (iOS 26.5), 2026-12-30, on main `eba83e424`:
+
+| Run | Result |
+|---|---|
+| The two tests that failed on main, on its code `011143e27`, 20 times each | 40 of 40: they do not fail here by themselves |
+| `NativeEditorPreviewSwapPictureTests` and `NativeEditorPreviewWorkSessionTests`, five times each | 205 of 205 |
+| The Save test on a fresh install, before and after its setup change | the 1.2 s conversion is inside the timed part, then before it |
+| 16 unit test classes next to the change | 825 of 825 |
+| `NativeEditorPlaybackAdmissionUITests`, `NativeMontagePreviewPlaybackUITests`, `NativeSceneSegmentUITests`, `NativeCaptionVisualUITests`, `OverlayEditVerifyUITests`, `SceneClipUITests` | 34 of 34 |
+
+These tests with the fix, 30 times each on a GitHub Mac: the result is in the pull request.
+
+### iPhone check, together with the one above
+
+Record the screen.
+
+1. Pause, scrub to the middle, tap Play. The video starts from there. Its first second never flashes.
+2. Pause in the middle, trim a clip and tap Play at once. The same.
+3. Trim a clip while the video plays. The same.
+4. Tap Save, change a text right away and wait for the Save's video. The picture stays.

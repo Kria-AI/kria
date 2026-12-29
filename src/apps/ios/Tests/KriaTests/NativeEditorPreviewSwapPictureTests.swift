@@ -25,6 +25,12 @@ import XCTest
 /// 10. The loading surface covers a video that is already there, and VoiceOver finds both.
 /// 11. A Save that must rebuild the preview empties the canvas one step before it says the held picture may be shown
 ///     (KRI-1939). The screen can be drawn between the two, so one frame is the loading surface.
+/// 12. Play is tapped on a drawn picture. The player under it still stands where it last played, or at second 0, until its
+///     seek lands, and the picture goes before that. No swap is needed for this one; mode 3 can run into it.
+/// 13. A swap while playing: the new player starts at second 0 too, and the first frame it draws there is taken for the
+///     edit's.
+/// 14. The new video plays, yet its first frame takes longer than the bound of mode 7: the old picture goes, and there is
+///     nothing under it. Black.
 ///
 /// These draw the real canvas. A simulator can prove the order of things. How long an iPhone takes between two of them,
 /// and what its glass shows inside one refresh, only an iPhone can.
@@ -305,28 +311,32 @@ import XCTest
         let restoreAutomation = try ChatMessageCopyTests.enableAccessibilityAutomation()
         defer { restoreAutomation() }
         let loading = String(localized: "Preparing preview"), video = "Video preview", file = try await Self.take()
-        // The surface covers the first video only until that has drawn: 40 ms here. A look can miss it, so open a few times.
-        var coveredLooks = 0
-        for _ in 0..<5 where coveredLooks == 0 {
-            let canvas = Canvas(session: NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
-                                                             operations: LocalEditorOperations(), previewFrameRenderer: Canvas.stills.render))
-            defer { canvas.close() }
-            let session = canvas.session
-            let build = Task { await session.prepareFixtureSourcePreview(url: file) }
-            var found: [[String]] = []
-            let opened = await until(every: .milliseconds(2), tries: 5000) {
-                let covered = session.player != nil && session.pictureBeforeSwap?.isLoading == true
-                let now = canvas.spoken().filter { [loading, video].contains($0) }
-                if now != found.last { found.append(now) }
-                if covered, now.contains(loading) { coveredLooks += 1 }
-                return session.previewShowsCurrentEdit && now == [video]
-            }
-            await build.value
-            XCTAssertTrue(opened, "\(found)")
-            XCTAssertFalse(found.contains { $0.count > 1 }, "\(found)")
-            XCTAssertTrue(found.contains([loading]), "\(found)")
+        let canvas = Canvas(session: NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
+                                                         operations: LocalEditorOperations(), previewFrameRenderer: Canvas.stills.render))
+        defer { canvas.close() }
+        let session = canvas.session
+        var found: [[String]] = [], covered: [String]?
+        func look() -> [String] {
+            let now = canvas.spoken().filter { [loading, video].contains($0) }
+            if now != found.last { found.append(now) }
+            return now
         }
-        XCTAssertGreaterThan(coveredLooks, 0, "the surface was never seen over a video")
+        // The surface covers the first video only until that has drawn: 7 ms with a warm decoder, which looking every few
+        // milliseconds missed. Queued at the swap, this looks before the video's layer can say anything.
+        let watch = session.$player.dropFirst().sink { player in
+            guard player != nil else { return }
+            DispatchQueue.main.async {
+                _ = canvas.picture(afterScreenUpdates: true)
+                if session.pictureBeforeSwap?.isLoading == true { covered = look() }
+            }
+        }
+        defer { watch.cancel() }
+        let build = Task { await session.prepareFixtureSourcePreview(url: file) }
+        let opened = await until(every: .milliseconds(2), tries: 5000) { look() == [video] && session.previewShowsCurrentEdit }
+        await build.value
+        XCTAssertTrue(opened, "\(found)")
+        XCTAssertEqual(covered, [loading], "the surface over a video that is already there")
+        XCTAssertFalse(found.contains { $0.count > 1 }, "\(found)")
     }
 
     // MARK: 11
@@ -334,9 +344,12 @@ import XCTest
     /// The Save's video lands while a newer text edit is unsaved, and the saved clip is other footage: the preview has to
     /// be rebuilt, and the saved video may not stand in for it.
     func testASaveThatMustRebuildHoldsThePictureFromItsFirstFrame() async throws {
-        let (canvas, published) = try await openASavedEdit(savedClip: "other")
+        let (canvas, server, published) = try await openASavedEdit(savedClip: "other")
         defer { canvas.close() }
         let session = canvas.session, old = try XCTUnwrap(session.player)
+        // Until this test hands the Save's video over, the server still has the version before it. The editor asks a second
+        // after the Save, and on a busy Mac that came before the edit below was on screen.
+        server.authoritativeVariant?["render_generation_id"] = .string("generation-1")
         await session.save()
         session.updateTextContent(id: NativeEditorSessionTests.keepTextID, content: "LISBON TONIGHT")
         let settled = await until { session.saveState == .previewPending && session.previewShowsCurrentEdit && canvas.picture() == .red }
@@ -355,7 +368,7 @@ import XCTest
     /// The editor takes over a version made elsewhere under an unsaved edit. Right before KRI-1939 too: the document
     /// changes there, which already says that the held picture may be shown. It is here so that it stays so.
     func testTakingOverANewerVersionHoldsThePictureFromItsFirstFrame() async throws {
-        let (canvas, _) = try await openASavedEdit(savedClip: "other")
+        let (canvas, _, _) = try await openASavedEdit(savedClip: "other")
         defer { canvas.close() }
         let session = canvas.session, old = try XCTUnwrap(session.player)
         let first = canvas.firstFramesOfARebuild()
@@ -368,11 +381,134 @@ import XCTest
         XCTAssertTrue(session.hasUnsavedChanges, "the edit is still there, unsaved")
     }
 
+    // MARK: 12, 13
+
+    /// A seek that takes its time, as on a busy phone (on a GitHub Mac it was slow enough by itself, one run in many).
+    func testPlayOnADrawnPictureNeverShowsWhereTheVideoStoodBefore() async throws {
+        let canvas = try await openCanvas(pausedAt: 1)
+        defer { canvas.close() }
+        let session = canvas.session
+        let seeks = try SlowSeeks(by: .milliseconds(300))
+        defer { seeks.end() }
+
+        session.togglePlayback()
+        let seen = await canvas.pictures(for: .milliseconds(150)) { seeks.landed > 0 && canvas.picture() == .green }
+        XCTAssertGreaterThan(seeks.landed, 0, "Play sought to the second on screen")
+        XCTAssertEqual(seen, [.red, .green], "the picture stays until the video plays from its second")
+        XCTAssertTrue(session.isPlaying)
+        XCTAssertGreaterThan(session.currentTime, 0.9)
+    }
+
+    func testAPlayingSwapNeverShowsTheNewVideosSecondZero() async throws {
+        let canvas = try await openCanvas(pausedAt: nil)
+        defer { canvas.close() }
+        let session = canvas.session, old = try XCTUnwrap(session.player)
+        try await play(session, past: 0.6)
+        let seeks = try SlowSeeks(by: .milliseconds(300))
+        defer { seeks.end() }
+
+        trimTheLastClip(session)
+        let seen = await canvas.pictures(for: .milliseconds(150)) {
+            session.player !== old && seeks.landed > 0 && session.previewShowsCurrentEdit
+        }
+        XCTAssertFalse(session.player === old, "the edit swapped the video")
+        XCTAssertGreaterThan(seeks.landed, 0, "the new one was told where to play from")
+        XCTAssertEqual(seen, [.green], "the old video's last frame, then the new one from the same second")
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertTrue(session.isPlaying)
+    }
+
+    /// The second edit takes over before the first one's video is where it should play from.
+    func testASwapASecondEditOvertakesNeverShowsSecondZeroEither() async throws {
+        let canvas = try await openCanvas(pausedAt: nil)
+        defer { canvas.close() }
+        let session = canvas.session, first = try XCTUnwrap(session.player)
+        try await play(session, past: 0.6)
+        // Under the 200 ms from one rebuild of this drag to the next. Slower than that, no video ever gets to its second
+        // while the finger moves, and the old picture stays with "Preparing preview…" over it.
+        let seeks = try SlowSeeks(by: .milliseconds(120))
+        defer { seeks.end() }
+
+        trimTheLastClip(session)
+        var seen = await canvas.pictures { session.player !== first }
+        session.beginEditTransaction()
+        for step in 0..<20 where first.currentItem != nil {
+            session.setClipTiming(clipID: session.timelineClips[1].id, durationS: step.isMultiple(of: 2) ? 1.2 : 1.3)
+            seen += await canvas.pictures(for: .milliseconds(50)) { true }
+        }
+        XCTAssertNil(first.currentItem, "a video that plays is not kept under the picture before it")
+        XCTAssertGreaterThan(seeks.landed, 0)
+        session.endEditTransaction()
+        seen += await canvas.pictures(for: .milliseconds(150)) { session.previewShowsCurrentEdit }
+        XCTAssertEqual(Set(seen), [.green], "\(seen)")
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+    }
+
+    func testAPauseBeforeTheVideoIsThereKeepsThePicture() async throws {
+        let canvas = try await openCanvas(pausedAt: 1)
+        defer { canvas.close() }
+        let session = canvas.session
+        let seeks = try SlowSeeks(by: .milliseconds(300))
+        defer { seeks.end() }
+
+        session.togglePlayback()
+        var seen = await canvas.pictures(for: .milliseconds(100)) { true }
+        session.pausePlayback()
+        seen += await canvas.pictures(for: .milliseconds(200)) { seeks.landed > 0 }
+        XCTAssertGreaterThan(seeks.landed, 0)
+        XCTAssertFalse(seen.contains(.blue) || seen.contains(.black), "\(seen)")
+        XCTAssertFalse(session.isPlaying)
+        XCTAssertEqual(session.currentTime, 1, accuracy: 0.05)
+    }
+
+    /// AVPlayer can leave a seek's completion out. Then the picture may not stay over a video that plays.
+    func testASeekThatNeverLandsUncoversTheVideoWithinTheBound() async throws {
+        let canvas = try await openCanvas(pausedAt: 1)
+        defer { canvas.close() }
+        let session = canvas.session
+        let seeks = try SlowSeeks(by: .seconds(60))
+        defer { seeks.end() }
+
+        session.togglePlayback()
+        let start = ContinuousClock.now
+        let uncovered = await until { session.scrubPreviewFrame == nil }
+        XCTAssertTrue(uncovered)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+        XCTAssertEqual(seeks.landed, 0)
+        let second = session.currentTime
+        let moves = await until { session.currentTime > second + 0.1 }
+        XCTAssertTrue(moves, "and the playhead follows it")
+        XCTAssertTrue(session.isPlaying)
+    }
+
+    // MARK: 14
+
+    func testAPlayingSwapWhoseFirstFrameIsLateKeepsThePictureUntilIt() async throws {
+        let canvas = try await openCanvas(pausedAt: 1)
+        defer { canvas.close() }
+        let session = canvas.session, old = try XCTUnwrap(session.player)
+        canvas.stills.hold(next: .yellow)
+        let compositor = try LateCompositor()
+        defer { compositor.end() }
+
+        trimTheLastClip(session)
+        var seen = await canvas.pictures { session.player !== old }
+        session.togglePlayback()
+        compositor.draws(after: .milliseconds(2500))
+        seen += await canvas.pictures(for: .milliseconds(150)) { session.previewShowsCurrentEdit }
+        XCTAssertGreaterThan(compositor.held, 0, "a frame was asked for and came late")
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertEqual(seen.last, .green)
+        XCTAssertTrue(Set(seen).isSubset(of: [.red, .green]), "\(seen)")
+        XCTAssertNil(old.currentItem)
+    }
+
     // MARK: Rig
 
-    private func openASavedEdit(savedClip: String) async throws -> (canvas: Canvas, published: [String: JSONValue]) {
+    private func openASavedEdit(savedClip: String) async throws
+        -> (canvas: Canvas, server: EditorCommitSpy, published: [String: JSONValue]) {
         Canvas.stills = Stills()
-        let (session, _, published) = try await NativeEditorSessionTests.keepPreviewSession(keep: true, savedClip: savedClip,
+        let (session, server, published) = try await NativeEditorSessionTests.keepPreviewSession(keep: true, savedClip: savedClip,
                                                                                            previewFrameRenderer: Canvas.stills.render)
         let canvas = Canvas(session: session)
         session.player?.isMuted = true
@@ -382,7 +518,7 @@ import XCTest
             canvas.close()
             throw NotReady(description: "the preview did not open: \(canvas.picture()), \(session.sourcePreviewState)")
         }
-        return (canvas, published)
+        return (canvas, server, published)
     }
 
     private struct NotReady: Error, CustomStringConvertible { let description: String }
@@ -498,6 +634,92 @@ private enum Picture: String, CustomStringConvertible {
             context.fill(CGRect(origin: .zero, size: size))
         }
         return NativePreviewFrame(image: image.cgImage!, actualTime: time)
+    }
+}
+
+/// The previews' compositor draws nothing until it is told when to start, as on a Mac or a phone with too much to do.
+@MainActor private final class LateCompositor {
+    private final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiting: [@Sendable () -> Void] = [], isOpen = false, count = 0
+        var held: Int { lock.withLock { count } }
+        func pass(_ draw: @escaping @Sendable () -> Void) {
+            let now = lock.withLock { () -> Bool in
+                if !isOpen { waiting.append(draw); count += 1 }
+                return isOpen
+            }
+            if now { draw() }
+        }
+        func open() {
+            let draws = lock.withLock { isOpen = true; defer { waiting = [] }; return waiting }
+            draws.forEach { $0() }
+        }
+    }
+    private let gate = Gate(), method: Method, real: IMP
+    var held: Int { gate.held }
+
+    init() throws {
+        typealias Start = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+        let start = #selector(AVVideoCompositing.startRequest(_:))
+        method = try XCTUnwrap(class_getInstanceMethod(XCTUnwrap(NSClassFromString("KriaMediaEngine.RecipeVideoCompositor")), start))
+        real = method_getImplementation(method)
+        let draw = unsafeBitCast(real, to: Start.self), gate = gate
+        let late: @convention(block) (AnyObject, AnyObject) -> Void = { compositor, request in
+            nonisolated(unsafe) let compositor = compositor, request = request
+            gate.pass { draw(compositor, start, request) }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(late))
+    }
+    func draws(after delay: DispatchTimeInterval) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [gate] in gate.open() }
+    }
+    func end() {
+        method_setImplementation(method, real)
+        gate.open()
+    }
+}
+
+/// Every seek an `AVPlayer` is given lands `delay` later than it would, and playing goes on meanwhile.
+@MainActor private final class SlowSeeks {
+    fileprivate static var current: SlowSeeks?
+    fileprivate let delay: DispatchTimeInterval
+    fileprivate(set) var landed = 0
+
+    init(by delay: DispatchTimeInterval) throws {
+        self.delay = delay
+        try Self.exchange()
+        Self.current = self
+    }
+    func end() {
+        guard Self.current === self else { return }
+        Self.current = nil
+        try? Self.exchange()
+    }
+    private static func exchange() throws {
+        let real = #selector(AVPlayer.seek(to:toleranceBefore:toleranceAfter:completionHandler:))
+        let slow = #selector(AVPlayer.slowSeek(to:toleranceBefore:toleranceAfter:completionHandler:))
+        method_exchangeImplementations(try XCTUnwrap(class_getInstanceMethod(AVPlayer.self, real)),
+                                       try XCTUnwrap(class_getInstanceMethod(AVPlayer.self, slow)))
+    }
+}
+
+private extension AVPlayer {
+    /// Exchanged with the real one: inside, the name of this one is the real seek.
+    @objc func slowSeek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime,
+                        completionHandler: @escaping @Sendable (Bool) -> Void) {
+        guard let slow = SlowSeeks.current else {
+            return seek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter, completionHandler: completionHandler)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + slow.delay) { [self] in
+            // Past the test's end the real one has its own name back.
+            guard SlowSeeks.current === slow else {
+                return seek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter, completionHandler: completionHandler)
+            }
+            slowSeek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter) { finished in
+                if finished { Task { @MainActor in slow.landed += 1 } }
+                completionHandler(finished)
+            }
+        }
     }
 }
 

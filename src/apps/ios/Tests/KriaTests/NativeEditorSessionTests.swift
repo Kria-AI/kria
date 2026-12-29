@@ -4178,6 +4178,7 @@ final class NativeEditorSessionTests: XCTestCase {
                                    previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render)
         async throws -> (session: NativeEditorSession, fake: EditorCommitSpy, published: [String: JSONValue]) {
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
+        let cache = NativePreviewAssetCache(project: project, jobID: jobID)
         var clips: [String: NativeTimelineSource] = [:]
         for (mediaID, name) in [("source", "montage"), ("other", "istanbul")] {
             let bundled = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "mp4"))
@@ -4190,9 +4191,14 @@ final class NativeEditorSessionTests: XCTestCase {
             clips[mediaID] = NativeTimelineSource(mediaID: mediaID, sourceURL: nil,
                 original: OriginalMediaDescriptor(sha256: fingerprint.hex, byteCount: fingerprint.byteCount, durationS: 2,
                     width: 1080, height: 1920, orientationDegrees: 0, hasAudio: true), localRequired: true)
+            // The other clip is HDR. The editor converts such a clip the first time this install shows it: a second here, but
+            // on a GitHub Mac as long as a test waits for its rebuild (KRI-1939). So it is converted before anything is timed.
+            if mediaID == savedClip {
+                _ = try await NativeVP9Source.shared.prepare(project.root.appending(path: asset.relativePath),
+                    cacheDirectory: cache.project.root.appendingPathComponent("decoded-sources", isDirectory: true))
+            }
         }
         var visuals: [CreationVisual] = []
-        let cache = NativePreviewAssetCache(project: project, jobID: jobID)
         for (index, path) in cards.enumerated() {
             let remote = try XCTUnwrap(URL(string: "https://storage.example/scene-\(index).mp4"))
             let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
