@@ -772,7 +772,9 @@ struct NativeVisualPanel: View {
             if let placementError { Text(placementError).font(.caption).foregroundStyle(KriaColor.failureText) }
             let asset = picks.count == 1 ? session.visualLibrary.first { picks.contains($0.id) } : nil
             let reuse = asset.map { placedIDs.contains($0.id) } == true
-            if (asset == nil || manualAssetID != asset?.id) && !reuse && asset?.generatedScene != true { smartPlaceButton }
+            let choosesTime = asset != nil && manualAssetID == asset?.id && !reuse && asset?.generatedScene != true
+            if !choosesTime && !reuse && asset?.generatedScene != true { smartPlaceButton }
+            if choosesTime { VisualStartTime(session: session).disabled(placing || session.isAddingVisual) }
             if let asset {
                 Button {
                     Task {
@@ -783,7 +785,11 @@ struct NativeVisualPanel: View {
                         if placedIDs.contains(asset.id) || asset.generatedScene == true {
                             do { try await session.reuseLibraryVisual(asset, at: session.currentTime) }
                             catch { placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time."); return }
-                        } else { await session.addLibraryVisual(asset) }
+                        } else {
+                            await session.addLibraryVisual(asset)
+                            // The library's own error line can be scrolled out of sight.
+                            if choosesTime { placementError = session.visualError }
+                        }
                         if let placed = session.selection, !before.contains(placed), placedItems.contains(where: { $0.selection == placed }) {
                             picks.remove(asset.id)
                             self.manualAssetID = nil
@@ -792,6 +798,7 @@ struct NativeVisualPanel: View {
                     }
                 } label: {
                     if reuse { Label("Duplicate", systemImage: "plus.square.on.square") }
+                    else if choosesTime { Text("Add to video") }
                     else { Text("Place at playhead") }
                 }.frame(minHeight: 44).disabled(placing || session.isAddingVisual).accessibilityIdentifier("visuals-manual-place")
             }
@@ -890,8 +897,16 @@ struct NativeVisualPanel: View {
                 do {
                     let receipt = try await session.placeLibrarySelection(ids, anchors: anchors)
                     picks = Set(receipt.unplaced.keys)
+                    guard !receipt.placed.isEmpty else {
+                        // Each tile says why. One visual gets its start time to choose at once.
+                        let message = String(localized: "Nothing was added. Choose a time for each visual.")
+                        placementError = message
+                        if picks.count == 1 { manualAssetID = picks.first }
+                        KriaAnnouncements.post(message, repeatsAfter: 0)
+                        return
+                    }
                     KriaAnnouncements.post(receipt.message, repeatsAfter: 0)
-                    if !receipt.placed.isEmpty { (onPlaced ?? onDone)() }
+                    (onPlaced ?? onDone)()
                 } catch {
                     placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time.")
                 }
@@ -1329,5 +1344,37 @@ private struct SceneUseLoader: View {
             failed = true
             session.visualError = String(localized: "Couldn’t change this scene.")
         }
+    }
+}
+
+/// "Choose a time" for a visual (KRI-1949). The playhead is where it goes, so the preview shows the
+/// moment being chosen. Its own view: only it follows the clock.
+private struct VisualStartTime: View {
+    let session: NativeEditorSession
+    @ObservedObject private var clock: NativeEditorPlaybackClock
+
+    init(session: NativeEditorSession) {
+        self.session = session
+        _clock = ObservedObject(wrappedValue: session.playbackClock)
+    }
+
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack {
+                Text("Start time")
+                Spacer()
+                Text(NativeSfxFormat.clock(clock.currentTime)).monospacedDigit()
+            }
+            .font(.caption)
+            .accessibilityHidden(true)
+            Slider(value: Binding(get: { min(clock.currentTime, session.duration) }, set: { session.scrub(to: $0) }),
+                   in: 0...max(session.duration, 0.01)) { editing in
+                if !editing { session.finishScrubbing() }
+            }
+            .accessibilityLabel("Start time")
+            .accessibilityValue(NativeSfxFormat.clock(clock.currentTime))
+            .accessibilityIdentifier("visuals-start-time")
+        }
+        .padding(.top, 8)
     }
 }

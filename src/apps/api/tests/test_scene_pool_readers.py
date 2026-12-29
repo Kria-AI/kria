@@ -155,6 +155,9 @@ READERS: dict[str, Skips | Accepts] = {
         "KRI-1754 chat library: a scene is labelled a scene, offered only where one can be placed; "
         "a cutaway's take is left out (KRI-1817)"
     ),
+    # ── the scenes themselves, for a new version of their video (KRI-1864) ──
+    "app/services/carried_scenes.py::_made_for": Accepts("reads the scenes, and nothing else"),
+    "app/services/carried_scenes.py::_without_deleted": Accepts(BY_ID),
     # ── a scene is a video: readers of images only never see one ──
     "app/services/intro_card_pool.py::_statement": Accepts("images only"),
     "app/services/overlay_generation.py::generate_overlay_plan": Accepts("images only"),

@@ -1126,6 +1126,22 @@
         }
       }
     },
+    "Nothing was added. Choose a time for each visual." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Es wurde nichts hinzugefügt. Wähle für jedes Bild einen Zeitpunkt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hiçbir şey eklenmedi. Her görsel için bir zaman seç."
+          }
+        }
+      }
+    },
     "Not this joke" : {
       "localizations" : {
         "de" : {

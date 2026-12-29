@@ -30,8 +30,8 @@ Ways this goes wrong, written before the fix:
 9. The offer pushes a long question over the reply limit, or is written twice.
 10. The Main Creator reads the bare word and asks what to redo, as the copilot did. Its prompt says
     what the word means, and a question is looked at once more; one it still needs reaches her.
-11. The chat has a scene Kria made (thread 275f9d57). A new version is made without it and nothing
-    says so yet, so there the word is read as before this change, offered or not.
+11. The chat has a scene Kria made (thread 275f9d57), and the word is a dead end there. What becomes
+    of the scene is ``test_kri1864_scenes_kept_postgres.py``.
 12. The new version drops something she asked for on the way ("Başlığı sarı yap").
 
 The phone check of that fix (KRI-1960, 2026-12-29): she made the title red, sent "Geri al", then
@@ -44,7 +44,7 @@ that fix:
 14. The words on that receipt do not work when she sends them.
 15. The fix asks first, or calls one more model, instead of putting her change back.
 16. She undoes the change again: "yeniden yap" must mean that undo, not the older receipt's offer.
-17. The receipt of any other edit gets the words too, and so does one in a chat with a Kria scene.
+17. The receipt of any other edit gets the words too, or one in a chat with a Kria scene does not.
 18. The edit made for the word is refused, so nothing changed, and the reply is a dead end.
 19. The word brings back a title and the reply is a wording question. There "yeniden yap" asks for
     other words, so a reply that offers a new video for it would be false.
@@ -386,22 +386,18 @@ async def test_a_question_the_main_creator_repeats_reaches_her(monkeypatch) -> N
 
 
 @pytest.mark.asyncio
-async def test_a_chat_with_a_kria_scene_reads_the_word_as_before(monkeypatch) -> None:
-    """Failure mode 11: no plan without an offer, and after one no new reading of the word."""
+async def test_a_chat_with_a_kria_scene_gets_a_plan_too(monkeypatch) -> None:
+    """Failure mode 11, and 10: a question is looked at once more there too."""
     chat = _montage(monkeypatch)
     with sync_session() as db:
         thread = db.get(CreationThread, chat.thread_id, with_for_update=True)
         thread.state = {**thread.state, "scene_sets": {str(uuid.uuid4()): {"scenes": []}}}
         db.commit()
 
-    _assert_asked(chat, await _say(chat, REDO_WORD), WHAT_AGAIN)
-
-    monkeypatch.setitem(COPILOT, SLOWER, WHICH_PART + planner._REDO_OFFER_TR)
-    await _say(chat, SLOWER)
-    asked = await _say(chat, REDO_WORD, _Answers(ASKS_WHAT))
-    _assert_asked(chat, asked, "Neyi yeniden yapmamı istersin?")
-    assert chat.models.calls["main_creator"] == 1
-    assert "FRESH VERSION" not in chat.models.main_prompts[-1]
+    reply = await _say(chat, REDO_WORD, _Answers(ASKS_WHAT, _fresh_version()["main_creator"]))
+    _assert_plan_card(chat, reply)
+    assert chat.models.calls["main_creator"] == 2
+    assert "FRESH VERSION" in chat.models.main_prompts[-1]
 
 
 def _puts_red_back(monkeypatch: pytest.MonkeyPatch, *, stated: bool = False) -> None:
@@ -474,8 +470,8 @@ async def test_an_undo_after_that_receipt_beats_its_offer(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_chat_with_a_kria_scene_gets_no_phrase_on_the_receipt(monkeypatch) -> None:
-    """Failure mode 17: there the word starts nothing new (failure mode 11)."""
+async def test_a_chat_with_a_kria_scene_gets_the_phrase_on_the_receipt(monkeypatch) -> None:
+    """Failure mode 17: the word works there too (failure mode 11)."""
     chat = _montage(monkeypatch)
     _puts_red_back(monkeypatch)
     await _undone_red(chat)
@@ -486,7 +482,8 @@ async def test_a_chat_with_a_kria_scene_gets_no_phrase_on_the_receipt(monkeypatc
 
     again = await _say(chat, REDO_WORD)
     assert _title(chat)["color"] == "#FF0000", again.content
-    assert PHRASE not in again.content, again.content
+    assert again.content.endswith(PHRASE), again.content
+    _assert_plan_card(chat, await _say(chat, REDO_WORD, _fresh_version()))
 
 
 @pytest.mark.asyncio
