@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.164.0] - 2026-12-29
+
+### Changed
+- fix(ios): scene prompt field never holds more than 500 characters (KRI-1729) (#2696) <!-- release-pr: 2696 -->
+
 ## [0.92.163.0] - 2026-12-29
 
 ### Changed
