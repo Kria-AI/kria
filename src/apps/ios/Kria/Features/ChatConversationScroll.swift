@@ -465,7 +465,12 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 // The new stack has measured none of its rows, so it can place the question by a wrong guess and rest
                 // there. By now the rows around it are drawn.
                 try? await Task.sleep(for: .milliseconds(500))
-                if !Task.isCancelled, blankWatch.readerMoves == moves, !userIsScrolling, !followsLatest { proxy.scrollTo(jump.messageID, anchor: .top) }
+                if !Task.isCancelled, blankWatch.readerMoves == moves, !userIsScrolling, !followsLatest {
+                    proxy.scrollTo(jump.messageID, anchor: .top)
+                    // As after a swipe that ends here. The jump is not animated, so no scroll phase says that it is over.
+                    try? await Task.sleep(for: .milliseconds(100))
+                    if !Task.isCancelled, blankWatch.readerMoves == moves, !userIsScrolling { followsLatest = nearBottom }
+                }
             } else if !followsLatest, let row = blankWatch.reader.firstRow {
                 await bringBack(row, proxy)
             } else {

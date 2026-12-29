@@ -188,6 +188,21 @@ final class ChatSafetyNetTests: XCTestCase {
         }
     }
 
+    /// FM33: the question is the newest message, so the chat rests at its end. The next reply has to be followed.
+    /// In a chat this short the jump moves nothing: the chat never leaves its end, and nothing else says that it is there.
+    func testAJumpToTheNewestMessageFollowsTheEndAgain() async throws {
+        let chat = try await show(rows: 13)
+        try await Task.sleep(for: .milliseconds(700))
+        ChatRowLossFixture.shared.mode = .gone
+        chat.model.jump = ChatQuestionJump(messageID: "12", isNewest: true)
+        try await wait("it is settled") { self.records("chat-list-rebuilt-result").count == 1 }
+        XCTAssertEqual(try distanceFromEnd(), 0, accuracy: 2, "precondition: at the end")
+        chat.model.rows = 14
+        try await settle()
+        XCTAssertEqual(try distanceFromEnd(), 0, accuracy: 2, "the new reply is followed")
+        XCTAssertEqual(records("chat-list-rebuilt-result").first?["follows"], "1")
+    }
+
     /// FM33: the swallowed jump is made again, and the reader swipes on before it is put right half a second later. To a
     /// message near the chat's start, whose place the new list need not guess for long.
     func testASwipeRightAfterTheSwallowedJumpIsNotUndone() async throws {
@@ -211,6 +226,7 @@ final class ChatSafetyNetTests: XCTestCase {
         try await wait("it is settled") { self.records("chat-list-rebuilt-result").count == 1 }
         // The jump puts the message at about 163. While it was animated, it carried the chat back there in 3 of 42 runs.
         XCTAssertGreaterThan(scroll.contentOffset.y, 350, "the chat is not pulled back up to the message")
+        XCTAssertLessThan(scroll.contentOffset.y, 1_200, "nor thrown to its end")
     }
 
     /// FM30.
