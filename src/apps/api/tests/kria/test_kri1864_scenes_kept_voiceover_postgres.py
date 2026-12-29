@@ -16,6 +16,8 @@ Ways this goes wrong, written before the code:
  5. The voice is turned down, or paused, under it.
  6. The scene is made again.
  7. The new version does not play the recording, and the plan still promises the scene.
+ 8. "When I say X, add a scene" is answered by a scene made for other words, or the scene made for
+    X is not known to be for them, because X is in the recording and not in the take.
 """
 
 from __future__ import annotations
@@ -26,8 +28,9 @@ from typing import Any
 import pytest
 
 from app.config import settings
-from app.database import sync_session
+from app.database import AsyncSessionLocal, sync_session
 from app.kria import scene_remake
+from app.kria.brief import BriefRequirement, CreativeBrief
 from app.pipeline.transcribe import Word
 from app.services import carried_scenes
 from tests.kria import scene_set_chain as chain
@@ -252,6 +255,34 @@ async def test_another_kind_of_video_says_the_scene_stays_behind(world, strategy
         "“12 goals” won't be in the new version, but it stays in your Visuals. You can add it "
         "again once the video is ready."
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("words", "answers"), [("12 goals", True), ("see you", False)], ids=["its-words", "other-words"]
+)
+async def test_a_scene_asked_for_at_words_is_known_by_the_recording(world, words, answers) -> None:  # noqa: F811
+    """Failure mode 8: what the server does with the Main Creator's link."""
+    await _with_a_scene(world)
+    (scene,) = _planned(world).scenes
+    ask = BriefRequirement(
+        id="r1",
+        kind="style",
+        scope="global",
+        description=f"When I say “{words}”, add a short scene",
+        facts={"triggers": [words]},
+    )
+    async with AsyncSessionLocal() as db:
+        remake = await scene_remake.for_new_version(
+            db,
+            thread_id=world.thread_id,
+            owner_id=world.user_id,
+            item_id=world.item_id,
+            brief=CreativeBrief(version=1, requirements=[ask]),
+            prior=None,
+        )
+    links = remake.linked([SimpleNamespace(requirement_id="r1", scene_ids=["s1"])])
+    assert links == ({"r1": (scene.asset_id,)} if answers else {})
 
 
 @pytest.mark.asyncio

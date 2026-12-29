@@ -1087,6 +1087,10 @@ class PlanFacts:
     # music" row of the same turn (`voice_only_ask.restated_voice_only_ids`); set by
     # `build_receipts`, which sees the whole brief.
     voice_only_restated: frozenset[str] = frozenset()
+    # KRI-1864: the live asks for a scene Kria makes -> what this draft, or this finished video,
+    # does with it (`carried_scenes.AskState`). Only the pop-in checker reads it: a scene is one
+    # more thing shown at a spoken word, and no other checker's verdict depends on it.
+    scene_asks: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def reaction_beat_count(self) -> int | None:
@@ -8937,10 +8941,48 @@ def said_cant_before_receipt(req: BriefRequirement) -> RequirementReceipt:
     )
 
 
-def scene_ask_receipt(req: BriefRequirement, state: str) -> RequirementReceipt:
-    """``req``, an ask for a scene, in a new version (`carried_scenes.AskState`, KRI-1864). One
-    whose scene the creator took out ("out") is no row of the plan or of the finished video
-    (`scene_remake.with_scene_asks`): only the approval's own check reads its reason."""
+def is_scene_reason(reason: object) -> bool:
+    """True for the reason of an ask answered by what becomes of its scene (KRI-1864)."""
+    return isinstance(reason, str) and reason in _SCENE_REASONS
+
+
+def _word_pairs(text: str) -> set[tuple[str, str]]:
+    words = [word.strip(_WORD_EDGE) for word in _fold(text).split()]
+    return set(zip(words, words[1:], strict=False))
+
+
+def said_at_its_words(
+    req: BriefRequirement, said: Mapping[str, Sequence[str]]
+) -> tuple[frozenset[str], ...] | None:
+    """For an ask for something at spoken words: for each phrase it names, the keys of ``said``
+    whose words have it, heard as the pop-ins hear a word in the take. An ask that names none for
+    certain ("12 gol attım dediğimde ...", no quotes, no recorded trigger) is at the words it
+    repeats, two in a row or more. None for any other ask."""
+    if not _wants_beats(req):
+        return None
+    names = _named_triggers(req)
+    if not names:
+        own = _word_pairs(req.text())
+        return (
+            frozenset(
+                key for key, texts in said.items() if any(own & _word_pairs(text) for text in texts)
+            ),
+        )
+    return tuple(
+        frozenset(key for key, texts in said.items() if any(_take_says(t, name) for t in texts))
+        for name in names
+    )
+
+
+def scene_ask_receipt(
+    req: BriefRequirement, state: str, *, finished: bool = False
+) -> RequirementReceipt:
+    """``req``, an ask for a scene, in a new version (`carried_scenes.AskState`, KRI-1864) or in
+    the ``finished`` video. One whose scene the creator took out ("out") is no row of the plan
+    or of the finished video (`scene_remake.with_scene_asks`): only the approval's own check
+    reads its reason."""
+    if finished and state == "kept":
+        return _receipt(req, "met", None, verification="checked", stage="checked")
     status, reason = {
         "kept": ("partial", SCENE_COMES_ALONG),
         "some": ("partial", SCENES_SOME_STAY_BEHIND),
@@ -10211,6 +10253,9 @@ def _unshown_visuals_receipt(req: BriefRequirement, facts: PlanFacts) -> Require
 
 def _check_reaction_beats(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
     """Word-triggered pop-ins and the closing shot, from the repaired strategy."""
+    if req.id in facts.scene_asks and _wants_beats(req) and not _closing_photo_ask(req, facts):
+        # KRI-1864: what they want shown at those words is a scene Kria made for them.
+        return scene_ask_receipt(req, facts.scene_asks[req.id])
     receipt = _check_reaction_beats_core(req, facts)
     unshown = _unshown_visuals_receipt(req, facts)
     return receipt if unshown is None else combine_receipts(receipt, unshown)
@@ -18893,7 +18938,7 @@ def is_judged(req: BriefRequirement | None, receipt: RequirementReceipt) -> bool
     if receipt.status == "not_possible" and is_said_cant_before_reason(receipt.reason):
         # KRI-1843 D: the chat's earlier "I can't" for an ask no checker owns.
         return True
-    if receipt.reason in _SCENE_REASONS:
+    if is_scene_reason(receipt.reason):
         # KRI-1864: what becomes of a scene Kria made, though no checker owns the ask.
         return True
     if (

@@ -31,6 +31,7 @@ from app.kria.brief_checks import (
     defers_caption_words_to_phone_render,
     defers_text_to_phone,
     defers_to_narrated_render,
+    is_scene_reason,
     plan_facts_from_editor_payload,
     plan_facts_from_strategy,
     reason_in_every_language,
@@ -805,8 +806,9 @@ def assess_readiness(
     chat already told the creator. A checker's own verdict is never replaced.
 
     ``scene_asks`` (KRI-1864) are the live asks for a scene Kria makes, with what this draft does
-    with each (`carried_scenes.Carried.states`, pinned on the draft). No checker reads a scene, so
-    such an ask is approvable with that answer unless something proved it.
+    with each (`carried_scenes.Carried.states`, pinned on the draft). One nothing checked is
+    approvable with that answer, and so is one the pop-in checker answers by its scene; any other
+    verdict of a checker is never replaced.
 
     KRI-901: ``protected_marks`` says this draft renders on the phone Talking writer for an
     app that shows the mark card (`protected_targets.marks_route`); only then do
@@ -995,6 +997,7 @@ def assess_readiness(
             or narrated_writer
             else None,
             phone_narrated=narrated_writer,
+            scene_asks=scene_asks or {},
         )
     )
     if editor_payload is None and facts.ordering_basis is None:
@@ -1150,7 +1153,13 @@ def assess_readiness(
             else "evidence_missing"
         )
         decline_line = None
-        if req.id in (scene_asks or {}) and not proven and not is_story_requirement:
+        if (
+            req.id in (scene_asks or {})
+            and not proven
+            and not is_story_requirement
+            # As below: only an ask nothing checked, or whose checker read the scene itself.
+            and (not checked or is_scene_reason(receipt.reason))
+        ):
             own = "unverified" if scene_asks[req.id] == "kept" else "declined"
             decline_line = scene_ask_receipt(req, scene_asks[req.id]).reason
         elif req.id in declined and own in {"unverified", "evidence_missing"}:

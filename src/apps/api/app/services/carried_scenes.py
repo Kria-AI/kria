@@ -27,7 +27,7 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
@@ -233,6 +233,8 @@ class MadeScene:
     title: str
     prompt: str
     in_edit: bool
+    # What the creator says where it was made for, and where it lies now, when known.
+    said: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -279,9 +281,18 @@ def in_edit(
         scenes = _scenes_of(db, ed, assets, editor_state)
         generation = variant_baseline(ed.variant)
     shown = {scene.asset_id for scene in scenes} | first.keys()
+    over: dict[str, list[str]] = {}
+    for scene in scenes:
+        over.setdefault(scene.asset_id, []).append(" ".join(word.text for word in scene.words))
     made = [
-        MadeScene(str(asset.id), title, prompt, str(asset.id) in shown)
-        for asset, title, prompt in assets
+        MadeScene(
+            str(asset.id),
+            title,
+            prompt,
+            str(asset.id) in shown,
+            tuple(filter(None, (made_for, *over.get(str(asset.id), ())))),
+        )
+        for asset, title, prompt, made_for in assets
     ]
     made.sort(key=lambda scene: not scene.in_edit)
     return InEdit(tuple(scenes), tuple(made), generation, first)
@@ -334,8 +345,24 @@ def _taken_out(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> set[str]
     }
 
 
-def _made_for(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[tuple[Any, str, str]]:
-    """``(asset, title, prompt)`` of every ready scene of the item, the newest first."""
+class _Made(NamedTuple):
+    asset: Any
+    title: str
+    prompt: str
+    # What was said where it was made for; "" when it was made for no words.
+    made_for: str
+
+
+def _passage(prompt: str, request: Mapping[str, Any]) -> str:
+    """The words the scene was designed over. A Montage has none, and its design holds the
+    creator's prompt in their place (`scene_clips.prompt_passage`)."""
+    design = (request.get("frame_check") or {}).get("design") or {}
+    words = " ".join(str(word.get("text") or "") for word in design.get("passage") or ())
+    return "" if " ".join(prompt.split()).startswith(words) else words
+
+
+def _made_for(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[_Made]:
+    """Every ready scene of the item, the newest first."""
     from app.models import GeneratedMediaOperation, PlanItemAsset  # noqa: PLC0415
     from app.services.generated_scenes import GENERATED_SCENE_SOURCE  # noqa: PLC0415
 
@@ -356,17 +383,18 @@ def _made_for(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[tupl
         .order_by(PlanItemAsset.created_at.desc(), PlanItemAsset.id)
     )
     return [
-        (
+        _Made(
             asset,
             str(title or (asset.analysis or {}).get("description") or "").strip()[:200],
-            str((request or {}).get("prompt") or "").strip(),
+            prompt := str((request or {}).get("prompt") or "").strip(),
+            _passage(prompt, request or {}),
         )
         for asset, title, request in rows
     ]
 
 
 def _scenes_of(
-    db: Session, ed: Any, assets: Sequence[tuple[Any, str, str]], editor_state: Any
+    db: Session, ed: Any, assets: Sequence[_Made], editor_state: Any
 ) -> list[CarriedScene]:
     from app.kria.editor_head import current_bases  # noqa: PLC0415
     from app.services import scene_placement  # noqa: PLC0415
@@ -409,9 +437,7 @@ def _scenes_of(
     return _capture(ed, shown, assets)
 
 
-def _capture(
-    ed: Any, edit: dict[str, Any], assets: Sequence[tuple[Any, str, str]]
-) -> list[CarriedScene]:
+def _capture(ed: Any, edit: dict[str, Any], assets: Sequence[_Made]) -> list[CarriedScene]:
     """The scenes in ``edit``. Only a card that shows a scene made for this video counts, so one
     the creator took out is simply not here."""
     from app.pipeline.phone_scene_segments import is_segment_row  # noqa: PLC0415
@@ -493,7 +519,7 @@ def _over(
 
 
 def _shown(
-    ed: Any, edit: dict[str, Any], assets: Sequence[tuple[Any, str, str]]
+    ed: Any, edit: dict[str, Any], assets: Sequence[_Made]
 ) -> list[tuple[str, dict[str, Any], Any, str]]:
     """``(card id, row, asset, title)`` of every scene ``edit`` shows, in play order. A Montage
     has no card: its scene is a clip, known by its Visuals id."""
@@ -503,10 +529,10 @@ def _shown(
         clips = scene_sources(edit)
         return [
             (f"scene-{asset.id}", {}, asset, title)
-            for asset, title, _ in assets
+            for asset, title, *_ in assets
             if str(asset.id) in clips
         ][:MAX_SCENES]
-    by_path = {asset.gcs_path: (asset, title) for asset, title, _ in assets}
+    by_path = {asset.gcs_path: (asset, title) for asset, title, *_ in assets}
     rows = [
         row
         for row in edit.get("media_overlays") or []

@@ -46,6 +46,13 @@ Ways this goes wrong, written before the code:
 24. The plan promises a scene the new version's own kind of video cannot keep.
 25. The first video failed, and a scene picked before it is called gone although the next try
     shows it.
+26. The model links an ask that is not (only) for a scene to a real scene, or to none, and that
+    hides what the ask's own checker, or the kind of video, says: the plan is approved, or the
+    finished video says "Done", without the title, the captions or the photo.
+27. "When I say X, add a scene" is held, because the checker of what is shown at a word knows
+    photos, stickers and sounds and no scene.
+28. The chat said "I can't" to the ask, the scene was made after that, and the new version still
+    says "Couldn't" with the scene in it.
 """
 
 from __future__ import annotations
@@ -59,7 +66,7 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.config import settings
 from app.database import AsyncSessionLocal, sync_session
@@ -67,6 +74,8 @@ from app.database import engine as async_engine
 from app.kria import planner, scene_backend, scene_remake
 from app.kria.api_schemas import ApprovalDecisionBody
 from app.kria.brief import BriefRequirement, BriefUpdate, CreativeBrief, load_latest_brief_sync
+from app.kria.contracts import RequirementReceipt
+from app.kria.recorded_refusals import load_recorded_refusal_ids_sync
 from app.kria.runtime import approval_fingerprint, decide_approval
 from app.models import (
     CreationThread,
@@ -238,8 +247,11 @@ async def _video_with_a_scene(
         sorted(
             {*settings.phone_render_verified_features}
             | {"basicComposition", "local1080Export", "positionedText", "animatedText"}
+            # As in production: a photo or a sound at a spoken word has a checker of its own.
+            | {"stillImages", "mediaOverlays", "soundEffects", "audioMix"}
         ),
     )
+    monkeypatch.setattr(settings, "phone_subtitled_reaction_beats_enabled", True)
     job_id = chain.dispatch(world)
     chain.render_first_video(world, job_id, whisper)
     generation = _phone_made_it(job_id)
@@ -476,12 +488,28 @@ async def _approve(made: SimpleNamespace) -> uuid.UUID:
     return uuid.UUID(str(done["job_id"]))
 
 
-async def _new_version(made: SimpleNamespace, **render: Any) -> SimpleNamespace:
-    """Approve the plan, make the video, let the phone publish it; what the chat then says."""
+def _without_titles(variant: dict[str, Any]) -> None:
+    """The video came out with no text on it."""
+    for key in ("text_elements", "text_elements_user_edited", "intro_text"):
+        variant.pop(key, None)
+
+
+async def _new_version(
+    made: SimpleNamespace, *, after: Any = None, **render: Any
+) -> SimpleNamespace:
+    """Approve the plan, make the video, let the phone publish it; what the chat then says.
+    ``after(variant)`` changes the finished video."""
     job_id = await _approve(made)
     assert job_id != made.job_id
     job = chain.render_first_video(made.world, job_id, **render)
     _phone_made_it(job_id)
+    if after is not None:
+        with sync_session() as db:
+            row = db.get(Job, job_id, with_for_update=True)
+            plan = copy.deepcopy(row.assembly_plan)
+            after(plan["variants"][0])
+            row.assembly_plan = plan
+            db.commit()
     with sync_session() as db:
         execution_id = db.scalar(
             select(CreatorAgentExecution.id).where(CreatorAgentExecution.target_job_id == job_id)
@@ -946,12 +974,7 @@ async def test_a_wrong_link_settles_no_ask(monkeypatch, link) -> None:
 async def test_another_ask_of_the_same_message_is_judged_by_itself(monkeypatch) -> None:
     """Failure modes 11, 12 and 13: the scene is linked, the title is not. The plan is held about
     the title alone, both asks stay, and the next plan still has the scene."""
-    title = {
-        "kind": "text",
-        "scope": "title",
-        "description": "Başta 'Maç günü' yazsın",
-        "literal": "Maç günü",
-    }
+    title = MATCH_DAY
     made = await _video_with_a_scene(
         monkeypatch, ask=f"{SCENE_ASK} ve başta 'Maç günü' yazsın", also=title
     )
@@ -969,6 +992,196 @@ async def test_another_ask_of_the_same_message_is_judged_by_itself(monkeypatch) 
     video = await _new_version(made)
     assert _card(made) == made.card
     assert _receipt(video, _scene_ask(made).id)["status"] == "met"
+
+
+MATCH_DAY = {
+    "kind": "text",
+    "scope": "title",
+    "description": "Başta 'Maç günü' yazsın",
+    "literal": "Maç günü",
+}
+# "We won 3 games in a row this month." is what the creator says under the scene.
+UNDER_IT = {"triggers": ["3 games in a row"]}
+COACH = {"triggers": ["coach"]}
+NO_POP_IN = "Bu taslakta sözlerine göre çıkan görsel yok"
+
+
+def _asked(description: str, facts: dict[str, Any], kind: str = "style") -> dict[str, Any]:
+    return {"kind": kind, "scope": "global", "description": description, "facts": facts}
+
+
+def _links(made: SimpleNamespace, *descriptions: str, scenes: tuple[str, ...] = ("s1",)) -> dict:
+    """The Main Creator plans the video, and calls each of these asks an ask for ``scenes``."""
+    ids = {req.description: req.id for req in _brief(made).live()}
+    return {
+        **PROPOSES,
+        "scene_asks": [
+            {"requirement_id": ids[SCENE_ASK], "scene_ids": ["s1"]},
+            *({"requirement_id": ids[ask], "scene_ids": list(scenes)} for ask in descriptions),
+        ],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenes", [("s1",), ()], ids=["linked-to-the-scene", "linked-to-none"])
+@pytest.mark.parametrize(
+    ("other", "verdict"),
+    [
+        (MATCH_DAY, "Bu tam yazı bu taslakta yok"),
+        (_asked("Altyazı olmasın", {}), "Bu taslakta altyazılar hâlâ açık"),
+        (_asked("coach dediğimde koçun fotoğrafını göster", COACH), NO_POP_IN),
+        # The words the scene is over, and something more that no scene is.
+        (
+            _asked(
+                "“3 games in a row” dediğimde kısa bir sahne ekle, sonda kupa fotoğrafım olsun",
+                {**UNDER_IT, "closing": "kupa fotoğrafım"},
+            ),
+            "Bu taslak istediğin fotoğrafla bitmiyor",
+        ),
+        (
+            _asked(
+                "“3 games in a row” ve “See you” dediğimde birer sahne ekle",
+                {"triggers": ["3 games in a row", "See you"]},
+            ),
+            NO_POP_IN,
+        ),
+        # The words of the last line, and no scene is there.
+        (
+            _asked("“See you” dediğimde kısa bir sahne ekle", {"triggers": ["See you"]}),
+            NO_POP_IN,
+        ),
+    ],
+    ids=[
+        "title",
+        "captions",
+        "photo-at-a-word",
+        "and-a-closing-photo",
+        "one-scene-for-two-words",
+        "scene-at-other-words",
+    ],
+)
+async def test_a_scene_never_answers_for_another_checker(
+    monkeypatch, other, verdict, scenes
+) -> None:
+    """Failure mode 26: the model links an ask to a real scene, and the plan does not do that ask.
+    Its own checker says so, and the plan waits for the creator as it does without a scene."""
+    made = await _video_with_a_scene(
+        monkeypatch, ask=f"{SCENE_ASK}. {other['description']}", also=other
+    )
+    held = await _redo(made, REDO_WORD, _links(made, other["description"], scenes=scenes))
+    assert _approval(made) is None, held.content
+    assert f"{other['description']}" in held.content and verdict in held.content, held.content
+    assert "sahne aynı" not in held.content and NO_SCENE not in held.content, held.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "other",
+    [
+        MATCH_DAY,
+        {
+            "kind": "text",
+            "scope": "global",
+            "description": "“3 games in a row” dediğimde ÜÇTE ÜÇ yaz",
+            "literal": "ÜÇTE ÜÇ",
+            "facts": UNDER_IT,
+        },
+        # No checker: a Talking video cannot animate its text, and the plan says so.
+        _asked("Yazılar kayarak girsin", {"animation": "any"}, kind="text"),
+    ],
+    ids=["title", "text-at-the-scene's-words", "what-this-video-cannot-do"],
+)
+async def test_a_wrong_link_hides_nothing_the_video_lacks(monkeypatch, other) -> None:
+    """Failure mode 26, in the finished video: the plan had the text and the video does not, or
+    the plan already said it can't be done."""
+    made = await _video_with_a_scene(
+        monkeypatch, ask=f"{SCENE_ASK}. {other['description']}", also=other
+    )
+    links = _links(made, other["description"])
+    if other is MATCH_DAY:
+        strategy = {**STRATEGY, "opening_title": other["literal"]}
+        links["action"] = {**PROPOSES["action"], "strategy": strategy}
+    reply = await _redo(made, REDO_WORD, links)
+    _assert_plan_card(made, reply)
+    assert reply.content.count(ROW_KEPT) == 1, reply.content
+    video = await _new_version(made, after=_without_titles)
+    (ask,) = [req for req in _brief(made).live() if req.description == other["description"]]
+    assert _receipt(video, ask.id)["status"] != "met", video.review.content
+    assert f"Yapıldı: {other['description']}" not in video.review.content
+    assert _receipt(video, _scene_ask(made).id)["status"] == "met"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("then", ["kept", "moved", "taken-out", "its-words-cut"])
+@pytest.mark.parametrize("named", ["recorded", "only-in-the-sentence"])
+async def test_a_scene_asked_for_at_words_is_answered_by_the_scene(
+    monkeypatch, named, then
+) -> None:
+    """Failure mode 27: "when I say X, add a scene" also reads as a photo or a sound at a word,
+    whose checker knows no scene and says there is none. The scene made for X is the answer, also
+    where the creator moved it, and it holds no plan."""
+    ask = {
+        "recorded": _asked("“3 games in a row” dediğimde kısa bir sahne ekle", UNDER_IT),
+        "only-in-the-sentence": _asked("We won 3 games dediğimde kısa bir sahne ekle", {}),
+    }[named]
+    description = ask["description"]
+    made = await _video_with_a_scene(monkeypatch, ask=f"{SCENE_ASK}. {description}", also=ask)
+    if then == "taken-out":
+        await chain.undo(made.world, made.set_id, made.row.id)
+    if then == "moved":
+        _save(made, made.job_id, [{**made.card, "start_s": 13.8, "end_s": 16.8}])
+    reply = await _redo(made, REDO_WORD, _links(made, description))
+    _assert_plan_card(made, reply)
+    assert (f"{description} ({ROW_KEPT})" in reply.content) is (then != "taken-out"), reply.content
+    cut = _without_words("We won 3 games in a row this month.")
+    video = await _new_version(made, **({"before": cut} if then == "its-words-cut" else {}))
+    said = video.review.content
+    assert (f"Yapıldı: {description}" in said) is (then in ("kept", "moved")), said
+    assert (f"Yapamadım: {description}" in said) is (then == "its-words-cut"), said
+    assert NO_POP_IN not in said, said
+
+
+@pytest.mark.asyncio
+async def test_a_scene_made_after_the_chat_said_no_is_said(monkeypatch) -> None:
+    """Failure mode 28: the chat could not do it, then the creator had the scene made."""
+    made = await _video_with_a_scene(monkeypatch)
+    ask = _scene_ask(made)
+    with sync_session() as db:
+        said_no = RequirementReceipt(
+            requirement_id=ask.id,
+            status="not_possible",
+            verification="checked",
+            stage="understood",
+            reason="Bunu burada yapamıyorum",
+        )
+        thread = db.get(CreationThread, made.world.thread_id, with_for_update=True)
+        thread.revision += 1
+        latest = db.scalar(
+            select(func.max(CreationThreadEvent.sequence)).where(
+                CreationThreadEvent.thread_id == thread.id
+            )
+        )
+        db.add(
+            CreationThreadEvent(
+                thread_id=thread.id,
+                sequence=latest + 1,
+                revision=thread.revision,
+                role="assistant",
+                event_type="assistant_response",
+                content="Bunu burada yapamıyorum",
+                payload={"requirement_receipts": [said_no.model_dump(mode="json")]},
+            )
+        )
+        db.commit()
+        assert load_recorded_refusal_ids_sync(
+            db, thread_id=made.world.thread_id, requirements=_brief(made).live()
+        ) == [ask.id]
+    monkeypatch.setattr(settings, "kria_pinned_refusals_write_enabled", True)
+    reply = await _redo(made)
+    _assert_plan_card(made, reply)
+    assert f"{SCENE_ASK} ({ROW_KEPT})" in reply.content, reply.content
+    video = await _new_version(made)
+    assert _receipt(video, ask.id)["status"] == "met", video.review.content
 
 
 @pytest.mark.asyncio

@@ -546,6 +546,13 @@ go), `app/kria/scene_remake.py` (what the chat knows and says).
   and the finished video say what became of it (`scene_ask_receipt`: kept, some, stays, not made).
   It gets no row when the creator took the scene out: that is neither done nor failed. An ask that
   is not linked, or that also asks for something else, is judged as before.
+- **A link never overrules a checker.** It is the model's word, so it answers only what nothing
+  else answers. A title, caption or photo that its own checker finds missing, or that this kind of
+  video cannot do, is said and held as without a scene, and the link is dropped from the plan
+  (`scene_remake.answered`), so the finished video is not judged by it either. One checker reads
+  the link itself (`PlanFacts.scene_asks`): what is shown at a spoken word, where a scene is one
+  more thing that can be shown. For such an ask a link counts only when each phrase it names has
+  one of the linked scenes, where the scene was made for or where it lies now (`Remake.moments`).
 - **The finished video** names every scene the plan promised and it does not show, why, and the
   two ways on: choose a time for it in Visuals, or leave it out (`review_note`).
 

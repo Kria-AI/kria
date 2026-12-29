@@ -3717,6 +3717,7 @@ def _complete_draft_turn(
                     else checked
                 )
                 if answered:
+                    facts = replace(facts, scene_asks=scene_states)
                     bound_writer = settings.brief_binding_for(thread.creator_id)
                     receipts = (
                         build_receipts(
@@ -3755,6 +3756,13 @@ def _complete_draft_turn(
                         receipts = with_route_declines(
                             receipts, answered, document.strategy, route=route_name
                         )
+                    if scene_states:
+                        # Before the refusals below: the scene was made after the chat's "I can't".
+                        receipts = scene_remake.with_scene_asks(
+                            receipts, brief.live(), scene_states
+                        )
+                        carried = scene_remake.answered(carried, receipts)
+                        scene_states = carried.states()
                     if not editor_turn and readiness_required:
                         # KRI-1843 D: a re-plan has no checker for an ask the chat refused.
                         # Readiness approves the same ids (`assess_readiness`), pinned below;
@@ -3772,10 +3780,6 @@ def _complete_draft_turn(
                         # KRI-1843 D: a re-plan has no checker for an ask the chat refused.
                         receipts = _with_recorded_refusals_sync(
                             db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
-                        )
-                    if scene_states:
-                        receipts = scene_remake.with_scene_asks(
-                            receipts, brief.live(), scene_states
                         )
                     bound = False
                     if editor_turn and not compiled.diff.unavailable:
@@ -10299,6 +10303,9 @@ def _approved_generation_requirements_reply(
         # Tahini: a left-out ask is judged by the same evidence as the live ones below.
         left_out = "\n".join(_left_out_lines(brief, coverage, rendered=facts))
     known = {receipt.requirement_id for receipt in receipts}
+    # KRI-1864: an ask for a scene Kria made is judged by the scenes this video shows.
+    scene_states = carried_scenes.finished_states(job, variant)
+    facts = dataclasses.replace(facts, scene_asks=scene_states)
     receipts.extend(
         build_receipts(
             [req for req in brief.live() if req.id not in known], facts, include_unchecked=True
@@ -10306,13 +10313,12 @@ def _approved_generation_requirements_reply(
     )
     order = {req_id: index for index, req_id in enumerate(live)}
     receipts.sort(key=lambda receipt: order.get(receipt.requirement_id, len(order)))
+    if scene_states:
+        receipts = scene_remake.with_scene_asks(receipts, brief.live(), scene_states, finished=True)
     # KRI-1843 D: an ask the chat already refused is "Couldn't", never a look at the video.
     receipts = _with_recorded_refusals_sync(
         db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
     )
-    # KRI-1864: an ask for a scene Kria made is judged by the scenes this video shows.
-    if scene_states := carried_scenes.finished_states(job, variant):
-        receipts = scene_remake.with_scene_asks(receipts, brief.live(), scene_states, finished=True)
     # KRI-558: an ask no check could decide says what the finished video holds, never
     # "I can't verify this one automatically".
     receipts = [
