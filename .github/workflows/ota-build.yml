@@ -258,6 +258,10 @@ jobs:
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp "$profile" "$HOME/Library/MobileDevice/Provisioning Profiles/kria-adhoc.mobileprovision"
 
+      - name: Choose OTA build number
+        id: build-number
+        run: echo "value=$((GITHUB_RUN_NUMBER + 200000))" >> "$GITHUB_OUTPUT"
+
       - name: Archive OTA build
         env:
           KRIA_OTA_DRY_RUN: ${{ needs.authorize.outputs.dry_run == 'true' && '1' || '0' }}
@@ -266,7 +270,7 @@ jobs:
           KRIA_GOOGLE_CLIENT_ID: ${{ vars.KRIA_GOOGLE_CLIENT_ID }}
           KRIA_GOOGLE_REDIRECT_SCHEME: ${{ vars.KRIA_GOOGLE_REDIRECT_SCHEME }}
           KRIA_MARKETING_VERSION: 0.1.0
-          KRIA_BUILD_NUMBER: ${{ github.run_number + 200000 }}
+          KRIA_BUILD_NUMBER: ${{ steps.build-number.outputs.value }}
           KRIA_OTA_DISPLAY_NAME: OTA ${{ needs.authorize.outputs.short_sha }}
           KRIA_ARCHIVE_PATH: ${{ runner.temp }}/Kria-ota.xcarchive
           KRIA_EXPORT_PATH: ${{ runner.temp }}/ota-export
@@ -297,7 +301,7 @@ jobs:
           NOTE: ${{ needs.authorize.outputs.note }}
           SHA: ${{ needs.authorize.outputs.sha }}
           SHORT_SHA: ${{ needs.authorize.outputs.short_sha }}
-          BUILD_NUMBER: ${{ github.run_number + 200000 }}
+          BUILD_NUMBER: ${{ steps.build-number.outputs.value }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail

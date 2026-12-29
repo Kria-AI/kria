@@ -191,6 +191,13 @@ class OtaWorkflowPolicyTests(unittest.TestCase):
         self.assertIn("CODE_SIGNING_ALLOWED=NO", self.archive)
         self.assertIn("KRIA_OTA_DRY_RUN", self.archive)
 
+    def test_workflow_expressions_do_not_use_arithmetic(self):
+        # GitHub Actions rejects `+` inside `${{ }}`. Run 52506019621 failed
+        # before any job started because the build number used that syntax.
+        self.assertNotIn("github.run_number +", self.workflow)
+        self.assertIn("GITHUB_RUN_NUMBER + 200000", self.workflow)
+        self.assertIn("steps.build-number.outputs.value", self.workflow)
+
     def test_docs_cover_setup_and_troubleshooting(self):
         lowered = self.docs.lower()
         for needle in (
