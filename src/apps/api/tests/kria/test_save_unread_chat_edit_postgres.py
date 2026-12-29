@@ -13,7 +13,9 @@ Failure list, written before the code:
 2. The Editor has read no chat draft at all (every read failed): the same loss.
 3. The chat took an edit back ("undo that") and the Editor still shows it: the Save would put it in.
 4. A refused Save stores something, or moves the chat's draft: the next try starts from less.
-5. After the read the Save goes through, with the clip once and the creator's own edit.
+5. After the read the Save goes through, with the clip once and the creator's own edit. The clip
+   is the card the chat placed, same id and time: in the saved video, when the project is opened
+   again and in the exported video.
 6. The creator took the clip out after reading it: that is their edit, and it is saved.
 7. A project whose chat changed nothing, or whose draft belongs to an earlier video, is refused:
    nobody could save.
@@ -89,6 +91,20 @@ def _video(world) -> tuple[list[str], list[str]]:  # noqa: ANN001
     )
 
 
+def _exported(world, card: str) -> list[tuple[float, float]]:  # noqa: ANN001
+    """When the card plays in the video the phone is told to make: one window for each time."""
+    from app.services.device_render import device_status  # noqa: PLC0415
+    from tests.e2e_suggestions.test_r9_place_generated_image import load_job  # noqa: PLC0415
+
+    recipe = device_status(load_job(world.edit), phone.VARIANT).request.recipe
+    return [
+        (row.timeline_start, pytest.approx(row.timeline_start + row.source_duration))
+        for track in recipe.tracks
+        for row in getattr(track, "clips", [])
+        if row.id.endswith(card)
+    ]
+
+
 def _assert_refused(world, seen) -> None:  # noqa: ANN001
     before, draft = phone.variant(world), phone.read(world)
     answer = _save(world, seen)
@@ -114,6 +130,10 @@ def test_1_2_4_5_a_clip_the_editor_has_not_read_is_never_left_out(world, reads):
     answer = _save(world, draft["draft_revision"], media_overlays=cards)
     assert answer.status_code == 200, answer.text
     assert _video(world) == ([card], [TITLE["text"]]), "the clip once, and her title"
+    placed = next(row for row in cards if row["id"] == card)
+    (reopened,) = [r for r in phone.sections(world)["media_overlays"] if r["id"] == card]
+    assert placed.items() <= reopened.items(), "opened again: the same card, once"
+    assert _exported(world, card) == [(placed["start_s"], placed["end_s"])], "exported: once, there"
 
 
 def test_3_an_edit_the_chat_took_back_is_not_saved_unread(world):  # noqa: ANN001
@@ -161,6 +181,7 @@ def test_7_the_draft_a_save_writes_itself_refuses_no_save(world):  # noqa: ANN00
 
 
 def test_8_a_build_from_before_saves_as_it_did(world):  # noqa: ANN001
-    _clip(world)
+    card = _clip(world)
     assert _save(world, OLD).status_code == 200
     assert _video(world) == ([], [TITLE["text"]]), "the loss this change is about"
+    assert _exported(world, card) == []
