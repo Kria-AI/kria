@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.151.0] - 2026-12-29
+
+### Changed
+- fix(chat): a change put back for "redo" also names a fresh version (KRI-1960) (#2977) <!-- release-pr: 2977 -->
+
 ## [0.92.150.0] - 2026-12-29
 
 ### Changed
