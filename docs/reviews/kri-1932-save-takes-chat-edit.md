@@ -101,7 +101,9 @@ placed it. Back to the chat and Open again: the scene is there.
   `PlacedCardTests` (15) pass 5 times each. Once each: 19 unit classes around the Editor's Save (785 tests) and `PlacedSceneOpenUITests` (2),
   0 failed.
 - With the second review fix only, the test for 22 fails: after a failed recovery read, a background sync replaces the creator's
-  edit, and the Save goes out. With that replacement remembered for the whole Save attempt, it waits.
+  edit, and the Save goes out (`generation` 2 instead of 1, for both the overlay move and the clip trim). With that replacement
+  remembered for the whole Save attempt, it waits. On `0c0229060` (iPhone simulator, iOS 27.2): `UnreadChatEditSaveTests` 25
+  passed, 0 failed; the new test failed without the fix and passed again once the fix was restored.
 - Before the review fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5
   times each, `PlacedSceneOpenUITests` 3 times, `SceneClipUITests` and `OverlayEditVerifyUITests` once, and the whole unit suite
   except the export and OCR proofs: 4,298 passed, 0 failed.
