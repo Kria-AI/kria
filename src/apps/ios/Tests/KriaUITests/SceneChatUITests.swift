@@ -210,11 +210,13 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(titled(app, "The 4-3-3 switch [paid 1] [edited]").waitForExistence(timeout: 40), "her words reached the server, once")
     }
 
-    /// Requests that change something on the server, from the app's debug counters.
+    /// Requests that change something on the server, from the app's debug counters. A finished video that is drawn again
+    /// loads again and reports how that went: that is not one of them.
     private func writes(_ app: XCUIApplication) -> [String] {
         let probe = app.staticTexts["perf-counters"]
         guard probe.waitForExistence(timeout: 5) else { return [] }
-        return probe.label.split(separator: "\n").map(String.init).filter { $0.hasPrefix("net ") && !$0.hasPrefix("net GET ") }.sorted()
+        return probe.label.split(separator: "\n").map(String.init)
+            .filter { $0.hasPrefix("net ") && !$0.hasPrefix("net GET ") && !$0.contains("/playback-diagnostics") }.sorted()
     }
 
     func testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne() {
