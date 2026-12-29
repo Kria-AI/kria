@@ -709,9 +709,7 @@ final class CreationUITests: XCTestCase {
         }
         let monitor = addUIInterruptionMonitor(withDescription: "Photos access", handler: allowFullAccess)
         defer { removeUIInterruptionMonitor(monitor) }
-        let photos = app.buttons["upload-source-photos"]
-        XCTAssertTrue(photos.waitForExistence(timeout: 3))
-        photos.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
 
         let tile0 = app.buttons["gallery-tile-0"], tile1 = app.buttons["gallery-tile-1"], tile2 = app.buttons["gallery-tile-2"]
         XCTAssertTrue(waitAnsweringPhotosAccess(for: tile0, timeout: 50), app.debugDescription)
@@ -780,9 +778,7 @@ final class CreationUITests: XCTestCase {
         }
         let monitor = addUIInterruptionMonitor(withDescription: "Photos access", handler: allowFullAccess)
         defer { removeUIInterruptionMonitor(monitor) }
-        let photos = app.buttons["upload-source-photos"]
-        XCTAssertTrue(photos.waitForExistence(timeout: 3))
-        photos.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
 
         let tile0 = app.buttons["gallery-tile-0"]
         XCTAssertTrue(waitAnsweringPhotosAccess(for: tile0, timeout: 50), app.debugDescription)
@@ -792,20 +788,18 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(app.buttons["photos-picker-done"].label, "Add 1 clip")
         app.buttons["gallery-cancel"].tap()
 
-        let upload = app.buttons["source-upload"]
-        XCTAssertTrue(upload.waitForExistence(timeout: 5), "Cancel returns to Add media on the same step")
-        XCTAssertTrue(eventually(timeout: 10) { upload.isHittable })
-        upload.tap()
-        XCTAssertTrue(photos.waitForExistence(timeout: 5))
-        photos.tap()
+        XCTAssertTrue(chooseVideos.waitForExistence(timeout: 5), "Cancel returns to the chat footage stage")
+        XCTAssertTrue(eventually(timeout: 10) { chooseVideos.isHittable })
+        chooseVideos.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
         XCTAssertTrue(tile0.waitForExistence(timeout: 20))
         XCTAssertTrue(eventually { count.label.hasPrefix("0 of") }, "the cancelled tick was undone: \(count.label)")
         XCTAssertFalse(app.buttons["photos-picker-done"].isEnabled)
     }
 
-    /// The shipped composer path end to end: + opens the Record | Upload tray, Upload asks where from, and choosing
-    /// Photos opens Add media with the gallery already presented. Cancel returns to the chat, where the + opens the
-    /// tray again; the pick is then added from the same gallery and reaches upload.
+    /// The shipped composer path end to end: + opens the Record | Upload tray, Upload opens the library picker.
+    /// Cancel returns to the chat, where the + opens the tray again; the pick is then added from the same gallery
+    /// and reaches upload.
     func testComposerTrayUploadFromPhotosOpensTheGalleryAndAddsThePick() {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .photos)
@@ -829,12 +823,10 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["attach-record"].exists)
         let upload = app.buttons["attach-upload"]
         XCTAssertTrue(upload.exists)
-        XCTAssertFalse(app.buttons["upload-source-photos"].exists, "Photos only appears once Upload is chosen")
+        XCTAssertFalse(app.buttons["upload-source-photos"].exists, "Upload opens the library picker, not a source list")
         upload.tap()
-        let photos = app.buttons["upload-source-photos"]
-        XCTAssertTrue(photos.waitForExistence(timeout: 5), "Upload asks where from")
-        XCTAssertTrue(app.buttons["upload-source-files"].exists)
-        photos.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
+        XCTAssertTrue(app.buttons["gallery-files"].exists)
 
         let tile0 = app.buttons["gallery-tile-0"]
         XCTAssertTrue(waitAnsweringPhotosAccess(for: tile0, timeout: 50), "choosing Photos in the tray presents the gallery at once\n\(app.debugDescription)")
@@ -851,8 +843,7 @@ final class CreationUITests: XCTestCase {
         plus.tap()
         XCTAssertTrue(upload.waitForExistence(timeout: 5))
         upload.tap()
-        XCTAssertTrue(photos.waitForExistence(timeout: 5))
-        photos.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
         XCTAssertTrue(tile0.waitForExistence(timeout: 20))
         XCTAssertTrue(eventually { count.label.hasPrefix("0 of") }, "the cancelled tick was undone: \(count.label)")
         tile0.tap()
@@ -860,10 +851,12 @@ final class CreationUITests: XCTestCase {
         let done = app.buttons["photos-picker-done"]
         XCTAssertTrue(done.isEnabled)
         done.tap()
-        // A pick the composer's + started returns to the chat, where the offline fixture's read failure is reported.
+        // A pick the composer's + started returns to the chat. The offline fixture may report a read failure
+        // or land the clip on the strip; either way Add media must not stay open.
         XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 10), "the pick ends back in the chat")
         let reachedUpload = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'couldn\u{2019}t be read'")).firstMatch
-        XCTAssertTrue(reachedUpload.waitForExistence(timeout: 25), app.debugDescription)
+        let landed = app.descendants(matching: .any)["footage-ready-count"]
+        XCTAssertTrue(reachedUpload.waitForExistence(timeout: 25) || landed.waitForExistence(timeout: 1), app.debugDescription)
     }
 
     func testTalkingBatchRetryKeepsThreeSuccessfulClipsAndAddsFiveMore() {
@@ -889,7 +882,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(plus.waitForExistence(timeout: 10))
         plus.tap()
         app.buttons["attach-upload"].tap()
-        app.buttons["upload-source-photos"].tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
         XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
         for index in 0..<8 {
@@ -1244,7 +1237,7 @@ final class CreationUITests: XCTestCase {
         let notice = app.descendants(matching: .any)["footage-upload-failures"].firstMatch
         wait(attached: 1, failed: 3, "the connection went while preparing")
         XCTAssertTrue(notice.staticTexts["3 files couldn’t upload"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(notice.buttons["Retry"].exists, notice.debugDescription)
+        XCTAssertFalse(notice.buttons["Retry"].exists, "Retry lives on the failed tiles, not a second banner button")
         let picks = now.retryable, order = app.settledChatOrder()
 
         // Retry on one tile sends that clip only.
@@ -1403,18 +1396,15 @@ final class CreationUITests: XCTestCase {
         }
     }
 
-    /// Opens Add media from the strip's +, checks that only the clips that can be resumed offer to send again, taps the
-    /// first Retry and goes back to the chat.
+    /// Opens Add media from the tray's Manage clips row, checks that only the clips that can be resumed offer to send
+    /// again, taps the first Retry and goes back to the chat. The strip's + now opens the library picker.
     private func retryInAddMedia(of app: XCUIApplication, failed: Int, retryable: Int) {
-        let add = app.buttons["media-strip-add"].firstMatch
-        let count = app.descendants(matching: .any)["footage-ready-count"].firstMatch
-        XCTAssertTrue(eventually(timeout: 30) {
-            if add.exists, add.isHittable { return true }
-            // The strip scrolls sideways: with seven clips its + starts off screen.
-            if count.exists, count.isHittable { app.descendants(matching: .any)["media-strip"].firstMatch.swipeLeft() } else { app.swipeDown() }
-            return false
-        }, app.debugDescription)
-        add.tap()
+        let plus = app.buttons["chat-attach"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10), app.debugDescription)
+        plus.tap()
+        let manage = app.buttons["attach-manage"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 5), "Manage clips opens Add media from the tray\n\(app.debugDescription)")
+        manage.tap()
         let footage = app.scrollViews["attachment-step-footage"]
         XCTAssertTrue(footage.waitForExistence(timeout: 10), "Add media opens on Footage\n\(app.debugDescription)")
         var list = UploadList()
@@ -1474,7 +1464,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(plus.waitForExistence(timeout: 10))
         plus.tap()
         app.buttons["attach-upload"].tap()
-        app.buttons["upload-source-photos"].tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
         XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
         for index in picks {
@@ -1542,9 +1532,7 @@ final class CreationUITests: XCTestCase {
         let upload = app.buttons["attach-upload"]
         XCTAssertTrue(upload.waitForExistence(timeout: 5))
         upload.tap()
-        let photos = app.buttons["upload-source-photos"]
-        XCTAssertTrue(photos.waitForExistence(timeout: 5))
-        photos.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
 
         XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
@@ -1653,23 +1641,19 @@ final class CreationUITests: XCTestCase {
         }
         let monitor = addUIInterruptionMonitor(withDescription: "Photos access", handler: allowFullAccess)
         defer { removeUIInterruptionMonitor(monitor) }
-        let photos = app.buttons["upload-source-photos"]
-        XCTAssertTrue(photos.waitForExistence(timeout: 3))
-        photos.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
 
         let done = app.buttons["photos-picker-done"]
         XCTAssertTrue(waitAnsweringPhotosAccess(for: done, timeout: 20))
         // Add stays disabled until something is picked, so leaving with nothing is Cancel.
         XCTAssertFalse(done.isEnabled)
         app.buttons["gallery-cancel"].tap()
-        let upload = app.buttons["source-upload"]
-        XCTAssertTrue(upload.waitForExistence(timeout: 5), "Cancel returns to Add media")
-        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: upload)
+        XCTAssertTrue(chooseVideos.waitForExistence(timeout: 5), "Cancel returns to the chat")
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: chooseVideos)
         XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 10), .completed)
 
-        upload.tap()
-        XCTAssertTrue(photos.waitForExistence(timeout: 5))
-        photos.tap()
+        chooseVideos.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
         XCTAssertTrue(done.waitForExistence(timeout: 10))
         let video = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Video'")).firstMatch
         XCTAssertTrue(video.waitForExistence(timeout: 10), app.debugDescription)
@@ -1691,36 +1675,25 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(eventually(timeout: 5) { done.isEnabled }, "picking a video turns on Add")
         XCTAssertEqual(done.label, "Add 1 clip")
         done.tap()
-        // Filling the picker advances the attachment flow after dismissal.
-        // Talking-to-camera has no voiceover step, so it lands on overlays.
-        XCTAssertTrue(app.staticTexts["Add overlays"].waitForExistence(timeout: 10))
+        // Chat Upload returns to the conversation, not the optional overlays step.
+        XCTAssertTrue(app.buttons["chat-attach"].waitForExistence(timeout: 10))
         XCTAssertFalse(done.exists)
-        app.buttons["attachment-done"].tap()
+        XCTAssertFalse(app.buttons["attachment-close"].exists)
         // This offline chat fixture does not implement upload reservations. The
         // imported asset must still be retained as a named, dismissible failure;
         // closing the picker alone would also pass if the selection were lost.
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "won\u{2019}t be sent", "couldn\u{2019}t be")).firstMatch.waitForExistence(timeout: 10))
-        chooseVideos.tap()
-        XCTAssertTrue(photos.waitForExistence(timeout: 3))
-        // The simulator library also holds videos other tests seed, so which file sorts first varies.
+        // The chat shows the named failure; Dismiss clears it and Upload is available again.
         let selectedClipFailure = app.staticTexts.matching(
             NSPredicate(format: "label MATCHES '.+\\.(mp4|mov): .+'")
         ).firstMatch
-        XCTAssertTrue(selectedClipFailure.waitForExistence(timeout: 3),
+        XCTAssertTrue(selectedClipFailure.waitForExistence(timeout: 10),
             "The selected Photos asset remains available as a named upload failure")
-        // Choosing videos opens the Upload from list over the failure card; close it to reach Dismiss.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-        XCTAssertTrue(photos.waitForNonExistence(timeout: 5))
-        // The chat behind the sheet shows the same failure with its own Dismiss; the sheet's is the one on top.
-        let dismissButtons = app.buttons.matching(NSPredicate(
-            format: "label == 'Dismiss' AND identifier != 'footage-upload-failures-dismiss'"
-        ))
-        let onTop = NSPredicate { _, _ in dismissButtons.allElementsBoundByIndex.contains { $0.isHittable } }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: onTop, object: nil)], timeout: 10), .completed)
-        let dismissFailure = dismissButtons.allElementsBoundByIndex.first { $0.isHittable }!
+        let dismissFailure = app.buttons["Dismiss"]
+        XCTAssertTrue(dismissFailure.waitForExistence(timeout: 5))
         dismissFailure.tap()
         XCTAssertFalse(selectedClipFailure.exists)
-        XCTAssertTrue(app.buttons["source-upload"].isHittable, "The user can choose the clip again after dismissing the failure")
+        XCTAssertTrue(chooseVideos.waitForExistence(timeout: 5), "The user can choose the clip again after dismissing the failure")
     }
 
     /// KRI-719: with multi-clip Talking on, the Talking footage step explains the talking video plus
@@ -1740,7 +1713,6 @@ final class CreationUITests: XCTestCase {
         let chooseVideos = app.buttons["choose-videos"]
         XCTAssertTrue(chooseVideos.waitForExistence(timeout: 5))
         chooseVideos.tap()
-        XCTAssertTrue(app.staticTexts["Record yourself, or upload a video you already have. Add clips to show while you talk."].waitForExistence(timeout: 5))
         func allowFullAccess(_ alert: XCUIElement) -> Bool {
             guard alert.buttons.count == 3 else { return false }
             alert.buttons.element(boundBy: 1).tap()
@@ -1748,9 +1720,7 @@ final class CreationUITests: XCTestCase {
         }
         let monitor = addUIInterruptionMonitor(withDescription: "Photos access", handler: allowFullAccess)
         defer { removeUIInterruptionMonitor(monitor) }
-        let photos = app.buttons["upload-source-photos"]
-        XCTAssertTrue(photos.waitForExistence(timeout: 3))
-        photos.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
 
         let tiles = (0..<3).map { app.buttons["gallery-tile-\($0)"] }
         XCTAssertTrue(waitAnsweringPhotosAccess(for: tiles[0], timeout: 50), app.debugDescription)

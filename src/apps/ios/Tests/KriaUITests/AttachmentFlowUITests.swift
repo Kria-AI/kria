@@ -85,12 +85,10 @@ final class AttachmentFlowUITests: XCTestCase {
         let app = openMontageMediaSheets(mixedImport: true)
         app.buttons["attachment-back"].tap()
         let upload = app.buttons["montage-footage-upload"]
-        let photos = app.buttons["upload-source-photos"]
         let confirm = app.buttons["photos-picker-done"]
         let cancel = app.buttons["gallery-cancel"]
         func openPhotos() {
             XCTAssertTrue(upload.waitForExistence(timeout: 10)); upload.tap()
-            XCTAssertTrue(photos.waitForExistence(timeout: 10)); photos.tap()
             let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
             let end = Date().addingTimeInterval(30)
             while !confirm.exists, Date() < end {
@@ -178,7 +176,6 @@ final class AttachmentFlowUITests: XCTestCase {
         let app = openMontageMediaSheets(mixedImport: true, keptAcrossLaunches: UUID().uuidString)
         app.buttons["attachment-back"].tap()
         XCTAssertTrue(app.buttons["montage-footage-upload"].waitForExistence(timeout: 10)); app.buttons["montage-footage-upload"].tap()
-        XCTAssertTrue(app.buttons["upload-source-photos"].waitForExistence(timeout: 10)); app.buttons["upload-source-photos"].tap()
         let confirm = app.buttons["photos-picker-done"]
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         let end = Date().addingTimeInterval(40)

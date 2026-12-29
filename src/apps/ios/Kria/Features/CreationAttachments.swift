@@ -12,7 +12,7 @@ enum AttachmentLaunch: Equatable {
     case voiceover
     /// Open a later step directly (song, overlays).
     case step(AttachmentStep)
-    /// The "Upload from" list over the sheet.
+    /// Opens the library picker. Kept so older call sites that asked for the source list still land on Photos.
     case chooseSource
     case source(FootageSourceKind)
     /// A generated image a suggestion card made: the overlays step, with the review of that image already open.
@@ -22,10 +22,10 @@ enum AttachmentLaunch: Equatable {
 /// Which surface asked Add media to open a camera or a picker, and so where that presentation lands when it ends with
 /// nothing taken or chosen.
 enum AttachmentOrigin: Equatable {
-    /// The Add media step itself, the footage stage's tiles, or a tray row whose screen is the destination (script,
-    /// voiceover, song, overlays): the creator ends up on the Add media step they came from.
+    /// The Add media step itself, or a tray row whose screen is the destination (script, voiceover, song, overlays):
+    /// the creator ends up on the Add media step they came from.
     case addMedia
-    /// The composer's + tray, Record or Upload: the creator ends up back in the chat.
+    /// Chat Upload, the media-strip +, the composer's + tray, or Record: the creator ends up back in the chat.
     case composerTray
 }
 
@@ -337,7 +337,7 @@ struct AttachmentSheet: View {
             }
             .fullScreenCover(item: $camera, onDismiss: {
                 Task { await refresh() }
-                let backToChat = launchOrigin == .composerTray && !cameraKeptTake
+                let backToChat = launchOrigin == .composerTray
                 launchOrigin = .addMedia
                 cameraKeptTake = false
                 if rerecordTarget != nil || backToChat { dismiss() }
@@ -383,8 +383,8 @@ struct AttachmentSheet: View {
                 case .recordWithScript: showsScriptEntry = true
                 case .voiceover: step = .voiceover; role = .voiceover
                 case .step(let target): if steps.contains(target) { step = target; role = target.role }
-                case .chooseSource: pickerLaunch = .sources
-                case .source(let kind): pickerLaunch = kind
+                case .chooseSource: pickerLaunch = .photos
+                case .source(let kind): pickerLaunch = kind == .sources ? .photos : kind
                 case .generatedOverlays:
                     if steps.contains(.overlays) { step = .overlays; role = .visual }
                     openOverlaySet()
@@ -531,7 +531,8 @@ struct AttachmentSheet: View {
                                  attachedClipCount: existing(for: .clip), attachedMediaIDs: attachedMediaIDs(for: .clip),
                                  role: .clip, itemID: itemID, limit: mediaLimit(for: .clip), destination: uploadDestination(for: .clip),
                                  montagePhotos: photos, onSelectionCompleted: {
-                                     if !canAddMontagePhotos || launchOrigin == .composerTray { advanceAfterFootageSelection() }
+                                     // Chat and tray picks return to the conversation. Manage clips stays on this sheet.
+                                     if launchOrigin == .composerTray || !canAddMontagePhotos { advanceAfterFootageSelection() }
                                  }, showsHeading: false,
                                  libraryEnabled: capabilities?.mediaLibrary == true, controls: .tiles(record: record),
                                  launchSource: $pickerLaunch, onLaunchedSourceCancelled: launchedPickerCancelled)

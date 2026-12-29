@@ -35534,6 +35534,22 @@
         }
       }
     },
+    "Recent" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zuletzt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Son kullanılanlar"
+          }
+        }
+      }
+    },
     "Recent chats" : {
       "localizations" : {
         "de" : {
@@ -35546,6 +35562,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Son sohbetler"
+          }
+        }
+      }
+    },
+    "Recent clip" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Letzter Clip"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Son klip"
           }
         }
       }
@@ -36428,6 +36460,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ dizisinden kaldır"
+          }
+        }
+      }
+    },
+    "Remove a clip or retry a failed upload" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Einen Clip entfernen oder einen fehlgeschlagenen Upload erneut versuchen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir klibi kaldır veya başarısız yüklemeyi yeniden dene"
           }
         }
       }
@@ -39606,6 +39654,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Güvenli giriş deposu kullanılamıyor."
+          }
+        }
+      }
+    },
+    "See all" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alle anzeigen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tümünü gör"
           }
         }
       }

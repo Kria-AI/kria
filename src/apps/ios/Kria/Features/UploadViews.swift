@@ -418,7 +418,12 @@ struct FootagePickerView: View {
                         : role == .voiceover ? String(localized: "Use an audio file") : role == .song ? String(localized: "From Files") : role == .visual ? String(localized: "Use existing media") : String(localized: "Use existing video"),
                     identifier: montagePhotos != nil ? "montage-footage-upload" : nil,
                     isEnabled: !blocked || (montagePhotos == nil && selectionCapacity.preselected > 0 && !role.isAudio),
-                    action: { hostLaunched = false; if uploadsDirectly { beginImport(source: .files) } else { openSources() } }),
+                    action: {
+                        hostLaunched = false
+                        if uploadsDirectly { beginImport(source: .files) }
+                        else if role.isAudio { openSources() }
+                        else { start(.photos) }
+                    }),
                 third
             ].compactMap { $0 }
             KriaSourceRow(options: options,
@@ -455,7 +460,7 @@ struct FootagePickerView: View {
         case .photos: beginImport(source: .photos)
         case .savedUploads: if libraryEnabled { showingSavedUploads = true }
         case .files: beginImport(source: .files)
-        case .sources: openSources()
+        case .sources: if role.isAudio { openSources() } else { beginImport(source: .photos) }
         }
     }
     /// An iPhone-rendered project only takes the Visuals kinds this iPhone can draw.

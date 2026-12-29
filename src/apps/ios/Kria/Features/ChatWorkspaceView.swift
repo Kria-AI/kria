@@ -1727,7 +1727,7 @@ private struct CreationWorkspaceView: View {
     @ViewBuilder private func mediaStrip(startingAt row: ChatTimelineRow) -> some View {
         let items = mediaStripItems(startingAt: row)
         if !items.isEmpty {
-            ChatMediaStrip(items: items, showsAdd: canAttachMedia, add: { openAttachments() })
+            ChatMediaStrip(items: items, showsAdd: canAttachMedia, add: { openFootagePicker() })
         }
     }
 
@@ -2524,12 +2524,17 @@ private struct CreationWorkspaceView: View {
         showsAttachments = true
     }
 
+    /// Chat Upload, the media-strip +, and tray Upload all open the library picker and return to chat.
+    private func openFootagePicker() {
+        openAttachments(launch: .source(.photos), origin: .composerTray)
+    }
+
     /// "Record again" / "Upload another" after a silent video. When the edit already holds its most clips (a one-clip
     /// Talk to camera), a new take would be refused, so open Add media on its clip list where the silent one can be removed.
     private func openAttachmentsToReplaceFootage(launch: AttachmentLaunch) {
         let pendingClips = uploadRecords.filter { $0.projectID == project.id && $0.role == .clip }.count
         let isFull = attachedClipCount + pendingClips >= selectedMaximumClipCount
-        openAttachments(launch: isFull ? nil : launch)
+        openAttachments(launch: isFull ? nil : launch, origin: isFull ? .addMedia : .composerTray)
     }
 
     /// An upload keeps the place it was chosen at, also after a relaunch (KRI-1924). One seen before the transcript,
@@ -2828,7 +2833,7 @@ private struct CreationWorkspaceView: View {
                     conversationCloseID: editorConversationCloseID,
                     // Back returns to the chats drawer (where the user came from), never the format chooser.
                     onBack: openProjects,
-                    onAddMedia: { openAttachments() }
+                    onAddMedia: { openFootagePicker() }
                 )
                 .environmentObject(model)
             case .resolvingFormat:
@@ -3240,18 +3245,18 @@ private struct CreationWorkspaceView: View {
         let room: AttachRoom = takesPhotos ? .open : .resolve(used: clipSlotsUsed, maximum: selectedMaximumClipCount, recordReplaces: replaceOffered)
         return ChatAttachMenu(
             disabledReason: attachBlockedReason,
-            offersSaved: capabilities?.mediaLibrary == true,
             takesPhotos: takesPhotos,
             takesMontagePhotos: montageTakesPhotos,
             room: room,
             record: selectedFormat == .talkingToCamera ? { openAttachments(launch: .record, origin: .composerTray) } : nil,
-            upload: { openAttachments(launch: .source($0), origin: .composerTray) },
+            upload: { openFootagePicker() },
             addScript: selectedFormat == .talkingToCamera ? { openAttachments(launch: .recordWithScript) } : nil,
             addVoiceover: selectedFormat == .narrated ? { openAttachments(launch: .voiceover) } : nil,
             addSong: capabilities?.songAttachAvailable(for: selectedFormat) == true ? { openAttachments(launch: .step(.song)) } : nil,
             addOverlays: !isSlidePostProject && canOpenVideoEditor && hasAccessibleVideo ? { showChatLibrary() }
                 : capabilities?.visualsEnabled == true && selectedFormat?.usesVisualPool == false ? { openAttachments(launch: .step(.overlays)) } : nil,
-            manageClips: { openAttachments() }
+            manageClips: { openAttachments() },
+            canManageClips: clipSlotsUsed > 0 || attachedClipCount > 0
         )
     }
 
@@ -3329,13 +3334,12 @@ private struct CreationWorkspaceView: View {
                     preparingCount: 0,
                     previewVersion: previewVersion,
                     progress: uploadProgress,
-                    addFootage: { openAttachments(launch: .chooseSource) },
-                    recordFootage: canRecordFootage ? { openAttachments(launch: .record) } : nil,
+                    addFootage: { openFootagePicker() },
+                    recordFootage: canRecordFootage ? { openAttachments(launch: .record, origin: .composerTray) } : nil,
                     manageFootage: { openAttachments() },
                     isBusy: isSending || isActing || isThinking,
                     failures: uploadFailures.filter { $0.projectID == project.id },
                     dismissFailure: { model.uploads.dismissFailure(id: $0) },
-                    retryFailure: { id in Task { await model.uploads.retryUpload(recordID: id) } },
                     // Only a project this iPhone renders can be made of Visuals
                     // alone, and only from the Visuals the server's rule counts.
                     visualCount: selectedFormat == .slides
@@ -3351,7 +3355,7 @@ private struct CreationWorkspaceView: View {
             if let approval {
                 DirectionStage(
                     recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
-                    chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
+                    chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .source(.photos)) } : nil,
                     approval: approval,
                     speechCleanup: approval.retryOfExecutionID == nil ? fullThread?.speechCleanup : nil,
                     speechCheckTimedOut: speechCheckTimedOut,
@@ -3374,7 +3378,7 @@ private struct CreationWorkspaceView: View {
             } else if let thread = fullThread {
                 CreationConfirmationStage(
                     recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
-                    chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
+                    chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .source(.photos)) } : nil,
                     thread: thread,
                     isBusy: isActing || isSending || pendingUploadCount > 0,
                     responseStartedAt: activeProposalEvent.flatMap { responsePresentation.startTime(for: $0.id) },
@@ -3466,7 +3470,7 @@ private struct CreationWorkspaceView: View {
             if failedWorkspacePresentation == .legacyCreationConfirmation, let thread = fullThread {
                 CreationConfirmationStage(
                     recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
-                    chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
+                    chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .source(.photos)) } : nil,
                     thread: thread,
                     isBusy: isActing || isSending || pendingUploadCount > 0,
                     responseStartedAt: activeProposalEvent.flatMap { responsePresentation.startTime(for: $0.id) },

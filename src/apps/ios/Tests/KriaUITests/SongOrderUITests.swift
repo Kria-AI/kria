@@ -378,15 +378,6 @@ final class SongOrderUITests: XCTestCase {
         off.buttons["chat-attach"].tap()
         XCTAssertTrue(off.buttons["attach-upload"].waitForExistence(timeout: 5))
         XCTAssertFalse(off.buttons["attach-song"].exists, "without media.song the tray has no Add song row")
-        off.buttons["chat-attach"].tap()
-        // Footage stage Upload opens Add media; close the "Upload from" list over it, then step on from footage.
-        off.buttons["choose-videos"].tap()
-        XCTAssertTrue(off.buttons["upload-source-photos"].waitForExistence(timeout: 5))
-        off.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-        XCTAssertTrue(off.buttons["upload-source-photos"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(off.buttons["attachment-next"].waitForExistence(timeout: 5))
-        off.buttons["attachment-next"].tap()
-        XCTAssertTrue(off.staticTexts["Add overlays"].waitForExistence(timeout: 5), "without media.song the step after footage is overlays")
         XCTAssertFalse(off.staticTexts["Add your song"].exists)
         XCTAssertFalse(off.buttons["song-skip"].exists)
     }

@@ -35,15 +35,15 @@ import XCTest
         XCTAssertTrue(app.buttons["attach-record"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["attach-upload"].exists)
         XCTAssertTrue(app.buttons["attach-script"].exists, "Talk to camera offers the optional script")
-        XCTAssertFalse(app.buttons["upload-source-photos"].exists, "Photos and Files only appear after Upload")
+        XCTAssertFalse(app.buttons["upload-source-photos"].exists, "Upload opens the library picker, not a source list")
         XCTAssertEqual(plus.label, "Close attach menu", "the + turns into an x")
         capture(app, "S3.05c Composer + menu, open")
         app.buttons["attach-upload"].tap()
-        XCTAssertTrue(app.buttons["upload-source-photos"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["upload-source-files"].exists)
-        capture(app, "S3.05d Upload sources, after tapping Upload")
-        app.buttons["attach-tray-back"].tap()
-        XCTAssertTrue(app.buttons["attach-record"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.waitForLibraryGallery())
+        XCTAssertTrue(app.buttons["gallery-files"].exists)
+        capture(app, "S3.05d Library picker, after tapping Upload")
+        app.buttons["gallery-cancel"].tap()
+        XCTAssertTrue(app.buttons["chat-attach"].waitForExistence(timeout: 5))
     }
 
     func testRecordOpensTheCameraWithoutAScript() {
@@ -327,19 +327,16 @@ import XCTest
 
     func testAddMediaSheetLeadsWithRecordAndUploadAndOptionalScript() {
         let app = launchTalking()
-        // The footage stage's Upload opens Add media with the "Upload from" list over it; close the list to see the sheet.
+        XCTAssertTrue(app.buttons["record-footage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["choose-videos"].exists)
+        XCTAssertEqual(app.buttons["record-footage"].frame.width, app.buttons["choose-videos"].frame.width, accuracy: 1)
+        capture(app, "S3.06 Chat, Talk to camera, Record and Upload")
         app.buttons["choose-videos"].tap()
-        XCTAssertTrue(app.buttons["upload-source-photos"].waitForExistence(timeout: 5))
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-        XCTAssertTrue(app.buttons["upload-source-photos"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["source-record"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.buttons["source-record"].frame.width, app.buttons["source-upload"].frame.width, accuracy: 1)
-        XCTAssertTrue(app.buttons["teleprompter-open"].exists, "the script is an optional row, not a requirement")
-        capture(app, "S3.06 Add media, Footage step")
-        app.buttons["source-upload"].tap()
-        XCTAssertTrue(app.buttons["upload-source-photos"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["upload-source-files"].exists)
-        capture(app, "Upload from sheet over Add media")
+        XCTAssertTrue(app.waitForLibraryGallery())
+        XCTAssertTrue(app.buttons["gallery-files"].exists)
+        capture(app, "Library picker from chat Upload")
+        app.buttons["gallery-cancel"].tap()
+        XCTAssertTrue(app.buttons["choose-videos"].waitForExistence(timeout: 5), "Cancel returns to the chat")
     }
 
     /// `cameraRefusal` is the camera fixture's refusal: `camera_access`, `microphone_access`, `restricted`, or `1`

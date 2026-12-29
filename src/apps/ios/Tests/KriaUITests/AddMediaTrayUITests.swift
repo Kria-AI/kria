@@ -28,15 +28,17 @@ import XCTest
         record.tap()
         XCTAssertTrue(app.buttons["teleprompter-close"].waitForExistence(timeout: 20))
         app.buttons["teleprompter-close"].tap()
-        XCTAssertTrue(app.buttons["attachment-close"].waitForExistence(timeout: 10), "opened from the stage, the camera returns to Add media")
-        XCTAssertTrue(app.buttons["source-record"].exists)
+        XCTAssertTrue(app.buttons["record-footage"].waitForExistence(timeout: 10), "opened from the stage, the camera returns to the chat")
+        XCTAssertFalse(app.buttons["attachment-close"].exists)
         capture(app, "07-talk-to-camera-footage-record")
 
-        app.buttons["source-record"].tap()
+        app.buttons["chat-attach"].tap()
+        XCTAssertTrue(app.buttons["attach-record"].waitForExistence(timeout: 5))
+        app.buttons["attach-record"].tap()
         XCTAssertTrue(app.buttons["teleprompter-close"].waitForExistence(timeout: 20))
         app.buttons["teleprompter-close"].tap()
-        XCTAssertTrue(app.buttons["attachment-close"].waitForExistence(timeout: 10), "Record on the Add media step itself returns to Add media")
-        XCTAssertTrue(app.buttons["source-upload"].exists)
+        XCTAssertTrue(app.buttons["chat-attach"].waitForExistence(timeout: 10), "Record from the tray returns to the chat")
+        XCTAssertFalse(app.buttons["attachment-close"].exists)
     }
 
     func testTrayUploadThenCancellingTheFilesPickerReturnsToTheChat() {
@@ -44,7 +46,8 @@ import XCTest
         XCTAssertTrue(app.descendants(matching: .any)["footage-ready-count"].waitForExistence(timeout: 10))
         app.buttons["chat-attach"].tap()
         app.buttons["attach-upload"].tap()
-        let files = app.buttons["upload-source-files"]
+        XCTAssertTrue(app.waitForLibraryGallery())
+        let files = app.buttons["gallery-files"]
         XCTAssertTrue(files.waitForExistence(timeout: 5))
         files.tap()
         let cancel = app.buttons["Cancel"]
