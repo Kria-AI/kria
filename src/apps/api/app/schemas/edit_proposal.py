@@ -653,6 +653,8 @@ _GROUP_TAIL_WORDS = frozenset(
 _GROUP_PER_NOUNS = frozenset(
     {"photo", "image", "picture", "still", "pic", "piece", "foto", "fotograf", "resim"}
 )
+# The ones that name a photo and nothing else.
+PHOTO_NOUNS = _GROUP_PER_NOUNS - {"piece"}
 # One length for EACH photo, said so ("each", "every", "apiece", "her"): only then may a
 # group length run past the montage's own still ceiling. Without it, "use my photos for 8
 # seconds" or "a montage of my photos 10 seconds" is the video's length, not each photo's.

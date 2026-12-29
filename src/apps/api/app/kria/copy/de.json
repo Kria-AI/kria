@@ -2583,6 +2583,8 @@
     "This sound is gone. Pick another one.": "Dieser Sound ist nicht mehr da. Wähle einen anderen.",
     "This version was made for another video shape. Make a new one.": "Diese Version wurde für ein anderes Videoformat erstellt. Erstelle eine neue.",
     "Took the intro out": "Intro entfernt",
-    "Update Kria to add an illustrated intro.": "Aktualisiere Kria, um ein gezeichnetes Intro hinzuzufügen."
+    "Update Kria to add an illustrated intro.": "Aktualisiere Kria, um ein gezeichnetes Intro hinzuzufügen.",
+    "I left all the photos out. If you meant another clip too, tell me which one.": "Ich habe alle Fotos weggelassen. Falls du noch einen anderen Clip gemeint hast, sag mir, welchen.",
+    "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.": "Ich habe alle Fotos weggelassen. Ich war mir nicht sicher, was du mit {names} meinst. Falls das ein anderer Clip ist, sag mir, welcher."
   }
 }
