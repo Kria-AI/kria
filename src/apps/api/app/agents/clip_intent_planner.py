@@ -963,18 +963,89 @@ def says_one_thing(text: str) -> bool:
     return len({at + ask.end() for at, ask in asked if ask}) <= 1
 
 
+# Case, plural and possessive endings a photo noun may take, folded (``ı`` -> ``i``).
+# Derivations such as ``-ci`` ("fotoğrafçı") and English compounds ("photographer") are
+# not here: those words name something else.
+_PHOTO_INFLECTIONS = frozenset(
+    "i a e u in un yi yu ya ye nin nun ta te da de tan ten dan den nda nde ndan nden "
+    "la le lar ler lari leri larin lerin lara lere larda lerde lardan lerden larla lerle "
+    "im um imiz umuz iniz unuz ini ina inda indan larim larimiz lariniz larini si su".split()
+)
+# Words a photo skip may hold besides the photo noun: the exclusion verbs and glue the
+# parser already knows. Built from those sets, not a new reading of the creator's ask.
+_SKIP_GLUE = (
+    _STOPWORDS
+    | _EXCLUSION_OPS
+    | _TR_IMPERATIVES
+    | frozenset(
+        "skip remove omit exclude excluding ignore lose without except drop get rid of "
+        "leave out cut don dont do not use include show want need put no more please "
+        "and but also then so just oh t kullanma atla cikar koyma gosterme ekleme".split()
+    )
+)
+
+
 def _names_a_photo(word: str) -> bool:
-    """A photo noun, or an inflected form of one ("photos", "fotoğrafları")."""
+    """A photo noun, or a listed inflection of one ("photos", "fotoğrafları")."""
     if word in PHOTO_NOUNS or word.removesuffix("s") in PHOTO_NOUNS:
         return True
-    # ``_same_stem`` is defined below; a photo noun of four letters or more may take a suffix.
-    return any(len(noun) >= 4 and _same_stem(noun, word) for noun in PHOTO_NOUNS)
+    return any(
+        len(word) > len(noun)
+        and word[: len(noun)] == noun
+        and word[len(noun) :] in _PHOTO_INFLECTIONS
+        for noun in PHOTO_NOUNS
+    )
 
 
 def names_only_photos(label: str) -> bool:
     """Every word of ``label`` is a photo noun ("photos", "still pictures", "fotoğrafları")."""
     words = _fold_words(label)
     return bool(words) and all(_names_a_photo(word) for word in words)
+
+
+def _skip_leaves_out_only_photos(clause: str) -> bool:
+    """This one skip leaves out photos and nothing else."""
+    if names_only_photos(clause):
+        return True
+    own = _content_words(clause)
+    return (
+        bool(own)
+        and any(_names_a_photo(word) for word in own)
+        and all(_names_a_photo(word) or word in _SKIP_GLUE for word in own)
+    )
+
+
+def leaves_out_only_photos(text: str) -> bool:
+    """Every skip in ``text`` leaves out photos and nothing else.
+
+    A second skip ("fotoğraf duvarı olan çekimi çıkar") makes this false, even when the
+    same sentence also says "no photos". A half that asks for videos only and skips
+    nothing ("sadece videolar olsun") does not.
+    """
+    clauses = _ask_clauses(text)
+    skips = [clause for clause in clauses if _is_exclusion_ask(clause) or names_only_photos(clause)]
+    if not skips:
+        return names_only_photos(text)
+    return all(_skip_leaves_out_only_photos(clause) for clause in skips)
+
+
+def _ask_clauses(text: str) -> list[str]:
+    """``text`` split where ``says_one_thing`` splits it, with the creator's own spelling."""
+    joiners = _EN_JOINERS | _TR_JOINERS | LABEL_JOINERS
+    clauses: list[str] = []
+    for piece in _norm(text).translate(_CLAUSE_BREAKS).split("\n"):
+        clause: list[str] = []
+        for raw in piece.split():
+            folded = _fold_words(raw)
+            if folded and folded[0] in joiners:
+                if clause:
+                    clauses.append(" ".join(clause))
+                    clause = []
+            else:
+                clause.append(raw)
+        if clause:
+            clauses.append(" ".join(clause))
+    return clauses
 
 
 def is_photo_part(words: str, sentence: str) -> bool:
@@ -984,7 +1055,7 @@ def is_photo_part(words: str, sentence: str) -> bool:
     own, said = _content_words(words), _fold_words(sentence)
 
     def photos(among: list[str]) -> bool:
-        return any(_same_stem(noun, word) for noun in PHOTO_NOUNS for word in among)
+        return any(_names_a_photo(word) for word in among)
 
     return (
         bool(own)

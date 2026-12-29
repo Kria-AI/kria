@@ -272,7 +272,8 @@ class NoPhotosSentences:
 
     asks: frozenset[str] = frozenset()
     others: tuple[str, ...] = ()
-    # Every saved "no photos" ask, including one that says more than one thing.
+    # Saved "no photos" asks whose every skip is the photos, including a two-part one
+    # such as "Fotoğrafları kullanma, sadece videolar olsun". A mixed message is not here.
     photo_asks: tuple[str, ...] = ()
 
     def holding(self, said: str | None) -> list[str]:
@@ -282,7 +283,7 @@ class NoPhotosSentences:
 
     def says_photos(self, said: str | None) -> bool:
         """These words are about the photos: they name only photos, stand in a one-thing "no
-        photos" sentence, or are the photo part of a saved "no photos" ask."""
+        photos" sentence, or are the photo part of a saved ask whose every skip is the photos."""
         from app.agents.clip_intent_planner import (  # noqa: PLC0415
             is_photo_part,
             names_only_photos,
@@ -303,7 +304,8 @@ class NoPhotosSentences:
         Not enough on its own is that the row belongs to the ask or is the only one: one saved ask
         may hold two skips ("no photos, and leave out the stadium video"), and a link may be wrong.
         A photo label with a quote about another clip ("photo" / "Fotoğraf duvarı olan çekimi
-        çıkar") is that other clip, even when the wall ask was never saved.
+        çıkar") is that other clip, even when the wall ask was never saved, and even when that
+        quote shares the "no photos" message.
         """
         from app.agents.clip_intent_planner import (  # noqa: PLC0415
             is_photo_part,
@@ -335,7 +337,10 @@ def no_photos_sentences(
     ``messages``: what the creator said in each turn. None is this turn in both. An ask taken back
     counts: its old sentence has nothing left to do.
     """
-    from app.agents.clip_intent_planner import says_one_thing  # noqa: PLC0415
+    from app.agents.clip_intent_planner import (  # noqa: PLC0415
+        leaves_out_only_photos,
+        says_one_thing,
+    )
 
     live = brief.live() if brief is not None else []
     by_turn: dict[str | None, list[BriefRequirement]] = {}
@@ -345,13 +350,19 @@ def no_photos_sentences(
     asks += [
         messages.get(turn, "") for turn, reqs in by_turn.items() if all(map(only_video_ask, reqs))
     ]
-    folded = tuple(dict.fromkeys(phrase for text in asks if (phrase := _phrase(text)) != ""))
     return NoPhotosSentences(
         asks=frozenset(_phrase(text) for text in asks if says_one_thing(text)),
         others=tuple(
             _phrase(req.text()) for req in live if req.kind == "select" and not only_video_ask(req)
         ),
-        photo_asks=folded,
+        photo_asks=tuple(
+            dict.fromkeys(
+                phrase
+                for text in asks
+                if (phrase := _phrase(text)) != ""
+                and (says_one_thing(text) or leaves_out_only_photos(text))
+            )
+        ),
     )
 
 

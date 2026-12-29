@@ -56,6 +56,12 @@ Asked in the Gatekeeper review of `f49745efd` (2026-12-29), written before their
     quoting "Fotoğraf duvarı olan çekimi çıkar"), when that wall ask was never saved.
 21. On a two-part ask ("Fotoğrafları kullanma, sadece videolar olsun"), a kept row labelled
     "fotoğrafları" no longer counts as settled, so Kria asks again which clips it means.
+Asked in the Gatekeeper re-review of `c072aed59` (2026-12-29), written before their fix:
+22. The wall skip shares the "no photos" message ("Fotoğraf kullanma, fotoğraf duvarı olan
+    çekimi çıkar"), only the photos half is saved or both halves are saved as one ask, and a
+    photo label quoting the wall half goes silent.
+23. A word that only starts like a photo noun ("photographer", "fotoğrafçı", "pho") is taken
+    for the photos, so an unlinked skip of that word is settled while "no photos" stands.
 """
 
 from __future__ import annotations
@@ -627,3 +633,40 @@ async def test_an_inflected_photo_label_on_a_two_part_ask_is_settled(
     recorded = _extracted({**RECORDED, "description": TWO_PART_PHOTOS})
     _assert_planned_without_photos(chat, await _say(chat, TWO_PART_PHOTOS, recorded, row))
     _assert_planned_without_photos(chat, await _say(chat, REMAKE, _extracted(fresh=True), row))
+
+
+WALL_HALF = "fotoğraf duvarı olan çekimi çıkar"
+MIXED_WALL = f"{ASK}, {WALL_HALF}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize("label", ["photo", "fotoğraf", "photos"])
+@pytest.mark.parametrize("saved", [ASK, MIXED_WALL], ids=["photo-half", "both-halves"])
+async def test_a_wall_skip_that_shares_the_no_photos_message_is_still_said(
+    monkeypatch, saved, label, link
+) -> None:
+    """Failure mode 22: the wall words stand in the same message as the photos ask."""
+    chat = _chat(monkeypatch)
+    row = _row(label, WALL_HALF, link)
+    recorded = _extracted({**RECORDED, "description": saved})
+    _assert_said(chat, await _say(chat, MIXED_WALL, recorded, row), label)
+
+
+PHOTOGRAPHER = {
+    "photographer": ("Don't use photos", "Don't use the photographer"),
+    "fotoğrafçı": (ASK, "Fotoğrafçıyı kullanma"),
+    "photobooth": ("Don't use photos", "Don't use the photobooth"),
+    "pho": ("Don't use photos", "Don't use pho"),
+    "fotokopi": (ASK, "Fotokopiyi kullanma"),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r4", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize("label", list(PHOTOGRAPHER))
+async def test_a_word_that_only_starts_like_a_photo_is_still_said(monkeypatch, label, link) -> None:
+    """Failure mode 23: "no photos" stands, and the skip names something else."""
+    photos, message = PHOTOGRAPHER[label]
+    chat = _chat(monkeypatch, {**STANDS, "description": photos})
+    _assert_said(chat, await _say(chat, message, _extracted(), _row(label, message, link)), label)

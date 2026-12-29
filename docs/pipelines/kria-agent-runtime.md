@@ -467,13 +467,15 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   (`skips_settled_by_videos_only`), so nobody is asked which clips "photo" means. One the planner's
   parser threw out (`exclusion_dropped`) is not reported as left undone either
   (`dropped_skips_settled_by_videos_only`, KRI-1950). A row that matched no clip must say the photos
-  itself for that (`NoPhotosSentences.about_photos`): its label names only photos (including an
-  inflected form such as "fotoğrafları"), and a quote that is the creator's own words must itself
+  itself for that (`NoPhotosSentences.about_photos`): its label names only photos (including a
+  listed inflection such as "fotoğrafları", not a word that only starts like one, such as
+  "photographer" or "fotoğrafçı"), and a quote that is the creator's own words must itself
   be about the photos; or it stands in the ask, or in the whole message that recorded it, when
-  that says one thing. Its link to the ask, or being the only row, proves nothing: one saved ask
-  may hold a second skip ("no photos, and leave out the stadium video"), which is still asked
-  about or reported. A photo label whose quote is another clip ("photo" / "Fotoğraf duvarı olan
-  çekimi çıkar") is still said, even when that wall ask was never saved. "Use all these clips" does not
+  that says one thing or every skip in it is the photos. Its link to the ask, or being the only
+  row, proves nothing: one saved ask may hold a second skip ("no photos, and leave out the
+  stadium video"), which is still asked about or reported. A photo label whose quote is another
+  clip ("photo" / "Fotoğraf duvarı olan çekimi çıkar") is still said, even when that wall ask
+  was never saved, and even when the wall skip shares the "no photos" message. "Use all these clips" does not
   count the ruled-out photos as left out, and its receipt says they are out. Pins:
   `tests/kria/test_kri1936_no_photos_remake_postgres.py`,
   `tests/kria/test_kri1950_dropped_photo_skip_postgres.py`.
