@@ -2146,7 +2146,21 @@ final class NativeTimelineEdgeScroller {
         lastTimestamp = link.timestamp
         guard elapsed > 0 else { return }
         onTick?(elapsed)
+        #if DEBUG
+        if Self.uiTestingFrameTime > 0 { Thread.sleep(forTimeInterval: Self.uiTestingFrameTime) }
+        #endif
     }
+
+    #if DEBUG
+    /// UI testing only (KRI-1940): how long every frame takes while the timeline scrolls itself, in seconds, like a
+    /// phone or a hosted Mac that redraws slowly.
+    private static let uiTestingFrameTime: TimeInterval = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: "-ui-testing-editor-slow-edge-scroll"),
+              arguments.indices.contains(flag + 1) else { return 0 }
+        return TimeInterval(arguments[flag + 1]) ?? 0
+    }()
+    #endif
 }
 
 struct NativeSplitScreenRows {
@@ -4048,7 +4062,8 @@ struct NativeMiniStrip: View {
         let velocity = NativeEditorInteraction.edgeAutoScrollVelocity(
             x: context.lastX, viewport: context.viewportGlobalRange, edgeZone: 56, maxSpeed: max(1, viewportWidth) * 1.2)
         guard velocity != 0 else { edgeScroller.stop(); return }
-        let step = NativeEditorInteraction.edgeAutoScrollStep(velocity: velocity, elapsed: elapsed, pixelsPerSecond: pixelsPerSecond)
+        let step = NativeEditorInteraction.edgeAutoScrollStep(
+            velocity: velocity, elapsed: elapsed, pixelsPerSecond: pixelsPerSecond, viewportWidth: viewportWidth)
         guard step != 0 else { return }
         let clockBefore = clock.currentTime
         autoScrollSeek(clockBefore + step)
@@ -4066,15 +4081,12 @@ struct NativeMiniStrip: View {
             endAutoScroll()
             return
         }
-        if let previous = context.lastAppliedMarker, abs(marker - previous) < 0.0005 {
-            // Pinned at a clamp: the value didn't move despite the clock
-            // advancing. Revert the clock so it (and the handle's on-screen
-            // position, which is computed from clock.currentTime) doesn't
-            // keep drifting away from the finger.
-            autoScrollSeek(clockBefore)
-        } else {
-            context.lastAppliedMarker = marker
-        }
+        // At a clamp the edge moves less than the clock, or not at all. The clock goes back to where the edge stopped,
+        // so the handle's on-screen position (computed from clock.currentTime) doesn't drift away from the finger.
+        let settled = NativeEditorInteraction.edgeAutoScrollClock(
+            before: clockBefore, after: clock.currentTime, previousEdge: context.lastAppliedMarker, edge: marker)
+        if settled != clock.currentTime { autoScrollSeek(settled) }
+        context.lastAppliedMarker = marker
     }
 
     /// Widened-bound seek used only by auto-scroll ticks — skips the
