@@ -38,7 +38,8 @@ Watch the whole clip. Score each dimension, **integer 1-5**.
 
 5. **transition_continuity** — Do cuts and transitions join adjacent shots
    cleanly without flashes, broken overlap, or a transition that obscures the
-   intended moment?
+   intended moment? A join with no visible or audible carrier (no shared
+   motion, shape, sound lead or deliberate pause) is loose.
    - 5: every boundary is clean and motivated
    - 3: one boundary feels loose or over-treated but remains understandable
    - 1: a boundary visibly fails, flashes, or hides required content

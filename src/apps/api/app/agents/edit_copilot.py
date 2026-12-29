@@ -228,7 +228,8 @@ log = structlog.get_logger()
 # v153 on main: caption_clips selects complete sentences from the current picture cuts.
 # v154 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS,
 # SPOKEN WORDS, the caption step, and caption_clips.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-24-v154"
+# v155 appends the format craft cut_pacing and transition blocks.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-29-v155"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -4808,6 +4809,17 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
 
         if glossary_available():
             prompt += "\n\n" + load_skill(skill_for_context(input.variant_snapshot))
+        from app.pipeline.craft_rules import (  # noqa: PLC0415
+            craft_format_for_context,
+            craft_prompt_suffix,
+        )
+
+        craft = craft_prompt_suffix(
+            ("cut_pacing", "transition"),
+            craft_format_for_context(input.variant_snapshot),
+        )
+        if craft:
+            prompt += "\n\n" + craft
         return prompt
 
     def turn_prompt(self, input: EditCopilotInput) -> str:  # noqa: A002

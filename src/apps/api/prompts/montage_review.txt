@@ -39,3 +39,6 @@ Return ONLY JSON in this shape:
 
 Set needs_replan to true when any proposed cut is weak or materially misses the request.
 Do not rewrite a strong cut just to introduce variety. Every cut_id must appear exactly once.
+joins is optional. When present, each item is {"after_cut_id", "carrier", "note"} for the
+boundary after that cut. carrier is direction, shape, gesture, sound_lead, rhythm_contrast,
+pause, or none.

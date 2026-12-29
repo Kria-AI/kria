@@ -72,6 +72,7 @@ class SfxPlacementInput(BaseModel):
     beats_s: list[float] = Field(default_factory=list, max_length=_MAX_BEATS)
     # The creator's own words for what they asked, when the ask was general.
     request_text: str = Field(default="", max_length=_MAX_REQUEST_CHARS)
+    edit_format: str = Field(default="", max_length=40)
 
     @model_validator(mode="after")
     def _require_grounding(self) -> SfxPlacementInput:
@@ -111,7 +112,7 @@ class SfxPlacementAgent(Agent[SfxPlacementInput, SfxPlacementOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.compose.sfx_placement",
         prompt_id="sfx_placement",
-        prompt_version="2026-11-20-v3",
+        prompt_version="2026-12-29-v4",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
@@ -158,7 +159,7 @@ class SfxPlacementAgent(Agent[SfxPlacementInput, SfxPlacementOutput]):
             }
             for e in input.effects
         ]
-        return load_prompt(
+        prompt = load_prompt(
             "sfx_placement",
             words_json=json.dumps(words_payload, ensure_ascii=False),
             pauses_json=json.dumps(pauses_payload, ensure_ascii=False),
@@ -168,6 +169,18 @@ class SfxPlacementAgent(Agent[SfxPlacementInput, SfxPlacementOutput]):
             request_block=_request_block(input.request_text),
             beats_block=_beats_block(input.beats_s),
         )
+        from app.pipeline.craft_rules import (  # noqa: PLC0415
+            craft_format_for_context,
+            craft_prompt_suffix,
+            restore_base_prompt,
+        )
+
+        prompt = restore_base_prompt(prompt, kind="sfx_placement")
+        fmt = craft_format_for_context(edit_format=input.edit_format or None)
+        craft = craft_prompt_suffix(("audio_sfx",), fmt)
+        if craft:
+            prompt += "\n\n" + craft
+        return prompt
 
     def parse(
         self,

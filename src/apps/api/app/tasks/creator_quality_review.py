@@ -422,7 +422,40 @@ def build_review_payload(
         **(action_target or {}),
         **({"objective_tag": "objective_quality"} if review_mode == "objective" else {}),
         **({"rollback_receipt": rollback_receipt} if isinstance(rollback_receipt, dict) else {}),
+        **_craft_review_telemetry(variant or {}, verdict),
     }
+
+
+def _craft_review_telemetry(variant: dict[str, Any], verdict: Any) -> dict[str, Any]:
+    """Attach craft_review telemetry. Never changes the 7 final_video score keys."""
+    try:
+        from app.pipeline.craft_rules import craft_active, craft_format_for_context
+        from app.pipeline.craft_validators import (
+            build_craft_review,
+            run_craft_validators,
+            timeline_from_plan,
+        )
+
+        if not craft_active():
+            return {}
+        fmt = craft_format_for_context(
+            edit_format=variant.get("edit_format") if isinstance(variant, dict) else None
+        )
+        plan = variant.get("plan") if isinstance(variant.get("plan"), dict) else variant
+        timeline = timeline_from_plan(plan or {}, fmt=fmt)
+        validators = run_craft_validators(timeline)
+        joins = variant.get("joins") if isinstance(variant.get("joins"), list) else []
+        review = build_craft_review(fmt=fmt, validators=validators, joins=joins)
+        log.info(
+            "craft_review_steps",
+            craft_review_steps={step: row.get("status") for step, row in review["steps"].items()},
+            craft_mode=review["mode"],
+            craft_format=fmt,
+        )
+        return {"craft_review": review}
+    except Exception as exc:  # noqa: BLE001 — telemetry never fails a review
+        log.warning("craft_review_failed", error=str(exc)[:240])
+        return {}
 
 
 def claim_exact_review(

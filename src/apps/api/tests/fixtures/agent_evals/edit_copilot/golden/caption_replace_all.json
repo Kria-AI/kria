@@ -60,5 +60,5 @@
     "source": "hand_authored_golden",
     "case": "bulk caption replacement stays atomic across a truncated cue list"
   },
-  "prompt_sha": "38832aabf435b058"
+  "prompt_sha": "a18a99a6b5de99b4"
 }

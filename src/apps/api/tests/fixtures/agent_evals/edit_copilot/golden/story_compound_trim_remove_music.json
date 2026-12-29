@@ -46,5 +46,5 @@
     "source": "hand_authored_golden",
     "case": "timeline trim and music removal compose without beat/speech timing"
   },
-  "prompt_sha": "4e5f6ced3f440761"
+  "prompt_sha": "6a3260b2e5c66ed9"
 }

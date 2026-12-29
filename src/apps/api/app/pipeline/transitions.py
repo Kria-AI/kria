@@ -200,6 +200,82 @@ def coerce_recipe_transition(raw: str, *, creator_asked: bool = False) -> str:
     return "hard-cut"
 
 
+_SPEED_RAMP_TOKENS = frozenset({"speed-ramp", "speed_ramp"})
+_FLASH_INTERSTITIALS = frozenset({"flash-white", "flash_white", "flash"})
+_SPEED_EPS = 0.05
+
+
+def coerce_slot_speed(
+    slot: dict,
+    *,
+    creator_asked_speed: bool,
+    template_authored: bool,
+) -> dict:
+    """Reset an unasked speed ramp. Shadow logs ``craft_would_coerce`` only.
+
+    A creator speed/ramp ask, or a standalone template that authored the ramp,
+    keeps the recipe value. ``off`` leaves the slot unchanged.
+    """
+    from app.pipeline.craft_rules import craft_mode  # noqa: PLC0415
+
+    mode = craft_mode()
+    if mode == "off" or not isinstance(slot, dict):
+        return slot
+    token = str(slot.get("transition_in") or "").strip().lower().replace("_", "-")
+    try:
+        speed = float(slot.get("speed_factor", 1.0))
+    except (TypeError, ValueError):
+        speed = 1.0
+    ramp = token in _SPEED_RAMP_TOKENS or abs(speed - 1.0) > _SPEED_EPS
+    if not ramp:
+        return slot
+    if creator_asked_speed:
+        return slot
+    if template_authored:
+        log.info("speed_ramp_kept", reason="template", speed_factor=speed, transition_in=token)
+        slot["speed_ramp_kept"] = "template"
+        return slot
+    if mode == "shadow":
+        log.info(
+            "craft_would_coerce",
+            coercion="speed_ramp_coerced_to_normal",
+            speed_factor=speed,
+            transition_in=token,
+        )
+        return slot
+    slot["speed_factor"] = 1.0
+    if token in _SPEED_RAMP_TOKENS:
+        slot["transition_in"] = "hard-cut"
+    log.info("speed_ramp_coerced_to_normal", previous_speed=speed, previous_transition=token)
+    return slot
+
+
+def coerce_flash_interstitial(
+    interstitial: dict | None,
+    *,
+    creator_asked: bool,
+    template_authored: bool,
+) -> dict | None:
+    """Drop an unasked flash-white interstitial. Shadow logs only. ``off`` keeps it."""
+    from app.pipeline.craft_rules import craft_mode  # noqa: PLC0415
+
+    if not isinstance(interstitial, dict):
+        return interstitial
+    mode = craft_mode()
+    if mode == "off":
+        return interstitial
+    kind = str(interstitial.get("type") or "").strip().lower().replace("_", "-")
+    if kind not in _FLASH_INTERSTITIALS:
+        return interstitial
+    if creator_asked or template_authored:
+        return interstitial
+    if mode == "shadow":
+        log.info("craft_would_coerce", coercion="flash_interstitial_coerced", interstitial=kind)
+        return interstitial
+    log.info("flash_interstitial_coerced", interstitial=kind)
+    return None
+
+
 class TransitionError(Exception):
     pass
 

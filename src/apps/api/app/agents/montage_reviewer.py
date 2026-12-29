@@ -68,11 +68,18 @@ class MontageCutReview(BaseModel):
         return self
 
 
+class MontageJoinReview(BaseModel):
+    after_cut_id: str = Field(min_length=1, max_length=100)
+    carrier: str = Field(default="none", max_length=40)
+    note: str = Field(default="", max_length=280)
+
+
 class MontageReviewOutput(BaseModel):
     overall_score: float = Field(ge=0, le=10)
     needs_replan: bool
     cut_reviews: list[MontageCutReview] = Field(min_length=1, max_length=80)
     summary: str = Field(min_length=1, max_length=500)
+    joins: list[MontageJoinReview] = Field(default_factory=list, max_length=80)
 
 
 class MontageReviewAgent(Agent[MontageReviewInput, MontageReviewOutput]):
@@ -82,7 +89,7 @@ class MontageReviewAgent(Agent[MontageReviewInput, MontageReviewOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.plan.montage_reviewer",
         prompt_id="montage_review",
-        prompt_version="2026-08-28-v1",
+        prompt_version="2026-12-29-v2",
         model="gemini-3.1-pro-preview",
         thinking_level="medium",
         timeout_s=90.0,
@@ -102,7 +109,7 @@ class MontageReviewAgent(Agent[MontageReviewInput, MontageReviewOutput]):
         return ["cut_reviews", "summary"]
 
     def render_prompt(self, input: MontageReviewInput) -> str:  # noqa: A002
-        return load_prompt(
+        prompt = load_prompt(
             "montage_review",
             source_media_id=input.source_media_id,
             source_duration_s=f"{input.source_duration_s:.3f}",
@@ -113,6 +120,20 @@ class MontageReviewAgent(Agent[MontageReviewInput, MontageReviewOutput]):
             ),
             candidate_moments=json.dumps(input.candidate_moments, ensure_ascii=False),
         )
+        from app.pipeline.craft_rules import craft_active, craft_prompt_suffix  # noqa: PLC0415
+
+        if not craft_active():
+            return prompt
+        craft = craft_prompt_suffix(("cut_pacing", "review"), "montage")
+        extra = (
+            "\n\nFor each adjacent pair of proposed cuts, optionally name the join "
+            "carrier as one of direction, shape, gesture, sound_lead, rhythm_contrast, "
+            "pause, or none. Include joins in the JSON when you can see the boundary. "
+            "Old responses without joins remain valid."
+        )
+        if craft:
+            return prompt + "\n\n" + craft + extra
+        return prompt + extra
 
     def parse(self, raw_text: str, input: MontageReviewInput) -> MontageReviewOutput:  # noqa: A002
         try:

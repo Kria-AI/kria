@@ -1,0 +1,417 @@
+{
+  "version": "craft-2026-12-24-v1",
+  "schema_version": 1,
+  "glossary_compat": "glossary-2026-12-18-p1",
+  "source": "video-editing-craft skill; references/beegnyc-2134363169317675172; taste-guide.md",
+  "stages": [
+    "cut_pacing",
+    "transition",
+    "audio_sfx",
+    "title_caption",
+    "review"
+  ],
+  "formats": [
+    "montage",
+    "lipsync",
+    "voiceover",
+    "talk_to_camera",
+    "slider"
+  ],
+  "references": {
+    "beegnyc": "https://x.com/beegnyc/status/2134363169317675172"
+  },
+  "rules": [
+    {
+      "id": "craft_01_compress_mundane",
+      "skill_rule": 1,
+      "group": "pacing_rhythm",
+      "status": "core",
+      "formats": [
+        "montage",
+        "voiceover",
+        "slider"
+      ],
+      "stages": [
+        "cut_pacing",
+        "review"
+      ],
+      "capability": "guidance",
+      "primitive": null,
+      "do": "Compress setup.",
+      "breaks": "Dead setup spends hook.",
+      "skip": "Pause is the story.",
+      "taste_override": null,
+      "review_step": "payoff"
+    },
+    {
+      "id": "craft_02_cut_early_on_beat",
+      "skill_rule": 2,
+      "group": "pacing_rhythm",
+      "status": "core",
+      "formats": [
+        "montage",
+        "voiceover"
+      ],
+      "stages": [
+        "cut_pacing",
+        "review"
+      ],
+      "capability": "partial",
+      "primitive": "beat_late_cut",
+      "do": "Cut early on beat.",
+      "breaks": "Late cut misses the hit.",
+      "skip": "No beats.",
+      "taste_override": null,
+      "review_step": "cut_join"
+    },
+    {
+      "id": "craft_03_rhythm_then_break",
+      "skill_rule": 3,
+      "group": "pacing_rhythm",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "stages": [
+        "cut_pacing",
+        "review"
+      ],
+      "capability": "live",
+      "primitive": "flat_rate_pacing",
+      "do": "Rhythm, then break.",
+      "breaks": "Even pace looks templated.",
+      "skip": "Even pace asked.",
+      "taste_override": "Even pacing is a don't. Phase 1 curves stay the pacing owners.",
+      "review_step": "payoff"
+    },
+    {
+      "id": "craft_04_keep_meaningful_pauses",
+      "skill_rule": 4,
+      "group": "pacing_rhythm",
+      "status": "core",
+      "formats": [
+        "voiceover",
+        "talk_to_camera",
+        "lipsync"
+      ],
+      "stages": [
+        "cut_pacing",
+        "review"
+      ],
+      "capability": "guidance",
+      "primitive": null,
+      "do": "Keep pauses that carry meaning.",
+      "breaks": "A cut pause flattens the line.",
+      "skip": "Dead air with no meaning.",
+      "taste_override": null,
+      "review_step": "solo_audio"
+    },
+    {
+      "id": "craft_05_zero_preamble",
+      "skill_rule": 5,
+      "group": "pacing_rhythm",
+      "status": "core",
+      "formats": [
+        "montage",
+        "voiceover",
+        "talk_to_camera"
+      ],
+      "stages": [
+        "cut_pacing",
+        "title_caption",
+        "review"
+      ],
+      "capability": "live",
+      "primitive": "frame0_preamble",
+      "do": "Open on action.",
+      "breaks": "Blank open wastes feed.",
+      "skip": "Title hook set.",
+      "taste_override": "Money-shot-first and voice on frame 0.",
+      "review_step": "payoff"
+    },
+    {
+      "id": "craft_06_payoff_hold",
+      "skill_rule": 6,
+      "group": "pacing_rhythm",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "stages": [
+        "cut_pacing",
+        "audio_sfx",
+        "review"
+      ],
+      "capability": "partial",
+      "primitive": "payoff_hold",
+      "do": "Hold payoff over 2s.",
+      "breaks": "Early cut drops reveal.",
+      "skip": "Short length set.",
+      "taste_override": null,
+      "review_step": "payoff"
+    },
+    {
+      "id": "craft_07_directional_cuts",
+      "skill_rule": 7,
+      "group": "cut_join",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "stages": [
+        "cut_pacing",
+        "review"
+      ],
+      "capability": "guidance",
+      "primitive": null,
+      "do": "Cut with travel.",
+      "breaks": "Reversed motion breaks.",
+      "skip": "No travel.",
+      "taste_override": null,
+      "review_step": "cut_join"
+    },
+    {
+      "id": "craft_08_match_shape_scale",
+      "skill_rule": 8,
+      "group": "cut_join",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "stages": [
+        "cut_pacing",
+        "review"
+      ],
+      "capability": "guidance",
+      "primitive": null,
+      "do": "Match shape, scale.",
+      "breaks": "Scale jump jars eye.",
+      "skip": "Contrast intended.",
+      "taste_override": null,
+      "review_step": "cut_join"
+    },
+    {
+      "id": "craft_09_cut_on_gesture",
+      "skill_rule": 9,
+      "group": "cut_join",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "stages": [
+        "cut_pacing",
+        "review"
+      ],
+      "capability": "guidance",
+      "primitive": null,
+      "do": "Cut on a gesture.",
+      "breaks": "Mid-move cut unfinished",
+      "skip": "No shared gesture.",
+      "taste_override": null,
+      "review_step": "cut_join"
+    },
+    {
+      "id": "craft_10_lock_before_after",
+      "skill_rule": 10,
+      "group": "cut_join",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider",
+        "talk_to_camera"
+      ],
+      "stages": [
+        "cut_pacing",
+        "review"
+      ],
+      "capability": "guidance",
+      "primitive": null,
+      "do": "Lock compare frame.",
+      "breaks": "Reframed compare unread.",
+      "skip": "Not a proof pair.",
+      "taste_override": null,
+      "review_step": "cut_join"
+    },
+    {
+      "id": "craft_11_color_hierarchy",
+      "skill_rule": 11,
+      "group": "motion_focus_layout",
+      "status": "core",
+      "formats": [
+        "montage",
+        "lipsync",
+        "voiceover",
+        "talk_to_camera",
+        "slider"
+      ],
+      "stages": [
+        "title_caption",
+        "review"
+      ],
+      "capability": "guidance",
+      "primitive": null,
+      "do": "Let one color focal point win.",
+      "breaks": "Competing accents split attention.",
+      "skip": "Creator picked multi-accent.",
+      "taste_override": null,
+      "review_step": "legibility"
+    },
+    {
+      "id": "craft_12_separate_graphics",
+      "skill_rule": 12,
+      "group": "motion_focus_layout",
+      "status": "core",
+      "formats": [
+        "montage",
+        "lipsync",
+        "voiceover",
+        "talk_to_camera",
+        "slider"
+      ],
+      "stages": [
+        "title_caption",
+        "review"
+      ],
+      "capability": "live",
+      "primitive": "legibility_floor",
+      "do": "Keep text on a clean layer.",
+      "breaks": "Texture under type kills reading.",
+      "skip": "Creator asked textured type.",
+      "taste_override": null,
+      "review_step": "legibility"
+    },
+    {
+      "id": "craft_13_optin_ramps_flash",
+      "skill_rule": 13,
+      "group": "motion_focus_layout",
+      "status": "avoid_default",
+      "formats": [
+        "montage",
+        "lipsync",
+        "voiceover",
+        "talk_to_camera",
+        "slider"
+      ],
+      "stages": [
+        "transition",
+        "review"
+      ],
+      "capability": "live",
+      "primitive": "optin_effect_gate",
+      "do": "Use ramps or flash only when asked.",
+      "breaks": "Default ramps feel like a plugin.",
+      "skip": "Creator asked or picked the template.",
+      "taste_override": "Emir: opt-in only. Wins over the source study.",
+      "review_step": "cut_join"
+    },
+    {
+      "id": "craft_14_solo_sfx_audit",
+      "skill_rule": 14,
+      "group": "sound",
+      "status": "core",
+      "formats": [
+        "montage",
+        "voiceover",
+        "talk_to_camera"
+      ],
+      "stages": [
+        "audio_sfx",
+        "review"
+      ],
+      "capability": "partial",
+      "primitive": "sfx_fights_action",
+      "do": "Keep SFX that support the action.",
+      "breaks": "Fighting SFX feel glued on.",
+      "skip": "Keep naturalistic scenes sparse.",
+      "taste_override": "Foley over synthetic sound.",
+      "review_step": "solo_audio"
+    },
+    {
+      "id": "craft_15_drop_music_turning_point",
+      "skill_rule": 15,
+      "group": "sound",
+      "status": "core",
+      "formats": [
+        "montage",
+        "voiceover"
+      ],
+      "stages": [
+        "audio_sfx",
+        "review"
+      ],
+      "capability": "guidance",
+      "primitive": null,
+      "do": "Drop music at a turning point.",
+      "breaks": "Score drowns the raw moment.",
+      "skip": "Single-arc build.",
+      "taste_override": null,
+      "review_step": "solo_audio"
+    },
+    {
+      "id": "craft_16_protect_auditory_pulse",
+      "skill_rule": 16,
+      "group": "sound",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "stages": [
+        "audio_sfx",
+        "review"
+      ],
+      "capability": "partial",
+      "primitive": "pulse_offset",
+      "do": "Keep the audio pulse steady.",
+      "breaks": "A stumbled pulse beats a 1-frame miss.",
+      "skip": "Hard physical impacts.",
+      "taste_override": null,
+      "review_step": "solo_audio"
+    },
+    {
+      "id": "craft_17_reverb_tail",
+      "skill_rule": 17,
+      "group": "sound",
+      "status": "core",
+      "formats": [
+        "montage",
+        "lipsync",
+        "voiceover",
+        "talk_to_camera",
+        "slider"
+      ],
+      "stages": [
+        "audio_sfx",
+        "review"
+      ],
+      "capability": "partial",
+      "primitive": "blunt_silence_cutoff",
+      "do": "Let the final sound decay.",
+      "breaks": "A blunt cutoff jolts the viewer.",
+      "skip": "Comedic record-scratch halt.",
+      "taste_override": null,
+      "review_step": "solo_audio"
+    },
+    {
+      "id": "craft_18_bridge_multi_angle_sound",
+      "skill_rule": 18,
+      "group": "sound",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "stages": [
+        "audio_sfx",
+        "review"
+      ],
+      "capability": "guidance",
+      "primitive": null,
+      "do": "Bridge angles with one leading sound.",
+      "breaks": "Sound on the cut feels glued on.",
+      "skip": "Slow static shots.",
+      "taste_override": null,
+      "review_step": "cut_join"
+    }
+  ]
+}

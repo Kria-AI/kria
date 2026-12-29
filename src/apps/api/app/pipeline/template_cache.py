@@ -237,6 +237,7 @@ def compute_text_overlay_version(
         # style-sets.json re-analyzes Layer-2 agentic recipes (the styled
         # overlays resolve against the set at render, but the cached recipe
         # carries the chosen style_set_id; a library edit can change the look).
+        from app.pipeline.craft_rules import craft_rules_hash  # noqa: PLC0415
         from app.pipeline.glossary import glossary_hash  # noqa: PLC0415
         from app.pipeline.style_sets import STYLE_SETS_VERSION  # noqa: PLC0415
 
@@ -244,6 +245,7 @@ def compute_text_overlay_version(
             "text_overlay_v2_enabled": bool(getattr(settings, "text_overlay_v2_enabled", False)),
             "style_sets_version": STYLE_SETS_VERSION,
             "glossary_hash": glossary_hash(),
+            "craft_rules_hash": craft_rules_hash(),
         }
 
     prompt_hash = _sha256_files(prompt_paths)
@@ -553,6 +555,8 @@ def set_cached_recipe(
     )
     try:
         payload = dataclasses.asdict(recipe)
+        if not payload.get("craft"):
+            payload.pop("craft", None)
         r.setex(key, CACHE_TTL_S, json.dumps(payload))
     except Exception as exc:
         log.warning("template_cache_set_failed", key=key, error=str(exc))

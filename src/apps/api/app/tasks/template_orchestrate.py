@@ -3876,6 +3876,93 @@ def _stamp_transition_ask(steps: list, job_id: str | None) -> None:
             slot["transition_creator_asked"] = True
 
 
+def _job_template_authored(job_id: str | None) -> bool:
+    """Standalone template jobs keep recipe-authored ramps and flash-white."""
+    if not job_id:
+        return False
+    raw_id = str(job_id).split("#", 1)[0]
+    try:
+        job_uuid = uuid.UUID(raw_id)
+    except (ValueError, TypeError, AttributeError):
+        return False
+    try:
+        with _sync_session() as db:
+            job = db.get(Job, job_uuid)
+            if job is None:
+                return False
+            candidates = job.all_candidates or {}
+            if candidates.get("creator_strategy"):
+                return False
+            return bool(job.template_id) and (job.job_type or "") == "template"
+    except Exception:
+        log.warning("craft_template_lookup_failed", job_id=raw_id)
+        return False
+
+
+def _job_speed_creator_asked(job_id: str | None) -> bool:
+    if not job_id:
+        return False
+    raw_id = str(job_id).split("#", 1)[0]
+    try:
+        job_uuid = uuid.UUID(raw_id)
+    except (ValueError, TypeError, AttributeError):
+        return False
+    try:
+        with _sync_session() as db:
+            job = db.get(Job, job_uuid)
+            candidates = (job.all_candidates or {}) if job is not None else {}
+    except Exception:
+        log.warning("craft_speed_ask_lookup_failed", job_id=raw_id)
+        return False
+    if candidates.get("speed_creator_asked") is True:
+        return True
+    strategy = candidates.get("creator_strategy")
+    if isinstance(strategy, dict) and (
+        strategy.get("speed_creator_asked") is True or strategy.get("clip_speeds")
+    ):
+        return True
+    return False
+
+
+def _apply_craft_effect_gates(
+    steps: list,
+    interstitials: list | None,
+    job_id: str | None,
+) -> list | None:
+    """Coerce unasked ramps and flash-white after the transition-ask stamp."""
+    from app.pipeline.craft_rules import craft_active  # noqa: PLC0415
+    from app.pipeline.transitions import (  # noqa: PLC0415
+        coerce_flash_interstitial,
+        coerce_slot_speed,
+    )
+
+    if not craft_active():
+        return interstitials
+    template_authored = _job_template_authored(job_id)
+    creator_speed = _job_speed_creator_asked(job_id)
+    creator_transition = _job_transition_creator_asked(job_id)
+    for step in steps:
+        slot = getattr(step, "slot", None)
+        if isinstance(slot, dict):
+            coerce_slot_speed(
+                slot,
+                creator_asked_speed=creator_speed or bool(slot.get("speed_creator_asked")),
+                template_authored=template_authored,
+            )
+    if not interstitials:
+        return interstitials
+    kept: list = []
+    for inter in interstitials:
+        gated = coerce_flash_interstitial(
+            inter if isinstance(inter, dict) else None,
+            creator_asked=creator_transition,
+            template_authored=template_authored,
+        )
+        if gated is not None:
+            kept.append(inter if gated is inter else gated)
+    return kept
+
+
 def _assemble_clips(
     steps: list,
     clip_id_to_local: dict[str, str],
@@ -3941,6 +4028,7 @@ def _assemble_clips(
         log.info("subject_resolved", subject=subject, source="user")
 
     _stamp_transition_ask(steps, job_id)
+    interstitials = _apply_craft_effect_gates(steps, interstitials, job_id)
 
     # Build lookup of interstitials by after_slot position
     interstitial_map: dict[int, dict] = {}

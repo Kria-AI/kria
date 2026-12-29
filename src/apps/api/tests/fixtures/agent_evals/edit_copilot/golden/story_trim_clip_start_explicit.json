@@ -42,5 +42,5 @@
     "source": "hand_authored_golden",
     "case": "explicit clip language uses segment-relative trim, not set_clip_in"
   },
-  "prompt_sha": "871e9d141ed49d4a"
+  "prompt_sha": "5ec29f9309ae7377"
 }

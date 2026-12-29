@@ -30,7 +30,8 @@ from app.pipeline.prompt_loader import load_prompt
 # v8: the format's design-glossary skill is appended to the rendered prompt.
 # v8 on main (KRI-1848) counts clips as the screen plays them.
 # v9 combines the glossary skill with that clip count.
-EDIT_DIRECTOR_PROMPT_VERSION = "2026-12-20-v9"
+# v10 appends the format craft transition block and drops unasked flash.
+EDIT_DIRECTOR_PROMPT_VERSION = "2026-12-29-v10"
 
 SuggestionCategory = Literal["hook_pacing", "text", "audio", "effect", "transition"]
 SuggestionApplyMode = Literal["instant", "omni_async", "server_async"]
@@ -199,6 +200,19 @@ class EditDirectorAgent(Agent[EditDirectorInput, EditDirectorOutput]):
 
         if glossary_available():
             prompt += "\n\n" + load_skill(skill_for_context(input.variant_snapshot))
+        from app.pipeline.craft_rules import (  # noqa: PLC0415
+            craft_format_for_context,
+            craft_prompt_suffix,
+            restore_base_prompt,
+        )
+
+        prompt = restore_base_prompt(prompt, kind="edit_director")
+        craft = craft_prompt_suffix(
+            ("transition",),
+            craft_format_for_context(input.variant_snapshot),
+        )
+        if craft:
+            prompt += "\n\n" + craft
         return prompt
 
     def parse(self, raw_text: str, input: EditDirectorInput) -> EditDirectorOutput:  # noqa: A002

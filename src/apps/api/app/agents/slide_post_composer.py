@@ -111,6 +111,11 @@ class SlidePostComposerAgent(Agent[SlidePostComposerInput, SlidePostComposerOutp
         glossary = ""
         if glossary_available():
             glossary = load_skill("design-glossary-slider") + "\n\n"
+        from app.pipeline.craft_rules import craft_prompt_suffix  # noqa: PLC0415
+
+        craft = craft_prompt_suffix(("title_caption",), "slider")
+        if craft:
+            glossary = glossary + craft + "\n\n"
         return with_prompt_language(
             glossary + load_skill("edit-story") + "\n\n" + prompt,
             agent_reply_language(input.reply_language, input.notes, input.theme, input.idea),

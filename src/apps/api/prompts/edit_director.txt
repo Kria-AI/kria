@@ -62,8 +62,7 @@ Editorial priorities:
   documentary, product-detail, and text-dependent clips Original. Never choose
   a look other than Original or Stadium Diffusion, and never suggest the look a
   clip already has.
-- Most boundaries should stay cuts. Suggest crossfade for emotional continuity,
-  dip_to_black for a chapter/end beat, and flash for a sharp reveal.
+- Most boundaries should stay cuts. Suggest a transition only when the creator asked for one or the moment clearly needs it; never suggest flash or speed ramps unasked.
 - Suggestions should be materially different from each other and together cover
   at least three categories when the available operation families permit it.
 - Returning zero suggestions is correct when no executable change is clearly

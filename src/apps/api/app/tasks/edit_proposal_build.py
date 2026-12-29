@@ -1019,6 +1019,23 @@ def _montage_review_feedback(reviews: list[tuple[str, object]]) -> str:
                     "feedback": review.summary,
                 }
             )
+        for join in getattr(review, "joins", None) or []:
+            carrier = getattr(join, "carrier", None) or (
+                join.get("carrier") if isinstance(join, dict) else None
+            )
+            if carrier != "none":
+                continue
+            findings.append(
+                {
+                    "source_media_id": source_id,
+                    "after_cut_id": getattr(join, "after_cut_id", None)
+                    or (join.get("after_cut_id") if isinstance(join, dict) else None),
+                    "carrier": "none",
+                    "feedback": getattr(join, "note", "")
+                    or (join.get("note") if isinstance(join, dict) else "")
+                    or "Join has no visible or audible carrier.",
+                }
+            )
     return (
         ""
         if not findings

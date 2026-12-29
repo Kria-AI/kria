@@ -145,6 +145,16 @@ class TemplateRecipe:
             "app.pipeline.glossary", fromlist=["glossary_stamp"]
         ).glossary_stamp()
     )
+    # Receipt-only craft stamp. Empty when craft_rules_mode is off.
+    craft: dict = field(
+        default_factory=lambda: (
+            __import__(
+                "app.pipeline.craft_rules", fromlist=["craft_stamp", "craft_active"]
+            ).craft_stamp()
+            if __import__("app.pipeline.craft_rules", fromlist=["craft_active"]).craft_active()
+            else {}
+        )
+    )
     # Floor for slot count — when set, consolidate_slots will not merge below
     # this count (snappier pacing for templates that want all the cuts).
     min_slots: int = 0
@@ -780,7 +790,7 @@ def analyze_template(
         ),
     )
 
-    return TemplateRecipe(
+    recipe = TemplateRecipe(
         shot_count=out.shot_count,
         total_duration_s=out.total_duration_s,
         hook_duration_s=out.hook_duration_s,
@@ -799,7 +809,22 @@ def analyze_template(
         has_voiceover=out.has_voiceover,
         has_permanent_letterbox=out.has_permanent_letterbox,
         glossary=__import__("app.pipeline.glossary", fromlist=["glossary_stamp"]).glossary_stamp(),
+        craft=(
+            __import__("app.pipeline.craft_rules", fromlist=["craft_stamp"]).craft_stamp()
+            if __import__("app.pipeline.craft_rules", fromlist=["craft_active"]).craft_active()
+            else {}
+        ),
     )
+    if recipe.craft:
+        from app.pipeline.craft_validators import (  # noqa: PLC0415
+            attach_craft_receipt,
+            timeline_from_recipe,
+        )
+
+        stamped = {"craft": recipe.craft}
+        attach_craft_receipt(stamped, timeline_from_recipe(recipe))
+        recipe.craft = stamped["craft"]
+    return recipe
 
 
 # ── Validation constants ─────────────────────────────────────────────────────

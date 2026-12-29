@@ -104,11 +104,22 @@ MAIN_CREATOR_PROMPT_SOURCES = (
     "app/agents/skills/grounded-hook/SKILL.md",
     "app/agents/skills/meaningful-moment/SKILL.md",
     "assets/glossary/glossary.json",
+    "assets/glossary/craft_rules.json",
     "app/agents/skills/design-glossary-montage/SKILL.md",
     "app/agents/skills/design-glossary-lipsync/SKILL.md",
     "app/agents/skills/design-glossary-voiceover/SKILL.md",
     "app/agents/skills/design-glossary-talk-to-camera/SKILL.md",
     "app/agents/skills/design-glossary-slider/SKILL.md",
+    "app/agents/craft_blocks/cut_pacing/montage.md",
+    "app/agents/craft_blocks/cut_pacing/lipsync.md",
+    "app/agents/craft_blocks/cut_pacing/voiceover.md",
+    "app/agents/craft_blocks/cut_pacing/talk_to_camera.md",
+    "app/agents/craft_blocks/cut_pacing/slider.md",
+    "app/agents/craft_blocks/title_caption/montage.md",
+    "app/agents/craft_blocks/title_caption/lipsync.md",
+    "app/agents/craft_blocks/title_caption/voiceover.md",
+    "app/agents/craft_blocks/title_caption/talk_to_camera.md",
+    "app/agents/craft_blocks/title_caption/slider.md",
     "prompts/main_creator.txt",
     "prompts/main_creator_split_screen.txt",
     "prompts/main_creator_turn.txt",
@@ -2037,11 +2048,19 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
             user_message=input.user_message,
             creative_copy_state=json.dumps(input.creative_copy_state, ensure_ascii=False),
         )
+        from app.pipeline.craft_rules import (  # noqa: PLC0415
+            craft_format_for_context,
+            craft_prompt_suffix,
+        )
         from app.pipeline.glossary import glossary_available, skill_for_context  # noqa: PLC0415
 
         glossary = ""
         if glossary_available():
             glossary = load_skill(skill_for_context(manifest=input.capability_manifest)) + "\n\n"
+        craft_fmt = craft_format_for_context(manifest=input.capability_manifest)
+        craft = craft_prompt_suffix(("cut_pacing", "title_caption"), craft_fmt)
+        if craft:
+            glossary = glossary + craft + "\n\n"
         prompt = (
             glossary
             + load_skill("edit-story")
