@@ -177,15 +177,26 @@ enum NativeEditorInteraction {
         return 0
     }
 
-    /// Converts a per-tick auto-scroll velocity into a clock delta (seconds).
-    /// `elapsed` is clamped to one 30fps frame so a main-thread hitch (a
-    /// debugger pause, a heavy render) can never jump the timeline in a
-    /// single tick.
-    static func edgeAutoScrollStep(velocity: CGFloat, elapsed: TimeInterval, pixelsPerSecond: CGFloat) -> TimeInterval {
+    /// The clock delta (seconds) of one auto-scroll tick. A tick lasts as long as the app takes to redraw, so the
+    /// delta comes from the time that really passed. Until KRI-1940 that time was capped at one 30 fps frame, and
+    /// every slower device scrolled slowly. The cap is on the distance: one tick never moves more than a quarter of
+    /// the visible timeline, so a stall (a debugger pause, a heavy render) cannot carry the creator away from what
+    /// she was looking at.
+    static func edgeAutoScrollStep(velocity: CGFloat, elapsed: TimeInterval, pixelsPerSecond: CGFloat, viewportWidth: CGFloat) -> TimeInterval {
         guard velocity.isFinite, elapsed.isFinite, elapsed > 0,
-              pixelsPerSecond.isFinite, pixelsPerSecond > 0 else { return 0 }
-        let bounded = min(elapsed, 1.0 / 30.0)
-        return TimeInterval(velocity * bounded) / TimeInterval(pixelsPerSecond)
+              pixelsPerSecond.isFinite, pixelsPerSecond > 0, viewportWidth.isFinite, viewportWidth > 0 else { return 0 }
+        let limit = viewportWidth / 4
+        return TimeInterval(min(max(velocity * elapsed, -limit), limit)) / TimeInterval(pixelsPerSecond)
+    }
+
+    /// Where the clock belongs after an auto-scroll tick moved it from `before` to `after` and the dragged edge from
+    /// `previousEdge` to `edge`. An edge that stopped short (the footage ran out, the block reached the video's end)
+    /// stops the clock with it, so the edge stays under the finger. An edge that did not move at all is pinned.
+    static func edgeAutoScrollClock(before: TimeInterval, after: TimeInterval, previousEdge: TimeInterval?, edge: TimeInterval) -> TimeInterval {
+        guard let previousEdge else { return after }
+        let moved = edge - previousEdge, step = after - before
+        if abs(moved) < 0.0005 { return before }
+        return moved.sign == step.sign && abs(moved) < abs(step) ? before + moved : after
     }
 
     /// Expands a visual region without moving its center until both dimensions

@@ -22,13 +22,12 @@ The server could see both at that moment and said nothing.
   the same moment is either seen by the Save or placed on the new video.
 - **The phone answers it without asking the creator.** `NativeEditorSession.save` reads the draft (again after 1 and 3 s when a
   read is lost), puts it under the creator's own edits with the merge the Editor always uses, and sends the Save again.
+  If any read after the tap on Save replaced one of the creator's edits, the Save remembers it and waits, even when a later
+  recovery read finds the draft already applied, or when it was still waiting for a clip being added.
 - **When no read gets through, nothing is saved.** The edits stay and Save says so. Before, it reported "Saved" on a video
   without the scene. This also holds when the chat cannot be read any more: the runtime is switched off, or the project was
   started over or deleted elsewhere. Every later Save asks the chat again. When no chat edit waits, the server takes the Save
   although the chat cannot be read.
-- **An edit the chat replaces is never saved over.** From the tap on, the Save remembers that one of the creator's own edits was
-  replaced, whichever read did it: its own, or one that got in while it waited to read again or for a clip still being added. It
-  then ends without a new video, and the creator has the notice and Undo.
 - **What was read belongs to one cut.** When the chat moves an open Editor to another cut of the same video, that cut starts with
   its chat edit unread, and the Editor reads and shows it right after the move. A draft of another cut never counts for the cut
   on screen.
@@ -75,7 +74,7 @@ this change in the same test:
 | 19 | and the read of that cut's edit does not get through | refused once, read, saved with the scene | saved without the scene |
 | 20 | after a draft of another cut arrived while text was being typed | it does not count for this cut: its own scene is not left out | saved without the scene |
 | 21 | and only the read after the refusal shows that the chat is on another cut | nothing is saved; the other cut is shown with its scene and the creator's title, and the next Save has both | the other cut saved without its scene |
-| 22 | and its first read fails, and another read replaces one of the creator's edits before the next try | not saved over their head, as 12 | the video with the chat's edit, over the creator's |
+| 22 | the recovery read fails once, and while it waits a background sync applies a chat edit that replaces one of the creator's | not saved over their head: notice, one Undo away | saved over the replaced edit |
 | 23 | while a clip is still being added, and the chat's edit replaces one of the creator's meanwhile | the same, before any request | as 22 |
 | 24 | again after 12, 22 or 23, with or without Undo; or for the first time after the notice | saved as the creator sees it, in one request | saved |
 
@@ -86,9 +85,10 @@ chat was switched off, and the server takes that for an old app.
 chat's edit in it. 20 was right in the PR already; its test keeps it so. Each of the four tests runs twice: for another cut, and
 for another item whose cut has the same name.
 
-22 to 24 came with its third review. The Save looked only at what its own read had replaced. While it waits to read again nothing
-keeps other reads out, and after one of those its own read finds nothing new. 9 and 10 of the server's table were asked for there
-too: the locks were already right, and no test had raced them.
+22 came with Gatekeeper's review. Recovery returned `.replaced` only when its own sync did; a background sync during the retry
+wait could apply the replacement, the next recovery sync then returned `.settled`, and the Save went out. 23 is the same gap one
+step earlier, before the first request. 9 and 10 of the server's table answer a note of that review: the locks were already right,
+and no test had raced them.
 
 The whole journey, real chat and Editor with a scripted server:
 `PlacedSceneOpenUITests.testASaveBeforeTheSceneIsReadStillHasIt`. The Editor opens with no connection for the chat's edit. The
@@ -106,10 +106,13 @@ placed it. Back to the chat and Open again: the scene is there.
 - With the first review fix only, the three tests for 19 and 21 fail: the other cut is saved without its scene, and the Save names
   a draft (`.read(9)`) that was never shown. The one for 20 passes. It is the same for another cut and for another item. With the
   second fix they pass.
-- With the second review fix only, the tests for 22 and 23 fail, in all four cases of 22 (a clip cut shorter or a card moved,
-  with and without Undo): two Saves go out, the second over the creator's edit. The other 26 pass, the one for 24 among them. With
-  the third fix `UnreadChatEditSaveTests` (28) and `PlacedCardTests` (15) pass 5 times each. Once each: 19 unit classes around the
-  Editor's Save (NEARUNIT tests) and `PlacedSceneOpenUITests` (2), 0 failed.
+- With the second review fix only, the test for 22 fails: after a failed recovery read, a background sync replaces the creator's
+  edit, and the Save goes out (`generation` 2 instead of 1, for both the overlay move and the clip trim). With that replacement
+  remembered for the whole Save attempt, it waits. On `0c0229060` (iPhone simulator, iOS 27.2): `UnreadChatEditSaveTests` 25
+  passed, 0 failed; the new test failed without the fix and passed again once the fix was restored.
+- On `a9e8d64fb`, which has the fix for 22, the test for 23 fails: the replacement comes before the attempt counts as begun, and
+  the Save goes out over it. With the flag kept from the tap on, `UnreadChatEditSaveTests` (28) and `PlacedCardTests` (15) pass 5
+  times each. Once each: 19 unit classes around the Editor's Save (NEARUNIT tests) and `PlacedSceneOpenUITests` (2), 0 failed.
 - 9 and 10 of the server's table fail when the Save checks before it takes its locks: the Save goes through without the clip, and
   the clip does not wait for the Save. With the check where it is they pass, 5 runs of 5.
 - Before the review fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5

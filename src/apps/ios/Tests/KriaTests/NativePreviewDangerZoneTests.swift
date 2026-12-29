@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Kria
 
@@ -9,6 +10,7 @@ import XCTest
 /// 4. Touching an edge counts as covered.
 /// 5. Rotation or scale carries the footprint into the column while its centre stays clear, and is missed.
 /// 6. The fractions are read in points, so a smaller preview warns in different places.
+/// 7. The message sits on a guide line or on the object being dragged, so neither can be seen (KRI-1953).
 final class NativePreviewDangerZoneTests: XCTestCase {
     private let canvas = CGSize(width: 1000, height: 2000)
 
@@ -101,5 +103,51 @@ final class NativePreviewDangerZoneTests: XCTestCase {
             XCTAssertEqual(edges(lowered), [.right], "x 0.65-0.85 beside the buttons at \(size)")
             XCTAssertEqual(edges(raised), [], "x 0.69-0.89 above the buttons at \(size)")
         }
+    }
+
+    /// KRI-1953: the preview is about 128 pt wide with a panel open and 190 pt without, so the warning wraps. Draws the real guide and finds the message
+    /// by its dark box, for a title across the bottom line, one across the top line, and one in the button column.
+    @MainActor func testMessageHidesNeitherTheGuideLinesNorTheDraggedObject() throws {
+        let titles: [(String, CGRect)] = [
+            ("bottom", CGRect(x: 0.2, y: 0.80, width: 0.55, height: 0.14)),
+            ("top", CGRect(x: 0.2, y: 0.08, width: 0.6, height: 0.14)),
+            ("buttons", CGRect(x: 0.35, y: 0.55, width: 0.6, height: 0.10)),
+        ]
+        for size in [CGSize(width: 128, height: 228), CGSize(width: 190, height: 338), CGSize(width: 338, height: 190)] {
+            for type in [DynamicTypeSize.large, .xxxLarge] where size.height > size.width || type == .large {
+                for (name, fraction) in titles {
+                    let title = CGRect(x: fraction.minX * size.width, y: fraction.minY * size.height,
+                                       width: fraction.width * size.width, height: fraction.height * size.height)
+                    let edges = NativePreviewDangerZones.overlaps(frame: title, rotation: 0, canvas: size)
+                    XCTAssertFalse(edges.isEmpty, name)
+                    let guide = NativePreviewDangerGuide(canvas: size, edges: edges, objectMidY: title.midY)
+                    let message = try darkBox(of: guide.background(Color.white).environment(\.dynamicTypeSize, type), size: size)
+                    let label = "\(name) at \(size), \(type): \(message)"
+                    XCTAssertTrue(NativePreviewDangerZones.safeRect(in: size).insetBy(dx: 1, dy: 1).contains(message), label)
+                    XCTAssertFalse(NativePreviewDangerZones.buttonColumn(in: size).insetBy(dx: -1, dy: -1).intersects(message), label)
+                    XCTAssertFalse(title.intersects(message), label)
+                    XCTAssertLessThan(message.height, size.height * 0.27, "small beside the picture: \(label)")
+                }
+            }
+        }
+    }
+
+    @MainActor private func darkBox(of view: some View, size: CGSize) throws -> CGRect {
+        let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 255, count: width * height)
+        let context = try XCTUnwrap(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var box = CGRect.null
+        for y in 0..<height {
+            for x in 0..<width where pixels[y * width + x] < 90 {
+                box = box.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        XCTAssertFalse(box.isNull, "The message must be drawn")
+        return box
     }
 }

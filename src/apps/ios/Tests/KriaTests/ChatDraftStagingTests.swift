@@ -1096,6 +1096,57 @@ final class ChatDraftStagingTests: XCTestCase {
         XCTAssertEqual(session.dirtySections, [.mix])
     }
 
+    /// With KRI-1925: the chat moves captions that have a saved height, then the correction puts the height back and only
+    /// recolours the title. A guided video stores its caption look, so there the head's height equals the saved one and the
+    /// lane counts as put back. A Talking video does not store it, so there the lane is staged again at the old height.
+    func testACorrectionThatPutsTheCaptionHeightBackAndRecolorsTheTitleDoesNotBringTheUndoneHeightBack() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/KRI1925CaptionHeights.json")
+        let fixture = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
+        let answers = try XCTUnwrap(fixture["saved"]?.objectValue)
+        let title = try XCTUnwrap(Self.variant()["text_elements"]?.arrayValue?.first?.objectValue)
+        let line: [String: JSONValue] = ["id": .string("line"), "text": .string("Spoken words"), "start_s": .number(0), "end_s": .number(2)]
+        let guidedLine = line.merging(["role": .string("generative_sequence"), "source_params": .object(["source": .string("caption_cue")])]) { $1 }
+        for kind in ["guided", "talking"] {
+            func texts(_ title: [String: JSONValue]) -> JSONValue { .array([.object(title)] + (kind == "guided" ? [.object(guidedLine)] : [])) }
+            var video = Self.variant().merging(try XCTUnwrap(answers[kind]?.objectValue)) { $1 }
+            video["resolved_archetype"] = .string(kind == "guided" ? "guided_story" : "subtitled")
+            video["render_destination"] = .string("device")
+            video["text_elements"] = texts(title)
+            if kind == "talking" { video["caption_cues"] = .array([.object(line)]) }
+            video["editor_capabilities"] = .object(["text_elements": .bool(true), "caption_cues": .object(["editable": .bool(true)]),
+                "caption_meta": .object(["editable": .bool(true)]), "caption_editor_style": .bool(true)])
+            func head(_ revision: Int, y: Double, title: [String: JSONValue]?, echo: String) -> DraftSnapshot {
+                var payload: [String: JSONValue] = ["base_generation": .string("g1"), "caption_meta": .object(["y_frac": .number(y)])]
+                if let title { payload["text_elements"] = texts(title) }
+                return Self.echoing(echo, DraftSnapshot(draftID: "c\(revision)", itemID: "item", variantKey: "initial", draftRevision: revision,
+                    snapshotHash: "c\(revision)", etag: "c\(revision)", baseJobID: Self.jobID, baseGenerationID: "g1",
+                    snapshot: ["kind": .string("editor"), "editor_payload": .object(payload)], canUndo: true, createdAt: .now))
+            }
+            let fake = EditorCommitSpy(draftSnapshot: Self.bootstrapSnapshot(), authoritativeVariant: video,
+                commitResponse: EditorCommitResponse(ok: true, generation: "g2",
+                    sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+                    revisionNumber: 4, revisionHash: "r4", expectedDuration: nil))
+            let session = NativeEditorSession()
+            await session.load(api: fake, threadID: UUID())
+            let first = try XCTUnwrap(session.exportEditorState())
+            fake.draftSnapshot = head(2, y: 0.6, title: nil, echo: first.clientStateID)
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(session.captionPosition(id: "line").y, 0.6, accuracy: 0.001, "\(kind): the chat moved the captions")
+
+            let sent = try XCTUnwrap(session.exportEditorState())
+            XCTAssertNotNil(sent.lanes.captionMeta, "\(kind): the state the correction is sent with holds the new height")
+            fake.draftSnapshot = head(4, y: 0.8, title: title.merging(["color": .string("#FF0000")]) { $1 }, echo: sent.clientStateID)
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(session.captionPosition(id: "line").y, 0.8, accuracy: 0.001, "\(kind): the undone height came back")
+            XCTAssertEqual(session.document.textElements.first { $0.id == "t1" }?.raw["color"], .string("#FF0000"), kind)
+            XCTAssertEqual(session.dirtySections, [.text], "\(kind): only the title differs from the saved video")
+            await session.save()
+            XCTAssertNotNil(fake.lastRequest?.textElements, kind)
+            XCTAssertNil(fake.lastRequest?.captionMeta, "\(kind): Save must not send the undone height")
+        }
+    }
+
     /// Every lane the correction puts back, not only the clips.
     func testACorrectionThatPutsSeveralLanesBackLeavesOnlyTheNewChange() async throws {
         let (session, fake) = try await shortenedByChat(music: 0.3)
@@ -2956,7 +3007,9 @@ extension ChatDraftStagingTests {
         let fixture = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
         let answers = try XCTUnwrap(fixture["saved"]?.objectValue)
         let cases = try XCTUnwrap(fixture["cases"]?.arrayValue).compactMap(\.objectValue)
-        XCTAssertEqual(cases.count, 2)
+        // KRI-1942: a later move, over an older height the unsaved draft already holds.
+        let later = try XCTUnwrap(fixture["later_moves"]?.arrayValue).compactMap(\.objectValue)
+        XCTAssertEqual([cases.count, later.count], [2, 4])
         // A guided video's captions are text rows. A Talking video has cues.
         let rows: [String: [String: JSONValue]] = [
             "guided": ["resolved_archetype": .string("guided_story"),
@@ -2965,7 +3018,7 @@ extension ChatDraftStagingTests {
             "talking": ["resolved_archetype": .string("subtitled"),
                 "caption_cues": .array([.object(["id": .string("line"), "text": .string("Spoken words"), "start_s": .number(0), "end_s": .number(2)])])],
         ]
-        for row in cases {
+        for row in cases + later {
             for (kind, captions) in rows {
                 let name = "\(kind), \(row["name"]?.stringValue ?? "")"
                 let y = try XCTUnwrap(row["shown_y"]?.numberValue), sent = try XCTUnwrap(row["sent"]?.objectValue)
@@ -2982,11 +3035,13 @@ extension ChatDraftStagingTests {
                 await session.load(api: fake, threadID: UUID())
                 XCTAssertEqual(session.captionPosition(id: "line").y, 0.8, accuracy: 0.001, "\(name): as saved")
 
-                fake.draftSnapshot = DraftSnapshot(draftID: "d2", itemID: "item", variantKey: "initial", draftRevision: 2, snapshotHash: "h2", etag: "e2",
-                    baseJobID: Self.jobID, baseGenerationID: "g1",
-                    snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": .string("g1"),
-                        "caption_meta": try XCTUnwrap(row["chat"])])], canUndo: true, createdAt: .now)
-                await session.synchronizePromptRevision()
+                for (step, meta) in [row["unsaved"], row["chat"]].compactMap({ $0?.objectValue }).enumerated() {
+                    fake.draftSnapshot = DraftSnapshot(draftID: "d\(step + 2)", itemID: "item", variantKey: "initial", draftRevision: step + 2,
+                        snapshotHash: "h\(step + 2)", etag: "e\(step + 2)", baseJobID: Self.jobID, baseGenerationID: "g1",
+                        snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": .string("g1"),
+                            "caption_meta": .object(meta)])], canUndo: true, createdAt: .now)
+                    await session.synchronizePromptRevision()
+                }
                 XCTAssertEqual(session.captionPosition(id: "line").y, y, accuracy: 0.001, "\(name): the open Editor moves them")
 
                 await session.save()
@@ -2994,14 +3049,14 @@ extension ChatDraftStagingTests {
 
                 let answer = try XCTUnwrap(row["reopened"]?.objectValue?[kind]?.objectValue)
                 let reopened = video.merging(answer) { $1 }.merging(["render_generation_id": .string("g2")]) { $1 }
-                let later = NativeEditorSession()
-                await later.load(api: EditorCommitSpy(draftSnapshot: DraftSnapshot(draftID: "d3", itemID: "item", variantKey: "initial",
-                    draftRevision: 3, snapshotHash: "h3", etag: "e3", baseJobID: Self.jobID, baseGenerationID: "g2",
+                let again = NativeEditorSession()
+                await again.load(api: EditorCommitSpy(draftSnapshot: DraftSnapshot(draftID: "d9", itemID: "item", variantKey: "initial",
+                    draftRevision: 9, snapshotHash: "h9", etag: "e9", baseJobID: Self.jobID, baseGenerationID: "g2",
                     snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": .string("g2"), "sections": .object([:])])],
                     canUndo: false, createdAt: .now), authoritativeVariant: reopened), threadID: UUID())
-                XCTAssertEqual(later.captionPosition(id: "line").y, y, accuracy: 0.001, "\(name): reopened")
-                XCTAssertEqual(later.document.captionMeta["appearance"], sent["appearance"], "\(name): reopened")
-                XCTAssertFalse(later.hasUnsavedChanges, name)
+                XCTAssertEqual(again.captionPosition(id: "line").y, y, accuracy: 0.001, "\(name): reopened")
+                XCTAssertEqual(again.document.captionMeta["appearance"], sent["appearance"], "\(name): reopened")
+                XCTAssertFalse(again.hasUnsavedChanges, name)
             }
         }
     }

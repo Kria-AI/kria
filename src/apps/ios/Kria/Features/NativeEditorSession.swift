@@ -1962,8 +1962,9 @@ enum EditorOpenIntent { case warm, open }
 
     /// Only an echoed, lifetime-scoped submitted state proves the chat's base. Without one the clean document is
     /// the base; the creator's edits and the chat's both land, the chat's winning any overlap.
+    /// True when the chat's edit replaced some of the creator's.
     private func mergeChatDraft(_ staged: (document: EditorDocument, sections: Set<EditorSection>),
-                                restored: Set<EditorSection>, submitted: SubmittedEditorState?, revision: Int) {
+                                restored: Set<EditorSection>, submitted: SubmittedEditorState?, revision: Int) -> Bool {
         let proven = submitted.flatMap {
             $0.identity == editorOperationIdentity && $0.owner == api?.mediaLibraryOwner && $0.clean == cleanDocument ? $0 : nil
         }
@@ -1985,7 +1986,7 @@ enum EditorOpenIntent { case warm, open }
         } else {
             needsSourceRetry = false
         }
-        applyConverged(ConvergeTarget(base: base, clean: cleanDocument, latest: latest, variant: previewVariant,
+        return applyConverged(ConvergeTarget(base: base, clean: cleanDocument, latest: latest, variant: previewVariant,
             destination: (jobID, variantKey, itemID), isNewVersion: false, forcePreview: needsSourceRetry,
             stagedSections: staged.sections, stagedRevision: revision))
     }
@@ -2007,6 +2008,10 @@ enum EditorOpenIntent { case warm, open }
     private var editorLoadEpoch: UInt64 = 0
     var editorLifetimeID: UInt64 { editorLoadEpoch }
     private var activeSaveAttemptID: UUID?
+    /// A sync replaced some of the creator's edits after Save was tapped, whichever read applied it. Recovery that later
+    /// finds the draft already applied must still wait, and so must a Save that first waits for a clip being added, or it
+    /// would go out over the creator's edit (KRI-1932).
+    private var saveAttemptReplacedCreatorEdits = false
     private struct AdmittedPreview {
         let ticket: NativeEditorPreviewWork
         let player: AVPlayer
@@ -2106,6 +2111,8 @@ enum EditorOpenIntent { case warm, open }
     var previewShowsCurrentEdit: Bool {
         previewPresentationActive && admittedPreview?.ticket == currentPreviewWork && player?.currentItem === admittedPreview?.item
     }
+    /// Whether `previewShowsCurrentEdit` can turn true here: the chat's Visuals sheet shows the preview without tracking it.
+    var tracksPreviewRedraw: Bool { previewPresentationActive }
     /// Paused, and the picture on screen is the exact one drawn for the last position asked for, for the edit as it is now.
     /// The clock is at a new position before its picture is; until then an earlier picture stays (KRI-1910).
     var previewShowsLastSeek: Bool {
@@ -3708,6 +3715,8 @@ enum EditorOpenIntent { case warm, open }
     private enum PromptSyncOutcome {
         /// The chat's edit was read, and its answer was used or brings nothing new.
         case settled
+        /// The answer was used, and it replaced some of the creator's own edits. Undo restores them.
+        case replaced
         /// There was nothing to read: no video or chat is loaded, or this session has stopped reading.
         case notRead
         /// The chat's edit belongs to another video of this project, which loads on its own (`adoptLatestJob`).
@@ -3747,7 +3756,7 @@ enum EditorOpenIntent { case warm, open }
             if outcome == .otherCut, editorOperationIdentity.loadEpoch == shown.loadEpoch { shown = editorOperationIdentity }
             guard editorOperationIdentity == shown, api?.mediaLibraryOwner == owner else { return .superseded }
             switch outcome {
-            case .settled, .notRead, .moved, .superseded, .failed: return answer(outcome)
+            case .settled, .replaced, .notRead, .moved, .superseded, .failed: return answer(outcome)
             case .deferred: break
             case .otherCut:
                 guard !Task.isCancelled else { break }
@@ -3800,7 +3809,7 @@ enum EditorOpenIntent { case warm, open }
             var outcome: PromptSyncOutcome?
             Task { outcome = await synchronizePromptRevision(identity: identity, owner: owner) }
             if let answer = await answer(orWaitUntil: { outcome != nil }) { return answer }
-            if case .settled = outcome { return .absent }
+            if outcome == .settled || outcome == .replaced { return .absent }
         }
         return .unread
     }
@@ -3924,8 +3933,7 @@ enum EditorOpenIntent { case warm, open }
             }
             if let staged, sameTarget, variantUnchanged(variant), pendingText == nil, transactionBaseline == nil, !isTimingGestureActive, !isSaving {
                 let submitted = snapshot.snapshot["client_state_id"]?.stringValue.flatMap { submittedEditorStates[$0] }
-                mergeChatDraft(staged, restored: restored, submitted: submitted, revision: snapshot.draftRevision)
-                return .settled
+                return mergeChatDraft(staged, restored: restored, submitted: submitted, revision: snapshot.draftRevision) ? .replaced : .settled
             }
             let onlyChatStaged = hasOnlyChatStagedChanges
             if onlyChatStaged, staged == nil, sameTarget, variantUnchanged(variant) { return .settled }
@@ -3950,11 +3958,11 @@ enum EditorOpenIntent { case warm, open }
                 if let staged {
                     for section in staged.sections { copy(section, from: staged.document, into: &latest) }
                 }
-                applyConverged(ConvergeTarget(base: cleanDocument, clean: nextDocument, latest: latest, variant: variant,
+                let replaced = applyConverged(ConvergeTarget(base: cleanDocument, clean: nextDocument, latest: latest, variant: variant,
                     destination: (nextJobID, nextVariantKey, snapshot.itemID), forcePreview: !sameTarget,
                     stagedSections: staged?.sections ?? [], stagedRevision: staged == nil ? nil : snapshot.draftRevision))
                 if conversationRuntimeVersion == 2, !sameTarget { return .otherCut }
-                return .settled
+                return replaced ? .replaced : .settled
             }
             if onlyChatStaged, sameTarget, staged == nil {
                 // A newer render with no fresh head under the AI's staged edit: replay that edit on it rather than
@@ -6408,6 +6416,8 @@ enum EditorOpenIntent { case warm, open }
             sourcePreviewUpdateDeferred = true
             return
         }
+        // UI tests: only the redraw that follows a gesture waits, so the next edit is redrawn at once.
+        let redrawDelay = sourcePreviewUpdateDeferred ? Self.uiTestingRedrawDelay : .zero
         sourcePreviewUpdateDeferred = false
         // From the edit (or the end of its gesture) to the first admitted frame that shows it.
         Perf.begin("editor.edit.toFrame")
@@ -6427,12 +6437,21 @@ enum EditorOpenIntent { case warm, open }
             } else {
                 await Task.yield()
             }
+            if redrawDelay > .zero { try? await Task.sleep(for: redrawDelay) }
             guard !Task.isCancelled else { return }
             await self?.rebuildSourcePreview(sequence: sequence)
         }
     }
 
     static let previewCoalesceMilliseconds = 80
+
+    /// How long the preview waits before it redraws a finished gesture; zero outside `-ui-testing-editor-slow-redraw`.
+    static let uiTestingRedrawDelay: Duration = {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-slow-redraw") { return .seconds(30) }
+        #endif
+        return .zero
+    }()
 
     private func rebuildSourcePreview(sequence: Int) async {
         guard let compiler = sourceCompiler, var sources = resolvedSources else { return }
@@ -12574,8 +12593,8 @@ enum EditorOpenIntent { case warm, open }
     private func save(retrying retrySections: Set<EditorSection>) async {
         if isLoadingEditor, retrySections.isEmpty, hasUnsavedChanges { saveRequestedDuringLoad = true; return }
         guard !isSaving, activeSaveAttemptID == nil, finishingUploadCount == 0 else { return }
-        editsReplacedSinceSave = false
-        guard await finishPendingAddsBeforeSave(), !isSaving, activeSaveAttemptID == nil, !editsReplacedSinceSave else { return }
+        saveAttemptReplacedCreatorEdits = false
+        guard await finishPendingAddsBeforeSave(), !isSaving, activeSaveAttemptID == nil, !saveAttemptReplacedCreatorEdits else { return }
         let attemptID = UUID()
         let identity = editorOperationIdentity
         activeSaveAttemptID = attemptID
@@ -12624,8 +12643,10 @@ enum EditorOpenIntent { case warm, open }
                 }
                 // The newest version may already contain everything the creator changed.
                 guard hasUnsavedChanges || !retrySections.isEmpty else { saveState = .saved; return }
-                // Resending now would drop the Undo step that restores what was replaced.
-                if editsReplacedSinceSave { saveState = .idle; return }
+                // Resending now would drop the Undo step that restores what the latest version replaced.
+                // A background sync can apply that replacement while recovery waits, so the attempt remembers it too.
+                if case .replaced = reload { saveState = .idle; return }
+                if saveAttemptReplacedCreatorEdits { saveState = .idle; return }
             case .superseded:
                 return
             case .deferred:
@@ -12929,9 +12950,6 @@ enum EditorOpenIntent { case warm, open }
         case unreadChatEdit
     }
     private var saveRefusal: SaveRefusal?
-    /// Some of the creator's own edits were replaced after Save was tapped, whichever read did it: the Save's own, or one that
-    /// got in while the Save waited. The Save then ends without a new video, and the creator decides.
-    private var editsReplacedSinceSave = false
 
     /// The chat told the creator its edit is in, so a Save without it would lose it for good: the new video leaves that draft
     /// behind. Read it and put it under the creator's own edits. A read that did not get through is tried again for as long
@@ -12949,8 +12967,10 @@ enum EditorOpenIntent { case warm, open }
                 try? await Task.sleep(for: .milliseconds(50))
             }
             guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
+            if saveAttemptReplacedCreatorEdits { return .replaced }
             let outcome = await synchronizePromptRevision(identity: identity, owner: owner)
             guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
+            if saveAttemptReplacedCreatorEdits || outcome == .replaced { return .replaced }
             if chatDraftRead != sent { return .reloaded }
             // A chat that cannot be read any more has a final answer: nothing is saved without its edit.
             if outcome == .moved || promptSyncStopped || Task.isCancelled { break }
@@ -13286,7 +13306,7 @@ enum EditorOpenIntent { case warm, open }
             showConvergeNotice(replaced: converged.replacedCreatorEdits, canUndo: pushedUndo)
         }
         let replaced = creatorReplayed && converged.replacedCreatorEdits
-        if replaced { editsReplacedSinceSave = true }
+        if replaced { saveAttemptReplacedCreatorEdits = true }
         return replaced
     }
 
