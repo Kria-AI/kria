@@ -887,18 +887,23 @@ private struct CreationWorkspaceView: View {
         )
     }
 
-    /// Failure IDs whose chat-strip tile is already showing Retry. A record that offers Retry but is not
-    /// on the strip still needs the banner button.
+    /// Failure IDs whose chat-strip tile is the Retry for a clip that never reached the server.
+    /// A batch whose uploads already started keeps the banner Retry, and one tap resends every failed clip.
+    /// A record that offers Retry but is not on the strip still needs the banner button.
     private var stripTileRetryIDs: Set<UUID> {
         var ids = Set<UUID>()
         for row in timelineRows where row.isFile {
             guard let item = mediaStripItem(row), item.retry != nil, case .failed = item.phase else { continue }
-            if case .pendingUpload(let recordID) = row.entry.content {
-                ids.insert(recordID)
-            } else if case .photo = row.entry.content, row.entry.id.hasPrefix("upload-"),
-                      let recordID = UUID(uuidString: String(row.entry.id.dropFirst("upload-".count))) {
-                ids.insert(recordID)
+            let recordID: UUID?
+            if case .pendingUpload(let id) = row.entry.content {
+                recordID = id
+            } else if case .photo = row.entry.content, row.entry.id.hasPrefix("upload-") {
+                recordID = UUID(uuidString: String(row.entry.id.dropFirst("upload-".count)))
+            } else {
+                recordID = nil
             }
+            guard let recordID, uploadRecords.first(where: { $0.id == recordID })?.mediaID == nil else { continue }
+            ids.insert(recordID)
         }
         return ids
     }

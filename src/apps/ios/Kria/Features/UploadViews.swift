@@ -937,6 +937,7 @@ struct LibraryPhotosPickerSheet: View {
     @State private var showsSystemFallback = false
     @State private var galleryReload = 0
     @State private var limitedLibraryObserver = LimitedLibraryReloadObserver()
+    @State private var limitedLibraryChanges = LimitedLibraryChangeSource()
     @State private var segment = GallerySegment.photos
     /// What was ticked when the sheet opened: the baseline Cancel returns to and the primary counts against.
     @State private var opening: [PhotosPickerItem]?
@@ -1098,13 +1099,12 @@ struct LibraryPhotosPickerSheet: View {
 
     private func presentLimitedLibraryPicker() {
         #if DEBUG
-        // UI tests cannot drive the system limited-library picker. Seed one more allowed video
-        // after the tap, the same moment the real picker would close, and let the library
-        // observer reload the grid. Reloading at tap time would miss this later item.
+        // UI tests cannot drive the system limited-library picker. Add one video to Photos, then
+        // report the change through the same source the picker completion and library observer feed.
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-limited-library-adds") {
             Task {
                 await Self.seedOneMoreUITestVideo()
-                galleryReload += 1
+                limitedLibraryChanges.noteChange()
             }
             return
         }
@@ -1113,7 +1113,7 @@ struct LibraryPhotosPickerSheet: View {
         // The picker returns as soon as it is presented. Reload only after it closes, so newly
         // allowed items land in the same grid without dismissing the sheet.
         PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: controller) { _ in
-            Task { @MainActor in galleryReload += 1 }
+            Task { @MainActor in limitedLibraryChanges.noteChange() }
         }
     }
 
@@ -1128,13 +1128,15 @@ struct LibraryPhotosPickerSheet: View {
     #endif
 
     private func startLimitedLibraryObserver() {
-        limitedLibraryObserver.onChange = { galleryReload += 1 }
+        limitedLibraryChanges.onChange = { galleryReload += 1 }
+        limitedLibraryObserver.onChange = { limitedLibraryChanges.noteChange() }
         limitedLibraryObserver.start()
     }
 
     private func stopLimitedLibraryObserver() {
         limitedLibraryObserver.stop()
         limitedLibraryObserver.onChange = nil
+        limitedLibraryChanges.onChange = nil
     }
 
     private func openAppSettings() {
@@ -1148,6 +1150,13 @@ struct LibraryPhotosPickerSheet: View {
         while let presented = controller.presentedViewController { controller = presented }
         return controller
     }
+}
+
+/// One reload signal for the limited grid. The Photos observer and the limited-picker completion both feed it.
+@MainActor
+private final class LimitedLibraryChangeSource {
+    var onChange: (() -> Void)?
+    func noteChange() { onChange?() }
 }
 
 /// Reloads the limited-access grid after Photos finishes changing the allowed set.

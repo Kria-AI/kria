@@ -921,7 +921,9 @@ final class CreationUITests: XCTestCase {
     }
 
     /// Add more photos must reload the limited grid after the allowed set changes, without closing the sheet.
-    /// Failure mode: the grid reloads at tap time, so a photo allowed afterwards never appears.
+    /// The UI-test stand-in adds a video and reports it through the same library-change source the picker
+    /// completion and Photos observer feed. Failure mode: the grid reloads at tap time, so a photo allowed
+    /// afterwards never appears, or the reload skips that change source.
     func testLimitedPhotosAddMoreReloadsTheGridWithoutClosingTheSheet() {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .photos)

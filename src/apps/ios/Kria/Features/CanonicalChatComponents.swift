@@ -781,7 +781,7 @@ struct FootageStage: View {
     var dismissFailure: (UUID) -> Void = { _ in }
     /// Retries the upload behind a failure that can be retried (`cause.isRetryable`).
     var retryFailure: (UUID) -> Void = { _ in }
-    /// Failure IDs whose chat-strip tile is already showing Retry. The banner keeps its copy and drops its button for those.
+    /// Failure IDs whose tile is the Retry for a clip that never reached the server. The banner drops its button only when every failed clip is in this set.
     var tileRetryIDs: Set<UUID> = []
     /// Ready photos and videos in the PlanItemAsset Visuals pool.
     var visualCount = 0
@@ -887,12 +887,15 @@ struct FootageStage: View {
                 if failures.allSatisfy({ $0.cause == .outOfSpace }) {
                     storageFullNotice
                 } else {
-                    let bannerRetries = failures.filter { $0.cause.isRetryable && !tileRetryIDs.contains($0.id) }
+                    // Hide the banner Retry only when every failed clip lost the connection before upload and its tile can retry it.
+                    // A batch whose uploads already started keeps this Retry, and one tap resends every failed clip.
+                    let retryable = failures.filter(\.cause.isRetryable)
+                    let everyTileRetries = !retryable.isEmpty && retryable.allSatisfy { tileRetryIDs.contains($0.id) }
                     KriaNoticeCard(
                         tone: .failure, title: UploadFailureBanner.message(for: failures), message: UploadFailureBanner.detail(for: failures),
-                        action: bannerRetries.isEmpty
+                        action: retryable.isEmpty || everyTileRetries
                             ? nil
-                            : KriaNoticeAction(title: String(localized: "Retry")) { for failure in bannerRetries { retryFailure(failure.id) } },
+                            : KriaNoticeAction(title: String(localized: "Retry")) { for failure in retryable { retryFailure(failure.id) } },
                         link: KriaNoticeAction(title: String(localized: "Dismiss")) { failures.forEach { dismissFailure($0.id) } })
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("footage-upload-failures")
@@ -909,7 +912,8 @@ struct FootageStage: View {
     /// Chat-level Retry for a phone that had no room. Slate, not the red failure card, and Retry is outlined
     /// so "Let Kria cut…" stays the only Butter primary.
     private var storageFullNotice: some View {
-        let retryable = failures.filter { $0.cause.isRetryable && !tileRetryIDs.contains($0.id) }
+        let retryable = failures.filter(\.cause.isRetryable)
+        let everyTileRetries = !retryable.isEmpty && retryable.allSatisfy { tileRetryIDs.contains($0.id) }
         return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(UploadFailureBanner.message(for: failures)).kriaType(.button).foregroundStyle(KriaColor.ink)
@@ -918,7 +922,7 @@ struct FootageStage: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            if !retryable.isEmpty {
+            if !retryable.isEmpty && !everyTileRetries {
                 Button(String(localized: "Retry")) {
                     for failure in retryable { retryFailure(failure.id) }
                 }
