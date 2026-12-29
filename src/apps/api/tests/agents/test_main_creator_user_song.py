@@ -165,6 +165,11 @@ def test_prompt_without_a_song_preserves_base_under_editorial_skills(
     prompt = _render(_input().model_copy(update={"brief_enabled": brief}))
 
     glossary = load_skill("design-glossary-montage") + "\n\n"
+    from app.pipeline.craft_rules import craft_prompt_suffix
+
+    craft = craft_prompt_suffix(("cut_pacing", "title_caption"), "montage")
+    if craft:
+        glossary = glossary + craft + "\n\n"
     skills = (
         load_skill("edit-story")
         + "\n\n"
