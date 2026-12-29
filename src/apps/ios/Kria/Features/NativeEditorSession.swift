@@ -1797,15 +1797,16 @@ enum EditorOpenIntent { case warm, open }
     private var appliedChatDraftRevision: Int?
     /// The newest chat draft this editor has used for the video it holds, whether or not it staged anything (KRI-1932).
     private var chatDraftRead: EditorChatDraftRead = .unread
-    /// What a Save tells the server it has read. An editor that cannot read the chat's drafts has nothing to tell.
+    /// What a Save tells the server it has read. Only a project whose chat has no edits of its own names nothing, as an old
+    /// app does. An editor that cannot read the chat right now still says what it has read: the server knows whether an edit waits.
     private var chatDraftForSave: EditorChatDraftRead {
-        conversationRuntimeVersion == 2 && threadID != nil && !promptSyncStopped ? chatDraftRead : .omitted
+        conversationRuntimeVersion == 2 && threadID != nil ? chatDraftRead : .omitted
     }
-    /// `head` was used for the video this editor holds. A draft of another cut of it says nothing about this one, and
-    /// reading the chat's draft could not show this one's; one of an earlier render leaves this video's unread.
+    /// `head` was used for the video this editor holds. A draft of another cut of it, or of an earlier render, leaves this
+    /// video's unread.
     private func noteChatDraftRead(_ head: DraftSnapshot) {
-        guard head.itemID == itemID, head.variantKey == variantKey else { chatDraftRead = .omitted; return }
-        chatDraftRead = head.baseJobID.flatMap(UUID.init) == jobID ? .read(head.draftRevision) : .unread
+        let isOfThisVideo = head.itemID == itemID && head.variantKey == variantKey && head.baseJobID.flatMap(UUID.init) == jobID
+        chatDraftRead = isOfThisVideo ? .read(head.draftRevision) : .unread
     }
     /// The document exactly as staged from a chat draft, and its lanes. While
     /// the live document still matches it lane-for-lane the only unsaved edits
@@ -4044,7 +4045,10 @@ enum EditorOpenIntent { case warm, open }
         refreshFailureStreak = 0
         refreshRetryTask?.cancel(); refreshRetryTask = nil
         refreshRetryScope = nil
-        if refreshSync == .reconnecting { refreshSync = .idle }
+        switch refreshSync {
+        case .reconnecting, .targetLost: refreshSync = .idle
+        case .idle, .newVersionRendering: break
+        }
     }
 
     private func handleRefreshFailure(_ failure: RefreshFailure) {
@@ -12917,6 +12921,8 @@ enum EditorOpenIntent { case warm, open }
         let identity = editorOperationIdentity, owner = api?.mediaLibraryOwner
         let sent = chatDraftRead
         let quietDeadline = ContinuousClock.now.advanced(by: Self.convergeQuietBound)
+        // The server has just said that an edit waits, so an earlier answer that there is no chat to read is asked for again.
+        promptSyncStopped = false
         for delay in [Duration.zero] + refreshRetryDelays.prefix(2) {
             try? await Task.sleep(for: delay)
             while !isQuietForConverge {
@@ -12926,9 +12932,9 @@ enum EditorOpenIntent { case warm, open }
             guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
             let outcome = await synchronizePromptRevision(identity: identity, owner: owner)
             guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
-            // An editor that may not read the chat any more says so to the server, which then takes the Save.
-            if chatDraftRead != sent || promptSyncStopped { return outcome == .replaced ? .replaced : .reloaded }
-            if outcome == .moved || Task.isCancelled { break }
+            if chatDraftRead != sent { return outcome == .replaced ? .replaced : .reloaded }
+            // A chat that cannot be read any more has a final answer: nothing is saved without its edit.
+            if outcome == .moved || promptSyncStopped || Task.isCancelled { break }
         }
         return isQuietForConverge ? .alreadyTried : .deferred
     }

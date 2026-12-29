@@ -23,7 +23,12 @@ import XCTest
 /// 12. an edit of the creator's that the chat's replaces stays one Undo away, so it is not saved over her head;
 /// 13. a chat that keeps editing cannot keep the Save going round;
 /// 14. with nothing unread there is one request and no extra read, and a scene the creator took out stays out;
-/// 15. a server from before this, a project from before the chat's own edits, or a chat that can no longer be read: a Save works as it did.
+/// 15. a server from before this, or a project from before the chat's own edits: a Save works as it did.
+/// Added after the review of #2972, written before their fix:
+/// 16. the chat cannot be read any more (switched off, the project started over or deleted): the Save passes for one of an old app,
+///     which names nothing, and leaves the edit out. Also when the Editor knew that before Save was tapped;
+/// 17. after that, the Editor never asks again: no Save goes through once the chat is back, or the scene is not in it;
+/// 18. the chat's newest draft is of another cut of the video: the Save names nothing, and an edit waiting on this cut is left out.
 @MainActor
 final class UnreadChatEditSaveTests: XCTestCase {
     private static let jobID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
@@ -348,18 +353,64 @@ final class UnreadChatEditSaveTests: XCTestCase {
         XCTAssertFalse(session.hasUnsavedChanges)
     }
 
-    func testAnEditorWithoutAChatToReadNamesNothing() async {
+    func testAProjectFromBeforeTheChatsOwnEditsNamesNothing() async {
         let server = Server()
         let session = await open(server, runtime: 1)
         session.updateTextContent(id: "title", content: "Mine")
         await session.save()
-
-        let (stopped, other) = await opened()
-        other.api.draftError = .requestFailed(status: 404, detail: RequestFailureDetail(nil, code: "kria_runtime_unavailable"))
-        await stopped.save()
         XCTAssertEqual(server.commits.map(\.chatDraft), [.omitted])
-        XCTAssertEqual(other.commits.map(\.chatDraft), [.read(1), .omitted], "the chat was switched off: the Save goes through without it")
-        XCTAssertFalse(stopped.hasUnsavedChanges)
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
+    // 16, 17
+    func testNothingIsSavedWhileTheChatThatHasTheEditCannotBeRead() async {
+        for code in ["kria_runtime_unavailable", "draft_target_missing", "thread_not_found", "thread_deleted"] {
+            for knewBefore in [false, true] {
+                let what = "\(code), known before the Save: \(knewBefore)"
+                let (session, server) = await opened()
+                server.api.draftError = .requestFailed(status: 404, detail: RequestFailureDetail(nil, code: code))
+                if knewBefore { await session.synchronizePromptRevision() }
+                for tap in 1...2 {
+                    await session.save()
+                    assertNothingSaved(session, server)
+                    XCTAssertEqual(server.commits.map(\.chatDraft), Array(repeating: .read(1), count: tap), what)
+                }
+                server.api.draftError = nil
+                await session.save()
+                await assertSaved(session, server, what)
+                XCTAssertEqual(server.commits.map(\.chatDraft), [.read(1), .read(1), .read(1), .read(2)], what)
+                XCTAssertEqual(session.refreshSync, .idle, "\(what): it no longer says that the edit is not linked to the project")
+            }
+        }
+    }
+
+    /// Nothing waits, so the server takes the Save although the chat cannot be read.
+    func testAChatThatCannotBeReadDoesNotStopASaveThatMissesNothing() async {
+        let (session, server) = await opened(placed: false)
+        server.api.draftError = .requestFailed(status: 404, detail: RequestFailureDetail(nil, code: "kria_runtime_unavailable"))
+        await session.synchronizePromptRevision()
+        await session.save()
+        XCTAssertEqual(server.commits.map(\.chatDraft), [.read(1)])
+        XCTAssertEqual(server.title, "Mine")
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
+    // 18
+    func testADraftOfAnotherCutDoesNotHideTheEditOfThisOne() async {
+        for waits in [false, true] {
+            let server = Server()
+            if waits { server.chatSets([Server.card("scene")]) }
+            let head = server.api.draftSnapshot
+            server.api.draftSnapshot = DraftSnapshot(draftID: "other", itemID: "item", variantKey: "other", draftRevision: 9, snapshotHash: "h", etag: "e",
+                baseJobID: Self.jobID.uuidString, baseGenerationID: "g1", snapshot: [:], canUndo: false, createdAt: .now)
+            let session = await open(server)
+            session.updateTextContent(id: "title", content: "Mine")
+            if waits { server.beforeAnswer = { [unowned server] in server.api.draftSnapshot = head } }
+            await session.save()
+            XCTAssertEqual(server.commits.first?.chatDraft, .unread)
+            if waits { await assertSaved(session, server) } else { XCTAssertEqual(server.commits.count, 1) }
+            XCTAssertFalse(session.hasUnsavedChanges, "an edit waits: \(waits)")
+        }
     }
 
     func testASaveNamesItsDraftOnlyWhenItHasSomethingToTell() throws {
