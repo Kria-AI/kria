@@ -57,6 +57,8 @@ H28 A fresh remake that restyles the title with a literal-less add is taken for 
     restore, so the old words replace her hand-changed title.
 H29 Restoring the earlier title while that title requirement is still live is filed
     as a change, and the hand title stays because the change carries no new literal.
+H30 A restored earlier title holds for one turn only: on the next remake, after the card
+    is closed, her hand-changed title comes back over the words she asked for.
 
 The only fakes are the models (the brief extractor, the copilot's JSON through its real parser, the
 Main Creator's answer through its real one) and the render. `_by_hand` runs the Save's own
@@ -1164,3 +1166,52 @@ async def test_deleting_the_last_line_of_a_talking_title_is_her_edit(
     assert saved.chat.strategy["opening_title"] == "Weekend in", reply.content
     assert asked not in reply.content, reply.content
     assert reply.payload.get("hand_title", {}).get("text") == "Weekend in"
+
+
+@pytest.mark.asyncio
+async def test_a_restore_naming_the_old_words_while_the_title_ask_is_live_sticks(
+    project: Project,
+) -> None:
+    """H29 + H30: with the title requirement still live, the extractor files the restore as a
+    `change` that also writes the old words out. They win, and a remake after the card is
+    closed keeps them instead of going back to her hand-changed title."""
+    project.save(_retitled(project.rows(), NOW))
+    reply = await project.remake(
+        "put the original title back",
+        title=WAS,
+        fresh=False,
+        updates=[
+            {
+                "operation": "change",
+                "target_requirement_id": "r1",
+                "literal": WAS,
+                "description": "put the original title back",
+                "facts": {"restore_earlier_title": True},
+            }
+        ],
+    )
+    assert project.planned_title == WAS, reply.content
+    await _dismiss_card(project.chat)
+    await project.remake()
+    assert project.planned_title == WAS
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_size_ask_on_the_title_keeps_her_title(project: Project) -> None:
+    """H25 + H28: "bigger" is a look change like "blue"; a literal-less add without the restore
+    fact never brings the old words back."""
+    project.save(_retitled(project.rows(), NOW))
+    reply = await project.remake(
+        "Make the title bigger",
+        title=WAS,
+        updates=[
+            {
+                "operation": "add",
+                "kind": "text",
+                "scope": "title",
+                "description": "Make the title bigger",
+            }
+        ],
+    )
+    assert project.planned_title == NOW, reply.content
+    assert WAS not in reply.content, reply.content
