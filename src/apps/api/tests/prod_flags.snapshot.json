@@ -309,6 +309,10 @@
       "source": "fly-digest:2026-12-19",
       "value": true
     },
+    "creator_words_text_enabled": {
+      "source": "default",
+      "value": false
+    },
     "credit_quality_review_billing_verified": {
       "source": "default",
       "value": false
@@ -1519,6 +1523,10 @@
       "source": "default",
       "value": 999
     },
+    "scene_clips_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "scene_photos_enabled": {
       "source": "fly-digest:2026-12-19",
       "value": true
@@ -2010,6 +2018,14 @@
     "user_style_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
+    },
+    "visual_asks_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "visual_asks_user_ids": {
+      "source": "default",
+      "value": []
     },
     "visual_block_autoplan_enabled": {
       "source": "legacy-fly-digest-2026-10-08",

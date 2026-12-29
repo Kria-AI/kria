@@ -91,6 +91,7 @@ class OpenAIVisionClient:
         *,
         timeout_s: float = DEFAULT_TIMEOUT_S,
         schema_name: str = "intent_review",
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
     ) -> VisionResult:
         validate_frames(frames)
         content: list[dict[str, Any]] = [{"type": "input_text", "text": prompt}]
@@ -109,7 +110,7 @@ class OpenAIVisionClient:
                 input=[{"role": "user", "content": content}],
                 store=False,
                 reasoning={"effort": REASONING_EFFORT},
-                max_output_tokens=MAX_OUTPUT_TOKENS,
+                max_output_tokens=max_output_tokens,
                 text={
                     "format": {
                         "type": "json_schema",

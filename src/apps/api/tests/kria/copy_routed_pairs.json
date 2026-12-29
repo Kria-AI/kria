@@ -4407,6 +4407,11 @@
    "Bunu hâlâ yapamıyorum, daha önce söylediğim gibi"
   ],
   [
+   "app/kria/research_preview.py",
+   "From your message",
+   "Mesajından"
+  ],
+  [
    "app/routes/cutaways.py",
    "Kria cannot make clips right now. Try again later.",
    "Kria şu anda klip hazırlayamıyor. Daha sonra yeniden dene."
@@ -5085,13 +5090,13 @@
    "app/kria/brief_checks.py",
    "The title lands on a face; that is where the look you picked puts it",
    "Başlık bir yüzün üstüne denk geliyor; seçtiğin görünümde yeri orası"
-   ],
-   [
+  ],
+  [
    "app/kria/planner.py",
    "I couldn't write a title in your video's language just now. Type your own, or ask me to try again.",
    "Şu an videonun dilinde bir başlık yazamadım. Kendin yazabilir ya da tekrar denememi isteyebilirsin."
-   ],
-   [
+  ],
+  [
    "app/agents/editor_ops_v2/montage_captions.py",
    "Added captions to selected clips",
    "Seçilen kliplere altyazı eklendi"
@@ -5390,6 +5395,116 @@
    "app/agents/edit_copilot.py",
    "the title was only just added",
    "başlık daha yeni eklendi"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The video changed since this idea was written. Ask for new ideas.",
+   "Bu fikir yazıldığından beri video değişti. Yeni fikirler iste."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Kria draws the picture without words and can't sort your words out right now. Describe only what you want to see. You can change the title afterwards.",
+   "Kria resmi yazısız çizer ve şu anda yazılarını ayıramıyor. Yalnızca görmek istediğini anlat. Başlığı sonra değiştirebilirsin."
+  ],
+  [
+   "app/kria/visual_chat.py",
+   "I can make that change on the clip. The price is on the card, and nothing is made until you tap Make it.",
+   "Bu değişikliği klipte yapabilirim. Fiyatı kartta yazıyor, sen Oluştur'a dokunana kadar hiçbir şey yapılmaz."
+  ],
+  [
+   "app/kria/visual_chat.py",
+   "I can make a new clip for that. The price is on the card, and nothing is made until you tap Make it.",
+   "Bunun için yeni bir klip yapabilirim. Fiyatı kartta yazıyor, sen Oluştur'a dokunana kadar hiçbir şey yapılmaz."
+  ],
+  [
+   "app/kria/visual_chat.py",
+   "It covers the first {seconds} seconds of the clip.",
+   "Klibin ilk {seconds} saniyesini kaplar."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "This request is no longer here. Ask again in the chat.",
+   "Bu istek artık yok. Sohbette yeniden iste."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Kria can't make this right now. Try again later.",
+   "Kria bunu şu anda yapamıyor. Daha sonra yeniden dene."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Update Kria to continue.",
+   "Devam etmek için Kria'yı güncelle."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "That clip is no longer in your video, or it shows something else now. Ask again.",
+   "O klip artık videonda değil ya da başka bir şey gösteriyor. Yeniden iste."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "The clip or the price has changed. Check it and tap again.",
+   "Klip ya da fiyat değişti. Kontrol edip yeniden dokun."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Another picture already plays over that clip. Move it or take it out first.",
+   "O klibin üzerinde zaten başka bir görsel var. Önce onu taşı ya da çıkar."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Kria can change video clips, not photos yet. I can make a new clip there instead.",
+   "Kria şimdilik fotoğrafları değil, video kliplerini değiştirebiliyor. İstersen oraya yeni bir klip yapabilirim."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Kria can't change this clip. Speed changes, tilt, cards and clips Kria made don't work with this yet.",
+   "Kria bu klibi değiştiremiyor. Hızı değişmiş, eğilmiş, kart olan ya da Kria'nın yaptığı kliplerle bu henüz çalışmıyor."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "New clips only work in vertical videos for now.",
+   "Yeni klipler şimdilik yalnızca dikey videolarda çalışıyor."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "This clip could not be made. You can try again.",
+   "Bu klip yapılamadı. Yeniden deneyebilirsin."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Your Visuals are full. Delete some, then try again.",
+   "Görsellerin dolu. Birkaçını sil, sonra yeniden dene."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Kria is still working on this video. Try again in a moment.",
+   "Kria hâlâ bu video üzerinde çalışıyor. Birazdan yeniden dene."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Changed a clip with AI",
+   "Bir klip YZ ile değiştirildi"
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Took the AI clip out",
+   "YZ klibi çıkarıldı"
+  ],
+  [
+   "app/kria/hand_title.py",
+   "Here's a new version without a title.",
+   "Başlıksız yeni bir sürüm hazırladım."
+  ],
+  [
+   "app/kria/planner.py",
+   "I left all the photos out. If you meant another clip too, tell me which one.",
+   "Bütün fotoğrafları çıkardım. Başka bir klibi de kastettiysen hangisi olduğunu söyle."
+  ],
+  [
+   "app/kria/planner.py",
+   "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.",
+   "Bütün fotoğrafları çıkardım. {names} derken neyi kastettiğinden emin olamadım; başka bir klipse hangisi olduğunu söyle."
   ]
  ],
  "retired": [

@@ -69,9 +69,11 @@ m. Research with zero facts, or text bars on the clips: unchanged (the search's 
 8. facts_follow_the_parts (b, c, d, h): every line sits over the stadium or the next evening's
    photo (``MATCH_ITEMS``, from the answer key), every one of those clips carries a line, and the
    note counts no bare clip.
-9. hook_names_the_occasion (f): the hook is tagged with the market part, off the topic; a hook
-   with the score is sent back once with the reason, and the corrected hook carries no score.
-   With no correction round left, such a hook still renders, as it did before the parts.
+9. hook_names_the_occasion (f): with ``CREATOR_WORDS_TEXT_ENABLED`` on, the writer is
+   asked no hook over the market, a part off the topic, and no row is placed over it. With it
+   off, the hook is tagged with the market part; a hook with the score is sent back once with the
+   reason, and the corrected hook carries no score. With no correction round left, such a hook
+   still renders, as it did before the parts.
 10. writer_cannot_reach_pre_match (g): an answer for the five windows the guide had before the
     parts is refused ("no valid output window").
 11. layers_told_the_parts (i): the layers writer's slots carry their parts, on the topic exactly
@@ -1348,6 +1350,12 @@ def _text_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
         )
     )
 
+    # The bare opening is the path with CREATOR_WORDS_TEXT_ENABLED on.
+    monkeypatch.setattr("app.config.settings.creator_words_text_enabled", True)
+    bare_calls: list = []
+    bare = _prepare(monkeypatch, fixture, plan, _guide_writer(bare_calls))
+    # The occasion hook below is the path with CREATOR_WORDS_TEXT_ENABLED off.
+    monkeypatch.setattr("app.config.settings.creator_words_text_enabled", False)
     calls = []
     prepared = _prepare(
         monkeypatch,
@@ -1391,10 +1399,17 @@ def _text_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
         _guide_writer([], hooks=(("LASK 2–2 Fenerbahçe", "fact-8"),)),
     )
     monkeypatch.setattr("app.config.settings.research_correction_round_enabled", True)
+    monkeypatch.setattr("app.config.settings.creator_words_text_enabled", False)
     if why is None and last_round.status != "ready":
         why = (
             f"with no round left, a score hook fails the research: {last_round.reason}"
         )
+    elif why is None and (
+        not bare_calls or bare_calls[0].snapshot.get("hook_window") is not None
+    ):
+        why = "with the switch on, the writer is asked for a hook over the market"
+    elif why is None and any(row["level"] == "hook" for row in _rows(bare)):
+        why = f"with the switch on, a hook is placed over the market: {_rows(bare)}"
     checks.append(
         _check(
             "hook_names_the_occasion",
@@ -2006,6 +2021,8 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
     monkeypatch.setattr("app.config.settings.phone_text_styling_enabled", True)
     monkeypatch.setattr("app.config.settings.story_parts_text_enabled", True)
     monkeypatch.setattr("app.config.settings.story_part_research_enabled", True)
+    # Part-research checks keep the occasion hook; creator words stay at the code default.
+    monkeypatch.setattr("app.config.settings.creator_words_text_enabled", False)
     found = _fixture_parts(fixture)
     topic = _topic(fixture)
     checks: list[dict] = []

@@ -17,6 +17,8 @@ and every creator is asked again.
   `X-Fal-Object-Lifecycle-Preference` with `initial_acl.default = forbid` and an expiry from
   `FAL_OUTPUT_EXPIRY_SECONDS` (default 3600). Output files are private and short-lived.
 - Private output is read with a storage token (`read_private_output`), never by its bare URL.
+- An uploaded input is private too. The model is given a signed link to it, which opens without our
+  key and ends when the file does.
 - `FAL_KEY` is only sent to `*.fal.run`, `*.fal.ai` and (for reads) `*.fal.media` over https.
 - A paid submit is never retried here. `FalTransportError.request_may_have_been_accepted` is true
   when the outcome is unknown, so the caller must look the request up before submitting again.
@@ -67,8 +69,7 @@ against those hashes, and uploaded with the private lifecycle headers after the 
 The submit then names the two links, which are never stored or logged. A 16:9 clip gets a 1920x1080
 phone copy. Its Visuals row carries `cutaway: true` like any generated clip, so chat and autoplace
 leave it alone, but `request_metadata.cutaway` is absent, so the clip list does not show it.
-**Not yet seen live:** that the partner can read an upload with a private ACL. If it cannot,
-`_upload_frames` is the one place to send base64 data links instead.
+The links are signed (row 49), because the partner cannot open a private upload by its plain link.
 
 **Price.** `USD_PER_SECOND` holds $0.14 per second at 720p for
 `alibaba/happy-wan/prime/text-to-video`, read from fal's public model page on 2026-12-18
@@ -274,3 +275,25 @@ add. Tests: `tests/services/test_fal_image_video_postgres.py`,
 | 37 | Two saves of one join at once | One wins. The other is `join_changed` and writes nothing. |
 | 38 | The same frames and prompt are wanted again (a loop, another language) | `find_admitted_take` returns the finished take of that creator and post. No quote, reservation or submit. A failed take, one whose Visual was deleted, and another creator's or post's take are never returned. |
 | 39 | A post, persona or account with a saved join is deleted | The join's folder of frames is queued for deletion as a take's is (row 17). |
+
+## Clip-edit jobs: failure modes
+
+Written before the code. `alibaba/happy-wan/edit-video` changes a few seconds of the creator's own
+footage from one instruction. It runs through the same job path, so rows 1 to 24 hold for it too.
+The piece of footage is cut, muted and stored first (`clip_inputs.cut_clip`), and the approval names
+its bytes. Tests: `tests/services/test_fal_clip_edit_postgres.py`.
+
+| # | Failure | Required outcome |
+| --- | --- | --- |
+| 40 | The price leaves out what fal bills | fal bills the source and the output, so the estimate is twice the seconds. Only 2 to 5 whole seconds at 720p are priced; anything else, a missing clip, a clip for another model or a link in the payload is refused (`unpriced`) before any row, read or upload. |
+| 41 | The stored piece is longer than the seconds she approved, so fal bills more | `cut_clip` makes exactly `seconds * 24` frames and refuses footage that is too short. A payload whose seconds are not the clip's is `unpriced`. |
+| 42 | Her voice or other sound leaves Kria | The piece is cut without a sound track and the request says `audio: false`. |
+| 43 | More of the footage leaves Kria than the shot | Only the cut piece, cropped as the video shows it, is uploaded. Never the source file or a link to our storage. |
+| 44 | The piece is another creator's or post's, is gone or was replaced | `clip_not_owned`, `clip_missing`, `clip_changed`. Nothing reserved or uploaded. |
+| 45 | She agreed only to the older notice, which says fal gets a prompt and two still frames | Refused (`generated_media_consent_required`) before any row, reservation or upload. The older notice still covers prompts, frames and music. An app that shows the older notice keeps working, and accepting it there never takes back the newer yes. |
+| 46 | `duration` or `aspect_ratio` reaches fal, which has no such field for this model | They stay in the approved request and are left out of what is sent. |
+| 47 | HDR footage comes back washed out | The piece is converted to SDR bt709 before it is sent. |
+| 48 | An upload fails, or the take is ended while it uploads | As rows 28 to 31. |
+| 49 | The model's own servers cannot open a private upload (seen live on 2026-12-29: `422 file_download_error`) | Every upload is named by a signed link (`POST /v1/storage/files/sign`), valid as long as the file exists. Without one the take ends as `upload_failed` and nothing is reserved. The fake refuses an unsigned link. |
+| 50 | A clip fal refused and did not bill uses up the budget | A 400 or 422 result with `x-fal-billable-units: 0` releases the reservation. Without that header the estimate stays booked. |
+| 51 | A changed clip comes back a little shorter than its piece (seen live on 2026-12-29: 69 of 72 frames), so it cannot cover the shot and the draft is refused | The phone copy of a changed clip is stretched to exactly the seconds bought, about 4% slower. The fake answers 3 frames short. |

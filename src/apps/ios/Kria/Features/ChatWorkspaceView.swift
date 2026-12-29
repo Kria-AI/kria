@@ -730,6 +730,7 @@ private struct CreationWorkspaceView: View {
     @State private var reviewOverlaySet: GeneratedOverlaySet?
     @StateObject private var sceneSets = SceneSetCoordinator()
     @StateObject private var cutaways = CutawayCoordinator()
+    @StateObject private var visualAsks = VisualAskCoordinator()
     /// The creator's own re-record steps; the rest of the flow is read from uploads and the thread (`rerecordPhase`).
     @State private var rerecordLocal: RerecordPhase.Local = .none
     /// The camera for a re-record. Open independently of `rerecordLocal` so it is not torn down by the flow moving on.
@@ -915,6 +916,7 @@ private struct CreationWorkspaceView: View {
     private var cutawayItemID: String? { capabilities?.cutawaysEnabled == true ? fullThread?.activePlanItemID : nil }
     /// A new video moves clips too, so the list is read again after one.
     private var clipsToRead: [String?] { [cutawayItemID, newestVideoEventID] }
+    private var asksToRead: [String?] { [fullThread?.activePlanItemID, newestVideoEventID] }
 
     private var sceneSetEntries: [SceneSetEntry] {
         timeline.compactMap { entry in if case .sceneSet(let set) = entry.content { set } else { nil } }
@@ -932,6 +934,7 @@ private struct CreationWorkspaceView: View {
         let stage = stageAnchor
         let hidesWaiting = steerNowEnabled
         let uploads = activeUploadIDs.compactMap { uploadAnchors[$0] }
+        let sentAgain = model.uploads.placesOfClipsSentAgain
         let photos = chatPhotoEntries
         let pickedOrder = montagePickedOrder
         // A pending message that carries a song answer also changes how its card reads: always rebuild for those.
@@ -948,8 +951,10 @@ private struct CreationWorkspaceView: View {
         hasher.combine(showsOverlaySets)
         hasher.combine(showsSceneSets)
         hasher.combine(cutawayItemID)
+        hasher.combine(fullThread?.activePlanItemID)
         hasher.combine(hidesWaiting)
         for upload in uploads { hasher.combine(upload.id); hasher.combine(upload.afterSequence); hasher.combine(upload.localOrder) }
+        hasher.combine(sentAgain.count)
         for photo in photos { hasher.combine(photo.rowID); hasher.combine(photo.assetID); hasher.combine(photo.afterSequence); hasher.combine(photo.localOrder) }
         hasher.combine(pickedOrder)
         for requestID in completedThoughtSummaries.keys.sorted() {
@@ -967,8 +972,9 @@ private struct CreationWorkspaceView: View {
         Perf.event("timeline.build")
         let built = ChatTimeline.build(
             events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, sent: sentMessages,
-            stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, photos: photos, thoughtSummaries: completedThoughtSummaries,
-            showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets, cutawayItemID: cutawayItemID
+            stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, sentAgain: sentAgain, photos: photos, thoughtSummaries: completedThoughtSummaries,
+            showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets, cutawayItemID: cutawayItemID,
+            visualItemID: fullThread?.activePlanItemID
         )
         derived.timelineKey = cacheable ? key : nil
         derived.timeline = built
@@ -2004,6 +2010,11 @@ private struct CreationWorkspaceView: View {
                 editorSession.clipToOpen = card
                 openEditor()
             }).chatRowPlace(entry.id).id(entry.id)
+        case .visualAsk(let offer):
+            VisualAskRow(offer: offer, asks: visualAsks, open: { card in
+                editorSession.clipToOpen = card
+                openEditor()
+            }).chatRowPlace(entry.id).id(entry.id)
         case .message, .media:
             EmptyView() // Drawn directly by the transcript.
         }
@@ -2842,6 +2853,7 @@ private struct CreationWorkspaceView: View {
             case .genericChat:
                 genericChatWorkspace
                     .task(id: clipsToRead) { await loadCutaways() }
+                    .task(id: asksToRead) { await watchVisualAsks() }
             }
         }
         .background(WorkspaceSurface())
@@ -2991,7 +3003,7 @@ private struct CreationWorkspaceView: View {
         // the way and still has its record (Retry). Neither may block Send.
         // KRI-1840: `full` = a file the phone had no room for (Retry).
         // KRI-1916: `unresumable` = with `KRIA_CHAT_PARTIAL_UPLOADS`, the last of three failed uploads cannot be resumed.
-        // KRI-1935: `states` = no fixture failure, only the list of picked files below.
+        // KRI-1935: `states` = no fixture failure, only the lists below: the picked files, and the server's footage (KRI-1941).
         .task(id: project.id) {
             switch ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] {
             case "1":
@@ -3011,15 +3023,10 @@ private struct CreationWorkspaceView: View {
         }
         .overlay(alignment: .topLeading) {
             if ["unresumable", "states"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"]) {
-                Text(verbatim: "Upload states")
-                    .font(.system(size: 1))
-                    .frame(width: 1, height: 1)
-                    .clipped()
-                    .opacity(0.01)
-                    .allowsHitTesting(false)
-                    .accessibilityLabel(Text(verbatim: "Upload states"))
-                    .accessibilityValue(Text(verbatim: model.uploads.uploadStatesForTesting(projectID: project.id)))
-                    .accessibilityIdentifier("chat-upload-states-fixture")
+                VStack(spacing: 0) {
+                    fixtureReadout("chat-upload-states-fixture", model.uploads.uploadStatesForTesting(projectID: project.id))
+                    fixtureReadout("chat-server-footage-fixture", CreationAttachedMedia.parse(threadState).map(\.id).joined(separator: "\n"))
+                }
             }
         }
         #endif
@@ -3841,6 +3848,14 @@ private struct CreationWorkspaceView: View {
                            draftChanged: { [weak editorSession] in await editorSession?.synchronizePromptRevision() })
         await cutaways.load()
         await cutaways.watch()
+    }
+
+    private func watchVisualAsks() async {
+        guard let itemID = fullThread?.activePlanItemID else { return }
+        // `self` would keep the whole chat, as above.
+        visualAsks.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                             draftChanged: { [weak editorSession] in await editorSession?.synchronizePromptRevision() })
+        await visualAsks.watch()
     }
 
     @ViewBuilder private func sceneSetRow(_ entry: SceneSetEntry) -> some View {
@@ -4945,6 +4960,18 @@ private struct CreationWorkspaceView: View {
 
     /// The newest `approval_requested` in `events` that no later event closed, with its approval id.
     #if DEBUG
+    /// What a UI test reads and nobody sees.
+    private func fixtureReadout(_ id: String, _ value: String) -> some View {
+        Text(verbatim: id)
+            .font(.system(size: 1))
+            .frame(width: 1, height: 1)
+            .clipped()
+            .opacity(0.01)
+            .allowsHitTesting(false)
+            .accessibilityValue(Text(verbatim: value))
+            .accessibilityIdentifier(id)
+    }
+
     /// Requests for the reads a delta with events used to be followed by (projection, approval, draft head), so the
     /// C3 bench can count what one event-bearing delta costs beyond itself.
     private static func deltaFollowReadCount() -> Int {

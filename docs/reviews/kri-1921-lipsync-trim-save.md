@@ -46,7 +46,8 @@ is still refused with the same message.
 7. A deletion from the middle (not outside a trimmed range) is let through. It must stay
    refused with the same 422, and nothing may change.
 8. A Montage with a background own song that deletes a clip is let through. The deliberate
-   refusal must stay.
+   refusal must stay. (Reversed by [KRI-1933](kri-1933-own-song-clip-delete.md): it is allowed
+   now, so this test is gone.)
 9. A lip-sync Save that deletes every clip is let through.
 10. The next Save, made from what the editor reopened, fails or brings the clip back.
 
@@ -89,11 +90,11 @@ The tests pin the current behaviour, which is the shared deletion contract:
 - 13d: saves on the guided path. A tombstone without a deletion never goes to the authored
   path, so the row is dropped as KRI-561 does, and the song follows. A middle tombstone without
   a deletion is refused by the take resync, like a reorder.
-- 13e: refused with the own-song 422, nothing changed.
+- 13e: refused with an own-song 422 (since KRI-1933: "needs at least one clip"), nothing changed.
 
-Open question, not changed here (it is on `main` already): on a Montage with a **background**
-own song, a tombstone without a deletion drops a known clip and saves (200). The deliberate
-own-song refusal only looks at explicit `deletions`. This PR does not touch that path.
+The open question left here, a Montage with a **background** own song that saved a tombstone
+without a deletion but refused the same clip named in `deletions`, was settled by
+[KRI-1933](kri-1933-own-song-clip-delete.md): both save.
 
 ## Not covered
 

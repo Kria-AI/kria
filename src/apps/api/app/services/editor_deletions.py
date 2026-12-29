@@ -248,7 +248,10 @@ def apply_editor_deletions(
     # linked to it.  Materialize the lanes this touches so the ordinary validator
     # sees a coherent pair even when the client omitted one.  A block with no
     # linked text leaves an omitted text lane omitted: a filled-in lane counts as
-    # a text edit, which a phone Voiceover montage refuses (KRI-1771).
+    # a text edit, which a phone Voiceover montage refuses (KRI-1771).  Likewise blocks
+    # that don't list the deleted text stay omitted: a filled-in lane counts as placed on
+    # the new timeline, so its pictures would not move with a clip deleted in the same
+    # Save (KRI-1933).
     deleted_text_ids = {item.id for item in requested if item.kind == "text"}
     deleted_block_ids = {item.id for item in requested if item.kind == "visual_block"}
     if deleted_text_ids or deleted_block_ids:
@@ -277,14 +280,16 @@ def apply_editor_deletions(
             block_rows = [
                 row for row in block_rows if _id(row, kind="visual_block") not in deleted_block_ids
             ]
+        blocks_touched = bool(deleted_block_ids) or output.get("visual_blocks") is not None
         if deleted_text_ids:
             for block in block_rows:
                 members = block.get("text_element_ids")
                 if isinstance(members, list):
-                    block["text_element_ids"] = [
-                        member for member in members if str(member) not in deleted_text_ids
-                    ]
+                    kept = [member for member in members if str(member) not in deleted_text_ids]
+                    blocks_touched = blocks_touched or len(kept) != len(members)
+                    block["text_element_ids"] = kept
         if text_touched:
             output["text_elements"] = text_rows
-        output["visual_blocks"] = block_rows
+        if blocks_touched:
+            output["visual_blocks"] = block_rows
     return EditorDeletionResult(output, frozenset(item.kind for item in requested))
