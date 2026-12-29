@@ -1,0 +1,347 @@
+"""Ask for any picture change in chat, get it in the video (docs/pipelines/visual-asks.md). Each
+number is a row of its "What can go wrong". The copilot's answers are HAND-WRITTEN and fal is the
+fake one; the turn, the routes, the paid operation, the piece of footage, the draft and the Save are
+real."""
+
+# ruff: noqa: F811 - the fixtures come from the suite of the intro
+from __future__ import annotations
+
+import asyncio
+import copy
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.config import settings
+from app.database import sync_session
+from app.models import CreationThread, CreatorAgentSession, Job, User
+from app.services.generated_media_consent import (
+    FOOTAGE_CONSENT_VERSION,
+    GENERATED_MEDIA_CONSENT_VERSION,
+)
+from tests.kria import cutaway_chat_chain as chain
+from tests.kria import effect_group_chain as phone
+from tests.kria import scene_chat_chain as sc
+from tests.kria.test_illustrated_intro_postgres import (  # noqa: F401 - fixtures
+    SHOWS_IT,
+    clips,
+    footage,
+    hers,
+    ok,
+    pin,
+    recipe,
+    refused,
+    save,
+    slots,
+)
+from tests.kria.test_illustrated_intro_postgres import world as intro_world  # noqa: F401
+from tests.routes import test_scene_montage as montage
+from tests.services.scene_harness import require_test_database
+
+require_test_database()
+
+pytestmark = pytest.mark.timeout(150)
+
+SNOW = {
+    **{"op": "request_visual", "kind": "change_clip", "slot_index": 1, "request": "Make it snow"},
+    "prompt": "In Video 1, make it snow. Keep the camera and the people as they are.",
+}
+PLANE = {
+    **{"op": "request_visual", "kind": "new_clip", "slot_index": 0, "request": "A plane lands"},
+    "prompt": "A passenger plane lands at golden hour. One continuous shot.",
+}
+
+
+def consent(world: Any, version: str) -> None:
+    with sync_session() as db:
+        db.get(User, world.edit.user_id).generated_media_consent_version = version
+        db.commit()
+
+
+@pytest.fixture
+def world(intro_world, monkeypatch):  # noqa: ANN001, ANN201
+    monkeypatch.setattr(settings, "visual_asks_enabled", True)
+    monkeypatch.setattr(settings, "visual_asks_user_ids", ["*"])
+    intro_world.features = f"{SHOWS_IT},clipEdits"
+    consent(intro_world, FOOTAGE_CONSENT_VERSION)
+    return intro_world
+
+
+@pytest.fixture
+def chat(world, monkeypatch):  # noqa: ANN001, ANN201
+    rig = chain.install(world, monkeypatch)
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.edit.thread_id)
+        session = db.get(CreatorAgentSession, thread.active_creator_agent_session_id)
+        session.target_variant_id = montage.VARIANT
+        db.commit()
+
+    def say(*ops: dict, message: str = "make it snow", language: str = "en") -> dict[str, Any]:
+        rendered(world)
+        answer = {"intent": "edit", "confidence": 0.95, "reply": "On it.", "ops": list(ops)}
+        answer["claimed_ops"] = [op["op"] for op in ops]
+        spec = {"copilot": answer, "message": message, "language": language}
+        return asyncio.run(chain.chat(world, rig, spec))
+
+    say.rig = rig
+    return say
+
+
+def rendered(world: Any) -> None:
+    """The phone made the video it saved, so chat may edit it again."""
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id, with_for_update=True)
+        plan = copy.deepcopy(job.assembly_plan)
+        for variant in plan["variants"]:
+            variant["render_status"] = "ready"
+        job.assembly_plan = plan
+        db.commit()
+
+
+def cards(world: Any) -> list[dict[str, Any]]:
+    return [event.payload for event in chain.events(world, "visual_offer")]
+
+
+def asked(world: Any, chat: Any, *ops: dict) -> list[str]:
+    before = len(cards(world))
+    chat(*ops)
+    asyncio.run(chain.run_enqueued(chat.rig))
+    return [card["ask_id"] for card in cards(world)[before:]]
+
+
+def call(world: Any, ask_id: str, path: str = "", method: str = "GET", **body: Any) -> Any:
+    return world.http(
+        method,
+        f"/plan-items/{world.edit.item_id}/visual-asks/{ask_id}{path}",
+        json=body or None,
+        headers={"X-Kria-Client-Protocol": str(world.protocol)},
+    )
+
+
+def tap(world: Any, ask_id: str, usd: str | None = None) -> Any:
+    usd = usd or ok(call(world, ask_id))["estimate_usd"]
+    return call(world, ask_id, "/make", "POST", estimate_usd=usd)
+
+
+def finish(world: Any, ask_id: str) -> dict[str, Any]:
+    world.work()
+    phone.posters(world)
+    return ok(call(world, ask_id))
+
+
+def made(world: Any, chat: Any, ask: dict = SNOW) -> str:
+    [ask_id] = asked(world, chat, ask)
+    assert ok(tap(world, ask_id))["state"] == "making"
+    assert finish(world, ask_id)["state"] == "placed"
+    return ask_id
+
+
+def generated(made_recipe: Any) -> list[Any]:
+    return [clip for clip in clips(made_recipe) if not clip.source_asset_id.startswith("clip-")]
+
+
+def shade(video: bytes, frame: int, tmp_path: Path) -> float:
+    path = tmp_path / "piece.mp4"
+    path.write_bytes(video)
+    raw = subprocess.run(
+        [
+            *("ffmpeg", "-v", "error", "-i", str(path), "-vf", f"select=eq(n\\,{frame})"),
+            *("-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"),
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout
+    return sum(raw) / len(raw)
+
+
+def test_1_a_wish_in_her_words_becomes_a_card_then_a_changed_clip(world, chat):
+    before = save(world)
+    pin(world)
+    turn = chat(SNOW)
+    assert "until you tap" in turn["reply"] and "On it" not in turn["reply"]
+    asyncio.run(chain.run_enqueued(chat.rig))
+    [card] = cards(world)
+    ask_id = card["ask_id"]
+    shown = ok(call(world, ask_id))
+    assert (shown["state"], shown["request"], shown["start_s"]) == ("offered", "Make it snow", 4.0)
+    assert (shown["seconds"], shown["estimate_usd"], shown["covers_s"]) == (4, "0.80", 4.0)
+    assert world.fake.submits == [] and world.operations() == []
+
+    assert ok(tap(world, ask_id))["state"] == "making"
+    assert finish(world, ask_id)["state"] == "placed"
+    [sent] = world.fake.submits
+    assert sent["model"] == "alibaba/happy-wan/edit-video"
+    assert sent["payload"]["prompt"] == SNOW["prompt"]
+    result = save(world)
+    [clip] = generated(result)
+    assert (clip.timeline_start, clip.source_duration, clip.volume) == (4.0, 4.0, 0)
+    assert hers(result) == hers(before)  # row 7: her footage is still under it
+
+
+def test_1_a_new_clip_nobody_filmed(world, chat):
+    made(world, chat, PLANE)
+    [sent] = world.fake.submits
+    assert sent["model"] == "alibaba/happy-wan/prime/text-to-video"
+    [clip] = generated(save(world))
+    assert (clip.timeline_start, clip.source_duration) == (0.0, 4.0)
+
+
+def test_2_the_ask_follows_its_clip_and_never_changes_another(world, chat):
+    [ask_id] = asked(world, chat, SNOW)
+    kept = slots(world)
+    save(world, timeline_slots=[kept[1], kept[0], kept[2]])
+    assert ok(call(world, ask_id))["start_s"] == 0.0
+    save(world, timeline_slots=[kept[0], kept[2]])
+    gone = ok(call(world, ask_id))
+    assert (gone["code"], gone["estimate_usd"]) == ("ask_clip_gone", None) and gone["message"]
+    assert refused(tap(world, ask_id, "9.00")) == "ask_clip_gone"
+    assert world.fake.submits == []
+
+
+def test_3_two_taps_buy_once(world, chat):
+    [ask_id] = asked(world, chat, SNOW)
+    ok(tap(world, ask_id)), ok(tap(world, ask_id))
+    finish(world, ask_id)
+    ok(tap(world, ask_id))
+    assert len(world.fake.submits) == len(world.operations()) == 1
+
+
+def test_4_she_never_pays_more_than_the_card_says(world, chat):
+    [ask_id] = asked(world, chat, SNOW)
+    assert refused(tap(world, ask_id, "0.79")) == "ask_changed"
+    assert world.fake.submits == [] and world.ledger() == []
+
+
+def test_4_footage_needs_the_notice_that_says_so(world, chat):
+    [ask_id] = asked(world, chat, SNOW)
+    consent(world, GENERATED_MEDIA_CONSENT_VERSION)
+    answer = tap(world, ask_id)
+    assert answer.status_code == 403
+    assert answer.json()["detail"]["code"] == "generated_media_consent_required"
+    assert world.fake.submits == [] and world.ledger() == []
+
+
+@pytest.mark.parametrize("in_s, trim_s", [(2.0, 0.0), (9.0, 1.0)])
+def test_5_the_change_lines_up_with_the_shot(world, chat, tmp_path, in_s, trim_s):
+    """Ten seconds of footage: a one second clip at its end starts one second into its piece."""
+    kept = slots(world)
+    kept[1] = {**kept[1], "in_s": in_s, "duration_s": 1.0}
+    save(world, timeline_slots=kept)
+    made(world, chat)
+    [upload] = [r.content for r in world.fake.requests if r.method == "PUT"]
+    # The footage: frame ``n`` has video level ``16 + n * 0.6``.
+    level = shade(upload, round(trim_s * 24), tmp_path)
+    assert level == pytest.approx(in_s * 30 * 0.6 * 255 / 219, abs=3)
+    [clip] = generated(save(world))
+    assert clip.source_start == pytest.approx(trim_s, abs=0.04)
+    assert clip.source_duration == pytest.approx(1.0, abs=0.04)
+
+
+def test_6_a_long_clip_is_covered_for_what_was_bought(world, chat):
+    pin(world, durations=(4.0, 7.0, 4.0))
+    turn = chat(SNOW)
+    assert "first 5 seconds" in turn["reply"]
+    asyncio.run(chain.run_enqueued(chat.rig))
+    [card] = cards(world)
+    assert ok(call(world, card["ask_id"]))["estimate_usd"] == "1.00"
+    ok(tap(world, card["ask_id"]))
+    finish(world, card["ask_id"])
+    [clip] = generated(save(world))
+    assert (clip.timeline_start, clip.source_duration) == (4.0, 5.0)
+
+
+def test_7_8_she_takes_it_out_and_it_stays_out(world, chat):
+    before = save(world)
+    pin(world)
+    ask_id = made(world, chat)
+    assert ok(call(world, ask_id, method="DELETE"))["state"] == "removed"
+    assert ok(call(world, ask_id))["state"] == "removed"
+    assert ok(call(world, ask_id, "/place", "POST"))["state"] == "placed"
+    assert phone.undo(world).status_code == 200
+    assert ok(call(world, ask_id))["state"] == "removed"
+    assert clips(save(world)) == clips(before)
+
+
+def test_9_a_second_wish_for_the_clip_takes_the_place_of_the_first(world, chat):
+    first = made(world, chat)
+    second = made(world, chat, {**SNOW, "request": "More snow", "prompt": "Heavy snow."})
+    assert ok(call(world, first))["state"] == "removed"
+    assert len(generated(save(world))) == 1
+    assert "request='Make it snow'" in sc.copilot_saw(chat.rig)
+    assert second
+
+
+def test_10_a_picture_she_placed_there_is_not_hidden(world, chat, monkeypatch):
+    from app.services import visual_asks
+
+    [ask_id] = asked(world, chat, SNOW)
+    monkeypatch.setattr(
+        visual_asks, "_pictures", lambda *_: [{"id": "hers", "start_s": 5.0, "end_s": 6.0}]
+    )
+    assert refused(tap(world, ask_id, "9.00")) == "ask_no_room"
+    assert world.fake.submits == []
+
+
+@pytest.mark.parametrize(
+    "change, says",
+    [({"playback_rate": 2.0}, "can't change this clip"), ({"media_kind": "image"}, "not photos")],
+)
+def test_11_a_clip_that_cannot_be_changed_is_said_in_the_reply(
+    world, chat, monkeypatch, change, says
+):
+    from app.services import kria_editor_ops
+
+    read = kria_editor_ops._variant_slots
+    monkeypatch.setattr(
+        kria_editor_ops, "_variant_slots", lambda *a: [{**row, **change} for row in read(*a)]
+    )
+    turn = chat(SNOW)
+    assert says in turn["reply"] and turn["cutaway_actions"] is None
+
+
+@pytest.mark.parametrize("why", ["off", "older app"])
+def test_12_closed_asks_are_not_told_to_the_model(world, chat, monkeypatch, why):
+    if why == "off":
+        monkeypatch.setattr(settings, "visual_asks_user_ids", [])
+    else:
+        from app.services.client_protocol import set_client_features
+
+        world.features = SHOWS_IT
+        set_client_features(SHOWS_IT)
+    chat(SNOW)
+    assert "PICTURE CHANGES" not in sc.copilot_saw(chat.rig)
+    assert cards(world) == [] and world.fake.submits == []
+
+
+def test_12_an_older_app_never_sees_the_card(world, chat):
+    [ask_id] = asked(world, chat, SNOW)
+    path = f"/creation-threads/{world.edit.thread_id}"
+    assert ask_id in world.http("GET", path).text
+    world.features = SHOWS_IT
+    assert ask_id not in world.http("GET", path).text
+
+
+def test_13_a_task_that_runs_twice_posts_one_card(world, chat):
+    chat(SNOW)
+    again = copy.deepcopy(chat.rig.enqueued)
+    asyncio.run(chain.run_enqueued(chat.rig))
+    chat.rig.enqueued.extend(again)
+    assert asyncio.run(chain.run_enqueued(chat.rig)) == [["exists"]]
+    assert len(cards(world)) == 1
+    with sync_session() as db:
+        state = db.get(CreationThread, world.edit.thread_id).state
+        assert len(state["visual_asks"]) == 1
+
+
+def test_14_a_failed_clip_can_be_made_again(world, chat):
+    [ask_id] = asked(world, chat, SNOW)
+    world.fake.fail_with = "internal_error"
+    ok(tap(world, ask_id))
+    failed = finish(world, ask_id)
+    assert (failed["state"], failed["code"]) == ("failed", "ask_failed")
+    world.fake.fail_with = None
+    ok(tap(world, ask_id))
+    assert finish(world, ask_id)["state"] == "placed"
+    assert len(world.fake.submits) == 2

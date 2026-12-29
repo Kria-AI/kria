@@ -825,6 +825,13 @@ class Settings(BaseSettings):
     # and save. Apply: fly secret + restart api and worker.
     generated_cutaways_enabled: bool = False
     generated_cutaways_user_ids: list[str] = []
+    # A picture change asked for in the chat of a Montage (`services/visual_asks.py`,
+    # docs/pipelines/visual-asks.md). Paid, and sends a piece of her footage to fal, under its own
+    # notice. Needs generated clips for the account too. Per-account JSON list of ids, ["*"] admits
+    # every account. Off = chat never offers one; a change already in an edit still plays and saves.
+    # Apply: fly secret + restart api and worker.
+    visual_asks_enabled: bool = False
+    visual_asks_user_ids: list[str] = []
     # KRI-1817: a generated moment is saved as a group of separately editable layers
     # (`services/effect_groups.py`, docs/pipelines/video-groups.md). Per-account JSON list of ids,
     # ["*"] admits every account. Off = no group is made or changed; groups already in an edit stay
@@ -1033,6 +1040,12 @@ class Settings(BaseSettings):
         if not self.generated_cutaways_enabled or user_id is None:
             return False
         allowed = {value.strip() for value in self.generated_cutaways_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    def visual_asks_for(self, user_id: object) -> bool:
+        if not self.visual_asks_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.visual_asks_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
     def effect_groups_for(self, user_id: object) -> bool:
