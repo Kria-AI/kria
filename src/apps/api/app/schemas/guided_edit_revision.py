@@ -62,6 +62,11 @@ MAX_GUIDED_EDITOR_OTHER_TOMBSTONES = 200
 MAX_GUIDED_EDITOR_TOMBSTONES = MAX_GUIDED_EDITOR_TEXT_ELEMENTS + MAX_GUIDED_EDITOR_OTHER_TOMBSTONES
 
 
+# An occurrence's own sound, by the same names on the editor's slot, the revision's segment and
+# the plan's moment. The mute is separate: it wins, and leaves the volume as it was.
+CLIP_SOUND_FIELDS = ("source_audio_volume", "audio_fade_in", "audio_fade_out")
+
+
 class GuidedEditorSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -118,6 +123,17 @@ class GuidedEditorSegment(BaseModel):
     # The creator turned this occurrence's own (camera) sound off. Omitted when
     # false/None so every revision written before the control keeps its state hash.
     source_audio_muted: bool | None = Field(default=None, exclude_if=lambda value: not value)
+    # How loud this occurrence's own sound is (0 is silent, a real value) and its fades in seconds.
+    # Omitted when unset so every earlier revision keeps its state hash.
+    source_audio_volume: float | None = Field(
+        default=None, ge=0, le=2, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
+    audio_fade_in: float | None = Field(
+        default=None, ge=0, le=60, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
+    audio_fade_out: float | None = Field(
+        default=None, ge=0, le=60, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
     # KRI-828: the creator's freeze: the frame at ``source_end_s`` holds for these seconds at
     # the end of the slot (``duration_s`` includes them). Omitted when unset so every earlier
     # revision keeps its state hash.
