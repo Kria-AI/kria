@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.154.0] - 2026-12-29
+
+### Fixed
+- fix(api): clip volume and fades now play on a Montage with the creator's own song (#2922) <!-- release-pr: 2922 -->
+
 ## [0.92.153.0] - 2026-12-29
 
 ### Changed
