@@ -80,7 +80,7 @@ final class GeneratedMediaConsentFixture: @unchecked Sendable {
 
     func reply(_ request: URLRequest, mode: String) -> (Int, String) {
         lock.lock(); defer { lock.unlock() }
-        let version = mode == "consent-unknown-version" ? "2099-01-01" : "2026-12-16"
+        let version = mode == "consent-unknown-version" ? "2099-01-01" : GeneratedMediaConsentCopy.version
         func body(_ accepted: Bool) -> String {
             accepted ? "{\"accepted\":true,\"version\":\"\(version)\",\"accepted_version\":\"\(version)\",\"accepted_at\":\"2026-12-16T10:00:00Z\"}"
                      : "{\"accepted\":false,\"version\":\"\(version)\",\"accepted_version\":null,\"accepted_at\":null}"

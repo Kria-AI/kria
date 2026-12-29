@@ -67,6 +67,7 @@ class MediaReviewRequest:
     # The ledger feature and capability the reservation books, and the schema's name on the wire.
     feature: str = INTENT_REVIEW_FEATURE
     capability: str = "intent_review"
+    max_output_tokens: int = MAX_OUTPUT_TOKENS
 
 
 @dataclass(frozen=True)
@@ -122,7 +123,7 @@ def estimate_media_review_cost(request: MediaReviewRequest) -> float:
     return costs.estimate_call_cost_usd(
         model=request.model,
         prompt=request.prompt + json.dumps(request.response_schema, sort_keys=True),
-        max_output_tokens=MAX_OUTPUT_TOKENS,
+        max_output_tokens=request.max_output_tokens,
         media_mime="image/jpeg",
         media_count=len(request.frames),
         media_dims=request.frame_dims,
@@ -215,6 +216,11 @@ def invoke_bounded_media_review(
             request.response_schema,
             timeout_s=request.timeout_s,
             schema_name=request.capability,
+            **(
+                {"max_output_tokens": request.max_output_tokens}
+                if request.max_output_tokens != MAX_OUTPUT_TOKENS
+                else {}
+            ),
         )
     except ProviderOutcomeUnknownError:
         costs.mark_paid_call_unknown(receipt)

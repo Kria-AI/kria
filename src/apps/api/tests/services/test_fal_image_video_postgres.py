@@ -154,7 +154,8 @@ def test_two_frames_become_a_clip_that_starts_and_ends_on_them(
         stage.objects[frames.start.path],
         stage.objects[frames.end.path],
     ]
-    assert list(links.values()) == [str(r.url.copy_with(query=None)) for r in uploads]
+    plain = [link.partition("?")[0] for link in links.values()]
+    assert plain == [str(r.url.copy_with(query=None)) for r in uploads]
     assert all("Authorization" not in r.headers for r in uploads)
 
     asset = stage.db.get(PlanItemAsset, op.asset_id)

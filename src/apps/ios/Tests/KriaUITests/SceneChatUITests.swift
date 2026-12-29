@@ -10,7 +10,7 @@ import XCTest
 ///
 /// Failure modes pinned here: the ideas card not appearing after the video is ready, or appearing without the
 /// capability; an edited prompt or an own prompt never reaching the pick; a blank own prompt saved; a prompt field
-/// that takes more than the server's 500 characters; a fifth scene picked; "Not now" making anything; a failed scene
+/// that takes more than the server's 500 characters, by fast typing or a paste (KRI-1729); a fifth scene picked; "Not now" making anything; a failed scene
 /// that cannot be retried, or Retry paying for the others again; a relaunch mid-making that never finishes or pays
 /// twice; Undo taking out more than the one scene; Turkish titles, a right-to-left quote or the largest text size
 /// pushing the actions off the card.
@@ -109,12 +109,20 @@ final class SceneChatUITests: XCTestCase {
         for _ in 0..<6 where !element.isHittable { app.swipeUp() }
     }
 
-    /// Drags the transcript down until the element clears the floating header, so a screenshot shows it.
+    /// Drags the transcript down until the element clears the floating header, so a screenshot shows it and a tap on it
+    /// reaches it. The drag is slow and held, so it does not fling the transcript further than that.
+    /// Only an element whose tap point sits under the header is moved: one wholly above the screen is not hittable, so
+    /// XCUITest scrolls it in itself, and dragging the transcript thousands of points (the largest text size puts the
+    /// first idea far above the screen) lost the card from the lazy transcript (KRI-1729 CI round 2).
     private func bringDown(_ element: XCUIElement, in app: XCUIApplication) {
         let top: CGFloat = 180
-        guard element.exists, element.frame.minY < top else { return }
+        guard element.exists else { return }
+        let frame = element.frame
+        guard frame.midY > 0, frame.minY < top else { return }
+        let distance = min(top - frame.minY + 20, app.windows.firstMatch.frame.height / 2)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: top - element.frame.minY + 20)))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
     private func waitForLabel(_ element: XCUIElement, contains text: String, timeout: TimeInterval = 40) -> Bool {
@@ -143,6 +151,11 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 30), "the server offers scene ideas once the video is ready")
         reveal(app.buttons["scene-make"], in: app)
         settle(card)
+        // Scrolled to its end, the transcript can leave the first idea under the floating header: XCUITest counts it as
+        // hittable, but a tap on it lands on the header and picks nothing (KRI-1729 CI: every test that picked idea 0
+        // without editing it made nothing). Its pencil passed only because XCUITest scrolls a covered small button first.
+        bringDown(app.buttons["scene-idea-0"], in: app)
+        settle(card)
     }
 
     /// A tap while the transcript still scrolls to its end only stops the scroll, so taps wait for the card to hold still.
@@ -156,12 +169,42 @@ final class SceneChatUITests: XCTestCase {
         }
     }
 
+    /// The system Paste of the field's edit menu: a tap on the focused, empty field offers it, a long press otherwise.
+    private func paste(into field: XCUIElement, in app: XCUIApplication) {
+        let paste = pasteItem(app)
+        field.tap()
+        if !paste.waitForExistence(timeout: 3) { field.press(forDuration: 1.2) }
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "the edit menu offers Paste")
+        paste.tap()
+    }
+
+    /// The edit menu's Paste. The menu follows the app's language, so a Turkish launch names it Yapıştır.
+    private func pasteItem(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@ AND (elementType == %d OR elementType == %d)",
+            ["Paste", "Yapıştır"], XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.button.rawValue)).firstMatch
+    }
+
     private func writeOwn(_ app: XCUIApplication, _ text: String) {
         app.buttons["scene-describe-own"].tap()
         XCTAssertTrue(field(app).waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["scene-editor-save"].isEnabled, "a blank own prompt cannot be saved")
         field(app).typeText(text)
         app.buttons["scene-editor-save"].tap()
+    }
+
+    private func standsAtTheLimit(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let count = element(app, "scene-editor-count")
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if count.exists, count.label.hasPrefix("500"), (field(app).value as? String)?.count == 500 { return true }
+            if Date() >= deadline { return false }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+    }
+
+    private func limitReading(_ app: XCUIApplication) -> String {
+        let count = element(app, "scene-editor-count")
+        return "count \(count.exists ? count.label : "missing"), field \((field(app).value as? String)?.count ?? -1) characters"
     }
 
     func testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne() {
@@ -323,18 +366,36 @@ final class SceneChatUITests: XCTestCase {
         shot(app, "kri1711-resumed")
     }
 
+    /// KRI-1729: the field once held 511 characters while its count said 500 (fast typing). A paste past the limit puts in
+    /// what fits and never half an emoji, typing at the limit puts nothing in, and fast typing stops at the limit.
     func testNotNowMakesNothingAndTheOwnPromptStopsAtTheLimit() {
+        let fits = String(repeating: "Kick. ", count: 83) + "👍🏽"
+        UIPasteboard.general.string = fits + "👍🏽 and more"
         let app = launch()
         openIdeas(app)
         app.buttons["scene-describe-own"].tap()
         XCTAssertTrue(field(app).waitForExistence(timeout: 5))
         XCTAssertTrue(element(app, "scene-editor-card").exists, "at the default text size the prompt is edited in the card")
         XCTAssertFalse(element(app, "scene-editor-sheet").exists, "with no sheet (KRI-1812)")
-        field(app).typeText(String(repeating: "Goal. ", count: 87))
+        paste(into: field(app), in: app)
+        XCTAssertEqual(field(app).value as? String, fits, "a paste puts in its first 500 code points, never half an emoji")
         let count = element(app, "scene-editor-count")
         XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.label.hasPrefix("500"), "the count reads the field: \(count.label)")
+        field(app).typeText("Goal")
+        XCTAssertEqual(field(app).value as? String, fits, "typing at the limit puts nothing in")
+        shot(app, "kri1729-paste-limit")
+        app.buttons["scene-editor-cancel"].tap()
+
+        let own = app.buttons["scene-describe-own"]
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        own.tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(field(app).value as? String, "", "Cancel kept nothing")
+        field(app).typeText(String(repeating: "Goal. ", count: 87))
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
         XCTAssertTrue(count.label.hasPrefix("500"), "the field stops at the server's limit: \(count.label)")
-        XCTAssertEqual((field(app).value as? String)?.count, 500)
+        XCTAssertEqual((field(app).value as? String)?.unicodeScalars.count, 500, "the field holds what its count says")
         shot(app, "kri1711-limit")
         app.buttons["scene-editor-cancel"].tap()
         XCTAssertFalse(app.buttons["scene-own-0"].exists, "Cancel adds nothing")
@@ -345,6 +406,35 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertFalse(element(app, "scene-status-card").exists, "nothing is made")
         XCTAssertFalse(element(app, "scene-ideas-card").exists)
         shot(app, "kri1711-not-now")
+    }
+
+    /// KRI-1890: the field refuses what does not fit, and the caret stays where the creator put it. At the limit a
+    /// keystroke in the middle adds nothing and pushes nothing off the end; after one character is deleted there, the
+    /// next one goes in at the same place, not at the end (the old field moved the caret to the end).
+    func testTypingInTheMiddleAtTheLimitKeepsTheCaretAndTheEnd() {
+        let app = launch()
+        openIdeas(app)
+        app.buttons["scene-describe-own"].tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        field(app).typeText(String(repeating: "Goal. ", count: 87))
+        XCTAssertTrue(standsAtTheLimit(app, timeout: 10), "the field stops at the server's limit: \(limitReading(app))")
+        // The end is read from the field, not assumed: a busy simulator can drop one of the 522 typed keys, which
+        // shifts the kept 500 characters ("... Goal. Goa" instead of "... Goal. Go") without the field doing anything wrong.
+        let end = String(((field(app).value as? String) ?? "").suffix(8))
+        // The field shows the last lines of the 500 characters, so its middle line is the middle of the text. Its top
+        // lines can sit under the floating Chat/Editor bar, where a tap moves no caret.
+        field(app).coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        field(app).typeText("Z")
+        field(app).typeText(XCUIKeyboardKey.delete.rawValue)
+        field(app).typeText("Y")
+        settle(field(app))
+        let value = (field(app).value as? String) ?? ""
+        let tail = "…\(value.suffix(16))"
+        XCTAssertTrue(value.contains("Y") && !value.hasSuffix("Y"), "the last letter went in where the caret was, not at the end: \(tail)")
+        XCTAssertFalse(value.contains("Z"), "a keystroke at the limit adds nothing: \(tail)")
+        XCTAssertTrue(end.count == 8 && value.hasSuffix(end), "typing in the middle pushed nothing off the end (\(end)): \(tail)")
+        XCTAssertTrue(standsAtTheLimit(app, timeout: 0), "the field is at the limit again: \(limitReading(app))")
+        shot(app, "kri1890-caret")
     }
 
     func testTurkishLongTitlesARightToLeftQuoteAndTheLargestTextKeepTheActionsOnTheCard() {
@@ -481,6 +571,103 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertFalse(app.buttons["scene-idea-0"].isSelected, "and does not pick it")
     }
 
+    /// KRI-1812 with KRI-1729: the sheet's field is the same limited field as the card's. Failure modes pinned here: a
+    /// paste in the sheet landing past 500 or splitting an emoji; typing at the limit adding to it; the count missing or
+    /// disagreeing with the field; the caret's line under the keyboard after a paste of nine lines; Cancel keeping the
+    /// pasted text as an own prompt.
+    func testAtTheLargestTextAPasteInTheSheetStopsAtTheLimitAndCancelKeepsNothing() {
+        let fits = String(repeating: "Kick. ", count: 83) + "👍🏽"
+        UIPasteboard.general.string = fits + "👍🏽 and more"
+        let app = launch(language: "tr", largestText: true)
+        openIdeas(app, language: "tr")
+        let describe = app.buttons["scene-describe-own"]
+        reveal(describe, in: app)
+        settle(describe)
+        describe.tap()
+        let sheet = element(app, "scene-editor-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "at the largest text an own prompt opens in its own sheet")
+        let prompt = field(app)
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        paste(into: prompt, in: app)
+        XCTAssertEqual(prompt.value as? String, fits, "a paste puts in its first 500 code points, never half an emoji")
+        prompt.typeText("Goal")
+        XCTAssertEqual(prompt.value as? String, fits, "typing at the limit puts nothing in")
+        let count = element(app, "scene-editor-count")
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.label.hasPrefix("500"), "the count reads the field: \(count.label)")
+        settle(prompt)
+        assertReadable(prompt, in: app, save: "scene-editor-save", "after a paste at the limit")
+        shot(app, "kri1812-paste-limit-largest")
+        app.buttons["scene-editor-cancel"].tap()
+        XCTAssertTrue(waitUntilGone(sheet), "Cancel closes the sheet")
+        XCTAssertFalse(app.buttons["scene-own-0"].exists, "Cancel keeps nothing as an own prompt")
+        describe.tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(field(app).value as? String, "", "the reopened sheet starts empty")
+    }
+
+    /// Tadic's replay for the combined field: at the largest text, a Turkish own prompt that ends in a distinct word gets a
+    /// paste of more than 500 code points in front of that word. Failure modes pinned here: the paste pushing the ending
+    /// out or being cut inside an emoji; the count disagreeing with the field; Save or reopen losing the ending or the
+    /// count; Cancel after an edit changing what Save kept. The caret is put before the word by a tap at the field's first
+    /// character; a misplaced caret appends the paste and fails the ending check, never passes it. VoiceOver focus is left
+    /// to the iPhone check.
+    func testAtTheLargestTextAPasteBeforeTheEndingKeepsItThroughSaveReopenAndCancel() {
+        let pasted = String(repeating: "Gol. ", count: 98) + "Kick" + "👍🏽" + " ve daha fazlası"
+        // "SONEK" keeps 5 of the 500 code points: 495 are left, and the emoji would end at 496, so the paste stops before it.
+        let expected = String(repeating: "Gol. ", count: 98) + "Kick" + "SONEK"
+        UIPasteboard.general.string = pasted
+        let app = launch(language: "tr", largestText: true)
+        openIdeas(app, language: "tr")
+        let describe = app.buttons["scene-describe-own"]
+        reveal(describe, in: app)
+        settle(describe)
+        describe.tap()
+        let sheet = element(app, "scene-editor-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "at the largest text an own prompt opens in its own sheet")
+        let prompt = field(app)
+        startTyping(prompt, in: app)
+        prompt.typeText("SONEK")
+        let start = prompt.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 6, dy: 24))
+        start.tap()
+        Thread.sleep(forTimeInterval: 0.8)
+        start.tap()
+        let paste = pasteItem(app)
+        if !paste.waitForExistence(timeout: 3) { start.press(forDuration: 1.0) }
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "the edit menu offers Paste")
+        paste.tap()
+        XCTAssertEqual(prompt.value as? String, expected, "the paste fills up to the limit in front of the ending, never half an emoji")
+        let count = element(app, "scene-editor-count")
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.label.hasPrefix("499"), "the count reads the field: \(count.label)")
+        settle(prompt)
+        assertReadable(prompt, in: app, save: "scene-editor-save", "after a paste before the ending")
+        shot(app, "kri1812-paste-middle-largest")
+        app.buttons["scene-editor-save"].tap()
+        XCTAssertTrue(waitUntilGone(sheet), "Save closes the sheet")
+        let own = app.buttons["scene-own-0"]
+        XCTAssertTrue(own.waitForExistence(timeout: 5), "Save writes the prompt to the card")
+        let edit = app.buttons["scene-own-0-edit"]
+        reveal(edit, in: app)
+        edit.tap()
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "the saved prompt opens in its sheet again")
+        let reopened = field(app)
+        XCTAssertTrue(reopened.waitForExistence(timeout: 5))
+        XCTAssertEqual(reopened.value as? String, expected, "the reopened prompt keeps the paste and its ending")
+        let reopenedCount = element(app, "scene-editor-count")
+        XCTAssertTrue(reopenedCount.waitForExistence(timeout: 5))
+        XCTAssertTrue(reopenedCount.label.hasPrefix("499"), "and its count: \(reopenedCount.label)")
+        startTyping(reopened, in: app)
+        reopened.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+        XCTAssertEqual(reopened.value as? String, String(expected.dropLast(5)), "the edit takes the ending out")
+        app.buttons["scene-editor-cancel"].tap()
+        XCTAssertTrue(waitUntilGone(sheet), "Cancel closes the sheet")
+        reveal(edit, in: app)
+        edit.tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(field(app).value as? String, expected, "Cancel leaves the saved prompt with its ending")
+    }
+
     func testAtTheLargestTextAMadeScenesPromptIsEditedInItsOwnSheet() {
         let app = launch(largestText: true)
         makeOneScene(app)
@@ -500,6 +687,77 @@ final class SceneChatUITests: XCTestCase {
         app.buttons["scene-change-save"].tap()
         XCTAssertTrue(waitUntilGone(sheet), "Save closes the sheet once the change is sent")
         XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "Save made one new version")
+    }
+
+    /// KRI-1812 with KRI-1729: Cancel in a made scene's prompt sheet at the largest text. Failure modes pinned here: Cancel
+    /// sending the typed change anyway or starting a new version; the sheet staying open; the reopened sheet showing the
+    /// typed words instead of the scene's own prompt, or offering to save them.
+    func testAtTheLargestTextCancelInAMadeScenesPromptSheetSendsNothing() {
+        let app = launch(largestText: true)
+        makeOneScene(app)
+        change(app, "Edit prompt")
+        let sheet = element(app, "scene-change-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 8), "Edit prompt opens its own sheet")
+        let prompt = textInput(app, "scene-change-field")
+        startTyping(prompt, in: app)
+        prompt.typeText(" More contrast.")
+        XCTAssertTrue(app.buttons["scene-change-save"].isEnabled, "the typed change could be saved")
+        app.buttons["scene-change-cancel"].tap()
+        XCTAssertTrue(waitUntilGone(sheet), "Cancel closes the sheet")
+        XCTAssertFalse(element(app, "scene-change-0-making").waitForExistence(timeout: 3), "Cancel starts no new version")
+        XCTAssertFalse(version(app, "[sent").waitForExistence(timeout: 5), "Cancel sends no change to the server")
+        change(app, "Edit prompt")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 8), "Edit prompt opens the sheet again")
+        let reopened = textInput(app, "scene-change-field")
+        XCTAssertTrue(reopened.waitForExistence(timeout: 5))
+        XCTAssertEqual(reopened.value as? String, "Eleven dots move from a 4-4-2 to a 4-3-3.",
+                       "the reopened sheet shows the scene's own prompt")
+        XCTAssertFalse(app.buttons["scene-change-save"].isEnabled, "with nothing to save")
+    }
+
+    /// KRI-1729 review: at the largest text size an idea's prompt still stops at 500, and Cancel leaves the idea as it was.
+    /// Failure modes pinned here: the limit not applied when the field was focused by a tap (at the accessibility sizes it
+    /// does not focus itself); the count missing or disagreeing with the field; the keyboard covering Cancel, or Cancel
+    /// scrolled under the composer, so it exists but cannot be tapped; Cancel keeping the typed text in the idea's row,
+    /// marking it edited or ticking it; the reopened editor showing the typed text instead of the idea's own words.
+    /// Since KRI-1812 the prompt is edited in its own sheet at this size, so Cancel closes the sheet.
+    func testAtTheLargestTextAnIdeaPromptStopsAtTheLimitAndCancelLeavesTheIdeaAsItWas() {
+        let app = launch(["KRIA_CHAT_SCENE_IDEAS": "long"], language: "tr", largestText: true)
+        openIdeas(app, language: "tr")
+        let idea = app.buttons["scene-idea-0"]
+        XCTAssertTrue(idea.waitForExistence(timeout: 5))
+        let rowBefore = idea.label, pickedBefore = idea.isSelected
+
+        app.buttons["scene-idea-0-edit"].tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        let original = field(app).value as? String ?? ""
+        XCTAssertFalse(original.isEmpty, "the editor opens on the idea's words")
+        field(app).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on the field brings the keyboard")
+        field(app).typeText(String(repeating: " Gol.", count: 110))
+        let typed = field(app).value as? String ?? ""
+        XCTAssertNotEqual(typed, original, "the prompt can be changed")
+        XCTAssertEqual(typed.unicodeScalars.count, 500, "the field stops at the server's limit")
+        let count = element(app, "scene-editor-count")
+        XCTAssertTrue(count.waitForExistence(timeout: 5), "the count shows near the limit")
+        XCTAssertTrue(count.label.hasPrefix("500"), "the count reads the field: \(count.label)")
+        shot(app, "kri1729-largest-limit")
+
+        let cancel = app.buttons["scene-editor-cancel"]
+        reveal(cancel, in: app)
+        settle(cancel)
+        XCTAssertTrue(cancel.isHittable, "Cancel can be reached above the keyboard and the composer")
+        shot(app, "kri1729-largest-cancel")
+        cancel.tap()
+
+        XCTAssertTrue(waitUntilGone(field(app)), "Cancel closes the editor")
+        XCTAssertTrue(idea.waitForExistence(timeout: 5), "Cancel brings the ideas back")
+        XCTAssertEqual(idea.label, rowBefore, "Cancel keeps nothing: the row reads as before, not edited")
+        XCTAssertEqual(idea.isSelected, pickedBefore, "Cancel does not tick or untick the idea")
+        app.buttons["scene-idea-0-edit"].tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(field(app).value as? String, original, "the reopened editor shows the idea's own words")
+        shot(app, "kri1729-largest-reopened")
     }
 
     // MARK: Pictures inside scenes (KRI-1738)

@@ -14,8 +14,13 @@ from dataclasses import dataclass, field
 from fastapi import HTTPException, status
 
 from app.models import User
+from app.services.client_protocol import CLIP_EDITS_FEATURE, current_client_features
 
+# A prompt and up to two still frames are sent.
 GENERATED_MEDIA_CONSENT_VERSION = "2026-12-16"
+# As above, and a few silent seconds of her own footage when she asks to change them.
+FOOTAGE_CONSENT_VERSION = "2026-12-29"
+_COVERS_FRAMES = frozenset({GENERATED_MEDIA_CONSENT_VERSION, FOOTAGE_CONSENT_VERSION})
 CONSENT_REQUIRED_CODE = "generated_media_consent_required"
 CONSENT_VERSION_MISMATCH_CODE = "generated_media_consent_version_mismatch"
 
@@ -35,14 +40,40 @@ class ConsentedCreator:
             raise TypeError("ConsentedCreator comes from require_generated_media_consent")
 
 
+def notice_shown() -> str:
+    """The notice the calling app shows. An app that does not name the feature has the older one."""
+    if CLIP_EDITS_FEATURE in current_client_features():
+        return FOOTAGE_CONSENT_VERSION
+    return GENERATED_MEDIA_CONSENT_VERSION
+
+
+def accepted_notice(user: User, wanted: str) -> bool:
+    """The newer notice says everything the older one does."""
+    accepted = user.generated_media_consent_version
+    return accepted == wanted or (
+        wanted == GENERATED_MEDIA_CONSENT_VERSION and accepted == FOOTAGE_CONSENT_VERSION
+    )
+
+
 def has_accepted_current_notice(user: User) -> bool:
-    return user.generated_media_consent_version == GENERATED_MEDIA_CONSENT_VERSION
+    return user.generated_media_consent_version in _COVERS_FRAMES
 
 
 def require_generated_media_consent(user: User) -> ConsentedCreator:
+    """For a prompt, still frames or music."""
     if not has_accepted_current_notice(user):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": CONSENT_REQUIRED_CODE},
-        )
-    return ConsentedCreator(user.id, GENERATED_MEDIA_CONSENT_VERSION, _MINT)
+        raise _required()
+    return ConsentedCreator(user.id, user.generated_media_consent_version, _MINT)
+
+
+def require_footage_consent(user: User) -> ConsentedCreator:
+    """For a piece of her own footage."""
+    if user.generated_media_consent_version != FOOTAGE_CONSENT_VERSION:
+        raise _required()
+    return ConsentedCreator(user.id, FOOTAGE_CONSENT_VERSION, _MINT)
+
+
+def _required() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN, detail={"code": CONSENT_REQUIRED_CODE}
+    )

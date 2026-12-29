@@ -26,9 +26,10 @@ struct IllustratedIntroAnswer: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey { case intro, canMake = "can_make" }
 }
 
-/// What the paid clip is made from: one picture of her footage, and what it turns into. The words are never part of it.
-struct IllustratedIntroRequest: Codable, Equatable, Sendable {
-    struct Shot: Codable, Equatable, Sendable {
+/// An opening that Kria wrote after looking at the video, or the creator's own, with its price.
+struct IllustratedIntroIdea: Decodable, Equatable, Sendable, Identifiable {
+    /// The moment of the creator's footage it starts on, and how close.
+    struct Shot: Decodable, Equatable, Sendable {
         var mediaID: String
         var sourceS: Double
         var zoom = 1.0
@@ -38,33 +39,41 @@ struct IllustratedIntroRequest: Codable, Equatable, Sendable {
         enum CodingKeys: String, CodingKey { case mediaID = "media_id", sourceS = "source_s", zoom, centerX = "center_x", centerY = "center_y" }
     }
 
-    struct Look: Codable, Equatable, Sendable {
-        var sourceObject = ""
-        var texture = ""
-        var medium = ""
-        var destination = ""
+    let id: String
+    let name: String
+    let line: String
+    /// The words over it. They are never in the picture, so they can be changed for free.
+    let title: String
+    let subtitle: String
+    let start: Shot
+    let seconds: Int
+    let estimateUSD: String
 
-        enum CodingKeys: String, CodingKey { case sourceObject = "source_object", texture, medium, destination }
+    enum CodingKeys: String, CodingKey { case id, name, line, title, subtitle, start, seconds, estimateUSD = "estimate_usd" }
 
-        var isComplete: Bool { [sourceObject, texture, medium, destination].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
-    }
-
-    var placement: IllustratedIntro.Placement
-    var start: Shot
-    var look: Look
+    /// nil: the server's price is not a number, and then nothing is offered for sale.
+    var price: String? { Double(estimateUSD).flatMap { $0.isFinite && $0 >= 0 ? SceneCardText.price($0) : nil } }
 }
 
-struct IllustratedIntroQuote: Decodable, Equatable, Sendable {
-    let version: Int
-    let attempt: Int
-    let seconds: Int
-    let estimateUSD: Double
-    let approvedDigest: String
-    /// A finished clip of exactly this request. Using it costs nothing.
-    let takeID: String?
+struct IllustratedIntroIdeas: Decodable, Equatable, Sendable {
+    let message: String
+    let ideas: [IllustratedIntroIdea]
+}
 
-    enum CodingKeys: String, CodingKey {
-        case version, attempt, seconds, estimateUSD = "estimate_usd", approvedDigest = "approved_digest", takeID = "take_id"
+/// The clip an idea ordered, and what the server chose for placing it.
+struct IllustratedIntroMade: Decodable, Equatable, Sendable {
+    let order: IllustratedIntroOrder
+    let state: IllustratedIntroTake.State
+
+    enum CodingKeys: String, CodingKey { case takeID = "take_id", state, placement, locale, words }
+
+    init(order: IllustratedIntroOrder, state: IllustratedIntroTake.State) { self.order = order; self.state = state }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        state = try values.decode(IllustratedIntroTake.State.self, forKey: .state)
+        order = .init(takeID: try values.decode(String.self, forKey: .takeID), placement: try values.decode(IllustratedIntro.Placement.self, forKey: .placement),
+                      locale: try values.decode(String.self, forKey: .locale), words: try values.decode([String: IllustratedIntroWords].self, forKey: .words))
     }
 }
 
@@ -80,11 +89,20 @@ struct IllustratedIntroWords: Codable, Equatable, Sendable {
     var title = ""
     var subtitle = ""
 
+    enum CodingKeys: String, CodingKey { case title, subtitle }
+
     /// Without a title the language is not sent. An empty subtitle is left out, because the server takes none that is blank.
     var body: JSONValue? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines), subtitle = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
         return .object(["title": .string(title)].merging(subtitle.isEmpty ? [:] : ["subtitle": .string(subtitle)]) { $1 })
+    }
+}
+
+extension IllustratedIntroWords {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(title: try values.decode(String.self, forKey: .title), subtitle: try values.decodeIfPresent(String.self, forKey: .subtitle) ?? "")
     }
 }
 
@@ -99,8 +117,10 @@ struct IllustratedIntroOrder: Codable, Equatable, Sendable {
 
 protocol IllustratedIntroClient: Sendable {
     func intro(itemID: String) async throws -> IllustratedIntroAnswer
-    func quoteIntro(itemID: String, _ request: IllustratedIntroRequest) async throws -> IllustratedIntroQuote
-    func orderIntro(itemID: String, _ request: IllustratedIntroRequest, quote: IllustratedIntroQuote) async throws -> IllustratedIntroTake
+    /// Buys no clip. It may take most of a minute, because the video is looked at.
+    func introIdeas(itemID: String, wish: String, another: Bool) async throws -> IllustratedIntroIdeas
+    /// Buys the clip of `idea` for its price. `tap` names the tap, so sending it again finds what it ordered.
+    func makeIntro(itemID: String, _ idea: IllustratedIntroIdea, tap: UUID) async throws -> IllustratedIntroMade
     func introTake(itemID: String, takeID: String) async throws -> IllustratedIntroTake
     func placeIntro(itemID: String, _ order: IllustratedIntroOrder) async throws -> IllustratedIntroAnswer
     func switchIntro(itemID: String, locale: String) async throws -> IllustratedIntroAnswer
@@ -109,8 +129,8 @@ protocol IllustratedIntroClient: Sendable {
 
 extension KriaAPIClient {
     func intro(itemID: String) async throws -> IllustratedIntroAnswer { throw APIError.unsupported }
-    func quoteIntro(itemID: String, _ request: IllustratedIntroRequest) async throws -> IllustratedIntroQuote { throw APIError.unsupported }
-    func orderIntro(itemID: String, _ request: IllustratedIntroRequest, quote: IllustratedIntroQuote) async throws -> IllustratedIntroTake { throw APIError.unsupported }
+    func introIdeas(itemID: String, wish: String, another: Bool) async throws -> IllustratedIntroIdeas { throw APIError.unsupported }
+    func makeIntro(itemID: String, _ idea: IllustratedIntroIdea, tap: UUID) async throws -> IllustratedIntroMade { throw APIError.unsupported }
     func introTake(itemID: String, takeID: String) async throws -> IllustratedIntroTake { throw APIError.unsupported }
     func placeIntro(itemID: String, _ order: IllustratedIntroOrder) async throws -> IllustratedIntroAnswer { throw APIError.unsupported }
     func switchIntro(itemID: String, locale: String) async throws -> IllustratedIntroAnswer { throw APIError.unsupported }
@@ -120,14 +140,13 @@ extension KriaAPIClient {
 extension KriaAPI {
     func intro(itemID: String) async throws -> IllustratedIntroAnswer { try await sendIntro(itemID, "", "GET") }
 
-    func quoteIntro(itemID: String, _ request: IllustratedIntroRequest) async throws -> IllustratedIntroQuote {
-        try await sendIntro(itemID, "/quote", "POST", Self.fields(request))
+    func introIdeas(itemID: String, wish: String, another: Bool) async throws -> IllustratedIntroIdeas {
+        try await sendIntro(itemID, "/ideas", "POST", ["wish": .string(wish), "another": .bool(another)], timeout: 120)
     }
 
-    func orderIntro(itemID: String, _ request: IllustratedIntroRequest, quote: IllustratedIntroQuote) async throws -> IllustratedIntroTake {
-        let approved: [String: JSONValue] = ["version": .number(Double(quote.version)), "attempt": .number(Double(quote.attempt)),
-                                             "approved_digest": .string(quote.approvedDigest)]
-        return try await sendIntro(itemID, "/takes", "POST", Self.fields(request).merging(approved) { $1 })
+    func makeIntro(itemID: String, _ idea: IllustratedIntroIdea, tap: UUID) async throws -> IllustratedIntroMade {
+        try await sendIntro(itemID, "/ideas/\(idea.id)/make", "POST",
+                            ["tap": .string(tap.uuidString.lowercased()), "estimate_usd": .string(idea.estimateUSD)])
     }
 
     func introTake(itemID: String, takeID: String) async throws -> IllustratedIntroTake { try await sendIntro(itemID, "/takes/\(takeID)", "GET") }
@@ -143,19 +162,17 @@ extension KriaAPI {
 
     func removeIntro(itemID: String) async throws -> IllustratedIntroAnswer { try await sendIntro(itemID, "", "DELETE") }
 
-    private static func fields(_ request: IllustratedIntroRequest) throws -> [String: JSONValue] {
-        try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(request))
-    }
-
-    private func sendIntro<Answer: Decodable>(_ itemID: String, _ path: String, _ method: String, _ body: [String: JSONValue]? = nil) async throws -> Answer {
+    private func sendIntro<Answer: Decodable>(_ itemID: String, _ path: String, _ method: String, _ body: [String: JSONValue]? = nil,
+                                              timeout: TimeInterval? = nil) async throws -> Answer {
         try await request(path: "plan-items/\(itemID)/illustrated-intro" + path, method: method,
-                          bodyData: body.map { try JSONEncoder().encode($0) }, decode: Answer.self)
+                          bodyData: body.map { try JSONEncoder().encode($0) }, decode: Answer.self, timeoutInterval: timeout)
     }
 }
 
-/// Drives the intro of one edit. The price comes first, only `order` can pay, and a finished clip waits until she adds it.
+/// Drives the intro of one edit. Every idea carries its price, only `make` can pay, and a finished clip waits until the creator
+/// adds it.
 @MainActor @Observable final class IllustratedIntroCoordinator {
-    enum Step: Equatable { case quoting, ordering, placing, switching(String), removing }
+    enum Step: Equatable { case thinking, ordering(String), placing, switching(String), removing }
 
     struct Edit {
         let client: any IllustratedIntroClient
@@ -170,12 +187,12 @@ extension KriaAPI {
     private(set) var answer: IllustratedIntroAnswer?
     private(set) var step: Step?
     private(set) var problem: String?
-    /// The price of `quoted`. Any change to the request takes it away again.
-    private(set) var quote: IllustratedIntroQuote?
-    private(set) var quoted: IllustratedIntroRequest?
+    private(set) var ideas: IllustratedIntroIdeas?
     private(set) var order: IllustratedIntroOrder?
     private(set) var orderState: IllustratedIntroTake.State?
 
+    /// Taps on an idea that got no answer. The next tap on it is the same one.
+    @ObservationIgnored private var taps: [String: UUID] = [:]
     @ObservationIgnored private var edit: Edit?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var poll: Task<Void, Never>?
@@ -197,7 +214,7 @@ extension KriaAPI {
 
     func clear() {
         poll?.cancel()
-        (edit, answer, step, problem, quote, quoted, order, orderState, poll) = (nil, nil, nil, nil, nil, nil, nil, nil, nil)
+        (edit, answer, step, problem, ideas, taps, order, orderState, poll) = (nil, nil, nil, nil, nil, [:], nil, nil, nil)
         generation += 1
     }
 
@@ -207,51 +224,57 @@ extension KriaAPI {
         let started = generation
         guard let read = try? await edit.client.intro(itemID: edit.itemID), started == generation, step == nil else { return }
         answer = read
+        // The first clip may have changed since. The server keeps what it saw, so asking again is quick and free.
+        ideas = nil
         guard order == nil, let kept = store.data(forKey: key(edit)).flatMap({ try? JSONDecoder().decode(IllustratedIntroOrder.self, from: $0) }) else { return }
         if read.intro?.takeID == kept.takeID { return keep(nil) }
         order = kept
         watch()
     }
 
-    func ask(_ request: IllustratedIntroRequest) async {
-        await run(.quoting) { edit, isCurrent in
-            quote = nil; quoted = nil
+    /// Whether the open screen should ask for ideas by itself. After a failure the creator asks again.
+    var wantsIdeas: Bool { answer?.canMake == true && order == nil && ideas == nil && step == nil && problem == nil }
+
+    /// Kria looks at the video and writes openings. It buys no clip. With `wish` the first one is the creator's own.
+    /// Not sent again by itself: every look is paid for.
+    func think(wish: String = "", another: Bool = false) async -> Bool {
+        var answered = false
+        await run(.thinking) { edit, isCurrent in
             guard await edit.settle() else { throw CutawayProblem.failed }
-            let price = try await edit.client.quoteIntro(itemID: edit.itemID, request)
+            let found = try await edit.client.introIdeas(itemID: edit.itemID, wish: wish, another: another)
             guard isCurrent() else { return }
-            quote = price; quoted = request
+            ideas = found
+            answered = true
         }
+        return answered
     }
 
-    /// The price belongs to one request. A changed one has none.
-    func edited(_ request: IllustratedIntroRequest?) { if request != quoted { quote = nil; quoted = nil } }
-
-    /// Approves the price on screen. A clip she already has for this request is used, and nothing is ordered.
-    func approve(words: [String: IllustratedIntroWords], locale: String) async {
-        guard let quote, let quoted else { return }
-        await run(.ordering) { edit, isCurrent in
-            let take: IllustratedIntroTake
-            if let made = quote.takeID {
-                take = .init(id: made, state: .ready)
-            } else {
-                switch await edit.consent() {
-                case .granted: break
-                case .declined: return
-                case .outOfDate: throw CutawayProblem.updateRequired
-                case .unavailable: throw CutawayProblem.unreachable
-                }
-                guard isCurrent() else { return }
-                do { take = try await edit.client.orderIntro(itemID: edit.itemID, quoted, quote: quote) } catch {
-                    // Without an answer the same approval may be sent again: it returns the same clip.
-                    if CutawayProblem(error) != .unreachable, isCurrent() { self.quote = nil; self.quoted = nil }
-                    throw error
-                }
+    /// Orders the clip of `idea` for the price on its card. A clip the creator already has for it is used.
+    func make(_ idea: IllustratedIntroIdea) async {
+        await run(.ordering(idea.id)) { edit, isCurrent in
+            switch await edit.consent() {
+            case .granted: break
+            case .declined: return
+            case .outOfDate: throw CutawayProblem.updateRequired
+            case .unavailable: throw CutawayProblem.unreachable
             }
             guard isCurrent() else { return }
-            keep(.init(takeID: take.id, placement: quoted.placement, locale: locale, words: words))
-            orderState = take.state
-            self.quote = nil; self.quoted = nil
-            if take.state == .making { watch() }
+            // The order is for the first clip as it is now.
+            guard await edit.settle() else { throw CutawayProblem.failed }
+            guard isCurrent() else { return }
+            let tap = taps[idea.id] ?? UUID()
+            taps[idea.id] = tap
+            let made: IllustratedIntroMade
+            do { made = try await edit.client.makeIntro(itemID: edit.itemID, idea, tap: tap) } catch {
+                // Without an answer the same tap may be sent again: it returns the same clip.
+                if CutawayProblem(error) != .unreachable, isCurrent() { taps[idea.id] = nil; ideas = nil }
+                throw error
+            }
+            guard isCurrent() else { return }
+            taps[idea.id] = nil
+            keep(made.order)
+            orderState = made.state
+            if made.state == .making { watch() }
         }
     }
 

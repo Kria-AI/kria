@@ -84,11 +84,13 @@ class FalTransportError(Exception):
         status_code: int | None = None,
         timed_out: bool = False,
         request_may_have_been_accepted: bool = False,
+        unbilled: bool = False,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.timed_out = timed_out
         self.request_may_have_been_accepted = request_may_have_been_accepted
+        self.unbilled = unbilled  # fal says that this answer costs nothing
 
 
 class UntrustedUrl(FalTransportError):
@@ -177,7 +179,15 @@ def _status_error(response: httpx.Response, *, submit: bool = False) -> FalTrans
         f"fal returned HTTP {response.status_code}",
         status_code=response.status_code,
         request_may_have_been_accepted=submit and response.status_code not in _SUBMIT_REFUSED,
+        unbilled=_no_units(response),
     )
+
+
+def _no_units(response: httpx.Response) -> bool:
+    try:
+        return float(response.headers["x-fal-billable-units"]) == 0
+    except (KeyError, ValueError):
+        return False
 
 
 def _http_client() -> httpx.Client:
@@ -413,7 +423,26 @@ def upload_input(
     )
     if not 200 <= put.status_code < 300:
         raise _status_error(put)
-    return UploadedInput(file_url=file_url)
+    return UploadedInput(file_url=_signed(file_url, client))
+
+
+def _signed(file_url: str, client: httpx.Client | None) -> str:
+    """A link to one private upload that opens without our key, until the upload itself expires.
+    The model's own servers read it, and they are refused at the plain link."""
+    response = _send(
+        client,
+        "POST",
+        f"{API_BASE}/v1/storage/files/sign",
+        params={"url": file_url},
+        headers=_auth(),
+        json={"expiration_seconds": settings.fal_output_expiry_seconds},
+    )
+    if response.status_code != 200:
+        raise _status_error(response)
+    link = _json_object(response).get("signed_url")
+    if not isinstance(link, str) or link == file_url:
+        raise FalTransportError("fal returned no signed link")
+    return _trusted_url(link, _CDN_DOMAINS)
 
 
 def read_private_output(

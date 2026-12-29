@@ -67,16 +67,11 @@ struct VideoLoop: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey { case loop, openingCloses = "opening_closes", hasMusic = "has_music" }
 }
 
-/// The creator's idea in the server's own fields: three for a transition, two for a loop.
-struct CutEffectIdea: Equatable, Sendable {
-    static let transitionFields = ["detail", "opening", "reveal"], loopFields = ["detail", "motif"]
-    /// In code points, as the server counts.
-    static let longest = 160
+/// The one prompt a creator may type. The server takes 1000 code points of it.
+enum CutEffectWish {
+    static let longest = 1000
 
-    var parts: [String: String]
-
-    /// What the field keeps of `text`. The server refuses a line break, a control character or a joiner, so a line break
-    /// becomes a space and the others go.
+    /// What the field keeps of `text`: a line break becomes a space, and joiners and control characters go.
     static func typed(_ text: String) -> String {
         var kept = String.UnicodeScalarView()
         for scalar in text.unicodeScalars where kept.count < longest {
@@ -89,70 +84,68 @@ struct CutEffectIdea: Equatable, Sendable {
         return String(kept)
     }
 
-    func isComplete(_ fields: [String]) -> Bool {
-        fields.allSatisfy { !(parts[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    }
-
-    var json: JSONValue { .object(parts.mapValues { .string($0) }) }
+    static func isEmpty(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
-struct CutEffectOptions: Decodable, Equatable, Sendable {
-    struct Option: Decodable, Equatable, Sendable {
-        let duration: Double
-        let balance: Double
-        enum CodingKeys: String, CodingKey { case duration = "duration_s", balance }
-    }
-
-    struct Starter: Decodable, Equatable, Sendable, Identifiable {
-        let id: String
-        let idea: CutEffectIdea
-
-        init(from decoder: Decoder) throws {
-            var parts = try [String: String](from: decoder)
-            id = parts.removeValue(forKey: "id") ?? ""
-            idea = CutEffectIdea(parts: parts)
-        }
-    }
-
-    let recommended: String
-    let message: String
-    let options: [Option]
-    let starters: [Starter]
-
-    /// The server found something the two pictures share. A word this build does not know is not a recommendation.
-    var connects: Bool { recommended == "transition" || recommended == "loop" }
-}
-
-struct CutEffectQuote: Decodable, Equatable, Sendable {
-    let digest: String
-    let estimateUSD: String
+/// What Kria wrote after looking at the shots, for one cut or the loop, with the price of one version.
+struct CutEffectIdea: Decodable, Equatable, Sendable, Identifiable {
+    let id: String
+    let kind: String
+    let title: String
+    let line: String
+    let leftSlotID: String
+    let rightSlotID: String
+    let cutS: Double
     let seconds: Int
-    /// A finished version made from exactly this. Using it costs nothing.
-    let reuseTakeID: String?
+    let estimateUSD: String
 
-    enum CodingKeys: String, CodingKey { case digest, estimateUSD = "estimate_usd", seconds, reuseTakeID = "reuse_take_id" }
+    enum CodingKeys: String, CodingKey {
+        case id, kind, title, line, leftSlotID = "left_slot_id", rightSlotID = "right_slot_id", cutS = "cut_s", seconds, estimateUSD = "estimate_usd"
+    }
+
+    var place: CutEffectPlace { kind == "loop" ? .loop : .cut(left: leftSlotID, right: rightSlotID) }
+}
+
+struct CutEffectIdeas: Decodable, Equatable, Sendable {
+    let message: String
+    let ideas: [CutEffectIdea]
 }
 
 /// Where an effect is, or could be.
 enum CutEffectPlace: Hashable, Sendable {
     case cut(left: String, right: String)
     case loop
+}
 
-    var fields: [String] { self == .loop ? CutEffectIdea.loopFields : CutEffectIdea.transitionFields }
+/// What is asked about the shots. `place` nil is the whole video.
+struct CutEffectQuestion: Equatable, Sendable {
+    var place: CutEffectPlace?
+    var wish = ""
+    var another = false
+
+    var body: [String: JSONValue] {
+        var body: [String: JSONValue] = ["wish": .string(wish), "another": .bool(another)]
+        switch place {
+        case .cut(let left, let right): body["cut"] = .object(["left_slot_id": .string(left), "right_slot_id": .string(right)])
+        case .loop: body["loop"] = .bool(true)
+        case nil: break
+        }
+        return body
+    }
 }
 
 /// One request that writes. `path` is under `/plan-items/{item_id}`.
 enum CutEffectMove: Equatable, Sendable {
-    case add(CutEffectPlace, duration: Double, balance: Double)
+    /// Puts the loop where the video ends now, with the versions it has.
+    case moveLoop(duration: Double)
     case change(CutEffectPlace, id: String, [String: JSONValue])
     case remove(CutEffectPlace, id: String)
-    /// Buys the version `digest` names, once.
-    case make(CutEffectPlace, id: String, CutEffectIdea, digest: String)
     case choose(CutEffectPlace, id: String, take: String)
 
     var place: CutEffectPlace {
         switch self {
-        case .add(let place, _, _), .change(let place, _, _), .remove(let place, _), .make(let place, _, _, _), .choose(let place, _, _): place
+        case .moveLoop: .loop
+        case .change(let place, _, _), .remove(let place, _), .choose(let place, _, _): place
         }
     }
 
@@ -160,24 +153,18 @@ enum CutEffectMove: Equatable, Sendable {
 
     var path: String {
         switch self {
-        case .add(.loop, _, _), .remove(.loop, _): "/loop"
+        case .moveLoop, .remove(.loop, _): "/loop"
         case .change(.loop, _, _): "/loop/change"
-        case .make(.loop, _, _, _): "/loop/takes"
         case .choose(.loop, _, let take): "/loop/takes/\(take)/choose"
-        case .add: "/transitions"
         case .change(_, let id, _), .remove(_, let id): "/transitions/\(id)"
-        case .make(_, let id, _, _): "/transitions/\(id)/takes"
         case .choose(_, let id, let take): "/transitions/\(id)/takes/\(take)/choose"
         }
     }
 
     var body: [String: JSONValue]? {
         switch self {
-        case .add(.loop, let duration, _): ["duration_s": .number(duration)]
-        case .add(.cut(let left, let right), let duration, let balance):
-            ["left_slot_id": .string(left), "right_slot_id": .string(right), "duration_s": .number(duration), "balance": .number(balance)]
+        case .moveLoop(let duration): ["duration_s": .number(duration)]
         case .change(_, _, let patch): patch
-        case .make(_, _, let idea, let digest): ["idea": idea.json, "digest": .string(digest)]
         case .remove, .choose: nil
         }
     }
@@ -190,18 +177,18 @@ enum CutEffectAnswer: Equatable, Sendable {
 protocol CutEffectClient: Sendable {
     func transitions(itemID: String) async throws -> [CutEffect]
     func videoLoop(itemID: String) async throws -> VideoLoop
-    func cutEffectOptions(itemID: String, _ place: CutEffectPlace) async throws -> CutEffectOptions
-    func quoteCutEffect(itemID: String, _ place: CutEffectPlace, id: String, _ idea: CutEffectIdea) async throws -> CutEffectQuote
+    /// Buys no clip. It may take most of a minute, because the shots are looked at.
+    func cutEffectIdeas(itemID: String, _ question: CutEffectQuestion) async throws -> CutEffectIdeas
+    /// Buys one version of `idea` for its price. `tap` names the tap, so sending it again finds what it ordered.
+    func makeCutEffect(itemID: String, _ idea: CutEffectIdea, tap: UUID) async throws
     func moveCutEffect(itemID: String, _ move: CutEffectMove) async throws -> CutEffectAnswer
 }
 
 extension KriaAPIClient {
     func transitions(itemID: String) async throws -> [CutEffect] { throw APIError.unsupported }
     func videoLoop(itemID: String) async throws -> VideoLoop { throw APIError.unsupported }
-    func cutEffectOptions(itemID: String, _ place: CutEffectPlace) async throws -> CutEffectOptions { throw APIError.unsupported }
-    func quoteCutEffect(itemID: String, _ place: CutEffectPlace, id: String, _ idea: CutEffectIdea) async throws -> CutEffectQuote {
-        throw APIError.unsupported
-    }
+    func cutEffectIdeas(itemID: String, _ question: CutEffectQuestion) async throws -> CutEffectIdeas { throw APIError.unsupported }
+    func makeCutEffect(itemID: String, _ idea: CutEffectIdea, tap: UUID) async throws { throw APIError.unsupported }
     func moveCutEffect(itemID: String, _ move: CutEffectMove) async throws -> CutEffectAnswer { throw APIError.unsupported }
 }
 
@@ -216,18 +203,16 @@ extension KriaAPI {
         try await request(path: "plan-items/\(itemID)/loop", method: "GET", bodyData: nil, decode: VideoLoop.self)
     }
 
-    func cutEffectOptions(itemID: String, _ place: CutEffectPlace) async throws -> CutEffectOptions {
-        guard case .cut(let left, let right) = place else {
-            return try await request(path: "plan-items/\(itemID)/loop/options", method: "POST", bodyData: nil, decode: CutEffectOptions.self)
-        }
-        return try await request(path: "plan-items/\(itemID)/transitions/options", method: "POST",
-                                 bodyData: JSONEncoder().encode(["left_slot_id": left, "right_slot_id": right]), decode: CutEffectOptions.self)
+    func cutEffectIdeas(itemID: String, _ question: CutEffectQuestion) async throws -> CutEffectIdeas {
+        try await request(path: "plan-items/\(itemID)/transitions/ideas", method: "POST", bodyData: JSONEncoder().encode(question.body),
+                          decode: CutEffectIdeas.self, timeoutInterval: 120)
     }
 
-    func quoteCutEffect(itemID: String, _ place: CutEffectPlace, id: String, _ idea: CutEffectIdea) async throws -> CutEffectQuote {
-        let path = place == .loop ? "/loop/quote" : "/transitions/\(id)/quote"
-        return try await request(path: "plan-items/\(itemID)" + path, method: "POST", bodyData: JSONEncoder().encode(["idea": idea.json]),
-                                 decode: CutEffectQuote.self)
+    func makeCutEffect(itemID: String, _ idea: CutEffectIdea, tap: UUID) async throws {
+        struct Made: Decodable { let kind: String }
+        let body: [String: JSONValue] = ["tap": .string(tap.uuidString.lowercased()), "estimate_usd": .string(idea.estimateUSD)]
+        _ = try await request(path: "plan-items/\(itemID)/transitions/ideas/\(idea.id)/make", method: "POST", bodyData: JSONEncoder().encode(body),
+                              decode: Made.self)
     }
 
     func moveCutEffect(itemID: String, _ move: CutEffectMove) async throws -> CutEffectAnswer {

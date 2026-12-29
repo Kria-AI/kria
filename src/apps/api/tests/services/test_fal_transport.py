@@ -95,20 +95,49 @@ def test_upload_initiate_carries_privacy_headers_and_put_never_carries_the_key(c
                     "file_url": "https://v3.fal.media/files/abc/clip.mp4",
                 },
             )
+        if request.url.host == "api.fal.ai":
+            link = f"{request.url.params['url']}?identity=abc"
+            return httpx.Response(200, json={"signed_url": link})
         return httpx.Response(200)
 
     rec = Recorder(handler)
     uploaded = fal_transport.upload_input(
         creator, "clip.mp4", "video/mp4", b"bytes", client=rec.client
     )
-    initiate, put = rec.requests
+    initiate, put, sign = rec.requests
     assert initiate.url.path == "/storage/upload/initiate"
     assert initiate.url.params["storage_type"] == "fal-cdn-v3"
     assert json.loads(initiate.content) == {"file_name": "clip.mp4", "content_type": "video/mp4"}
     _assert_privacy_headers(initiate)
     assert put.method == "PUT" and put.content == b"bytes"
     assert "Authorization" not in put.headers
-    assert uploaded.file_url == "https://v3.fal.media/files/abc/clip.mp4"
+    # A private upload opens for the model only by a signed link, for as long as the file exists.
+    assert (sign.method, sign.url.path) == ("POST", "/v1/storage/files/sign")
+    assert dict(sign.url.params) == {"url": "https://v3.fal.media/files/abc/clip.mp4"}
+    assert json.loads(sign.content) == {"expiration_seconds": 1800}
+    assert uploaded.file_url == "https://v3.fal.media/files/abc/clip.mp4?identity=abc"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (403, {}),
+        (200, {}),
+        (200, {"signed_url": "https://v3.fal.media/files/a.mp4"}),
+        (200, {"signed_url": "https://evil.example/files/a.mp4?identity=abc"}),
+    ],
+)
+def test_an_upload_without_a_signed_link_fails(creator, answer) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.fal.ai":
+            return httpx.Response(answer[0], json=answer[1])
+        link = "https://v3.fal.media/files/a.mp4"
+        return httpx.Response(200, json={"upload_url": f"{link}?sig=1", "file_url": link})
+
+    with pytest.raises(fal_transport.FalTransportError):
+        fal_transport.upload_input(
+            creator, "a.mp4", "video/mp4", b"x", client=Recorder(handler).client
+        )
 
 
 def test_private_output_is_read_with_a_storage_token(creator) -> None:
@@ -394,11 +423,12 @@ def test_a_pre_signed_upload_link_never_reaches_the_log(creator, caplog) -> None
     body = {
         "upload_url": "https://storage.example/put?signature=abc",
         "file_url": "https://v3.fal.media/files/a.mp4",
+        "signed_url": "https://v3.fal.media/files/a.mp4?signature=abc",
     }
     rec = Recorder(lambda r: httpx.Response(200, json=body))
     caplog.set_level(logging.INFO)
     fal_transport.upload_input(creator, "a.mp4", "video/mp4", b"x", client=rec.client)
-    assert len(rec.requests) == 2
+    assert len(rec.requests) == 3
     assert "signature" not in caplog.text and "fal" not in caplog.text
 
 
