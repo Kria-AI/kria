@@ -69,8 +69,11 @@ placed it. Back to the chat and Open again: the scene is there.
 - With the phone's half switched off (`chat_draft_revision` never sent), 14 of the 17 phone tests fail, and so does the journey:
   one Save, without the scene. The three that pass guard what must not change. Without the server's check, 5 of its 7 tests
   written by then failed.
-- Local iPhone 17 simulator, iOS 26.5. `EditorSaveErrorTests` and `EditorSaveCodeCatalogTests` crash in this Mac's test runner
-  ("Test observers can only be registered and unregistered on the main thread"), with and without this change.
+- With the fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5
+  times each, `PlacedSceneOpenUITests` 3 times, `SceneClipUITests` and `OverlayEditVerifyUITests` once, and the whole unit suite
+  except the export and OCR proofs: 4,298 passed, 0 failed.
+- The bodies #2926 pinned (`effect_group_requests.json`) now carry the field: the app builds them and the server accepts them.
+- The PR changes files outside the UI test groups, so its CI runs only the smoke UI tests, not the journey.
 
 ## Limits
 
