@@ -49,6 +49,7 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM43 | Putting an answer back sends it, or sends it twice | `ChatCardDraftUITests`: no request but reads until the creator taps, then one |
 | FM44 | An answer whose send is under way comes back as "sending" and its card stays locked | Not kept while it is being sent (`testAnAnswerBeingSentIsNotKept`). **Accepted:** if that send then fails, the options can be tapped again, but there may be no "Try again" line |
 | FM45 | The keyboard is on a card's field when the rows go | **Accepted:** the words come back, the keyboard is down and the next tap brings it back |
+| FM46 | The answer changes faster than the frames, and what is kept is not the last one: a song wheel turned to 1:20 came back as 1:23 | Kept as it is drawn, not as `onChange` reports it, which skips changes within a frame (`testTheLastOfManyChangesInOneFrameIsKept`, `ChatCardDraftUITests/testAPartOfTheSong`, which found it) |
 
 FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version, FM41 to FM45 from the
 review of #2965: the first version dropped what cards held.

@@ -8,6 +8,9 @@ import XCTest
 /// Failure modes: FM41 to FM45 in docs/reviews/kri-1846-chat-safety-net.md. A scene's words are in `SceneChatUITests`.
 @MainActor
 final class ChatCardDraftUITests: XCTestCase {
+    /// What had been sent when the list was built again.
+    private var sent: [String: Int] = [:]
+
     override func setUp() { continueAfterFailure = false }
 
     func testPickedClips() {
@@ -250,14 +253,17 @@ final class ChatCardDraftUITests: XCTestCase {
         attach(app, "built again")
         let after = counters(app)
         XCTAssertEqual(after["chat.listRebuilt"], 1)
-        XCTAssertEqual(writes(after), writes(before), "nothing was sent")
+        sent = writes(after)
+        XCTAssertEqual(sent, writes(before), "nothing was sent")
     }
 
     private func assertReceived(_ app: XCUIApplication, _ answer: String) {
-        let echo = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", answer))
-        XCTAssertTrue(echo.firstMatch.waitForExistence(timeout: 15), "the server received \(answer)")
-        XCTAssertEqual(echo.count, 1, "once")
+        let echo = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", answer)).firstMatch
+        XCTAssertTrue(echo.waitForExistence(timeout: 15), "the server received \(answer)")
         attach(app, "answered")
+        let answers = writes(app).filter { request, _ in ["/messages", "/turns", "/approve"].contains(where: request.hasSuffix) }
+        let new = answers.reduce(0) { $0 + $1.value - (sent[$1.key] ?? 0) }
+        XCTAssertEqual(new, 1, "sent once: \(answers), before: \(sent)")
     }
 
     private func type(_ text: String, into id: String, _ app: XCUIApplication) {
@@ -296,6 +302,8 @@ final class ChatCardDraftUITests: XCTestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
     /// Requests that change something on the server.
+    private func writes(_ app: XCUIApplication) -> [String: Int] { writes(counters(app)) }
+
     private func writes(_ counters: [String: Int]) -> [String: Int] {
         counters.filter { $0.key.hasPrefix("net ") && !$0.key.hasPrefix("net GET ") }
     }

@@ -4,7 +4,7 @@ import SwiftUI
 /// safety net can throw the list away (`ChatConversationScroll.rebuildList`) and with it everything its cards hold.
 ///
 /// Only a list that was built again takes anything from here: in a healthy chat every card keeps its own state, as before.
-/// Failure modes: FM41 to FM45 in docs/reviews/kri-1846-chat-safety-net.md.
+/// Failure modes: FM41 to FM46 in docs/reviews/kri-1846-chat-safety-net.md.
 @MainActor final class ChatCardDrafts {
     private var kept: [String: Any] = [:]
     /// What the cards of the new list have not taken back yet. A card far up is only drawn when it is scrolled to.
@@ -44,12 +44,12 @@ private struct KeepsChatDraft<Value: Equatable>: ViewModifier {
     @Environment(\.chatCardDrafts) private var drafts
 
     func body(content: Content) -> some View {
-        content
+        // Kept as it is drawn, not in `onChange`: that skips changes that come faster than the frames. A wheel turned
+        // to 1:20 was kept as 1:23.
+        if isKept(value) { drafts?.keep(value, as: key) }
+        return content
             .onAppear {
                 if let draft = drafts?.take(key, as: Value.self), draft != value { value = draft }
-            }
-            .onChange(of: value) { _, new in
-                if isKept(new) { drafts?.keep(new, as: key) }
             }
     }
 }
