@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.157.0] - 2026-12-29
+
+### Changed
+- fix(api): "move the captions" is no longer refused on an own-song Montage (KRI-1956) (#2974) <!-- release-pr: 2974 -->
+
 ## [0.92.156.0] - 2026-12-29
 
 ### Fixed
