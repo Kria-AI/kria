@@ -282,7 +282,7 @@ struct FootagePickerView: View {
                     clearMatchingLegacyError(for: record.id)
                     Task { await uploads.cancel(recordID: record.id) }
                 },
-                onRetry: failed ? {
+                onRetry: record.offersRetry ? {
                     clearMatchingLegacyError(for: record.id)
                     Task { await uploads.retryUpload(recordID: record.id) }
                 } : nil,
@@ -290,7 +290,8 @@ struct FootagePickerView: View {
             ) {
                 CreationRecordThumbnail(recordID: record.id, version: uploads.previewVersion)
             }
-            if uploaded, !(montagePhotos != nil && failed) {
+            // Not for a leftover that cannot be resumed: this runs the attach that already turned it down (KRI-1916).
+            if uploaded, !failed || (montagePhotos == nil && record.offersRetry) {
                 Button("Retry attach") { Task { await uploads.retryAttachment(recordID: record.id) } }
                     .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
             }
@@ -665,7 +666,7 @@ struct FootagePickerView: View {
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 _ = await uploads.enqueue(fileURL: url, projectID: projectID, source: .files, consentGiven: true,
                                           purpose: target == .clip ? .analysisProxy : .cloudRenderSource, role: target,
-                                          itemID: itemID, limit: target == .clip ? limit : photos.limit, recordID: id)
+                                          itemID: itemID, limit: target == .clip ? limit : photos.limit, recordID: id, keepsWhenOffline: true)
             }
         }
     }
@@ -730,7 +731,7 @@ struct FootagePickerView: View {
         for (url, id) in zip(chosen, ids) { uploads.markInFlight(id, projectID: projectID, role: role, filename: url.lastPathComponent) }
         Task {
             for (url, id) in zip(chosen, ids) {
-                _ = await uploads.enqueue(fileURL: url, projectID: projectID, source: .files, consentGiven: true, purpose: purpose, role: role, itemID: itemID, limit: limit, recordID: id)
+                _ = await uploads.enqueue(fileURL: url, projectID: projectID, source: .files, consentGiven: true, purpose: purpose, role: role, itemID: itemID, limit: limit, recordID: id, keepsWhenOffline: true)
             }
             for id in ids { uploads.clearInFlight(id) }
         }

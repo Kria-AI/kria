@@ -59,6 +59,7 @@ private struct ResolvedExportFile {
 @MainActor protocol NativeEditorExportSource: AnyObject {
     func prepareVideoDownloadRoute(deviceLocalFile: URL?) async throws -> NativeEditorVideoDownloadRoute
     func exportSavedRecipe(progress: (@Sendable (Double) -> Void)?) async throws -> NativeEditorTemporaryVideo
+    func videoDownloadRouteAfterReload(deviceLocalFile: URL?) async throws -> NativeEditorVideoDownloadRoute
     func videoDownloadRoute(deviceLocalFile: URL?) throws -> NativeEditorVideoDownloadRoute
     func exportDisplayedSourcePreview(progress: (@Sendable (Double) -> Void)?) async throws -> NativeEditorTemporaryVideo
 }
@@ -66,6 +67,9 @@ private struct ResolvedExportFile {
 extension NativeEditorExportSource {
     func prepareVideoDownloadRoute(deviceLocalFile: URL?) async throws -> NativeEditorVideoDownloadRoute {
         try videoDownloadRoute(deviceLocalFile: deviceLocalFile)
+    }
+    func videoDownloadRouteAfterReload(deviceLocalFile: URL?) async throws -> NativeEditorVideoDownloadRoute {
+        throw NativeEditorVideoDownloadError.rendering
     }
     func exportSavedRecipe(progress: (@Sendable (Double) -> Void)?) async throws -> NativeEditorTemporaryVideo {
         throw NativeEditorVideoDownloadError.unavailable
@@ -132,13 +136,21 @@ extension NativeEditorExportSource {
         dismissTask?.cancel()
         phase = .preparing
         do {
-            let route = try await session.prepareVideoDownloadRoute(deviceLocalFile: deviceLocalFile)
+            var route = try await session.prepareVideoDownloadRoute(deviceLocalFile: deviceLocalFile)
 #if DEBUG
             let montageEvidence = NativeEditorUITestFixtures.montageEvidenceFile("native-preview.mp4")
             if montageEvidence != nil, route != .sourcePreview { throw NativeEditorVideoDownloadError.unavailable }
             try SceneChangeExportFixture.admit(route)
 #endif
-            switch route {
+            var downloaded: URL?
+            if case let .server(target) = route {
+                do { downloaded = try await downloader.download(api: api, target: target) }
+                catch NativeEditorVideoDownloadError.rendering {
+                    route = try await session.videoDownloadRouteAfterReload(deviceLocalFile: deviceLocalFile)
+                }
+            }
+            let settled = route
+            switch settled {
             case .sourcePreview, .savedRecipe:
                 let runner = ContinuedProcessingExport(scheduler: scheduler, isForeground: isForeground)
                 let exported = try await runner.run(origin: origin, title: String(localized: "Preparing your video"), subtitle: String(localized: "Exporting the current preview"), operation: { progress in
@@ -146,7 +158,7 @@ extension NativeEditorExportSource {
                         guard fraction.isFinite, (0...1).contains(fraction) else { return }
                         Task { @MainActor in progress(Int64(fraction * 1000), 1000) }
                     }
-                    return if route == .savedRecipe {
+                    return if settled == .savedRecipe {
                         try await session.exportSavedRecipe(progress: report)
                     } else {
                         try await session.exportDisplayedSourcePreview(progress: report)
@@ -168,7 +180,7 @@ extension NativeEditorExportSource {
 #endif
                 return ResolvedExportFile(fileURL: file, cleanupURL: nil)
             case let .server(target):
-                let file = try await downloader.download(api: api, target: target)
+                let file = if let downloaded { downloaded } else { try await downloader.download(api: api, target: target) }
 #if DEBUG
                 try SceneChangeExportFixture.keep(file, route: route)
 #endif

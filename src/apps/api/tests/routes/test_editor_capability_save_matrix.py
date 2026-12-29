@@ -667,6 +667,7 @@ OWNER_SUITE = {
     "carouselMoment": ("test_editor_commit.py", "carousel_moment"),
     "speakerBackground": ("test_authored_split_background_admission.py", "speaker_background"),
     "userSong": ("test_phone_song_editor_commit.py", "user_song"),
+    "effectGroups": ("test_effect_groups_iphone.py", "effect_groups"),
 }
 
 

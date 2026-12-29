@@ -194,6 +194,7 @@ extension NativeEditorSession {
     }
 
     static func tiltBlockedReason(for slot: EditorTimelineSlot) -> String? {
+        if slot.isSceneClip { return sceneClipLockedReason }
         if ![nil, "none"].contains(slot.lookPreset) || !(slot.lookAdjustments?.isEmpty ?? true) {
             return String(localized: "A clip with a colour look can’t be tilted. Remove the look first.")
         }
@@ -273,6 +274,7 @@ extension NativeEditorSession {
 
     func dimBlockedReason(for selection: EditorSelection?) -> String? {
         guard let selection, selection.kind == .clip else { return String(localized: "Select a clip to dim it.") }
+        if isSceneClip(selection) { return Self.sceneClipLockedReason }
         guard canDimClips else {
             return document.capabilities["clips.dim"]?.reason.map(nativeEditorWireLabel) ?? String(localized: "Dim isn’t available for this edit.")
         }

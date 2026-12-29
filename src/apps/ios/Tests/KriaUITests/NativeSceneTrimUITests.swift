@@ -32,6 +32,7 @@ final class NativeSceneTrimUITests: XCTestCase {
         if slowVisuals { app.launchArguments += ["-ui-testing-editor-scene-trim-slow-visuals"] }
         if reset { app.launchArguments += ["-ui-testing-editor-scene-trim-reset"] }
         app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launchEnvironment["UI_TEST_SCENE_HINT_S"] = "10"
         app.launch()
         return app
     }
@@ -84,10 +85,9 @@ final class NativeSceneTrimUITests: XCTestCase {
 
     private func hint(_ app: XCUIApplication) -> XCUIElement { element(app, "native-editor-timeline-trim-hint") }
 
-    /// What the timeline hint says, read as soon as the drag returns. A limit's hint stays 2 s after the finger lifts, and
-    /// on CI's simulator XCTest spends about 1.5 s of that waiting for the app to idle after the drag. `waitForExistence`
-    /// first looks after a further second and reads the label in a second query, by which time the hint can be gone, so
-    /// this checks at once, in one query per look, and keeps looking for a second at most.
+    /// What the timeline hint says, read as soon as the drag returns. A creator sees a limit's hint for 2 s after the finger
+    /// lifts. On CI's simulator XCTest can spend all of that waiting for the app to idle and looking the hint up (run
+    /// 51732060190), so `launch` keeps it for 10 s. The next drag clears it, so an old hint cannot answer for a new one.
     private func hintSaid(_ app: XCUIApplication) -> String? {
         let deadline = Date().addingTimeInterval(1)
         repeat {
@@ -182,7 +182,7 @@ final class NativeSceneTrimUITests: XCTestCase {
         attach(app, "Leading edge dragged in: her take under the playhead")
 
         // Drag it back out past the scene's first frame: it stops there and says so.
-        // The hint stays for 2 s after the finger lifts, so it is read before the span (which polls once a second).
+        // The hint goes away some seconds after the finger lifts, so it is read before the span (which polls once a second).
         drag(app, "native-editor-trim-leading", by: -3 * pixelsPerSecond)
         XCTAssertEqual(hintSaid(app), "Start of the scene", "the timeline says why it stopped")
         attach(app, "Leading edge at the scene's first frame")

@@ -308,10 +308,10 @@ def test_a_worker_killed_on_every_try_still_leaves_the_creator_a_retry(world, mo
 def test_a_retry_during_the_last_try_is_not_offered_and_not_lost(world, monkeypatch):
     encode, during = jobs.make_phone_copy, []
 
-    def offline(source, target):
+    def offline(source, target, *canvas):
         raise OSError("storage offline")
 
-    def retried_meanwhile(source, target):
+    def retried_meanwhile(source, target, *canvas):
         during.append(operation_response(world.op(op.id))["retryable"])
         world.reconcile(minutes=4)
         during.append(operation_response(world.op(op.id))["retryable"])
@@ -351,8 +351,8 @@ def test_the_paid_bytes_are_kept_before_a_render_worker_is_needed(world):
 def test_two_admissions_store_one_clip(world, monkeypatch, the_dead_one_then):
     encode, seen = jobs.make_phone_copy, []
 
-    def slowly(source, target):
-        encode(source, target)
+    def slowly(source, target, *canvas):
+        encode(source, target, *canvas)
         if not seen:
             seen.append(jobs.admit_video_job(op.id))
             monkeypatch.setattr(jobs, "ADMISSION_LEASE", timedelta(0))  # the first one is dead
@@ -373,8 +373,8 @@ def test_two_admissions_store_one_clip(world, monkeypatch, the_dead_one_then):
 def test_a_dead_try_never_undoes_the_one_that_took_over(world, monkeypatch):
     encode, seen = jobs.make_phone_copy, []
 
-    def slowly(source, target):
-        encode(source, target)
+    def slowly(source, target, *canvas):
+        encode(source, target, *canvas)
         if not seen:
             seen.append("first")
             monkeypatch.setattr(jobs, "ADMISSION_LEASE", timedelta(0))
@@ -401,8 +401,8 @@ def test_a_try_that_ends_without_a_visual_leaves_no_files(world, monkeypatch, me
             raise OSError("storage offline")
         return upload(local, path, mime)
 
-    def slowly(source, target):
-        encode(source, target)
+    def slowly(source, target, *canvas):
+        encode(source, target, *canvas)
         if meanwhile == "visuals_fill":
             _fill_visuals(world)
         elif meanwhile == "bytes_expire":

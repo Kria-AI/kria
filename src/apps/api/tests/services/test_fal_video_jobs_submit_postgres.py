@@ -494,7 +494,8 @@ def test_fm9_the_daily_count_is_per_account_and_for_fal_alone(world, monkeypatch
 @pytest.mark.parametrize(
     "model, change, code",
     [
-        ("alibaba/happy-wan/image-to-video", {}, "unpriced"),
+        ("alibaba/happy-wan/image-to-video", {}, "unpriced"),  # it has a price, but no frames
+        ("alibaba/happy-wan/reference-to-video", {}, "unpriced"),
         (MODEL, {"resolution": "1080p"}, "unpriced"),
         (MODEL, {"resolution": None}, "unpriced"),
         (MODEL, {"duration": "3"}, "unpriced"),

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Exact uploaded-footage count for the unboxed chat strip. The total is the ready items on the strip,
-/// so a failed photo never reads as a ready clip.
+/// so a failed photo or upload never reads as a ready clip.
 enum ChatMediaCountCopy {
     static func caption(videoCount: Int, photoCount: Int) -> String {
         let total = videoCount + photoCount
@@ -58,6 +58,13 @@ struct ChatMediaStripItem: Identifiable {
         case preparing
         case uploading(Double)
         case failed(String)
+
+        /// A picked file that is not attached yet. No record means it is still being prepared. A record whose upload
+        /// failed stays listed for Retry, so having one does not mean the file is on its way (KRI-1916).
+        static func upload(_ record: UploadRecoveryRecord?, progress: Double?) -> Phase {
+            guard let record else { return .preparing }
+            return record.uploadFailed == true ? .failed(String(localized: "Upload failed")) : .uploading(progress ?? 0)
+        }
     }
 
     let id: String

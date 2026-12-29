@@ -138,6 +138,15 @@ struct NativeVideoPreview: View {
     /// After a speaker gesture the moved still stays up until the preview has redrawn the speaker at its new place, so
     /// the release never flashes the old position (SF5).
     @State private var speakerStillHeld = false
+    /// The same for a text or caption gesture (KRI-1954): counts the holds, nil while nothing is held.
+    @State private var textStillHold: Int?
+    @State private var textStillHolds = 0
+    /// The held text as the document stored it on release: any later change to it, or its removal, lets the still go.
+    @State private var heldText: NativeHeldText?
+    /// The held text the creator took hold of again before the preview redrew it: its box and still where it was dropped.
+    @State private var regrabbedText: NativeRegrabbedText?
+    /// UI-test diagnostic: what ended the last hold ("redrawn" is the preview showing the edit).
+    @State private var textStillReleasedBy = "none"
     @GestureState private var directMoveGestureActive = false
     @GestureState private var directResizeGestureActive = false
     @Environment(\.scenePhase) private var previewScenePhase
@@ -307,7 +316,12 @@ struct NativeVideoPreview: View {
         let captionStillReady = session.selection.map { selection in
             selection.kind == .captionCue && textFrame?.caption == session.captionStill(id: selection.id) && timeMatches
         } ?? false
-        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
+        #if DEBUG
+        let player = "playback:\(session.playbackTrace);previewSwap:\(session.previewSwapTrace);"
+        #else
+        let player = ""
+        #endif
+        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);textStillHolds:\(textStillHolds);textStillReleasedBy:\(textStillReleasedBy);textStillHeld:\(textStillHold != nil);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewUpToDate:\(session.previewShowsCurrentEdit);seekFrameShown:\(session.previewShowsLastSeek);\(player)previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
     }
 
     /// `id=x,y,scale` per picture, `*` after one the creator placed by hand; only for the picture-placement fixture.
@@ -337,7 +351,9 @@ struct NativeVideoPreview: View {
         if liveTextBaseline == nil {
             liveTextBaseline = baseline
             liveText.begin(baseline: nativeTextTransformBaseline(baseline),
-                           bounds: session.previewSelectionBounds(for: EditorSelection(kind: .text, id: baseline.id), at: clock.currentTime).map(TextTransformBounds.init))
+                           bounds: regrabbedText?.bounds
+                               ?? session.previewSelectionBounds(for: EditorSelection(kind: .text, id: baseline.id), at: clock.currentTime).map(TextTransformBounds.init))
+            liveTextFrame = regrabbedText?.still
         }
         if liveTextFrame == nil, let prepared = session.textInteractionFrame,
            prepared.element == baseline, abs(prepared.time - clock.currentTime) < 0.01 {
@@ -389,8 +405,9 @@ struct NativeVideoPreview: View {
         let still = selection.kind == .captionTranslation ? session.translationStill(id: id) : session.captionStill(id: id)
         liveCaption = still
         liveText.begin(baseline: TextTransformBaseline(id: id, anchor: still.position, sizePx: still.sizePx, widthFrac: 1, rotationDeg: 0),
-                       bounds: session.previewSelectionBounds(for: selection, at: clock.currentTime)
-                           .map(TextTransformBounds.init))
+                       bounds: regrabbedText?.bounds
+                           ?? session.previewSelectionBounds(for: selection, at: clock.currentTime).map(TextTransformBounds.init))
+        liveTextFrame = regrabbedText?.still
         if let prepared = session.textInteractionFrame, prepared.caption == still,
            abs(prepared.time - clock.currentTime) < 0.01 { liveTextFrame = prepared }
     }
@@ -503,6 +520,49 @@ struct NativeVideoPreview: View {
         liveMediaRotation = 0
         liveMediaTranslation = .zero
         liveMediaBox = nil
+    }
+
+    /// Keeps the released text (still and box) where it was dropped until the preview shows the edit. False when there is
+    /// nothing to wait for: no move, or no live preview that will redraw it.
+    private func holdTextStill() -> Bool {
+        guard liveText.isActive, !liveText.isIdentity, session.hasSourcePreview,
+              session.tracksPreviewRedraw, !session.previewShowsCurrentEdit else { return false }
+        heldText = currentHeldText
+        textStillHolds += 1
+        textStillHold = textStillHolds
+        return true
+    }
+
+    private func releaseTextStill(_ reason: String) {
+        guard textStillHold != nil else { return }
+        textStillHold = nil
+        heldText = nil
+        textStillReleasedBy = reason
+        clearLiveText()
+    }
+
+    private var currentHeldText: NativeHeldText? {
+        if let caption = liveCaption { return NativeHeldText(caption: caption.id, in: session.document) }
+        return liveTextBaseline.flatMap { NativeHeldText(text: $0.id, in: session.document) }
+    }
+
+    /// A gesture claimed `object` while a released text was still held. The still was cut before that move, so a new gesture
+    /// on the same text starts from the still and box as they are on screen; any other object lets them go.
+    private func takeHeldText(for object: NativeEditorPreviewObject, in canvas: CGSize) {
+        guard textStillHold != nil else { return }
+        let isHeld = liveTextBaseline.map { $0.id == object.item.id && object.item.kind == .text }
+            ?? liveCaption.map { $0.id == object.item.id && $0.translation == (object.item.kind == .captionTranslation) } ?? false
+        let regrabbed = isHeld ? NativeRegrabbedText(liveText, still: liveTextFrame, in: canvas) : nil
+        releaseTextStill("gesture")
+        regrabbedText = regrabbed
+    }
+
+    private func clearLiveText() {
+        regrabbedText = nil
+        liveCaption = nil
+        liveTextBaseline = nil
+        liveText.reset()
+        liveTextFrame = nil
     }
 
     /// Starts a picture-card gesture on the still prepared for it (a still held from the last gesture is dropped first:
@@ -655,10 +715,12 @@ struct NativeVideoPreview: View {
         }
     }
 
+    /// Every gesture that claims an object starts here: its box on screen is read before a held text still is let go.
     private func beginDangerGuide(for object: NativeEditorPreviewObject, in canvas: CGSize) {
         guard dangerBaseline == nil else { return }
         dangerBaseline = NativePreviewFootprint(frame: frame(for: object, in: canvas),
                                                 rotation: object.rotation, canvas: canvas)
+        takeHeldText(for: object, in: canvas)
     }
 
     private func dangerFootprint(in canvas: CGSize) -> NativePreviewFootprint? {
@@ -830,7 +892,8 @@ struct NativeVideoPreview: View {
         if object.item.kind == .text,
            let text = session.document.textElements.first(where: { $0.id == object.item.id }) {
             resizeText(text, scale: 1, rotation: 0, canvas: size)
-            liveText.move(to: position)
+            // The same range `setTextPosition` stores.
+            liveText.move(to: CGPoint(x: min(max(0, position.x), 1), y: min(max(0, position.y), 1)))
             updateTextAlignment(in: size)
         } else if object.item.kind == .speaker {
             guard let viewport = session.speakerViewport(for: object.item.selection, at: clock.currentTime) else { return }
@@ -874,7 +937,6 @@ struct NativeVideoPreview: View {
         let committedMedia = pendingMediaCommit != nil
         pendingMediaCommit?()
         pendingMediaCommit = nil
-        liveCaption = nil
         captionCornerActive = false
         dangerBaseline = nil
         directMoveObjectID = nil
@@ -903,15 +965,13 @@ struct NativeVideoPreview: View {
         speakerGestureSelection = nil
         speakerCornerStartWidth = nil
         speakerSnapX = false; speakerSnapY = false
-        liveTextBaseline = nil
-        liveText.reset()
-        liveTextFrame = nil
         // liveTextSampleCount is a UI-test diagnostic: "did the immediate text
         // layer render during a manipulation," read from the accessibility
         // value right after gesture end. Resetting it here raced XCUITest's
         // synchronous read and always lost. It's otherwise unused, so it stays
         // monotonic like it was before settleDirectManipulation() existed.
         if session.isDirectManipulating { session.endDirectManipulation() }
+        if !holdTextStill() { clearLiveText() }
     }
 
     private func directResizeGesture(in size: CGSize) -> some Gesture {
@@ -1078,6 +1138,10 @@ struct NativeVideoPreview: View {
 
     var body: some View {
         let displayTicket = session.admissiblePreviewDisplayTicket
+        let showsPlayer = session.canDisplayCurrentPlayer || session.isShowingPreviousPreview || session.isShowingVersionBeforeStagedEdit
+        // One view for both, so it does not start over when the first video is installed under it.
+        let showsLoading = session.document.editorState != "empty"
+            && (session.pictureBeforeSwap?.isLoading == true || (session.sourcePreviewState == .preparing && !(showsPlayer && session.player != nil)))
         ZStack(alignment: .topLeading) {
             Color.black
             if session.document.editorState == "empty" {
@@ -1105,11 +1169,12 @@ struct NativeVideoPreview: View {
                 }
                 .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityElement(children: .contain)
-            } else if let player = session.player,
-                      session.canDisplayCurrentPlayer || session.isShowingPreviousPreview || session.isShowingVersionBeforeStagedEdit {
+            } else if let player = session.player, showsPlayer {
                 ZStack {
-                    NativeEditorPlayerSurface(player: player, readinessID: displayTicket,
-                        onReadyForDisplay: { session.previewFrameWasShown(player: player, ticket: displayTicket) })
+                    NativeEditorPlayerSurface(player: player, playerBefore: session.pictureBeforeSwap?.video, readinessID: displayTicket,
+                        onReadyForDisplay: { startedEmpty in
+                            session.previewFrameWasShown(player: player, ticket: displayTicket, layerStartedEmpty: startedEmpty)
+                        })
                         .aspectRatio(session.previewAspectRatio, contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityLabel("Video preview")
@@ -1153,7 +1218,7 @@ struct NativeVideoPreview: View {
                         }
                         .accessibilityElement(children: .contain)
                     }
-                    if !session.isShowingPreviousPreview, let frame = session.scrubPreviewFrame {
+                    if !session.isShowingPreviousPreview, let frame = session.scrubPreviewFrame ?? session.pictureBeforeSwap?.still {
                         Image(uiImage: frame)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
@@ -1162,17 +1227,9 @@ struct NativeVideoPreview: View {
                             .accessibilityHidden(true)
                     }
                 }
+                .accessibilityHidden(showsLoading)  // covered by it: not a second canvas for VoiceOver to find
             } else if session.sourcePreviewState == .preparing {
-                // KRI-535: with an AI edit staged, say that is what is being applied.
-                Text(session.hasOnlyChatStagedChanges ? String(localized: "Applying your edit") : String(localized: "Preparing preview"))
-                    .kriaType(.label).foregroundStyle(KriaColor.ink)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(KriaColor.paper, in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background {
-                        if let loadingProject { ProjectLoadingPoster(project: loadingProject) }
-                    }
-                    .onAppear { Perf.event("editor.preparingLabel.shown") }
+                EmptyView()  // the loading surface below
             } else if case .failed(let message) = session.sourcePreviewState {
                 VStack(spacing: 12) {
                     Text("Preview unavailable").font(KriaFont.body(14).weight(.semibold))
@@ -1209,6 +1266,19 @@ struct NativeVideoPreview: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(24)
+            }
+
+            if showsLoading {
+                // KRI-535: with an AI edit staged, say that is what is being applied.
+                Text(session.hasOnlyChatStagedChanges ? String(localized: "Applying your edit") : String(localized: "Preparing preview"))
+                    .kriaType(.label).foregroundStyle(KriaColor.ink)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(KriaColor.paper, in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        if let loadingProject { ProjectLoadingPoster(project: loadingProject) } else { Color.black }
+                    }
+                    .onAppear { Perf.event("editor.preparingLabel.shown") }
             }
 
             if let frozen = liveMediaFrame {
@@ -1254,6 +1324,7 @@ struct NativeVideoPreview: View {
                         NativePreviewDangerGuide(canvas: proxy.size,
                             edges: NativePreviewDangerZones.overlaps(frame: footprint.frame(in: proxy.size),
                                 rotation: footprint.rotation, canvas: proxy.size),
+                            objectMidY: footprint.frame(in: proxy.size).midY,
                             followsFace: speakerGestureBaseline != nil && liveMediaFrame?.face != nil)
                     }
                     if speakerGestureBaseline != nil || directMoveObjectID != nil {
@@ -1459,7 +1530,10 @@ struct NativeVideoPreview: View {
         .onChange(of: previewScenePhase) { _, phase in
             if phase != .active { settleDirectManipulation() }
         }
-        .onChange(of: session.document) { _, _ in refreshObjects() }
+        .onChange(of: session.document) { _, _ in
+            refreshObjects()
+            if textStillHold != nil, currentHeldText != heldText { releaseTextStill("changed") }
+        }
         .onChange(of: session.mediaInteractionFrame?.rect) { _, _ in
             if speakerStillHeld, preparedSpeakerFrame() != nil { releaseSpeakerStill() }
         }
@@ -1468,13 +1542,61 @@ struct NativeVideoPreview: View {
             if still != nil, speakerStillHeld, liveMediaBox != nil, !session.isDirectManipulating { releaseSpeakerStill() }
         }
         .onChange(of: session.document.speakerBackground) { _, _ in if !session.isDirectManipulating { releaseSpeakerStill() } }
-        .onChange(of: session.isPlaying) { _, playing in if playing { releaseSpeakerStill() } }
-        .onChange(of: session.scrubPreviewFrame) { _, _ in
-            if !session.isDirectManipulating {
-                liveTextBaseline = nil; liveTextFrame = nil
-                liveText.reset()
-            }
+        .onChange(of: session.isPlaying) { _, playing in if playing { releaseSpeakerStill(); releaseTextStill("playing") } }
+        .onChange(of: session.previewShowsCurrentEdit) { _, shown in if shown { releaseTextStill("redrawn") } }
+        .onChange(of: session.sourcePreviewState.isFailure) { _, failed in if failed { releaseTextStill("failed") } }
+        .onChange(of: clock.currentTime) { _, _ in releaseTextStill("seek") }
+        .task(id: textStillHold) {
+            // The preview never answered: show what it has rather than a still nobody will replace.
+            guard textStillHold != nil else { return }
+            try? await Task.sleep(for: .seconds(5) + NativeEditorSession.uiTestingRedrawDelay)
+            if !Task.isCancelled { releaseTextStill("timeout") }
         }
+    }
+}
+
+/// What the document says about a released text whose still is held (KRI-1954): the text itself and everything that decides
+/// how it is drawn. A still whose text changed since the release, in any way, shows something the edit no longer has.
+struct NativeHeldText: Equatable {
+    private let element: EditorTextElement?
+    private let cue: EditorCaptionCue?
+    /// Captions only: size, place, look and the translated lines are stored here for the track and for each line.
+    private let captionMeta: [String: JSONValue]?
+
+    /// Nil once the text is gone.
+    init?(text id: String, in document: EditorDocument) {
+        guard let element = document.textElements.first(where: { $0.id == id }) else { return nil }
+        self.element = element
+        cue = nil
+        captionMeta = element.isCaption ? document.captionMeta : nil
+    }
+
+    /// Nil once the caption line is gone.
+    init?(caption id: String, in document: EditorDocument) {
+        cue = document.captionCues.first { $0.id == id }
+        element = document.textElements.first { $0.id == id }
+        guard cue != nil || element != nil else { return nil }
+        captionMeta = document.captionMeta
+    }
+}
+
+/// A dropped text's box and still at the place it was dropped, for a gesture that starts before the preview is redrawn.
+struct NativeRegrabbedText {
+    let bounds: TextTransformBounds?
+    let still: NativeEditorSession.TextInteractionFrame?
+
+    init(_ live: NativeTextLiveTransform, still: NativeEditorSession.TextInteractionFrame?, in canvas: CGSize) {
+        bounds = live.frame(in: canvas).map {
+            TextTransformBounds(centerX: $0.midX / canvas.width, centerY: $0.midY / canvas.height,
+                                width: $0.width / canvas.width, height: $0.height / canvas.height)
+        }
+        // A turned still cannot be described by a rect; the box alone follows then.
+        guard let still, let anchor = live.baseline?.anchor, live.rotation == 0 else { self.still = nil; return }
+        let rect = CGRect(x: anchor.x + live.translation.x + (still.rect.minX - anchor.x) * live.scale,
+                          y: anchor.y + live.translation.y + (still.rect.minY - anchor.y) * live.scale,
+                          width: still.rect.width * live.scale, height: still.rect.height * live.scale)
+        self.still = .init(element: still.element, caption: still.caption, time: still.time,
+                           below: still.below, above: still.above, text: still.text, rect: rect)
     }
 }
 
@@ -1511,10 +1633,11 @@ struct NativeEditorFullscreenPreview: View {
         ZStack {
             Color.black
             if let player = previous?.player ?? session.player {
-                NativeEditorPlayerSurface(player: player, onReadyForDisplay: { ready = true; return true })
+                NativeEditorPlayerSurface(player: player, playerBefore: session.pictureBeforeSwap?.video,
+                                          onReadyForDisplay: { _ in ready = true; return true })
                     .aspectRatio(previous?.aspectRatio ?? Double(session.previewAspectRatio), contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let frame = previous?.frame ?? (previous == nil ? session.scrubPreviewFrame : nil) {
+                if let frame = previous?.frame ?? (previous == nil ? session.scrubPreviewFrame ?? session.pictureBeforeSwap?.still : nil) {
                     Image(uiImage: frame)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
@@ -1558,67 +1681,135 @@ struct NativeEditorFullscreenPreview: View {
 /// action once the keyboard animated in (KRI-168).
 private struct NativeEditorPlayerSurface: UIViewRepresentable {
     let player: AVPlayer
-    /// Fires once the layer has a frame to show (immediately if it already does). Returning false means the
-    /// owner rejected the report, so it is offered again on the next update instead of being consumed.
+    /// The video `player` replaced, for as long as its last frame is still the picture (`pictureBeforeSwap`).
+    var playerBefore: AVPlayer? = nil
+    /// Fires once the layer has a frame to show (immediately if it already does), with whether that layer had nothing to
+    /// show when it got this player. Returning false means the owner rejected the report, so it is offered again on the
+    /// next update instead of being consumed.
     var readinessID: NativeEditorPreviewWork? = nil
-    var onReadyForDisplay: (@MainActor () -> Bool)? = nil
+    var onReadyForDisplay: (@MainActor (_ layerStartedEmpty: Bool) -> Bool)? = nil
 
-    func makeUIView(context: Context) -> Surface {
-        let view = Surface()
-        view.configure(player: player, ticket: readinessID, onReady: onReadyForDisplay)
+    func makeUIView(context: Context) -> NativeEditorPlayerLayerView {
+        let view = NativeEditorPlayerLayerView()
+        view.configure(player: player, playerBefore: playerBefore, ticket: readinessID, onReady: onReadyForDisplay)
         return view
     }
 
-    func updateUIView(_ view: Surface, context: Context) {
-        view.configure(player: player, ticket: readinessID, onReady: onReadyForDisplay)
+    func updateUIView(_ view: NativeEditorPlayerLayerView, context: Context) {
+        view.configure(player: player, playerBefore: playerBefore, ticket: readinessID, onReady: onReadyForDisplay)
     }
+}
 
-    final class Surface: UIView {
+/// Shows one player at a time, each on an `AVPlayerLayer` of its own. A layer handed from one video to the next keeps
+/// saying `isReadyForDisplay` for the old one (KRI-1910).
+final class NativeEditorPlayerLayerView: UIView {
+    private final class PlayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-        private var readiness: NSKeyValueObservation?
-
-        private weak var observedPlayer: AVPlayer?
-        private weak var observedItem: AVPlayerItem?
-        private var observedTicket: NativeEditorPreviewWork?
-        private var reportedReady = false
-        private var onReady: (@MainActor () -> Bool)?
-
-        func configure(player: AVPlayer, ticket: NativeEditorPreviewWork?, onReady: (@MainActor () -> Bool)?) {
-            let item = player.currentItem
-            self.onReady = onReady
-            guard observedPlayer !== player || observedItem !== item || observedTicket != ticket else {
-                if !reportedReady, onReady != nil, playerLayer.isReadyForDisplay { reportSoon() }
-                return
-            }
-            readiness?.invalidate()
-            observedPlayer = player; observedItem = item; observedTicket = ticket; reportedReady = false
-            if playerLayer.player !== player { playerLayer.player = player }
-            guard onReady != nil else { return }
-            readiness = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
-                guard layer.isReadyForDisplay else { return }
-                self?.reportSoon()
-            }
-        }
-
-        nonisolated private func reportSoon() {
-            DispatchQueue.main.async { [weak self] in self?.reportIfReady() }
-        }
-
-        private func reportIfReady() {
-            guard !reportedReady, let onReady, let player = observedPlayer, let item = observedItem,
-                  playerLayer.player === player, playerLayer.isReadyForDisplay, player.currentItem === item else { return }
-            if onReady() { reportedReady = true }
-        }
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            playerLayer.videoGravity = .resizeAspect
-            backgroundColor = .clear
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     }
+    /// The video before stays until the new one has drawn, so the canvas does not flash black: on top for as long as the
+    /// session says its frame is still the picture (`playerBefore`), else under the new one. Not for good.
+    nonisolated private static let outgoingBound: Duration = .milliseconds(1500)
+    nonisolated private static let outgoingSettle: Duration = .milliseconds(50)
+
+    private var current = PlayerView()
+    private var outgoing: PlayerView?
+    private weak var playerBefore: AVPlayer?
+    private var showsPlayerBefore: Bool { playerBefore != nil && outgoing?.playerLayer.player === playerBefore }
+    private var layerStartedEmpty = true
+    private var readiness: NSKeyValueObservation?
+    private weak var observedPlayer: AVPlayer?
+    private weak var observedItem: AVPlayerItem?
+    private var observedTicket: NativeEditorPreviewWork?
+    private var reportedReady = false
+    private var onReady: (@MainActor (Bool) -> Bool)?
+
+    var playerLayer: AVPlayerLayer { current.playerLayer }
+
+    func configure(player: AVPlayer, playerBefore: AVPlayer? = nil, ticket: NativeEditorPreviewWork?, onReady: (@MainActor (Bool) -> Bool)?) {
+        let item = player.currentItem
+        self.onReady = onReady
+        if showsPlayerBefore, playerBefore !== self.playerBefore {
+            remove(outgoing)
+            outgoing = nil
+        }
+        self.playerBefore = playerBefore
+        guard observedPlayer !== player || observedItem !== item || observedTicket != ticket else {
+            if !reportedReady, onReady != nil, playerLayer.isReadyForDisplay { reportSoon() }
+            return
+        }
+        readiness?.invalidate()
+        if playerLayer.player !== player {
+            show(player)
+        } else if observedItem !== item {
+            layerStartedEmpty = !playerLayer.isReadyForDisplay
+        }
+        observedPlayer = player; observedItem = item; observedTicket = ticket; reportedReady = false
+        readiness = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            guard layer.isReadyForDisplay else { return }
+            self?.reportSoon()
+        }
+    }
+
+    private func show(_ player: AVPlayer) {
+        if playerLayer.player != nil {
+            if showsPlayerBefore {
+                remove(current)  // it never got to show anything
+            } else {
+                remove(outgoing)
+                outgoing = current
+            }
+            current = PlayerView()
+            install(current)
+            if showsPlayerBefore, let outgoing { bringSubviewToFront(outgoing) } else { removeOutgoing(after: Self.outgoingBound) }
+        }
+        layerStartedEmpty = !playerLayer.isReadyForDisplay
+        playerLayer.player = player
+    }
+
+    private func install(_ view: PlayerView) {
+        view.frame = bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.playerLayer.videoGravity = .resizeAspect
+        addSubview(view)
+    }
+
+    private func removeOutgoing(after delay: Duration) {
+        guard !showsPlayerBefore, let leaving = outgoing else { return }
+        Task { @MainActor [weak self, weak leaving] in
+            try? await Task.sleep(for: delay)
+            guard let self, let leaving, self.outgoing === leaving else { return }
+            self.remove(leaving)
+            self.outgoing = nil
+        }
+    }
+
+    private func remove(_ view: PlayerView?) {
+        view?.removeFromSuperview()
+        view?.playerLayer.player = nil
+    }
+
+    nonisolated private func reportSoon() {
+        DispatchQueue.main.async { [weak self] in self?.reportIfReady() }
+    }
+
+    private func reportIfReady() {
+        guard let player = observedPlayer, let item = observedItem,
+              playerLayer.player === player, playerLayer.isReadyForDisplay, player.currentItem === item else { return }
+        removeOutgoing(after: Self.outgoingSettle)
+        guard !reportedReady, let onReady else { return }
+        if onReady(layerStartedEmpty) { reportedReady = true }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        install(current)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 private struct NativeEditorPreviewObject: Identifiable, Equatable {
@@ -1955,7 +2146,21 @@ final class NativeTimelineEdgeScroller {
         lastTimestamp = link.timestamp
         guard elapsed > 0 else { return }
         onTick?(elapsed)
+        #if DEBUG
+        if Self.uiTestingFrameTime > 0 { Thread.sleep(forTimeInterval: Self.uiTestingFrameTime) }
+        #endif
     }
+
+    #if DEBUG
+    /// UI testing only (KRI-1940): how long every frame takes while the timeline scrolls itself, in seconds, like a
+    /// phone or a hosted Mac that redraws slowly.
+    private static let uiTestingFrameTime: TimeInterval = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: "-ui-testing-editor-slow-edge-scroll"),
+              arguments.indices.contains(flag + 1) else { return 0 }
+        return TimeInterval(arguments[flag + 1]) ?? 0
+    }()
+    #endif
 }
 
 struct NativeSplitScreenRows {
@@ -3027,6 +3232,7 @@ struct NativeMiniStrip: View {
                     onTrailingDragXChange: { x in updateAutoScrollX(x) },
                     panelTitle: footageRows.titles[footageRows.row(slotID: clip.slotID)],
                     showsEndHandle: footageRows.isMember(slotID: clip.slotID),
+                    isScene: session.isSceneClip(slotID: clip.slotID),
                     isCleanupSection: cleanupJoinSet.contains(index) || cleanupJoinSet.contains(index + 1)
                 )
             }
@@ -3856,7 +4062,8 @@ struct NativeMiniStrip: View {
         let velocity = NativeEditorInteraction.edgeAutoScrollVelocity(
             x: context.lastX, viewport: context.viewportGlobalRange, edgeZone: 56, maxSpeed: max(1, viewportWidth) * 1.2)
         guard velocity != 0 else { edgeScroller.stop(); return }
-        let step = NativeEditorInteraction.edgeAutoScrollStep(velocity: velocity, elapsed: elapsed, pixelsPerSecond: pixelsPerSecond)
+        let step = NativeEditorInteraction.edgeAutoScrollStep(
+            velocity: velocity, elapsed: elapsed, pixelsPerSecond: pixelsPerSecond, viewportWidth: viewportWidth)
         guard step != 0 else { return }
         let clockBefore = clock.currentTime
         autoScrollSeek(clockBefore + step)
@@ -3874,15 +4081,12 @@ struct NativeMiniStrip: View {
             endAutoScroll()
             return
         }
-        if let previous = context.lastAppliedMarker, abs(marker - previous) < 0.0005 {
-            // Pinned at a clamp: the value didn't move despite the clock
-            // advancing. Revert the clock so it (and the handle's on-screen
-            // position, which is computed from clock.currentTime) doesn't
-            // keep drifting away from the finger.
-            autoScrollSeek(clockBefore)
-        } else {
-            context.lastAppliedMarker = marker
-        }
+        // At a clamp the edge moves less than the clock, or not at all. The clock goes back to where the edge stopped,
+        // so the handle's on-screen position (computed from clock.currentTime) doesn't drift away from the finger.
+        let settled = NativeEditorInteraction.edgeAutoScrollClock(
+            before: clockBefore, after: clock.currentTime, previousEdge: context.lastAppliedMarker, edge: marker)
+        if settled != clock.currentTime { autoScrollSeek(settled) }
+        context.lastAppliedMarker = marker
     }
 
     /// Widened-bound seek used only by auto-scroll ticks — skips the
@@ -4140,6 +4344,8 @@ private struct NativeClipSurface: View {
     /// A split member always carries its own end handle, so any panel can be shortened or extended without selecting
     /// it first. Ordinary clips show handles only while selected.
     var showsEndHandle = false
+    /// KRI-1741: a generated scene moves whole and has no trim handles.
+    var isScene = false
     var isCleanupSection = false
 
     private let minimumDuration: TimeInterval = EditorLimits.minClipSeconds
@@ -4198,8 +4404,10 @@ private struct NativeClipSurface: View {
                         }
                 )
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(accessibilityPrefix)Clip \(index + 1), \(duration, specifier: "%.1f") seconds")
-                .accessibilityHint(isCleanupSection ? Text("A cleanup cut joins this section to the recording.") : Text(""))
+                .accessibilityLabel(isScene ? Text("Generated scene, clip \(index + 1), \(duration, specifier: "%.1f") seconds")
+                                    : Text("\(accessibilityPrefix)Clip \(index + 1), \(duration, specifier: "%.1f") seconds"))
+                .accessibilityHint(isScene ? Text(NativeEditorSession.sceneClipLockedReason)
+                                   : isCleanupSection ? Text("A cleanup cut joins this section to the recording.") : Text(""))
                 .accessibilityValue(String(format: "%.3f", duration))
                 .accessibilityIdentifier("native-editor-clip-\(index + 1)")
                 .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
@@ -4207,7 +4415,7 @@ private struct NativeClipSurface: View {
                 .accessibilityAction(named: "Move clip earlier") { onMove(-1) }
                 .accessibilityAction(named: "Move clip later") { onMove(1) }
 
-            if isSelected {
+            if isSelected, !isScene {
                 let leading = NativeTrimHandleGeometry.selected(edge: .leading, blockWidth: max(44, frame.width))
                 let trailing = NativeTrimHandleGeometry.selected(edge: .trailing, blockWidth: max(44, frame.width))
                 NativeTrimHandle(

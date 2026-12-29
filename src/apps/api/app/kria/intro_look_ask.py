@@ -8,9 +8,10 @@ text design picker's (`text_design_ask`): ``choice_question`` version 2 with a `
 every option, for a build that draws them. Previews are all or nothing, and past
 ``MAX_PREVIEWS_BYTES`` the question goes out as text-only cards.
 
-The known gap: there is no face band before the render, so the tiles sit on the typical speaker
-(Talking) or on no face (the other routes), and her real footage can move the look to another
-zone at render, or keep the plain title.
+There is no face band before the render, so the tiles sit on the typical speaker (Talking) or on
+no face (the other routes). KRI-1912: what a tile shows is what is made. The question keeps how
+each tile was drawn (``treatment_pins``, server-side: the phone ignores it), her answer carries
+it, and the render draws that, whatever her footage is.
 """
 
 from __future__ import annotations
@@ -161,20 +162,6 @@ def _preview(
 ) -> dict[str, Any]:
     from app.pipeline.intro_styles import preview_layers  # noqa: PLC0415
 
-    if canvas.width > canvas.height:
-        from app.pipeline.caption_legibility import readable_ink  # noqa: PLC0415
-        from app.pipeline.phone_title_legibility import title_stroke_px  # noqa: PLC0415
-
-        # The chooser has no sampled crop. Keep both light and dark footage legible;
-        # the first-render legibility pass measures the actual opening frames.
-        rows = [
-            {
-                **row,
-                "stroke_color": readable_ink(str(row["color"])),
-                "stroke_width": title_stroke_px(float(row["size_px"])),
-            }
-            for row in rows
-        ]
     time_s, layers, fonts = preview_layers(rows, canvas=canvas)
     frame = _speaker_frame(media_snapshot, time_s, family)
     if frame is None:
@@ -201,7 +188,7 @@ def with_intro_previews(
     are the ones the collector offered. Anything that cannot be previewed leaves the text-only
     question, which every build answers the same way."""
     from app.kria.text_design_ask import MAX_PREVIEWS_BYTES, PREVIEW_VERSION  # noqa: PLC0415
-    from app.pipeline.intro_look_fit import PLAIN  # noqa: PLC0415
+    from app.pipeline.intro_look_fit import PLAIN, treatment_pin  # noqa: PLC0415
     from app.services.choice_questions import intro_look_offer  # noqa: PLC0415
     from app.services.client_protocol import (  # noqa: PLC0415
         INTRO_STYLES_PROTOCOL,
@@ -219,15 +206,18 @@ def with_intro_previews(
         if offer.canvas.width > offer.canvas.height and protocol < LANDSCAPE_INTRO_PREVIEW_PROTOCOL:
             return plain
         rows = {look.key: look.rows for look in offer.looks}
+        rows[PLAIN] = _plain_rows(offer, strategy)
         upgraded = copy.deepcopy(plain)
         for option in upgraded.get("options") or []:
-            key = str(option["key"])
             option["preview"] = _preview(
-                _plain_rows(offer, strategy) if key == PLAIN else rows[key],
-                media_snapshot,
-                offer.family,
-                offer.canvas,
+                rows[str(option["key"])], media_snapshot, offer.family, offer.canvas
             )
+        upgraded["treatment_pins"] = {
+            **{look.key: treatment_pin(offer.canvas, offer.language) for look in offer.looks},
+            PLAIN: treatment_pin(
+                offer.canvas, offer.language, plain_row=rows[PLAIN][0], policy=offer.policy
+            ),
+        }
     except Exception:  # noqa: BLE001
         log.exception("kria_intro_look_preview_failed")
         return plain

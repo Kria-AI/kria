@@ -8,7 +8,8 @@ This pass measures each title-look line where the FINAL block is drawn (after th
 clearing, before the compile) with `caption_legibility.worst_contrast` on the sampled take frames.
 A line under 4.5:1 gets the outline the numbered list labels already carry (`stroke_color` +
 `stroke_width` row fields, so the phone and the editor draw it with no new protocol), in the
-ink that reads on its fill. A line she styled herself (colour or outline) is left alone.
+ink that reads on its fill. A line she styled herself (colour or outline) is left alone, and so is
+a look she picked from its tile (KRI-1912), which is drawn as the tile even where it reads worse.
 `TITLE_LEGIBILITY_ENABLED=false` returns the rows untouched.
 
 KRI-1583 (informative text, every phone writer): on a job stamped for informative designs the
@@ -84,6 +85,8 @@ def title_legibility_pass(
         return rows, None
     if not any(look_mod.is_title_look_row(row) for row in rows):
         return rows, None
+    from app.pipeline.intro_look_fit import is_pinned_row  # noqa: PLC0415
+
     out: list[dict] = []
     lines: list[dict[str, Any]] = []
     try:
@@ -111,8 +114,8 @@ def title_legibility_pass(
                 # without it (the title moved, or the footage changed); hers always stays.
                 out.append(_without_own_outline(row) if contrast is not None else row)
                 continue
-            if _creator_styled(row):
-                entry["skipped"] = "creator_styled"
+            if _creator_styled(row) or is_pinned_row(row):
+                entry["skipped"] = "creator_styled" if _creator_styled(row) else "picked_look"
                 out.append(row)
                 continue
             ink = legibility.readable_ink(str(row["color"]))

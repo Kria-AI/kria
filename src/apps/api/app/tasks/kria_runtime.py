@@ -98,6 +98,7 @@ from app.kria.planner import (
     no_longer_fits_reply,
     plan_live_turn,
     plan_pinned_suggestion_turn,
+    refused_edit_reply,
     start_degraded_retry,
     turn_deadline,
 )
@@ -185,7 +186,7 @@ from app.routes.generative_jobs import (
     prepare_editor_commit,
     variant_render_baseline,
 )
-from app.services import kria_editor_undo
+from app.services import cut_effects, effect_groups, kria_editor_undo
 from app.services.choice_questions import (
     CONFLICT_ORDER_BASIS,
     CONFLICT_SPEECH_OCCURRENCE,
@@ -211,6 +212,7 @@ from app.services.choice_questions import (
 from app.services.client_protocol import (
     APPROVAL_CLIENT_FEATURES_FIELD,
     APPROVAL_CLIENT_PROTOCOL_FIELD,
+    EFFECT_GROUPS_FEATURE,
     bind_sending_build,
     parse_client_features,
     unbind_sending_build,
@@ -3071,6 +3073,18 @@ def _complete_draft_turn(
                     if generated_overlay_pool.enabled_for(variant, thread.creator_id)
                     else []
                 )
+            if any(op.get("op") == "patch_group_child" for op in arguments.operations):
+                from app.services import effect_group_inspector  # noqa: PLC0415
+
+                pool_assets = {
+                    **(pool_assets or {}),
+                    **effect_group_inspector.hidden_pool(
+                        db,
+                        thread.creator_id,
+                        item.id,
+                        editor_base.projected.get("effect_groups") or [],
+                    ),
+                }
             compiled = compile_editor_ops(
                 job,
                 editor_base.projected,
@@ -4854,17 +4868,15 @@ def _complete_draft_turn(
             reply_text = f"{reply_text}\n{repair_note}"
             tail.add(repair_note, section(NOTE, repair_note))
             draft_execution.result = {**(draft_execution.result or {}), **repair_receipt}
-        if plan.scene_reply:
-            # The phone shows the lead instead of the prose when receipts are bound.
-            reply_text = f"{reply_text}\n{plan.scene_reply}"
-            tail.add(plan.scene_reply)
+        said_last = [
+            part for part in (plan.scene_reply, plan.cutaway_reply, plan.redo_offer) if part
+        ]
+        for part in said_last:
+            reply_text = f"{reply_text}\n{part}"
+            tail.add(part)
             if reply_lead:
-                reply_lead = f"{reply_lead} {plan.scene_reply}"
-        if plan.cutaway_reply:
-            reply_text = f"{reply_text}\n{plan.cutaway_reply}"
-            tail.add(plan.cutaway_reply)
-            if reply_lead:
-                reply_lead = f"{reply_lead} {plan.cutaway_reply}"
+                # The phone shows the lead instead of the prose when receipts are bound.
+                reply_lead = f"{reply_lead} {part}"
         if receipt_reply is not None and reply_lead is None and reply_text == receipt_reply[0]:
             reply_lead = receipt_reply[1] or None
         collapsed_reply = tail.collapsed(
@@ -4872,7 +4884,7 @@ def _complete_draft_turn(
             reply_text,
             receipts=requirement_receipts,
             client_protocol=client_protocol,
-            lead_suffix=" ".join(part for part in (plan.scene_reply, plan.cutaway_reply) if part),
+            lead_suffix=" ".join(said_last),
         )
         # KRI-1262: a chat that opened with the stock "Suggest an edit." is named from this plan.
         release_deferred_title(thread, arguments.summary)
@@ -6775,7 +6787,9 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                     planned = replace(
                         planned,
                         plan=stamp_outcome(
-                            _text_timing_conflict_plan(exc), "refused", "text_timing_conflict"
+                            refused_edit_reply(planned.plan, _text_timing_conflict_plan(exc)),
+                            "refused",
+                            "text_timing_conflict",
                         ),
                     )
                     completion = _complete_response_turn(
@@ -6795,11 +6809,14 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                     planned = replace(
                         planned,
                         plan=stamp_outcome(
-                            KriaTurnPlan(
-                                mode="respond",
-                                turn_value="recovery",
-                                # KRI-520: the constants are English; the planner maps them.
-                                response=localized_editor_state_reply(exc.reply),
+                            refused_edit_reply(
+                                planned.plan,
+                                KriaTurnPlan(
+                                    mode="respond",
+                                    turn_value="recovery",
+                                    # KRI-520: the constants are English; the planner maps them.
+                                    response=localized_editor_state_reply(exc.reply),
+                                ),
                             ),
                             "refused",
                             "editor_state_refused",
@@ -6821,19 +6838,22 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                     log.info("kria_editor_op_unsupported", turn_id=turn_id, error=str(exc)[:200])
                     planned = replace(
                         planned,
-                        plan=KriaTurnPlan(
-                            mode="respond",
-                            turn_value="recovery",
-                            response=say(
-                                en=(
-                                    "I can't do that on this edit: "
-                                    "{str_exc_strip_rstrip}. Nothing was changed."
+                        plan=refused_edit_reply(
+                            planned.plan,
+                            KriaTurnPlan(
+                                mode="respond",
+                                turn_value="recovery",
+                                response=say(
+                                    en=(
+                                        "I can't do that on this edit: "
+                                        "{str_exc_strip_rstrip}. Nothing was changed."
+                                    ),
+                                    tr=(
+                                        "Bu düzenlemede bunu yapamıyorum: "
+                                        "{str_exc_strip_rstrip}. Hiçbir şey değişmedi."
+                                    ),
+                                    str_exc_strip_rstrip=str(exc).strip().rstrip("."),
                                 ),
-                                tr=(
-                                    "Bu düzenlemede bunu yapamıyorum: "
-                                    "{str_exc_strip_rstrip}. Hiçbir şey değişmedi."
-                                ),
-                                str_exc_strip_rstrip=str(exc).strip().rstrip("."),
                             ),
                         ),
                     )
@@ -7852,6 +7872,20 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                         caption_preview_build,
                     )
 
+                    groups = effect_groups.standing(
+                        document.editor_payload,
+                        _find_variant(current_job, approval.target_variant_id),
+                    )
+                    cut_effects_changed = cut_effects.stage_save(
+                        current_job,
+                        approval.target_variant_id,
+                        groups,
+                        cut_effects.visuals_of_sync(db, thread.creator_id, item.id, groups),
+                        supported=EFFECT_GROUPS_FEATURE
+                        in parse_client_features(
+                            (execution.result or {}).get(APPROVAL_CLIENT_FEATURES_FIELD)
+                        ),
+                    )
                     # KRI-1778: captions are grouped as the approving build previews them.
                     with caption_preview_build(
                         stamped_client_protocol(
@@ -7870,6 +7904,7 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                             # KRI-1578: a chat change to her own song re-pins it from the item.
                             uploaded_song=UploadedSongRead(uploaded_song(item)),
                             phone_sfx_catalog_paths=phone_sfx_catalog_paths,
+                            cut_effects_changed=cut_effects_changed,
                             # The validated approval binding is staged with the
                             # native editor save before its phone recipe is pinned.
                             # Never substitute current thread state here.
@@ -7879,6 +7914,7 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                                 else None
                             ),
                         )
+                    effect_groups.put_on_variant(current_job, approval.target_variant_id, groups)
                     from app.services.finished_style_learning import (
                         explicitly_temporary,
                         stage_prepared_style_edit_sync,

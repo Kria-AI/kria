@@ -101,9 +101,11 @@ def patch_fields(snapshot: dict | None = None) -> dict[str, frozenset[str]]:
     from app.agents.editor_ops_v2.text import text_patch_fields
     from app.agents.editor_ops_v2.timeline import _PATCH_KEYS as SLOT_PATCH_FIELDS
     from app.agents.editor_ops_v2.timeline import offered_patch_keys
+    from app.services.effect_group_edits import FIELDS as MOMENT_FIELDS
 
     text = text_patch_fields()
     return {
+        "patch_group_child": frozenset(MOMENT_FIELDS),
         "patch_text_style": _STYLE_PATCH_FIELDS,
         "patch_text_appearance": _TEXT_APPEARANCE_FIELDS,
         "patch_overlay": _OVERLAY_PATCH_FIELDS,

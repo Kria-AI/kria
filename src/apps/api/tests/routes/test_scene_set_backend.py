@@ -40,6 +40,18 @@ Failure list (written before the code; each row is a test below):
       shows a paused take: the draft moves her captions and cards after it by the scene, the
       Save plays the scene on the main track, silent, and Undo closes the gap. A build that does
       not name ``sceneSegments`` gets the scene as a cover over its quote, as before.
+
+The words on a scene follow the video, not the chat (KRI-1911):
+
+  L1  she speaks Turkish on the video and writes to Kria in English (or the reverse): the
+      ideas, the design and the frame check are asked in the chat's language, so an English
+      scene lands on a Turkish video.
+  L2  her captions are translated: ``caption_language`` names the translation, not her speech.
+  L3  the clip's record has no language (an older clip): her own words say it.
+  L4  a language the designer cannot take ("uzbek", whisper's name for it) breaks the make.
+  L5  her own prompt asks for another language: it reaches the designer as hers, and the
+      language line must not overrule it.
+  L6  the refusals around a scene stay in the chat's language (a guard: they did before).
 """
 
 from __future__ import annotations
@@ -63,10 +75,14 @@ from app.services import scene_set_backend
 from app.services.client_protocol import clear_request_context
 from app.services.generated_scenes import SceneRequest, request_scene
 from app.services.scene_set_open import open_server_set
+from tests.kria import scene_change_chain as cc
 from tests.kria import scene_set_chain as chain
 from tests.services.scene_harness import require_test_database
 
 require_test_database()
+
+# Each test leaves several connections open; four xdist workers share 100.
+pytestmark = pytest.mark.usefixtures("release_abandoned_db_connections")
 
 
 @pytest.fixture
@@ -665,3 +681,122 @@ async def test_visuals_generates_one_reusable_asset_without_placing_it(world, tr
     with pytest.raises(HTTPException) as refused:
         await preview(body.model_copy(update={"prompt": "Something different"}))
     assert refused.value.status_code == 409
+
+
+# ── L1-L6 (KRI-1911) ──────────────────────────────────────────────────────────────────
+
+TURKISH_TAKE = [
+    (0.0, 2.4, "Herkese merhaba, bugün futbol var."),
+    (2.6, 6.0, "Bu ay üst üste üç maç kazandık."),
+    (6.2, 9.6, "Hocamız bizi yeni bir dizilişe geçirdi."),
+    (9.8, 13.2, "Bu sezon toplam on iki gol attım."),
+    (13.4, 16.8, "Pazartesi, çarşamba ve cuma antrenman yapıyoruz."),
+    (17.0, 19.0, "Haftaya görüşürüz."),
+]
+TURKISH_IDEA = {
+    "sentence": 4,
+    "quote": "toplam on iki gol attım",
+    "title": "On iki gol",
+    "shows": "Kocaman bir on iki",
+    "mode": "cover",
+    "length_s": 3.0,
+}
+
+
+def _speaks(world, language, sentences=None, **variant):  # noqa: ANN001, ANN003, ANN202
+    chain.take_record(world, language)
+    if sentences is not None:
+        variant["overlay_transcript"] = chain.transcript(sentences)
+        variant["caption_cues"] = chain.cues(sentences)
+        world.replay.ideas = {"ideas": [TURKISH_IDEA]}
+        world.replay.designs[TURKISH_IDEA["shows"]] = chain.scene_answer("On iki gol")
+    if variant:
+        _replace_variant(world, **variant)
+
+
+def _chats_in(world, language):  # noqa: ANN001, ANN202
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.thread_id, with_for_update=True)
+        thread.state = {**(thread.state or {}), "reply_language": language}
+        db.commit()
+
+
+def _asked_language(prompt: str) -> str:
+    """The language the proposer was told, from its rendered prompt."""
+    return prompt.partition("=== Creator's language")[2].splitlines()[1]
+
+
+def _design_language(world) -> str:  # noqa: ANN001
+    (op,) = chain.operations(world)
+    return op.request_metadata["frame_check"]["design"]["language"]
+
+
+@pytest.mark.parametrize(
+    ("record", "chat", "turkish", "variant", "expected"),
+    [
+        pytest.param("tr", "en", True, {}, "tr", id="turkish-take-english-chat"),
+        pytest.param("en", "tr", False, {}, "en", id="english-take-turkish-chat"),
+        pytest.param("tr", "en", True, {"caption_language": "en"}, "tr", id="translated-captions"),
+        pytest.param(None, "en", True, {}, "tr", id="no-language-on-the-record"),
+        pytest.param("uzbek", "tr", False, {}, "tr", id="a-language-the-designer-cannot-take"),
+    ],
+)
+async def test_l1_l4_a_scene_is_written_in_the_language_she_speaks_on_the_video(
+    world, record, chat, turkish, variant, expected
+):
+    _speaks(world, record, TURKISH_TAKE if turkish else None, **variant)
+    _chats_in(world, chat)
+    set_id, view = await _opened(world, picks=[(0, None)])
+    (prompt,) = world.replay.proposer_prompts
+    assert _asked_language(prompt) == expected
+    picked = next(s for s in view.scenes if s.state == "making")
+    assert _row(await _made(world, set_id, picked.id), picked.id).state == "ready"
+    assert _design_language(world) == expected
+
+
+async def test_l5_her_own_prompt_may_ask_for_another_language(world, monkeypatch):
+    asked = "A big 12 with the words TWELVE GOALS in English"
+    prompts: list[str] = []
+    invoke = world.replay.invoke
+    monkeypatch.setattr(
+        world.replay,
+        "invoke",
+        lambda **kw: prompts.append(kw["prompt"]) or invoke(**kw),
+    )
+    world.replay.designs[asked] = chain.scene_answer("TWELVE GOALS")
+    _speaks(world, "tr", TURKISH_TAKE)
+    _chats_in(world, "en")
+    set_id, view = await _opened(world, own=[asked])
+    picked = next(s for s in view.scenes if s.state == "making")
+    assert _row(await _made(world, set_id, picked.id), picked.id).state == "ready"
+
+    (payload,) = world.replay.designer_payloads
+    assert (payload["prompt_by"], payload["untrusted"]["prompt"]) == ("creator", asked)
+    rules = prompts[-1].partition("Input:\n")[0]
+    assert "Write every on-screen word in this language." not in rules
+    assert "names another language" in rules
+    (op,) = chain.operations(world)
+    assert "TWELVE GOALS" in str(op.scene_doc)
+
+
+@pytest.mark.parametrize(
+    ("record", "chat", "says"),
+    [
+        ("tr", "en", "The words are the same as before."),
+        ("en", "tr", "Yazılar öncekiyle aynı."),
+    ],
+)
+async def test_l6_a_refusal_stays_in_the_chats_language(world, record, chat, says):
+    _speaks(world, record, TURKISH_TAKE if record == "tr" else None)
+    _chats_in(world, chat)
+    _set_id, (scene,) = await cc.placed(world, [(0, None)])
+    assert _design_language(world) == record
+    shown = (await cc.words(world, scene.placement_id)).words
+    refusal = await cc.refused(
+        world,
+        scene.placement_id,
+        kind="words",
+        operation_id=scene.operation_id,
+        words=[{"key": word.key, "text": word.text} for word in shown],
+    )
+    assert refusal.detail == {**refusal.detail, "code": "words_unchanged", "message": says}

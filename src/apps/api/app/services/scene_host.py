@@ -22,6 +22,8 @@ from typing import Any, Literal
 SceneHost = Literal["talking", "voiceover", "montage"]
 
 NARRATION_WORDS_FIELD = "narration_words"
+# The language those words are in. ``caption_language`` cannot stand in: captions may be translated.
+NARRATION_LANGUAGE_FIELD = "narration_language"
 _NARRATION_TRACK = "narration"
 
 

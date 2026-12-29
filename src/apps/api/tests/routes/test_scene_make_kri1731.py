@@ -82,6 +82,9 @@ from tests.services.scene_harness import ink_renderer, require_test_database
 
 require_test_database()
 
+# Each test leaves several connections open; four xdist workers share 100.
+pytestmark = pytest.mark.usefixtures("release_abandoned_db_connections")
+
 OWN_A = chain.OWN_PROMPT
 OWN = {
     OWN_A: "Our team",

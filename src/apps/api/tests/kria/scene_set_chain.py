@@ -29,6 +29,7 @@ from app.models import (
     CreatorEditDraft,
     GeneratedMediaOperation,
     Job,
+    PlanItem,
     User,
 )
 from app.services import generated_scenes
@@ -279,6 +280,23 @@ def seed(monkeypatch, sentences: list[tuple[float, float, str]] = SENTENCES) -> 
     return World(seeded.user_id, seeded.thread_id, seeded.item_id, seeded.job_id, replay)
 
 
+def take_record(world: World, language: str | None) -> None:
+    """The take's stored clip record with the language heard in it (None: the record has none)."""
+    speech = {"has_speech": True, "transcript": "x"}
+    if language is not None:
+        speech["language"] = language
+    with sync_session() as db:
+        media_id = db.get(Job, world.job_id).assembly_plan[PHONE_SOURCES_FIELD][0]["media_id"]
+        db.get(PlanItem, world.item_id, with_for_update=True).clip_assignments = [
+            {
+                "media_id": media_id,
+                "kind": "video",
+                "analysis": {"duration_s": TAKE_S, "understanding": {"speech": speech}},
+            }
+        ]
+        db.commit()
+
+
 def _append(world: World, *, role: str, event_type: str, content: str, payload: dict) -> None:
     with sync_session() as db:
         thread = db.get(CreationThread, world.thread_id, with_for_update=True)
@@ -306,12 +324,18 @@ def _append(world: World, *, role: str, event_type: str, content: str, payload: 
         db.commit()
 
 
-def pin_cut(world: World, keep_segments: list[tuple[float, float]]) -> None:
+def pin_cut(
+    world: World,
+    keep_segments: list[tuple[float, float]],
+    sentences: list[tuple[float, float, str]] = SENTENCES,
+) -> None:
     """The finished video after a cleanup cut kept only ``keep_segments`` of the take: the pinned
     recipe plays them back to back, so every card on it is on the cut video's clock."""
     with sync_session() as db:
         job = db.get(Job, world.job_id, with_for_update=True)
-        job.assembly_plan = _pinned_plan(world.job_id, world.user_id, world.item_id, keep_segments)
+        anchors = (job.assembly_plan or {}).get("punchlines")
+        plan = _pinned_plan(world.job_id, world.user_id, world.item_id, keep_segments, sentences)
+        job.assembly_plan = {**plan, **({"punchlines": anchors} if anchors else {})}
         db.commit()
 
 
