@@ -83,8 +83,8 @@ this change in the same test:
 chat was switched off, and the server takes that for an old app.
 
 19 to 21 came with its second review. The Editor noted the draft that moved it to another cut as read before it had used the
-chat's edit in it. 20 was right in the PR already; its test keeps it so. Each of the
-four tests runs twice: for another cut, and for another item whose cut has the same name.
+chat's edit in it. 20 was right in the PR already; its test keeps it so. Each of the four tests runs twice: for another cut, and
+for another item whose cut has the same name.
 
 22 to 24 came with its third review. The Save looked only at what its own read had replaced. While it waits to read again nothing
 keeps other reads out, and after one of those its own read finds nothing new. 9 and 10 of the server's table were asked for there
@@ -104,9 +104,14 @@ placed it. Back to the chat and Open again: the scene is there.
   With the review fix they pass. On that commit: `UnreadChatEditSaveTests` (20) and `PlacedCardTests` (15) 5 times each, 19 unit
   classes around the Editor's Save (785 tests) and `PlacedSceneOpenUITests` once, 0 failed.
 - With the first review fix only, the three tests for 19 and 21 fail: the other cut is saved without its scene, and the Save names
-  a draft (`.read(9)`) that was never shown. The one for 20 passes. It is the same for another cut and for another item. With the second fix `UnreadChatEditSaveTests` (24) and
-  `PlacedCardTests` (15) pass 5 times each. Once each: 19 unit classes around the Editor's Save (785 tests) and `PlacedSceneOpenUITests` (2),
-  0 failed.
+  a draft (`.read(9)`) that was never shown. The one for 20 passes. It is the same for another cut and for another item. With the
+  second fix they pass.
+- With the second review fix only, the tests for 22 and 23 fail, in all four cases of 22 (a clip cut shorter or a card moved,
+  with and without Undo): two Saves go out, the second over the creator's edit. The other 26 pass, the one for 24 among them. With
+  the third fix `UnreadChatEditSaveTests` (28) and `PlacedCardTests` (15) pass 5 times each. Once each: 19 unit classes around the
+  Editor's Save (NEARUNIT tests) and `PlacedSceneOpenUITests` (2), 0 failed.
+- 9 and 10 of the server's table fail when the Save checks before it takes its locks: the Save goes through without the clip, and
+  the clip does not wait for the Save. With the check where it is they pass, 5 runs of 5.
 - Before the review fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5
   times each, `PlacedSceneOpenUITests` 3 times, `SceneClipUITests` and `OverlayEditVerifyUITests` once, and the whole unit suite
   except the export and OCR proofs: 4,298 passed, 0 failed.
