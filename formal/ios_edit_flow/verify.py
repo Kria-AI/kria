@@ -183,6 +183,31 @@ MODEL_RUNS = {
         {**LIVE, "Chat": "{FALSE}", "Conds": '{"none", "hot"}', "Events": '{"save"}'},
         [("PROPERTY", "PreviewConverges")],
     ),
+    # KRI-1913: the Save's own status read is lost and there is no chat poll underneath; the
+    # editor's preview poll starts the render.
+    "live-lost-save-read": (
+        "SpecUser",
+        {
+            **LIVE,
+            "Chat": "{FALSE}",
+            "MaxFaults": "0",
+            "Conds": '{"none"}',
+            "Events": '{"save", "lost"}',
+        },
+        [("PROPERTY", "PreviewConverges")],
+    ),
+    # The editor is closed right after its Save: only the reads asked for so far are left.
+    "live-leave-editor": (
+        "Spec",
+        {**LIVE, "MaxFaults": "0", "Conds": '{"none"}', "Events": '{"save", "leave"}'},
+        [("PROPERTY", "SavedRenders")],
+    ),
+    # The same with a failed status read and no chat poll: its own scheduled retry is all there is.
+    "live-leave-gallery-editor": (
+        "Spec",
+        {**LIVE, "Chat": "{FALSE}", "Conds": '{"none"}', "Events": '{"save", "leave"}'},
+        [("PROPERTY", "SavedRenders")],
+    ),
     # "Without anyone tapping anything": no user fairness, every condition.
     "agree": (
         "Spec",
@@ -336,10 +361,24 @@ FULL_RUNS = {
 }
 PASSING = sorted({rule for _, _, checks in MODEL_RUNS.values() for _, rule in checks})
 
-# Rules today's code still breaks, each in a scenario scoped out of MODEL_RUNS. Empty: the
+# Rules today's code still breaks, each in a scenario scoped out of MODEL_RUNS. The
 # unsupported-recipe dead end is fixed (findings.md "Fixed on this branch"). A new real
 # finding goes here as rule -> (kind, specification, constants).
-RESIDUAL: dict[str, tuple[str, str, dict[str, str]]] = {}
+# SavedRenders: the capability read of a Save failed with no earlier answer, so its reconcile
+# was skipped, and the editor closed before its poll could repeat it. With no chat poll
+# underneath, the render waits until the edit is opened again (KRI-1913, not fixed there).
+RESIDUAL: dict[str, tuple[str, str, dict[str, str]]] = {
+    "SavedRenders": (
+        "PROPERTY",
+        "Spec",
+        {
+            **LIVE,
+            "Chat": "{FALSE}",
+            "Conds": '{"none"}',
+            "Events": '{"save", "leave-early"}',
+        },
+    ),
+}
 
 # The old code (PhoneRenderBefore.tla) broke each of these; the fixes made them pass.
 # Same constants as the old findings run (approval routed retries then). The old module
@@ -398,6 +437,23 @@ NO_UNSUPPORTED_CHANGE = [
     ),
 ]
 TEETH = {
+    # KRI-1913, E startPreviewRefresh: without the idle check, a Save whose status read was
+    # lost waits for a render nobody starts.
+    "poll-ignores-an-idle-render": (
+        "PreviewConverges",
+        [("                          \\/ IdleHere\n", "")],
+        (
+            "PROPERTY",
+            "SpecUser",
+            {
+                **LIVE,
+                "Chat": "{FALSE}",
+                "MaxFaults": "0",
+                "Conds": '{"none"}',
+                "Events": '{"save", "lost"}',
+            },
+        ),
+    ),
     # complete only for the current identity in phase syncing.
     "complete-any-identity": (
         "NoStalePublish",
@@ -541,21 +597,31 @@ TEETH = {
         ("PROPERTY", "SpecUser", {**LIVE, "Conds": '{"none"}', "Events": '{"save"}'}),
     ),
     # S rereads: the editor's refresh while the chat poll holds the ticket is dropped; the
-    # old request installs, turns superseded (settled), and nothing reads the new one.
+    # old request installs, turns superseded (settled), and nothing reads the new one. An open
+    # editor's poll heals that too since KRI-1913, so the editor is closed here.
     "lost-reread": (
-        "PreviewConverges",
+        "SavedRenders",
         [
             (
                 "ELSE UNCHANGED rec /\\ ed' = [e EXCEPT !.pc = \"after\"] /\\ again' = Again1(again, e.rflag)",
                 'ELSE UNCHANGED rec /\\ ed\' = [e EXCEPT !.pc = "after"] /\\ UNCHANGED again',
             )
         ],
-        ("PROPERTY", "SpecUser", {**LIVE, "Conds": '{"none"}', "Events": '{"save"}'}),
+        (
+            "PROPERTY",
+            "Spec",
+            {
+                **LIVE,
+                "MaxFaults": "0",
+                "Conds": '{"none"}',
+                "Events": '{"save", "leave"}',
+            },
+        ),
     ),
     # S wait/scheduleRetry: a failed status read re-reads on its own (the gallery editor
-    # has no chat poll to do it).
+    # has no chat poll to do it; closed here, since its own poll heals that too, KRI-1913).
     "failed-read-not-re-read": (
-        "PreviewConverges",
+        "SavedRenders",
         [
             (
                 "/\\ sched' = TRUE\n       /\\ UNCHANGED <<coord, req, obs, hiReq, rep, decl, sPaused, faults, upd426>>",
@@ -564,8 +630,13 @@ TEETH = {
         ],
         (
             "PROPERTY",
-            "SpecUser",
-            {**LIVE, "Chat": "{FALSE}", "Conds": '{"none"}', "Events": '{"save"}'},
+            "Spec",
+            {
+                **LIVE,
+                "Chat": "{FALSE}",
+                "Conds": '{"none"}',
+                "Events": '{"save", "leave"}',
+            },
         ),
     ),
     # ---- round 3: one mutation per fix --------------------------------------------------

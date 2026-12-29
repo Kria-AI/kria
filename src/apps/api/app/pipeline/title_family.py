@@ -46,6 +46,24 @@ def is_title_look_row(row: Mapping[str, Any]) -> bool:
     return _look_params(row) is not None
 
 
+# KRI-1928: the creator asked chat for a title and this row is it. ``role`` is a closed list the
+# Save checks (it has no "title"), and a chat-added row's id says nothing, so the mark lives in
+# ``source_params``, which the Save and the iPhone hand back as they got it.
+ASKED_TITLE_PARAM = "asked_title"
+
+
+def is_asked_title(row: Mapping[str, Any]) -> bool:
+    """A text the creator asked for as the video's title: a stored row, or its snapshot bar."""
+    params = row.get("source_params")
+    return row.get(ASKED_TITLE_PARAM) is True or (
+        isinstance(params, Mapping) and params.get(ASKED_TITLE_PARAM) is True
+    )
+
+
+def mark_asked_title(row: dict[str, Any]) -> None:
+    row["source_params"] = {**(row.get("source_params") or {}), ASKED_TITLE_PARAM: True}
+
+
 # The shortest a title line is shown (`phone_subtitled_title._TITLE_MIN_S / 5`).
 MIN_LINE_S = 0.1
 

@@ -12,8 +12,8 @@ creator time zone is stored: a phrase is read for every local date one day eithe
 ``today`` and the readings are joined, and a capture date is widened by a day each side. Weeks
 start on Monday or Sunday, so both are read. The footage is filmed in the past, so a bare weekday
 or "this weekend" is the most recent one, and future words ("tomorrow", "yarın", "morgen", "next
-Saturday") give nothing. English, Turkish and German (KRI-1896) words are read, all against the
-same rules.
+Saturday", "next Saturday, 26 December") give nothing. English, Turkish and German (KRI-1896)
+words are read, all against the same rules.
 
 A thread spans days: "last week" sent on 18 December still means that week when she sends one
 more edit on 30 December (KRI-1860). Given the messages with the day each was sent, each day's
@@ -226,24 +226,51 @@ _EN_NEXT = r"(?:this\s+)?(?:next|coming|upcoming)"
 _EN_ANY_DAY = rf"(?:{'|'.join(_EN_DAYS)})(?:'s)?"
 _EN_DAYTIME = r"(?:\s+(?:morning|afternoon|evening|night))?"
 _EN_COMING_DAYS = _EN_ANY_DAY + _more_days(_EN_ANY_DAY, _EN_DAYTIME, "and|or|&")
+# "nächsten Freitag und Samstag", "Freitag Abend und Samstag nächster Woche"; after "letzten" the
+# first day is past, as after "last".
+_DE_SPACED_DAYTIME = r"(?:\s+(?:abend|nacht|nachmittag|vormittag|morgen|mittag))?"
+_DE_COMING_DAYS = _DE_ANY_DAY + _more_days(_DE_ANY_DAY, _DE_SPACED_DAYTIME, "und|oder")
+_DE_NOT_LAST = "".join(
+    rf"(?<!{stem}{ending} )"
+    for stem in ("letzt", "vergangen")
+    for ending in ("e", "en", "er", "es", "em")
+)
 # "gelecek cumartesi", "bir sonraki cumartesi", "önümüzdeki hafta cumartesi", "haftaya cumartesi"
 # ("geçen haftaya" is last week). "bu" goes with it, as "this" does: "bu önümüzdeki cumartesi
 # akşamı" is not "bu akşam".
-_TR_NEXT = (
-    r"(?:(?:bu\s+)?(?:gelecek|onumuzdeki|bir\s+sonraki)(?:\s+hafta(?:ki|nin|ya)?)?"
-    r"|(?<!gecen )(?<!gectigimiz )(?<!bu )haftaya)"
-)
-_TR_ANY_DAY = rf"(?:{'|'.join(_TR_DAYS)}){_TR_SUFFIX}"
+_TR_NEXT_STEM = r"(?:bu\s+)?(?:gelecek|onumuzdeki|bir\s+sonraki)"
+_TR_WEEK = r"\s+hafta(?:ki|nin|ya)?"
+_TR_HAFTAYA = r"(?<!gecen )(?<!gectigimiz )(?<!bu )haftaya"
+_TR_NEXT = rf"(?:{_TR_NEXT_STEM}(?:{_TR_WEEK})?|{_TR_HAFTAYA})"
+_TR_COMING_WEEK = rf"(?:{_TR_NEXT_STEM}{_TR_WEEK}|{_TR_HAFTAYA})"
+# The weekend counts as a day here: "gelecek hafta sonu", "gelecek cuma ve hafta sonu".
+_TR_ANY_DAY = rf"(?:(?:{'|'.join(_TR_DAYS)}){_TR_SUFFIX}|hafta\s?sonu\w*)"
 _TR_DAYTIME = r"(?:\s+(?:gunu|sabahi|aksami|gecesi))?"
 _TR_COMING_DAYS = _TR_ANY_DAY + _more_days(_TR_ANY_DAY, _TR_DAYTIME, r"ve|veya|ya\s+da|ile")
 _COMING_WEEKDAY = re.compile(
-    rf"\b{_DE_NEXT}\s+(?:woche\s+(?:am\s+)?)?{_DE_ANY_DAY}\b"
-    rf"|\b{_DE_ANY_DAY}\s+(?:nachster|naechster|kommender)\s+woche\b"
+    rf"\b{_DE_NEXT}\s+(?:woche\s+(?:am\s+)?)?{_DE_COMING_DAYS}\b"
+    rf"|{_DE_NOT_LAST}\b{_DE_COMING_DAYS}{_DE_SPACED_DAYTIME}\s+(?:nachster|naechster|kommender)\s+woche\b"
     rf"|\b{_EN_NEXT}\s+(?:week(?:'s)?\s+(?:on\s+)?)?{_EN_COMING_DAYS}\b"
     rf"|(?<!last )(?<!past )(?<!previous )\b{_EN_COMING_DAYS}{_EN_DAYTIME}"
     r"\s+(?:of\s+)?next\s+week\b"
     rf"|\b{_TR_NEXT}\s+{_TR_COMING_DAYS}\b"
 )
+# What can stand beside a date and make it a coming one: those days, or a coming week or weekend.
+# "gelecek" alone is no coming day: "20 Aralık, gelecek ay yine" (next month) dates the past event.
+_COMING = re.compile(
+    rf"{_COMING_WEEKDAY.pattern}|\b{_EN_NEXT}\s+week(?:end)?\b"
+    rf"|\b{_DE_NEXT}\s+woche(?:nende)?\b|\b{_TR_COMING_WEEK}\b"
+)
+# All that may stand between the two: "next Saturday night, the 26th of December", "next Saturday
+# (26 December)", "nächsten Samstag, den 26. Dezember", "next weekend, 26-27 December". Never a
+# full stop, unless it ends a dotted date ("am 26.12., nächsten Samstag").
+_BESIDE = re.compile(
+    rf"(?:{_EN_DAYTIME}|{_DE_SPACED_DAYTIME}|{_TR_DAYTIME})(?:\.(?=,))?[\s,()–-]*"
+    r"(?:(?:on\s+)?the\s+|on\s+|am\s+|den\s+)?"
+    r"(?:\d{1,2}(?:st|nd|rd|th|\.)?\s*(?:-|–|and|und|ve|to|bis)\s*)?"
+)
+# The furthest "next week Saturday" is from the day it is said, and a day for the time zone.
+_COMING_REACH_DAYS = 15
 _LAST = rf"(?:last|this past|past|previous|gecen|gectigimiz|{_DE_LAST})"
 
 
@@ -461,16 +488,158 @@ _DATES: tuple[tuple[re.Pattern[str], tuple[int, int, int]], ...] = (
 )
 
 
+def _folded_lines(said: str) -> str:
+    """``loose_text`` of each line, so a clause can be told to end with its message."""
+    return "\n".join(loose_text(line) for line in said.splitlines())
+
+
+# "Last year on 26 December, next Saturday again": the creator names the past year, so the date is
+# not the coming one. The cue counts only in the date's own clause and line (each message is a
+# line): "last year we lost, 26 December, next Saturday, we play again" is still to come.
+_DE_PAST = r"(?:letzt|vergangen|vorig)(?:e|en|er|es|em)"
+_LAST_YEAR = (
+    r"\b(?:(?:last|past|previous)\s+year(?:'s)?|(?:gecen|gectigimiz)\s+(?:yil|sene)\w*"
+    rf"|{_DE_PAST}\s+jahr(?:e?s)?|vorjahr\w*)\b"
+)
+_YEAR_BEFORE_LAST = (
+    r"\b(?:year\s+before\s+last|evvelki\s+(?:yil|sene)\w*"
+    r"|vorletzt(?:e|en|er|es|em)\s+jahr(?:e?s)?)\b"
+)
+_YEARS_AGO = (
+    rf"\b{_COUNT}\s+(?:years?\s+ago|(?:yil|sene)\s+(?:once|evvel)\w*)\b"
+    rf"|\bvor\s+{_COUNT}\s+jahr(?:en)?\b"
+)
+_SOME_YEARS_AGO = (
+    r"\byears\s+ago\b|\b(?:bir\s?kac\s+(?:yil|sene)|(?:yil|sene)lar)\s+(?:once|evvel)\w*"
+    r"|\bvor\s+(?:ein\s+paar\s+|einigen\s+|wenigen\s+|vielen\s+)?jahren\b"
+)
+_LAST_SEASON = (
+    r"\b(?:(?:last|past|previous)\s+season(?:'s)?|(?:gecen|gectigimiz)\s+sezon\w*"
+    rf"|{_DE_PAST}\s+(?:saison|spielzeit))\b"
+)
+# "2024/25" is a season. A bare number is a year only with a word that says so ("in 2025", "im
+# Jahr 2025", "2025 yılında", "2025 haben wir"), or right beside the date ("2025 am 26. Dezember"):
+# "the 2025 champions" dates nothing.
+_SEASON_YEAR = r"\b((?:19|20)\d{2})\s?[/-]\s?(?:\d{4}|\d{2})\b"
+_CUED_YEAR = (
+    r"\b(?:in|of|during|year|jahre?s?)\s+((?:19|20)\d{2})\b"
+    r"|\b((?:19|20)\d{2})(?:\s+(?:yil|sene)\w*|'?[dt][ae](?:ki)?|\s+(?:haben?|hat|hatten?|war(?:en)?|wurden?|fand))\b"
+)
+# "The 2025 final was on 26 December", "2025 finali 26 Aralık'taydı": an event named by its year
+# and told in the past tense. "The 2025 final is on ..." may still be to come.
+_PAST_EVENT_YEAR = (
+    r"\b((?:19|20)\d{2})(?:er)?\s+(?:\w+\s+){0,2}(?:"
+    r"(?:finals?|match|game|derby)\s+(?:was(?:\s+(?:played|held))?|took\s+place)(?=\s+on\b)"
+    r"|\w*(?:finale|spiel|derby)\s+(?:war|fand)(?=\s+am\b)"
+    r"|(?:final|mac|derbi)\w*"
+    r"(?=\s+\d{1,2}\s+[a-z]+(?:'?[dt]aydi|(?:'?[dt]a)?\s+(?:oynandi|yapildi))\b))"
+)
+_BARE_YEAR = r"(?<![\d.,])(?<!since )(?<!seit )\b((?:19|20)\d{2})\b"
+
+
+def _season_year(start: int, month: int) -> int:
+    """The calendar year of ``month`` in the season that starts in the summer of ``start``."""
+    return start if month >= 7 else start + 1
+
+
+def _named_year(match: re.Match[str]) -> int:
+    return int(next(group for group in match.groups() if group is not None))
+
+
+# (pattern, the year it gives a date in ``month`` said on ``today``); of two that end together the
+# first wins, so "two years ago" is never just "years ago" and "in 2025" never the bare number.
+_YEAR_CUES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str], date, int], int]], ...] = (
+    (re.compile(_LAST_YEAR), lambda _m, today, _month: today.year - 1),
+    (re.compile(_YEAR_BEFORE_LAST), lambda _m, today, _month: today.year - 2),
+    (re.compile(_YEARS_AGO), lambda m, today, _month: today.year - _count(m)),
+    # No number of years: the most recent past one, as for any date without a year.
+    (re.compile(_SOME_YEARS_AGO), lambda _m, today, _month: today.year - 1),
+    (
+        re.compile(_LAST_SEASON),
+        lambda _m, today, month: _season_year(today.year - (2 if today.month < 7 else 1), month),
+    ),
+    (re.compile(_SEASON_YEAR), lambda m, _today, month: _season_year(_named_year(m), month)),
+    (re.compile(_CUED_YEAR), lambda m, _today, _month: _named_year(m)),
+    (re.compile(_PAST_EVENT_YEAR), lambda m, _today, _month: _named_year(m)),
+    (re.compile(_BARE_YEAR), lambda m, _today, _month: _named_year(m)),
+)
+_SAME_CLAUSE = re.compile(r",?[^.,;:!?\n]*")
+_YEAR_AFTER = re.compile(r"[^\S\n]+(?:(?:of|in|im|des|the|back)\s+)*")
+
+
+def _without_dated_years(text: str) -> str:
+    """``text`` with every date that has its own year blanked: that year is no other date's."""
+    for pattern, (y, _m, _d) in _DATES:
+        text = pattern.sub(
+            lambda hit, y=y: " " * len(hit.group(0)) if hit.group(y) else hit.group(0), text
+        )
+    return text
+
+
+def _past_year(text: str, match: re.Match[str], month: int, today: date) -> int | None:
+    """The past year the creator puts this date in ("last year on 26 December", "26 Aralık iki yıl
+    önce"), or ``None``. The cue nearest before the date decides."""
+    start = _YEAR_AFTER.match(text, match.end())
+    cues = [
+        (cue.end(), -rank, read(cue, today, month), pattern.pattern == _BARE_YEAR)
+        for rank, (pattern, read) in enumerate(_YEAR_CUES)
+        for cue in pattern.finditer(text)
+        if cue.end() <= match.start()
+        or (
+            pattern.pattern != _BARE_YEAR
+            and start is not None
+            and match.end() < cue.start() <= start.end()
+        )
+    ]
+    year = None
+    for end, _rank, named, bare in sorted(cues, reverse=True):
+        if end > match.start():
+            year = named
+            break
+        between = text[end : match.start()]
+        if not _SAME_CLAUSE.fullmatch(between) or _COMING.search(between):
+            break
+        if bare and not _BESIDE.fullmatch(between):
+            continue
+        year = named
+        break
+    return year if year is not None and date(year, month, 1) < today.replace(day=1) else None
+
+
+def _is_coming(text: str, match: re.Match[str], month: int, day: int, today: date) -> bool:
+    """Whether a date without a year is the coming day named beside it ("next Saturday, 26
+    December"). A date that is not about to come ("next Saturday, 9 December was ...") is past."""
+    ahead = (today + timedelta(days=n) for n in range(1, _COMING_REACH_DAYS + 1))
+    if (month, day) not in {(soon.month, soon.day) for soon in ahead}:
+        return False
+    return any(
+        _BESIDE.fullmatch(text, coming.end(), match.start())
+        if coming.end() <= match.start()
+        else _BESIDE.fullmatch(text, match.end(), coming.start())
+        for coming in _COMING.finditer(text)
+        if coming.end() <= match.start() or match.end() <= coming.start()
+    )
+
+
 def _explicit_dates(text: str, today: date) -> tuple[list[date], str]:
+    """The dates in ``text`` (lines kept), and ``text`` with them blanked. A coming date is
+    blanked only: like every future word it gives no window."""
     found: list[date] = []
+    said = text  # Blanking keeps every position, so matches index into this too.
+    cues = _without_dated_years(text)
     for pattern, (y, m, d) in _DATES:
         for match in pattern.finditer(text):
             month_raw = match.group(m)
             month = int(month_raw) if month_raw.isdigit() else _MONTHS[month_raw]
             year_raw = match.group(y)
             try:
-                day = date(int(year_raw) if year_raw else today.year, month, int(match.group(d)))
-                if not year_raw and day > today + _DAY:
+                past = None if year_raw else _past_year(cues, match, month, today)
+                settled = bool(year_raw) or past is not None
+                year = int(year_raw) if year_raw else past or today.year
+                day = date(year, month, int(match.group(d)))
+                if not settled and _is_coming(said, match, month, day.day, today):
+                    continue
+                if not settled and day > today + _DAY:
                     # No year: the most recent one (footage is filmed in the past).
                     day = day.replace(year=today.year - 1)
             except ValueError:
@@ -541,9 +710,9 @@ def resolve_relative_window(
     readings: list[tuple[str, date]] = []
     explicit: list[date] = []
     for said, day in _texts_by_day(dated_messages) if dated_messages else [(utterance, today)]:
-        found, rest = _explicit_dates(loose_text(said or ""), day)
+        found, rest = _explicit_dates(_folded_lines(said or ""), day)
         explicit.extend(found)
-        readings.append((rest, day))
+        readings.append((rest.replace("\n", " "), day))
     if explicit:
         return EventWindow(
             start=min(explicit),

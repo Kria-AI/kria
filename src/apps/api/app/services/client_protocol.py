@@ -42,11 +42,18 @@ SCENE_CLIPS_FEATURE = "sceneClips"
 # KRI-1778 (Tadic, #prs 2026-12-07): a build whose editor previews a Talking caption in one-row
 # pieces at the creator's size (`CaptionLineFit`), so the server may save the same pieces.
 CAPTION_PIECES_FEATURE = "captionPieces"
+# KRI-1955: a build whose editor previews every caption of a Talking sentence at one size, set by
+# its longest word (`CaptionLineFit.sentence`), so the server may save them so.
+CAPTION_SENTENCE_SIZE_FEATURE = "captionSentenceSize"
 # KRI-1816: a build whose choice card has a field per row, so the story question (what happened in
 # each part of the day) can be asked of it (`story_context_ask`).
 STORY_CONTEXT_FEATURE = "storyContext"
 # KRI-1822: a build with the "Make clip" card and the editor's list of versions.
 GENERATED_CUTAWAYS_FEATURE = "generatedCutaways"
+# KRI-1826: the app shows a joke idea for approval, its reaction and its cue sound.
+PUNCHLINE_FEATURE = "punchlineClips"
+# KRI-1817: a build that reads and writes `effect_groups`. Any other build's Save keeps them.
+EFFECT_GROUPS_FEATURE = "effectGroups"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
@@ -221,6 +228,14 @@ GENERATED_CUTAWAYS_PROTOCOL = 78
 
 # Edit a spoken montage while preserving the separate voice and photo tracks.
 SPEECH_MONTAGE_EDITOR_PROTOCOL = 79
+
+# The first build that draws a clip's own `grade` (the `clipGrade` capability, KRI-1828). An older
+# one cannot read a recipe that has one.
+CLIP_GRADE_PROTOCOL = 80
+
+# KRI-1955: the first build whose editor previews a Talking sentence at one size. Older builds keep
+# each over-wide word at its own size (`phone_captions.one_size_per_sentence`).
+CAPTION_SENTENCE_SIZE_PROTOCOL = 81
 
 
 def chat_caption_size_max_px() -> int:

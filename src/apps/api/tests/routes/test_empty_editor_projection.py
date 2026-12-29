@@ -97,9 +97,9 @@ def test_empty_timeline_preserves_authorized_pool_but_never_old_slots(monkeypatc
     assert result["draft"]["snapshot"]["editor_payload"]["sections"]["text_elements"] == []
 
 
-@pytest.mark.parametrize("explicit_empty", [False, True])
+@pytest.mark.parametrize("clips", ["pinned", "absent", "cleared"])
 def test_saved_guided_text_draft_preserves_cut_unless_clips_were_explicitly_cleared(
-    monkeypatch, explicit_empty
+    monkeypatch, clips
 ):
     from app.services.editor_empty_drafts import editor_sections
     from tests.routes._editor_save_matrix import guided_phone_job
@@ -110,8 +110,9 @@ def test_saved_guided_text_draft_preserves_cut_unless_clips_were_explicitly_clea
     )
     assert len(original["slots"]) == 2
     sections = editor_sections(job, "guided_story")
-    assert "timeline_slots" not in sections
-    if explicit_empty:
+    if clips == "absent":  # drafts stored before a guided Save pinned its clips
+        del sections["timeline_slots"]
+    elif clips == "cleared":
         sections["timeline_slots"] = []
     variant.update(editor_state_version=2, editor_draft={"draft_id": "draft"})
     job._saved_editor_drafts = {
@@ -139,7 +140,7 @@ def test_saved_guided_text_draft_preserves_cut_unless_clips_were_explicitly_clea
     reopened = routes.dispatch_get_timeline(
         job, "guided_story", sign_url=lambda path, ttl: "https://evidence.invalid/source"
     )
-    assert reopened["slots"] == ([] if explicit_empty else original["slots"])
+    assert reopened["slots"] == ([] if clips == "cleared" else original["slots"])
     assert reopened["clips"] == original["clips"]
     assert reopened["base_generation"] == original["base_generation"]
     assert job.assembly_plan == before

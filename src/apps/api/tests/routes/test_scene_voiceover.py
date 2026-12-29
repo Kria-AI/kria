@@ -22,6 +22,9 @@ Failure list (written before the code; each row is a test below):
   V6  the Voiceover editor lanes are closed (the creator's Save could not render a card): the
       edit is not offered scenes.
   V7  Try again (KRI-1713) on a Voiceover scene designs for the voiceover words under the card.
+  V8  (KRI-1911) a scene is written in the language of her voiceover: not the chat's, not that
+      of chatter in her clips, and not ``caption_language`` (her captions may be translated).
+      A video made before the language was kept says it by its own words.
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ from fastapi import HTTPException
 from app.config import settings
 from app.database import sync_session
 from app.kria import scene_backend, scene_set
-from app.models import Job, PlanItem
+from app.models import CreationThread, Job, PlanItem
 from app.services.client_protocol import (
     SCENE_SEGMENTS_FEATURE,
     SCENE_SETS_FEATURE,
@@ -401,3 +404,51 @@ async def test_v7_try_again_designs_for_the_voiceover_words_under_the_card(world
     await chain.call(world, routes.change_scene, made.placement_id, change_id, body)
     passage = world.replay.designer_payloads[0]["untrusted"]["passage"]
     assert passage["text"].startswith("I scored 12 goals")
+
+
+# ── V8 (KRI-1911) ─────────────────────────────────────────────────────────────────────
+
+TURKISH_VOICE = [
+    (0.0, 2.4, "Herkese merhaba, bugün futbol var."),
+    (2.6, 6.0, "Bu ay üst üste üç maç kazandık."),
+    (6.2, 9.6, "Hocamız bizi yeni bir dizilişe geçirdi."),
+    (9.8, 13.2, "Bu sezon toplam on iki gol attım."),
+    (13.4, 16.8, "Pazartesi, çarşamba ve cuma antrenman yapıyoruz."),
+    (17.0, 19.0, "Haftaya görüşürüz."),
+]
+
+
+@pytest.mark.parametrize("kept", ["tr", None], ids=["language-kept", "made-before-it-was"])
+async def test_v8_a_scene_is_in_her_voiceovers_language(world, kept):
+    _pin(world, sentences=TURKISH_VOICE)
+    _set_variant(world, narration_language=kept, caption_language="en")
+    with sync_session() as db:
+        item = db.get(PlanItem, world.item_id, with_for_update=True)
+        chatter = {"has_speech": True, "language": "en", "transcript": "Hey, look at that!"}
+        item.clip_assignments = [
+            {
+                "media_id": "clip-1",
+                "kind": "video",
+                "analysis": {"understanding": {"speech": chatter}},
+            }
+        ]
+        thread = db.get(CreationThread, world.thread_id, with_for_update=True)
+        thread.state = {**(thread.state or {}), "reply_language": "en"}
+        db.commit()
+    world.replay.ideas = {
+        "ideas": [
+            {
+                "sentence": 4,
+                "quote": "toplam on iki gol attım",
+                "title": "On iki gol",
+                "shows": "Kocaman bir on iki",
+                "mode": "cover",
+                "length_s": 3.0,
+            }
+        ]
+    }
+    world.replay.designs["Kocaman bir on iki"] = chain.scene_answer("On iki gol")
+    set_id, ideas, _view = await _opened(world, picks=[(0, None)])
+    assert _row(await _made(world, set_id, ideas[0].id), ideas[0].id).state == "ready"
+    (op,) = chain.operations(world)
+    assert op.request_metadata["frame_check"]["design"]["language"] == "tr"

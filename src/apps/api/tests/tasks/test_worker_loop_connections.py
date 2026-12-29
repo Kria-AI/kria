@@ -15,6 +15,15 @@ What would still fail, and what this test catches:
 * the per-test fixture disposing the pool but the next burst opening more than
   the cap.
 
+The app pool has the same limit to respect. The per-test fixture abandons its
+connections, and only a full garbage collection closes them. What would still
+fail there, and what the last test catches:
+
+* nothing collects them: a worker that has loaded a whole shard can go minutes
+  between full collections, and one connection per test is left open;
+* they are collected, but only after more have piled up than four workers can
+  afford on one Postgres.
+
 The caller's context is copied onto the worker loop the way ``asyncio.run``
 does, so the reply language set on the caller thread is the one the body sees,
 and a sending-build bind inside the body does not leak back to the caller.
@@ -23,6 +32,8 @@ and a sending-build bind inside the body does not leak back to the caller.
 from __future__ import annotations
 
 import asyncio
+import gc
+import time
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -44,7 +55,7 @@ from app.services.client_protocol import (
     unbind_sending_build,
 )
 from app.tasks import worker_loop
-from tests.conftest import fresh_async_engine_pool
+from tests.conftest import MAX_ABANDONED_CONNECTIONS, fresh_async_engine_pool
 from tests.postgres_required import postgres_required
 
 _CALLERS = 20
@@ -211,3 +222,40 @@ def test_to_thread_callers_and_the_per_test_fixture_stay_within_the_pool_cap():
 
     fresh_async_engine_pool()
     assert _worker_loop_connections() == 0
+
+
+def _still_open(pids: list[int]) -> int:
+    with sync_session() as db:
+        return int(
+            db.execute(
+                text("select count(*) from pg_stat_activity where pid = any(:pids)"),
+                {"pids": pids},
+            ).scalar_one()
+        )
+
+
+def test_connections_left_on_the_app_pool_are_closed_before_they_pile_up():
+    """Tests that each leave one connection stay bounded with the collector held off."""
+    _require_test_postgres()
+    assert 4 * MAX_ABANDONED_CONNECTIONS <= 40
+    pids: list[int] = []
+
+    async def _one_test() -> None:
+        async with async_engine.connect() as connection:
+            pids.append(int(await connection.scalar(text("select pg_backend_pid()"))))
+
+    fresh_async_engine_pool()
+    gc.disable()
+    try:
+        for _ in range(3 * MAX_ABANDONED_CONNECTIONS):
+            asyncio.run(_one_test())
+            fresh_async_engine_pool()
+        assert len(set(pids)) == len(pids)
+        # A closed socket's server process needs a moment to leave pg_stat_activity.
+        deadline = time.monotonic() + 5
+        while (held := _still_open(pids)) > MAX_ABANDONED_CONNECTIONS:
+            assert time.monotonic() < deadline, f"{held} of {len(pids)} connections still open"
+            time.sleep(0.05)
+    finally:
+        gc.enable()
+        gc.collect()

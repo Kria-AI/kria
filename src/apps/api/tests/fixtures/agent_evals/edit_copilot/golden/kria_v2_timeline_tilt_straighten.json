@@ -128,5 +128,5 @@
     "case": "reset: tilt null removes the angle and the backdrop",
     "lane": "kria_v2_timeline_tilt"
   },
-  "prompt_sha": "fa8e59bebb5294b1"
+  "prompt_sha": "d495712e19dfbb05"
 }

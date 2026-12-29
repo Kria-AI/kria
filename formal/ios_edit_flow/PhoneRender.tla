@@ -57,6 +57,11 @@ CONSTANTS MaxFaults,  \* network failures, app kills and backgroundings, in tota
           Chat,       \* is the chat workspace (and its poll) under the editor? (subset of
                       \* BOOLEAN). FALSE: the editor opened from the gallery (EditorViews:265)
           Events      \* optional events this run allows: "save", "other", "stop", "kill",
+                      \* "lost" (the status read a Save makes is cancelled under it and
+                      \* nothing re-reads: S readFailed .cancelled), "leave" (the editor is
+                      \* closed after its Save, so its preview poll stops), "leave-early"
+                      \* (also while the Save's reconcile is still skipped for a failed
+                      \* capability read: RESIDUAL),
                       \* "background", "reaper", "sync" (the editor's draft sync), "caps"
                       \* (the phone loses a verified capability, also mid-render), "old" (a
                       \* device on an older build declines or retries), "feature" (another
@@ -884,6 +889,21 @@ EdRefresh ==
            ELSE UNCHANGED <<rec, again>> /\ ed' = [ed EXCEPT !.recPend = TRUE, !.pc = "after"]
   /\ UNCHANGED <<srv, env, app, coord, req, pres, obs, oldRec, rep, decl, sched, hiReq, banner, upd426>>
 
+\* S readFailed .cancelled: the Save's own status read ends quietly and schedules nothing.
+LoseRead ==
+  /\ app = "open" /\ "lost" \in Events /\ rec.src = "ed" /\ rec.pc = "fetch"
+  /\ rec' = NoRec
+  /\ UNCHANGED <<srv, faults, env, app, coord, req, pres, obs, oldRec, rep, decl, sched, hiReq,
+                 banner, ed, again, upd426>>
+
+\* The creator closes the editor while its Save renders: the preview poll ends with it.
+LeaveEditor ==
+  /\ app = "open" /\ ed.pc = "idle" /\ ed.ppc = "tick"
+  /\ ("leave" \in Events /\ ~ed.recPend) \/ "leave-early" \in Events
+  /\ ed' = EdIdle
+  /\ UNCHANGED <<srv, faults, env, app, coord, req, pres, obs, rec, oldRec, rep, decl, sched, hiReq,
+                 banner, again, upd426>>
+
 \* Remember the identity reconcile accepted, start the poll.
 EdAfter ==
   /\ app = "open"
@@ -918,11 +938,18 @@ ApplyVariant(e) ==
 \* (PollApply; simplification: that step reads the variant again instead of keeping the
 \* copy read here). Otherwise the answer is applied at once: no await between the GET
 \* returning and applyPreviewVariant.
+\* KRI-1913: the poll also reads the phone's render again while the server still awaits this
+\* Save's video and nothing here works on it (S idleReason / continueIdle). A Stop, a
+\* render that needs the creator and a hot phone are left alone. The code does it every 15
+\* answers; one tick here stands for that many.
+IdleHere == /\ vStatus = "awaiting" /\ vGen = ed.pend /\ ~Busy /\ ~coord.run
+            /\ pres.ph \notin {"cancelled", "attention"} /\ pres.wait # "cooling"
 PollTick ==
   /\ app = "open" /\ ed.ppc = "tick"
   /\ \/ /\ Fault /\ faults' = faults - 1 /\ UNCHANGED <<ed, rec, again>>
      \/ /\ UNCHANGED faults
         /\ LET refresh == ed.recPend \/ vStatus = "attention" \/ (vStatus = "ready" /\ vGen # ed.pend)
+                          \/ IdleHere
                e == [ed EXCEPT !.caps = TRUE, !.recPend = FALSE]
            IN IF ~refresh THEN UNCHANGED <<rec, again>> /\ ed' = ApplyVariant(ed)
               ELSE IF ~Busy THEN StartRec("edpoll", FALSE) /\ ed' = [e EXCEPT !.ppc = "waitRec"]
@@ -993,7 +1020,7 @@ Next ==
   \/ Background \/ Kill \/ Reopen \/ DayPasses \/ Reaper
   \/ OtherDeviceSave \/ OldDecline \/ OldRetry \/ Rollback \/ Cool \/ LoseCaps
   \/ Stop \/ ChatTryAgain \/ Relink \/ ChatChange \/ OpenChat \/ UpdateApp
-  \/ EdSave \/ EdRefresh \/ EdAfter \/ PollTick \/ PollWait \/ PollApply
+  \/ EdSave \/ EdRefresh \/ LoseRead \/ LeaveEditor \/ EdAfter \/ PollTick \/ PollWait \/ PollApply
   \/ EdRetry \/ EdCheckAgain \/ EdHeal \/ PromptSync
 
 \* The app and server keep working; a day passing, kills, faults and saves are optional.
@@ -1111,6 +1138,11 @@ UpdateMeansOutdated == (app = "open" /\ NeedsUpdate(pres) /\ req = sId /\ upd426
 Capable == ~unsupported /\ ~Outdated /\ ~missing
 CapableRenders == (app = "open" /\ chat /\ Capable /\ ServerWaiting /\ pres.ph # "synced")
                   ~> (~ServerWaiting \/ app # "open" \/ sId = MaxId)
+
+\* A Save's video renders also after the editor is closed (no preview poll left), whatever
+\* the card shows: a status read asked for while another was in flight is not dropped.
+SavedRenders == (app = "open" /\ saves > 0 /\ Capable /\ ServerWaiting)
+                ~> (~ServerWaiting \/ app # "open" \/ sId = MaxId)
 
 \* Sanity: with no faults the model can publish (verify.py expects this to break).
 NeverPublished == sPhase # "published"

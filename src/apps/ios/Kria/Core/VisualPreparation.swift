@@ -175,4 +175,11 @@ enum UploadProgressCaption {
         }
         monitor.start(queue: DispatchQueue(label: "kria.network-reachability"))
     }
+
+#if DEBUG
+    /// UI tests: the chat fixture's dropped connection, so the app reads the phone as offline (KRI-1841).
+    func setOnlineForUITests(_ online: Bool) {
+        if isOnline != online { isOnline = online }
+    }
+#endif
 }

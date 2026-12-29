@@ -127,5 +127,5 @@
     "case": "relative zoom ask: zoom_delta adds to the clip's own zoom, never zoom (which replaces it)",
     "lane": "kria_v2_timeline_tilt"
   },
-  "prompt_sha": "58cb2077368229fb"
+  "prompt_sha": "15a64ec44353c138"
 }

@@ -13,6 +13,78 @@ import XCTest
 final class NativeTextTransformLayerTests: XCTestCase {
     private let canvas = CGSize(width: 360, height: 640)
 
+    /// KRI-1954 (review of #2966): the held still goes when its text changes in any way or is gone, not only when it moves,
+    /// and stays when something else changes.
+    func testAHeldTextIsLetGoWhenItChangesOrDisappears() throws {
+        let title = EditorTextElement(id: "title", text: "Title", startS: 0, endS: 3,
+                                      raw: ["x_frac": .number(0.5), "y_frac": .number(0.6), "size_px": .number(80)])
+        let other = EditorTextElement(id: "other", text: "Other", startS: 0, endS: 3)
+        let cue = EditorCaptionCue(id: "cue", startS: 0, endS: 1, text: "Hello")
+        let document = EditorDocument(textElements: [title, other], captionMeta: ["size_px": .number(78)], captionCues: [cue])
+        let heldTitle = try XCTUnwrap(NativeHeldText(text: "title", in: document))
+        let heldCaption = try XCTUnwrap(NativeHeldText(caption: "cue", in: document))
+
+        let titleChanges: [(String, (inout EditorDocument) -> Void)] = [
+            ("deleted", { $0.textElements.removeFirst() }),
+            ("resized", { $0.textElements[0].raw["size_px"] = .number(40) }),
+            ("turned", { $0.textElements[0].raw["rotation_deg"] = .number(30) }),
+            ("restyled", { $0.textElements[0].raw["color"] = .string("#FF0000") }),
+            ("retyped", { $0.textElements[0].text = "New" }),
+            ("retimed", { $0.textElements[0].startS = 1 }),
+            ("moved", { $0.textElements[0].raw["y_frac"] = .number(0.2) }),
+        ]
+        for (name, change) in titleChanges {
+            var edited = document
+            change(&edited)
+            XCTAssertNotEqual(NativeHeldText(text: "title", in: edited), heldTitle, name)
+            XCTAssertEqual(NativeHeldText(caption: "cue", in: edited), heldCaption, "\(name): the caption did not change")
+        }
+        let captionChanges: [(String, (inout EditorDocument) -> Void)] = [
+            ("deleted", { $0.captionCues.removeAll() }),
+            ("resized", { $0.captionMeta["size_px"] = .number(120) }),
+            ("line restyled", { $0.captionMeta["appearance"] = .object(["line_overrides": .object(["cue": .object(["color": .string("#FF0000")])])]) }),
+            ("retyped", { $0.captionCues[0].text = "Bye" }),
+        ]
+        for (name, change) in captionChanges {
+            var edited = document
+            change(&edited)
+            XCTAssertNotEqual(NativeHeldText(caption: "cue", in: edited), heldCaption, name)
+            XCTAssertEqual(NativeHeldText(text: "title", in: edited), heldTitle, "\(name): the title did not change")
+        }
+        var unrelated = document
+        unrelated.textElements[1].text = "Changed"
+        XCTAssertEqual(NativeHeldText(text: "title", in: unrelated), heldTitle)
+        XCTAssertEqual(NativeHeldText(caption: "cue", in: unrelated), heldCaption)
+    }
+
+    /// KRI-1954: a title dropped and taken hold of again before the preview redrew it starts from the place and size it was
+    /// dropped at, box and still alike, not from the old picture's.
+    func testATextGrabbedAgainBeforeTheRedrawStartsWhereItWasDropped() throws {
+        var live = NativeTextLiveTransform()
+        live.begin(baseline: baseline(rotation: 0, anchor: CGPoint(x: 0.5, y: 0.25)),
+                   bounds: TextTransformBounds(centerX: 0.5, centerY: 0.25, width: 0.4, height: 0.1))
+        live.resize(current: baseline(rotation: 0, anchor: CGPoint(x: 0.5, y: 0.25)), scale: 1.5, rotation: 0, snapRotation: false)
+        live.move(to: CGPoint(x: 0.6, y: 0.65))
+        let still = NativeEditorSession.TextInteractionFrame(element: nil, time: 0, below: UIImage(), above: UIImage(), text: UIImage(),
+                                                             rect: CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.1))
+        let regrabbed = NativeRegrabbedText(live, still: still, in: canvas)
+        let bounds = try XCTUnwrap(regrabbed.bounds), rect = try XCTUnwrap(regrabbed.still?.rect)
+        for (value, expected) in [(bounds.centerX, 0.6), (bounds.centerY, 0.65), (bounds.width, 0.6), (bounds.height, 0.15),
+                                  (rect.midX, 0.6), (rect.midY, 0.65), (rect.width, 0.6), (rect.height, 0.15)] {
+            XCTAssertEqual(value, expected, accuracy: 0.0001)
+        }
+        // A new move from there lands exactly where the finger puts it.
+        var next = NativeTextLiveTransform()
+        next.begin(baseline: baseline(rotation: 0, anchor: CGPoint(x: 0.6, y: 0.65)), bounds: bounds)
+        next.move(to: CGPoint(x: 0.5, y: 0.5))
+        let center = try XCTUnwrap(next.center(in: canvas))
+        XCTAssertEqual(center.x, 180, accuracy: 0.01)
+        XCTAssertEqual(center.y, 320, accuracy: 0.01)
+        // A turned still cannot be placed by a rect: only the box is carried over.
+        live.resize(current: baseline(rotation: 0), scale: 1, rotation: 30, snapRotation: false)
+        XCTAssertNil(NativeRegrabbedText(live, still: still, in: canvas).still)
+    }
+
     // MARK: Legacy reference (verbatim pre-refactor arithmetic)
 
     private enum Legacy {

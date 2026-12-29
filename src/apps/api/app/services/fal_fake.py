@@ -5,6 +5,7 @@ The real transport builds every request, so its host allowlist, headers and URLs
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import subprocess
@@ -16,6 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import httpx
+from PIL import Image, ImageOps
 
 FAKE_FAL_KEY = "fake-fal-key"
 
@@ -68,13 +70,52 @@ def fake_clip(duration_s: int = 3, *, audio: bool = False) -> bytes:
         return path.read_bytes()
 
 
+def fake_two_frame_clip(start: bytes, end: bytes, duration_s: int, size: tuple[int, int]) -> bytes:
+    """A crossfade whose first picture is ``start`` and whose last is ``end``, as Happy Wan answers:
+    24 fps and one frame more than the seconds asked for."""
+    first, last = (
+        ImageOps.fit(Image.open(io.BytesIO(picture)).convert("RGB"), size)
+        for picture in (start, end)
+    )
+    count = duration_s * 24 + 1
+    frames = b"".join(Image.blend(first, last, i / (count - 1)).tobytes() for i in range(count))
+    with tempfile.TemporaryDirectory(prefix="fake-fal-") as directory:
+        path = Path(directory) / "clip.mp4"
+        subprocess.run(
+            [
+                *("ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"),
+                *("-s", f"{size[0]}x{size[1]}", "-r", "24", "-i", "-"),
+                *("-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"),
+                *("-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"),
+                *("-c:v", "libx264", "-preset", "fast", "-crf", "16"),
+                *("-movflags", "+faststart", str(path)),
+            ],
+            input=frames,
+            check=True,
+            timeout=60,
+        )
+        return path.read_bytes()
+
+
 def truncated_clip(clip: bytes) -> bytes:
     return clip[: len(clip) * 6 // 10]
 
 
 class FakeFal:
-    def __init__(self, media: bytes | None = None, *, polls_before_complete: int = 2) -> None:
+    def __init__(
+        self,
+        media: bytes | None = None,
+        *,
+        polls_before_complete: int = 2,
+        kept: Path | None = None,
+    ) -> None:
         self._media = media
+        # Uploads by link, and each two-frame job's pair. A dev stack's workers share the folder.
+        self._own_folder = None if kept else tempfile.TemporaryDirectory(prefix="fake-fal-kept-")
+        self._kept = kept or Path(self._own_folder.name)
+        # One per upload, then "accept": http_<code> at the link or put_<code> at the file, "lost"
+        # for no answer, or foreign_url.
+        self.upload_answers: list[str] = []
         self.polls_before_complete = polls_before_complete
         # accept, drop_response, garbled, foreign_url, unreachable or http_<code>
         self.submit_behaviour = "accept"
@@ -111,20 +152,34 @@ class FakeFal:
         self._media = value
 
     def _made(self, request_id: str) -> bytes:
-        """The id says how long the clip is: on a dev stack another process may have submitted."""
+        """The id says how long the clip is, and its shape if it has two frames: on a dev stack
+        another process may have submitted."""
         asked_music = re.search(r"fake-music-(\d+)s-", request_id)
         asked = re.search(r"fake-(\d+)s-", request_id)
         if self._media is not None:
             return self._media
         if asked_music:
             return fake_instrumental(int(asked_music[1]))
+        two_frames = re.search(r"fake-(\d+)s-(\d+)x(\d+)-[0-9a-f-]{36}", request_id)
+        if two_frames:
+            return self._two_frame_clip(two_frames[0], int(two_frames[1]), _size(two_frames))
         return fake_clip(int(asked[1]) if asked else 3)
+
+    def _two_frame_clip(self, request_id: str, seconds: int, size: tuple[int, int]) -> bytes:
+        clip = self._kept / f"{request_id}.mp4"
+        if not clip.exists():
+            pair = [(self._kept / f"{request_id}.{end}").read_bytes() for end in ("start", "end")]
+            making = clip.with_suffix(f".{uuid.uuid4()}")
+            making.write_bytes(fake_two_frame_clip(*pair, seconds, size))
+            making.replace(clip)
+        return clip.read_bytes()
 
     def client(self) -> httpx.Client:
         return httpx.Client(transport=httpx.MockTransport(self._answer))
 
     def seen(self, kind: str) -> int:
-        """How many submit, status, result, cancel, token, download or delete calls it answered."""
+        """How many submit, status, result, cancel, token, upload_link, upload, download or delete
+        calls it answered."""
         return self._seen[kind]
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
@@ -143,6 +198,10 @@ class FakeFal:
             return self._count(
                 "token", httpx.Response(self.token_status, json={"token": "fake-token"})
             )
+        if path == "/storage/upload/initiate":
+            return self._count("upload_link", self._upload_link())
+        if host == "v3.fal.media" and request.method == "PUT":
+            return self._count("upload", self._upload(request, path))
         if host == "v3.fal.media":
             content = self._made(path) if self.download_status == 200 else b""
             return self._count("download", httpx.Response(self.download_status, content=content))
@@ -156,6 +215,37 @@ class FakeFal:
         self.on_answer.get(kind, lambda: None)()
         return response
 
+    def _upload_link(self) -> httpx.Response:
+        answer = self.upload_answers[0] if self.upload_answers else "accept"
+        if answer.startswith("http_"):
+            self.upload_answers.pop(0)
+            return httpx.Response(int(answer.removeprefix("http_")), json={"detail": "fake"})
+        name = f"/files/upload-{uuid.uuid4()}"
+        host = "evil.example" if answer == "foreign_url" else "v3.fal.media"
+        return httpx.Response(
+            200,
+            json={
+                "upload_url": f"https://v3.fal.media{name}?sig=fake",
+                "file_url": f"https://{host}{name}",
+            },
+        )
+
+    def _upload(self, request: httpx.Request, path: str) -> httpx.Response:
+        answer = self.upload_answers.pop(0) if self.upload_answers else "accept"
+        if answer == "lost":
+            raise httpx.ReadTimeout("fake fal dropped the upload")
+        if answer.startswith("put_"):
+            return httpx.Response(int(answer.removeprefix("put_")))
+        (self._kept / Path(path).name).write_bytes(request.content)
+        return httpx.Response(200)
+
+    def _uploaded(self, link: object) -> Path | None:
+        """The upload a submit's link names, as only fal's own links open."""
+        host, _, name = str(link).removeprefix("https://").partition("/files/")
+        stored = self._kept / name
+        known = host == "v3.fal.media" and re.fullmatch(r"upload-[0-9a-f-]{36}", name)
+        return stored if known and stored.exists() else None
+
     def _submit(self, request: httpx.Request, model: str) -> httpx.Response:
         if self.submit_behaviour == "unreachable":
             raise httpx.ConnectError("fake fal cannot be reached")
@@ -167,6 +257,14 @@ class FakeFal:
         if "music_length_ms" in payload:
             seconds = max(1, int(round(int(payload["music_length_ms"]) / 1000)))
             request_id = f"fake-music-{seconds}s-{uuid.uuid4()}"
+        elif model.endswith("/image-to-video"):
+            pair = [self._uploaded(payload.get(f"{end}_image_url")) for end in ("start", "end")]
+            if None in pair:
+                return httpx.Response(422, json={"detail": "fake fal cannot read an image"})
+            shape = payload["aspect_ratio"].replace(":", "x")
+            request_id = f"fake-{payload['duration']}s-{shape}-{uuid.uuid4()}"
+            for end, upload in zip(("start", "end"), pair, strict=True):
+                (self._kept / f"{request_id}.{end}").write_bytes(upload.read_bytes())
         else:
             request_id = f"fake-{payload['duration']}s-{uuid.uuid4()}"
         self.request_ids.append(request_id)
@@ -215,6 +313,8 @@ class FakeFal:
             return httpx.Response(self.result_status, json={})
         if self.result_body is not None:
             return httpx.Response(200, content=self.result_body)
+        shape = re.search(r"s-(\d+)x(\d+)-", request_id)
+        width, height = _size(shape) if shape else (720, 1280)
         size = len(self._made(request_id)) if self.reported_size is None else self.reported_size
         if "fake-music-" in request_id:
             asked = re.search(r"fake-music-(\d+)s-", request_id)
@@ -239,8 +339,8 @@ class FakeFal:
                     "url": self.file_url or f"https://v3.fal.media/files/{request_id}/output.mp4",
                     "content_type": "video/mp4",
                     "file_size": size,
-                    "width": 720,
-                    "height": 1280,
+                    "width": width,
+                    "height": height,
                     "fps": 24,
                     "duration": self.reported_duration_s,
                 },
@@ -249,6 +349,14 @@ class FakeFal:
         )
 
 
+def _size(asked: re.Match[str]) -> tuple[int, int]:
+    """720p in the shape a request id ends its match with."""
+    width, height = (int(side) for side in asked.groups()[-2:])
+    return (720, 720 * height // width) if height > width else (720 * width // height, 720)
+
+
 @lru_cache(maxsize=1)
 def dev_fake() -> FakeFal:
-    return FakeFal()
+    kept = Path(tempfile.gettempdir()) / "kria-fake-fal"
+    kept.mkdir(mode=0o700, exist_ok=True)
+    return FakeFal(kept=kept)
