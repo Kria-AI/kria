@@ -117,6 +117,14 @@ three UI classes 16 of 16.
 `SceneChangeExportUITests` was asked for in these runs too, but it skips itself without a prepared render folder, so it proves
 nothing here.
 
+With the fix of the second review, 2026-12-29, on the same main:
+
+| Run | Result |
+|---|---|
+| The tests of 9 and 10 with the store's order check taken out | 0 of 2 |
+| Those two, the tests of 7 and 8 and the four tests above, five times each | 40 of 40 |
+| The 24 unit test classes next to the change | 905 of 905 |
+
 **A kept preview that dies later** (KRI-1771, KRI-1951): a temporary test killed the player half a second after such a Save, once
 with a failed item and once with a reset of the media services. Both times the editor built a new preview and it played.
 
