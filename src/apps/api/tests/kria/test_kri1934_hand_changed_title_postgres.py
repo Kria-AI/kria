@@ -39,6 +39,13 @@ H19 A chat edit of the title nobody saved is set aside by a remake whose card sh
 H20 Her title is longer than a request can hold, or makes its description too long, and the
     remake fails.
 H21 The words of an illustrated intro (KRI-1741) are taken for her title.
+H22 A later chat request that does not quote the old words loses to her hand edit: "put the
+    original title back" / "eski başlığa dön" keeps "Harika", and after a hand deletion
+    "add the title again" leaves the title out. The newer request must win.
+H23 After a remake, a title Kria drew wrong is taken for her own title, so later plans
+    rewrite the correct words to the typo and the receipt no longer says "Partly".
+H24 Deleting one line of a multi-line title, leaving the other lines unchanged, is not
+    seen as her edit, so the next remake brings the full old title back.
 
 The only fakes are the models (the brief extractor, the copilot's JSON through its real parser, the
 Main Creator's answer through its real one) and the render. `_by_hand` runs the Save's own
@@ -859,3 +866,71 @@ async def test_a_talking_title_changed_by_hand(
     record = reply.payload.get("hand_title")
     wanted = {"text": shown, "was": [asked], "job_id": str(saved.ready.id)}
     assert record == (wanted if hers else None)
+
+
+def _draw_wrong(project: Project, drawn: str, asked: str) -> None:
+    """Kria's remake asked for ``asked`` and drew ``drawn``: both copies of the video say so."""
+    with sync_session() as db:
+        job = db.get(Job, project.job_id)
+        plan = copy.deepcopy(job.assembly_plan)
+        blob = json.dumps(plan).replace(asked, drawn)
+        job.assembly_plan = json.loads(blob)
+        db.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    ["put the original title back", "eski başlığa dön"],
+    ids=["en_restore", "tr_restore"],
+)
+async def test_a_later_restore_request_wins_without_quoting_the_old_words(
+    project: Project, message: str
+) -> None:
+    """H22: the newer chat request wins even when it does not quote the old words."""
+    project.save(_retitled(project.rows(), NOW))
+    reply = await project.remake(message, title=WAS)
+    assert project.planned_title == WAS, reply.content
+    assert NOW not in (project.planned_title or "")
+
+
+@pytest.mark.asyncio
+async def test_after_a_hand_deletion_asking_for_the_title_again_brings_one_back(
+    project: Project,
+) -> None:
+    """H22: once she deleted the title, a later request for one is newer and wins."""
+    project.save([row for row in project.rows() if row["id"] != "guided-title"])
+    reply = await project.remake("add the title again", title=WAS)
+    assert project.planned_title == WAS, reply.content
+    assert "opening_title" not in (project.chat.strategy.get("omitted_copy_targets") or [])
+
+
+@pytest.mark.asyncio
+async def test_a_title_kria_drew_wrong_after_a_remake_is_still_partly(
+    project: Project,
+) -> None:
+    """H23: the remake recorded her words; Kria then drew a typo. The typo is not hers."""
+    project.save(_retitled(project.rows(), NOW))
+    await project.remake()
+    assert project.planned_title == NOW
+    await project.render()
+    _draw_wrong(project, "Harik", NOW)
+    assert project.title()["text"] == "Harik"
+    reply = await project.say(BLUE, ops=[TO_BLUE], read=_reading_new(NOW))
+    assert "Partly" in reply.content and NOW in reply.content, reply.content
+    await project.remake()
+    assert project.planned_title == NOW
+
+
+@pytest.mark.asyncio
+async def test_deleting_one_line_of_a_two_line_title_is_her_edit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """H24: only "Lisbon" is gone; "Weekend in" is unchanged, and that is still her edit."""
+    project = Project(monkeypatch, titled=_two_lines)
+    rows = [row for row in project.rows() if row["id"] != "guided-title-line-2"]
+    project.save(rows)
+    reply = await project.remake()
+    assert project.planned_title == "Weekend in", reply.content
+    assert "hand_title" in reply.payload
+    assert WAS not in reply.content, reply.content

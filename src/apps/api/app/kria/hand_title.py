@@ -31,7 +31,7 @@ from app.kria.brief import (
 )
 from app.kria.reply_language import say
 from app.pipeline.phrase_sequence import split_sentences
-from app.text_fold import fold_text
+from app.text_fold import fold_text, strip_marks
 
 RECORD_KEY = "hand_title"  # on the assistant event of a remake's draft
 _MAX_WORDINGS = 12
@@ -70,6 +70,8 @@ class VideoTitle:
     # Every wording this title has had on this video, and the one it was asked for with.
     earlier: tuple[str, ...] = ()
     job_id: str = ""
+    # A chat edit on this video already changed the title's words.
+    chat_changed: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,8 +91,11 @@ class HandTitle:
         return key in {_key(old) for old in self.was} or key == _key(self.now)
 
     def settled(self, text: str | None, *, said: str) -> str | None:
-        """The title a plan that wrote ``text`` gets. Words she says in this message always win."""
+        """The title a plan that wrote ``text`` gets. Words she says in this message always win.
+        A later request that asks for the old title, or for a title again, is newer and wins too."""
         if not text or _says(said, text) or not self.replaces(text):
+            return text
+        if _newer_title_ask(said, self):
             return text
         return self.now
 
@@ -119,6 +124,56 @@ turn_title: ContextVar[HandTitle | None] = ContextVar("kria_hand_title", default
 
 def _says(message: str, text: str) -> bool:
     return bool(_key(text)) and f" {_key(text)} " in f" {_key(message)} "
+
+
+# Restore / add-again cues, EN/TR/DE, matched as whole words after ``_key``. A colour
+# request that only names the title ("Başlığı mavi yap") is not one of these.
+_TITLE_WORDS = frozenset({"title", "titles", "titel"})
+_RESTORE_WORDS = frozenset(
+    {
+        "original",
+        "previous",
+        "back",
+        "again",
+        "restore",
+        "former",
+        "eski",
+        "onceki",
+        "önceki",
+        "geri",
+        "tekrar",
+        "yine",
+        "wieder",
+        "zuruck",
+        "zurück",
+        "erneut",
+        "vorherige",
+        "vorherigen",
+    }
+)
+_ADD_WORDS = frozenset({"add", "ekle", "put", "bring", "getir", "hinzufugen", "hinzufügen"})
+
+
+def _said_words(message: str) -> set[str]:
+    keyed = _key(message)
+    return set(keyed.split()) | set(strip_marks(keyed).split())
+
+
+def _names_title(words: set[str]) -> bool:
+    return bool(words & _TITLE_WORDS) or any(
+        word.startswith("başl") or word.startswith("basl") or word.startswith("titel")
+        for word in words
+    )
+
+
+def _newer_title_ask(message: str, title: HandTitle) -> bool:
+    """This message asks for the words her change replaced, without quoting them."""
+    words = _said_words(message)
+    if not _names_title(words):
+        return False
+    if title.now is None:
+        return bool(words & (_ADD_WORDS | _RESTORE_WORDS))
+    return bool(words & _RESTORE_WORDS)
 
 
 # -- the video ------------------------------------------------------------------------------
@@ -220,6 +275,7 @@ def read_title(
     wrote: dict[str, str | None] = {str(row["id"]): _clean(row.get("text")) for row in first}
     hers: set[str] = set()
     earlier: list[object] = [_reading(first), asked]
+    chat_changed = False
     for changes in chat_changes:
         for change in changes or ():
             row_id = str(change.get("id"))
@@ -227,6 +283,8 @@ def read_title(
                 continue
             before = _clean(change.get("before")) or None
             after = _clean(change.get("after")) or None
+            if before != after:
+                chat_changed = True
             if before and row_id in wrote and wrote[row_id] != before:
                 hers.add(before)
             wrote[row_id] = after
@@ -240,17 +298,20 @@ def read_title(
         return bool(_HAND_TEXT_ID.fullmatch(row_id))
 
     by_hand = any(typed(row) for row in shown)
+    present = {
+        str(row.get("id"))
+        for row in variant.get("text_elements") or []
+        if isinstance(row, Mapping) and not row.get("removed")
+    }
+    # One line of a multi-line title gone, the others unchanged: still her edit.
+    if shown and any(words and row_id not in present for row_id, words in wrote.items()):
+        by_hand = True
     if not by_hand and shown and not wrote and saved and isinstance(asked, str) and asked:
         # The other renderers keep no copy of what they drew, but they draw the asked words (at
         # most cut short, or in another order of lines), so other words after a Save are hers.
         by_hand = not _key(asked).startswith(_key(text)) and sorted(_key(asked).split()) != sorted(
             _key(text).split()
         )
-    present = {
-        str(row.get("id"))
-        for row in variant.get("text_elements") or []
-        if isinstance(row, Mapping) and not row.get("removed")
-    }
     cleared = not shown and any(words for row_id, words in wrote.items() if row_id not in present)
     if not shown and not wrote and saved and asked:
         # There a Save marks the title she deleted. One that is simply missing may never have been
@@ -267,6 +328,7 @@ def read_title(
         cleared=cleared or (not shown and any(value is None for value in wrote.values())),
         earlier=_wordings(earlier, but=text),
         job_id=str(getattr(job, "id", "") or ""),
+        chat_changed=chat_changed,
     )
 
 
@@ -283,6 +345,17 @@ def settle(video: VideoTitle | None, record: HandTitle | None) -> HandTitle | No
             was.append(video.text)
         elif not video.text and not video.cleared:
             now = record.now  # this video could not say
+        elif (
+            not video.by_hand
+            and not video.chat_changed
+            and record.now
+            and video.text
+            and _key(video.text) != _key(record.now)
+        ):
+            # Kria drew something other than the title the remake recorded. That typo is
+            # not hers: keep the recorded words, and treat the wrong drawing as replaced.
+            now = record.now
+            was.append(video.text)
     if now and len(now) > MAX_LITERAL_CHARS:
         return record  # no title ask can hold it
     return HandTitle(
