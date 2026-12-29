@@ -46,6 +46,11 @@ H23 After a remake, a title Kria drew wrong is taken for her own title, so later
     rewrite the correct words to the typo and the receipt no longer says "Partly".
 H24 Deleting one line of a multi-line title, leaving the other lines unchanged, is not
     seen as her edit, so the next remake brings the full old title back.
+H25 A later request that only mentions the title, or asks to keep it, remake, recolour
+    or enlarge it, is taken for a request to restore the old words. After a hand
+    deletion, "no title" brings the deleted title back.
+H26 On a Talking video, deleting the last line of a two-line title is missed, because
+    Talking keeps no drawn copy and the remaining words look like a shortened title.
 
 The only fakes are the models (the brief extractor, the copilot's JSON through its real parser, the
 Main Creator's answer through its real one) and the render. `_by_hand` runs the Save's own
@@ -889,7 +894,19 @@ async def test_a_later_restore_request_wins_without_quoting_the_old_words(
 ) -> None:
     """H22: the newer chat request wins even when it does not quote the old words."""
     project.save(_retitled(project.rows(), NOW))
-    reply = await project.remake(message, title=WAS)
+    reply = await project.remake(
+        message,
+        title=WAS,
+        updates=[
+            {
+                "operation": "add",
+                "kind": "text",
+                "scope": "title",
+                "literal": WAS,
+                "description": message,
+            }
+        ],
+    )
     assert project.planned_title == WAS, reply.content
     assert NOW not in (project.planned_title or "")
 
@@ -900,7 +917,18 @@ async def test_after_a_hand_deletion_asking_for_the_title_again_brings_one_back(
 ) -> None:
     """H22: once she deleted the title, a later request for one is newer and wins."""
     project.save([row for row in project.rows() if row["id"] != "guided-title"])
-    reply = await project.remake("add the title again", title=WAS)
+    reply = await project.remake(
+        "add the title again",
+        title=WAS,
+        updates=[
+            {
+                "operation": "add",
+                "kind": "text",
+                "scope": "title",
+                "description": "add the title again",
+            }
+        ],
+    )
     assert project.planned_title == WAS, reply.content
     assert "opening_title" not in (project.chat.strategy.get("omitted_copy_targets") or [])
 
@@ -934,3 +962,121 @@ async def test_deleting_one_line_of_a_two_line_title_is_her_edit(
     assert project.planned_title == "Weekend in", reply.content
     assert "hand_title" in reply.payload
     assert WAS not in reply.content, reply.content
+
+
+_KEEP_HER_TITLE = (
+    "Make it again but keep my title",
+    "Videoyu tekrar yap, başlık aynı kalsın",
+    "Make the title blue again",
+    "Başlığı tekrar mavi yap",
+    "Put the music back and make the title bigger",
+    "Baştan başla, tekrar yap",
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", _KEEP_HER_TITLE)
+async def test_an_unrelated_request_keeps_the_title_she_changed_by_hand(
+    project: Project, message: str
+) -> None:
+    """H25: naming the title, or asking to remake, is not a request for the old words."""
+    project.save(_retitled(project.rows(), NOW))
+    reply = await project.remake(message, title=WAS)
+    assert project.planned_title == NOW, reply.content
+    assert WAS not in reply.content, reply.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    ["Add music, but no title", "Müzik ekle, başlık olmasın"],
+    ids=["en_no_title", "tr_no_title"],
+)
+async def test_after_a_hand_deletion_asking_for_no_title_keeps_it_out(
+    project: Project, message: str
+) -> None:
+    """H25: after she deleted the title, a request for none must not bring it back."""
+    project.save([row for row in project.rows() if row["id"] != "guided-title"])
+    reply = await project.remake(message, title=WAS)
+    assert project.planned_title is None, reply.content
+    assert project.chat.strategy.get("omitted_copy_targets") == ["opening_title"]
+    assert WAS not in reply.content, reply.content
+
+
+def _talking_two_lines(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The Talking title as two look lines, so the last line can be deleted on its own."""
+    first = next(row for row in rows if str(row["id"]).startswith("opening-title"))
+    return [
+        {
+            **first,
+            "id": "opening-title",
+            "text": "Weekend in",
+            "source_params": {
+                **(first.get("source_params") or {}),
+                "title_look": {"line": 1, "lines": 2, "style": "intro_accent"},
+            },
+        },
+        {
+            **first,
+            "id": "opening-title-line-2",
+            "text": "Lisbon",
+            "source_params": {
+                **(first.get("source_params") or {}),
+                "title_look": {"line": 2, "lines": 2, "style": "intro_accent"},
+            },
+        },
+        *[row for row in rows if not str(row["id"]).startswith("opening-title")],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_last_line_of_a_talking_title_is_her_edit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """H26: Talking keeps no drawn copy; a removed last line is still her edit."""
+    from tests.kria.test_kri1660_intro_look_e2e_postgres import _saved_talking_edit
+    from tests.kria.test_kri1843_remake_after_chat_edits_postgres import REDO
+
+    saved = _saved_talking_edit(monkeypatch, needs_title=False, native=False)
+    for key in (
+        "kria_creative_brief_enabled",
+        "kria_brief_binding_enabled",
+        "phone_rendering_enabled",
+        "phone_subtitled_rendering_enabled",
+        "subtitled_archetype_enabled",
+        "kria_editor_state_turns_enabled",
+    ):
+        monkeypatch.setattr(settings, key, True)
+    monkeypatch.setattr(settings, "intro_scene_enabled", False)
+    for key in ("kria_clip_understanding_enabled", "clip_intents_enabled"):
+        monkeypatch.setattr(settings, key, False)
+
+    async def extract(*_args: Any, **_kwargs: Any) -> Any:  # noqa: ANN401
+        return SimpleNamespace(
+            brief_updates=[], request_scope="rebuild", starts_fresh=True, clarification=None
+        )
+
+    monkeypatch.setattr(planner, "_call_brief_extractor", extract)
+    with sync_session() as db:
+        job = db.get(Job, saved.ready.id)
+        plan = copy.deepcopy(job.assembly_plan)
+        variant = plan["variants"][0]
+        rows = _talking_two_lines(variant["text_elements"])
+        asked = "Weekend in Lisbon"
+        variant["text_elements"] = [
+            {**row, "removed": True} if row["id"] == "opening-title-line-2" else row for row in rows
+        ]
+        variant["text_elements_user_edited"] = True
+        variant["editor_render_attempt"] = {"generation_id": "saved"}
+        job.assembly_plan = plan
+        job.all_candidates = {"creator_strategy": {"opening_title": asked}}
+        _event(db, db.get(CreationThread, saved.thread_id), "user", f'Title it "{asked}"')
+        db.commit()
+    script = copy.deepcopy(REDO)
+    script["main_creator"]["action"]["strategy"]["opening_title"] = asked
+    with _build(PHONE):
+        reply = await saved.chat.send(REMAKE, script)
+    assert reply.event_type == "draft_applied", reply.content
+    assert saved.chat.strategy["opening_title"] == "Weekend in", reply.content
+    assert asked not in reply.content, reply.content
+    assert reply.payload.get("hand_title", {}).get("text") == "Weekend in"

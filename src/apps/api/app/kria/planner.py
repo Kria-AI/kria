@@ -8968,128 +8968,136 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
     )
     token = clip_order_ledger.turn_clip_order.set(turn_order)
     title_token = hand_title.turn_title.set(her_title)
+    updates_token = hand_title.turn_title_updates.set(())
+    rebuild_token = hand_title.turn_title_rebuild.set(False)
     try:
         planned = await _plan_live_turn(db, **kwargs)
-    finally:
-        hand_title.turn_title.reset(title_token)
-        clip_order_ledger.turn_clip_order.reset(token)
-    if turn_order is not None:
-        if not turn_order.rendered:
-            planned = _declined_pre_render_move(planned)
-        planned = _scrubbed_reply(_without_unasked_reorders(planned), turn_order)
-        planned = _with_clip_order_entries(planned, turn_order)
-        planned = replace(planned, clip_order_groups=dict(turn_order.groups))
-    if planned.plan.mode != "act":
-        question = planned.plan.choice_question
-        if isinstance(question, dict) and question.get("creative_target") == "opening_title":
-            digest = media_digest(before)
-            events = await _load_thread_events(db, kwargs["thread_id"])
-            states = fold_creative_copy(events, dependency_digest=digest)
-            state = states.get("opening_title")
-            context = question.get("editor_title_request") or (
-                _editor_title_request(events, digest)
-                if state and state.status in OPEN_COPY_STATES
-                else None
-            )
-            if context is not None:
-                question = {**question, "editor_title_request": context}
-                if question.get("kind") == "creative_copy_wording":
-                    options = [dict(option) for option in question["options"]]
-                    # Bare yes confirms the creator’s exact words, not model copy.
-                    own = question.get("creator_wording_confirmation") or normalize_copy(
-                        kwargs.get("user_message") or ""
-                    ) == question.get("candidate")
-                    if own:
-                        question["creator_wording_confirmation"] = True
-                        approve = next(option for option in options if option["key"] == "approve")
-                        approve["aliases"] = [*approve.get("aliases", []), "yes", "evet"]
-                    if context.get("more_asks"):
-                        options.append(
-                            {
-                                "key": OPT_APPROVE_TITLE_ONLY,
-                                "label": say(en="Keep the title only", tr="Sadece başlığı kullan"),
-                                "aliases": [
-                                    "Keep the title only",
-                                    "Just add the title",
-                                    "Forget about it just add the title",
-                                    "Sadece başlığı kullan",
-                                ],
-                                "recommended": False,
-                            }
-                        )
-                    question["options"] = options
-                planned = replace(
-                    planned,
-                    plan=planned.plan.model_copy(
-                        update={
-                            "choice_question": question,
-                            "response": question_message(question, planned.plan.response),
-                        }
-                    ),
+        if turn_order is not None:
+            if not turn_order.rendered:
+                planned = _declined_pre_render_move(planned)
+            planned = _scrubbed_reply(_without_unasked_reorders(planned), turn_order)
+            planned = _with_clip_order_entries(planned, turn_order)
+            planned = replace(planned, clip_order_groups=dict(turn_order.groups))
+        if planned.plan.mode != "act":
+            question = planned.plan.choice_question
+            if isinstance(question, dict) and question.get("creative_target") == "opening_title":
+                digest = media_digest(before)
+                events = await _load_thread_events(db, kwargs["thread_id"])
+                states = fold_creative_copy(events, dependency_digest=digest)
+                state = states.get("opening_title")
+                context = question.get("editor_title_request") or (
+                    _editor_title_request(events, digest)
+                    if state and state.status in OPEN_COPY_STATES
+                    else None
                 )
-        return planned
-    current = await db.get(PlanItem, kwargs["item_id"], populate_existing=True)
-    if current is None:
-        after = {}
-    elif _attached_visual_ids(planned.brief_manifest):
-        # KRI-1069: each Visual's own capture time, so a filming order can date a photo.
-        after = snapshot_media(current, visuals=await _snapshot_visual_rows(db, current))
-    else:
-        after = snapshot_media(current)
-    if media_identity(before) != media_identity(after):
-        recovery = KriaTurnPlan(
-            mode="respond",
-            turn_value="recovery",
-            diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
-            response=say(
-                en=(
-                    "Your clips changed while I was planning. Your draft hasn't changed. "
-                    "Ask again and I'll use the clips you have now."
+                if context is not None:
+                    question = {**question, "editor_title_request": context}
+                    if question.get("kind") == "creative_copy_wording":
+                        options = [dict(option) for option in question["options"]]
+                        # Bare yes confirms the creator’s exact words, not model copy.
+                        own = question.get("creator_wording_confirmation") or normalize_copy(
+                            kwargs.get("user_message") or ""
+                        ) == question.get("candidate")
+                        if own:
+                            question["creator_wording_confirmation"] = True
+                            approve = next(
+                                option for option in options if option["key"] == "approve"
+                            )
+                            approve["aliases"] = [*approve.get("aliases", []), "yes", "evet"]
+                        if context.get("more_asks"):
+                            options.append(
+                                {
+                                    "key": OPT_APPROVE_TITLE_ONLY,
+                                    "label": say(
+                                        en="Keep the title only", tr="Sadece başlığı kullan"
+                                    ),
+                                    "aliases": [
+                                        "Keep the title only",
+                                        "Just add the title",
+                                        "Forget about it just add the title",
+                                        "Sadece başlığı kullan",
+                                    ],
+                                    "recommended": False,
+                                }
+                            )
+                        question["options"] = options
+                    planned = replace(
+                        planned,
+                        plan=planned.plan.model_copy(
+                            update={
+                                "choice_question": question,
+                                "response": question_message(question, planned.plan.response),
+                            }
+                        ),
+                    )
+            return planned
+        current = await db.get(PlanItem, kwargs["item_id"], populate_existing=True)
+        if current is None:
+            after = {}
+        elif _attached_visual_ids(planned.brief_manifest):
+            # KRI-1069: each Visual's own capture time, so a filming order can date a photo.
+            after = snapshot_media(current, visuals=await _snapshot_visual_rows(db, current))
+        else:
+            after = snapshot_media(current)
+        if media_identity(before) != media_identity(after):
+            recovery = KriaTurnPlan(
+                mode="respond",
+                turn_value="recovery",
+                diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
+                response=say(
+                    en=(
+                        "Your clips changed while I was planning. Your draft hasn't changed. "
+                        "Ask again and I'll use the clips you have now."
+                    ),
+                    tr=(
+                        "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
+                        "şimdiki kliplerini kullanayım."
+                    ),
                 ),
-                tr=(
-                    "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
-                    "şimdiki kliplerini kullanayım."
-                ),
-            ),
-        )
-        return _without_draft_order_rows(replace(planned, plan=recovery))
-    if turn_order is not None:
-        after = clip_order_ledger.with_clip_order_ids(
-            after, clip_order_ledger.planning_state(turn_order)
-        )
-    planned = replace(planned, media_snapshot=after, client_protocol=client_protocol)
-    planned = await _gate_unresolved_choices(
-        db,
-        planned,
-        thread_id=kwargs["thread_id"],
-        creator_id=kwargs["creator_id"],
-        item_id=kwargs["item_id"],
-        creator_text=kwargs.get("user_message"),
-        answers_moment_questions=answers_moment_questions,
-        her_title=her_title,
-    )
-    planned = _without_draft_order_rows(planned)
-    if turn_order is not None:
-        # After the gate: the story order is decided on the draft approval will bind (the gate's
-        # answers and its final snapshot), and a turn that ends in a question writes nothing.
-        planned = await _with_story_order(
+            )
+            return _without_draft_order_rows(replace(planned, plan=recovery))
+        if turn_order is not None:
+            after = clip_order_ledger.with_clip_order_ids(
+                after, clip_order_ledger.planning_state(turn_order)
+            )
+        planned = replace(planned, media_snapshot=after, client_protocol=client_protocol)
+        planned = await _gate_unresolved_choices(
             db,
             planned,
-            turn_order,
             thread_id=kwargs["thread_id"],
             creator_id=kwargs["creator_id"],
             item_id=kwargs["item_id"],
             creator_text=kwargs.get("user_message"),
+            answers_moment_questions=answers_moment_questions,
+            her_title=her_title,
         )
-        planned = await _with_shown_order(
-            db,
-            planned,
-            turn_order,
-            thread_id=kwargs["thread_id"],
-            item=current,
-            creator_text=kwargs.get("user_message"),
-        )
-    return planned
+        planned = _without_draft_order_rows(planned)
+        if turn_order is not None:
+            # After the gate: the story order is decided on the draft approval will bind (the gate's
+            # answers and its final snapshot), and a turn that ends in a question writes nothing.
+            planned = await _with_story_order(
+                db,
+                planned,
+                turn_order,
+                thread_id=kwargs["thread_id"],
+                creator_id=kwargs["creator_id"],
+                item_id=kwargs["item_id"],
+                creator_text=kwargs.get("user_message"),
+            )
+            planned = await _with_shown_order(
+                db,
+                planned,
+                turn_order,
+                thread_id=kwargs["thread_id"],
+                item=current,
+                creator_text=kwargs.get("user_message"),
+            )
+        return planned
+    finally:
+        hand_title.turn_title.reset(title_token)
+        hand_title.turn_title_updates.reset(updates_token)
+        hand_title.turn_title_rebuild.reset(rebuild_token)
+        clip_order_ledger.turn_clip_order.reset(token)
 
 
 async def _with_shown_order(
@@ -11217,6 +11225,10 @@ async def _plan_live_turn(
                 for result in extraction_outputs
                 for update in result.brief_updates
             }
+            hand_title.remember_title_asks(
+                unique_extracted.values(),
+                rebuild=semantic_request_scope == "rebuild",
+            )
             # KRI-776: the creator's own moment numbers ride on the brief, whatever the
             # extractor's paraphrase kept.
             pre_extracted_updates = hand_title.with_her_words_in_updates(
@@ -11605,6 +11617,8 @@ async def _plan_live_turn(
     # KRI-776: the creator's own moment numbers ride on the brief, whatever the Main
     # Creator's paraphrase kept ("six moments, about 2 seconds each" became a bare order list).
     updates = carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)
+    if not extraction_complete:
+        hand_title.remember_title_asks(updates, rebuild=semantic_request_scope == "rebuild")
     updates = await _with_just_clips_consent(db, thread_id, prior_brief, updates)
     updates = await _with_photo_placement_answer(db, thread_id, prior_brief, updates)
     intro_look_answered = answers_clip_question and answers_intro_look_card(thread_events)
@@ -11934,12 +11948,14 @@ async def extract_deferred_brief(
     scope, _clarification = _extraction_request_scope(extraction_outputs)
     if scope in {"clarify", "preview"}:
         return (), None
+    extracted = carry_moment_ask(
+        prior_brief,
+        tuple(update for output in extraction_outputs for update in output.brief_updates),
+        user_message,
+    )
+    hand_title.remember_title_asks(extracted, rebuild=scope == "rebuild")
     updates = hand_title.with_her_words_in_updates(
-        carry_moment_ask(
-            prior_brief,
-            tuple(update for output in extraction_outputs for update in output.brief_updates),
-            user_message,
-        ),
+        extracted,
         her_title,
         said=user_message,
     )

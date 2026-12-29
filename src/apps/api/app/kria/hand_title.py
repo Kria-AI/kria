@@ -31,7 +31,7 @@ from app.kria.brief import (
 )
 from app.kria.reply_language import say
 from app.pipeline.phrase_sequence import split_sentences
-from app.text_fold import fold_text, strip_marks
+from app.text_fold import fold_text
 
 RECORD_KEY = "hand_title"  # on the assistant event of a remake's draft
 _MAX_WORDINGS = 12
@@ -92,10 +92,10 @@ class HandTitle:
 
     def settled(self, text: str | None, *, said: str) -> str | None:
         """The title a plan that wrote ``text`` gets. Words she says in this message always win.
-        A later request that asks for the old title, or for a title again, is newer and wins too."""
+        A later request whose brief update changes the title is newer and wins too."""
         if not text or _says(said, text) or not self.replaces(text):
             return text
-        if _newer_title_ask(said, self):
+        if _title_changed_this_turn(text, self):
             return text
         return self.now
 
@@ -120,60 +120,51 @@ class HandTitle:
 
 # The title of the turn being planned; ``None`` whenever nothing was ever changed by hand.
 turn_title: ContextVar[HandTitle | None] = ContextVar("kria_hand_title", default=None)
+# This turn's brief updates, before her words are written back into them, and whether the
+# extractor typed the turn as a rebuild. The message text is not read for a title change.
+turn_title_updates: ContextVar[tuple[BriefUpdate, ...]] = ContextVar(
+    "kria_hand_title_updates", default=()
+)
+turn_title_rebuild: ContextVar[bool] = ContextVar("kria_hand_title_rebuild", default=False)
+
+
+def remember_title_asks(updates: Iterable[BriefUpdate], *, rebuild: bool) -> None:
+    """Keep this turn's structured title asks for ``settled``."""
+    turn_title_updates.set(tuple(updates))
+    turn_title_rebuild.set(rebuild)
 
 
 def _says(message: str, text: str) -> bool:
     return bool(_key(text)) and f" {_key(text)} " in f" {_key(message)} "
 
 
-# Restore / add-again cues, EN/TR/DE, matched as whole words after ``_key``. A colour
-# request that only names the title ("Başlığı mavi yap") is not one of these.
-_TITLE_WORDS = frozenset({"title", "titles", "titel"})
-_RESTORE_WORDS = frozenset(
-    {
-        "original",
-        "previous",
-        "back",
-        "again",
-        "restore",
-        "former",
-        "eski",
-        "onceki",
-        "önceki",
-        "geri",
-        "tekrar",
-        "yine",
-        "wieder",
-        "zuruck",
-        "zurück",
-        "erneut",
-        "vorherige",
-        "vorherigen",
-    }
-)
-_ADD_WORDS = frozenset({"add", "ekle", "put", "bring", "getir", "hinzufugen", "hinzufügen"})
-
-
-def _said_words(message: str) -> set[str]:
-    keyed = _key(message)
-    return set(keyed.split()) | set(strip_marks(keyed).split())
-
-
-def _names_title(words: set[str]) -> bool:
-    return bool(words & _TITLE_WORDS) or any(
-        word.startswith("başl") or word.startswith("basl") or word.startswith("titel")
-        for word in words
+def _is_title_update(update: BriefUpdate) -> bool:
+    if update.operation == "remove":
+        return False
+    if update.kind == "text" and update.scope == "title":
+        return True
+    return (
+        update.operation == "change"
+        and bool(update.literal)
+        and update.kind in {None, "text"}
+        and update.scope in {None, "title"}
     )
 
 
-def _newer_title_ask(message: str, title: HandTitle) -> bool:
-    """This message asks for the words her change replaced, without quoting them."""
-    words = _said_words(message)
-    if not _names_title(words):
-        return False
-    if title.now is None:
-        return bool(words & (_ADD_WORDS | _RESTORE_WORDS))
-    return bool(words & _RESTORE_WORDS)
+def _title_changed_this_turn(text: str, title: HandTitle) -> bool:
+    """This turn's brief update asks for these title words, or for a title again."""
+    rebuild = turn_title_rebuild.get()
+    for update in turn_title_updates.get():
+        if not _is_title_update(update):
+            continue
+        if update.operation == "add":
+            if title.now is None:
+                return True
+            if update.literal and _key(update.literal) == _key(text):
+                return True
+        elif rebuild and update.literal and _key(update.literal) == _key(text):
+            return True
+    return False
 
 
 # -- the video ------------------------------------------------------------------------------
@@ -305,6 +296,19 @@ def read_title(
     }
     # One line of a multi-line title gone, the others unchanged: still her edit.
     if shown and any(words and row_id not in present for row_id, words in wrote.items()):
+        by_hand = True
+    # Talking keeps no drawn copy, so a line marked removed is the witness.
+    if (
+        not by_hand
+        and shown
+        and saved
+        and any(
+            isinstance(row, Mapping)
+            and bool(row.get("removed"))
+            and (row.get("role") == "generative_intro" or title_family_of(str(row.get("id"))))
+            for row in variant.get("text_elements") or []
+        )
+    ):
         by_hand = True
     if not by_hand and shown and not wrote and saved and isinstance(asked, str) and asked:
         # The other renderers keep no copy of what they drew, but they draw the asked words (at
@@ -476,8 +480,11 @@ __all__ = [
     "note",
     "read_title",
     "retold",
+    "remember_title_asks",
     "settle",
     "turn_title",
+    "turn_title_rebuild",
+    "turn_title_updates",
     "with_her_words",
     "with_her_words_in_updates",
 ]
