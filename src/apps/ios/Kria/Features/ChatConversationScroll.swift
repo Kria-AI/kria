@@ -426,8 +426,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         guard !blankWatch.state.userIsScrolling, !blankWatch.state.isCovered else { return nil }
         let paints = paintProbe.paintsSomething()
         if paints == true {
-            blankWatch.reader = .init(followsLatest: followsLatest, offset: blankWatch.layout.offset + blankWatch.layout.topInset,
-                                      row: visibleRows.first)
+            blankWatch.reader = .init(followsLatest: followsLatest, firstRow: visibleRows.first)
             blankWatch.unseenJump = nil
             watchBlank { $0.paintsNothing = false }
         }
@@ -451,22 +450,17 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     private func settleRebuiltList(_ proxy: ScrollViewProxy) async {
         await Task.yield()
         if !userIsScrolling {
-            // Another content height on the way can look like the end, which would make the chat follow it.
-            followsLatest = blankWatch.reader.followsLatest
+            followsLatest = blankWatch.reader.followsLatest || blankWatch.reader.firstRow == nil
             if let jump = blankWatch.unseenJump {
                 go(to: jump, proxy)
                 // The new stack has measured none of its rows, so it can place the question by a wrong guess and rest
                 // there. By now the rows around it are drawn.
                 try? await Task.sleep(for: .milliseconds(500))
                 if !Task.isCancelled, !userIsScrolling, !followsLatest { proxy.scrollTo(jump.messageID, anchor: .top) }
-            } else if followsLatest {
-                scrollToEnd(reason: "chat.end.rebuilt")
-            } else if let row = blankWatch.reader.row {
+            } else if !followsLatest, let row = blankWatch.reader.firstRow {
                 await bringBack(row, proxy)
             } else {
-                // Short of the end by more than what counts as being there.
-                let end = (scrollEnd.measured?.y ?? .greatestFiniteMagnitude) - 100
-                scrollToEnd(to: CGPoint(x: 0, y: max(0, min(blankWatch.reader.offset, end))), reason: "chat.end.rebuiltReader")
+                scrollToEnd(reason: "chat.end.rebuilt")
             }
         }
         try? await Task.sleep(for: .seconds(1))
@@ -476,24 +470,29 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     }
 
     /// Puts `row` back at the height it was. Not by the offset: the new lazy stack has measured few rows, and what it
-    /// guesses for the others moved the same offset by a thousand points. Its guess can miss the row too, and rows drawn on
-    /// the way move it, hence the few looks.
+    /// guesses for the others moved the same offset by a thousand points. It looks before each step whether the row is
+    /// there: the first layout of the new scroll view knows no insets, and rows drawn on the way move the others.
     private func bringBack(_ row: ChatVisibleRows.Place, _ proxy: ScrollViewProxy) async {
         let endRequests = blankWatch.endRequests
-        for _ in 0..<5 {
-            // On the way the chat can come close to its end, which would make it follow.
-            followsLatest = false
-            if let top = visibleRows.top(of: row.id) {
-                let offset = blankWatch.layout.offset + blankWatch.layout.topInset + top - row.top
-                if abs(top - row.top) > 0.5 { scrollToEnd(to: CGPoint(x: 0, y: max(0, offset)), reason: "chat.end.rebuiltReader") }
-            } else {
-                proxy.scrollTo(row.id, anchor: .top)
-            }
+        var looksInPlace = 0
+        for _ in 0..<12 where looksInPlace < 3 {
             try? await Task.sleep(for: .milliseconds(150))
             // The reader has moved on.
             guard !Task.isCancelled, !userIsScrolling, blankWatch.unseenJump == nil, blankWatch.endRequests == endRequests else { return }
+            let top = visibleRows.top(of: row.id)
+            looksInPlace = top.map { abs($0 - row.top) <= 0.5 } == true ? looksInPlace + 1 : 0
+            if let top, looksInPlace == 0 {
+                let offset = blankWatch.layout.offset + blankWatch.layout.topInset + top - row.top
+                scrollToEnd(to: CGPoint(x: 0, y: max(0, offset)), reason: "chat.end.rebuiltReader")
+            } else if top == nil, row.id == newestRowsID {
+                // `scrollTo` does not find the newest rows' block while it is not drawn. It is at the end.
+                scrollToEnd(reason: "chat.end.rebuiltReader")
+            } else if top == nil {
+                proxy.scrollTo(row.id, anchor: .top)
+            }
+            // On the way the chat can come close to its end, which would make it follow.
+            followsLatest = false
         }
-        followsLatest = false
     }
 
     /// Streaming auto-follow stays instant (it must not fight the reader); only the
@@ -765,9 +764,8 @@ final class ChatBlankViewportWatch {
 
     struct Reader: Equatable {
         var followsLatest = true
-        /// From the content's top (pt).
-        var offset: CGFloat = 0
-        var row: ChatVisibleRows.Place?
+        /// The first row on screen, and where.
+        var firstRow: ChatVisibleRows.Place?
     }
 
     struct Layout: Equatable {
