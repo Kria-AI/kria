@@ -5300,6 +5300,17 @@
         "src/apps/api/app/services/guided_timeline.py",
         "src/apps/api/tests/kria/test_guided_own_song_clip_sound_postgres.py"
       ]
+    },
+    {
+      "id": "kri-1864-kept-scenes",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_kri1864_scenes_kept_postgres.py tests/kria/test_kri1864_scenes_kept_voiceover_postgres.py tests/kria/test_kri1864_redo_never_offered_postgres.py",
+      "paths": [
+        "src/apps/api/app/kria/scene_remake.py",
+        "src/apps/api/app/services/carried_scenes.py",
+        "src/apps/api/tests/kria/test_kri1864_scenes_kept_postgres.py",
+        "src/apps/api/tests/kria/test_kri1864_scenes_kept_voiceover_postgres.py"
+      ]
     }
   ]
 }
