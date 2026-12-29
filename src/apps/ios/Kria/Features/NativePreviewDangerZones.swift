@@ -43,6 +43,19 @@ enum NativePreviewDangerZones {
         return maxY > column.minY ? column.minX : safeRect(in: canvas).maxX
     }
 
+    /// Where the guide's message goes: inside the safe lines, on the half away from the dragged object, so it hides
+    /// neither (KRI-1953). The upper half ends where the button column starts; the lower half stays beside it.
+    static func messageArea(awayFrom objectMidY: CGFloat, in canvas: CGSize) -> (rect: CGRect, isTop: Bool) {
+        let safe = safeRect(in: canvas).insetBy(dx: messageMargin, dy: messageMargin)
+        let column = buttonColumn(in: canvas)
+        if objectMidY > safe.midY {
+            return (CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: column.minY - messageMargin - safe.minY), true)
+        }
+        return (CGRect(x: safe.minX, y: column.minY + messageMargin, width: column.minX - messageMargin - safe.minX,
+                       height: safe.maxY - column.minY - messageMargin), false)
+    }
+    private static let messageMargin: CGFloat = 6
+
     static func overlaps(frame: CGRect, rotation: Double, canvas: CGSize) -> Set<Edge> {
         guard canvas.width > 0, canvas.height > 0 else { return [] }
         let angle = rotation * .pi / 180
@@ -90,6 +103,8 @@ struct NativePreviewFootprint {
 struct NativePreviewDangerGuide: View {
     let canvas: CGSize
     let edges: Set<NativePreviewDangerZones.Edge>
+    /// The dragged object's centre, in canvas points: the message keeps to the other half.
+    let objectMidY: CGFloat
     /// The edges were tested against the speaker's face, not the whole box (speaker frame, SF9).
     var followsFace = false
 
@@ -101,6 +116,7 @@ struct NativePreviewDangerGuide: View {
     var body: some View {
         let safe = NativePreviewDangerZones.safeRect(in: canvas)
         let column = NativePreviewDangerZones.buttonColumn(in: canvas)
+        let area = NativePreviewDangerZones.messageArea(awayFrom: objectMidY, in: canvas)
         ZStack(alignment: .topLeading) {
             band(.top, rect: CGRect(x: 0, y: 0, width: canvas.width, height: safe.minY))
             band(.bottom, rect: CGRect(x: 0, y: safe.maxY, width: canvas.width, height: canvas.height - safe.maxY))
@@ -117,14 +133,19 @@ struct NativePreviewDangerGuide: View {
             .frame(width: canvas.width, height: canvas.height)
         }
         .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
-        .overlay(alignment: .bottom) {
-            Label(message, systemImage: edges.isEmpty ? "info.circle" : "exclamationmark.triangle.fill")
+        .overlay(alignment: .topLeading) {
+            // The icon runs with the text and the text may shrink: with a panel open the preview is only about 130 pt wide.
+            // Joined, not interpolated: "\(icon) \(message)" would be a string of its own to translate.
+            (Text(Image(systemName: edges.isEmpty ? "info.circle" : "exclamationmark.triangle.fill")) + Text(verbatim: " " + message))
                 .font(KriaFont.body(11).weight(.medium))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-                .padding(6)
+                .lineLimit(3)
+                .minimumScaleFactor(0.6)
+                .padding(5)
                 .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 6))
-                .padding(8)
+                .frame(width: area.rect.width, height: area.rect.height, alignment: area.isTop ? .top : .bottom)
+                .offset(x: area.rect.minX, y: area.rect.minY)
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)

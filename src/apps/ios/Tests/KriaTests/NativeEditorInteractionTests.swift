@@ -148,18 +148,55 @@ final class NativeEditorInteractionTests: XCTestCase {
         XCTAssertEqual(NativeEditorInteraction.edgeAutoScrollVelocity(x: 0, viewport: viewport, edgeZone: 56, maxSpeed: 0), 0)
     }
 
-    func testEdgeAutoScrollStepConvertsVelocityToSecondsAndClampsHitches() {
-        // 100pt/s at 50 points-per-second of timeline == 2s of content per second.
-        let step = NativeEditorInteraction.edgeAutoScrollStep(velocity: 100, elapsed: 1.0 / 60, pixelsPerSecond: 50)
-        XCTAssertEqual(step, (100 * (1.0 / 60)) / 50, accuracy: 0.0001)
+    /// Failure modes of the edge scroll's speed, written before the fix (KRI-1940):
+    /// 1. the time of one tick is capped, so a device that redraws slowly scrolls slowly (6 frames a second scrolled
+    ///    at a fifth of the speed);
+    /// 2. a display that ticks faster scrolls faster;
+    /// 3. one long stall carries the creator away from what she was looking at;
+    /// 4. a clock that did not advance, or went backwards, moves the timeline;
+    /// 5. the limit turns a scroll to the left into one to the right, or stops a small step;
+    /// 6. a long tick runs past the end of the footage and leaves the handle away from the finger;
+    /// 7. an edge that can go no further keeps the timeline moving.
+    func testEdgeAutoScrollCoversTheSameTimelineWhateverTheFrameRate() {
+        // 255 pt/s on a 302 pt wide timeline with 50 pt per second: what the UI test's finger asks for.
+        func travelled(frame: TimeInterval, seconds: TimeInterval = 3) -> TimeInterval {
+            (0..<Int((seconds / frame).rounded())).reduce(0) { sum, _ in
+                sum + NativeEditorInteraction.edgeAutoScrollStep(velocity: 255, elapsed: frame, pixelsPerSecond: 50, viewportWidth: 302)
+            }
+        }
+        XCTAssertEqual(travelled(frame: 1.0 / 60), 15.3, accuracy: 0.01, "60 frames a second")
+        XCTAssertEqual(travelled(frame: 1.0 / 120), 15.3, accuracy: 0.01, "a faster display goes no faster")
+        XCTAssertEqual(travelled(frame: 0.08), 15.3, accuracy: 0.3, "12 frames a second go no slower")
+        XCTAssertEqual(travelled(frame: 0.2), 15.3, accuracy: 0.01, "5 frames a second go no slower")
+    }
 
-        // A main-thread hitch (0.5s gap) must not jump more than one 30fps frame's worth.
-        let hitch = NativeEditorInteraction.edgeAutoScrollStep(velocity: 100, elapsed: 0.5, pixelsPerSecond: 50)
-        let capped = NativeEditorInteraction.edgeAutoScrollStep(velocity: 100, elapsed: 1.0 / 30, pixelsPerSecond: 50)
-        XCTAssertEqual(hitch, capped, accuracy: 0.0001)
+    func testEdgeAutoScrollStepConvertsSpeedToSecondsAndNeverPassesAQuarterOfTheTimeline() {
+        func step(_ velocity: CGFloat, _ elapsed: TimeInterval, pixelsPerSecond: CGFloat = 50, width: CGFloat = 400) -> TimeInterval {
+            NativeEditorInteraction.edgeAutoScrollStep(velocity: velocity, elapsed: elapsed, pixelsPerSecond: pixelsPerSecond, viewportWidth: width)
+        }
+        // 100 pt/s at 50 points per second of timeline is 2 s of timeline per second.
+        XCTAssertEqual(step(100, 1.0 / 60), 2.0 / 60, accuracy: 0.0001)
+        XCTAssertEqual(step(-100, 1.0 / 60), -2.0 / 60, accuracy: 0.0001)
+        XCTAssertEqual(step(480, 2), 2, accuracy: 0.0001, "a two second stall moves 100 of the 400 pt")
+        XCTAssertEqual(step(-480, 2), -2, accuracy: 0.0001, "and to the left")
+        XCTAssertEqual(step(100, 0), 0)
+        XCTAssertEqual(step(100, -1), 0)
+        XCTAssertEqual(step(100, .nan), 0)
+        XCTAssertEqual(step(.nan, 1.0 / 60), 0)
+        XCTAssertEqual(step(100, 1.0 / 60, pixelsPerSecond: 0), 0)
+        XCTAssertEqual(step(100, 1.0 / 60, width: 0), 0)
+    }
 
-        XCTAssertEqual(NativeEditorInteraction.edgeAutoScrollStep(velocity: 100, elapsed: 1.0 / 60, pixelsPerSecond: 0), 0)
-        XCTAssertEqual(NativeEditorInteraction.edgeAutoScrollStep(velocity: 100, elapsed: 0, pixelsPerSecond: 50), 0)
+    func testEdgeAutoScrollStopsTheClockWhereTheDraggedEdgeStopped() {
+        func clock(_ before: TimeInterval, _ after: TimeInterval, _ previousEdge: TimeInterval?, _ edge: TimeInterval) -> TimeInterval {
+            NativeEditorInteraction.edgeAutoScrollClock(before: before, after: after, previousEdge: previousEdge, edge: edge)
+        }
+        XCTAssertEqual(clock(4, 5, 7, 8), 5, "the edge came along")
+        XCTAssertEqual(clock(4, 5, nil, 8), 5, "nothing to compare with yet")
+        XCTAssertEqual(clock(4, 5, 7, 7.25), 4.25, accuracy: 0.0001, "the footage ran out a quarter of the way")
+        XCTAssertEqual(clock(4, 3, 7, 6.75), 3.75, accuracy: 0.0001, "and to the left")
+        XCTAssertEqual(clock(4, 5, 7, 7), 4, "no footage left: the timeline stays")
+        XCTAssertEqual(clock(4, 5, 7, 8.2), 5, "an edge that snapped further does not pull the timeline along")
     }
 
     func testTouchingIntervalsShareLaneAndOverlapsDoNot() {

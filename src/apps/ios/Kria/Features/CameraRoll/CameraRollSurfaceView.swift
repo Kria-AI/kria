@@ -149,8 +149,10 @@ struct CameraRollSurfaceView: View {
             .padding(.horizontal, 20).padding(.bottom, 140)
         }
         .scrollDismissesKeyboard(.interactively)
-        .kriaScrollEdgeFade()
+        // Before the fade, never after it: from the outside, `false` also un-hides the fade's full-screen layers, and
+        // assistive tech and UI tests then reach those instead of the cards.
         .accessibilityHidden(drawerOpen)
+        .kriaScrollEdgeFade()
     }
 
     @ViewBuilder private var banners: some View {
