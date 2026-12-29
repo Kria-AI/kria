@@ -26,6 +26,9 @@ The server could see both at that moment and said nothing.
   without the scene. This also holds when the chat cannot be read any more: the runtime is switched off, or the project was
   started over or deleted elsewhere. Every later Save asks the chat again. When no chat edit waits, the server takes the Save
   although the chat cannot be read.
+- **What was read belongs to one cut.** When the chat moves an open Editor to another cut of the same video, that cut starts with
+  its chat edit unread, and the Editor reads and shows it right after the move. A draft of another cut never counts for the cut
+  on screen.
 
 No flag, no new text, no migration. Each side works with an older other side: a build that does not send the field saves as it
 did, and an older server ignores the field. The API deploys before the app reaches TestFlight.
@@ -63,9 +66,16 @@ this change in the same test:
 | 16 | while the chat cannot be read any more (four answers of the server), known before the Save or not | not saved, edits kept, twice in a row; with no edit waiting it is saved | saved without the scene |
 | 17 | after the chat of 16 is back | the scene once and the creator's title; the "not linked" notice is gone | already saved without it |
 | 18 | when the chat's newest draft is of another cut of the video | an edit waiting on this cut is not left out | saved without the scene |
+| 19 | after the chat moved the open Editor to another cut, with or without an edit of the creator's own | the other cut's scene is shown before any Save and is in the saved video, with the title | saved without the scene |
+| 19 | and the read of that cut's edit does not get through | refused once, read, saved with the scene | saved without the scene |
+| 20 | after a draft of another cut arrived while text was being typed | it does not count for this cut: its own scene is not left out | saved without the scene |
+| 21 | and only the read after the refusal shows that the chat is on another cut | nothing is saved; the other cut is shown with its scene and the creator's title, and the next Save has both | the other cut saved without its scene |
 
 16 to 18 came with the review of the PR. After a refusal, its first version sent the Save once more without the field when the
 chat was switched off, and the server takes that for an old app.
+
+19 to 21 came with its second review. The Editor noted the draft that moved it to another cut as read before it had used the
+chat's edit in it. 20 was right in the PR already; its test keeps it so.
 
 The whole journey, real chat and Editor with a scripted server:
 `PlacedSceneOpenUITests.testASaveBeforeTheSceneIsReadStillHasIt`. The Editor opens with no connection for the chat's edit. The
@@ -80,6 +90,10 @@ placed it. Back to the chat and Open again: the scene is there.
 - With the PR's first version, the three tests for 16 to 18 fail: in all eight cases of 16 a video without the scene is saved.
   With the review fix they pass. On that commit: `UnreadChatEditSaveTests` (20) and `PlacedCardTests` (15) 5 times each, 19 unit
   classes around the Editor's Save (785 tests) and `PlacedSceneOpenUITests` once, 0 failed.
+- With the first review fix only, the three tests for 19 and 21 fail: the other cut is saved without its scene, and the Save names
+  a draft (`.read(9)`) that was never shown. The one for 20 passes. With the second fix `UnreadChatEditSaveTests` (24) and
+  `PlacedCardTests` (15) pass 5 times each. Once each: 19 unit classes around the Editor's Save (785 tests) and `PlacedSceneOpenUITests` (2),
+  0 failed.
 - Before the review fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5
   times each, `PlacedSceneOpenUITests` 3 times, `SceneClipUITests` and `OverlayEditVerifyUITests` once, and the whole unit suite
   except the export and OCR proofs: 4,298 passed, 0 failed.
