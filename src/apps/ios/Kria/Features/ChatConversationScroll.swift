@@ -459,7 +459,9 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             followsLatest = blankWatch.reader.followsLatest || blankWatch.reader.firstRow == nil
             if let jump = blankWatch.unseenJump {
                 let moves = blankWatch.readerMoves
-                go(to: jump, proxy)
+                // At once: nothing is on screen to scroll from, and an animation that still runs when the reader swipes
+                // carries the chat back.
+                go(to: jump, animated: false, proxy)
                 // The new stack has measured none of its rows, so it can place the question by a wrong guess and rest
                 // there. By now the rows around it are drawn.
                 try? await Task.sleep(for: .milliseconds(500))
@@ -537,13 +539,13 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         withTransaction(transaction) { move() }
     }
 
-    private func go(to jump: ChatQuestionJump, _ proxy: ScrollViewProxy) {
+    private func go(to jump: ChatQuestionJump, animated: Bool = true, _ proxy: ScrollViewProxy) {
         followsLatest = false
         // A row the lazy stack has not drawn is placed by its guess of the rows above. Bring the question's row
         // in (through the newest rows' block when it is one of them), then, once it is drawn, put it at the top.
         proxy.scrollTo(jump.isNewest ? newestRowsID : jump.messageID, anchor: .top)
         Task { @MainActor in
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { proxy.scrollTo(jump.messageID, anchor: .top) }
+            withAnimation(animated && !reduceMotion ? .smooth(duration: 0.35) : nil) { proxy.scrollTo(jump.messageID, anchor: .top) }
         }
     }
 

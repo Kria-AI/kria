@@ -188,27 +188,29 @@ final class ChatSafetyNetTests: XCTestCase {
         }
     }
 
-    /// FM33: the swallowed jump is made again, and the reader swipes on before it is put right half a second later.
+    /// FM33: the swallowed jump is made again, and the reader swipes on before it is put right half a second later. To a
+    /// message near the chat's start, whose place the new list need not guess for long.
     func testASwipeRightAfterTheSwallowedJumpIsNotUndone() async throws {
         let chat = try await show(rows: 60)
         try await Task.sleep(for: .milliseconds(700))
         ChatRowLossFixture.shared.mode = .gone
-        chat.model.jump = ChatQuestionJump(messageID: "30", isNewest: false)
+        chat.model.jump = ChatQuestionJump(messageID: "4", isNewest: false)
         try await wait("the list is built again") { self.records("chat-list-rebuilt").count == 1 }
         let rebuilt = ContinuousClock.now
         try await Task.sleep(for: .milliseconds(150))
         let scroll = try scrollView()
         scroll.delegate?.scrollViewWillBeginDragging?(scroll)
         for _ in 0..<5 {
-            scroll.contentOffset.y -= 80
+            scroll.contentOffset.y += 80
             try await Task.sleep(for: .milliseconds(20))
         }
         scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        XCTAssertGreaterThan(scroll.contentOffset.y, 350, "precondition: swiped on, below the message")
         // Later than that the jump has been put right already, and the swipe proves nothing.
         try XCTSkipIf(ContinuousClock.now - rebuilt > .milliseconds(450), "this Mac was too slow for the half second")
-        let swiped = scroll.contentOffset.y
         try await wait("it is settled") { self.records("chat-list-rebuilt-result").count == 1 }
-        XCTAssertEqual(scroll.contentOffset.y, swiped, accuracy: 60, "the chat stays where the reader swiped to")
+        // The jump puts the message at about 163. While it was animated, it carried the chat back there in 3 of 42 runs.
+        XCTAssertGreaterThan(scroll.contentOffset.y, 350, "the chat is not pulled back up to the message")
     }
 
     /// FM30.
