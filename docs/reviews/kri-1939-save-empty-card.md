@@ -60,7 +60,7 @@ of the fix now covers it as well, and the test keeps it so.
 
 ## Runs
 
-Local iPhone 17 simulator (iOS 26.5), 2026-12-27.
+Local iPhone 17 simulator (iOS 26.5), 2026-12-27, on main `536fa4b70`.
 
 | Version | The four tests above, five times each |
 |---|---|
@@ -72,6 +72,17 @@ Local iPhone 17 simulator (iOS 26.5), 2026-12-27.
 |---|---|
 | All 35 unit test classes that Save, take a saved version over, or read preview media | 1071 of 1071 |
 | `NativeSceneTrimUITests`, `NativeSceneSegmentUITests`, `NativeEditorPlaybackAdmissionUITests`, `SceneChangeExportUITests`, `DeviceRenderUITests`, `NativeMontagePreviewPlaybackUITests`, `NativeCaptionVisualUITests`, `OverlayEditVerifyUITests`, `SceneChatUITests` | 53 of 53 |
+
+Again on 2026-12-29, on main `128505f8c`, which has #2948, #2961, #2964 and #2966 in the same files:
+
+| Run | Result |
+|---|---|
+| The four tests above, five times each | 20 of 20 |
+| The 24 unit test classes next to the change | 901 of 901 |
+| `NativeEditorPlaybackAdmissionUITests`, `SceneChangeExportUITests`, `OverlayEditVerifyUITests`, `SceneClipUITests` | 16 of 16 |
+
+**A kept preview that dies later** (KRI-1771, KRI-1951): a temporary test killed the player half a second after such a Save, once
+with a failed item and once with a reset of the media services. Both times the editor built a new preview and it played.
 
 ## What a simulator cannot prove
 
