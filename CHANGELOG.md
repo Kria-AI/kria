@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.149.0] - 2026-12-29
+
+### Fixed
+- fix(captions): draw all caption words of one Talking sentence at the same size (KRI-1955) (#2967) <!-- release-pr: 2967 -->
+
 ## [0.92.148.0] - 2026-12-29
 
 ### Fixed
