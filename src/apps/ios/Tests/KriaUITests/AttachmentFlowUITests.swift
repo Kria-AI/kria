@@ -37,7 +37,7 @@ final class AttachmentFlowUITests: XCTestCase {
         let photos = app.buttons["Choose from Photos"]
         XCTAssertTrue(photos.exists)
         capture(app, "06-montage-saved-uploads-empty")
-        app.buttons["saved-uploads-cancel"].tap()
+        app.buttons["gallery-cancel"].tap()
         XCTAssertTrue(app.buttons["montage-footage-upload"].waitForExistence(timeout: 10))
     }
 
@@ -67,7 +67,8 @@ final class AttachmentFlowUITests: XCTestCase {
         let app = openMontageMediaSheets(brokenSavedPhoto: brokenSavedPhoto)
         app.buttons["attachment-back"].tap()
         app.buttons["montage-footage-upload"].tap()
-        let saved = app.buttons["saved-uploads-open"]
+        XCTAssertTrue(app.waitForLibraryGallery(), app.debugDescription)
+        let saved = app.buttons["Saved uploads"]
         XCTAssertTrue(saved.waitForExistence(timeout: 10)); saved.tap()
         return app
     }

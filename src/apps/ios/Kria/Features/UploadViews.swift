@@ -370,6 +370,12 @@ struct FootagePickerView: View {
             libraryBacked: libraryAuthorized,
             heading: heading,
             offersSaved: libraryEnabled,
+            savedUploads: libraryEnabled ? SavedUploadsPickerHost(
+                projectID: projectID, itemID: itemID, role: role, destination: destination,
+                capacity: selectionCapacity.remaining, uploads: uploads,
+                montagePhotoCapacity: montagePhotoRemaining,
+                onAdded: { savedUploadsAdded = true; photosPickerHasNewFootage = true }
+            ) : nil,
             onFilled: onPickerFilled,
             didChooseNewFootage: $photosPickerHasNewFootage,
             onSelectionCompleted: onSelectionCompleted,
@@ -790,6 +796,7 @@ private struct FootagePhotosPicker: ViewModifier {
     let libraryBacked: Bool
     let heading: String
     let offersSaved: Bool
+    var savedUploads: SavedUploadsPickerHost? = nil
     /// Runs once the sheet has closed itself because a pick filled it, so the host can go further back.
     let onFilled: (() -> Void)?
     @Binding var didChooseNewFootage: Bool
@@ -832,10 +839,15 @@ private struct FootagePhotosPicker: ViewModifier {
                 else if endedEmpty { onCancelled?() }
             }) {
                 LibraryPhotosPickerSheet(
-                    heading: heading, offersSaved: offersSaved, selection: $selection, limit: limit, filter: filter, kinds: kinds,
+                    heading: heading, offersSaved: offersSaved, savedUploads: savedUploads,
+                    selection: $selection, limit: limit, filter: filter, kinds: kinds,
                     onRecord: onRecord.map { record in { afterDismiss = record; isPresented = false } },
                     onSwitch: onSwitch.map { switchTo in { kind in afterDismiss = { switchTo(kind) }; isPresented = false } },
-                    cancel: { cancelled = true; isPresented = false }
+                    cancel: { cancelled = true; isPresented = false },
+                    savedFinished: {
+                        didChooseNewFootage = true
+                        isPresented = false
+                    }
                 ) { filled in
                     onConfirmed?(selection)
                     closedByFilling = filled
@@ -858,6 +870,18 @@ private struct FootagePhotosPicker: ViewModifier {
     }
 }
 
+/// Host data for the Saved uploads tab inside the unified picker.
+struct SavedUploadsPickerHost {
+    let projectID: UUID
+    let itemID: String?
+    let role: CreationMediaRole
+    let destination: ProjectUploadDestination
+    let capacity: Int
+    let uploads: BackgroundUploadCoordinator
+    let montagePhotoCapacity: Int?
+    let onAdded: () -> Void
+}
+
 struct LibraryPhotosPickerSheet: View {
     /// Only `.authorized`. `.limited` is deliberately excluded: a library-backed picker under limited
     /// access doesn't reliably show the whole library, and silently hiding footage is worse than
@@ -871,6 +895,7 @@ struct LibraryPhotosPickerSheet: View {
 
     let heading: String
     let offersSaved: Bool
+    var savedUploads: SavedUploadsPickerHost? = nil
     @Binding var selection: [PhotosPickerItem]
     let limit: Int
     let filter: PHPickerFilter
@@ -879,6 +904,7 @@ struct LibraryPhotosPickerSheet: View {
     let onSwitch: ((FootageSourceKind) -> Void)?
     /// Puts back what was ticked when the sheet opened, then closes without moving the host on.
     let cancel: () -> Void
+    var savedFinished: (() -> Void)? = nil
     let close: (_ filled: Bool) -> Void
     /// Only for UI tests: the system's inline picker stands in for the Kria gallery.
     @State private var usesApplePicker = ProcessInfo.processInfo.arguments.contains("-ui-testing-apple-photo-picker")
@@ -932,7 +958,7 @@ struct LibraryPhotosPickerSheet: View {
                             get: { segment },
                             set: { next in
                                 segment = next
-                                if next == .saved { onSwitch?(.savedUploads) }
+                                if next == .saved, savedUploads == nil { onSwitch?(.savedUploads) }
                             }), fillsWidth: true)
                             .accessibilityIdentifier("gallery-segments")
                     } else {
@@ -944,7 +970,17 @@ struct LibraryPhotosPickerSheet: View {
                 .padding(.horizontal, 16).padding(.bottom, 8)
             }
             Group {
-                if usesApplePicker {
+                if segment == .saved, let savedUploads {
+                    SavedUploadsView(
+                        projectID: savedUploads.projectID, itemID: savedUploads.itemID, role: savedUploads.role,
+                        destination: savedUploads.destination, capacity: savedUploads.capacity, uploads: savedUploads.uploads,
+                        onAdded: savedUploads.onAdded,
+                        onChoosePhotos: { segment = .photos },
+                        montagePhotoCapacity: savedUploads.montagePhotoCapacity,
+                        embeddedInPicker: true,
+                        onEmbeddedFinished: { savedFinished?() }
+                    )
+                } else if usesApplePicker {
                     PhotosPicker(selection: $selection, maxSelectionCount: limit, selectionBehavior: .continuousAndOrdered,
                                  matching: filter, photoLibrary: .shared()) { EmptyView() }
                         .photosPickerStyle(.inline)
@@ -952,21 +988,23 @@ struct LibraryPhotosPickerSheet: View {
                     LibraryGalleryGrid(selection: $selection, limit: limit, kinds: kinds, onRecord: onRecord)
                 }
             }
-            VStack(spacing: 8) {
-                Text("\(count) of \(limit) selected").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                    .accessibilityIdentifier("gallery-count")
-                // Counts only what this visit added: clips that were already attached when it opened are not "added".
-                let changed = addedCount > 0 || removedAny
-                let primaryTitle: String = {
-                    if addedCount > 0 { return kinds == .videos ? String(localized: "Add \(addedCount) clips") : String(localized: "Add \(addedCount) items") }
-                    if removedAny { return String(localized: "Done") }
-                    return kinds == .videos ? String(localized: "Choose clips") : String(localized: "Choose items")
-                }()
-                Button(primaryTitle) { close(addedCount > 0 && count >= limit) }
-                    .buttonStyle(KriaButtonStyle(role: changed ? .primary : .secondary, fullWidth: true))
-                    .disabled(!changed).accessibilityIdentifier("photos-picker-done")
+            if segment != .saved || savedUploads == nil {
+                VStack(spacing: 8) {
+                    Text("\(count) of \(limit) selected").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                        .accessibilityIdentifier("gallery-count")
+                    // Counts only what this visit added: clips that were already attached when it opened are not "added".
+                    let changed = addedCount > 0 || removedAny
+                    let primaryTitle: String = {
+                        if addedCount > 0 { return kinds == .videos ? String(localized: "Add \(addedCount) clips") : String(localized: "Add \(addedCount) items") }
+                        if removedAny { return String(localized: "Done") }
+                        return kinds == .videos ? String(localized: "Choose clips") : String(localized: "Choose items")
+                    }()
+                    Button(primaryTitle) { close(addedCount > 0 && count >= limit) }
+                        .buttonStyle(KriaButtonStyle(role: changed ? .primary : .secondary, fullWidth: true))
+                        .disabled(!changed).accessibilityIdentifier("photos-picker-done")
+                }
+                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 12).background(KriaColor.paper)
             }
-            .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 12).background(KriaColor.paper)
         }
         .background(KriaColor.paper)
         .onAppear { if opening == nil { opening = selection } }
