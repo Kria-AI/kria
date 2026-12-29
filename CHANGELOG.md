@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.146.0] - 2026-12-29
+
+### Fixed
+- fix(ios): a clip that is sent again stays with its batch in the chat (KRI-1941) (#2962) <!-- release-pr: 2962 -->
+
 ## [0.92.145.0] - 2026-12-29
 
 ### Changed
