@@ -943,12 +943,16 @@ _TR_IMPERATIVES = frozenset(
 )
 
 
-def says_one_thing(text: str) -> bool:
-    """Nothing parts ``text`` in two: no mark, no joining word, and no second "leave this out".
+def is_one_skip(text: str) -> bool:
+    """``text`` is a "leave this out" the code can read, and nothing parts it in two: no mark, no
+    joining word, and no second such verb.
 
     A line break is a space by the time it is read, so the verbs decide there: a Turkish one ends
-    its sentence, an English one starts it. When in doubt it says more than one.
+    its sentence, an English one starts it. Words with no verb it knows ("Keine Bilder kein
+    Stadionvideo") may hold two asks, so they are not one.
     """
+    if not _is_exclusion_ask(text):
+        return False
     text = _norm(text).casefold()
     words = list(_WORDS.finditer(text))
     gaps = [text[one.end() : two.start()] for one, two in zip(words, words[1:], strict=False)]
@@ -967,25 +971,39 @@ def _names_a_photo(word: str) -> bool:
     return word in PHOTO_NOUNS or word.removesuffix("s") in PHOTO_NOUNS
 
 
+def _photo_word(word: str) -> bool:
+    """``_names_a_photo`` with any ending ("fotoğrafları"). Not "picnic"."""
+    return _names_a_photo(word) or any(
+        len(noun) > 3 and _same_stem(noun, word) for noun in PHOTO_NOUNS
+    )
+
+
 def names_only_photos(label: str) -> bool:
     """Every word of ``label`` is a photo noun ("photos", "still pictures", "fotoğraf")."""
     words = _fold_words(label)
     return bool(words) and all(_names_a_photo(word) for word in words)
 
 
-def is_photo_part(words: str, sentence: str) -> bool:
-    """``words`` say what ``sentence``, a "no photos" ask, leaves out: each is a photo noun or
-    stands in it, whatever its ending ("fotoğraf kullanımı", "Fotoğraf kullanma"). When the
-    sentence has a photo noun, so do they: the rest of it may be a second ask."""
-    own, said = _content_words(words), _fold_words(sentence)
-
-    def photos(among: list[str]) -> bool:
-        return any(_same_stem(noun, word) for noun in PHOTO_NOUNS for word in among)
-
+def skips_only_photos(quote: str) -> bool:
+    """``quote`` is photo nouns and one skip verb, not a word more ("Fotoğrafları kullanma")."""
+    words = _norm(quote).casefold().split()
+    rest = [word for word in words if not all(map(_photo_word, _fold_words(word) or [word]))]
     return (
-        bool(own)
-        and all(_names_a_photo(word) or any(_same_root(word, o) for o in said) for word in own)
-        and (photos(own) or not photos(said))
+        len(rest) < len(words)
+        and _is_exclusion_ask(" ".join(rest))
+        # "leave the stadium out" is still an ask without "the stadium".
+        and not any(
+            _is_exclusion_ask(" ".join(rest[:at] + rest[at + 1 :])) for at in range(len(rest))
+        )
+    )
+
+
+def is_photo_part(label: str, ask: str) -> bool:
+    """``label`` names photos, and every other word of it stands in ``ask``, a "no photos" ask,
+    whatever its ending ("any photos", "fotoğraf kullanımı" in "Fotoğraf kullanma")."""
+    own, said = _content_words(label), _fold_words(ask)
+    return any(map(_photo_word, own)) and all(
+        _photo_word(word) or any(_same_root(word, other) for other in said) for word in own
     )
 
 
@@ -1133,13 +1151,12 @@ def _repair_exclusion(data: dict[str, Any]) -> str | None:
 
 
 def _dropped_exclusion(data: dict[str, Any], sources: tuple[str, ...]) -> DroppedExclusion:
-    """What an ``exclusion_dropped`` row said: its quote only when the creator wrote it, its
-    attribute only when it names something ("videos" is any clip)."""
+    """What an ``exclusion_dropped`` row said: its quote only when the creator wrote it."""
     quote = data.get("source_quote")
     words = _norm(quote) if isinstance(quote, str) else ""
     attribute = data.get("attribute")
     return DroppedExclusion(
-        attribute=attribute if isinstance(attribute, str) and _content_words(attribute) else "",
+        attribute=attribute if isinstance(attribute, str) else "",
         source_quote=words if any(words in source for source in sources) else None,
         requirement_id=data.get("requirement_id"),
     )

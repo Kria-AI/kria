@@ -25,7 +25,7 @@ Ways this goes wrong, written before the fix:
 5. A turn that ends on a clip picker keeps its checked list for the tap, and the tap says the
    sentence the first turn did not.
 Found by an independent review of the first version, written before their fix:
-6. The ask is saved in other words than she typed (a full stop, a longer or shorter sentence, a
+6. The ask is saved in other words than were typed (a full stop, a longer or shorter sentence, a
    paraphrase, a curly apostrophe, letters typed without their dots), so the row no longer matches
    it and the sentence is back, in this turn or after the remake.
 7. The row quotes a whole message that holds another skip too, saved in other words, and that skip
@@ -51,6 +51,20 @@ Asked in review of the PR (Tadic, #prs, 2026-12-29), written before their fix:
 17. The fix for 15 brings the sentence back when both halves are about the photos ("Fotoğraf
     kullanma, sadece videolar olsun").
 18. The fix knows the photo words of some languages only: "Keine Bilder verwenden" is asked about.
+    Changed by 19: Kria may ask or say so there, unless the row itself says the photos.
+Asked in the second review of the PR (Tadic, #prs, 2026-12-29), written before their fix:
+19. One ask holds two skips in a language the code cannot read, with nothing it knows between them
+    ("Keine Bilder kein Stadionvideo"), and the row is the other one: it stands in the ask, no photo
+    word is known there, so it is taken for the photos and goes silent. Prefer to say it.
+20. The same where the photo word is known and the verb is not ("No photos no stadium video"): a
+    row that names nothing and quotes it all, or names a clip *with* a photo, goes silent.
+21. The same behind one verb the code knows ("Don't use photos stadium video").
+22. "No photos" was never saved, and a later turn's row quotes that older message: the photos play.
+23. The fix for 19 to 21 asks about the photos again when the planner copies the creator's words
+    for them ("any photos").
+24. The row's label is "videos" and it quotes the photo half: it is not about the photos.
+25. "No photos" was saved in other words, in a message with another wish, and taken back: the row
+    that quotes that message says that Kria could not tell.
 """
 
 from __future__ import annotations
@@ -116,8 +130,8 @@ THROWN_OUT = {
     "other-language": ("photos", ASK),
     "other-words": ("fotoğraf kullanımı", ASK),
     "no-words": (None, ASK),
-    "quote-not-hers": ("fotoğraf", "Don't use photos"),
-    "neither-hers": ("photos", "Don't use photos"),
+    "quote-not-theirs": ("fotoğraf", "Don't use photos"),
+    "neither-theirs": ("photos", "Don't use photos"),
 }
 
 
@@ -182,7 +196,7 @@ CHANGED_BACK = {
     "expected_version": 2,
 }
 
-# What she typed, how the ask is saved, and what the planner quotes of it.
+# What was typed, how the ask is saved, and what the planner quotes of it.
 SAVED_IN_OTHER_WORDS = {
     "full-stop": (ASK, f"{ASK}.", ASK),
     "longer": (f"{ASK}, sadece videolar olsun", f"{ASK}, sadece videolar olsun", ASK),
@@ -209,11 +223,11 @@ async def test_the_ask_saved_in_other_words(monkeypatch, case, link) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
-@pytest.mark.parametrize("label", ["Bilder", None, "photos"])
+@pytest.mark.parametrize("label", ["Fotos", "photos"])
 async def test_the_ask_in_a_language_whose_photo_word_is_not_known(
     monkeypatch, label, link
 ) -> None:
-    """Failure mode 18, then the remake after it."""
+    """Failure mode 18, then the remake after it: the row itself says the photos."""
     chat = _chat(monkeypatch)
     row = _row(label, GERMAN, link)
     recorded = {**RECORDED, "description": GERMAN}
@@ -224,7 +238,7 @@ async def test_the_ask_in_a_language_whose_photo_word_is_not_known(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("label", ["photos", None])
 async def test_the_ask_saved_twice_once_beside_another(monkeypatch, label) -> None:
-    """Failure mode 6: her sentence stands in the other saved ask too."""
+    """Failure mode 6: the sentence stands in the other saved ask too."""
     chat = _chat(
         monkeypatch, STANDS, {"id": "r5", "kind": "select", "description": f"{ASK}, neşeli"}
     )
@@ -254,6 +268,20 @@ async def test_the_old_message_read_again_after_the_photos_are_back(
     row = _row("photos", ASK)
     _assert_planned_without_photos(chat, await _say(chat, ASK, _extracted(RECORDED), row))
     reply = await _say(chat, PHOTOS_TOO, _extracted(back, fresh=fresh), row)
+    assert reply.event_type == "draft_applied", reply.content
+    assert _in_edit(chat, chat.strategy) == _photos(chat)
+    assert "çıkarmamı istediğini anlayamadım" not in reply.content, reply.content
+
+
+@pytest.mark.asyncio
+async def test_the_old_message_with_another_wish_read_again(monkeypatch) -> None:
+    """Failure mode 25."""
+    chat = _chat(monkeypatch)
+    row = _row("photos", ASK)
+    wish = {"operation": "add", "kind": "style", "scope": "global", "description": "neşeli olsun"}
+    recorded = _extracted({**RECORDED, "description": "Sadece videolar kullanılsın"}, wish)
+    _assert_planned_without_photos(chat, await _say(chat, f"{ASK}, neşeli olsun", recorded, row))
+    reply = await _say(chat, PHOTOS_TOO, _extracted(CHANGED_BACK, fresh=True), row)
     assert reply.event_type == "draft_applied", reply.content
     assert _in_edit(chat, chat.strategy) == _photos(chat)
     assert "çıkarmamı istediğini anlayamadım" not in reply.content, reply.content
@@ -446,7 +474,7 @@ async def test_the_ask_said_again_but_not_saved(monkeypatch) -> None:
 
 
 STADIUM = "stadyum videosunu da çıkar"
-NOT_HERS = "skip that one clip"
+NOT_THEIRS = "skip that one clip"
 TWO_IN_ONE = {
     "english": ("Don't use photos, and leave out the stadium video", "leave out the stadium video"),
     "turkish": (f"{ASK}, {STADIUM}", STADIUM),
@@ -473,17 +501,17 @@ def _assert_said(chat, reply, label: str = "stadium video") -> None:  # noqa: AN
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
-@pytest.mark.parametrize("quoted", ["own-half", "whole", "not-hers", "photo-half"])
+@pytest.mark.parametrize("quoted", ["own-half", "whole", "not-theirs", "photo-half"])
 @pytest.mark.parametrize("case", TWO_IN_ONE)
 async def test_the_second_skip_of_one_saved_ask_is_still_said(
     monkeypatch, case, quoted, link
 ) -> None:
-    """Failure mode 15, then the remake after it, with the label in her words."""
+    """Failure mode 15, then the remake after it, with the label in the creator's words."""
     message, half = TWO_IN_ONE[case]
     quote = {
         "own-half": half,
         "whole": message,
-        "not-hers": NOT_HERS,
+        "not-theirs": NOT_THEIRS,
         "photo-half": message.removesuffix(half).removesuffix("and ").rstrip(" ,-"),
     }[quoted]
     label = "stadyum videosu" if "stadyum" in message else "stadium video"
@@ -541,7 +569,9 @@ async def test_a_skip_that_names_only_the_videos_is_still_said(monkeypatch, quot
 
 
 @pytest.mark.asyncio
-async def test_the_photos_named_in_her_words_with_a_quote_that_is_not_hers(monkeypatch) -> None:
+async def test_the_photos_named_in_the_creators_words_with_a_quote_that_is_not_theirs(
+    monkeypatch,
+) -> None:
     """Failure mode 1, for a photo word with an ending."""
     ask = "Fotoğrafları kullanma"
     chat = _chat(monkeypatch)
@@ -567,7 +597,7 @@ async def test_a_second_skip_that_has_the_word_photo_is_still_said(monkeypatch, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
 @pytest.mark.parametrize(
-    "quote", ["skip the clip from the stadium", ASK], ids=["not-hers", "photo"]
+    "quote", ["skip the clip from the stadium", ASK], ids=["not-theirs", "photo"]
 )
 async def test_a_second_skip_the_brief_lost_is_still_said(monkeypatch, quote, link) -> None:
     """Failure mode 16, then the remake after it."""
@@ -579,13 +609,137 @@ async def test_a_second_skip_the_brief_lost_is_still_said(monkeypatch, quote, li
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
-@pytest.mark.parametrize("quoted", ["half", "whole", "not-hers"])
+@pytest.mark.parametrize("quoted", ["half", "whole", "not-theirs"])
 async def test_both_halves_about_the_photos(monkeypatch, quoted, link) -> None:
     """Failure mode 17."""
     message = f"{ASK}, sadece videolar olsun"
-    quote = {"half": ASK, "whole": message, "not-hers": "Don't use photos"}[quoted]
+    quote = {"half": ASK, "whole": message, "not-theirs": "Don't use photos"}[quoted]
     chat = _chat(monkeypatch)
     row = _row("photos", quote, link)
     reply = await _say(chat, message, _extracted({**RECORDED, "description": message}), row)
     _assert_planned_without_photos(chat, reply)
+    _assert_planned_without_photos(chat, await _say(chat, REMAKE, _extracted(fresh=True), row))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize("label", ["Bilder", None])
+async def test_a_row_nothing_known_ties_to_the_photos_is_said(monkeypatch, label, link) -> None:
+    """Failure mode 19: "Bilder" may be anything here, so Kria does not call it done."""
+    chat = _chat(monkeypatch)
+    row = _row(label, GERMAN, link)
+    recorded = {**RECORDED, "description": GERMAN}
+    _assert_said(chat, await _say(chat, GERMAN, _extracted(recorded), row), label or "")
+
+
+# One saved ask, two skips, and nothing between them that the code knows: (ask, the other half,
+# the creator's words for the other clip).
+UNREAD = {
+    "german": ("Keine Bilder kein Stadionvideo", "kein Stadionvideo", "Stadionvideo"),
+    "dutch": ("Geen beelden geen stadionclip", "geen stadionclip", "stadionclip"),
+    "japanese": ("写真なし スタジアムなし", "スタジアムなし", "スタジアム"),
+    "french": ("Pas de photos pas la vidéo du stade", "pas la vidéo du stade", "vidéo du stade"),
+    "turkish": (
+        "Fotoğraf olmasın stadyum videosu da olmasın",
+        "stadyum videosu da olmasın",
+        "stadyum videosu",
+    ),
+    "english": ("No photos no stadium video", "no stadium video", "stadium video"),
+    "one-verb": ("Don't use photos stadium video", "stadium video", "stadium video"),
+    "turkish-one-verb": (
+        "Fotoğrafları stadyum videosunu kullanma",
+        "stadyum videosunu kullanma",
+        "stadyum videosunu",
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize("quoted", ["own-half", "whole"])
+@pytest.mark.parametrize("label", ["theirs", "stadium video", "videos", None])
+@pytest.mark.parametrize("case", UNREAD)
+async def test_a_second_skip_in_an_ask_the_code_cannot_read_is_said(
+    monkeypatch, case, label, quoted, link
+) -> None:
+    """Failure modes 19 to 21, then the remake after it."""
+    message, half, theirs = UNREAD[case]
+    label = theirs if label == "theirs" else label
+    chat = _chat(monkeypatch)
+    row = _row(label, {"own-half": half, "whole": message}[quoted], link)
+    reply = await _say(chat, message, _extracted({**RECORDED, "description": message}), row)
+    _assert_said(chat, reply, label or "")
+    _assert_said(chat, await _say(chat, REMAKE, _extracted(fresh=True), row), label or "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quoted", ["own-half", "whole"])
+@pytest.mark.parametrize(
+    ("message", "half", "label"),
+    [
+        ("No photos no photo wall clip", "no photo wall clip", "photo wall"),
+        ("Don't use photos picnic video", "picnic video", "picnic"),
+    ],
+    ids=["photo-wall", "picnic"],
+)
+async def test_a_clip_with_a_photo_in_an_ask_the_code_cannot_read_is_said(
+    monkeypatch, message, half, label, quoted
+) -> None:
+    """Failure mode 20: the row has a photo word (or looks like one), and is about a video."""
+    chat = _chat(monkeypatch)
+    row = _row(label, {"own-half": half, "whole": message}[quoted], "r2")
+    reply = await _say(chat, message, _extracted({**RECORDED, "description": message}), row)
+    _assert_said(chat, reply, label)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize(
+    ("label", "quote"),
+    [
+        ("videos", "Don't use photos"),
+        ("videolar", "Don't use photos"),
+        (None, "leave out"),
+        (None, ", leave out"),
+    ],
+)
+async def test_a_row_that_does_not_say_the_photos_is_said(monkeypatch, label, quote, link) -> None:
+    """Failure mode 24."""
+    message = "Don't use photos, and leave out the videos from the stadium"
+    chat = _chat(monkeypatch)
+    recorded = _extracted({**RECORDED, "description": message})
+    reply = await _say(chat, message, recorded, _row(label, quote, link))
+    _assert_said_nothing_was_left_out(reply)
+
+
+@pytest.mark.asyncio
+async def test_a_photo_ask_that_was_never_saved_is_said_in_a_later_turn_too(monkeypatch) -> None:
+    """Failure mode 22."""
+    chat = _chat(monkeypatch)
+    row = _row("photos", ASK)
+    _assert_said_nothing_was_left_out(await _say(chat, ASK, _extracted(), row))
+    reply = await _say(chat, REMAKE, _extracted(), row)
+    _assert_said_nothing_was_left_out(reply)
+    assert _in_edit(chat, chat.strategy) == _photos(chat)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize(
+    ("ask", "label"),
+    [
+        ("Don't use any photos", "any photos"),
+        ("Hiçbir fotoğrafı kullanma", "hiçbir fotoğrafı"),
+        ("Skip the photos", "the photos"),
+    ],
+    ids=["any", "turkish-any", "the"],
+)
+async def test_the_photos_in_the_creators_words_are_not_asked_about(
+    monkeypatch, ask, label, link
+) -> None:
+    """Failure mode 23, then the remake after it."""
+    chat = _chat(monkeypatch)
+    row = _row(label, ask, link)
+    recorded = _extracted({**RECORDED, "description": ask})
+    _assert_planned_without_photos(chat, await _say(chat, ask, recorded, row))
     _assert_planned_without_photos(chat, await _say(chat, REMAKE, _extracted(fresh=True), row))

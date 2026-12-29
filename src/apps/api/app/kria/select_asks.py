@@ -268,37 +268,45 @@ def _phrase(value: object) -> str:
 
 @dataclass(frozen=True)
 class NoPhotosSentences:
-    """What the creator said that is a "no photos" ask and nothing else (KRI-1950)."""
+    """What the creator said when asking for "no photos" (KRI-1950)."""
 
     asks: frozenset[str] = frozenset()
+    # The ones that ask it and nothing else, in words the code can read.
+    alone: frozenset[str] = frozenset()
+    # The other live "which clips" asks.
     others: tuple[str, ...] = ()
 
-    def holding(self, said: str | None) -> list[str]:
-        """The sentences these words stand in."""
+    def asked(self, said: str | None) -> bool:
+        """These words stand in a "no photos" ask, whatever else it says."""
         words = _phrase(said)
-        return [ask for ask in self.asks if words and words in ask]
+        return bool(words) and any(words in ask for ask in self.asks)
 
     def about_photos(self, attribute: str, quote: str | None) -> bool:
-        """The planner's row says the photos: its label names nothing else (and it quotes no other
-        live ask), or the label or the quote stands in such a sentence and the label (the quote,
-        with none) is its photo part.
+        """The planner's row itself says the photos and nothing else.
 
-        Not enough on its own is that the row belongs to the ask or is the only one: one saved ask
-        may hold two skips ("no photos, and leave out the stadium video"), and a link may be wrong.
+        Its label names only photos (or, with no label, its quote skips only photos) and it quotes
+        no other live ask; or its label names photos in the words of an ask that is that alone.
+
+        Any other row is not known to be about them, and is asked about or reported. That it
+        belongs to the ask, stands in it or is the only row proves nothing: one saved ask may hold
+        two skips ("no photos, and leave out the stadium video"), in any language, and a link may
+        be wrong.
         """
         from app.agents.clip_intent_planner import (  # noqa: PLC0415
             is_photo_part,
             names_only_photos,
+            skips_only_photos,
         )
 
-        if names_only_photos(attribute):
-            words = _phrase(quote)
+        words = _phrase(quote)
+        if names_only_photos(attribute) or (not attribute and skips_only_photos(quote or "")):
             elsewhere = bool(words) and any(words in text for text in self.others)
-            return bool(self.holding(quote)) or not elsewhere
+            return not elsewhere or any(words in ask for ask in self.alone)
         return any(
-            is_photo_part(attribute or quote or "", ask)
-            for said in (attribute, quote)
-            for ask in self.holding(said)
+            is_photo_part(attribute, ask)
+            for said in (_phrase(attribute), words)
+            for ask in self.alone
+            if said and said in ask
         )
 
 
@@ -307,25 +315,34 @@ def no_photos_sentences(
     recorded: Iterable[BriefRequirement],
     messages: Mapping[str | None, str],
 ) -> NoPhotosSentences:
-    """The saved "no photos" asks, and the messages that recorded one and nothing else, as a saved
-    ask is often worded anew. Only those that say one thing.
+    """The saved "no photos" asks, and the messages that recorded one, as a saved ask is often
+    worded anew. A message that recorded another ask too does not ask for that alone.
 
     ``recorded``: every ask as the turns recorded it, a later change keeps no trace in ``brief``.
     ``messages``: what the creator said in each turn. None is this turn in both. An ask taken back
     counts: its old sentence has nothing left to do.
     """
-    from app.agents.clip_intent_planner import says_one_thing  # noqa: PLC0415
+    from app.agents.clip_intent_planner import is_one_skip  # noqa: PLC0415
 
     live = brief.live() if brief is not None else []
     by_turn: dict[str | None, list[BriefRequirement]] = {}
     for req in recorded:
         by_turn.setdefault(req.source_turn_id, []).append(req)
-    asks = [req.text() for reqs in (*by_turn.values(), live) for req in reqs if only_video_ask(req)]
-    asks += [
-        messages.get(turn, "") for turn, reqs in by_turn.items() if all(map(only_video_ask, reqs))
+    texts = [
+        req.text() for reqs in (*by_turn.values(), live) for req in reqs if only_video_ask(req)
+    ]
+    said = {
+        turn: messages.get(turn, "")
+        for turn, reqs in by_turn.items()
+        if any(map(only_video_ask, reqs))
+    }
+    alone = [
+        *texts,
+        *(text for turn, text in said.items() if all(map(only_video_ask, by_turn[turn]))),
     ]
     return NoPhotosSentences(
-        asks=frozenset(_phrase(text) for text in asks if says_one_thing(text)),
+        asks=frozenset(map(_phrase, (*texts, *said.values()))),
+        alone=frozenset(_phrase(text) for text in alone if is_one_skip(text)),
         others=tuple(
             _phrase(req.text()) for req in live if req.kind == "select" and not only_video_ask(req)
         ),
@@ -343,8 +360,8 @@ def dropped_skips_settled_by_videos_only(
 
     The photos are out of the plan, so "I couldn't tell which clips you asked me to leave out" is
     false for them. A row that does not say the photos itself is always reported. Once the ask is
-    taken back, only a row that quotes an older sentence is settled, not one the creator says now
-    (``newest``).
+    taken back, only a row that quotes the old one is settled, not what the creator says now
+    (``newest``) or an ask that was never saved.
     """
     live = brief.live() if brief is not None else []
     others = {req.id for req in live if req.kind == "select" and not only_video_ask(req)}
@@ -353,7 +370,8 @@ def dropped_skips_settled_by_videos_only(
     def settled(row: DroppedExclusion) -> bool:
         if row.requirement_id in others or not said.about_photos(row.attribute, row.source_quote):
             return False
-        return stands or _phrase(row.source_quote) not in _phrase(newest)
+        old = _phrase(row.source_quote) not in _phrase(newest)
+        return stands or (old and said.asked(row.source_quote))
 
     return sum(settled(row) for row in rows)
 
