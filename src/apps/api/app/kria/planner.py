@@ -167,8 +167,10 @@ from app.kria.reply_language import (
 )
 from app.kria.select_asks import (
     ONLY_KIND_FACT,
+    NoPhotosSentences,
     dropped_skips_settled_by_videos_only,
     holds_no_photos,
+    no_photos_sentences,
     only_video_ask,
     selection_author,
     skips_settled_by_videos_only,
@@ -6696,19 +6698,25 @@ async def _plan_creator_action(
         # KRI-1936: "no photos" recorded as the typed ask is carried out by it, so the clip
         # planner's own skip for the photos is neither asked about nor reported as not done.
         # KRI-1950: nor is one its parser threw out.
-        dropped_settled = planned.dropped_exclusion_rows and dropped_skips_settled_by_videos_only(
-            planned.dropped_exclusion_rows,
-            planned.resolution.intents,
-            effective_brief,
-            recorded=await _asks_as_recorded(db, thread_id, effective_brief),
-            messages={
-                **{
-                    str(payload["turn_id"]): payload.get(CONTENT_KEY) or ""
-                    for role, payload in thread_events
-                    if role == "user" and payload.get("turn_id")
+        said_no_photos = NoPhotosSentences()
+        if planned.dropped_exclusion_rows or (
+            holds_no_photos(effective_brief)
+            and any(intent.op == "exclude" for intent in planned.resolution.intents)
+        ):
+            said_no_photos = no_photos_sentences(
+                effective_brief,
+                await _asks_as_recorded(db, thread_id, effective_brief),
+                {
+                    **{
+                        str(payload["turn_id"]): payload.get(CONTENT_KEY) or ""
+                        for role, payload in thread_events
+                        if role == "user" and payload.get("turn_id")
+                    },
+                    None: user_message,
                 },
-                None: user_message,
-            },
+            )
+        dropped_settled = dropped_skips_settled_by_videos_only(
+            planned.dropped_exclusion_rows, effective_brief, said_no_photos, newest=user_message
         )
         if dropped_settled:
             log.info("kria_dropped_photo_skip_settled", thread_id=str(thread_id))
@@ -6718,6 +6726,7 @@ async def _plan_creator_action(
         settled = skips_settled_by_videos_only(
             planned.resolution.intents,
             effective_brief,
+            said_no_photos,
             photo_ids={media.media_id for media in manifest.media if media.kind == "image"},
         )
         if settled:

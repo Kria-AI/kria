@@ -814,7 +814,7 @@ def creator_label_problem(value: object) -> CreatorLabelProblem | None:
 
 
 # Joining words a shorter label never starts or ends on ("chimichurri &").
-_LABEL_JOINERS = frozenset({"&", "+", "and", "ve", "y", "e", "et", "und"})
+LABEL_JOINERS = frozenset({"&", "+", "and", "ve", "y", "e", "et", "und"})
 
 
 def shorter_creator_label(value: object) -> str | None:
@@ -831,7 +831,7 @@ def shorter_creator_label(value: object) -> str | None:
     words = original.split()
 
     def joiner(word: str) -> bool:
-        return word.casefold() in _LABEL_JOINERS
+        return word.casefold() in LABEL_JOINERS
 
     def fits(candidate: list[str]) -> str | None:
         if not candidate or joiner(candidate[0]) or joiner(candidate[-1]):

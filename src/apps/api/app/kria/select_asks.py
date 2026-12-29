@@ -32,7 +32,7 @@ cut of it is a photo.
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping, Sequence, Set
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
@@ -213,24 +213,32 @@ def _no_photos_ask(brief: CreativeBrief | None) -> _NoPhotosAsk | None:
 
 def _carries_no_photos(intent: ResolvedClipIntent, ask: _NoPhotosAsk) -> bool:
     """This ``exclude`` is the clip planner's copy of a typed "no photos" ask: its attribute stands
-    verbatim in one, or it is declared for one and nothing says it is another's. Words that stand
-    in another live ``select`` ask, and in no "no photos" one, are that ask's. Words that stand
-    nowhere may be any ask's that only words carry (not ``all_typed``)."""
+    verbatim in one or names only photos, or it is declared for one and nothing says it is
+    another's. Words that stand in another live ``select`` ask, and in no "no photos" one, are that
+    ask's. Words that stand nowhere may be any ask's that only words carry (not ``all_typed``)."""
+    from app.agents.clip_intent_planner import names_only_photos  # noqa: PLC0415
+
     here, elsewhere = ask.names(intent.attribute)
     if intent.requirement_id in ask.texts:
         return intent.requirement_id in ask.ids and (here or (ask.all_typed and not elsewhere))
-    return here and not elsewhere
+    return (here or names_only_photos(intent.attribute)) and not elsewhere
 
 
 def skips_settled_by_videos_only(
-    intents: Iterable[ResolvedClipIntent], brief: CreativeBrief | None, *, photo_ids: Set[str]
+    intents: Iterable[ResolvedClipIntent],
+    brief: CreativeBrief | None,
+    said: NoPhotosSentences,
+    *,
+    photo_ids: Set[str],
 ) -> frozenset[str]:
     """KRI-1936: ids of the exclusions a live typed "no photos" ask already carries out.
 
     The clip planner writes "don't use photos" as an ``exclude`` too, which matches no clip, or
     only photos. The typed ask takes every photo out by itself (``clip_scope`` and
     ``turn_visuals``), so asking which clips "photo" means has no answer. Two different
-    exclusions on it settle neither: one of them may be about something else.
+    exclusions on it settle neither: one of them may be about something else. So may a lone one
+    that matched nothing, when the ask holds a second skip: it must say the photos itself
+    (``NoPhotosSentences.about_photos``, KRI-1950).
     """
     ask = _no_photos_ask(brief)
     if ask is None:
@@ -248,6 +256,7 @@ def skips_settled_by_videos_only(
         intent.intent_id
         for intent in carried
         if all(assignment.media_id in photo_ids for assignment in intent.assignments)
+        and (intent.assignments or said.about_photos(intent.attribute, intent.source_quote))
     )
 
 
@@ -257,101 +266,96 @@ def _phrase(value: object) -> str:
     return f" {' '.join(words)} " if words else ""
 
 
-def _no_photos_sentences(
-    brief: CreativeBrief, recorded: Iterable[BriefRequirement], messages: Mapping[str | None, str]
-) -> Callable[[str | None], bool]:
-    """Whether a sentence of the creator's is a recorded "no photos" ask and nothing else.
+@dataclass(frozen=True)
+class NoPhotosSentences:
+    """What the creator said that is a "no photos" ask and nothing else (KRI-1950)."""
 
-    It stands in the ask as saved, and in no other live ``select`` ask. Or, as a saved ask is
-    often worded anew, it is the whole message that recorded it, when that message is one clause
-    and recorded nothing else. An ask taken back counts: its old sentence has nothing left to do.
+    asks: frozenset[str] = frozenset()
+    others: tuple[str, ...] = ()
+
+    def holding(self, said: str | None) -> list[str]:
+        """The sentences these words stand in."""
+        words = _phrase(said)
+        return [ask for ask in self.asks if words and words in ask]
+
+    def about_photos(self, attribute: str, quote: str | None) -> bool:
+        """The planner's row says the photos: its label names nothing else (and it quotes no other
+        live ask), or the label or the quote stands in such a sentence and the label (the quote,
+        with none) is its photo part.
+
+        Not enough on its own is that the row belongs to the ask or is the only one: one saved ask
+        may hold two skips ("no photos, and leave out the stadium video"), and a link may be wrong.
+        """
+        from app.agents.clip_intent_planner import (  # noqa: PLC0415
+            is_photo_part,
+            names_only_photos,
+        )
+
+        if names_only_photos(attribute):
+            words = _phrase(quote)
+            elsewhere = bool(words) and any(words in text for text in self.others)
+            return bool(self.holding(quote)) or not elsewhere
+        return any(
+            is_photo_part(attribute or quote or "", ask)
+            for said in (attribute, quote)
+            for ask in self.holding(said)
+        )
+
+
+def no_photos_sentences(
+    brief: CreativeBrief | None,
+    recorded: Iterable[BriefRequirement],
+    messages: Mapping[str | None, str],
+) -> NoPhotosSentences:
+    """The saved "no photos" asks, and the messages that recorded one and nothing else, as a saved
+    ask is often worded anew. Only those that say one thing.
+
+    ``recorded``: every ask as the turns recorded it, a later change keeps no trace in ``brief``.
+    ``messages``: what the creator said in each turn. None is this turn in both. An ask taken back
+    counts: its old sentence has nothing left to do.
     """
-    from app.agents.clip_intent_planner import is_one_clause  # noqa: PLC0415
+    from app.agents.clip_intent_planner import says_one_thing  # noqa: PLC0415
 
+    live = brief.live() if brief is not None else []
     by_turn: dict[str | None, list[BriefRequirement]] = {}
     for req in recorded:
         by_turn.setdefault(req.source_turn_id, []).append(req)
-    asks = [req for reqs in by_turn.values() for req in reqs if only_video_ask(req)]
-    said = {_phrase(req.text()) for req in (*asks, *brief.live()) if only_video_ask(req)}
-    whole = {
-        _phrase(messages.get(turn))
-        for turn, reqs in by_turn.items()
-        if all(only_video_ask(req) for req in reqs) and is_one_clause(messages.get(turn, ""))
-    }
-    others = [
-        _phrase(req.text())
-        for req in brief.live()
-        if req.kind == "select" and not only_video_ask(req)
+    asks = [req.text() for reqs in (*by_turn.values(), live) for req in reqs if only_video_ask(req)]
+    asks += [
+        messages.get(turn, "") for turn, reqs in by_turn.items() if all(map(only_video_ask, reqs))
     ]
-
-    def holds(sentence: str | None) -> bool:
-        words = _phrase(sentence)
-        return (
-            bool(words)
-            and (words in whole or any(words in text for text in said))
-            and not any(words in text for text in others)
-        )
-
-    return holds
+    return NoPhotosSentences(
+        asks=frozenset(_phrase(text) for text in asks if says_one_thing(text)),
+        others=tuple(
+            _phrase(req.text()) for req in live if req.kind == "select" and not only_video_ask(req)
+        ),
+    )
 
 
 def dropped_skips_settled_by_videos_only(
     rows: Iterable[DroppedExclusion],
-    intents: Iterable[ResolvedClipIntent],
     brief: CreativeBrief | None,
+    said: NoPhotosSentences,
     *,
-    recorded: Iterable[BriefRequirement],
-    messages: Mapping[str | None, str],
+    newest: str,
 ) -> int:
     """KRI-1950: how many skips the planner's parser threw out a typed "no photos" ask carries out.
 
     The photos are out of the plan, so "I couldn't tell which clips you asked me to leave out" is
-    false for them. The words of such a row are often not the creator's ("photos" for "fotoğraf
-    kullanma"), so the creator's sentence it quotes decides. ``recorded``: every ask as the turns
-    recorded it, a later change keeps no trace in ``brief``. ``messages``: what the creator said
-    in each turn. None is this turn in both.
-
-    A row with no such sentence is only taken for the photos when it is the one skip on the ask,
-    as in ``skips_settled_by_videos_only``, and when its words stand in the ask, or nothing live
-    rests on words alone and the newest message is the ask or the planner declares it.
+    false for them. A row that does not say the photos itself is always reported. Once the ask is
+    taken back, only a row that quotes an older sentence is settled, not one the creator says now
+    (``newest``).
     """
-    if brief is None:
-        return 0
-    ask = _no_photos_ask(brief)
-    said = _no_photos_sentences(brief, recorded, messages)
-    newest = messages.get(None)
+    live = brief.live() if brief is not None else []
+    others = {req.id for req in live if req.kind == "select" and not only_video_ask(req)}
+    stands = holds_no_photos(brief)
 
-    def quotes_it(row: DroppedExclusion) -> bool:
-        if not said(row.source_quote):
+    def settled(row: DroppedExclusion) -> bool:
+        if row.requirement_id in others or not said.about_photos(row.attribute, row.source_quote):
             return False
-        if ask is None:  # taken back, unless the creator says it again right now
-            return _phrase(row.source_quote) not in _phrase(newest)
-        here, elsewhere = ask.names(row.attribute)
-        return here or not elsewhere
+        return stands or _phrase(row.source_quote) not in _phrase(newest)
 
-    def likely(row: DroppedExclusion) -> bool:
-        if ask is None:
-            return False
-        here, elsewhere = ask.names(row.attribute)
-        declared = row.requirement_id in ask.ids
-        if here:
-            return declared or not elsewhere
-        if elsewhere or row.source_quote:
-            return False
-        return ask.all_typed and (declared or said(newest))
-
-    others = {req.id for req in brief.live() if req.kind == "select" and not only_video_ask(req)}
-    own = [row for row in rows if row.requirement_id not in others]
-    quoted = [row for row in own if quotes_it(row)]
-    maybe = [row for row in own if row not in quoted and likely(row)]
-    skips = {_text_key(row.attribute or row.source_quote) for row in (*quoted, *maybe)}
-    if ask is not None:
-        skips |= {
-            _text_key(intent.attribute)
-            for intent in intents
-            if intent.op == "exclude" and _carries_no_photos(intent, ask)
-        }
-    return len(quoted) + (len(maybe) if len(skips) == 1 else 0)
+    return sum(settled(row) for row in rows)
 
 
 def exclusion_facts(
@@ -445,6 +449,7 @@ __all__ = [
     "ONLY_KIND_FACT",
     "SELECTED_MEDIA_FACT",
     "ExclusionFact",
+    "NoPhotosSentences",
     "SelectionAuthor",
     "chosen_clips_on",
     "chosen_video_ids",
@@ -453,6 +458,7 @@ __all__ = [
     "holds_no_photos",
     "include_photo_ask",
     "names_chosen_videos",
+    "no_photos_sentences",
     "only_video_ask",
     "selection_author",
     "skips_settled_by_videos_only",

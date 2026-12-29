@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import unicodedata
 from functools import lru_cache
@@ -22,11 +23,13 @@ from app.schemas.clip_intents import (
     CREATOR_CAPTION_MAX_CHARS,
     CREATOR_LABEL_STORAGE_MAX,
     INTENT_ID_MAX_CHARS,
+    LABEL_JOINERS,
     MAX_CLIP_INTENTS,
     ClipIntent,
     ClipIntentOp,
     DroppedExclusion,
 )
+from app.schemas.edit_proposal import PHOTO_NOUNS
 from app.services.order_mode import key_order_mode
 from app.text_fold import loose_case
 
@@ -940,9 +943,50 @@ _TR_IMPERATIVES = frozenset(
 )
 
 
-def is_one_clause(text: str) -> bool:
-    """No punctuation or joining word splits ``text``, so it says one thing."""
-    return len(_clauses(text, _EN_JOINERS | _TR_JOINERS)) == 1
+def says_one_thing(text: str) -> bool:
+    """Nothing parts ``text`` in two: no mark, no joining word, and no second "leave this out".
+
+    A line break is a space by the time it is read, so the verbs decide there: a Turkish one ends
+    its sentence, an English one starts it. When in doubt it says more than one.
+    """
+    text = _norm(text).casefold()
+    words = list(_WORDS.finditer(text))
+    gaps = [text[one.end() : two.start()] for one, two in zip(words, words[1:], strict=False)]
+    if any(gap.strip() and gap not in ("'", "-") for gap in gaps):
+        return False
+    if len(_clauses(text, _EN_JOINERS | _TR_JOINERS | LABEL_JOINERS)) != 1:
+        return False
+    if any(_EXCLUSION_ASK_TR.search(text[: word.end()]) for word in words[:-1]):
+        return False
+    asked = ((word.start(), _EXCLUSION_ASK.match(text[word.start() :])) for word in words)
+    # "please skip" and "skip" are the same ask: they end on the same words.
+    return len({at + ask.end() for at, ask in asked if ask}) <= 1
+
+
+def _names_a_photo(word: str) -> bool:
+    return word in PHOTO_NOUNS or word.removesuffix("s") in PHOTO_NOUNS
+
+
+def names_only_photos(label: str) -> bool:
+    """Every word of ``label`` is a photo noun ("photos", "still pictures", "fotoğraf")."""
+    words = _fold_words(label)
+    return bool(words) and all(_names_a_photo(word) for word in words)
+
+
+def is_photo_part(words: str, sentence: str) -> bool:
+    """``words`` say what ``sentence``, a "no photos" ask, leaves out: each is a photo noun or
+    stands in it, whatever its ending ("fotoğraf kullanımı", "Fotoğraf kullanma"). When the
+    sentence has a photo noun, so do they: the rest of it may be a second ask."""
+    own, said = _content_words(words), _fold_words(sentence)
+
+    def photos(among: list[str]) -> bool:
+        return any(_same_stem(noun, word) for noun in PHOTO_NOUNS for word in among)
+
+    return (
+        bool(own)
+        and all(_names_a_photo(word) or any(_same_root(word, o) for o in said) for word in own)
+        and (photos(own) or not photos(said))
+    )
 
 
 def _ends_in_tr_verb(words: list[str]) -> bool:
@@ -1011,6 +1055,11 @@ def _same_stem(want: str, have: str) -> bool:
         and len(have) > len(want)
         and have.startswith(want[:-1] + soft)
     )
+
+
+def _same_root(one: str, other: str) -> bool:
+    """``_same_stem``, or two forms of one longer word ("kullanımı" / "kullanma")."""
+    return _same_stem(one, other) or len(os.path.commonprefix([one, other])) >= 5
 
 
 def _exclusion_governs(attribute: str, quote: str) -> bool:
