@@ -267,10 +267,44 @@ def record(
 
 
 def with_record(state: dict[str, Any] | None, ask: dict[str, Any]) -> dict[str, Any]:
-    kept = {**((state or {}).get(STATE_KEY) or {}), ask["ask_id"]: ask}
+    previous = (state or {}).get(STATE_KEY) or {}
+    kept_ask = previous.get(ask["ask_id"])
+    if isinstance(kept_ask, dict) and kept_ask.get("order"):
+        stored = {**ask, "order": kept_ask["order"]}
+    else:
+        nxt = (
+            max(
+                (int(row.get("order") or 0) for row in previous.values() if isinstance(row, dict)),
+                default=0,
+            )
+            + 1
+        )
+        stored = {**ask, "order": nxt}
+    kept = {**previous, ask["ask_id"]: stored}
     for old in list(kept)[: max(0, len(kept) - MAX_KEPT)]:
         kept.pop(old)
     return {**(state or {}), STATE_KEY: kept}
+
+
+def _order(ask: dict[str, Any]) -> int:
+    try:
+        return int(ask.get("order") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _newer_over(edit: Editable, replaced: set[str], ask: dict[str, Any]) -> bool:
+    """True when a ``visual-`` block over the clip belongs to a later ask, or to an ask we no
+    longer have. An older ask must not replace it (row 9)."""
+    mine = _order(ask)
+    kept = (edit.thread.state or {}).get(STATE_KEY) or {}
+    for row_id in replaced:
+        if not str(row_id).startswith(_BLOCK):
+            continue
+        other = kept.get(str(row_id)[len(_BLOCK) :])
+        if not isinstance(other, dict) or _order(other) > mine:
+            return True
+    return False
 
 
 def _ask(edit: Editable, item_id: uuid.UUID, ask_id: uuid.UUID) -> dict[str, Any]:
@@ -325,7 +359,9 @@ def make(
     place = seat(edit, base.projected, ask["slot_id"], kind)
     if place.footage != ask["footage"]:
         raise AskRefused("ask_clip_gone")
-    _in_the_way(edit, base, place)
+    over = {row["id"] for row in _in_the_way(edit, base, place)}
+    if _newer_over(edit, over, ask):
+        raise AskRefused("ask_no_room")
     if _price(place, kind) > estimate_usd:
         raise AskRefused("ask_changed")
     seconds, ratio = _seconds(place, kind), _RATIO[place.canvas]
@@ -417,7 +453,7 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
     take, code = tried[-1] if tried else None, None
     if take is not None and _state(take) == "ready" and not take.request_metadata.get("placed"):
         try:
-            place(db, owner_id, item_id, ask_id, by_itself=True)
+            place(db, owner_id, item_id, ask_id)
         except AskRefused as exc:
             db.rollback()
             code = exc.code
@@ -447,16 +483,9 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
     }
 
 
-def place(
-    db: Session,
-    owner_id: uuid.UUID,
-    item_id: uuid.UUID,
-    ask_id: uuid.UUID,
-    *,
-    by_itself: bool = False,
-) -> None:
-    """The finished clip over its clip, in one draft revision that Undo takes back. ``by_itself``:
-    nobody tapped, so it never takes the place of a change she ordered later (row 9)."""
+def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID) -> None:
+    """The finished clip over its clip, in one draft revision that Undo takes back. An ask older
+    than the ``visual-`` block already over that clip is refused (row 9)."""
     edit = _open(db, owner_id, item_id, lock=False)
     tried = _takes(db, owner_id, item_id, ask_id)
     if not tried or _state(tried[-1]) != "ready":
@@ -484,12 +513,8 @@ def place(
         raise AskRefused("ask_clip_gone")
     facts = take.request_metadata[_FACTS]
     replaced = {row["id"] for row in _in_the_way(edit, base, now)}
-    if by_itself and any(
-        _ordered_later(db, owner_id, item_id, row_id, take) for row_id in replaced
-    ):
-        take.request_metadata = {**take.request_metadata, "placed": True}
-        db.commit()
-        return
+    if _newer_over(edit, replaced, ask):
+        raise AskRefused("ask_no_room")
     if binding is not None:
         played = scene_clips.length_receipt(edit, base.projected, now.start_s, binding)
         edit = scene_placement._admitted(edit, binding, played)
@@ -506,18 +531,6 @@ def place(
     payload = intro._with_lanes(edit, base, **lanes)
     take.request_metadata = {**take.request_metadata, "placed": True}
     _write(db, edit, head, payload, en="Changed a clip with AI", tr="Bir klip YZ ile değiştirildi")
-
-
-def _ordered_later(
-    db: Session,
-    owner_id: uuid.UUID,
-    item_id: uuid.UUID,
-    row_id: str,
-    take: GeneratedMediaOperation,
-) -> bool:
-    """Was the change that ``row_id`` shows bought after ``take``?"""
-    shown = _takes(db, owner_id, item_id, uuid.UUID(row_id.removeprefix(_BLOCK)))
-    return bool(shown) and shown[-1].created_at > take.created_at
 
 
 def remove(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID) -> None:

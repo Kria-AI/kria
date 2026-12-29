@@ -274,6 +274,8 @@ def test_9_a_second_wish_for_the_clip_takes_the_place_of_the_first(world, chat):
 
 
 def test_9_an_older_change_that_finishes_late_does_not_replace_the_newer_one(world, chat):
+    """A is ordered before B. Both are bought, B finishes and is placed first, then A finishes.
+    Reading A must not place A or remove B (row 9)."""
     [older] = asked(world, chat, SNOW)
     [newer] = asked(world, chat, {**SNOW, "request": "Make it rain", "prompt": "Rain."})
     ok(tap(world, older))
@@ -281,13 +283,37 @@ def test_9_an_older_change_that_finishes_late_does_not_replace_the_newer_one(wor
     world.work()
     phone.posters(world)
     assert ok(call(world, newer))["state"] == "placed"  # the newer one is read first
-    assert ok(call(world, older))["state"] == "removed"
+    late = ok(call(world, older))
+    assert late["state"] != "placed"
+    assert late["code"] == "ask_no_room"
+    assert ok(call(world, newer))["state"] == "placed"
+    assert refused(call(world, older, "/place", "POST")) == "ask_no_room"
     assert ok(call(world, newer))["state"] == "placed"
     ok(call(world, newer, method="DELETE"))
-    assert ok(call(world, older))["state"] == "removed"  # it never comes back by itself
-    assert ok(call(world, older, "/place", "POST"))["state"] == "placed"  # her own tap may
-    ok(call(world, newer, "/place", "POST"))
     assert ok(call(world, older, "/place", "POST"))["state"] == "placed"
+    ok(call(world, newer, "/place", "POST"))
+    assert ok(call(world, newer))["state"] == "placed"
+    assert refused(call(world, older, "/place", "POST")) == "ask_no_room"
+    assert ok(call(world, newer))["state"] == "placed"
+    assert len(generated(save(world))) == 1
+
+
+def test_9_an_older_ask_bought_after_the_newer_one_still_does_not_replace_it(world, chat):
+    """Ask order, not buy order: A is asked first, B second, but B is tapped first. B is placed,
+    then A finishes. Reading A must leave B over the clip (row 9)."""
+    [older] = asked(world, chat, SNOW)
+    [newer] = asked(world, chat, {**SNOW, "request": "Make it rain", "prompt": "Rain."})
+    ok(tap(world, newer))
+    ok(tap(world, older))
+    world.work()
+    phone.posters(world)
+    assert ok(call(world, newer))["state"] == "placed"
+    late = ok(call(world, older))
+    assert late["state"] != "placed"
+    assert late["code"] == "ask_no_room"
+    assert ok(call(world, newer))["state"] == "placed"
+    assert refused(call(world, older, "/place", "POST")) == "ask_no_room"
+    assert ok(call(world, newer))["state"] == "placed"
     assert len(generated(save(world))) == 1
 
 
