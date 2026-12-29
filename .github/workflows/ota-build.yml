@@ -21,6 +21,14 @@ on:
         default: false
   issue_comment:
     types: [created]
+  pull_request:
+    paths:
+      - .github/workflows/ota-build.yml
+      - scripts/ios/archive-ota.sh
+      - scripts/ios/ota-export-options.plist
+      - scripts/ios/ota_publish.py
+      - scripts/ios/ota_request.py
+      - scripts/ios/tests/test_ota_builds.py
 
 permissions:
   contents: read
@@ -35,6 +43,7 @@ jobs:
   authorize:
     if: >
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
       (
         github.event_name == 'issue_comment' &&
         github.event.issue.pull_request &&
@@ -67,6 +76,7 @@ jobs:
           COMMENT_BODY: ${{ github.event.comment.body }}
           COMMENT_USER: ${{ github.event.comment.user.login }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           allowed=false
@@ -89,7 +99,13 @@ jobs:
             pr_number="$number"
           }
 
-          if [ "$EVENT_NAME" = "issue_comment" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            # Prove the archive step on OTA workflow changes. Signing and
+            # hosting stay off; this path never reads repository secrets.
+            sha="$PR_HEAD_SHA"
+            dry_run=true
+            allowed=true
+          elif [ "$EVENT_NAME" = "issue_comment" ]; then
             parsed="$(python3 scripts/ios/ota_request.py parse-comment "$COMMENT_BODY" || true)"
             if ! printf '%s' "$parsed" | python3 -c 'import json,sys; raise SystemExit(0 if json.load(sys.stdin).get("ota") else 1)'; then
               echo "allowed=false" >> "$GITHUB_OUTPUT"

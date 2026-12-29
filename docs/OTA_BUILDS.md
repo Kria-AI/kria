@@ -166,6 +166,10 @@ Actions → **ota-build** → Run workflow, set `dry_run` to true. The Mac archi
 Release with signing disabled and skips hosting. Use this to prove the archive
 step before the ad-hoc profile and bucket exist.
 
+A pull request that changes the OTA workflow or its scripts also starts that
+same unsigned archive automatically. Signed installs still require
+`workflow_dispatch` or `/ota`.
+
 Offline checks that do not need a Mac:
 
 ```bash

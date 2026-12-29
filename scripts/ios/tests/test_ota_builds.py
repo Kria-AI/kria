@@ -170,12 +170,14 @@ class OtaWorkflowPolicyTests(unittest.TestCase):
     def test_workflow_is_dispatch_and_member_comment_only(self):
         self.assertIn("workflow_dispatch:", self.workflow)
         self.assertIn("issue_comment:", self.workflow)
+        self.assertIn("pull_request:", self.workflow)
         self.assertIn("startsWith(github.event.comment.body, '/ota')", self.workflow)
         self.assertIn("check-permission", self.workflow)
         self.assertIn("refuse fork pull requests", self.workflow)
         self.assertIn("runs-on: macos-15", self.workflow)
         self.assertIn("maxim-lobanov/setup-xcode@v1", self.workflow)
         self.assertIn("ios-build-v2-", self.workflow)
+        self.assertIn('dry_run=true', self.workflow)
 
     def test_workflow_does_not_touch_testflight(self):
         self.assertNotIn("ota-build", self.testflight)
