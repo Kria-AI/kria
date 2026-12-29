@@ -65,6 +65,12 @@ Asked in the second review of the PR (Tadic, #prs, 2026-12-29), written before t
 24. The row's label is "videos" and it quotes the photo half: it is not about the photos.
 25. "No photos" was saved in other words, in a message with another wish, and taken back: the row
     that quotes that message says that Kria could not tell.
+Found by rereading the fix for 19 to 25, written before their fix:
+26. The other clip only starts like a photo word: the photographer ("fotoğrafçı"), a photobooth.
+27. One verb leaves out a list with no mark in it (a line break is a space by the time it is read),
+    the photos last or a clip with a photo in it: the row about the other one goes silent.
+28. A mark, a joining word or a second verb parts the ask in two, and the row that says "photos"
+    quotes the other half, which another saved ask holds too: it goes silent.
 """
 
 from __future__ import annotations
@@ -701,11 +707,12 @@ async def test_a_clip_with_a_photo_in_an_ask_the_code_cannot_read_is_said(
         ("videolar", "Don't use photos"),
         (None, "leave out"),
         (None, ", leave out"),
+        (None, "leave out the"),
     ],
 )
 async def test_a_row_that_does_not_say_the_photos_is_said(monkeypatch, label, quote, link) -> None:
     """Failure mode 24."""
-    message = "Don't use photos, and leave out the videos from the stadium"
+    message = "Don't use photos , leave out the videos from the stadium"
     chat = _chat(monkeypatch)
     recorded = _extracted({**RECORDED, "description": message})
     reply = await _say(chat, message, recorded, _row(label, quote, link))
@@ -743,3 +750,76 @@ async def test_the_photos_in_the_creators_words_are_not_asked_about(
     recorded = _extracted({**RECORDED, "description": ask})
     _assert_planned_without_photos(chat, await _say(chat, ask, recorded, row))
     _assert_planned_without_photos(chat, await _say(chat, REMAKE, _extracted(fresh=True), row))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize("quoted", ["own-half", "whole"])
+@pytest.mark.parametrize("labelled", [True, False], ids=["labelled", "no-label"])
+@pytest.mark.parametrize("saved", ["together", "photos-only"])
+@pytest.mark.parametrize(
+    ("photos", "half", "label"),
+    [
+        (ASK, "fotoğrafçıyı çıkar", "fotoğrafçıyı"),
+        (ASK, "fotoğrafçıyı kullanma", "fotoğrafçı"),
+        ("Don't use photos", "skip photographer", "photographer"),
+        ("Don't use pictures", "skip photobooth", "photobooth"),
+        ("Keine Fotos", "keine Fotowand", "Fotowand"),
+    ],
+    ids=["photographer-tr", "photographer-tr-stem", "photographer", "photobooth", "german"],
+)
+@pytest.mark.parametrize("between", [", ", " "], ids=["comma", "line-break"])
+async def test_a_clip_whose_name_starts_like_a_photo_word_is_said(
+    monkeypatch, between, photos, half, label, saved, labelled, quoted, link
+) -> None:
+    """Failure mode 26."""
+    message = f"{photos}{between}{half}"
+    chat = _chat(monkeypatch)
+    row = _row(label if labelled else None, half if quoted == "own-half" else message, link)
+    recorded = {**RECORDED, "description": message if saved == "together" else photos}
+    reply = await _say(chat, message, _extracted(recorded), row)
+    _assert_said(chat, reply, label if labelled else "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize(
+    ("message", "label", "quote"),
+    [
+        ("Leave out photos photo wall clip", "photo wall", "photo wall clip"),
+        ("Leave out photos photo wall clip", "photo wall", None),
+        ("Leave out photos photo wall clip", None, None),
+        ("Don't use stadium video photos", "stadium video", None),
+        ("Don't use stadium video photos", None, None),
+        ("Don't use stadium, photos", "stadium photos", None),
+        ("Don't use stadium/photos", "stadium photos", None),
+        ("Leave the stadium video out and leave out photos", None, None),
+        ("Stadyum videosunu fotoğrafları kullanma", None, None),
+    ],
+)
+async def test_a_list_behind_one_verb_is_said(monkeypatch, message, label, quote, link) -> None:
+    """Failure mode 27."""
+    chat = _chat(monkeypatch)
+    row = _row(label, quote or message, link)
+    reply = await _say(chat, message, _extracted({**RECORDED, "description": message}), row)
+    _assert_said(chat, reply, label or "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("ask", "half"),
+    [
+        ("Leave out photos / the photo wall clip", "the photo wall clip"),
+        ("Leave out photos plus the photo wall clip", "the photo wall clip"),
+        ("Leave out photos und the photo wall clip", "the photo wall clip"),
+        ("Don't use photos skip the photo wall clip", "skip the photo wall clip"),
+        (f"{ASK} {WALL}", WALL),
+    ],
+    ids=["mark", "joining-word", "other-joining-word", "verb", "turkish-verb"],
+)
+async def test_a_photos_row_that_quotes_the_other_half_is_said(monkeypatch, ask, half) -> None:
+    """Failure mode 28."""
+    other = {"operation": "add", "kind": "select", "scope": "global", "description": half}
+    chat = _chat(monkeypatch)
+    recorded = _extracted({**RECORDED, "description": ask}, other)
+    _assert_said(chat, await _say(chat, ask, recorded, _row("photos", half)), "photos")

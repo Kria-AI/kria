@@ -461,11 +461,12 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   parser threw out (`exclusion_dropped`) is not reported as left undone either
   (`dropped_skips_settled_by_videos_only`, KRI-1950). A row that matched no clip must say the photos
   itself for that (`NoPhotosSentences.about_photos`): its words are photo words and nothing else, or
-  photo words plus words of an ask the code can read as one skip ("any photos"). Everything else is
-  asked about or reported. Its link to the ask, standing in it, or being the only row proves nothing:
-  one saved ask may hold a second skip ("no photos, and leave out the stadium video"), in any
-  language. So a photo ask whose photo word the code does not know ("Keine Bilder verwenden") may
-  still get the notice; that is on purpose. "Use all these clips" does not
+  they repeat all that a "no photos" ask the code can read leaves out ("any photos" in "Don't use
+  any photos"). Everything else is asked about or reported, a clip whose name only starts like a
+  photo word ("photo wall", "fotoğrafçı") with it. Its link to the ask, standing in it, or being
+  the only row proves nothing: one saved ask may hold a second skip ("no photos, and leave out the
+  stadium video"), in any language. So a photo ask whose photo word the code does not know ("Keine
+  Bilder verwenden") may still get the notice; that is on purpose. "Use all these clips" does not
   count the ruled-out photos as left out, and its receipt says they are out. Pins:
   `tests/kria/test_kri1936_no_photos_remake_postgres.py`,
   `tests/kria/test_kri1950_dropped_photo_skip_postgres.py`.

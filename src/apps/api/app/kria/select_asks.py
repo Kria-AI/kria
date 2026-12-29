@@ -270,44 +270,42 @@ def _phrase(value: object) -> str:
 class NoPhotosSentences:
     """What the creator said when asking for "no photos" (KRI-1950)."""
 
-    asks: frozenset[str] = frozenset()
-    # The ones that ask it and nothing else, in words the code can read.
-    alone: frozenset[str] = frozenset()
+    asks: tuple[str, ...] = ()
     # The other live "which clips" asks.
     others: tuple[str, ...] = ()
 
     def asked(self, said: str | None) -> bool:
         """These words stand in a "no photos" ask, whatever else it says."""
         words = _phrase(said)
-        return bool(words) and any(words in ask for ask in self.asks)
+        return bool(words) and any(words in _phrase(ask) for ask in self.asks)
+
+    def _photos(self, label: str) -> bool:
+        from app.agents.clip_intent_planner import (  # noqa: PLC0415
+            is_the_photos_of,
+            names_only_photos,
+        )
+
+        return names_only_photos(label) or any(is_the_photos_of(label, ask) for ask in self.asks)
 
     def about_photos(self, attribute: str, quote: str | None) -> bool:
         """The planner's row itself says the photos and nothing else.
 
-        Its label names only photos (or, with no label, its quote skips only photos) and it quotes
-        no other live ask; or its label names photos in the words of an ask that is that alone.
+        Its label (or, with no label, what its quote leaves out) is only photo words, or repeats
+        all that a "no photos" ask leaves out. And it does not quote another live ask, unless that
+        quote says the photos too.
 
         Any other row is not known to be about them, and is asked about or reported. That it
         belongs to the ask, stands in it or is the only row proves nothing: one saved ask may hold
         two skips ("no photos, and leave out the stadium video"), in any language, and a link may
         be wrong.
         """
-        from app.agents.clip_intent_planner import (  # noqa: PLC0415
-            is_photo_part,
-            names_only_photos,
-            skips_only_photos,
-        )
+        from app.agents.clip_intent_planner import left_out  # noqa: PLC0415
 
-        words = _phrase(quote)
-        if names_only_photos(attribute) or (not attribute and skips_only_photos(quote or "")):
-            elsewhere = bool(words) and any(words in text for text in self.others)
-            return not elsewhere or any(words in ask for ask in self.alone)
-        return any(
-            is_photo_part(attribute, ask)
-            for said in (_phrase(attribute), words)
-            for ask in self.alone
-            if said and said in ask
-        )
+        words, quoted = _phrase(quote), left_out(quote or "")
+        if words and any(words in _phrase(ask) for ask in self.others):
+            if not self._photos(quoted):
+                return False
+        return self._photos(attribute or quoted)
 
 
 def no_photos_sentences(
@@ -316,35 +314,20 @@ def no_photos_sentences(
     messages: Mapping[str | None, str],
 ) -> NoPhotosSentences:
     """The saved "no photos" asks, and the messages that recorded one, as a saved ask is often
-    worded anew. A message that recorded another ask too does not ask for that alone.
+    worded anew.
 
     ``recorded``: every ask as the turns recorded it, a later change keeps no trace in ``brief``.
     ``messages``: what the creator said in each turn. None is this turn in both. An ask taken back
     counts: its old sentence has nothing left to do.
     """
-    from app.agents.clip_intent_planner import is_one_skip  # noqa: PLC0415
-
     live = brief.live() if brief is not None else []
-    by_turn: dict[str | None, list[BriefRequirement]] = {}
-    for req in recorded:
-        by_turn.setdefault(req.source_turn_id, []).append(req)
-    texts = [
-        req.text() for reqs in (*by_turn.values(), live) for req in reqs if only_video_ask(req)
-    ]
-    said = {
-        turn: messages.get(turn, "")
-        for turn, reqs in by_turn.items()
-        if any(map(only_video_ask, reqs))
-    }
-    alone = [
-        *texts,
-        *(text for turn, text in said.items() if all(map(only_video_ask, by_turn[turn]))),
-    ]
+    saved = [req for req in recorded if only_video_ask(req)]
+    texts = (req.text() for req in (*saved, *live) if only_video_ask(req))
+    said = (messages.get(req.source_turn_id, "") for req in saved)
     return NoPhotosSentences(
-        asks=frozenset(map(_phrase, (*texts, *said.values()))),
-        alone=frozenset(_phrase(text) for text in alone if is_one_skip(text)),
+        asks=tuple(dict.fromkeys((*texts, *said))),
         others=tuple(
-            _phrase(req.text()) for req in live if req.kind == "select" and not only_video_ask(req)
+            req.text() for req in live if req.kind == "select" and not only_video_ask(req)
         ),
     )
 

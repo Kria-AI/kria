@@ -23,7 +23,6 @@ from app.schemas.clip_intents import (
     CREATOR_CAPTION_MAX_CHARS,
     CREATOR_LABEL_STORAGE_MAX,
     INTENT_ID_MAX_CHARS,
-    LABEL_JOINERS,
     MAX_CLIP_INTENTS,
     ClipIntent,
     ClipIntentOp,
@@ -943,30 +942,6 @@ _TR_IMPERATIVES = frozenset(
 )
 
 
-def is_one_skip(text: str) -> bool:
-    """``text`` is a "leave this out" the code can read, and nothing parts it in two: no mark, no
-    joining word, and no second such verb.
-
-    A line break is a space by the time it is read, so the verbs decide there: a Turkish one ends
-    its sentence, an English one starts it. Words with no verb it knows ("Keine Bilder kein
-    Stadionvideo") may hold two asks, so they are not one.
-    """
-    if not _is_exclusion_ask(text):
-        return False
-    text = _norm(text).casefold()
-    words = list(_WORDS.finditer(text))
-    gaps = [text[one.end() : two.start()] for one, two in zip(words, words[1:], strict=False)]
-    if any(gap.strip() and gap not in ("'", "-") for gap in gaps):
-        return False
-    if len(_clauses(text, _EN_JOINERS | _TR_JOINERS | LABEL_JOINERS)) != 1:
-        return False
-    if any(_EXCLUSION_ASK_TR.search(text[: word.end()]) for word in words[:-1]):
-        return False
-    asked = ((word.start(), _EXCLUSION_ASK.match(text[word.start() :])) for word in words)
-    # "please skip" and "skip" are the same ask: they end on the same words.
-    return len({at + ask.end() for at, ask in asked if ask}) <= 1
-
-
 def _names_a_photo(word: str) -> bool:
     return word in PHOTO_NOUNS or word.removesuffix("s") in PHOTO_NOUNS
 
@@ -984,26 +959,43 @@ def names_only_photos(label: str) -> bool:
     return bool(words) and all(_names_a_photo(word) for word in words)
 
 
-def skips_only_photos(quote: str) -> bool:
-    """``quote`` is photo nouns and one skip verb, not a word more ("Fotoğrafları kullanma")."""
-    words = _norm(quote).casefold().split()
-    rest = [word for word in words if not all(map(_photo_word, _fold_words(word) or [word]))]
+def _skip_parts(ask: str) -> tuple[list[str], list[str]]:
+    """(what ``ask`` leaves out, its verb), as written. The verb is the words without which it asks
+    to leave nothing out; there is none when the code cannot read the ask, or it asks twice."""
+    words = _norm(ask).casefold().split()
+    if not _is_exclusion_ask(" ".join(words)):
+        return [], []
+    verb = {
+        at
+        for at in range(len(words))
+        if not _is_exclusion_ask(" ".join(words[:at] + words[at + 1 :]))
+    }
+    if not verb:
+        return [], []
+    return [word for at, word in enumerate(words) if at not in verb], [words[at] for at in verb]
+
+
+def left_out(ask: str) -> str:
+    """What a "leave this out" the code can read leaves out ("Don't use my photos": "my photos")."""
+    return " ".join(_skip_parts(ask)[0])
+
+
+def is_the_photos_of(label: str, ask: str) -> bool:
+    """``label`` repeats all that ``ask``, a "no photos" ask, leaves out: the photo word as it is
+    there, with at most one word before it ("fotoğrafları", "any photos"). The ask's verb may be in
+    it too ("fotoğraf kullanımı" in "Fotoğraf kullanma").
+
+    So nothing else is in the ask, and "photo wall" or "photographer" is not the photos in it.
+    """
+    out, verb = _skip_parts(ask)
+    verbs = _fold_words(" ".join(verb))
+    said = [
+        word for word in _fold_words(label) if not any(_same_root(word, other) for other in verbs)
+    ]
     return (
-        len(rest) < len(words)
-        and _is_exclusion_ask(" ".join(rest))
-        # "leave the stadium out" is still an ask without "the stadium".
-        and not any(
-            _is_exclusion_ask(" ".join(rest[:at] + rest[at + 1 :])) for at in range(len(rest))
-        )
-    )
-
-
-def is_photo_part(label: str, ask: str) -> bool:
-    """``label`` names photos, and every other word of it stands in ``ask``, a "no photos" ask,
-    whatever its ending ("any photos", "fotoğraf kullanımı" in "Fotoğraf kullanma")."""
-    own, said = _content_words(label), _fold_words(ask)
-    return any(map(_photo_word, own)) and all(
-        _photo_word(word) or any(_same_root(word, other) for other in said) for word in own
+        _clauses(" ".join(out), frozenset()) == [said]
+        and len(said) == len(out) <= 2
+        and _photo_word(said[-1])
     )
 
 
