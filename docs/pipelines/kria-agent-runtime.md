@@ -1979,9 +1979,10 @@ from the render's `compose(candidate)` (unapproved research only; approved rows 
 
 **Known gaps.** Parts exist only where the plan ordered by them: a dragged order, a contract pin
 or an editorial plan leaves none, so text there is spread as before (with
-`STORY_PART_RESEARCH_ENABLED`, research still writes over the footage's own parts, below). The parts off the topic get
-sourced text only through their own search (below); without one they stay bare. No live writer
-run has been measured on a tagged snapshot.
+`STORY_PART_RESEARCH_ENABLED` or `CREATOR_WORDS_TEXT_ENABLED`, research still writes over the
+footage's own parts, below). The parts off the topic get sourced text only through their own
+search (below); without one they stay bare unless she answered the story question for them. No
+live writer run has been measured on a tagged snapshot.
 
 ### Sourced text for the other parts (`STORY_PART_RESEARCH_ENABLED`, KRI-1857, KRI-1859)
 
@@ -1990,9 +1991,11 @@ nothing about how I went to the Christmas market before the game"); on b165db1a,
 details about the pregame visits doesn't follow my instructions". Off by default until a live run.
 
 **Which parts.** Research reads `UnifiedMontagePlan.text_parts`: the story parts the order
-followed, else (switch on) `footage_parts`, the parts the footage was filmed in when another order
-plays (hers, a carried ledger order: b165db1a played her order, so it had no story parts and no
-part was ever searched). Footage parts never reorder anything and stay out of the plan's record.
+followed, else `footage_parts`, the parts the footage was filmed in when another order plays
+(hers, a carried ledger order: b165db1a played her order, so it had no story parts and no part
+was ever searched). Footage parts are kept when `STORY_PART_RESEARCH_ENABLED` or
+`CREATOR_WORDS_TEXT_ENABLED` is on. Footage parts never reorder anything and stay out of the
+plan's record.
 
 **What is searched.** On a split snapshot, `with_story_parts` gives each part off the topic a
 `query` (`part_search_query`): what its footage shows, in its city and month. What it shows is the
@@ -2088,6 +2091,78 @@ checks) replays the live run's recorded facts and writer answer, judged against 
 what each clip shows; its `--red-control` reproduces the live placements on the code before the
 fit. Stub writers prove what is searched, when, how long it waits and where the facts may go, not
 what a model writes.
+
+### Text that matches the footage (`CREATOR_WORDS_TEXT_ENABLED`, default off)
+
+Prod thread b165db1a (2026-12-19) showed what went wrong:
+- the hook "Champions League in Linz" sat over Salzburg;
+- goal lines sat over the airport and the Linz streets;
+- two lines quoted a misread sign ("LANDFRASSLER") as proof.
+
+Her message ("I first landed in Salzburg and took some of these pictures before going to Linz for
+the game") had written a clip-order ledger entry. The order therefore carried, the plan had no
+parts, and nothing above engaged. With the switch on, four things change.
+
+**Parts under her order.** The plan also keeps the footage's own parts (`footage_parts`, by
+capture time and place), labelled with her story answers. Research reads `plan.text_parts`, which
+is the order's parts, else the footage parts (the same parts when the order followed them). A
+played slot judged alone becomes its own row `u<n>`: a photo in no part, or (KRI-1871) an undated
+photo seated inside a part. It is on the topic when what it shows has a content word of the topic,
+so the airport does not inherit the stadium's match facts.
+
+**No writer hook over a part the facts are not about** (`off_topic_opening`). When any opening
+clip is off topic (`_window_part` sets the window's `topic_relevant` false), the writer is asked
+no hook and its caption budget is unchanged. Her story answer for that part opens the video when
+every opening clip is in her part and the answer fits the hook's characters (`creator_hook`);
+otherwise the opening stays bare. This reverses "name the occasion" over such an opening: an
+occasion line over the arrival does not describe the footage it sits over, and the facts hold
+nothing about that part (`STORY_PART_RESEARCH_ENABLED` stays off). A mixed opening, with the
+stadium beside Salzburg or Salzburg beside the stadium, stays bare: a match hook would sit over
+the off-topic clips, and her Salzburg words would sit over the stadium.
+
+**Her story answer as screen text.** Her answer to the story question for a part off the topic
+(`creator_label`) is shown there word for word.
+- `with_creator_words` adds it as an `add_text` row with `research.origin: "creator"` and no
+  sources, over the first run of the part's slots after the opening. Only a part that is off the
+  topic, not searched and answered qualifies.
+- Her typed messages are never parsed for it. Guessing which clause of a message is about which
+  part from its words is what the language policy rules out (agents/DECISIONS.md 2026-10-21,
+  `test_kri667_no_new_intent_regexes`). A message that already names the parts is not asked the
+  story question, so that thread gets no row of hers.
+- An answer `clean_label` may have cut (80 characters) is never shown. A row that would replace a
+  bar, cover speech or not fit is skipped, never cut.
+- Before she approves, her rows are listed in the draft reply's sourced section (behind
+  Details on the iPhone) as "From your message". They are not on the sources card
+  (`preview_payload`): a row without a source would switch the iPhone's fact pick off
+  (`ResearchSelection.swift`). They are not facts to select: they stay with a kept selection,
+  go with a waiver, and replay at render through `pinned_research_operations`. The iPhone's
+  citations skip them (no source).
+
+This reverses "her answers never become screen text" for parts the facts are not about.
+
+**A misread sign is no proof.** A `visual_quote` found in a window's description (subject,
+summary, setting, activity) passes as before. A quote found only in its on-screen text needs most
+of its words confirmed, in one of these places:
+- the description;
+- her request;
+- a cited fact;
+- the on-screen text of a second slot.
+
+"EUROPE" (two banners), "FENERBAHÇE LONDON" and "DomQuartier Salzburg" pass. "LANDFRASSLER" and
+"işlrımıelırvıeş" are sent back once with the reason, then dropped whenever no correction round
+can follow (`_misread_quote`): the last round, or a first round with fewer than 70 s left. One
+misread quote never fails the whole research. On a running guide (B1) that drop leaves the
+window bare; when no correction can follow, the research stays ready and notes that some clips
+have no sourced line. A quote of the description itself is still accepted, so footage without
+legible text can still be quoted.
+
+**Rollout.** `PreparedResearchText` is `extra="forbid"`. A pinned `origin: "creator"` row with
+empty sources and facts is unreadable by the previous release, so the switch stays off until
+every API and worker process runs this schema, then it is enabled with a fly secret.
+
+**Switch off:** no footage parts, no loose rows, no hook rule, no rows of hers and no quote check.
+Prompts and output are byte-identical. **Replay:** `fenerbahce-lask-words` (21 checks; checks 1 to
+3 are the red controls that reproduce the draft prod showed her).
 
 ### What happened in each part (`story_context` question, KRI-1816)
 
