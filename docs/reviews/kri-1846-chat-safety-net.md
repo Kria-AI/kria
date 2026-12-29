@@ -128,7 +128,7 @@ change's list and on main's as of `eba83e424`, side by side in one run, give the
 chat's own scroll calls is in them. It is the gap `kri-1780-chat-snap-back.md` names: a tall row more than 8 rows back is still
 lazy. The way up of FM49 can meet it too; it then pages on from there, within its 200 pages.
 
-**Room for the new screen tests in CI.** This change adds 24 screen tests to the creation group, and #2696 added two. Together
+**Room for the new screen tests in CI.** This change adds 18 screen tests to the creation group, and #2696 added two. Together
 the slowest of a PR's three Macs would have needed 9,054 s in the worst case, and its job ends at 9,000 s
 (`test_pr_ui_legs_finish_inside_their_job`). No test was dropped and no limit was raised:
 
