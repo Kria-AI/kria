@@ -43,12 +43,22 @@ import XCTest
         shot.lifetime = .keepAlways
         add(shot)
         app.buttons["visuals-manual-place"].tap()
+        // The picture opens to edit, and is on the timeline behind it.
+        XCTAssertTrue(app.buttons["native-editor-remove-visual"].waitForExistence(timeout: 15))
+        app.buttons["native-editor-visuals-done"].tap()
         let block = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'native-editor-timeline-visual_block-'")).firstMatch
-        XCTAssertTrue(block.waitForExistence(timeout: 15), "The picture is in the video")
+        XCTAssertTrue(block.waitForExistence(timeout: 5), "The picture is in the video")
+        XCTAssertEqual(Self.seconds(block.value), Self.seconds(chosen), accuracy: 0.11, "At the chosen time")
         let placed = XCTAttachment(screenshot: app.screenshot())
         placed.name = "Placed at \(chosen ?? "?")"
         placed.lifetime = .keepAlways
         add(placed)
+    }
+
+    /// "00:02.1 to 00:05.1" or "0:02.1": where it starts.
+    private static func seconds(_ value: Any?) -> Double {
+        let parts = ((value as? String)?.split(separator: " ").first ?? "").split(separator: ":").compactMap { Double($0) }
+        return parts.count == 2 ? parts[0] * 60 + parts[1] : .nan
     }
 
     private func savedPictures(_ locale: String = "en") {
