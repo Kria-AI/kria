@@ -40,7 +40,7 @@ message}`. `state` is `offered`, `making`, `ready`, `placed`, `removed` or `fail
 | 6 | The result plays longer than its clip and hides the next one | It covers the clip at most. A clip over 5 s is covered for its first 5 s, and the reply says so | `test_6_*` |
 | 7 | The original footage is lost | It stays under the result. Undo, `DELETE` and Save without it give the first video back | `test_7_*` |
 | 8 | She takes it out and the next read puts it back | It is placed by itself once only | `test_8_*` |
-| 9 | A second change of the same clip is refused, both play, or an older one that finishes late replaces it | The one ordered last stays. Placement refuses an ask older than the `visual-` block already over that clip (`ask_no_room`). That one is then not placed by itself again: once the later one is taken out, only her own tap puts it in | `test_9_*` |
+| 9 | A second change of the same clip is refused, both play, or an older one that finishes late replaces it | The one ordered last stays. Placement refuses an ask older than the `visual-` block already over that clip (`ask_no_room`). A refused automatic placement still counts as that one try, so taking the newer change out does not put the older one back | `test_9_*`, `test_7_9_*` |
 | 10 | It hides a picture she placed there herself | Refused before buying (`ask_no_room`) | `test_10_*` |
 | 11 | A photo, a sped-up clip, a tilted clip or a generated clip is asked about | Refused in the reply with the reason, no card | `test_11_*` |
 | 12 | An older app gets a card it cannot draw, or the switch is off | The chat model is not told about asks, and its prompt is byte-identical | `test_12_*` |

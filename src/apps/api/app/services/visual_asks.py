@@ -65,13 +65,6 @@ class AskRefused(ValueError):
         super().__init__(code)
 
 
-class _KeptOut(AskRefused):
-    """A change she ordered later is over the clip (row 9)."""
-
-    def __init__(self) -> None:
-        super().__init__("ask_no_room")
-
-
 def message(code: str) -> str:
     told = {
         "ask_not_found": lambda: say(
@@ -373,7 +366,7 @@ def make(
         raise AskRefused("ask_clip_gone")
     over = {row["id"] for row in _in_the_way(edit, base, place)}
     if _newer_over(edit, over, ask):
-        raise _KeptOut
+        raise AskRefused("ask_no_room")
     if _price(place, kind) > estimate_usd:
         raise AskRefused("ask_changed")
     seconds, ratio = _seconds(place, kind), _RATIO[place.canvas]
@@ -465,18 +458,10 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
     take, code = tried[-1] if tried else None, None
     if take is not None and _state(take) == "ready" and not take.request_metadata.get("placed"):
         try:
-            place(db, owner_id, item_id, ask_id)
+            place(db, owner_id, item_id, ask_id, by_itself=True)
         except AskRefused as exc:
             db.rollback()
             code = exc.code
-            if isinstance(exc, _KeptOut):
-                # Its turn is over: when the later one is taken out, her own footage comes back,
-                # and only her own tap puts this one in (rows 7 and 8).
-                late = db.get(
-                    GeneratedMediaOperation, take.id, populate_existing=True, with_for_update=True
-                )
-                late.request_metadata = {**late.request_metadata, "placed": True}
-                db.commit()
         edit = _open(db, owner_id, item_id, lock=False)
         take = db.get(GeneratedMediaOperation, take.id, populate_existing=True)
     base = _opened(db, edit)
@@ -503,9 +488,17 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
     }
 
 
-def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID) -> None:
+def place(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    ask_id: uuid.UUID,
+    *,
+    by_itself: bool = False,
+) -> None:
     """The finished clip over its clip, in one draft revision that Undo takes back. An ask older
-    than the ``visual-`` block already over that clip is refused (row 9)."""
+    than the ``visual-`` block already over that clip is refused (row 9). ``by_itself``: nobody
+    tapped, so a refusal for that reason still finishes automatic placement (rows 7 and 8)."""
     edit = _open(db, owner_id, item_id, lock=False)
     tried = _takes(db, owner_id, item_id, ask_id)
     if not tried or _state(tried[-1]) != "ready":
@@ -534,7 +527,11 @@ def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUI
     facts = take.request_metadata[_FACTS]
     replaced = {row["id"] for row in _in_the_way(edit, base, now)}
     if _newer_over(edit, replaced, ask):
-        raise _KeptOut
+        if by_itself:
+            take.request_metadata = {**take.request_metadata, "placed": True}
+            db.commit()
+            return
+        raise AskRefused("ask_no_room")
     if binding is not None:
         played = scene_clips.length_receipt(edit, base.projected, now.start_s, binding)
         edit = scene_placement._admitted(edit, binding, played)
