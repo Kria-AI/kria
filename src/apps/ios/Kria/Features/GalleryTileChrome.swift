@@ -41,7 +41,7 @@ struct GalleryTileChrome: ViewModifier {
                             .frame(minWidth: 24, minHeight: 24).padding(.horizontal, 2)
                             .background(KriaColor.ink, in: Capsule())
                     } else {
-                        Circle().fill(Color(red: 28 / 255, green: 30 / 255, blue: 27 / 255).opacity(0.42))
+                        Circle().fill(KriaColor.badgeScrim.opacity(0.42))
                             .overlay(Circle().stroke(KriaColor.paper, lineWidth: 1.5))
                             .frame(width: 22, height: 22)
                     }

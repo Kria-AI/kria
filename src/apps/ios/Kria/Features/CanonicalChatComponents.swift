@@ -779,6 +779,8 @@ struct FootageStage: View {
     /// the user chose.
     var failures: [UploadFailure] = []
     var dismissFailure: (UUID) -> Void = { _ in }
+    /// Retries the upload behind a failure that can be retried (`cause.isRetryable`).
+    var retryFailure: (UUID) -> Void = { _ in }
     /// Ready photos and videos in the PlanItemAsset Visuals pool.
     var visualCount = 0
 
@@ -864,6 +866,7 @@ struct FootageStage: View {
                         if !recentSelection.isEmpty, let addRecentClips {
                             Button(String(localized: "Add \(recentSelection.count) clips")) {
                                 addRecentClips(recentSelection)
+                                recentSelection = []
                             }
                             .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
                             .disabled(isBusy)
@@ -878,10 +881,11 @@ struct FootageStage: View {
             }
             if !failures.isEmpty {
                 // One notice, not one per file (KRI-211): a file that couldn't be sent never holds up the rest.
-                // Retry lives on the chat strip tiles, so this banner only explains and dismisses.
+                // Strip tiles retry a failed upload record. Intake failures with no record still need this Retry.
                 KriaNoticeCard(
                     tone: .failure, title: UploadFailureBanner.message(for: failures), message: UploadFailureBanner.detail(for: failures),
-                    action: nil,
+                    action: UploadFailureBanner.canRetry(failures)
+                        ? KriaNoticeAction(title: String(localized: "Retry")) { for failure in failures where failure.cause.isRetryable { retryFailure(failure.id) } } : nil,
                     link: KriaNoticeAction(title: String(localized: "Dismiss")) { failures.forEach { dismissFailure($0.id) } })
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("footage-upload-failures")

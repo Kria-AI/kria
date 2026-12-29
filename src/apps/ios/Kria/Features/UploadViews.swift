@@ -319,8 +319,13 @@ struct FootagePickerView: View {
         .onChange(of: preselectedIdentifiers) { _, _ in refreshShowablePreselected() }
         .modifier(photosPicker)
         .onChange(of: photoItems) { _, items in
-            if montagePhotos == nil { reconcile(items) }
-            else if !libraryAuthorized, !items.isEmpty { importMontagePhotos(items) }
+            // Limited Photos access commits on Done, not on each tick: the unified sheet stays open
+            // so Files and Saved uploads remain reachable.
+            if montagePhotos == nil {
+                if libraryAuthorized { reconcile(items) }
+            } else if !libraryAuthorized, !items.isEmpty, !showingPhotosPicker {
+                importMontagePhotos(items)
+            }
         }
         .fileImporter(
             isPresented: $showingFileImporter,
@@ -358,7 +363,9 @@ struct FootagePickerView: View {
     private var photosPicker: FootagePhotosPicker {
         let mixed = montagePhotos != nil
         let useVisualTypes = role == .visual || mixed
-        let onConfirmed: (([PhotosPickerItem]) -> Void)? = mixed ? { importMontagePhotos($0) } : nil
+        let onConfirmed: (([PhotosPickerItem]) -> Void)? = mixed
+            ? { importMontagePhotos($0) }
+            : libraryAuthorized ? nil : { importUnidentified($0) }
         let heading = mixed ? String(localized: "Choose photos and videos")
             : role == .clip ? String(localized: "Choose clips") : String(localized: "Choose \(displayTitle.lowercased())")
         return FootagePhotosPicker(
@@ -822,50 +829,45 @@ private struct FootagePhotosPicker: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        if libraryBacked {
-            content.sheet(isPresented: $isPresented, onDismiss: {
-                // After the dismissal, not with it: the host closing its own sheet while this one is
-                // still on screen would tear both down mid-animation.
-                var endedEmpty = emptyCloseCancels && !didChooseNewFootage
-                if cancelled {
-                    // Cancel put the selection back; nothing new was chosen, so the host must not move on.
-                    cancelled = false; closedByFilling = false; didChooseNewFootage = false
-                    endedEmpty = true
-                } else {
-                    if closedByFilling { closedByFilling = false; onFilled?() }
-                    completeSelectionIfNeeded()
-                }
-                if let next = afterDismiss { afterDismiss = nil; next() }
-                else if endedEmpty { onCancelled?() }
-            }) {
-                LibraryPhotosPickerSheet(
-                    heading: heading, offersSaved: offersSaved, savedUploads: savedUploads,
-                    selection: $selection, limit: limit, filter: filter, kinds: kinds,
-                    onRecord: onRecord.map { record in { afterDismiss = record; isPresented = false } },
-                    onSwitch: onSwitch.map { switchTo in { kind in afterDismiss = { switchTo(kind) }; isPresented = false } },
-                    cancel: { cancelled = true; isPresented = false },
-                    savedFinished: {
+        // Always host the unified sheet. Limited or denied Photos access used to fall through to the
+        // system picker, which has no Files or Saved uploads controls.
+        content.sheet(isPresented: $isPresented, onDismiss: {
+            // After the dismissal, not with it: the host closing its own sheet while this one is
+            // still on screen would tear both down mid-animation.
+            var endedEmpty = emptyCloseCancels && !didChooseNewFootage
+            if cancelled {
+                // Cancel put the selection back; nothing new was chosen, so the host must not move on.
+                cancelled = false; closedByFilling = false; didChooseNewFootage = false
+                endedEmpty = true
+            } else {
+                if closedByFilling { closedByFilling = false; onFilled?() }
+                completeSelectionIfNeeded()
+            }
+            if let next = afterDismiss { afterDismiss = nil; next() }
+            else if endedEmpty { onCancelled?() }
+        }) {
+            LibraryPhotosPickerSheet(
+                heading: heading, offersSaved: offersSaved, savedUploads: savedUploads,
+                selection: $selection, limit: limit, filter: filter, kinds: kinds,
+                libraryBacked: libraryBacked,
+                onRecord: onRecord.map { record in { afterDismiss = record; isPresented = false } },
+                onSwitch: onSwitch.map { switchTo in { kind in afterDismiss = { switchTo(kind) }; isPresented = false } },
+                cancel: { cancelled = true; isPresented = false },
+                savedFinished: {
+                    // Photos ticks made before switching to Saved uploads still need to land.
+                    if !libraryBacked, !selection.isEmpty {
+                        onConfirmed?(selection)
                         didChooseNewFootage = true
-                        isPresented = false
+                    } else {
+                        didChooseNewFootage = true
                     }
-                ) { filled in
-                    onConfirmed?(selection)
-                    closedByFilling = filled
                     isPresented = false
                 }
+            ) { filled in
+                onConfirmed?(selection)
+                closedByFilling = filled
+                isPresented = false
             }
-        } else {
-            content.photosPicker(isPresented: $isPresented, selection: $selection, maxSelectionCount: limit, selectionBehavior: .ordered, matching: filter)
-                .onChange(of: selection) { _, items in if !items.isEmpty { sawSystemSelection = true } }
-                .onChange(of: isPresented) { _, presented in
-                    if presented { sawSystemSelection = false; return }
-                    completeSelectionIfNeeded()
-                    // The system picker hands its choice back after it closes, so wait for it before calling this a cancel.
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(600))
-                        if !sawSystemSelection { onCancelled?() }
-                    }
-                }
         }
     }
 }
@@ -900,6 +902,8 @@ struct LibraryPhotosPickerSheet: View {
     let limit: Int
     let filter: PHPickerFilter
     let kinds: LibraryMediaKinds
+    /// False when Photos access is limited or denied: the Photos tab uses the system picker.
+    var libraryBacked = true
     let onRecord: (() -> Void)?
     let onSwitch: ((FootageSourceKind) -> Void)?
     /// Puts back what was ticked when the sheet opened, then closes without moving the host on.
@@ -915,9 +919,14 @@ struct LibraryPhotosPickerSheet: View {
 
     private enum GallerySegment: Hashable { case photos, saved }
 
-    private var count: Int { selection.compactMap(\.itemIdentifier).count }
+    private var count: Int {
+        libraryBacked ? selection.compactMap(\.itemIdentifier).count : selection.count
+    }
     private var openingIDs: Set<String> { Set((opening ?? selection).compactMap(\.itemIdentifier)) }
-    private var addedCount: Int { selection.compactMap(\.itemIdentifier).filter { !openingIDs.contains($0) }.count }
+    private var addedCount: Int {
+        if libraryBacked { return selection.compactMap(\.itemIdentifier).filter { !openingIDs.contains($0) }.count }
+        return max(0, selection.count - (opening ?? []).count)
+    }
     private var removedAny: Bool { openingIDs.contains { id in !selection.contains { $0.itemIdentifier == id } } }
     private var noun: String { kinds == .videos ? "clip" : "item" }
 
@@ -950,7 +959,7 @@ struct LibraryPhotosPickerSheet: View {
             header
                 .padding(.horizontal, 12).frame(minHeight: 56)
             // The system's inline picker (UI tests only) pulls the sheet under the status bar, where Cancel can't be tapped.
-            .padding(.top, usesApplePicker ? 50 : 0)
+            .padding(.top, usesApplePicker || !libraryBacked ? 50 : 0)
             if onSwitch != nil {
                 HStack(spacing: 8) {
                     if offersSaved {
@@ -980,7 +989,7 @@ struct LibraryPhotosPickerSheet: View {
                         embeddedInPicker: true,
                         onEmbeddedFinished: { savedFinished?() }
                     )
-                } else if usesApplePicker {
+                } else if usesApplePicker || !libraryBacked {
                     PhotosPicker(selection: $selection, maxSelectionCount: limit, selectionBehavior: .continuousAndOrdered,
                                  matching: filter, photoLibrary: .shared()) { EmptyView() }
                         .photosPickerStyle(.inline)

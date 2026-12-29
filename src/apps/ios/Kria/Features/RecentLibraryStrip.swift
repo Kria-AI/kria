@@ -10,6 +10,8 @@ struct RecentLibraryStrip: View {
     let openLibrary: () -> Void
     @State private var identifiers: [String] = []
     @State private var durations: [String: TimeInterval] = [:]
+    @State private var libraryGeneration = 0
+    @State private var libraryObserver = RecentLibraryObserver()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -53,7 +55,12 @@ struct RecentLibraryStrip: View {
             }
         }
         .task { await loadUntilReady() }
-        .onAppear { Task { await loadUntilReady() } }
+        .onAppear {
+            libraryObserver.onChange = { libraryGeneration += 1 }
+            Task { await loadUntilReady() }
+        }
+        .onDisappear { libraryObserver.stop() }
+        .onChange(of: libraryGeneration) { _, _ in Task { await loadUntilReady() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await loadUntilReady() } }
         }
@@ -67,14 +74,16 @@ struct RecentLibraryStrip: View {
         }
     }
 
-    /// Photos permission can still be settling on first paint. Retry briefly so the strip appears
-    /// once access is granted. The picker asks for access; this strip never prompts on its own.
+    /// Photos permission can still be settling on first paint, and the picker may seed or grant
+    /// access after this strip has already loaded empty. Keep retrying until clips appear, access
+    /// is refused, or the library reports a change. The picker asks for access; this strip never
+    /// prompts on its own.
     private func loadUntilReady() async {
-        for _ in 0..<20 {
+        for _ in 0..<40 {
             await load()
             if !identifiers.isEmpty { return }
             let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            if status == .denied || status == .restricted || status == .notDetermined { return }
+            if status == .denied || status == .restricted { return }
             try? await Task.sleep(for: .milliseconds(250))
         }
     }
@@ -82,6 +91,9 @@ struct RecentLibraryStrip: View {
     private func load() async {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else { return }
+        // Register only after access exists. Observing earlier can raise the Photos prompt
+        // from the empty stage, which this strip must never do.
+        libraryObserver.start()
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         options.fetchLimit = 12
@@ -109,6 +121,28 @@ struct RecentLibraryStrip: View {
     private func scrollToNewest(_ proxy: ScrollViewProxy) {
         guard let first = identifiers.first else { return }
         proxy.scrollTo(first, anchor: .leading)
+    }
+}
+
+/// Reloads the recent strip when Photos finishes seeding or the user grants access in the picker.
+private final class RecentLibraryObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sendable {
+    var onChange: (@MainActor () -> Void)?
+    private var started = false
+
+    func start() {
+        guard !started else { return }
+        started = true
+        PHPhotoLibrary.shared().register(self)
+    }
+
+    func stop() {
+        guard started else { return }
+        started = false
+        PHPhotoLibrary.shared().unregisterChangeObserver(self)
+    }
+
+    nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
+        Task { @MainActor in self.onChange?() }
     }
 }
 

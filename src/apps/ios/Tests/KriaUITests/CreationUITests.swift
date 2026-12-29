@@ -851,12 +851,69 @@ final class CreationUITests: XCTestCase {
         let done = app.buttons["photos-picker-done"]
         XCTAssertTrue(done.isEnabled)
         done.tap()
-        // A pick the composer's + started returns to the chat. The offline fixture may report a read failure
-        // or land the clip on the strip; either way Add media must not stay open.
+        // A pick the composer's + started returns to the chat. The offline fixture has no upload
+        // reservations, so the read surfaces as a failure named after the file.
         XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 10), "the pick ends back in the chat")
         let reachedUpload = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'couldn\u{2019}t be read'")).firstMatch
-        let landed = app.descendants(matching: .any)["footage-ready-count"]
-        XCTAssertTrue(reachedUpload.waitForExistence(timeout: 25) || landed.waitForExistence(timeout: 1), app.debugDescription)
+        XCTAssertTrue(reachedUpload.waitForExistence(timeout: 25), app.debugDescription)
+    }
+
+    /// Limited or denied Photos access used to open the system picker alone, which has no Files or Saved uploads.
+    func testLimitedPhotosAccessKeepsFilesAndSavedUploads() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-ui-testing-no-photo-library"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_SAVED_UPLOADS"] = "1"
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("montage")
+        let plus = app.buttons["chat-attach"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10))
+        plus.tap()
+        XCTAssertTrue(app.buttons["attach-upload"].waitForExistence(timeout: 5))
+        app.buttons["attach-upload"].tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
+        XCTAssertTrue(app.buttons["gallery-files"].waitForExistence(timeout: 5), "Files stays available without full Photos access")
+        XCTAssertTrue(app.buttons["Saved uploads"].waitForExistence(timeout: 5) || app.descendants(matching: .any)["gallery-segments"].exists,
+                      "Saved uploads stays available without full Photos access")
+        XCTAssertFalse(app.buttons["gallery-tile-0"].exists, "the library gallery needs full Photos access")
+    }
+
+    /// Montage start selects recent clips in place and adds them with the same numbered badge as the picker.
+    func testRecentStripSelectsAndAddsClips() {
+        let app = XCUIApplication()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("montage")
+
+        let seeAll = app.buttons["choose-videos"]
+        XCTAssertTrue(seeAll.waitForExistence(timeout: 5))
+        func allowFullAccess(_ alert: XCUIElement) -> Bool {
+            guard alert.buttons.count == 3 else { return false }
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
+        let monitor = addUIInterruptionMonitor(withDescription: "Photos access", handler: allowFullAccess)
+        defer { removeUIInterruptionMonitor(monitor) }
+        seeAll.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
+        app.buttons["gallery-cancel"].tap()
+        XCTAssertTrue(seeAll.waitForExistence(timeout: 10), "Cancel from See all returns to montage start")
+
+        let strip = app.descendants(matching: .any)["recent-library-strip"]
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: strip, timeout: 20), "seeded videos appear on the recent strip\n\(app.debugDescription)")
+        let recent = app.buttons.matching(NSPredicate(format: "label == %@", "Recent clip")).firstMatch
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        recent.tap()
+        let add = app.buttons["recent-library-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5), "selecting a recent clip offers Add")
+        XCTAssertTrue(add.label.contains("Add 1"), add.label)
+        add.tap()
+        XCTAssertTrue(add.waitForNonExistence(timeout: 5), "the recent selection clears after Add")
     }
 
     func testTalkingBatchRetryKeepsThreeSuccessfulClipsAndAddsFiveMore() {

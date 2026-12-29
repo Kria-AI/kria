@@ -1727,7 +1727,7 @@ private struct CreationWorkspaceView: View {
     @ViewBuilder private func mediaStrip(startingAt row: ChatTimelineRow) -> some View {
         let items = mediaStripItems(startingAt: row)
         if !items.isEmpty {
-            ChatMediaStrip(items: items, showsAdd: canAttachMedia, add: { openFootagePicker() })
+            ChatMediaStrip(items: items, showsAdd: canAttachMedia && footageRoomOpen, add: { openFootagePicker() })
         }
     }
 
@@ -2526,7 +2526,13 @@ private struct CreationWorkspaceView: View {
 
     /// Chat Upload, the media-strip +, and tray Upload all open the library picker and return to chat.
     private func openFootagePicker() {
+        guard footageRoomOpen else { openAttachments(); return }
         openAttachments(launch: .source(.photos), origin: .composerTray)
+    }
+
+    /// Slides keep adding past the video clip cap. Every other format stops at its clip limit.
+    private var footageRoomOpen: Bool {
+        selectedFormat?.usesVisualPool == true || clipSlotsUsed < selectedMaximumClipCount
     }
 
     /// Recent-strip picks use the same Photos-by-identifier loader as the gallery, then stay on the chat stage.
@@ -2851,7 +2857,8 @@ private struct CreationWorkspaceView: View {
                     conversationCloseID: editorConversationCloseID,
                     // Back returns to the chats drawer (where the user came from), never the format chooser.
                     onBack: openProjects,
-                    onAddMedia: { openFootagePicker() }
+                    onAddMedia: { openFootagePicker() },
+                    onReviewUploads: { openAttachments() }
                 )
                 .environmentObject(model)
             case .resolvingFormat:
@@ -3359,6 +3366,7 @@ private struct CreationWorkspaceView: View {
                     isBusy: isSending || isActing || isThinking,
                     failures: uploadFailures.filter { $0.projectID == project.id },
                     dismissFailure: { model.uploads.dismissFailure(id: $0) },
+                    retryFailure: { id in Task { await model.uploads.retryUpload(recordID: id) } },
                     // Only a project this iPhone renders can be made of Visuals
                     // alone, and only from the Visuals the server's rule counts.
                     visualCount: selectedFormat == .slides
