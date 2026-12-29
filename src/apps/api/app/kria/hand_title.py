@@ -92,8 +92,8 @@ class HandTitle:
 
     def settled(self, text: str | None, *, said: str) -> str | None:
         """The title a plan that wrote ``text`` gets. Words she says in this message always win.
-        A later request whose brief update asks for other title words, or for a title again
-        without restating the words her change replaced, is newer and wins too."""
+        A later request whose brief update asks for other title words, or types a restore of
+        an earlier title, is newer and wins too."""
         if not text or _says(said, text) or not self.replaces(text):
             return text
         if _title_changed_this_turn(text, self):
@@ -126,22 +126,29 @@ turn_title: ContextVar[HandTitle | None] = ContextVar("kria_hand_title", default
 turn_title_updates: ContextVar[tuple[BriefUpdate, ...]] = ContextVar(
     "kria_hand_title_updates", default=()
 )
-turn_title_rebuild: ContextVar[bool] = ContextVar("kria_hand_title_rebuild", default=False)
+# Typed on a title update when this message asks to put an earlier title back, or to have a
+# title again after she removed one. A look change does not set it.
+RESTORE_EARLIER_TITLE = "restore_earlier_title"
 
 
-def remember_title_asks(updates: Iterable[BriefUpdate], *, rebuild: bool) -> None:
+def remember_title_asks(updates: Iterable[BriefUpdate]) -> None:
     """Keep this turn's structured title asks for ``settled``."""
     turn_title_updates.set(tuple(updates))
-    turn_title_rebuild.set(rebuild)
 
 
 def _says(message: str, text: str) -> bool:
     return bool(_key(text)) and f" {_key(text)} " in f" {_key(message)} "
 
 
+def _restores_earlier_title(update: BriefUpdate) -> bool:
+    return update.facts.get(RESTORE_EARLIER_TITLE) is True
+
+
 def _is_title_update(update: BriefUpdate) -> bool:
     if update.operation == "remove":
         return False
+    if _restores_earlier_title(update):
+        return True
     if update.kind == "text" and update.scope == "title":
         return True
     return (
@@ -163,20 +170,19 @@ def _repeats_replaced_words(literal: str | None, title: HandTitle) -> bool:
 
 
 def _title_changed_this_turn(text: str, title: HandTitle) -> bool:
-    """This turn's brief update asks for these title words, or for a title again.
+    """This turn's brief update asks for these title words, or restores an earlier title.
 
-    A restore that does not quote the old words is a title add whose literal is empty.
-    An add or change that merely repeats those old words is not that request.
+    A restore is the typed ``restore_earlier_title`` fact. A literal-less add, or an add
+    or change that merely repeats the old words, is not that request.
     """
     for update in turn_title_updates.get():
-        if not _is_title_update(update) or _repeats_replaced_words(update.literal, title):
+        if not _is_title_update(update):
             continue
-        if update.operation == "add":
-            if title.now is None or not update.literal:
-                return True
-            if _key(update.literal) == _key(text):
-                return True
-        elif update.literal and _key(update.literal) == _key(text):
+        if _restores_earlier_title(update):
+            return True
+        if _repeats_replaced_words(update.literal, title):
+            continue
+        if update.literal and _key(update.literal) == _key(text):
             return True
     return False
 
@@ -416,11 +422,19 @@ def with_her_words(brief: CreativeBrief | None, title: HandTitle | None) -> Crea
     return brief.model_copy(update={"requirements": requirements})
 
 
+def _without_restore_fact(update: BriefUpdate) -> BriefUpdate:
+    """The restore fact is this turn's signal. It is not stored on the title requirement."""
+    if RESTORE_EARLIER_TITLE not in update.facts:
+        return update
+    facts = {key: value for key, value in update.facts.items() if key != RESTORE_EARLIER_TITLE}
+    return update.model_copy(update={"facts": facts})
+
+
 def with_her_words_in_updates(
     updates: Iterable[BriefUpdate], title: HandTitle | None, *, said: str
 ) -> tuple[BriefUpdate, ...]:
     """This turn's own updates, where the model repeated the words her change replaced."""
-    batch = tuple(updates)
+    batch = tuple(_without_restore_fact(update) for update in updates)
     if title is None or not title.now:
         return batch
     return tuple(
@@ -496,8 +510,8 @@ __all__ = [
     "retold",
     "remember_title_asks",
     "settle",
+    "RESTORE_EARLIER_TITLE",
     "turn_title",
-    "turn_title_rebuild",
     "turn_title_updates",
     "with_her_words",
     "with_her_words_in_updates",

@@ -8969,7 +8969,6 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
     token = clip_order_ledger.turn_clip_order.set(turn_order)
     title_token = hand_title.turn_title.set(her_title)
     updates_token = hand_title.turn_title_updates.set(())
-    rebuild_token = hand_title.turn_title_rebuild.set(False)
     try:
         planned = await _plan_live_turn(db, **kwargs)
         if turn_order is not None:
@@ -9096,7 +9095,6 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
     finally:
         hand_title.turn_title.reset(title_token)
         hand_title.turn_title_updates.reset(updates_token)
-        hand_title.turn_title_rebuild.reset(rebuild_token)
         clip_order_ledger.turn_clip_order.reset(token)
 
 
@@ -11225,10 +11223,7 @@ async def _plan_live_turn(
                 for result in extraction_outputs
                 for update in result.brief_updates
             }
-            hand_title.remember_title_asks(
-                unique_extracted.values(),
-                rebuild=semantic_request_scope == "rebuild",
-            )
+            hand_title.remember_title_asks(unique_extracted.values())
             # KRI-776: the creator's own moment numbers ride on the brief, whatever the
             # extractor's paraphrase kept.
             pre_extracted_updates = hand_title.with_her_words_in_updates(
@@ -11618,7 +11613,7 @@ async def _plan_live_turn(
     # Creator's paraphrase kept ("six moments, about 2 seconds each" became a bare order list).
     updates = carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)
     if not extraction_complete:
-        hand_title.remember_title_asks(updates, rebuild=semantic_request_scope == "rebuild")
+        hand_title.remember_title_asks(updates)
     updates = await _with_just_clips_consent(db, thread_id, prior_brief, updates)
     updates = await _with_photo_placement_answer(db, thread_id, prior_brief, updates)
     intro_look_answered = answers_clip_question and answers_intro_look_card(thread_events)
@@ -11953,7 +11948,7 @@ async def extract_deferred_brief(
         tuple(update for output in extraction_outputs for update in output.brief_updates),
         user_message,
     )
-    hand_title.remember_title_asks(extracted, rebuild=scope == "rebuild")
+    hand_title.remember_title_asks(extracted)
     updates = hand_title.with_her_words_in_updates(
         extracted,
         her_title,

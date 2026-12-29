@@ -53,6 +53,10 @@ H26 On a Talking video, deleting the last line of a two-line title is missed, be
     Talking keeps no drawn copy and the remaining words look like a shortened title.
 H27 An extractor that repeats the old title literal on an unrelated request is taken
     for a request to restore those words, so a remake or a title add plans them again.
+H28 A fresh remake that restyles the title with a literal-less add is taken for a
+    restore, so the old words replace her hand-changed title.
+H29 Restoring the earlier title while that title requirement is still live is filed
+    as a change, and the hand title stays because the change carries no new literal.
 
 The only fakes are the models (the brief extractor, the copilot's JSON through its real parser, the
 Main Creator's answer through its real one) and the render. `_by_hand` runs the Save's own
@@ -905,6 +909,7 @@ async def test_a_later_restore_request_wins_without_quoting_the_old_words(
                 "kind": "text",
                 "scope": "title",
                 "description": message,
+                "facts": {"restore_earlier_title": True},
             }
         ],
     )
@@ -927,6 +932,7 @@ async def test_after_a_hand_deletion_asking_for_the_title_again_brings_one_back(
                 "kind": "text",
                 "scope": "title",
                 "description": "add the title again",
+                "facts": {"restore_earlier_title": True},
             }
         ],
     )
@@ -1021,6 +1027,47 @@ async def test_a_repeated_old_literal_on_an_unrelated_request_keeps_her_title(
     )
     assert project.planned_title == NOW, reply.content
     assert WAS not in reply.content, reply.content
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_restyle_add_without_a_literal_keeps_her_title(project: Project) -> None:
+    """H28: a title add that only restyles the title is not a request to restore earlier words."""
+    project.save(_retitled(project.rows(), NOW))
+    reply = await project.remake(
+        "Start over and make the title blue",
+        title=WAS,
+        updates=[
+            {
+                "operation": "add",
+                "kind": "text",
+                "scope": "title",
+                "description": "make the title blue",
+            }
+        ],
+    )
+    assert project.planned_title == NOW, reply.content
+    assert WAS not in reply.content, reply.content
+
+
+@pytest.mark.asyncio
+async def test_restoring_while_the_title_requirement_is_live_wins(project: Project) -> None:
+    """H29: with the title requirement still live, a restore is a change of that requirement."""
+    project.save(_retitled(project.rows(), NOW))
+    reply = await project.remake(
+        "put the original title back",
+        title=WAS,
+        fresh=False,
+        updates=[
+            {
+                "operation": "change",
+                "target_requirement_id": "r1",
+                "description": "put the original title back",
+                "facts": {"restore_earlier_title": True},
+            }
+        ],
+    )
+    assert project.planned_title == WAS, reply.content
+    assert NOW not in (project.planned_title or "")
 
 
 @pytest.mark.asyncio
