@@ -449,7 +449,7 @@ async def _call(db, action):  # noqa: ANN001, ANN202
         creator_id=CREATOR,
         user_message="make it",
         manifest=_manifest("a"),
-        inputs=SimpleNamespace(intent_clips=[], creator_request="make it"),
+        inputs=SimpleNamespace(intent_clips=[], creator_request="make it", remake=None),
         output=SimpleNamespace(action=action),
         brief_request=None,
     )

@@ -486,8 +486,10 @@ def _approved_scenes_sync(  # noqa: ANN001
 ) -> dict[str, Any] | None:
     """KRI-1864: the scenes the approved version keeps, for its job. The plan may have waited
     while the creator saved their edit, and what they saved counts."""
+    if document.kind != "strategy":
+        return None
     pinned = carried_scenes.of_draft(document)
-    if document.kind != "strategy" or not (pinned.scenes or pinned.asks or pinned.generation):
+    if not (pinned.scenes or pinned.asks or pinned.generation):
         return None
     try:
         scenes = carried_scenes.at_approval(db, thread.creator_id, item.id, pinned)

@@ -93,6 +93,13 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
     ),
     "agents/semantic_edit_proposal.py": ("agent_prompt", "semantic proposal prompt", None),
     "agents/speech_excerpt_planner.py": ("agent_prompt", "excerpt planner input/prompt", None),
+    "kria/scene_remake.py": (
+        "agent_prompt",
+        "KRI-1864: for_new_version lists the live asks that may be asks for a scene Kria makes, "
+        "chosen by id and turn, as Main Creator context. Their words are never a branch condition; "
+        "the model links an ask to made scenes, and the server takes only ids it offered.",
+        frozenset({"for_new_version"}),
+    ),
     "services/scene_ideas.py": (
         "agent_prompt",
         "KRI-1708: propose_scene_ideas renders the creator's request and brief as model context "

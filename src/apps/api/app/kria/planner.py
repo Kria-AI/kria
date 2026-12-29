@@ -4967,13 +4967,15 @@ async def _plan_from_creator_output(
                 context_hash=manifest.context_hash,
                 main_creator_output=replaced,
             )
+    if scene_links := _scene_links(inputs, output):
+        inputs = replace(inputs, scene_ask_ids=frozenset(scene_links))
     planned = await _plan_creator_answer(
         db,
         thread_id=thread_id,
         item_id=item_id,
         creator_id=creator_id,
         manifest=manifest,
-        inputs=replace(inputs, scene_ask_ids=frozenset(_scene_links(inputs, output))),
+        inputs=inputs,
         output=output,
         effective_brief=effective_brief,
         **rest,
