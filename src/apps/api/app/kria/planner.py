@@ -2593,6 +2593,20 @@ async def _copilot_clip_context(
             "kria_copilot_chat_cutaways_unavailable", thread_id=str(thread_id), exc_info=True
         )
     try:
+        # Any picture change over one clip of a Montage. Nothing is read without the switch.
+        if settings.visual_asks_for(thread.creator_id) and job.id == item.current_job_id:
+            from app.kria import visual_chat  # noqa: PLC0415
+
+            visuals = await visual_chat.view(
+                db, thread=thread, item_id=item.id, job=job, variant=variant
+            )
+            if visuals is not None:
+                context["chat_visual_asks"] = visuals
+    except Exception:  # noqa: BLE001 - fail closed: no section => no picture changes
+        log.warning(
+            "kria_copilot_chat_visual_asks_unavailable", thread_id=str(thread_id), exc_info=True
+        )
+    try:
         # KRI-1819: change one part of a generated moment. Nothing is read without the switch.
         if settings.effect_groups_for(thread.creator_id) and job.id == item.current_job_id:
             from app.kria import effect_group_chat  # noqa: PLC0415

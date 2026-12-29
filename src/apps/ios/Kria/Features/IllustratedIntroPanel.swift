@@ -18,11 +18,10 @@ enum IllustratedIntroFraming {
     }
 }
 
-/// The illustrated intro of a Montage (KRI-1828): what it starts on, what it turns into, its price, where it plays and its
-/// language. Title, subtitle, stars, sound, framing and colors are parts of the moment it becomes (`MomentPanel`).
+/// The illustrated intro of a Montage (KRI-1828): ready openings with their price, one field for the creator's own idea, where
+/// it plays and its language. Title, subtitle, stars, sound, framing and colors are parts of the moment it becomes (`MomentPanel`).
 struct IllustratedIntroPanel: View {
     private enum Tab: String { case intro = "Intro" }
-    static let languages = ["en", "tr", "de"]
 
     @ObservedObject var session: NativeEditorSession
     let intro: IllustratedIntroCoordinator
@@ -30,13 +29,21 @@ struct IllustratedIntroPanel: View {
     let onDone: () -> Void
     @State private var tab = Tab.intro
     @State private var makingAnother = false
-    @State private var placement: IllustratedIntro.Placement?
-    @State private var shot = IllustratedIntroRequest.Shot(mediaID: "", sourceS: 0)
-    @State private var look = IllustratedIntroRequest.Look()
-    @State private var words: [String: IllustratedIntroWords] = [:]
-    @State private var language = Self.languages.first { $0 == Locale.current.language.languageCode?.identifier } ?? "en"
+    @State private var wish = ""
+    @State private var asked = false
+
+    private var showsIdeas: Bool { intro.order == nil && intro.answer?.canMake == true && (intro.intro == nil || makingAnother) }
 
     var body: some View {
+        ScrollViewReader { scroller in panel.showsNewIdeas(first: intro.ideas?.ideas.first?.id, asked: $asked, scroller) }
+    }
+
+    private func ask(_ request: @escaping () async -> Bool) {
+        asked = true
+        Task { if await !request() { asked = false } }
+    }
+
+    private var panel: some View {
         NativeEditorLanePanel(title: "Intro", tabs: [Tab.intro], tab: $tab, onDone: onDone, heading: String(localized: "Illustrated intro")) {
             VStack(alignment: .leading, spacing: 20) {
                 if let problem = intro.problem {
@@ -44,23 +51,21 @@ struct IllustratedIntroPanel: View {
                 }
                 if intro.order != nil { waiting }
                 if let placed = intro.intro { settings(placed) }
-                if intro.order == nil, intro.answer?.canMake == true {
-                    if intro.intro == nil || makingAnother {
-                        form
-                    } else {
-                        Button("Make a new version") { makingAnother = true }
-                            .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
-                            .accessibilityIdentifier("intro-another")
-                    }
+                if showsIdeas {
+                    ideas
+                } else if intro.order == nil, intro.answer?.canMake == true {
+                    Button("Make a new version") { makingAnother = true }
+                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
+                        .accessibilityIdentifier("intro-another")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .disabled(isBusy)
         }
         .task { await intro.load() }
-        .onChange(of: request) { _, next in intro.edited(next) }
-        .onChange(of: sources, initial: true) { _, known in
-            if !known.contains(where: { $0.mediaID == shot.mediaID }), let first = known.first { shot = .init(mediaID: first.mediaID, sourceS: 0) }
+        // Not `.task(id:)`: asking changes the answer, and that would cancel the request.
+        .onChange(of: showsIdeas && intro.wantsIdeas, initial: true) { _, wants in
+            if wants { Task { _ = await intro.think() } }
         }
     }
 
@@ -128,89 +133,62 @@ struct IllustratedIntroPanel: View {
 
     // MARK: Making one
 
-    private var request: IllustratedIntroRequest? {
-        guard let placement, !shot.mediaID.isEmpty, look.isComplete else { return nil }
-        return .init(placement: placement, start: shot, look: look)
-    }
-
-    private var isWorded: Bool { words[language]?.body != nil }
-
-    @ViewBuilder private var form: some View {
-        placementChoice(selected: placement) { placement = $0 }
-        firstPicture
-        VStack(alignment: .leading, spacing: 12) {
-            heading(String(localized: "What it turns into"))
-            IntroTextField(title: String(localized: "Object in the picture"), example: String(localized: "the gelato cup"), id: "object", text: $look.sourceObject)
-            IntroTextField(title: String(localized: "How it changes"), example: String(localized: "melting swirl"), id: "texture", text: $look.texture)
-            IntroTextField(title: String(localized: "Drawing style"), example: String(localized: "loose blue ink lines"), id: "medium", text: $look.medium)
-            IntroTextField(title: String(localized: "What is drawn at the end"), example: String(localized: "a steep Lisbon street"), id: "destination", text: $look.destination)
+    @ViewBuilder private var ideas: some View {
+        if let found = intro.ideas {
+            CutEffectNote(text: found.message).accessibilityIdentifier("intro-advice")
+            ForEach(Array(found.ideas.enumerated()), id: \.element.id) { index, idea in card(idea, index) }
+            if !found.ideas.isEmpty {
+                Button("Other ideas") { ask { await intro.think(another: true) } }
+                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
+                    .accessibilityIdentifier("intro-other-ideas")
+            }
+        } else if intro.problem != nil {
+            Button("Look at my shots again") { Task { _ = await intro.think() } }
+                .buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
+                .accessibilityIdentifier("intro-look")
         }
-        VStack(alignment: .leading, spacing: 12) {
-            heading(String(localized: "Words"))
-            languageChoice(Self.languages, selected: language) { language = $0 }
-            IntroTextField(title: String(localized: "Title"), id: "title", text: wording(\.title))
-            IntroTextField(title: String(localized: "Subtitle"), id: "subtitle", text: wording(\.subtitle))
-            Text("Fill in more than one language to switch later for free.").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-        }
-        price
-    }
-
-    private var firstPicture: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            heading(String(localized: "First picture"))
-            if let source = sources.first(where: { $0.mediaID == shot.mediaID }) {
-                if sources.count > 1 {
-                    Picker("Clip", selection: Binding(get: { shot.mediaID }, set: { shot = .init(mediaID: $0, sourceS: 0) })) {
-                        ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
-                            Text("Clip \(index + 1)").tag(source.mediaID)
-                        }
-                    }
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("intro-clip")
-                }
-                IntroFrame(source: source, shot: shot, canvasAspect: Double(session.previewAspectRatio))
-                MomentSlider(title: String(localized: "Second"), id: "intro-second", value: shot.sourceS, range: 0...max(source.duration - 0.1, 0.1), step: 0.1,
-                             format: { $0.formatted(.number.precision(.fractionLength(1))) }) { shot.sourceS = $0 }
-                MomentSlider(title: String(localized: "Zoom"), id: "intro-zoom", value: shot.zoom, range: 1...4, step: 0.01, format: Self.percent) { shot.zoom = $0 }
-                if shot.zoom > 1 {
-                    MomentSlider(title: String(localized: "Left to right"), id: "intro-center-x", value: shot.centerX, range: 0...1, step: 0.01, format: Self.percent) { shot.centerX = $0 }
-                    MomentSlider(title: String(localized: "Up and down"), id: "intro-center-y", value: shot.centerY, range: 0...1, step: 0.01, format: Self.percent) { shot.centerY = $0 }
-                }
-            } else {
-                Text("Your video clips are still loading.").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+        if intro.step == .thinking { KriaWorkStatus(title: String(localized: "Kria is looking at your shots…")) }
+        CreatorWishField(wish: $wish, id: "intro-wish", isBusy: isBusy) {
+            ask {
+                guard await intro.think(wish: wish) else { return false }
+                wish = ""
+                return true
             }
         }
+        CutEffectNote(text: String(localized: "You see the price before anything is made. You can change the words afterwards for free."))
     }
 
-    /// The price is on screen before the button that pays it.
-    @ViewBuilder private var price: some View {
-        if let quote = intro.quote, let request, request == intro.quoted {
-            Text(quote.takeID == nil ? String(localized: "This makes one \(quote.seconds)-second clip for about \(SceneCardText.price(quote.estimateUSD)). Changing the words later is free.")
-                                     : String(localized: "You already have this clip, so it’s free."))
-                .kriaType(.body)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("intro-price")
-            Button(quote.takeID == nil ? "Make intro" : "Use this clip") {
-                Task { await intro.approve(words: words.filter { $0.value.body != nil }, locale: language) }
+    /// The price is on the button that pays it.
+    private func card(_ idea: IllustratedIntroIdea, _ index: Int) -> some View {
+        let words = idea.subtitle.isEmpty ? idea.title : "\(idea.title), \(idea.subtitle)"
+        return VStack(alignment: .leading, spacing: 10) {
+            if let source = sources.first(where: { $0.mediaID == idea.start.mediaID }) {
+                IntroFrame(source: source, shot: idea.start, canvasAspect: Double(session.previewAspectRatio))
             }
-            .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: intro.step == .ordering))
-            .disabled(!isWorded)
-            .accessibilityIdentifier("intro-make")
-        } else {
-            Button("See the price") { if let request { Task { await intro.ask(request) } } }
-                .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: intro.step == .quoting))
-                .disabled(request == nil || !isWorded)
-                .accessibilityIdentifier("intro-quote")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(idea.name).kriaType(.button).foregroundStyle(KriaColor.ink)
+                Text(idea.line).kriaType(.body).foregroundStyle(KriaColor.ink)
+                Text("Title: \(words)")
+                    .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            if let price = idea.price {
+                Button("Make it for about \(price)") { Task { await intro.make(idea) } }
+                    .buttonStyle(KriaButtonStyle(role: index == 0 ? .primary : .secondary, size: .medium, fullWidth: true,
+                                                 isLoading: intro.step == .ordering(idea.id)))
+                    .accessibilityHint(idea.name)
+                    .accessibilityIdentifier("intro-make-\(index)")
+            }
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("intro-idea-\(index)")
     }
 
     // MARK: Pieces
-
-    private static func percent(_ value: Double) -> String { value.formatted(.percent.precision(.fractionLength(0))) }
-
-    private func wording(_ part: WritableKeyPath<IllustratedIntroWords, String>) -> Binding<String> {
-        Binding(get: { words[language]?[keyPath: part] ?? "" }, set: { words[language, default: .init()][keyPath: part] = $0 })
-    }
 
     private func heading(_ text: String) -> some View {
         Text(text).kriaType(.heading).foregroundStyle(KriaColor.ink).accessibilityAddTraits(.isHeader)
@@ -261,32 +239,10 @@ struct IllustratedIntroPanel: View {
     }
 }
 
-private struct IntroTextField: View {
-    let title: String
-    var example = ""
-    let id: String
-    @Binding var text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).kriaType(.label).accessibilityHidden(true)
-            // The server takes 120 characters.
-            TextField(title, text: Binding(get: { text }, set: { text = String($0.prefix(120)) }), prompt: Text(example))
-                .kriaType(.body)
-                // The words are often not in the language of the keyboard.
-                .autocorrectionDisabled()
-                .padding(.horizontal, 14).padding(.vertical, 12)
-                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .accessibilityLabel(title)
-                .accessibilityIdentifier("intro-field-\(id)")
-        }
-    }
-}
-
 /// The picture the clip starts on, cut as the server cuts it.
 private struct IntroFrame: View {
     let source: IllustratedIntroSource
-    let shot: IllustratedIntroRequest.Shot
+    let shot: IllustratedIntroIdea.Shot
     let canvasAspect: Double
     @State private var frame: UIImage?
 

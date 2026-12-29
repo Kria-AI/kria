@@ -1,8 +1,8 @@
 import Foundation
 
 /// Drives the generated transitions and the loop of one edit. The server's answers are the state. One request is on its way
-/// at a time, and only `make` can lead to a paid one: it sends the digest of the price that was shown, so sending it again
-/// finds the same version.
+/// at a time, and only `make` can lead to a paid clip: it sends the price on the card and the name of the tap, so sending it
+/// again finds the same version.
 @MainActor @Observable final class CutEffectCoordinator {
     struct Edit {
         let client: any CutEffectClient
@@ -14,14 +14,7 @@ import Foundation
         let draftChanged: () async -> Void
     }
 
-    enum Step: Equatable { case looking, adding, changing, removing, pricing, making, choosing(String), checking }
-
-    /// A price that was shown, for these words. Another idea needs another one.
-    struct Offer: Equatable {
-        let place: CutEffectPlace
-        let idea: CutEffectIdea
-        let quote: CutEffectQuote
-    }
+    enum Step: Equatable { case thinking, moving, changing, removing, making(String), choosing(String), checking }
 
     private static let attempts = 3
     /// About a minute without any answer. Then the panel says so, and the creator checks again.
@@ -30,15 +23,17 @@ import Foundation
     /// nil: not read yet, or not answered.
     private(set) var transitions: [CutEffect]?
     private(set) var loop: VideoLoop?
-    private(set) var options: [CutEffectPlace: CutEffectOptions] = [:]
-    private(set) var offer: Offer?
+    /// By place; the ideas for the whole video are under nil.
+    private(set) var ideas: [CutEffectPlace?: CutEffectIdeas] = [:]
     private(set) var step: Step?
-    private(set) var problem: (place: CutEffectPlace, text: String)?
+    private(set) var problem: (place: CutEffectPlace?, text: String)?
     /// Counts the answers, also one that says the same again: it may be about an edit that was saved since.
     private(set) var answers = 0
     /// The checks stopped with a version still being made.
     private(set) var isUnchecked = false
 
+    /// Taps on an idea that got no answer. The next tap on it is the same one.
+    @ObservationIgnored private var taps: [String: UUID] = [:]
     @ObservationIgnored private var edit: Edit?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let retryDelay: Duration
@@ -52,7 +47,7 @@ import Foundation
 
     /// An answer still on its way belongs to the edit that was closed, so it is dropped.
     func clear() {
-        (edit, transitions, loop, options, offer, step, problem, isUnchecked) = (nil, nil, nil, [:], nil, nil, nil, false)
+        (edit, transitions, loop, ideas, taps, step, problem, isUnchecked) = (nil, nil, nil, [:], [:], nil, nil, false)
         generation += 1
     }
 
@@ -73,17 +68,21 @@ import Foundation
 
     var isMaking: Bool { all.contains(where: \.pending) }
 
-    func offer(for place: CutEffectPlace, _ idea: CutEffectIdea) -> CutEffectQuote? {
-        offer.flatMap { $0.place == place && $0.idea == idea ? $0.quote : nil }
+    /// Whether the open screen should ask for the ideas of `place` by itself. After a failure the creator asks again.
+    func wantsIdeas(_ place: CutEffectPlace?) -> Bool {
+        let offered = place.map(isOffered) ?? (isOffered(.loop) || transitions != nil)
+        return offered && ideas[place] == nil && step == nil && problem == nil
     }
 
-    func problem(at place: CutEffectPlace) -> String? { problem.flatMap { $0.place == place ? $0.text : nil } }
+    func problem(at place: CutEffectPlace?) -> String? { problem.flatMap { $0.place == place ? $0.text : nil } }
 
     // MARK: Reading
 
     func load() async {
         guard let edit, step == nil else { return }
         let started = generation
+        // The clips may have changed since. The server keeps what it saw, so asking again is quick and free.
+        ideas = [:]
         await read(edit, started)
     }
 
@@ -138,16 +137,23 @@ import Foundation
 
     // MARK: What the creator does
 
-    /// Whether these two shots connect, and where. It costs nothing and changes nothing.
-    func look(_ place: CutEffectPlace) async {
-        await run(.looking, place, settles: true) { edit, started in
-            let found = try await self.send { try await edit.client.cutEffectOptions(itemID: edit.itemID, place) }
-            if started == self.generation { self.options[place] = found }
+    /// Kria looks at the shots and writes ideas. It buys no clip. With `wish` the first idea is the creator's own.
+    /// Not sent again by itself: every look is paid for.
+    func think(_ place: CutEffectPlace?, wish: String = "", another: Bool = false) async -> Bool {
+        var answered = false
+        await run(.thinking, place, settles: true) { edit, started in
+            let found = try await edit.client.cutEffectIdeas(itemID: edit.itemID, .init(place: place, wish: wish, another: another))
+            guard started == self.generation else { return }
+            self.ideas[place] = found
+            answered = true
         }
+        return answered
     }
 
-    func add(_ place: CutEffectPlace, _ option: CutEffectOptions.Option) async {
-        await move(.adding, .add(place, duration: option.duration, balance: option.balance))
+    /// The video starts or ends with another clip now: the loop goes there with its versions.
+    func moveLoop() async {
+        guard let duration = loop?.loop?.duration else { return }
+        await move(.moving, .moveLoop(duration: duration))
     }
 
     /// `patch` holds only what changed: `duration_s`, `balance`, `bypassed` or `sound`.
@@ -167,34 +173,23 @@ import Foundation
         await move(.choosing(take), .choose(place, id: id, take: take))
     }
 
-    /// Asks what one version of `idea` costs. Buys nothing.
-    func price(_ place: CutEffectPlace, _ idea: CutEffectIdea) async {
-        guard let id = effect(at: place)?.id, idea.isComplete(place.fields) else { return }
-        await run(.pricing, place, settles: true) { edit, started in
-            self.offer = nil
-            let quote = try await self.send { try await edit.client.quoteCutEffect(itemID: edit.itemID, place, id: id, idea) }
-            if started == self.generation { self.offer = Offer(place: place, idea: idea, quote: quote) }
-        }
-    }
-
-    /// Approves the price on the screen, for the words on the screen. An approval that got no answer is kept: the next tap
-    /// sends the same digest and finds the version it may have bought. A refused one is gone, and so is its price.
-    func make(_ place: CutEffectPlace, _ idea: CutEffectIdea) async {
-        guard let id = effect(at: place)?.id, let quote = offer(for: place, idea), quote.reuseTakeID == nil else { return }
-        await run(.making, place, settles: true) { edit, started in
+    /// Buys one version of `idea` for the price on its card. `screen` is where the creator tapped it.
+    func make(_ idea: CutEffectIdea, from screen: CutEffectPlace?) async {
+        await run(.making(idea.id), screen, settles: true) { edit, started in
             guard try await self.agreed(edit), started == self.generation else { return }
+            let tap = self.taps[idea.id] ?? UUID()
+            self.taps[idea.id] = tap
             do {
-                let answer = try await self.send {
-                    try await edit.client.moveCutEffect(itemID: edit.itemID, .make(place, id: id, idea, digest: quote.digest))
-                }
-                guard started == self.generation else { return }
-                self.take(answer, for: place)
-                self.offer = nil
-                self.isUnchecked = false
+                try await self.send { try await edit.client.makeCutEffect(itemID: edit.itemID, idea, tap: tap) }
             } catch {
-                if started == self.generation, CutawayProblem(error) != .unreachable { self.offer = nil }
+                if started == self.generation, CutawayProblem(error) != .unreachable { self.taps[idea.id] = nil }
                 throw error
             }
+            guard started == self.generation else { return }
+            self.taps[idea.id] = nil
+            self.isUnchecked = false
+            await edit.draftChanged()
+            await self.read(edit, started, during: .making(idea.id))
         }
     }
 
@@ -205,8 +200,8 @@ import Foundation
             let answer = try await self.send { try await edit.client.moveCutEffect(itemID: edit.itemID, move) }
             guard started == self.generation else { return }
             self.take(answer, for: move.place)
-            // A price names the cut it was asked for.
-            self.offer = nil
+            // The ideas and their prices are for the cuts as they were.
+            if case .choose = move {} else { self.ideas = [:] }
             await edit.draftChanged()
         }
     }
@@ -235,7 +230,7 @@ import Foundation
     }
 
     /// The step is set before anything is awaited, so a second tap finds the panel busy.
-    private func run(_ step: Step, _ place: CutEffectPlace, settles: Bool = false,
+    private func run(_ step: Step, _ place: CutEffectPlace?, settles: Bool = false,
                      _ body: @escaping @MainActor (Edit, Int) async throws -> Void) async {
         guard let edit, self.step == nil else { return }
         let started = generation

@@ -20,6 +20,7 @@ from app.routes.effect_groups import _message
 from app.routes.generated_media import _native
 from app.schemas.effect_group import Id, Locale, Seconds, Share
 from app.services import illustrated_intro as intro
+from app.services import intro_ideas as suggested
 from app.services.effect_group_edits import ChildRefused
 from app.services.effect_group_takes import GroupRefused
 from app.services.scene_placement import BUSY, PlacementRefused
@@ -83,6 +84,18 @@ class PlaceBody(_Body):
     sound_effect_id: Id | None = None
 
 
+class IdeasBody(_Body):
+    """``wish`` is the creator's own prompt. Empty leaves it to Kria."""
+
+    wish: str = Field(default="", max_length=1000)
+    another: bool = False
+
+
+class MakeBody(_Body):
+    tap: uuid.UUID
+    estimate_usd: Annotated[str, Field(min_length=1, max_length=20)]
+
+
 class LocaleBody(_Body):
     locale: Locale
 
@@ -99,6 +112,30 @@ class QuoteOut(BaseModel):
 class TakeOut(BaseModel):
     take_id: uuid.UUID
     state: Literal["making", "ready", "failed"]
+
+
+class IdeaOut(BaseModel):
+    id: str
+    name: str
+    line: str
+    # The words over the opening. They can be changed for free afterwards.
+    title: str
+    subtitle: str
+    start: ShotBody
+    seconds: int
+    estimate_usd: str
+
+
+class IdeasOut(BaseModel):
+    code: str
+    message: str
+    ideas: list[IdeaOut]
+
+
+class MadeOut(TakeOut):
+    placement: Literal["insert", "cover"]
+    locale: str
+    words: dict[str, WordsBody]
 
 
 class IntroOut(BaseModel):
@@ -159,6 +196,48 @@ async def read_intro(
         native_client,
         client_protocol,
         lambda db: _answer(db, user.id, item_id),
+    )
+
+
+@router.post(f"{_PATH}/ideas")
+async def intro_ideas(
+    item_id: uuid.UUID,
+    body: IdeasBody,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> IdeasOut:
+    return await _run(
+        user,
+        item_id,
+        native_client,
+        client_protocol,
+        lambda db: suggested.ideas(db, user.id, item_id, wish=body.wish, another=body.another),
+    )
+
+
+@router.post(f"{_PATH}/ideas/{{idea_id}}/make")
+async def make_intro_idea(
+    item_id: uuid.UUID,
+    idea_id: uuid.UUID,
+    body: MakeBody,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> MadeOut:
+    return await _run(
+        user,
+        item_id,
+        native_client,
+        client_protocol,
+        lambda db: suggested.make_idea(
+            db,
+            user.id,
+            item_id,
+            str(idea_id),
+            tap=str(body.tap),
+            estimate_usd=body.estimate_usd,
+        ),
     )
 
 

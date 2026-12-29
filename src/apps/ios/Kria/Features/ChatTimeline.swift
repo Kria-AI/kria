@@ -122,6 +122,7 @@ struct ChatTimelineEntry: Identifiable {
         case overlaySet(OverlaySetEntry)
         case sceneSet(SceneSetEntry)
         case cutaway(CutawayOffer)
+        case visualAsk(VisualOffer)
         /// The live stage card, under its anchor's message (nil when the card stands for that message or the anchor
         /// has none).
         case stage(ChatTranscriptMessage?)
@@ -182,7 +183,9 @@ enum ChatTimeline {
         showsOverlaySets: Bool = false,
         showsSceneSets: Bool = false,
         /// The edit whose clip offers are drawn; nil draws none.
-        cutawayItemID: String? = nil
+        cutawayItemID: String? = nil,
+        /// The edit whose picture changes are drawn. The server sends them only to a build that names `clipEdits`.
+        visualItemID: String? = nil
     ) -> [ChatTimelineEntry] {
         let events = ChatTranscriptHistory.merge([], with: events)
         let removals = removalSequences(events)
@@ -245,6 +248,9 @@ enum ChatTimeline {
         }
         for offer in CutawayOffer.offers(in: events, itemID: cutawayItemID) {
             place(ChatTimelineEntry(id: offer.id, sequence: offer.sequence, position: 0, content: .cutaway(offer)))
+        }
+        for offer in VisualOffer.offers(in: events, itemID: visualItemID) {
+            place(ChatTimelineEntry(id: offer.id, sequence: offer.sequence, position: 0, content: .visualAsk(offer)))
         }
         if let stage, stage.eventID.map({ id in !events.contains { $0.id == id } }) ?? true {
             place(ChatTimelineEntry(id: "stage", sequence: stage.afterSequence, position: 1, content: .stage(nil)))

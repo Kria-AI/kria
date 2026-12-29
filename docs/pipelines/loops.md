@@ -55,6 +55,9 @@ the length of the video.
 Under `/plan-items/{item_id}/loop`, iPhone only, with the errors of [transitions](transitions.md#routes).
 All but `options` and `quote` answer with the same body.
 
+The ideas of the loop come from [the transitions route](transitions.md#ideas) with `loop: true`. The routes
+with an `idea` of fields are for older app builds.
+
 | Route | Does |
 | --- | --- |
 | `GET ""` | `{loop, opening_closes, has_music, preview}`. Poll while `loop.pending` |

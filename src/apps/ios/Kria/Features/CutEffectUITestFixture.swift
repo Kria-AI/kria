@@ -3,8 +3,8 @@ import Foundation
 import KriaMediaEngine
 
 /// The offline server's transitions and loop (`KRIA_EDITOR_CUT_EFFECT=1`, over `-ui-testing-editor-montage-layout`), with
-/// the answers and rules of `routes/transitions.py` and `routes/loops.py`: adding buys nothing, an approval names the price
-/// it was shown, the same approval finds the same version, and a version plays only once it is chosen.
+/// the answers and rules of `routes/transitions.py` and `routes/loops.py`: ideas buy nothing, one tap on an idea puts it on its
+/// cut and orders one version, the same tap finds the same version, and a version plays only once it is chosen.
 ///
 /// `_REJECT=1`: the check refuses the first version. `_HOLD=1`: versions stay in the making. `_PLAIN=1`: the shots don't
 /// connect. `_OPENING=1`: the opening closes the loop.
@@ -37,12 +37,13 @@ enum CutEffectUITestFixture {
             let id: String, left: String, right: String, isLoop: Bool
             var duration: Double, balance: Double, bypassed = false, fades = false
             var active: String?
-            var takes: [(id: String, state: String, idea: String, digest: String)] = []
+            var takes: [(id: String, state: String, tap: UUID)] = []
         }
 
         private let lock = NSLock()
         private var effects: [Effect] = []
         private var orders = 0
+        private var asked = 0
 
         /// The draft's `effect_groups`.
         var groups: [JSONValue] {
@@ -63,38 +64,48 @@ enum CutEffectUITestFixture {
 
         func videoLoop(itemID: String) async throws -> VideoLoop { try lock.withLock { step(loops: true); return try loop() } }
 
-        func cutEffectOptions(itemID: String, _ place: CutEffectPlace) async throws -> CutEffectOptions {
-            let plain = flag("_PLAIN"), isLoop = place == .loop
-            var starter: [String: JSONValue] = isLoop ? ["detail": .string("the open sea"), "motif": .string("the sunlight")]
-                : ["detail": .string("the wall tiles"), "opening": .string("a blue tile"), "reveal": .string("the harbour")]
-            starter["id"] = .string("first")
-            let recommended = plain ? (isLoop ? "original_end" : "plain_cut") : (isLoop ? "loop" : "transition")
-            let message = plain ? "These two shots don’t share anything the camera could move through. The normal cut looks better."
-                : "Both shots have blue that can fill the frame."
-            let option: JSONValue = .object(["duration_s": .number(1), "balance": .number(0.5)])
-            return try decode(.object(["recommended": .string(recommended), "message": .string(message),
-                                       "options": .array([option]), "starters": .array([.object(starter)])]))
+        func cutEffectIdeas(itemID: String, _ question: CutEffectQuestion) async throws -> CutEffectIdeas {
+            try lock.withLock {
+                asked += 1
+                let plain = flag("_PLAIN") && question.wish.isEmpty
+                let places: [(kind: String, left: String, right: String)] = switch question.place {
+                case .cut(let left, let right): [("cut", left, right)]
+                case .loop: [("loop", "slot-1702", "slot-1700")]
+                case nil: [("cut", "slot-1700", "slot-1701"), ("loop", "slot-1702", "slot-1700")]
+                }
+                let ideas: [JSONValue] = plain ? [] : places.enumerated().map { index, place -> JSONValue in
+                    let own = index == 0 && !question.wish.isEmpty
+                    return .object(["id": .string("idea-\(asked)-\(index)"), "kind": .string(place.kind),
+                                    "title": .string(own ? "Your idea" : place.kind == "loop" ? "Sunlight back to the start" : "Tile into harbour"),
+                                    "line": .string(own ? question.wish : "The camera moves through the blue and comes out in the next shot."),
+                                    "left_slot_id": .string(place.left), "right_slot_id": .string(place.right),
+                                    "start_s": .number(3), "cut_s": .number(4), "end_s": .number(5), "seconds": .number(2), "estimate_usd": .string("0.20")])
+                }
+                let message = plain ? "These two shots don’t share anything the camera could move through. The normal cut looks better."
+                    : "Kria looked at your shots. Pick an idea, or describe your own."
+                return try decode(.object(["code": .string(plain ? "no_ideas" : "ideas"), "message": .string(message), "ideas": .array(ideas)]))
+            }
         }
 
-        func quoteCutEffect(itemID: String, _ place: CutEffectPlace, id: String, _ idea: CutEffectIdea) async throws -> CutEffectQuote {
-            try lock.withLock {
-                let effect = try effects[index(id)], idea = made(effect, idea), digest = "\(effect.takes.count)|" + idea
-                let reuse = effect.takes.first { $0.idea == idea && $0.state == "ready" }?.id
-                return try decode(.object(["digest": .string(digest), "estimate_usd": .string(reuse == nil ? "0.42" : "0.00"), "seconds": .number(3),
-                                           "reuse_take_id": reuse.map { .string($0) } ?? .null]))
+        func makeCutEffect(itemID: String, _ idea: CutEffectIdea, tap: UUID) async throws {
+            lock.withLock {
+                let isLoop = idea.place == .loop, id = isLoop ? "loop-1" : "cut-\(idea.leftSlotID)"
+                if !effects.contains(where: { $0.id == id }) {
+                    effects.append(Effect(id: id, left: idea.leftSlotID, right: idea.rightSlotID, isLoop: isLoop, duration: 1, balance: isLoop ? 1 : 0.5))
+                }
+                guard let at = effects.firstIndex(where: { $0.id == id }), !effects[at].takes.contains(where: { $0.tap == tap }) else { return }
+                effects[at].takes.append((id: "take-\(orders)", state: "making", tap: tap))
+                orders += 1
             }
         }
 
         func moveCutEffect(itemID: String, _ move: CutEffectMove) async throws -> CutEffectAnswer {
             try lock.withLock {
                 switch move {
-                case .add(let place, let duration, let balance):
-                    var (left, right) = ("slot-1702", "slot-1700")
-                    if case .cut(let from, let to) = place { (left, right) = (from, to) }
-                    let isLoop = place == .loop
-                    effects.removeAll { isLoop && $0.isLoop }
-                    effects.append(Effect(id: isLoop ? "loop-1" : "cut-\(left)", left: left, right: right, isLoop: isLoop, duration: duration, balance: balance))
-                    return try answer(effects.count - 1)
+                case .moveLoop(let duration):
+                    let at = try index("loop-1")
+                    effects[at].duration = duration
+                    return try answer(at)
                 case .change(_, let id, let patch):
                     let at = try index(id)
                     if let value = patch["duration_s"]?.numberValue { effects[at].duration = value; stale(at) }
@@ -105,17 +116,6 @@ enum CutEffectUITestFixture {
                 case .remove(let place, let id):
                     effects.remove(at: try index(id))
                     return place == .loop ? .loop(try loop()) : .removed
-                case .make(_, let id, let idea, let digest):
-                    let at = try index(id)
-                    // The same approval finds the version it bought.
-                    if effects[at].takes.contains(where: { $0.digest == digest }) { return try answer(at) }
-                    let idea = made(effects[at], idea)
-                    guard digest == "\(effects[at].takes.count)|" + idea else {
-                        throw CutawayProblem.refused(code: "quote_changed", message: "The edit changed, so the price has to be checked again.")
-                    }
-                    effects[at].takes.append((id: "take-\(orders)", state: "making", idea: idea, digest: digest))
-                    orders += 1
-                    return try answer(at)
                 case .choose(_, let id, let take):
                     let at = try index(id)
                     effects[at].active = take
@@ -131,11 +131,6 @@ enum CutEffectUITestFixture {
                 throw CutawayProblem.refused(code: "effect_group_missing", message: "This effect is no longer in the video.")
             }
             return at
-        }
-
-        /// What a version is made from.
-        private func made(_ effect: Effect, _ idea: CutEffectIdea) -> String {
-            "\(effect.duration)|\(effect.balance)|" + idea.parts.keys.sorted().map { idea.parts[$0] ?? "" }.joined(separator: "|")
         }
 
         /// A poll moves the version on.
