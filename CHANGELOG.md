@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.144.0] - 2026-12-29
+
+### Changed
+- fix(ios): Open on a placed scene shows that scene, never a second one (KRI-1930) (#2961) <!-- release-pr: 2961 -->
+
+## [0.92.143.0] - 2026-12-28
+
+### Changed
+- ci(ios): plan a PR's UI tests at 45 minutes, on measured times (KRI-1943) (#2960) <!-- release-pr: 2960 -->
+
+## [0.92.142.0] - 2026-12-28
+
+### Changed
+- fix(api): frame rounding no longer refuses a lip-sync Save (KRI-1947) (#2963) <!-- release-pr: 2963 -->
+
+## [0.92.141.0] - 2026-12-28
+
+### Changed
+- fix(ios): Play works again with unsaved edits after the preview player died (KRI-1771) (#2948) <!-- release-pr: 2948 -->
+
+## [0.92.140.0] - 2026-12-28
+
+### Fixed
+- fix(ios): Retry on a refused song-range answer keeps the reason on the card (KRI-1841) (#2917) <!-- release-pr: 2917 -->
+
 ## [0.92.139.0] - 2026-12-28
 
 ### Changed

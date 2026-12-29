@@ -2859,6 +2859,12 @@ private struct CreationWorkspaceView: View {
                 if let text = model.sendDispatcher.takeProblem(projectID: project.id) { failure = ChatFailure(text) }
             }
         }
+        .onReceive(model.sendDispatcher.$refusedAnswers) { refused in
+            guard refused[project.id] != nil else { return }
+            Task { @MainActor in
+                if let answer = model.sendDispatcher.takeRefusedAnswer(projectID: project.id) { showRefusedAnswer(answer) }
+            }
+        }
         .onChange(of: renderShapeScope) { _, scope in renderShapePick.reset(scope: scope) }
         // KRI-1862: once a create card is back (Undo, or any newer card), the "Plan hidden" line goes.
         .onChange(of: approval?.approvalID) { _, id in
@@ -4842,6 +4848,21 @@ private struct CreationWorkspaceView: View {
     private func chatRefreshSucceeded() {
         clearChatRefreshRecoveryMessage(&failure, keepingUnconfirmedSend: sendReceipt?.phase == .unconfirmed)
         model.sendDispatcher.sweep(.poll, projectID: project.id)
+    }
+
+    /// A card answer the server refused on a re-send says why on its card, as the same refusal does on Send.
+    private func showRefusedAnswer(_ answer: ChatSendDispatcher.RefusedAnswer) {
+        let error = answer.error
+        // The server answered, so "Kria couldn't confirm your message… Tap Retry message" goes now, not on the next poll.
+        clearChatRefreshRecoveryMessage(&failure)
+        switch answer.cardLine {
+        case .closeSongRange(let questionID): closedSongRangeQuestions.insert(questionID)
+        case .songRangeProblem(let questionID): songRangeProblem = SongRangeProblem(questionID: questionID, error: error)
+        case .momentOrder(let questionID):
+            momentOrderProblem = MomentOrderProblem(questionID: questionID, error: error, language: ClipAnswerLanguage(threadState: threadState))
+        case .protectedRegion(let questionID): protectedRegionProblem = ProtectedRegionProblem(questionID: questionID, error: error)
+        case nil: break
+        }
     }
 
     /// Retry hands the stored message to the dispatcher, which posts it again with its own id; a tap that cannot
