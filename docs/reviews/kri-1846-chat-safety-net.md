@@ -52,7 +52,7 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM46 | The answer changes faster than the frames, and what is kept is not the last one: a song wheel turned to 1:20 came back as 1:23 | Kept as it is drawn, not as `onChange` reports it, which skips changes within a frame. `ChatCardDraftUITests/testAPartOfTheSong` found it: it failed in 5 of 7 runs before and in 0 of 6 since. It depends on timing, and a unit test could not turn a wheel that fast |
 
 FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version, FM41 to FM45 from the
-review of #2965: the first version dropped what cards held.
+review of #2965: the first version dropped what cards held. FM46 was found by the tests for them.
 
 **Known limits.** A card in the paper's own color, or a row that reaches a little into the room, counts as painted
 although the creator sees white. A chat with one row drawn and the rest missing is not noticed. Rows that vanish behind a sheet while SwiftUI still counts
