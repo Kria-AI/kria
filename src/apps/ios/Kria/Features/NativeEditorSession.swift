@@ -3719,6 +3719,9 @@ enum EditorOpenIntent { case warm, open }
         case superseded
         /// The saved video changed under the read: read again at once.
         case readAgain
+        /// The chat moved on to another cut of this video, and the editor shows that one now. The chat's edit of it is
+        /// still to be read.
+        case otherCut
         /// The editor could not take the answer now (a save, a gesture, text being typed) or the read was cancelled:
         /// read again on the retry schedule.
         case deferred
@@ -3739,12 +3742,20 @@ enum EditorOpenIntent { case warm, open }
         if openFlight != nil || isLoadingEditor, isSaving || loadState != .loaded { syncDroppedByOpen = true }
         // A concurrent save/hydration can change the clean baseline while this
         // suspends; retain the initiating account through every baseline retry.
+        var shown = identity
+        /// For who asked: an answer about another cut than theirs is none of theirs.
+        func answer(_ outcome: PromptSyncOutcome) -> PromptSyncOutcome { shown == identity ? outcome : .superseded }
         for attempt in 0..<3 {
-            let outcome = await runPromptRevisionSync(identity: identity, owner: owner, carriedDraft: attempt == 0 ? carriedDraft : nil)
-            guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
+            let outcome = await runPromptRevisionSync(identity: shown, owner: owner, carriedDraft: attempt == 0 ? carriedDraft : nil)
+            if outcome == .otherCut, editorOperationIdentity.loadEpoch == shown.loadEpoch { shown = editorOperationIdentity }
+            guard editorOperationIdentity == shown, api?.mediaLibraryOwner == owner else { return .superseded }
             switch outcome {
-            case .settled, .replaced, .notRead, .moved, .superseded, .failed: return outcome
+            case .settled, .replaced, .notRead, .moved, .superseded, .failed: return answer(outcome)
             case .deferred: break
+            case .otherCut:
+                guard !Task.isCancelled else { break }
+                Self.stagingLog.debug("sync moved to another cut: reading its chat edit")
+                continue
             case .readAgain:
                 guard !Task.isCancelled else { break }
                 Self.stagingLog.debug("sync retry attempt=\(attempt + 1, privacy: .public)")
@@ -3754,7 +3765,7 @@ enum EditorOpenIntent { case warm, open }
         }
         Self.stagingLog.debug("sync deferred: reading again shortly")
         scheduleRefreshRetry(retryAfter: nil)
-        return .deferred
+        return answer(.deferred)
     }
 
     /// What asking for a card the chat placed in this video (a made scene, a clip) found.
@@ -3892,7 +3903,10 @@ enum EditorOpenIntent { case warm, open }
             guard cleanDocument == baseline else { return .readAgain }
             guard transactionBaseline == nil, !isTimingGestureActive else { return .deferred }
             // Nothing below suspends before the answer is used, and only text being typed or a Save keeps it from being used.
-            if conversationRuntimeVersion == 2, pendingText == nil, !isSaving { chatDraftRead = .read(snapshot.draftRevision) }
+            // Of a draft of another cut only the cut is used here, not the chat's edit in it: that one is read next.
+            if conversationRuntimeVersion == 2, pendingText == nil, !isSaving {
+                chatDraftRead = sameTarget ? .read(snapshot.draftRevision) : .unread
+            }
             if sameTarget { refreshEditingPermissions(from: variant, document: nextDocument) }
             if !restored.isEmpty, variantUnchanged(variant), pendingText == nil, !isSaving,
                dropRestoredChatSections(restored, revision: snapshot.draftRevision), staged == nil {
@@ -3941,6 +3955,7 @@ enum EditorOpenIntent { case warm, open }
                 let replaced = applyConverged(ConvergeTarget(base: cleanDocument, clean: nextDocument, latest: latest, variant: variant,
                     destination: (nextJobID, nextVariantKey, snapshot.itemID), forcePreview: !sameTarget,
                     stagedSections: staged?.sections ?? [], stagedRevision: staged == nil ? nil : snapshot.draftRevision))
+                if conversationRuntimeVersion == 2, !sameTarget { return .otherCut }
                 return replaced ? .replaced : .settled
             }
             if onlyChatStaged, sameTarget, staged == nil {
@@ -3971,7 +3986,9 @@ enum EditorOpenIntent { case warm, open }
             if let selected, selectionExists(selected) { select(selected, seekToStart: false) }
             else { select(nil) }
             currentTime = min(time, duration)
+            let shown = editorOperationIdentity
             await prepareSourcePreview()
+            if conversationRuntimeVersion == 2, !sameTarget { return editorOperationIdentity == shown ? .otherCut : .superseded }
             return .settled
         } catch {
             if let lost = lost() { return lost }

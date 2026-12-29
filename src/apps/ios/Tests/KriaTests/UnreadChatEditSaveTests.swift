@@ -29,6 +29,11 @@ import XCTest
 ///     which names nothing, and leaves the edit out. Also when the Editor knew that before Save was tapped;
 /// 17. after that, the Editor never asks again: no Save goes through once the chat is back, or the scene is not in it;
 /// 18. the chat's newest draft is of another cut of the video: the Save names nothing, and an edit waiting on this cut is left out.
+/// And after its second review, for an open Editor whose chat moves on to another cut of the same video:
+/// 19. the Editor takes the other cut over without the chat's edit in it, and still counts that edit as read: the next Save leaves
+///     it out. Also when the creator has an edit of their own, and when the next read does not get through;
+/// 20. the Editor cannot take the other cut over yet (text is being typed): that draft must not count as this cut's either;
+/// 21. the Save itself finds out that the chat has moved on: nothing may be saved over an edit that nobody has seen.
 @MainActor
 final class UnreadChatEditSaveTests: XCTestCase {
     private static let jobID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
@@ -46,11 +51,13 @@ final class UnreadChatEditSaveTests: XCTestCase {
         var startsRenders = true
         var beforeAnswer: (() -> Void)?
         var commits: [EditorCommitRequest] = []
+        let cut: String
         let api: EditorCommitSpy
 
-        init(cards: [JSONValue] = []) {
-            self.cards = cards
-            api = EditorCommitSpy(draftSnapshot: Self.draft(1, 1, nil))
+        /// `api`: that of another cut of the same video. The chat is on this one from now on.
+        init(cards: [JSONValue] = [], cut: String = "initial", generation: Int = 1, revision: Int = 1, api shared: EditorCommitSpy? = nil) {
+            self.cards = cards; self.cut = cut; self.generation = generation; self.revision = revision; draftGeneration = generation
+            api = shared ?? EditorCommitSpy(draftSnapshot: Self.draft(1, 1, nil, cut: cut))
             api.commitHandler = { [unowned self] in try commit($0) }
             publish()
         }
@@ -61,18 +68,18 @@ final class UnreadChatEditSaveTests: XCTestCase {
                      "position": .string("custom"), "x_frac": .number(0.5), "y_frac": .number(0.5), "scale": .number(1), "z": .number(1)])
         }
 
-        private static func draft(_ revision: Int, _ generation: Int, _ cards: [JSONValue]?) -> DraftSnapshot {
+        private static func draft(_ revision: Int, _ generation: Int, _ cards: [JSONValue]?, cut: String) -> DraftSnapshot {
             var payload: [String: JSONValue] = ["base_generation": .string("g\(generation)")]
             if let cards { payload["media_overlays"] = .array(cards) }
-            return DraftSnapshot(draftID: "d\(revision)", itemID: "item", variantKey: "initial", draftRevision: revision, snapshotHash: "h", etag: "e",
+            return DraftSnapshot(draftID: "d\(revision)", itemID: "item", variantKey: cut, draftRevision: revision, snapshotHash: "h", etag: "e",
                 baseJobID: UnreadChatEditSaveTests.jobID.uuidString, baseGenerationID: "g\(generation)",
                 snapshot: ["kind": .string("editor"), "editor_payload": .object(payload)], canUndo: true, createdAt: .now)
         }
 
         func publish() {
-            api.draftSnapshot = Self.draft(revision, draftGeneration, draftCards)
+            api.draftSnapshot = Self.draft(revision, draftGeneration, draftCards, cut: cut)
             api.authoritativeVariant = [
-                "variant_id": .string("initial"), "render_generation_id": .string("g\(generation)"), "render_status": .string("ready"),
+                "variant_id": .string(cut), "render_generation_id": .string("g\(generation)"), "render_status": .string("ready"),
                 "duration_s": .number(6), "output_url": .string("file:///tmp/kria-unread-chat-edit.mp4"),
                 "resolved_archetype": .string("subtitled"), "media_overlays": .array(cards),
                 "text_elements": .array([.object(["id": .string("title"), "text": .string(title), "start_s": .number(0), "end_s": .number(2)])]),
@@ -88,7 +95,7 @@ final class UnreadChatEditSaveTests: XCTestCase {
 
         func savedElsewhere() { generation += 1; publish() }
 
-        private func commit(_ request: EditorCommitRequest) throws -> EditorCommitResponse {
+        func commit(_ request: EditorCommitRequest) throws -> EditorCommitResponse {
             commits.append(request)
             beforeAnswer?()
             guard request.baseGeneration == "g\(generation)" else {
@@ -117,7 +124,7 @@ final class UnreadChatEditSaveTests: XCTestCase {
 
     private func open(_ server: Server, runtime: Int = 2) async -> NativeEditorSession {
         let session = NativeEditorSession()
-        await session.load(project: ProjectSummary(id: UUID(), title: "Project", status: .ready, updatedAt: .now, posterURL: nil, outputVariantID: "initial",
+        await session.load(project: ProjectSummary(id: UUID(), title: "Project", status: .ready, updatedAt: .now, posterURL: nil, outputVariantID: server.cut,
             runtimeVersion: runtime, activeJobID: Self.jobID, activePlanItemID: "item"), api: server.api)
         session.refreshRetryDelays = [.milliseconds(30), .milliseconds(60)]
         XCTAssertEqual(session.loadState, .loaded)
@@ -411,6 +418,82 @@ final class UnreadChatEditSaveTests: XCTestCase {
             if waits { await assertSaved(session, server) } else { XCTAssertEqual(server.commits.count, 1) }
             XCTAssertFalse(session.hasUnsavedChanges, "an edit waits: \(waits)")
         }
+    }
+
+    /// The chat moves on to another cut of the video that `server` has open, and places a scene there.
+    private func otherCut(after server: Server) -> Server {
+        let other = Server(cut: "other", generation: 10, revision: 8, api: server.api)
+        other.chatSets([Server.card("scene")])
+        return other
+    }
+
+    // 19
+    func testAnotherCutIsTakenOverWithTheChatsEditInIt() async {
+        for mine in [false, true] {
+            let what = "the creator has an edit of their own: \(mine)"
+            let server = Server(), session = await open(server)
+            if mine { session.updateTextContent(id: "title", content: "Mine") }
+            let other = otherCut(after: server)
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["scene"], "the scene is there before any Save, \(what)")
+            session.updateTextContent(id: "title", content: "Mine")
+            await session.save()
+            await assertSaved(session, other, what)
+            XCTAssertEqual(other.commits.map(\.chatDraft), [.read(9)], what)
+            XCTAssertTrue(server.commits.isEmpty, what)
+        }
+    }
+
+    func testTheOtherCutsEditIsNotCountedAsReadBeforeItIsShown() async {
+        for mine in [false, true] {
+            let what = "the creator has an edit of their own: \(mine)"
+            let server = Server(), session = await open(server)
+            if mine { session.updateTextContent(id: "title", content: "Mine") }
+            session.refreshRetryDelays = [.seconds(30)]
+            let other = otherCut(after: server)
+            // The read that takes the other cut over gets through, the one for the chat's edit in it does not.
+            server.api.editorVariantScript = [.success(server.api.authoritativeVariant ?? [:]), .failure(.requestFailed(status: 503))]
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(session.document.mediaOverlays.map(\.id), [], "setup: the scene has not been read, \(what)")
+            session.updateTextContent(id: "title", content: "Mine")
+            await session.save()
+            await assertSaved(session, other, what)
+            XCTAssertEqual(other.commits.map(\.chatDraft), [.unread, .read(9)], what)
+        }
+    }
+
+    // 20
+    func testADraftOfAnotherCutIsNotCountedForThisOneWhileTextIsTyped() async throws {
+        let (session, server) = await opened()
+        session.refreshRetryDelays = [.seconds(30)]
+        let head = server.api.draftSnapshot, variant = server.api.authoritativeVariant
+        _ = otherCut(after: server)
+        session.beginTextCreation()
+        await session.synchronizePromptRevision()
+        session.cancelTextCreation()
+        server.api.draftSnapshot = head; server.api.authoritativeVariant = variant
+        server.api.commitHandler = { [unowned server] in try server.commit($0) }
+        await session.save()
+        await assertSaved(session, server)
+        XCTAssertEqual(server.commits.map(\.chatDraft), [.read(1), .read(2)])
+    }
+
+    // 21
+    func testASaveThatFindsTheChatOnAnotherCutSavesNothingUnseen() async {
+        let (session, server) = await opened()
+        let other = otherCut(after: server)
+        server.api.commitHandler = { [unowned server, unowned other] in try ($0.baseGeneration == "g1" ? server : other).commit($0) }
+        await session.save()
+        XCTAssertEqual(server.commits.map(\.chatDraft), [.read(1)])
+        XCTAssertEqual(server.generation, 1, "the first cut has an edit nobody has seen, so it is not saved")
+        XCTAssertTrue(other.commits.isEmpty, "and the other cut only when the creator taps Save on it")
+        XCTAssertTrue(session.hasUnsavedChanges)
+        XCTAssertEqual(session.saveState, .idle)
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["scene"])
+        XCTAssertEqual(session.document.textElements.map(\.text), ["Mine"])
+        await session.save()
+        await assertSaved(session, other)
+        XCTAssertEqual(other.commits.map(\.chatDraft), [.read(9)])
     }
 
     func testASaveNamesItsDraftOnlyWhenItHasSomethingToTell() throws {
