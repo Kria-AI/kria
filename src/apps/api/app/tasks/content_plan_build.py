@@ -35,6 +35,7 @@ from app.db_locks import CONTENT_PLAN_LOCK, lock_creator_sync
 from app.models import ContentPlan, CreationThread, CreatorAgentSession, Job, PlanItem, User
 from app.models import Persona as PersonaRow
 from app.schemas.slide_post_generation import SlidePostGenerationReceiptOut
+from app.services import carried_scenes
 from app.services.content_plan_dedup import choose_replacements, flag_replacement_indices
 from app.services.content_plan_persona import (
     PlanPersonaOwnershipError,
@@ -1893,6 +1894,7 @@ def _dispatch_item_render(
     creator_render_shape: dict | None = None,
     creator_client_protocol: int | None = None,
     creator_client_features: list[str] | None = None,
+    creator_carried_scenes: dict | None = None,
     speech_cleanup_contract: str | None = None,
     speech_cleanup_analysis_id: str | None = None,
     speech_cleanup_choice: str | None = None,
@@ -2847,6 +2849,12 @@ def _dispatch_item_render(
                 **(job.all_candidates or {}),
                 "creator_client_features": sorted({str(f) for f in creator_client_features}),
             }
+        if creator_carried_scenes:
+            # KRI-1864: the scenes Kria made that the approved plan keeps over the same words.
+            job.all_candidates = {
+                **(job.all_candidates or {}),
+                carried_scenes.FIELD: creator_carried_scenes,
+            }
         # Pin one immutable identity for this Creator-confirmed render before
         # the worker is queued.  Native variants historically received no
         # generation token until a later editor rerender, which made a ready
@@ -3399,6 +3407,7 @@ def dispatch_item_render_for(
     creator_render_shape: dict | None = None,
     creator_client_protocol: int | None = None,
     creator_client_features: list[str] | None = None,
+    creator_carried_scenes: dict | None = None,
     speech_cleanup_contract: str | None = None,
     speech_cleanup_action: str | None = None,
     speech_cleanup_analysis_id: str | None = None,
@@ -3757,6 +3766,9 @@ def dispatch_item_render_for(
                 {"creator_client_features": creator_client_features}
                 if creator_client_features
                 else {}
+            ),
+            **(
+                {"creator_carried_scenes": creator_carried_scenes} if creator_carried_scenes else {}
             ),
             speech_cleanup_contract=speech_cleanup_contract,
             speech_cleanup_analysis_id=speech_cleanup_analysis_id,

@@ -28,6 +28,7 @@ from app.agents._runtime import ProviderOutcomeUnknownError
 from app.config import settings
 from app.database import sync_session
 from app.db_locks import CONTENT_PLAN_LOCK
+from app.kria import scene_remake
 from app.kria.ask_ledger import ask_ledger_enabled, editor_ledger
 from app.kria.brief import (
     BriefRequirement,
@@ -186,7 +187,7 @@ from app.routes.generative_jobs import (
     prepare_editor_commit,
     variant_render_baseline,
 )
-from app.services import cut_effects, effect_groups, kria_editor_undo
+from app.services import carried_scenes, cut_effects, effect_groups, kria_editor_undo
 from app.services.choice_questions import (
     CONFLICT_ORDER_BASIS,
     CONFLICT_SPEECH_OCCURRENCE,
@@ -460,6 +461,25 @@ def _with_recorded_refusals_sync(  # noqa: ANN001
     return with_said_cant_before(receipts, requirements, refused)
 
 
+def _carried_scenes_sync(  # noqa: ANN001
+    db, *, thread: CreationThread, item, turn: CreatorAgentTurn, planned, edit_format: str
+) -> carried_scenes.Carried | None:
+    """KRI-1864: what a draft of a new version pins about the scenes Kria made: the ones in the
+    creator's edit as it is now, and what becomes of each ask for one."""
+    if item.current_job_id is None:
+        return None
+    return scene_remake.planned(
+        carried_scenes.in_edit(
+            db,
+            thread.creator_id,
+            item.id,
+            parse_editor_state(turn.editor_state, queued=turn.queued_replaces_turn_id is not None),
+        ),
+        planned.scene_links,
+        edit_format,
+    )
+
+
 def _marks_route_sync(  # noqa: ANN001
     db,
     *,
@@ -586,6 +606,9 @@ class _ApprovalDispatchClaim:
     # KRI-1558: what that build advertised (`X-Kria-Client-Features`), stamped on the Job as
     # `creator_client_features`; empty = nothing (no speaker sections are planned).
     client_features: tuple[str, ...] = ()
+    # KRI-1864: the scenes Kria made that this new version keeps (`carried_scenes.of_draft`),
+    # stamped on the Job. None = the draft pins none.
+    carried_scenes: dict[str, Any] | None = None
     # What the plan item pointed at BEFORE a strategy dispatch mints its new Job, so a
     # failure after the pointer moves can put it back (never leave an orphan target).
     prior_item_status: str | None = None
@@ -3333,6 +3356,20 @@ def _complete_draft_turn(
         # KRI-1843 D: under approval readiness, the asks the chat already refused, decided once
         # for this draft: its receipts, its readiness and every re-check (the brief binding).
         recorded_refusals: list[str] | None = None
+        # KRI-1864: the scenes Kria made that this new version keeps, read under the same locks.
+        carried = (
+            _carried_scenes_sync(
+                db,
+                thread=thread,
+                item=item,
+                turn=turn,
+                planned=planned,
+                edit_format=document.edit_format,
+            )
+            if apply_intent.tool_name == "draft.apply_strategy"
+            else None
+        )
+        scene_states = carried.states() if carried is not None else {}
         if planned.brief_route is not None:
             # KRI-188: persist this turn's requirements (idempotent per turn),
             # then check each one deterministically against what was drafted.
@@ -3714,6 +3751,10 @@ def _complete_draft_turn(
                         receipts = _with_recorded_refusals_sync(
                             db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
                         )
+                    if scene_states:
+                        receipts = scene_remake.with_scene_asks(
+                            receipts, brief.live(), scene_states
+                        )
                     bound = False
                     if editor_turn and not compiled.diff.unavailable:
                         try:
@@ -3971,6 +4012,7 @@ def _complete_draft_turn(
                 protected_regions=_readiness_marks,
                 plan_blockers=_readiness_blockers,
                 recorded_refusals=recorded_refusals,
+                scene_asks=scene_states,
                 editor_payload=document.editor_payload,
                 editor_text_diff=document.editor_text_diff,
                 creator_request=_readiness_request,
@@ -4283,6 +4325,7 @@ def _complete_draft_turn(
                     protected_regions=_readiness_marks,
                     plan_blockers=_readiness_blockers,
                     recorded_refusals=recorded_refusals,
+                    scene_asks=scene_states,
                     creator_request=_readiness_request,
                     prepared_collection_story=document.prepared_collection_story,
                     prepared_research=omitted_research_pin or _readiness_research,
@@ -4744,6 +4787,16 @@ def _complete_draft_turn(
                 }
             )
             snapshot, snapshot_hash = canonical_snapshot(document)
+        if carried is not None:
+            document = document.model_copy(
+                update={
+                    "brief_coverage": {
+                        **(document.brief_coverage or {}),
+                        carried_scenes.FIELD: carried.dump(),
+                    }
+                }
+            )
+            snapshot, snapshot_hash = canonical_snapshot(document)
         if brief is not None:
             requirement_receipts = [
                 {**receipt, "brief_version": brief.version, "generation_id": generation_id}
@@ -4869,7 +4922,14 @@ def _complete_draft_turn(
             tail.add(repair_note, section(NOTE, repair_note))
             draft_execution.result = {**(draft_execution.result or {}), **repair_receipt}
         said_last = [
-            part for part in (plan.scene_reply, plan.cutaway_reply, plan.redo_offer) if part
+            part
+            for part in (
+                plan.scene_reply,
+                plan.cutaway_reply,
+                plan.redo_offer,
+                scene_remake.plan_reply(carried),
+            )
+            if part
         ]
         for part in said_last:
             reply_text = f"{reply_text}\n{part}"
@@ -8054,6 +8114,9 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                     )
                 )
             ),
+            carried_scenes=(document.brief_coverage or {}).get(carried_scenes.FIELD)
+            if document.kind == "strategy"
+            else None,
             prior_item_status=(
                 str(getattr(item, "item_status", None))
                 if getattr(item, "item_status", None) is not None
@@ -9449,6 +9512,12 @@ def execute_kria_approval(approval_id: str) -> dict[str, str | None]:
                 if getattr(claim, "client_features", ())
                 else {}
             ),
+            # KRI-1864: Kria's scenes the approved plan keeps (absent = byte-identical call).
+            **(
+                {"creator_carried_scenes": claim.carried_scenes}
+                if getattr(claim, "carried_scenes", None)
+                else {}
+            ),
             # KRI-722: the verified snapshot + attempt (absent = legacy call).
             **(
                 {"prepared_execution": claim.prepared_execution}
@@ -9897,6 +9966,8 @@ class ReviewReply:
     receipts: list[dict[str, Any]]
     parts: ReplyParts | None = None
     sections: tuple[ReplySection | None, ...] = ()
+    # Said beside the lead too: the creator has something to decide, so it is never folded away.
+    lead_note: str = ""
 
     def with_note(self, note: str | None, *, kind: str = NOTE) -> ReviewReply:
         if not note:
@@ -9904,6 +9975,11 @@ class ReviewReply:
         return dataclasses.replace(
             self, text=f"{self.text} {note}", sections=(*self.sections, section(kind, note))
         )
+
+    def with_lead_note(self, note: str | None) -> ReviewReply:
+        if not note:
+            return self
+        return dataclasses.replace(self, text=f"{self.text}\n{note}", lead_note=note)
 
     def details_fields(self, job: Job, execution: CreatorAgentExecution) -> dict[str, Any]:
         """``reply_lead`` + ``reply_details``, for a build that draws them; else nothing, so the
@@ -9919,7 +9995,7 @@ class ReviewReply:
             )
         if not reply_details_gate(protocol):
             return {}
-        return collapsed_reply_fields(self.parts, self.sections)
+        return collapsed_reply_fields(self.parts, self.sections, lead_suffix=self.lead_note)
 
 
 def _approved_generation_review(
@@ -10210,6 +10286,9 @@ def _approved_generation_requirements_reply(
     receipts = _with_recorded_refusals_sync(
         db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
     )
+    # KRI-1864: an ask for a scene Kria made is judged by the scenes this video shows.
+    if scene_states := carried_scenes.finished_states(job, variant):
+        receipts = scene_remake.with_scene_asks(receipts, brief.live(), scene_states, finished=True)
     # KRI-558: an ask no check could decide says what the finished video holds, never
     # "I can't verify this one automatically".
     receipts = [
@@ -10720,6 +10799,8 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
                     )
                     .with_note(_user_song_note(job))
                     .with_note(_voice_behind_footage_note(job))
+                    # KRI-1864: a scene the plan kept that this video does not show.
+                    .with_lead_note(scene_remake.review_note(carried_scenes.settle(job, variant)))
                 )
                 review_event = _append_sync_event(
                     db,

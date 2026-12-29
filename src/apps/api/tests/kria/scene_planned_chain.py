@@ -428,8 +428,10 @@ def render_first_video(
     world: World,
     job_id: uuid.UUID,
     whisper: list[list] = FIXTURE["take"]["whisper"],  # noqa: B006
+    before: Any = None,
 ) -> Any:
-    """The real Talking worker on its harness job, reading the dispatched job's planned scenes.
+    """The real Talking worker on its harness job, reading the dispatched job's planned scenes
+    and the scenes it keeps from the last version (KRI-1864). ``before(mp)`` sets one more stub.
     Its transport stubs (probe, transcript, binding) are undone after it, so a scene rendered
     later is probed for real. ``whisper`` is what the worker hears, line by line."""
     import pytest
@@ -437,15 +439,20 @@ def render_first_video(
     import app.services.phone_overlay_grounding as ogm
     import app.services.phone_visuals as phone_visuals_mod
     import app.services.pipeline_trace as pt
-    from app.services import planned_scenes
+    from app.services import carried_scenes, planned_scenes
     from app.tasks import generative_build as gb
     from tests.tasks.test_phone_subtitled_narrated_dispatch import _setup_subtitled
 
     real = planned_scenes.ready_for_job
     real_pool = ogm._load_ready_pool_assets
+    real_place = carried_scenes.place
     dispatched = str(job_id)
+    with sync_session() as db:
+        carried = (db.get(Job, job_id).all_candidates or {}).get(carried_scenes.FIELD)
     with pytest.MonkeyPatch.context() as mp:
         job, *_ = _setup_subtitled(mp, transcript_words=whisper_words(whisper), duration_s=TAKE_S)
+        if carried is not None:
+            job.all_candidates[carried_scenes.FIELD] = carried
         _flags(mp, world.user_id)
         mp.setattr(ogm.settings, "gemini_api_key", "", raising=False)
         mp.setattr(ogm, "sample_face_regions", lambda *a, **k: ([], {"attempted": 0}))
@@ -463,6 +470,11 @@ def render_first_video(
             "ready_for_job",
             lambda _open, **_: real(sync_session, job_id=dispatched),
         )
+        mp.setattr(
+            carried_scenes, "place", lambda _open, *a, **k: real_place(sync_session, *a, **k)
+        )
+        if before is not None:
+            before(mp)
         gb._run_generative_job(str(job.id))
     assert job.status == "awaiting_device", job.error_detail
     with sync_session() as db:

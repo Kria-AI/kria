@@ -8294,6 +8294,16 @@ _VOICEOVER_CUT = "Some pauses or lines were cut from your voiceover, so it doesn
 _NARRATED_ORDER_PLAN = (
     "I'll put the clips you named first or last as you asked, and check it in the finished video"
 )
+# KRI-1864: a live ask for a scene Kria makes, in a new version of the video. No checker reads a
+# scene, so it held the plan as "can't confirm". What becomes of it is known: the scene comes along
+# (a plan the render carries out), or it does not. Each is true of the plan and of the finished
+# video both; where a scene that stays behind is, and what to do, the reply says once
+# (`scene_remake.plan_reply`, `review_note`).
+SCENE_COMES_ALONG = "The scene I made for this stays over the same words"
+SCENE_STAYS_BEHIND = "The scene I made for this isn't in this video"
+SCENES_SOME_STAY_BEHIND = "Some of the scenes I made for this aren't in this video"
+SCENE_OUT = "The scene I made for this isn't in your video now, so the new one starts without it"
+SCENE_NOT_MADE = "This scene isn't made yet. You can ask me for it in the finished video"
 # KRI-1235: what a draft promises the render (or the approval card's Clean up speech choice)
 # does with an ask, and says after: never a shortfall to hold the first draft over. Approval
 # readiness approves a checked partial receipt whose reason is only these, each part exact and
@@ -8349,6 +8359,8 @@ RENDER_PROMISE_REASONS: tuple[str, ...] = (
     # Tahini: its whole voiceover and its pinned first / last clips as well.
     _NARRATED_WHOLE_VOICEOVER_PLAN,
     _NARRATED_ORDER_PLAN,
+    # KRI-1864: a scene Kria made comes along to the new version, over its words.
+    SCENE_COMES_ALONG,
 )
 # KRI-793: what a phone Talking draft says about a captions ask naming a language or words
 # to spell: the writer captions everything said in the take (an off-camera voice too), and
@@ -8856,6 +8868,13 @@ _REASON_TR[_ORDER_NOT_PROMISED] = (
 # "have a look" and never a simpler-version offer (format-limit list below, `is_judged`).
 SAID_CANT_BEFORE = "I still can't do this, as I said earlier"
 _REASON_TR[SAID_CANT_BEFORE] = "Bunu hâlâ yapamıyorum, daha önce söylediğim gibi"
+_REASON_TR[SCENE_COMES_ALONG] = "Bunun için yaptığım sahne aynı sözlerin üzerinde kalıyor"
+_REASON_TR[SCENE_STAYS_BEHIND] = "Bunun için yaptığım sahne bu videoda yok"
+_REASON_TR[SCENES_SOME_STAY_BEHIND] = "Bunun için yaptığım sahnelerin bazıları bu videoda yok"
+_REASON_TR[SCENE_OUT] = (
+    "Bunun için yaptığım sahne şu anki videonda yok, o yüzden yenisi de onsuz başlıyor"
+)
+_REASON_TR[SCENE_NOT_MADE] = "Bu sahne henüz yapılmadı. Biten videoda benden isteyebilirsin"
 
 
 def _loc(reason: str) -> str:
@@ -8889,6 +8908,17 @@ _TALKING_HONEST_PREFIXES = reasons_in_every_language(_TALKING_HONEST_EN)
 
 
 _SAID_CANT_BEFORE_REASONS = frozenset(reason_in_every_language(SAID_CANT_BEFORE))
+_SCENE_REASONS = frozenset(
+    reasons_in_every_language(
+        (
+            SCENE_COMES_ALONG,
+            SCENES_SOME_STAY_BEHIND,
+            SCENE_STAYS_BEHIND,
+            SCENE_OUT,
+            SCENE_NOT_MADE,
+        )
+    )
+)
 
 
 def is_said_cant_before_reason(reason: object) -> bool:
@@ -8901,6 +8931,18 @@ def said_cant_before_receipt(req: BriefRequirement) -> RequirementReceipt:
     return _receipt(
         req, "not_possible", SAID_CANT_BEFORE, verification="checked", stage="understood"
     )
+
+
+def scene_ask_receipt(req: BriefRequirement, state: str) -> RequirementReceipt:
+    """``req``, an ask for a scene, in a new version (`carried_scenes.AskState`, KRI-1864)."""
+    status, reason = {
+        "kept": ("partial", SCENE_COMES_ALONG),
+        "some": ("partial", SCENES_SOME_STAY_BEHIND),
+        "stays": ("not_possible", SCENE_STAYS_BEHIND),
+        "out": ("not_possible", SCENE_OUT),
+        "not_made": ("not_possible", SCENE_NOT_MADE),
+    }[state]
+    return _receipt(req, status, reason, verification="checked", stage="understood")
 
 
 # NO_TITLE_REASON is the English text; a receipt written in another language carries its
@@ -9018,6 +9060,11 @@ _FORMAT_LIMIT_EN: tuple[str, ...] = (
     *_SB_FORMAT_LIMITS,
     # KRI-1843 D: an ask the chat already answered "I can't"; a remake has no simpler plan for it.
     SAID_CANT_BEFORE,
+    # KRI-1864: nor for a scene that is made, or added, only in a finished video.
+    SCENE_STAYS_BEHIND,
+    SCENES_SOME_STAY_BEHIND,
+    SCENE_OUT,
+    SCENE_NOT_MADE,
 )
 _FORMAT_LIMIT_REASON_PREFIXES: tuple[str, ...] = (
     *reasons_in_every_language(_FORMAT_LIMIT_EN),
@@ -18840,6 +18887,9 @@ def is_judged(req: BriefRequirement | None, receipt: RequirementReceipt) -> bool
     if receipt.status == "not_possible" and is_said_cant_before_reason(receipt.reason):
         # KRI-1843 D: the chat's earlier "I can't" for an ask no checker owns.
         return True
+    if receipt.reason in _SCENE_REASONS:
+        # KRI-1864: what becomes of a scene Kria made, though no checker owns the ask.
+        return True
     if (
         req is not None
         and receipt.status in {"partial", "not_possible"}
@@ -20161,6 +20211,11 @@ __all__ = [
     "InsertClipFact",
     "NO_TITLE_REASON",
     "SAID_CANT_BEFORE",
+    "SCENE_COMES_ALONG",
+    "SCENE_NOT_MADE",
+    "SCENE_OUT",
+    "SCENE_STAYS_BEHIND",
+    "SCENES_SOME_STAY_BEHIND",
     "NARRATED_ALIGNMENT_RECOVERY",
     "RenderBlockRecovery",
     "NARRATED_ALIGNED_BASES",

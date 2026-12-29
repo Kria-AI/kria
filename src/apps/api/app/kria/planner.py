@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from app.agents._runtime import RunContext
     from app.kria.editor_repair import PreparedEditorRepair
     from app.kria.intent_review_repair import IntentRepairSpec
+    from app.kria.scene_remake import Remake
 
 import structlog
 from pydantic import ValidationError
@@ -1195,6 +1196,9 @@ class PlannedKriaTurn:
     # replaced the one the caller passed in (`_plan_from_creator_output`); None otherwise. The
     # caller reads its brief updates and its action, not the answer it started with.
     main_creator_output: MainCreatorOutput | None = field(default=None, compare=False, repr=False)
+    # KRI-1864: the live asks the Main Creator read as asks for a scene -> the Visuals ids of the
+    # scenes made for each (`scene_remake.Remake.linked`). The draft pins what becomes of them.
+    scene_links: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # KRI-709: the plan is a "still checking, come back later" reply, and the work behind
     # it can still progress (cached vision answers, clip analysis or song alignment in
     # flight). The runtime re-runs the same turn instead of asking the creator to say
@@ -3488,19 +3492,6 @@ def refused_edit_reply(edit: KriaTurnPlan, reply: KriaTurnPlan) -> KriaTurnPlan:
     return _naming_fresh_version(reply) if edit.redo_offer else reply
 
 
-async def _has_scene_sets(db: AsyncSession, thread_id: uuid.UUID) -> bool:
-    """Whether Kria made or offered scenes in this chat. A new version is made without them and
-    the Main Creator, told nothing of scenes, reads the ask for one as missing footage (prod
-    thread 275f9d57). Until a new version can handle them, the bare word gets no new reading
-    there (KRI-1864)."""
-    from app.kria import scene_set  # noqa: PLC0415
-
-    sets = await db.execute(
-        select(CreationThread.state[scene_set.STATE_KEY]).where(CreationThread.id == thread_id)
-    )
-    return bool(sets.scalar_one_or_none())
-
-
 async def _accepts_redo_offer(
     db: AsyncSession, thread_id: uuid.UUID, message: str, *, stands_alone: bool
 ) -> bool:
@@ -3846,11 +3837,7 @@ async def _plan_editor_revision(
     carries_scenes = scenes is not None and bool(scenes.sentences)
     carries_cutaways = cutaways is not None and bool(cutaways.sentences)
 
-    names_fresh_version = (
-        not preview_only
-        and _is_redo_word(user_message)
-        and not await _has_scene_sets(db, thread_id)
-    )
+    names_fresh_version = not preview_only and _is_redo_word(user_message)
 
     def finish(plan: KriaTurnPlan) -> KriaTurnPlan:
         if carries_scenes:
@@ -4049,6 +4036,10 @@ class _CreatorInputs:
     agent_input: MainCreatorInput
     intent_clips: list
     creator_request: str | None
+    # KRI-1864: Kria's scenes in a video that is planned again (`scene_remake.for_new_version`).
+    remake: Remake | None = None
+    # The asks for a scene among this turn's live ones, as the answer that is planned read them.
+    scene_ask_ids: frozenset[str] = frozenset()
     brief_batches: tuple = ()
     creative_copy_state: dict | None = None
     creative_copy_digest: str = ""
@@ -4842,15 +4833,25 @@ _FRESH_VERSION_NOTE = (
     "earlier ask and answer is in this chat. Propose the strategy now. Ask again only if the new "
     "version cannot be planned at all without that one answer, and never ask what to redo."
 )
+_KRIA_SCENES_NOTE = (
+    " What a scene needs is handled by the server: never ask the creator to upload a clip or "
+    "photo for one."
+)
 
 
 def _asks_instead_of_remaking(output: MainCreatorOutput, inputs: _CreatorInputs) -> bool:
-    """KRI-1864: a question on the creator's bare redo word, so the model looks once more."""
-    return (
-        isinstance(output.action, AskUser)
-        and getattr(output, "creative_decision", None) is None
-        and inputs.agent_input.fresh_version
+    """KRI-1864: a question on the creator's bare redo word, or an upload ask in a chat whose
+    scenes Kria made. Both were wrong in production, so the model looks once more."""
+    action = output.action
+    if not isinstance(action, AskUser) or getattr(output, "creative_decision", None) is not None:
+        return False
+    return inputs.agent_input.fresh_version or (
+        inputs.remake is not None and asks_for_missing_media(action.reason_code)
     )
+
+
+def _scene_links(inputs: _CreatorInputs, output: MainCreatorOutput) -> dict[str, tuple[str, ...]]:
+    return inputs.remake.linked(output.scene_asks) if inputs.remake is not None else {}
 
 
 async def _plan_from_creator_output(
@@ -4929,7 +4930,7 @@ async def _plan_from_creator_output(
             creator_id=creator_id,
             inputs=rerun_inputs or inputs,
             creator_agent_session_id=creator_agent_session_id,
-            note=_FRESH_VERSION_NOTE,
+            note=_FRESH_VERSION_NOTE + (_KRIA_SCENES_NOTE if inputs.remake is not None else ""),
         )
     if replaced is not None:
         output = replaced
@@ -4952,7 +4953,7 @@ async def _plan_from_creator_output(
         item_id=item_id,
         creator_id=creator_id,
         manifest=manifest,
-        inputs=inputs,
+        inputs=replace(inputs, scene_ask_ids=frozenset(_scene_links(inputs, output))),
         output=output,
         effective_brief=effective_brief,
         **rest,
@@ -5875,7 +5876,8 @@ async def _plan_turn_clip_intents(
     # KRI-1111: the creator withdrew every ask for clip text Kria writes ("leave the names out").
     text_withdrawn = authored_text_withdrawn(effective_brief)
     # KRI-1464: the clips the creator took out of the request ("... without the screen recordings").
-    withdrawn_asks = withdrawn_clip_asks(effective_brief)
+    # KRI-1864: nor is an ask for a scene Kria makes a clip of the creator's to look for.
+    withdrawn_asks = withdrawn_clip_asks(effective_brief, scene_ask_ids=inputs.scene_ask_ids)
     await _kick_clip_understanding(item_id, intent_clips)
     # KRI-1125: one photo is never silently the answer for two ordered beats, and a typed
     # correction newer than the tap that caused it sends the beat back to the resolver.
@@ -10654,11 +10656,7 @@ async def _plan_live_turn(
         )
     )
     # The creator sent our fresh-version word: a re-plan, never a correction or an edit.
-    redo_stands_alone = (
-        item.current_job_id is not None
-        and _is_redo_word(user_message)
-        and not await _has_scene_sets(db, thread_id)
-    )
+    redo_stands_alone = item.current_job_id is not None and _is_redo_word(user_message)
     accepts_redo = await _accepts_redo_offer(
         db, thread_id, user_message, stands_alone=redo_stands_alone
     )
@@ -11126,6 +11124,17 @@ async def _plan_live_turn(
                 cause=cause,
             )
     try:
+        # KRI-1864: from here the turn plans the whole video. Read before the inputs, whose
+        # rollback lets every loaded row go.
+        remake = await _scenes_in_new_version(
+            db,
+            thread_id=thread_id,
+            creator_id=creator_id,
+            item=item,
+            brief=planning_brief,
+            prior=prior_brief,
+            editor_state=editor_state,
+        )
         inputs = await _load_creator_inputs(
             db,
             thread_id=thread_id,
@@ -11140,6 +11149,14 @@ async def _plan_live_turn(
         )
         if isinstance(inputs, PlannedKriaTurn):
             return inputs
+        if remake is not None:
+            inputs = replace(
+                inputs,
+                remake=remake,
+                agent_input=inputs.agent_input.model_copy(
+                    update={"kria_scenes": remake.for_model()}
+                ),
+            )
         # Right after an undo the word is the model's to read; read as a rebuild, it means this too.
         if redo_stands_alone and not creative_copy_pending:
             inputs = replace(
@@ -11505,6 +11522,7 @@ async def _plan_live_turn(
     )
     return replace(
         planned,
+        scene_links=_scene_links(inputs, output),
         brief_updates=updates,
         pin_notices=pin_notices,
         # A re-plan that ended up asking a question or failing safe is not an
@@ -11516,6 +11534,32 @@ async def _plan_live_turn(
         brief_manifest=manifest,
         brief_coverage=coverage,
         brief_expected_version=prior_brief.version if prior_brief else 0,
+    )
+
+
+async def _scenes_in_new_version(
+    db: AsyncSession,
+    *,
+    thread_id: uuid.UUID,
+    creator_id: uuid.UUID,
+    item: PlanItem,
+    brief: CreativeBrief | None,
+    prior: CreativeBrief | None,
+    editor_state: Any,
+) -> Remake | None:
+    """The scenes of a video that is planned again; None for its first plan."""
+    from app.kria import scene_remake  # noqa: PLC0415
+
+    if item.current_job_id is None:
+        return None
+    return await scene_remake.for_new_version(
+        db,
+        thread_id=thread_id,
+        owner_id=creator_id,
+        item_id=item.id,
+        brief=brief,
+        prior=prior,
+        editor_state=editor_state,
     )
 
 

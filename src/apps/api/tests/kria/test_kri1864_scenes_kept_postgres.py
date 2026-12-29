@@ -1,0 +1,714 @@
+"""KRI-1864: a new version of the video keeps the scenes Kria made, over the same words.
+
+Production thread 275f9d57 (Talk to Camera, TestFlight 2273, 2026-12-26, events 21-28), read with
+``scripts/admin.py --prod GET``: the creator asked for a short scene at a line they say, Kria made
+it and it was saved in the video. "Yeniden yap" then got "... kısa bir video ya da fotoğraf yükler
+misin? ... burada yeni sahne üretemiyorum." The product answer (#prs, 2026-12-29) is that the
+approved scene comes along: the same file, over the same spoken words, never made again.
+
+The chain is ``scene_planned_chain``'s: a real dispatch and the real Talking worker (transcript,
+footage binding and faces replaced), the real scene routes, proposer, designer, operation and
+render task (provider replayed, FFmpeg stand-in), then real chat turns, the real approval, its
+real dispatch and the real worker again. Only the model answers are scripted. The Main Creator's
+stand-in asks production's question until its prompt tells it about the scene, so it proves what
+the prompt says, not that a live model obeys it.
+
+Ways this goes wrong, written before the code:
+ 1. The Main Creator reads the scene ask as missing footage and asks for an upload, or says it
+    cannot make scenes (the incident).
+ 2. It proposes, and the approval check holds the plan: no checker can prove the scene ask.
+ 3. The plan promises the scene, and the approved job knows nothing about it.
+ 4. The scene is made again, or another file, trim, size or sound comes back.
+ 5. The new version's speech is cut differently and the scene sits at its old second, over other
+    words.
+ 6. The creator says the same words twice, and the scene moves to the other time.
+ 7. The words are gone, or the place is taken, and the scene disappears without a word, or is
+    squeezed in, or takes the whole video down.
+ 8. The creator took the scene out, and it comes back.
+ 9. They took it out and undid that, or put it back, and it is missing.
+10. They took it out on the phone, unsaved, and it comes back.
+11. The plan is turned down, or held, and the next "Yeniden yap" has lost the scenes, or has a
+    removed one again.
+12. The scene ask is dropped from the request, or another ask of the same message with it.
+13. An ask that is not (only) about a scene is called done.
+14. The clip planner, which reads every message, looks for the scene among the creator's clips.
+15. The new version is another format, which cannot show it, and nobody says so.
+16. The scene's file was deleted from Visuals.
+17. The kept scene cannot be edited, moved or taken out like the first one, or a Save drops it.
+18. Scenes are switched off for the account and the chat still talks about them.
+19. The model links an ask it was not offered, or a scene that does not exist.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import uuid
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+
+from app.config import settings
+from app.database import AsyncSessionLocal, sync_session
+from app.database import engine as async_engine
+from app.kria import planner, scene_backend
+from app.kria.api_schemas import ApprovalDecisionBody
+from app.kria.brief import BriefRequirement, BriefUpdate, CreativeBrief, load_latest_brief_sync
+from app.kria.runtime import approval_fingerprint, decide_approval
+from app.models import (
+    CreationThread,
+    CreationThreadEvent,
+    CreativeBriefVersion,
+    CreatorAgentApproval,
+    CreatorAgentExecution,
+    CreatorAgentSession,
+    CreatorEditDraft,
+    Job,
+    PlanItemAsset,
+)
+from app.services.client_protocol import (
+    SCENE_SETS_FEATURE,
+    bind_sending_build,
+    clear_request_context,
+    set_client_features,
+    set_client_protocol,
+    unbind_sending_build,
+)
+from app.tasks import kria_runtime
+from tests.kria import scene_chat_chain as sc
+from tests.kria import scene_planned_chain as chain
+from tests.kria.scene_set_chain import cite, scene_answer
+from tests.kria.test_kri945_global_text_journey import Chat, _wire
+from tests.services.scene_harness import require_test_database
+
+require_test_database()
+
+FIRST = "Bu videodan konuşmalı bir video yap"
+SCENE_ASK = "12 gol attım dediğim yere kısa bir sahne ekle"
+SCENE_PROMPT = "A big 12 on a scoreboard"
+REDO_WORD = "Yeniden yap"
+WHOLE_VIDEO = "Videoyu baştan yeniden yap"
+KEEPS = "aynı sözlerin üzerinde tutacağım"
+ROW_KEPT = "Bunun için yaptığım sahne aynı sözlerin üzerinde kalıyor"
+STARTS_WITHOUT = (
+    "Yaptığım bir sahne şu anki videonda yok, o yüzden yeni sürüm de onsuz başlıyor. Hâlâ "
+    "Görseller'inde duruyor."
+)
+CAPTIONS = {"id": "r1", "kind": "style", "scope": "global", "description": "Altyazılar olsun"}
+UPLOAD = (
+    "“12 gol attım” dediğin anda göstermek için kısa bir video ya da fotoğraf yükler misin? "
+    "Şu an yalnızca konuştuğun video var; burada yeni sahne üretemiyorum."
+)
+STRATEGY = {
+    "direction": "native",
+    "edit_format": "subtitled",
+    "audio_strategy": "original_audio",
+    "caption_style": "clean",
+    "pacing": "balanced",
+    "render_program": "native",
+    "story_structure": ["The whole take."],
+    "rationale": "The take with clean captions.",
+    "target_duration_s": chain.TAKE_S,
+    "selected_media_ids": [chain.MEDIA_ID],
+    "video_reuse_policy": "once",
+    "optional_treatments": [],
+}
+
+
+def _answer(action: dict[str, Any], **more: Any) -> dict[str, Any]:
+    return {
+        "action": action,
+        "brief_updates": [],
+        "delegates_all_choices": False,
+        "starts_fresh": False,
+        **more,
+    }
+
+
+PROPOSES = _answer(
+    {"kind": "propose_strategy", "strategy": STRATEGY, "summary": "Konuşmanı baştan kuracağım."}
+)
+ASKS_FOR_AN_UPLOAD = _answer(
+    {"kind": "ask_user", "question": UPLOAD, "reason_code": "missing_media"}
+)
+
+
+class _MainCreator(dict):
+    """The Main Creator's stand-in: production's question while its prompt does not say who makes
+    scenes, else the plan with every scene ask it was shown linked to the scenes it was shown."""
+
+    def __init__(self, prompts: list[str], *first: dict[str, Any]) -> None:
+        super().__init__(main_creator=None)
+        self.prompts, self.first = prompts, list(first)
+
+    def __getitem__(self, key: str) -> Any:
+        if self.first:
+            return self.first.pop(0)
+        shown = _shown(self.prompts[-1])
+        if shown is None:
+            return ASKS_FOR_AN_UPLOAD
+        return {
+            **PROPOSES,
+            "scene_asks": [
+                {"requirement_id": ask["id"], "scene_ids": [s["id"] for s in shown["made"]]}
+                for ask in shown["asks"]
+                if "sahne" in ask["text"]
+            ],
+        }
+
+
+def _shown(prompt: str) -> dict[str, Any] | None:
+    """What the prompt tells the Main Creator about Kria's scenes."""
+    import json
+
+    _, found, rest = prompt.partition("SCENES KRIA MAKES")
+    if not found:
+        return None
+    return json.JSONDecoder().raw_decode(rest[rest.index('{"made"') :])[0]
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    yield
+    scene_backend.register_backend(None)
+    clear_request_context()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _dispose_async_engine():
+    yield
+    await async_engine.dispose()
+
+
+async def _video_with_a_scene(monkeypatch) -> SimpleNamespace:  # noqa: ANN001
+    """The finished Talking video, the scene ask in chat, and the scene made and placed."""
+    world = chain.seed(monkeypatch, request=FIRST)
+    world.replay.ideas = {"ideas": []}
+    world.replay.designs = {
+        SCENE_PROMPT: scene_answer("12 goals", facts=[cite("12", "passage", "I scored 12 goals")])
+    }
+    for key, value in {
+        "kria_runtime_v2_enabled": True,
+        "kria_creative_brief_enabled": True,
+        "kria_brief_binding_enabled": True,
+        "kria_approval_readiness_enabled": True,
+        "kria_ask_ledger_enabled": True,
+        "kria_plan_authority_enabled": True,
+        "kria_editor_state_turns_enabled": True,
+        "main_creator_agent_enabled": True,
+        "kria_clip_understanding_enabled": False,
+        "kria_opening_title_options_enabled": False,
+        "clip_intents_enabled": False,
+        # Not under test: on a busy machine a turn of this chain can outlive the 15 s lease.
+        "kria_turn_lease_seconds": 120,
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+    job_id = chain.dispatch(world)
+    chain.render_first_video(world, job_id)
+    generation = _phone_made_it(job_id)
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.thread_id, with_for_update=True)
+        thread.active_job_id = job_id
+        thread.state = {**(thread.state or {}), "reply_language": "tr"}
+        session = db.get(CreatorAgentSession, thread.active_creator_agent_session_id)
+        session.target_job_id = job_id
+        session.target_variant_id = "subtitled"
+        session.target_generation_id = generation
+        # What the first video's approval read: one ask that is not about scenes.
+        db.add(
+            CreativeBriefVersion(
+                thread_id=world.thread_id,
+                version=1,
+                requirements=[BriefRequirement(**CAPTIONS).model_dump(mode="json")],
+            )
+        )
+        db.commit()
+    chain.video_made(world, generation)
+
+    models = _wire(monkeypatch)
+    chat = Chat(world.user_id, world.thread_id, models)
+    copilot = sc.CopilotAnswers()
+    monkeypatch.setattr("app.routes._copilot.default_client", lambda: copilot)
+    enqueued: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "app.tasks.scene_sets.run_chat_scene_actions.apply_async",
+        lambda *a, **k: enqueued.append(k["kwargs"]),
+        raising=False,
+    )
+    monkeypatch.setattr("app.tasks.kria_runtime.extract_kria_brief.apply_async", lambda **_: None)
+    monkeypatch.setattr("app.tasks.kria_runtime.nudge_kria_observer", lambda *a: None)
+
+    async def extractor(inputs, **_kwargs):  # noqa: ANN001, ANN202
+        asks = inputs.agent_input.user_message == SCENE_ASK
+        updates = [BriefUpdate(kind="style", scope="global", description=SCENE_ASK)] if asks else []
+        return SimpleNamespace(
+            brief_updates=updates, request_scope="edit" if asks else "rebuild", clarification=None
+        )
+
+    monkeypatch.setattr(planner, "_call_brief_extractor", extractor)
+    copilot.answers.append(
+        {
+            "intent": "edit",
+            "confidence": 0.9,
+            "reply": "On it.",
+            "claimed_ops": [],
+            "ops": [{"op": "request_scenes", "request": SCENE_ASK}],
+        }
+    )
+    scening = await _say(chat, SCENE_ASK, {})
+    assert scening.content == "Bunun için sahneler hazırlıyorum. Burada görünecekler."
+    await sc.run_enqueued(SimpleNamespace(enqueued=enqueued))
+    (set_id,) = [
+        uuid.UUID(key) for key, rec in sc.scene_sets(world).items() if rec["origin"] == "chat"
+    ]
+    picked = await chain.pick(world, set_id, own=[SCENE_PROMPT])
+    (row,) = [r for r in picked.scenes if r.own]
+    await chain.make(world, set_id, row.id)
+    chain.render_pending(world)
+    done = await chain.make(world, set_id, row.id)
+    (row,) = [r for r in done.scenes if r.own]
+    assert row.state == "ready" and row.placement_id, row
+    made = SimpleNamespace(world=world, chat=chat, job_id=job_id, row=row, set_id=set_id)
+    made.card = _card(made)
+    made.spent = _spent(made)
+    return made
+
+
+async def _say(chat: Chat, message: str, answers: dict[str, Any], **kwargs: Any):  # noqa: ANN202
+    token = bind_sending_build(chain.PROTOCOL)
+    try:
+        return await chat.send(message, answers, **kwargs)
+    finally:
+        unbind_sending_build(token)
+
+
+async def _redo(made: SimpleNamespace, message: str = REDO_WORD, *first: dict[str, Any]):  # noqa: ANN202
+    return await _say(made.chat, message, _MainCreator(made.chat.models.main_prompts, *first))
+
+
+def _phone_made_it(job_id: uuid.UUID) -> str:
+    """The phone published the video: the job as its upload leaves it."""
+    from app.services.device_render import DEVICE_RENDER_FIELD
+
+    with sync_session() as db:
+        job = db.get(Job, job_id, with_for_update=True)
+        plan = copy.deepcopy(job.assembly_plan)
+        (variant,) = plan["variants"]
+        variant["render_status"] = "ready"
+        for record in plan[DEVICE_RENDER_FIELD].values():
+            record["status"]["phase"] = "published"
+            record["published_attempt"] = variant["render_generation_id"]
+        job.assembly_plan, job.status = plan, "variants_ready"
+        db.commit()
+        return variant["render_generation_id"]
+
+
+def _edit(made: SimpleNamespace) -> dict[str, Any]:
+    from app.services import scene_placement
+
+    with sync_session() as db:
+        ed = scene_placement.editable(db, made.world.user_id, made.world.item_id, lock=False)
+        return copy.deepcopy(scene_placement.projected(db, ed).projected)
+
+
+def _cards(made: SimpleNamespace) -> list[dict[str, Any]]:
+    paths = _scene_paths(made)
+    return [row for row in _edit(made).get("media_overlays") or [] if row["src_gcs_path"] in paths]
+
+
+def _card(made: SimpleNamespace) -> dict[str, Any]:
+    """The scene's one card in the creator's edit: which file, from which second of it, where in
+    the video and how it looks."""
+    (card,) = _cards(made)
+    # A card read back from a finished video also says it has no entrance and no exit.
+    assert {card.pop(key, "none") for key in ("entrance_token", "exit_token")} == {"none"}
+    card.pop("source", None)
+    return card
+
+
+def _scene_paths(made: SimpleNamespace) -> set[str]:
+    with sync_session() as db:
+        return {
+            db.get(PlanItemAsset, uuid.UUID(asset_id)).gcs_path
+            for asset_id in chain.scene_assets(made.world).values()
+        }
+
+
+def _spent(made: SimpleNamespace) -> dict[str, int]:
+    """Everything a scene costs: its operation, and each paid model call behind it."""
+    return {
+        "operations": len(chain.operations(made.world)),
+        "designed": len(made.world.replay.designer_payloads),
+        "proposed": len(made.world.replay.proposer_prompts),
+    }
+
+
+def _brief(made: SimpleNamespace) -> CreativeBrief:
+    with sync_session() as db:
+        return load_latest_brief_sync(db, made.world.thread_id)
+
+
+def _scene_ask(made: SimpleNamespace) -> BriefRequirement:
+    (ask,) = [req for req in _brief(made).requirements if req.description == SCENE_ASK]
+    return ask
+
+
+def _approval(made: SimpleNamespace) -> CreatorAgentApproval | None:
+    with sync_session() as db:
+        row = db.scalar(
+            select(CreatorAgentApproval).where(
+                CreatorAgentApproval.turn_id == made.chat.turn_ids[-1]
+            )
+        )
+        if row is not None:
+            db.expunge(row)
+        return row
+
+
+def _assert_plan_card(made: SimpleNamespace, reply: Any) -> None:
+    assert reply.event_type == "draft_applied", reply.content
+    assert "üretemiyorum" not in reply.content and "yükle" not in reply.content, reply.content
+    assert _approval(made) is not None, "no approval card"
+
+
+async def _decide(made: SimpleNamespace, decision: str) -> uuid.UUID:
+    approval = _approval(made)
+    with sync_session() as db:
+        body = ApprovalDecisionBody(
+            expected_thread_revision=int(db.get(CreationThread, made.world.thread_id).revision),
+            expected_draft_revision=approval.draft_revision,
+            expected_approval_fingerprint=approval_fingerprint(approval),
+        )
+    set_client_protocol(chain.PROTOCOL)
+    async with AsyncSessionLocal() as db:
+        await decide_approval(
+            db,
+            thread_id=made.world.thread_id,
+            approval_id=approval.id,
+            creator_id=made.world.user_id,
+            decision=decision,
+            body=body,
+        )
+    clear_request_context()
+    set_client_features(SCENE_SETS_FEATURE)
+    return approval.id
+
+
+async def _approve(made: SimpleNamespace) -> uuid.UUID:
+    """The creator approves the plan and its real dispatch mints the new job."""
+    approval_id = await _decide(made, "approve")
+    with (
+        patch("app.services.smart_captions.resolve_smart_captions_context_sync", return_value=None),
+        patch(
+            "app.services.edit_proposals.validate_approved_proposal_media_sync",
+            return_value=(None, None),
+        ),
+        patch("app.services.job_dispatch.enqueue_orchestrator_sync"),
+    ):
+        done = await asyncio.to_thread(kria_runtime.execute_kria_approval.run, str(approval_id))
+    assert done["status"] == "dispatched", done
+    return uuid.UUID(str(done["job_id"]))
+
+
+async def _new_version(made: SimpleNamespace, **render: Any) -> SimpleNamespace:
+    """Approve the plan, make the video, let the phone publish it; what the chat then says."""
+    job_id = await _approve(made)
+    assert job_id != made.job_id
+    job = chain.render_first_video(made.world, job_id, **render)
+    _phone_made_it(job_id)
+    with sync_session() as db:
+        execution_id = db.scalar(
+            select(CreatorAgentExecution.id).where(CreatorAgentExecution.target_job_id == job_id)
+        )
+    outcome, _ = await asyncio.to_thread(kria_runtime._observe_dispatched_execution, execution_id)
+    assert outcome == "completed", outcome
+    with sync_session() as db:
+        review = db.scalar(
+            select(CreationThreadEvent)
+            .where(
+                CreationThreadEvent.thread_id == made.world.thread_id,
+                CreationThreadEvent.event_type == "assistant_review",
+            )
+            .order_by(CreationThreadEvent.sequence.desc())
+        )
+        db.expunge(review)
+    return SimpleNamespace(job_id=job_id, job=job, review=review)
+
+
+def _speech_clips(job: Any) -> list[Any]:
+    from app.services.device_render import device_status
+
+    recipe = device_status(job, "subtitled").request.recipe
+    return list(next(track for track in recipe.tracks if track.id == "subtitled").clips)
+
+
+def _asset(made: SimpleNamespace) -> str:
+    (asset_id,) = chain.scene_assets(made.world).values()
+    return asset_id
+
+
+def _receipt(video: SimpleNamespace, ask_id: str) -> dict[str, Any]:
+    (row,) = [
+        row
+        for row in video.review.payload["requirement_receipts"]
+        if row["requirement_id"] == ask_id
+    ]
+    return row
+
+
+def _without_words(*quotes: str) -> Any:
+    """The new version's request also cuts these words: the worker's own explicit cut."""
+    from app.kria.speech_cut_ask import SpeechCutAsk
+
+    asks = tuple(
+        SpeechCutAsk(requirement_ids=("cut",), quote=quote, occurrence=1) for quote in quotes
+    )
+
+    def before(mp) -> None:  # noqa: ANN001
+        from app.tasks import generative_build as gb
+
+        mp.setattr(gb, "_phone_speech_cut_asks", lambda _snapshot: asks)
+
+    return before
+
+
+def _cleaned(start_s: float, end_s: float, reason: str) -> Any:
+    """The new version's speech cleanup took this out. Everything after that is the worker's."""
+    from app.pipeline.silence_cut import CutPlan, Removal
+
+    plan = CutPlan(
+        keep_segments=[(0.0, start_s), (end_s, chain.TAKE_S)],
+        removed=[Removal(start_s, end_s, reason)],
+        time_saved_s=end_s - start_s,
+    )
+
+    def before(mp) -> None:  # noqa: ANN001
+        from app.tasks import generative_build as gb
+
+        _without_words("nothing")(mp)
+        mp.setattr(gb, "_phone_explicit_speech_cuts", lambda *a, **k: (plan, []))
+
+    return before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", [REDO_WORD, WHOLE_VIDEO])
+async def test_a_new_version_keeps_the_scene_over_the_same_words(monkeypatch, message) -> None:
+    """Failure modes 1, 2, 3, 4 and 12: thread 275f9d57, events 21-28, through to the video."""
+    made = await _video_with_a_scene(monkeypatch)
+    reply = await _redo(made, message)
+    _assert_plan_card(made, reply)
+    assert f"{SCENE_ASK} ({ROW_KEPT})" in reply.content
+    assert KEEPS not in reply.content, "the row of the ask already says it"
+    assert made.chat.models.calls["main_creator"] == 1, "nothing to ask"
+    assert [req.description for req in _brief(made).live()] == [
+        CAPTIONS["description"],
+        SCENE_ASK,
+    ]
+
+    video = await _new_version(made)
+    assert _card(made) == made.card
+    assert chain.first_video_scenes(video.job) == [
+        {
+            "asset_id": _asset(made),
+            "window": [made.card["start_s"], made.card["end_s"]],
+            "muted": True,
+        }
+    ]
+    assert _spent(made) == made.spent
+    assert _receipt(video, _scene_ask(made).id)["status"] == "met"
+    assert "videoda yok" not in video.review.content, video.review.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "speech",
+    [
+        _without_words("Hey everyone,"),
+        _without_words("See you next week."),
+        _cleaned(3.4, 3.7, "filler_acoustic"),
+    ],
+    ids=["words-before-it", "words-after-it", "a-filler-sound-in-it"],
+)
+async def test_the_scene_moves_with_its_words(monkeypatch, speech) -> None:
+    """Failure mode 5: the new version's speech starts elsewhere, and the scene is as long."""
+    from app.pipeline.phone_scene_segments import cut_time
+
+    made = await _video_with_a_scene(monkeypatch)
+    _assert_plan_card(made, await _redo(made))
+    video = await _new_version(made, before=speech)
+    keep = [
+        (clip.source_start, clip.source_start + clip.source_duration)
+        for clip in _speech_clips(video.job)
+    ]
+    assert sum(b - a for a, b in keep) < chain.TAKE_S - 0.2, "nothing was cut"
+    # "We", the first word under it, was said 2.9 s into the clip.
+    ahead = 2.9 - made.card["start_s"]
+    start_s = cut_time(2.9, keep) - ahead
+    assert _card(made) == {
+        **made.card,
+        "start_s": pytest.approx(start_s, abs=0.02),
+        "end_s": pytest.approx(start_s + made.card["end_s"] - made.card["start_s"], abs=0.02),
+    }
+    assert "videoda yok" not in video.review.content
+
+
+def _asset_status(made: SimpleNamespace) -> str | None:
+    with sync_session() as db:
+        row = db.get(PlanItemAsset, uuid.UUID(_asset(made)))
+        return row.status if row is not None else None
+
+
+def _editor_state(made: SimpleNamespace, cards: list[dict[str, Any]]) -> dict[str, Any]:
+    """What the phone sends with a message while its editor holds ``cards``, not saved."""
+    with sync_session() as db:
+        job = db.get(Job, _current_job(made))
+        head = db.scalar(
+            select(CreatorEditDraft).where(
+                CreatorEditDraft.item_id == made.world.item_id,
+                CreatorEditDraft.variant_key == "subtitled",
+                CreatorEditDraft.is_head.is_(True),
+            )
+        )
+        return {
+            "base_generation": job.assembly_plan["variants"][0]["render_generation_id"],
+            "client_state_id": uuid.uuid4().hex,
+            **({"draft_revision": head.draft_revision} if head is not None else {}),
+            "lanes": {"media_overlays": cards},
+        }
+
+
+def _current_job(made: SimpleNamespace) -> uuid.UUID:
+    from app.models import PlanItem
+
+    with sync_session() as db:
+        return db.get(PlanItem, made.world.item_id).current_job_id
+
+
+@pytest.mark.asyncio
+async def test_a_scene_whose_words_are_cut_is_named_and_waits_in_visuals(monkeypatch) -> None:
+    """Failure mode 7: nothing is moved over other words, and the creator hears about it."""
+    made = await _video_with_a_scene(monkeypatch)
+    _assert_plan_card(made, await _redo(made))
+    video = await _new_version(made, before=_without_words("We won 3 games in a row this month."))
+    assert _cards(made) == []
+    assert _asset_status(made) == "ready"
+    assert _spent(made) == made.spent
+    print("REVIEW", video.review.content)
+    assert video.review.content.endswith(
+        f"- Yapamadım: {SCENE_ASK} (Bunun için yaptığım sahne bu videoda yok)\n"
+        "“A big 12 on a scoreboard” videoda yok: üzerinde durduğu sözler bu videoda yok. Hâlâ "
+        "Görseller'inde duruyor. Orada ona bir zaman seç ya da dışarıda bırak."
+    ), video.review.content
+
+    # Left out, it is not in the video the creator has now: the next version says so up front.
+    reply = await _redo(made, WHOLE_VIDEO)
+    print("REPLY", reply.content)
+    _assert_plan_card(made, reply)
+    assert STARTS_WITHOUT in reply.content and "Yapamadım" not in reply.content
+
+
+@pytest.mark.asyncio
+async def test_a_scene_taken_out_does_not_come_back(monkeypatch) -> None:
+    """Failure mode 8: the scene is still in Visuals, and only there."""
+    made = await _video_with_a_scene(monkeypatch)
+    await chain.undo(made.world, made.set_id, made.row.id)
+    assert _cards(made) == []
+    reply = await _redo(made)
+    _assert_plan_card(made, reply)
+    assert reply.content.endswith(STARTS_WITHOUT), reply.content
+    assert ROW_KEPT not in reply.content and "Yapamadım" not in reply.content
+    assert _scene_ask(made).live, "nothing of the request is dropped"
+    video = await _new_version(made)
+    assert _cards(made) == []
+    assert _asset_status(made) == "ready"
+    assert "Yapamadım" not in video.review.content, "the creator took it out themselves"
+    assert "sahne" not in video.review.content, video.review.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held", ["taken-out", "moved"])
+async def test_unsaved_edits_on_the_phone_count(monkeypatch, held) -> None:
+    """Failure mode 10, and a scene moved by hand is kept where it was moved to."""
+    made = await _video_with_a_scene(monkeypatch)
+    moved = {**made.card, "start_s": 10.0, "end_s": 12.0, "clip_trim_start_s": 0.5}
+    cards = [] if held == "taken-out" else [moved]
+    reply = await _say(
+        made.chat,
+        REDO_WORD,
+        _MainCreator(made.chat.models.main_prompts),
+        editor_state=_editor_state(made, cards),
+    )
+    _assert_plan_card(made, reply)
+    await _new_version(made)
+    assert _cards(made) == [] if held == "taken-out" else _card(made) == moved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("then", ["again", "taken-out"])
+async def test_a_plan_turned_down_loses_and_revives_nothing(monkeypatch, then) -> None:
+    """Failure mode 11."""
+    made = await _video_with_a_scene(monkeypatch)
+    _assert_plan_card(made, await _redo(made))
+    await _decide(made, "deny")
+    if then == "taken-out":
+        await chain.undo(made.world, made.set_id, made.row.id)
+    reply = await _redo(made)
+    _assert_plan_card(made, reply)
+    assert (ROW_KEPT in reply.content) is (then == "again"), reply.content
+    await _new_version(made)
+    assert _cards(made) == [] if then == "taken-out" else _card(made) == made.card
+
+
+@pytest.mark.asyncio
+async def test_a_scene_deleted_while_the_video_was_made_is_named(monkeypatch) -> None:
+    """Failure mode 16: a card with no file behind it would take every other card with it."""
+    made = await _video_with_a_scene(monkeypatch)
+    _assert_plan_card(made, await _redo(made))
+
+    def deleted(_mp) -> None:  # noqa: ANN001
+        with sync_session() as db:
+            db.get(PlanItemAsset, uuid.UUID(_asset(made))).status = "deleted"
+            db.commit()
+
+    asset_id = _asset(made)
+    video = await _new_version(made, before=deleted)
+    print("REVIEW", video.review.content)
+    assert asset_id not in str(chain.first_video_scenes(video.job))
+    assert "videoda yok: onu Görseller'inden sildin." in video.review.content
+
+
+@pytest.mark.asyncio
+async def test_with_scenes_off_the_chat_says_nothing_about_them(monkeypatch) -> None:
+    """Failure mode 18: the kill switch gives today's prompt back."""
+    made = await _video_with_a_scene(monkeypatch)
+    monkeypatch.setattr(settings, "generated_scenes_enabled", False)
+    reply = await _redo(made, REDO_WORD, PROPOSES)
+    print("REPLY", reply.content)
+    assert _shown(made.chat.models.main_prompts[-1]) is None
+    assert ROW_KEPT not in reply.content and KEEPS not in reply.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["no-such-scene", "no-such-ask", "twice", "none"])
+async def test_a_wrong_link_settles_no_ask(monkeypatch, link) -> None:
+    """Failure modes 13 and 19: the scene still comes along; only the ask is not called done."""
+    made = await _video_with_a_scene(monkeypatch)
+    ask = _scene_ask(made).id
+    links = {
+        "no-such-scene": [{"requirement_id": ask, "scene_ids": ["s9"]}],
+        "no-such-ask": [{"requirement_id": CAPTIONS["id"], "scene_ids": ["s1"]}],
+        "twice": [
+            {"requirement_id": ask, "scene_ids": ["s1"]},
+            {"requirement_id": ask, "scene_ids": []},
+        ],
+        "none": [],
+    }[link]
+    reply = await _redo(made, REDO_WORD, {**PROPOSES, "scene_asks": links})
+    print("REPLY", link, reply.event_type, reply.content)
+    assert ROW_KEPT not in reply.content
+    assert "üretemiyorum" not in reply.content

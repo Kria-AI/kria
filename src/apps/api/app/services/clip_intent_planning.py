@@ -8,7 +8,7 @@ import json
 import re
 import time
 import unicodedata
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -861,7 +861,9 @@ def _names(words: tuple[str, ...], thing: tuple[str, ...]) -> bool:
     return any(words[at : at + size] == thing for at in range(len(words) - size + 1))
 
 
-def withdrawn_clip_asks(brief: CreativeBrief | None) -> WithdrawnClipAsks | None:
+def withdrawn_clip_asks(
+    brief: CreativeBrief | None, *, scene_ask_ids: Collection[str] = ()
+) -> WithdrawnClipAsks | None:
     """What the creator took out of the request, for `without_withdrawn_clip_asks` (KRI-1464).
 
     Kria TikTok video 1 (thread 78787267, 2026-11-14): the first prompt showed three screen
@@ -874,6 +876,9 @@ def withdrawn_clip_asks(brief: CreativeBrief | None) -> WithdrawnClipAsks | None
     Only the creator's own removal counts: a requirement the server waived (the simpler
     version) or one removed before the mark existed says nothing about what the creator
     wants. None when the brief records no such removal.
+
+    ``scene_ask_ids`` (KRI-1864): the live asks for a scene Kria makes. The planner reads them in
+    the creator's messages like any other, and they name no clip of the creator's either.
     """
     from app.kria.brief import CREATOR_REMOVAL, SUPERSEDED_BY_FACT  # noqa: PLC0415
 
@@ -882,15 +887,22 @@ def withdrawn_clip_asks(brief: CreativeBrief | None) -> WithdrawnClipAsks | None
     withdrawn = tuple(
         words
         for req in brief.requirements
-        if not req.live
-        and req.facts.get(SUPERSEDED_BY_FACT) == CREATOR_REMOVAL
+        if (
+            req.id in scene_ask_ids
+            if req.live
+            else req.facts.get(SUPERSEDED_BY_FACT) == CREATOR_REMOVAL
+        )
         and (words := _ask_words(req))
     )
     if not withdrawn:
         return None
     return WithdrawnClipAsks(
         withdrawn=withdrawn,
-        live=tuple(words for req in brief.live() if (words := _ask_words(req))),
+        live=tuple(
+            words
+            for req in brief.live()
+            if req.id not in scene_ask_ids and (words := _ask_words(req))
+        ),
     )
 
 

@@ -131,16 +131,17 @@ def projected(db: Session, ed: Editable, head: CreatorEditDraft | None = None) -
     )
 
 
-def edit_base(job: Any, variant: dict[str, Any], head: Any, host: SceneHost) -> Any:
-    """`resolve_editor_base` with the cards the editor shows. A never-Saved Voiceover edit keeps
-    its cards in the pinned recipe only, and the editor read derives them from it, so a scene
-    draft keeps them and is placed around them."""
+def edit_base(job: Any, variant: dict[str, Any], head: Any, host: SceneHost, **client: Any) -> Any:
+    """`resolve_editor_base` with the cards the editor shows (``client``: the phone's unsaved
+    state, as it takes it). A never-Saved Voiceover edit keeps its cards in the pinned recipe
+    only, and the editor read derives them from it, so a scene draft keeps them and is placed
+    around them."""
     from app.services.kria_editor_ops import resolve_editor_base  # noqa: PLC0415
     from app.services.phone_subtitled_editor import (  # noqa: PLC0415
         project_phone_subtitled_editor_sections,
     )
 
-    base = resolve_editor_base(job, variant, head)
+    base = resolve_editor_base(job, variant, head, **client)
     if host == "voiceover" and "media_overlays" not in base.projected:
         rows = (
             project_phone_subtitled_editor_sections(job.assembly_plan or {}, variant) or {}

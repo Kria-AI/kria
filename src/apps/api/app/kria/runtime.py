@@ -76,6 +76,7 @@ from app.models import (
     PlanItem,
 )
 from app.schemas.user_song import SongOrderAnswerIn, SongRangeAnswerIn
+from app.services.carried_scenes import of_draft
 from app.services.choice_questions import (
     ChoiceSelectionIn,
     delegated_choice,
@@ -3426,6 +3427,7 @@ async def _rebind_dragged_order(
                 creator_id=thread.creator_id,
                 prepared_research=binding.prepared_research,
                 recorded_refusals=binding.recorded_refusal_ids,
+                scene_asks=of_draft(document).states(),
             )
         if not fresh["ready"] or any(
             fresh.get(key) != saved.get(key)
@@ -4399,6 +4401,7 @@ async def decide_approval(
                             prepared_research=copy_document.brief_binding.prepared_research,
                             # KRI-1843 D: the chat's refusals the draft was judged on.
                             recorded_refusals=copy_document.brief_binding.recorded_refusal_ids,
+                            scene_asks=of_draft(copy_document).states(),
                         )
                     ready = (
                         digest(media_identity(snapshot_media(copy_item)))
