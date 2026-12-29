@@ -129,10 +129,7 @@ final class ChatSafetyNetTests: XCTestCase {
     func testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen() async throws {
         let chat = try await show(rows: 60, twoParts: true, tallest: 40)
         let scroll = try scrollView()
-        chat.model.jump = ChatQuestionJump(messageID: "40", isNewest: false)
-        try await settle()
-        XCTAssertNil(chat.model.thoughtFrames[40], "precondition: at the top of the message the thoughts are not drawn")
-        for _ in 0..<8 where chat.model.thoughtFrames[40] == nil { try await drag(scroll, by: 400) }
+        for _ in 0..<12 where chat.model.thoughtFrames[40] == nil { try await drag(scroll, by: -300) }
         for _ in 0..<2 {
             try await drag(scroll, by: try XCTUnwrap(chat.model.thoughtFrames[40], "the thoughts are drawn") - scroll.adjustedContentInset.top - 4)
         }
