@@ -38,8 +38,7 @@ from app.services.carried_scenes import (
 )
 
 MAX_ASKS = 24
-# The formats whose video plays words a scene can lie over.
-_SPOKEN_FORMATS = frozenset({"subtitled", "narrated", "narrated_planned", "narrated_ready"})
+_NARRATED_FORMATS = frozenset({"narrated", "narrated_planned", "narrated_ready"})
 
 
 @dataclass(frozen=True)
@@ -145,26 +144,52 @@ async def _asked_in_scene_turns(
 # -- the plan --------------------------------------------------------------------------------------
 
 
+def _host(strategy: Mapping[str, Any]) -> str | None:
+    """Whose words the planned video plays, as the phone's dispatch routes it: the take's, the
+    recording's, or none a scene can lie over."""
+    edit_format = strategy.get("edit_format")
+    if edit_format in _NARRATED_FORMATS and strategy.get("audio_strategy") == "voiceover":
+        return "voiceover"
+    return "talking" if edit_format in {"subtitled", *_NARRATED_FORMATS} else None
+
+
+def _judged(
+    scenes: Iterable[CarriedScene], strategy: Mapping[str, Any]
+) -> tuple[CarriedScene, ...]:
+    """``scenes``, and the ones tied to words this video does not play stay behind."""
+    host = _host(strategy)
+    return tuple(
+        scene
+        if scene.stays is not None or scene.host == host
+        else scene.model_copy(update={"stays": "format"})
+        for scene in scenes
+    )
+
+
 def planned(
-    found: InEdit | None, links: Mapping[str, tuple[str, ...]], edit_format: str
+    found: InEdit | None, links: Mapping[str, tuple[str, ...]], strategy: Mapping[str, Any]
 ) -> Carried | None:
     """What the draft of the new version pins. None when Kria made no scene for this video and
     the request asks for none."""
-    if found is None and not links:
-        return None
-    scenes = tuple(
-        scene
-        if scene.stays is not None or edit_format in _SPOKEN_FORMATS
-        else scene.model_copy(update={"stays": "format"})
-        for scene in (found.scenes if found else ())
-    )
-    made = {scene.asset_id for scene in (found.made if found else ())}
+    if found is None:
+        return Carried(asks=dict.fromkeys(links, ())) if links else None
+    made = {scene.asset_id for scene in found.made}
     return Carried(
-        scenes=scenes,
+        scenes=_judged(found.scenes, strategy),
         asks={
             ask: tuple(asset for asset in assets if asset in made) for ask, assets in links.items()
         },
+        generation=found.generation,
+        first=found.first,
     )
+
+
+def approved(
+    pinned: Carried, scenes: Iterable[CarriedScene], strategy: Mapping[str, Any]
+) -> Carried:
+    """What the job gets: ``pinned`` with the scenes of the edit as it is at the approval
+    (`carried_scenes.at_approval`)."""
+    return pinned.model_copy(update={"scenes": _judged(scenes, strategy)})
 
 
 def with_scene_asks(
@@ -267,8 +292,9 @@ def _why(reason: Reason) -> str:
         )
     if reason == "words_unclear":
         return say(
-            en="you say its words more than once now, so I couldn't tell where it goes",
-            tr="sözleri artık birden fazla kez geçiyor, nereye gideceğini anlayamadım",
+            en="you say its words a different number of times now, so I couldn't tell where it "
+            "goes",
+            tr="sözlerini artık farklı sayıda söylüyorsun, nereye gideceğini anlayamadım",
         )
     if reason == "overlaps_card":
         return say(
@@ -282,8 +308,8 @@ def _why(reason: Reason) -> str:
         )
     if reason == "format":
         return say(
-            en="this kind of video can't show it",
-            tr="bu tür bir video onu gösteremiyor",
+            en="I can't keep a scene in this kind of video",
+            tr="bu tür bir videoda sahneyi koruyamıyorum",
         )
     return say(en="I couldn't put it in", tr="onu yerleştiremedim")
 

@@ -25,8 +25,8 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import structlog
@@ -42,6 +42,8 @@ log = structlog.get_logger()
 FIELD = "carried_scenes"
 MAX_SCENES = 24
 _EPS = 1e-3
+# Two windows this close touch: a scene is put at its words, whose times are rounded.
+_TOUCH_S = 0.01
 # One frame of the render: a scene may end this far past the video's last frame.
 _FRAME_S = 1 / 30
 # The compiler never shows a shorter full-screen card (`phone_subtitled_plan._MIN_FULLSCREEN_S`).
@@ -51,12 +53,12 @@ Reason = Literal[
     # Known when the version is planned.
     "paused",  # it pauses the take
     "montage",  # it is a clip of a Montage
-    "format",  # the new version speaks no words a scene can lie over
+    "format",  # the new version does not play the words it is tied to
     "no_words",  # nothing is said under it, so there is nothing to tie it to
     # Known when the video is made.
     "clip_gone",  # the clip the words are said in does not carry the new version
     "words_gone",  # the words are not said in it
-    "words_unclear",  # they are said more than once and nothing tells which one it was
+    "words_unclear",  # they are said more or fewer times, and nothing tells which one it was
     "overlaps_card",  # another picture is there now
     "past_end",  # the video ends before the scene does
     "asset_gone",  # it was deleted from their Visuals meanwhile
@@ -117,6 +119,11 @@ class Carried(BaseModel):
     # The live asks the Main Creator read as asks for a scene: requirement id -> the Visuals ids
     # of the scenes made for it. The ask itself stays in the request (`kria.scene_remake`).
     asks: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    # The generation of the video ``scenes`` were read from: a Save since then makes a new one.
+    generation: str = ""
+    # Scenes picked before the first video, while there is none yet: Visuals id -> file. The
+    # first video places them itself (`planned_scenes`), so they are neither kept nor gone.
+    first: dict[str, str] = Field(default_factory=dict)
 
     @classmethod
     def load(cls, raw: object) -> Carried:
@@ -128,12 +135,12 @@ class Carried(BaseModel):
 
     def states(self, settled: Settled | None = None) -> dict[str, AskState]:
         """Each linked ask as the plan has it, or (``settled``) as the finished video does."""
-        in_edit = {scene.asset_id for scene in self.scenes}
+        in_edit = {scene.asset_id for scene in self.scenes} | self.first.keys()
         there = {
             scene.asset_id
             for scene in (self.scenes if settled is None else settled.kept)
             if scene.stays is None
-        }
+        } | (self.first.keys() if settled is None else set(settled.first))
 
         def state(assets: tuple[str, ...]) -> AskState:
             if not assets:
@@ -158,12 +165,19 @@ def of_draft(document: Any) -> Carried:
 # -- what is in the edit now -----------------------------------------------------------------------
 
 
+def _real(words: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """``words`` without the "um"s: one version has them and the next one cut them."""
+    from app.pipeline.silence_cut import is_filler_token  # noqa: PLC0415
+
+    return [word for word in words if not is_filler_token(str(word["text"]))]
+
+
 @dataclass(frozen=True)
 class _Said:
-    """The words an edit plays: on their own clock, and (``speech_s``) on its speech clock."""
+    """The real words an edit plays: on their own clock, and (``speech_s``) on its speech clock."""
 
     media_id: str | None
-    words: tuple[dict[str, Any], ...]
+    words: tuple[Mapping[str, Any], ...]
     video_s: float
 
 
@@ -198,14 +212,16 @@ def _talking_words(ed: Any, edit: dict[str, Any], on_speech: Any) -> _Said:
         for word in validated_words(edit.get("overlay_transcript"), key="text") or []
         if on_speech.plays(float(word["start_s"]), float(word["end_s"]))
     )
-    return _Said(media_id, words, float(recipe.duration))
+    return _Said(media_id, tuple(_real(words)), float(recipe.duration))
 
 
 def _voice_words(ed: Any) -> _Said:
     from app.services.scene_host import voiceover_take  # noqa: PLC0415
 
     spoken, video_s = voiceover_take(ed.job.assembly_plan or {}, ed.variant)
-    words = tuple({**w, "speech_s": w["start_s"], "speech_end_s": w["end_s"]} for w in spoken)
+    words = tuple(
+        {**w, "speech_s": w["start_s"], "speech_end_s": w["end_s"]} for w in _real(spoken)
+    )
     return _Said(None, words, video_s)
 
 
@@ -224,6 +240,9 @@ class InEdit:
     scenes: tuple[CarriedScene, ...]
     # Every scene made for the video, those in the edit first.
     made: tuple[MadeScene, ...]
+    # `Carried.generation` and `Carried.first`.
+    generation: str = ""
+    first: dict[str, str] = field(default_factory=dict)
 
 
 def in_edit(
@@ -233,8 +252,9 @@ def in_edit(
     it. None when Kria made none, or scenes are switched off.
 
     ``editor_state`` is what the phone held when they sent the message (their unsaved edits)."""
+    from app.kria.editor_head import variant_baseline  # noqa: PLC0415
     from app.models import PlanItem  # noqa: PLC0415
-    from app.services import scene_placement  # noqa: PLC0415
+    from app.services import planned_scenes, scene_placement  # noqa: PLC0415
     from app.services.generated_scenes import generated_scenes_available  # noqa: PLC0415
 
     if not generated_scenes_available(owner_id):
@@ -242,6 +262,7 @@ def in_edit(
     assets = _made_for(db, owner_id, item_id)
     if not assets:
         return None
+    generation, first = "", {}
     try:
         ed = scene_placement.editable(db, owner_id, item_id, lock=False)
     except scene_placement.PlacementRefused:
@@ -251,14 +272,33 @@ def in_edit(
         job = db.get(Job, item.current_job_id) if item and item.current_job_id else None
         stored = Carried.load((job.all_candidates or {}).get(FIELD)) if job else Carried()
         scenes = _again(db, owner_id, item_id, stored)
+        if job is not None:
+            waiting = planned_scenes.ready_for_job(lambda: nullcontext(db), job_id=str(job.id))
+            first = {scene.asset_id: scene.gcs_path for scene in waiting}
     else:
         scenes = _scenes_of(db, ed, assets, editor_state)
-    shown = {scene.asset_id for scene in scenes}
+        generation = variant_baseline(ed.variant)
+    shown = {scene.asset_id for scene in scenes} | first.keys()
     made = [
         MadeScene(str(asset.id), title, prompt, str(asset.id) in shown)
         for asset, title, prompt in assets
     ]
-    return InEdit(tuple(scenes), tuple(sorted(made, key=lambda scene: not scene.in_edit)))
+    made.sort(key=lambda scene: not scene.in_edit)
+    return InEdit(tuple(scenes), tuple(made), generation, first)
+
+
+def at_approval(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, pinned: Carried
+) -> list[CarriedScene]:
+    """``pinned.scenes`` when the creator approves: they may have saved their edit, or taken a
+    scene out, while the plan waited."""
+    from app.services import scene_placement  # noqa: PLC0415
+
+    try:
+        ed = scene_placement.editable(db, owner_id, item_id, lock=False)
+    except scene_placement.PlacementRefused:
+        return _again(db, owner_id, item_id, pinned)
+    return _scenes_of(db, ed, _made_for(db, owner_id, item_id), None)
 
 
 def _again(
@@ -328,6 +368,7 @@ def _made_for(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[tupl
 def _scenes_of(
     db: Session, ed: Any, assets: Sequence[tuple[Any, str, str]], editor_state: Any
 ) -> list[CarriedScene]:
+    from app.kria.editor_head import current_bases  # noqa: PLC0415
     from app.services import scene_placement  # noqa: PLC0415
     from app.services.kria_editor_ops import (  # noqa: PLC0415
         EditorStateStaleError,
@@ -342,14 +383,15 @@ def _scenes_of(
     held = (head.snapshot_json or {}) if head is not None else {}
     # The phone names the cards it holds only when they are not the saved video's.
     held_cards = editor_state is not None and "media_overlays" in client_state_payload(editor_state)
+    pinned = of_draft(held)
     if (
         held.get("kind") == "strategy"
-        and FIELD in (held.get("brief_coverage") or {})
+        and pinned.generation in current_bases(ed.job, ed.variant)
         and not held_cards
     ):
         # A plan for a new version is waiting, or was turned down. It took the place of the
-        # creator's own unsaved draft, which only this list still remembers.
-        return _again(db, ed.thread.creator_id, ed.item.id, of_draft(held))
+        # creator's own unsaved draft, which only this list still remembers, until they Save.
+        return _again(db, ed.thread.creator_id, ed.item.id, pinned)
 
     def edit(**client: Any) -> dict[str, Any]:
         base = scene_placement.edit_base(ed.job, ed.variant, head, ed.host, **client)
@@ -400,45 +442,54 @@ def _capture(
             stays = "montage" if ed.host == "montage" else "paused"
             scenes.append(CarriedScene(**base, stays=stays))
             continue
-        start_s = float(row["start_s"])
-        trim_s = float(row.get("clip_trim_start_s") or 0.0)
-        # What the video really shows of it: never past the video or the scene's last frame.
-        length_s = min(float(row["end_s"]), said.video_s) - start_s
-        if isinstance(duration := (asset.analysis or {}).get("duration_s"), (int, float)):
-            length_s = min(length_s, float(duration) - trim_s)
-        on = on_speech.to_speech(start_s)
-        under = [
-            word
-            for word in said.words
-            if on - _EPS <= (word["speech_s"] + word["speech_end_s"]) / 2 < on + length_s
-        ]
-        nowhere = not _keys(under) or (ed.host == "talking" and said.media_id is None)
-        occurrence, occurrences = (
-            _which(under, said.words) if ed.host == "voiceover" and not nowhere else (0, 1)
-        )
-        scenes.append(
-            CarriedScene(
-                **base,
-                stays="no_words" if nowhere else None,
-                media_id=said.media_id,
-                words=tuple(
-                    SaidWord(
-                        text=word["text"][:200],
-                        start_s=round(word["start_s"], 3),
-                        end_s=round(word["end_s"], 3),
-                        at_s=round(word["speech_s"] - on, 3),
-                    )
-                    for word in under[:200]
-                ),
-                occurrence=occurrence,
-                occurrences=occurrences,
-                length_s=round(length_s, 3),
-                trim_start_s=trim_s,
-                display_mode="fullscreen" if row.get("display_mode") == "fullscreen" else "pip",
-                look={key: row[key] for key in _LOOK_FIELDS if row.get(key) is not None},
-            )
-        )
+        try:
+            scenes.append(CarriedScene(**base, **_over(row, asset, ed.host, said, on_speech)))
+        except Exception:  # noqa: BLE001 - one card never costs the answer, or the others
+            # It stays behind by itself, and the plan says so.
+            log.warning("carried_scene_unread", card_id=card_id, exc_info=True)
+            scenes.append(CarriedScene(**base, stays="not_shown"))
     return scenes
+
+
+def _over(
+    row: Mapping[str, Any], asset: Any, host: str, said: _Said, on_speech: Any
+) -> dict[str, Any]:
+    """What a placed card says about its scene: the words it lies over, and how it looks."""
+    start_s = float(row["start_s"])
+    trim_s = float(row.get("clip_trim_start_s") or 0.0)
+    # What the video really shows of it: never past the video or the scene's last frame.
+    length_s = min(float(row["end_s"]), said.video_s) - start_s
+    if isinstance(duration := (asset.analysis or {}).get("duration_s"), (int, float)):
+        length_s = min(length_s, float(duration) - trim_s)
+    on = on_speech.to_speech(start_s)
+    under = [
+        word
+        for word in said.words
+        if on - _EPS <= (word["speech_s"] + word["speech_end_s"]) / 2 < on + length_s
+    ]
+    nowhere = not _keys(under) or (host == "talking" and said.media_id is None)
+    occurrence, occurrences = (
+        _which(under, said.words) if host == "voiceover" and not nowhere else (0, 1)
+    )
+    return {
+        "stays": "no_words" if nowhere else None,
+        "media_id": said.media_id,
+        "words": tuple(
+            SaidWord(
+                text=word["text"][:200],
+                start_s=round(word["start_s"], 3),
+                end_s=round(word["end_s"], 3),
+                at_s=round(word["speech_s"] - on, 3),
+            )
+            for word in under[:200]
+        ),
+        "occurrence": occurrence,
+        "occurrences": occurrences,
+        "length_s": round(length_s, 3),
+        "trim_start_s": trim_s,
+        "display_mode": "fullscreen" if row.get("display_mode") == "fullscreen" else "pip",
+        "look": {key: row[key] for key in _LOOK_FIELDS if row.get(key) is not None},
+    }
 
 
 def _shown(
@@ -504,7 +555,7 @@ def _which(
     """Which of its occurrences in ``words`` the passage ``under`` is, and how many there are."""
     first = under[_keys(under)[0][0]]
     runs = _runs(under, words)
-    return next(i for i, run in enumerate(runs) if words[run] is first), len(runs)
+    return [words[run] is first for run in runs].index(True), len(runs)
 
 
 @dataclass
@@ -519,24 +570,31 @@ class _Room:
     def leave(self, scene: CarriedScene, reason: Reason) -> None:
         self.left_out.append({"card_id": scene.card_id, "reason": reason})
 
-    def put(self, scene: CarriedScene, start_s: float) -> tuple[float, float] | None:
-        """The scene's whole window from ``start_s``, or None: it is never shortened or moved."""
+    def window(self, scene: CarriedScene, start_s: float) -> tuple[float, float] | Reason:
+        """The scene's whole window from ``start_s``: it is never shortened or moved to fit."""
         # A scene that began a moment before its first word begins with the video when the
         # silence before that word is gone.
         start_s = max(start_s, 0.0)
         end_s = start_s + scene.length_s
         if scene.length_s < _MIN_SHOWN_S or end_s > self.video_s + _FRAME_S:
-            self.leave(scene, "past_end")
-            return None
+            return "past_end"
         end_s = min(end_s, self.video_s)
-        if any(a < end_s - _EPS and start_s < b - _EPS for a, b in self.taken):
-            self.leave(scene, "overlaps_card")
-            return None
+        # Two that touch meet at one second: for the least overlap the compiler refuses every
+        # picture of the video.
+        for a, b in self.taken:
+            if 0 < b - start_s <= _TOUCH_S:
+                start_s = b
+            if 0 < end_s - a <= _TOUCH_S:
+                end_s = a
+        if any(a < end_s and start_s < b for a, b in self.taken):
+            return "overlaps_card"
+        return start_s, end_s
+
+    def take(self, scene: CarriedScene, start_s: float, end_s: float) -> None:
         self.taken.append((start_s, end_s))
         self.placed.append(
             {"card_id": scene.card_id, "start_s": round(start_s, 3), "end_s": round(end_s, 3)}
         )
-        return start_s, end_s
 
     @property
     def receipt(self) -> dict[str, Any]:
@@ -567,7 +625,6 @@ def on_take(
     *,
     media_id: str,
     keep: Sequence[tuple[float, float]],
-    fillers: Sequence[tuple[float, float]] = (),
     taken: Sequence[tuple[float, float]] = (),
 ) -> tuple[list[Any], dict[str, Any]]:
     """The scenes as cards of a Talking video, and what became of each.
@@ -575,8 +632,8 @@ def on_take(
     ``media_id`` is the clip the creator speaks in, ``keep`` the seconds of it the video plays,
     and ``taken`` the cards already there, on the clip's own seconds like the cards returned (the
     lanes are moved onto the cut afterwards, `remap_lanes_for_cut`). The words must still be
-    said: a cut inside the passage leaves the scene out, unless it only took a filler sound
-    (``fillers``) or a silence."""
+    said: a cut inside the passage leaves the scene out, unless it only took an "um" or a
+    silence."""
     from app.pipeline.phone_scene_segments import cut_time, original_time  # noqa: PLC0415
     from app.services.scene_placement import Clock  # noqa: PLC0415
 
@@ -588,31 +645,21 @@ def on_take(
         placed=[],
         left_out=[],
     )
-    cards = []
-    for scene in scenes:
-        reason: Reason | None = scene.stays or (
-            "format"
-            if scene.host != "talking"
-            else "clip_gone"
-            if scene.media_id != media_id
-            else None
-        )
-        said = [
-            word
-            for word in scene.words
-            if not any(a - _EPS <= word.start_s and word.end_s <= b + _EPS for a, b in fillers)
-        ]
-        if reason is None and not (
-            said and all(clock.plays(word.start_s, word.end_s) for word in said)
-        ):
-            reason = "words_gone"
-        if reason is not None:
-            room.leave(scene, reason)
-            continue
-        window = room.put(scene, cut_time(said[0].start_s, keep) - said[0].at_s)
-        if window is not None:
-            cards.append(_card(scene, *(original_time(second, keep) for second in window)))
-    return cards, room.receipt
+
+    def start_of(scene: CarriedScene) -> float | Reason:
+        if scene.host != "talking":
+            return "format"
+        if scene.media_id != media_id:
+            return "clip_gone"
+        if not all(clock.plays(word.start_s, word.end_s) for word in scene.words):
+            return "words_gone"
+        first = scene.words[0]
+        return cut_time(first.start_s, keep) - first.at_s
+
+    def card_of(scene: CarriedScene, start_s: float, end_s: float) -> Any:
+        return _card(scene, original_time(start_s, keep), original_time(end_s, keep))
+
+    return _laid(scenes, room, start_of, card_of), room.receipt
 
 
 def on_voiceover(
@@ -630,28 +677,46 @@ def on_voiceover(
         placed=[],
         left_out=[],
     )
+    words = _real(words)
+
+    def start_of(scene: CarriedScene) -> float | Reason:
+        if scene.host != "voiceover":
+            return "format"
+        said = [word.model_dump() for word in scene.words]
+        runs = _runs(said, words)
+        if not runs:
+            return "words_gone"
+        if len(runs) != scene.occurrences:
+            return "words_unclear"
+        first = said[_keys(said)[0][0]]
+        return float(words[runs[scene.occurrence]]["start_s"]) - first["at_s"]
+
+    return _laid(scenes, room, start_of, _card), room.receipt
+
+
+def _laid(
+    scenes: Sequence[CarriedScene],
+    room: _Room,
+    start_of: Callable[[CarriedScene], float | Reason],
+    card_of: Callable[[CarriedScene, float, float], Any],
+) -> list[Any]:
+    """The card of every scene whose words are there (``start_of``: when, or why not) and whose
+    window is free, in ``room``. One that fails is left out by itself."""
     cards = []
     for scene in scenes:
-        said = [word.model_dump() for word in scene.words]
-        runs = _runs(said, words) if scene.host == "voiceover" else []
-        reason: Reason | None = scene.stays or (
-            "format"
-            if scene.host != "voiceover"
-            else "words_gone"
-            if not runs
-            else "words_unclear"
-            if len(runs) > 1 and len(runs) != scene.occurrences
-            else None
-        )
-        if reason is not None:
-            room.leave(scene, reason)
+        try:
+            at = scene.stays or start_of(scene)
+            window = at if isinstance(at, str) else room.window(scene, at)
+            if isinstance(window, str):
+                room.leave(scene, window)
+                continue
+            cards.append(card_of(scene, *window))
+        except Exception:  # noqa: BLE001 - one scene never costs the others
+            log.warning("carried_scene_failed", card_id=scene.card_id, exc_info=True)
+            room.leave(scene, "not_shown")
             continue
-        run = runs[scene.occurrence if len(runs) > 1 else 0]
-        first = said[_keys(said)[0][0]]
-        window = room.put(scene, float(words[run]["start_s"]) - first["at_s"])
-        if window is not None:
-            cards.append(_card(scene, *window))
-    return cards, room.receipt
+        room.take(scene, *window)
+    return cards
 
 
 def place(
@@ -701,8 +766,10 @@ def _without_deleted(
 
 @dataclass(frozen=True)
 class Settled:
-    kept: tuple[CarriedScene, ...]
-    left_out: tuple[tuple[CarriedScene, Reason], ...]
+    kept: tuple[CarriedScene, ...] = ()
+    left_out: tuple[tuple[CarriedScene, Reason], ...] = ()
+    # The Visuals ids of the scenes picked before the first video that it shows.
+    first: tuple[str, ...] = ()
 
 
 def finished_states(job: Any, variant: Mapping[str, Any]) -> dict[str, AskState]:
@@ -710,7 +777,7 @@ def finished_states(job: Any, variant: Mapping[str, Any]) -> dict[str, AskState]
     stored = Carried.load((getattr(job, "all_candidates", None) or {}).get(FIELD))
     if not stored.asks:
         return {}
-    return stored.states(settle(job, variant) or Settled((), ()))
+    return stored.states(settle(job, variant) or Settled())
 
 
 def settle(job: Any, variant: Mapping[str, Any]) -> Settled | None:
@@ -723,7 +790,7 @@ def settle(job: Any, variant: Mapping[str, Any]) -> Settled | None:
 
     stored = Carried.load((getattr(job, "all_candidates", None) or {}).get(FIELD))
     scenes = [scene for scene in stored.scenes if scene.stays is None]
-    if not scenes:
+    if not scenes and not stored.first:
         return None
     sections = project_phone_subtitled_editor_sections(job.assembly_plan or {}, dict(variant)) or {}
     shown = {
@@ -731,6 +798,7 @@ def settle(job: Any, variant: Mapping[str, Any]) -> Settled | None:
         for row in sections.get("media_overlays") or []
         if isinstance(row, dict)
     }
+    files = {path for _, path in shown}
     receipt = variant.get(FIELD)
     # No receipt: this video was made by a writer that lays no picture over the speech.
     unsaid: Reason = "format" if receipt is None else "not_shown"
@@ -740,4 +808,5 @@ def settle(job: Any, variant: Mapping[str, Any]) -> Settled | None:
         left_out=tuple(
             (s, why.get(s.card_id, unsaid)) for s in scenes if (s.card_id, s.gcs_path) not in shown
         ),
+        first=tuple(asset for asset, path in stored.first.items() if path in files),
     )

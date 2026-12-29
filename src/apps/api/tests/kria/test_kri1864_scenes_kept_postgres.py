@@ -37,6 +37,15 @@ Ways this goes wrong, written before the code:
 17. The kept scene cannot be edited, moved or taken out like the first one, or a Save drops it.
 18. Scenes are switched off for the account and the chat still talks about them.
 19. The model links an ask it was not offered, or a scene that does not exist.
+20. Two scenes that touch are laid a hair over each other, and the compiler drops every picture.
+21. A cut "um" counts as a lost word of the passage, or hides a real one that was cut with it.
+22. The creator saves their edit while a plan waits, or after turning one down, and the next
+    version still follows the old plan's list: a scene they removed comes back, one they moved
+    jumps back, one they added is missing.
+23. One scene that cannot be read or laid takes the others, or the whole answer, with it.
+24. The plan promises a scene the new version's own kind of video cannot keep.
+25. The first video failed, and a scene picked before it is called gone although the next try
+    shows it.
 """
 
 from __future__ import annotations
@@ -55,7 +64,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.database import AsyncSessionLocal, sync_session
 from app.database import engine as async_engine
-from app.kria import planner, scene_backend
+from app.kria import planner, scene_backend, scene_remake
 from app.kria.api_schemas import ApprovalDecisionBody
 from app.kria.brief import BriefRequirement, BriefUpdate, CreativeBrief, load_latest_brief_sync
 from app.kria.runtime import approval_fingerprint, decide_approval
@@ -71,6 +80,7 @@ from app.models import (
     PlanItem,
     PlanItemAsset,
 )
+from app.services import carried_scenes
 from app.services.client_protocol import (
     SCENE_SETS_FEATURE,
     bind_sending_build,
@@ -373,6 +383,15 @@ def _card(made: SimpleNamespace) -> dict[str, Any]:
     return card
 
 
+def _place(card: dict[str, Any]) -> tuple:
+    return (
+        card["id"],
+        card["src_gcs_path"],
+        pytest.approx(card["start_s"], abs=0.02),
+        pytest.approx(card["end_s"], abs=0.02),
+    )
+
+
 def _scene_paths(made: SimpleNamespace) -> set[str]:
     with sync_session() as db:
         return {
@@ -574,9 +593,8 @@ async def test_a_new_version_keeps_the_scene_over_the_same_words(monkeypatch, me
     [
         _without_words("Hey everyone,"),
         _without_words("See you next week."),
-        _cleaned([(3.4, 3.7)], "filler_acoustic"),
     ],
-    ids=["words-before-it", "words-after-it", "a-filler-sound-in-it"],
+    ids=["words-before-it", "words-after-it"],
 )
 async def test_the_scene_moves_with_its_words(monkeypatch, speech) -> None:
     """Failure mode 5: the new version's speech starts elsewhere, and the scene is as long."""
@@ -599,6 +617,37 @@ async def test_the_scene_moves_with_its_words(monkeypatch, speech) -> None:
         "end_s": pytest.approx(start_s + made.card["end_s"] - made.card["start_s"], abs=0.02),
     }
     assert "videoda yok" not in video.review.content
+
+
+# "We ... um ... won 3 games": the pauses around the sound are silence.
+UM = [[2.9, 3.2, "We"], [3.8, 4.1, "um,"], [4.6, 6.3, "won 3 games in a row this month."]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cut", "reason", "stays"),
+    [
+        # A cleanup merges cuts that touch and keeps the first one's reason.
+        ((3.25, 4.55), "silence", True),
+        ((3.75, 4.55), "filler_lexical", True),
+        ((3.75, 5.2), "filler_lexical", False),
+    ],
+    ids=["a-pause-then-the-um", "the-um-then-a-pause", "the-um-then-real-words"],
+)
+async def test_an_um_is_no_word_of_the_scene(monkeypatch, cut, reason, stays) -> None:
+    """Failure mode 21: a cut "um" is not a lost word, and a real word cut with it is."""
+    lines = chain.FIXTURE["take"]["whisper"]
+    whisper = [lines[0], *UM, *lines[2:]]
+    made = await _video_with_a_scene(monkeypatch, whisper=whisper)
+    _save(made, made.job_id, [{**made.card, "start_s": 2.8, "end_s": 5.8}])
+    _assert_plan_card(made, await _redo(made))
+    video = await _new_version(made, whisper=whisper, before=_cleaned([cut], reason))
+    if stays:
+        assert _card(made)["start_s"] == pytest.approx(2.8, abs=0.02)
+        assert "videoda yok" not in video.review.content
+    else:
+        assert _cards(made) == []
+        assert "üzerinde durduğu sözler bu videoda yok" in video.review.content
 
 
 def _asset_status(made: SimpleNamespace) -> str | None:
@@ -701,6 +750,33 @@ async def test_a_scene_with_no_room_left_is_named_never_squeezed_in(monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_scenes_that_touch_do_not_cost_each_other(monkeypatch) -> None:
+    """Failure mode 20: one scene ends where the next begins. A new version finds each by its own
+    words, so rounding can lay them a hair over each other, and the video compiler then refuses
+    every picture of the edit."""
+    made = await _video_with_a_scene(monkeypatch, more=("Our coach",))
+    # Two cuts whose lengths are not whole milliseconds: before the first scene, and between them.
+    speech = {"before": _cleaned([(0.0, 0.2606), (6.32, 6.4598)])}
+    _assert_plan_card(made, await _redo(made))
+    video = await _new_version(made, **speech)
+    touching = [
+        {**made.card, "start_s": 3.0, "end_s": 6.0},
+        {**made.more[0], "start_s": 6.0, "end_s": 12.0},
+    ]
+    touching[1]["end_s"] = 6.0 + made.more[0]["end_s"] - made.more[0]["start_s"]
+    _save(made, video.job_id, touching)
+    _assert_plan_card(made, await _redo(made, WHOLE_VIDEO))
+    video = await _new_version(made, **speech)
+    first, second = _cards(made)
+    assert (first["id"], second["id"]) == (made.card["id"], made.more[0]["id"])
+    assert first["end_s"] == pytest.approx(6.0, abs=0.01)
+    assert second["start_s"] == pytest.approx(6.0, abs=0.01)
+    assert first["end_s"] <= second["start_s"] + 1e-6
+    assert len(chain.first_video_scenes(video.job)) == 2
+    assert "videoda yok" not in video.review.content
+
+
+@pytest.mark.asyncio
 async def test_a_scene_taken_out_does_not_come_back(monkeypatch) -> None:
     """Failure mode 8: the scene is still in Visuals, and only there."""
     made = await _video_with_a_scene(monkeypatch)
@@ -750,6 +826,67 @@ async def test_a_plan_turned_down_loses_and_revives_nothing(monkeypatch, then) -
     assert (ROW_KEPT in reply.content) is (then == "again"), reply.content
     await _new_version(made)
     assert _cards(made) == [] if then == "taken-out" else _card(made) == made.card
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("plan", ["turned-down", "waiting"])
+@pytest.mark.parametrize("saved", ["taken-out", "moved", "one-more"])
+async def test_a_save_on_the_phone_counts_more_than_an_older_plan(monkeypatch, saved, plan) -> None:
+    """Failure mode 22: the creator saves their edit after the plan was made. What they saved is
+    what the next version keeps, whether they turn the plan down first or approve it as it is."""
+    made = await _video_with_a_scene(monkeypatch, more=("Our coach",))
+    (second,) = made.more
+    _save(made, made.job_id, [made.card])
+    _assert_plan_card(made, await _redo(made))
+    moved = {**made.card, "start_s": 13.8, "end_s": 16.8}
+    cards = {"taken-out": [], "moved": [moved], "one-more": [made.card, second]}[saved]
+    if plan == "turned-down":
+        await _decide(made, "deny")
+        _save(made, made.job_id, cards)
+        _assert_plan_card(made, await _redo(made))
+    else:
+        _save(made, made.job_id, cards)
+    video = await _new_version(made)
+    assert [_place(card) for card in _cards(made)] == [_place(card) for card in cards]
+    assert "videoda yok" not in video.review.content, video.review.content
+
+
+@pytest.mark.asyncio
+async def test_a_scene_that_cannot_be_laid_costs_only_itself(monkeypatch) -> None:
+    """Failure mode 23."""
+    made = await _video_with_a_scene(monkeypatch, more=("Our coach",))
+    _assert_plan_card(made, await _redo(made))
+    real = carried_scenes._card
+
+    def card(scene, *window):  # noqa: ANN001, ANN202
+        if scene.card_id == made.card["id"]:
+            raise ValueError("this card is refused")
+        return real(scene, *window)
+
+    video = await _new_version(made, before=lambda mp: mp.setattr(carried_scenes, "_card", card))
+    assert [_place(card) for card in _cards(made)] == [_place(card) for card in made.more]
+    assert "“A big 12 on a scoreboard” videoda yok: onu yerleştiremedim." in video.review.content
+
+
+@pytest.mark.asyncio
+async def test_a_card_that_cannot_be_read_costs_only_itself(monkeypatch) -> None:
+    """Failure mode 23, when the plan is made: the turn goes on, and says it stays behind."""
+    made = await _video_with_a_scene(monkeypatch, more=("Our coach",))
+    real, read = carried_scenes._keys, []
+
+    def keys(words):  # noqa: ANN001, ANN202
+        read.append(words[0]["text"])
+        if words[0]["text"] == read[0]:
+            raise ValueError("unreadable")
+        return real(words)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(carried_scenes, "_keys", keys)
+        reply = await _redo(made)
+    _assert_plan_card(made, reply)
+    assert "“A big 12 on a scoreboard” yeni sürümde olmayacak" in reply.content, reply.content
+    await _new_version(made)
+    assert [_place(card) for card in _cards(made)] == [_place(card) for card in made.more]
 
 
 @pytest.mark.asyncio
@@ -861,6 +998,20 @@ async def test_a_montage_version_says_the_scene_stays_behind(monkeypatch) -> Non
 
 
 @pytest.mark.asyncio
+async def test_a_voiceover_version_says_the_scene_stays_behind(monkeypatch) -> None:
+    """Failure mode 24: the scene is tied to the words of the take, which it does not play."""
+    made = await _video_with_a_scene(monkeypatch)
+    with sync_session() as db:
+        found = carried_scenes.in_edit(db, made.world.user_id, made.world.item_id)
+    voiceover = {"edit_format": "narrated_ready", "audio_strategy": "voiceover"}
+    (scene,) = scene_remake.planned(found, {}, voiceover).scenes
+    assert scene.stays == "format"
+    own_sound = {"edit_format": "narrated_ready", "audio_strategy": "original_audio"}
+    (scene,) = scene_remake.planned(found, {}, own_sound).scenes
+    assert scene.stays is None, "told by the camera's own sound, it is a Talking video"
+
+
+@pytest.mark.asyncio
 async def test_the_kept_scene_is_edited_like_the_first_one(monkeypatch) -> None:
     """Failure mode 17: saved, opened again, changed, taken out, and kept by the next version."""
     from tests.kria import scene_change_chain as cc
@@ -962,3 +1113,39 @@ async def test_a_version_that_was_never_made_loses_nothing(monkeypatch) -> None:
     assert f"{SCENE_ASK} ({ROW_KEPT})" in reply.content
     await _new_version(made)
     assert _card(made) == made.card
+
+
+@pytest.mark.asyncio
+async def test_a_scene_waiting_for_the_first_video_is_not_called_gone(monkeypatch) -> None:
+    """Failure mode 25: picked before the first video, which failed. The next first video places
+    it itself (`planned_scenes`), so the plan must not say that it starts without it."""
+    from tests.kria.test_scene_planned_postgres import _first_waits, _two_ideas
+
+    world = chain.seed(monkeypatch)
+    set_id, first, second = _two_ideas(world)
+    await _first_waits(world, set_id, first, second)
+    await chain.make(world, set_id, first)
+    job_id = chain.dispatch(world)
+    with sync_session() as db:
+        db.get(Job, job_id).status = "processing_failed"
+        db.get(PlanItem, world.item_id).current_job_id = job_id
+        db.commit()
+        found = carried_scenes.in_edit(db, world.user_id, world.item_id)
+    (made,) = found.made
+    carried = scene_remake.planned(found, {"ask": (made.asset_id,)}, STRATEGY)
+    assert carried.states() == {"ask": "kept"}
+    assert scene_remake.plan_reply(carried) is None
+
+    # The next try shows it, and the finished video says so.
+    with sync_session() as db:
+        job = db.get(Job, job_id)
+        job.all_candidates = {**job.all_candidates, carried_scenes.FIELD: carried.dump()}
+        job.status = "queued"
+        db.commit()
+    job = chain.render_first_video(world, job_id)
+    assert made.asset_id in {scene["asset_id"] for scene in chain.first_video_scenes(job)}
+    with sync_session() as db:
+        job = db.get(Job, job_id)
+        (variant,) = job.assembly_plan["variants"]
+        assert carried_scenes.finished_states(job, variant) == {"ask": "kept"}
+        assert scene_remake.review_note(carried_scenes.settle(job, variant)) is None

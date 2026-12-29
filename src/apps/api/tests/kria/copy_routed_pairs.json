@@ -38,6 +38,11 @@
   ],
   [
    "app/kria/brief_checks.py",
+   "The scene I made for this isn't in your video now, so the new one starts without it",
+   "Bunun için yaptığım sahne şu anki videonda yok, o yüzden yenisi de onsuz başlıyor"
+  ],
+  [
+   "app/kria/brief_checks.py",
    "The scene I made for this stays over the same words",
    "Bunun için yaptığım sahne aynı sözlerin üzerinde kalıyor"
   ],
@@ -68,13 +73,13 @@
   ],
   [
    "app/kria/scene_remake.py",
-   "this kind of video can't show it",
-   "bu tür bir video onu gösteremiyor"
+   "I can't keep a scene in this kind of video",
+   "bu tür bir videoda sahneyi koruyamıyorum"
   ],
   [
    "app/kria/scene_remake.py",
-   "you say its words more than once now, so I couldn't tell where it goes",
-   "sözleri artık birden fazla kez geçiyor, nereye gideceğini anlayamadım"
+   "you say its words a different number of times now, so I couldn't tell where it goes",
+   "sözlerini artık farklı sayıda söylüyorsun, nereye gideceğini anlayamadım"
   ],
   [
    "app/kria/scene_remake.py",

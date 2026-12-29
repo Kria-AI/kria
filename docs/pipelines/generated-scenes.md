@@ -515,20 +515,31 @@ go), `app/kria/scene_remake.py` (what the chat knows and says).
 - **Anchor.** A scene is tied to the words under it, never to a second of the old video. Talking:
   the source clip and the seconds of it where the words are said, so a repeated phrase is no
   question. Voiceover: the words and which of their occurrences it was, because a cleanup rewrites
-  the recording's clock; a changed number of occurrences is `words_unclear`.
+  the recording's clock; any other number of occurrences is `words_unclear`. A filler ("um",
+  `silence_cut.is_filler_token`) is never an anchor: one version has it and the next one cut it.
 - **Read** (`in_edit`) when the new version is planned, from the edit as the creator left it: the
   saved video, an unsaved draft, or the phone's own unsaved lanes. So a scene they took out is
   never seen again, and one they put back is. A plan that was held, denied or failed to render
-  still carries its scenes; one taken out in the chat since is left out (`_taken_out`).
+  still carries its scenes; one taken out in the chat since is left out (`_taken_out`). That list
+  counts only while the video is the one it was read from (`Carried.generation`): after a Save on
+  the phone the saved edit does, also when the plan was made before the Save and is approved after
+  it (`at_approval`, in the approval's claim).
 - **Storage.** `brief_coverage["carried_scenes"]` of the strategy draft, the job's
   `all_candidates["carried_scenes"]`, and the variant's `carried_scenes` receipt (`placed`,
   `left_out`). Server-owned: no client writes it.
 - **Placed** by the Talking and Voiceover workers after their own cards (`on_take`,
   `on_voiceover`). A scene that does not fit is left out with a reason and stays in Visuals:
   `words_gone`, `clip_gone`, `words_unclear`, `overlaps_card`, `past_end`, `asset_gone`,
-  `not_shown`. It is never moved, shortened or guessed, and never fails the render.
+  `not_shown`. It is never moved, shortened or guessed, and never fails the render or another
+  scene. Two scenes that touch meet at one second (`_TOUCH_S`), because the compiler refuses the
+  least overlap and drops every picture with it.
 - **Not carried yet:** a scene that pauses the take (KRI-1715), a Montage's scene clip (KRI-1717),
-  and any scene when the new version is a format without spoken words. The plan says so.
+  and any scene when the new version does not play the words it is tied to: a format without
+  speech, a recording instead of the take, or the take instead of a recording (`scene_remake._host`
+  reads the planned route). The plan says so. A Talking video of several speaking takes has no
+  picture lanes and keeps no transcript, so it neither gives nor takes a scene.
+- **Before the first video.** Scenes picked before it are placed by its own pass
+  (`planned_scenes`). When that video failed, the plan counts them as shown (`Carried.first`).
 - **The request.** The Main Creator reads the made scenes and the asks that may be asks for one
   (`MainCreatorInput.kria_scenes`) and answers with typed links (`scene_asks`: requirement id,
   scene ids). The server takes only ids it offered. A linked ask stays in the request. The plan

@@ -15,6 +15,7 @@ Ways this goes wrong, written before the code:
  4. Something else is there already, or the voice ends first, and the scene is squeezed in.
  5. The voice is turned down, or paused, under it.
  6. The scene is made again.
+ 7. The new version does not play the recording, and the plan still promises the scene.
 """
 
 from __future__ import annotations
@@ -49,11 +50,14 @@ async def _with_a_scene(world: Any, idea: int = 2) -> SimpleNamespace:  # noqa: 
     return SimpleNamespace(world=world, row=row, spent=len(world.replay.designer_payloads))
 
 
-def _planned(world: Any) -> carried_scenes.Carried:  # noqa: F811
-    """What the draft of the new version pins."""
+VOICEOVER = {"edit_format": "narrated_ready", "audio_strategy": "voiceover"}
+
+
+def _planned(world: Any, **strategy: str) -> carried_scenes.Carried:  # noqa: F811
+    """What the draft of the new version pins. ``strategy``: what it plans differently."""
     with sync_session() as db:
         found = carried_scenes.in_edit(db, world.user_id, world.item_id)
-    return scene_remake.planned(found, {}, "narrated_ready")
+    return scene_remake.planned(found, {}, {**VOICEOVER, **strategy})
 
 
 def _spoken(sentences: list[tuple[float, float, str]]) -> list[Word]:
@@ -133,6 +137,7 @@ def _voice_plays_on(recipe: Any, voice_s: float) -> bool:
 FIRST = chain.SENTENCES
 TWICE = [*FIRST[:5], (17.0, 20.4, GOALS)]
 SECOND_TIME = [(0.0, 2.4, GOALS), *FIRST[1:]]
+WITH_UM = [*FIRST[:3], (9.8, 13.2, "I scored, um, 12 goals across the season."), *FIRST[4:]]
 
 
 @pytest.mark.asyncio
@@ -145,6 +150,8 @@ SECOND_TIME = [(0.0, 2.4, GOALS), *FIRST[1:]]
         (FIRST, [FIRST[3], *((a + 14, b + 14, text) for a, b, text in FIRST[:2])], 9.8),
         (TWICE, [(a + 0.5, b + 0.5, text) for a, b, text in TWICE], 10.3),
         (SECOND_TIME, [(a + 0.5, b + 0.5, text) for a, b, text in SECOND_TIME], 10.3),
+        (WITH_UM, FIRST, 9.8),
+        (FIRST, WITH_UM, 9.8),
     ],
     ids=[
         "same",
@@ -153,6 +160,8 @@ SECOND_TIME = [(0.0, 2.4, GOALS), *FIRST[1:]]
         "sentences-reordered",
         "over-the-first-of-two",
         "over-the-second-of-two",
+        "an-um-cut",
+        "an-um-more",
     ],
 )
 async def test_the_scene_follows_its_words(world, monkeypatch, before, now, starts) -> None:  # noqa: F811
@@ -169,6 +178,9 @@ async def test_the_scene_follows_its_words(world, monkeypatch, before, now, star
     assert len(world.replay.designer_payloads) == made.spent
 
 
+UNCLEAR = "you say its words a different number of times now, so I couldn't tell where it goes"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("now", "voice_s", "reason", "said"),
@@ -180,7 +192,7 @@ async def test_the_scene_follows_its_words(world, monkeypatch, before, now, star
             "words_gone",
             "the words it was over aren't in",
         ),
-        (TWICE, 22.0, "words_unclear", "you say its words more than once now"),
+        (TWICE, 22.0, "words_unclear", UNCLEAR),
         (
             [*((a, b, text) for a, b, text in FIRST[:3]), (9.8, 11.4, GOALS)],
             11.5,
@@ -207,6 +219,39 @@ async def test_a_scene_that_does_not_fit_is_named_never_guessed(  # noqa: PLR091
     note = scene_remake.review_note(video.settled)
     assert note.startswith("“12 goals” isn't in the video: " + said), note
     assert note.endswith("It's still in your Visuals. Choose a time for it there, or leave it out.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", [TWICE, SECOND_TIME], ids=["over-the-first", "over-the-second"])
+async def test_one_of_two_times_gone_is_never_guessed(world, monkeypatch, before) -> None:  # noqa: F811
+    """Failure mode 2: only one of the two is said now, and nothing tells which one it is."""
+    await _with_a_scene(world)
+    _set_variant(world, narration_words=_kept_words(before))
+    video = _new_version(monkeypatch, _planned(world), FIRST)
+    assert _played(video.recipe) == []
+    assert [why for _, why in video.settled.left_out] == ["words_unclear"]
+    assert UNCLEAR in scene_remake.review_note(video.settled)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "strategy",
+    [
+        {"edit_format": "subtitled", "audio_strategy": "original_audio"},
+        # Without the recording it is told by the camera's own sound: a Talking video.
+        {"edit_format": "narrated_ready", "audio_strategy": "original_audio"},
+        {"edit_format": "montage", "audio_strategy": "voiceover"},
+    ],
+    ids=["talking", "own-sound", "montage"],
+)
+async def test_another_kind_of_video_says_the_scene_stays_behind(world, strategy) -> None:  # noqa: F811
+    """Failure mode 7: a scene is tied to the recording, which this version does not play."""
+    await _with_a_scene(world)
+    said = scene_remake.plan_reply(_planned(world, **strategy))
+    assert said == (
+        "“12 goals” won't be in the new version, but it stays in your Visuals. You can add it "
+        "again once the video is ready."
+    )
 
 
 @pytest.mark.asyncio

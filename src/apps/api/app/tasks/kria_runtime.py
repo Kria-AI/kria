@@ -20,6 +20,7 @@ from typing import Any, Literal
 import structlog
 from fastapi import HTTPException
 from sqlalchemy import exists, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import aliased
 from sqlalchemy.pool import NullPool
@@ -462,7 +463,7 @@ def _with_recorded_refusals_sync(  # noqa: ANN001
 
 
 def _carried_scenes_sync(  # noqa: ANN001
-    db, *, thread: CreationThread, item, turn: CreatorAgentTurn, planned, edit_format: str
+    db, *, thread: CreationThread, item, turn: CreatorAgentTurn, planned, strategy: dict[str, Any]
 ) -> carried_scenes.Carried | None:
     """KRI-1864: what a draft of a new version pins about the scenes Kria made: the ones in the
     creator's edit as it is now, and what becomes of each ask for one."""
@@ -476,8 +477,26 @@ def _carried_scenes_sync(  # noqa: ANN001
             parse_editor_state(turn.editor_state, queued=turn.queued_replaces_turn_id is not None),
         ),
         planned.scene_links,
-        edit_format,
+        strategy,
     )
+
+
+def _approved_scenes_sync(  # noqa: ANN001
+    db, *, thread: CreationThread, item, document
+) -> dict[str, Any] | None:
+    """KRI-1864: the scenes the approved version keeps, for its job. The plan may have waited
+    while the creator saved their edit, and what they saved counts."""
+    pinned = carried_scenes.of_draft(document)
+    if document.kind != "strategy" or not (pinned.scenes or pinned.asks or pinned.generation):
+        return None
+    try:
+        scenes = carried_scenes.at_approval(db, thread.creator_id, item.id, pinned)
+    except SQLAlchemyError:
+        raise
+    except Exception:  # noqa: BLE001 - a scene never costs the creator their approval
+        log.warning("carried_scenes_approval_read_failed", item_id=str(item.id), exc_info=True)
+        scenes = list(pinned.scenes)
+    return scene_remake.approved(pinned, scenes, document.strategy).dump()
 
 
 def _marks_route_sync(  # noqa: ANN001
@@ -3364,7 +3383,7 @@ def _complete_draft_turn(
                 item=item,
                 turn=turn,
                 planned=planned,
-                edit_format=document.edit_format,
+                strategy=document.strategy,
             )
             if apply_intent.tool_name == "draft.apply_strategy"
             else None
@@ -8048,6 +8067,7 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                     if revision is not None and editor_prep.get("has_render_section"):
                         editor_prep = {**editor_prep, "device_recipe_revision": int(revision)}
 
+        carried_for_job = _approved_scenes_sync(db, thread=thread, item=item, document=document)
         dispatch_request = str((execution.result or {}).get("creator_request", document.intent))
         if document.brief_binding is not None:
             document.brief_binding.resolve(thread.id)
@@ -8114,9 +8134,7 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                     )
                 )
             ),
-            carried_scenes=(document.brief_coverage or {}).get(carried_scenes.FIELD)
-            if document.kind == "strategy"
-            else None,
+            carried_scenes=carried_for_job,
             prior_item_status=(
                 str(getattr(item, "item_status", None))
                 if getattr(item, "item_status", None) is not None

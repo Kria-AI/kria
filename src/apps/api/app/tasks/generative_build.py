@@ -11060,8 +11060,6 @@ def _run_phone_subtitled_job(
     )
     from app.pipeline.probe import probe_video  # noqa: PLC0415
     from app.pipeline.silence_cut import (  # noqa: PLC0415
-        REASON_FILLER_ACOUSTIC,
-        REASON_FILLER_LEXICAL,
         is_filler_token,
         remap_words,
     )
@@ -13846,11 +13844,6 @@ def _run_phone_subtitled_job(
                             carried_scenes.on_take,
                             media_id=binding.media_id,
                             keep=speaker_keep_segments,
-                            fillers=[
-                                (cut.start_s, cut.end_s)
-                                for cut in (cut_plan.removed if cut_plan is not None else ())
-                                if cut.reason in (REASON_FILLER_ACOUSTIC, REASON_FILLER_LEXICAL)
-                            ],
                             taken=[
                                 (float(card.start_s), float(card.end_s))
                                 for card in (

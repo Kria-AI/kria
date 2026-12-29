@@ -8302,6 +8302,7 @@ _NARRATED_ORDER_PLAN = (
 SCENE_COMES_ALONG = "The scene I made for this stays over the same words"
 SCENE_STAYS_BEHIND = "The scene I made for this isn't in this video"
 SCENES_SOME_STAY_BEHIND = "Some of the scenes I made for this aren't in this video"
+SCENE_OUT = "The scene I made for this isn't in your video now, so the new one starts without it"
 SCENE_NOT_MADE = (
     "There's no scene for this in your Visuals. You can ask me for it in the finished video"
 )
@@ -8872,6 +8873,9 @@ _REASON_TR[SAID_CANT_BEFORE] = "Bunu hâlâ yapamıyorum, daha önce söylediği
 _REASON_TR[SCENE_COMES_ALONG] = "Bunun için yaptığım sahne aynı sözlerin üzerinde kalıyor"
 _REASON_TR[SCENE_STAYS_BEHIND] = "Bunun için yaptığım sahne bu videoda yok"
 _REASON_TR[SCENES_SOME_STAY_BEHIND] = "Bunun için yaptığım sahnelerin bazıları bu videoda yok"
+_REASON_TR[SCENE_OUT] = (
+    "Bunun için yaptığım sahne şu anki videonda yok, o yüzden yenisi de onsuz başlıyor"
+)
 _REASON_TR[SCENE_NOT_MADE] = (
     "Bunun için Görseller'inde bir sahne yok. Biten videoda benden isteyebilirsin"
 )
@@ -8914,6 +8918,7 @@ _SCENE_REASONS = frozenset(
             SCENE_COMES_ALONG,
             SCENES_SOME_STAY_BEHIND,
             SCENE_STAYS_BEHIND,
+            SCENE_OUT,
             SCENE_NOT_MADE,
         )
     )
@@ -8934,11 +8939,13 @@ def said_cant_before_receipt(req: BriefRequirement) -> RequirementReceipt:
 
 def scene_ask_receipt(req: BriefRequirement, state: str) -> RequirementReceipt:
     """``req``, an ask for a scene, in a new version (`carried_scenes.AskState`, KRI-1864). One
-    whose scene the creator took out ("out") has no answer (`scene_remake.with_scene_asks`)."""
+    whose scene the creator took out ("out") is no row of the plan or of the finished video
+    (`scene_remake.with_scene_asks`): only the approval's own check reads its reason."""
     status, reason = {
         "kept": ("partial", SCENE_COMES_ALONG),
         "some": ("partial", SCENES_SOME_STAY_BEHIND),
         "stays": ("not_possible", SCENE_STAYS_BEHIND),
+        "out": ("not_possible", SCENE_OUT),
         "not_made": ("not_possible", SCENE_NOT_MADE),
     }[state]
     return _receipt(req, status, reason, verification="checked", stage="understood")
@@ -9062,6 +9069,7 @@ _FORMAT_LIMIT_EN: tuple[str, ...] = (
     # KRI-1864: nor for a scene that is made, or added, only in a finished video.
     SCENE_STAYS_BEHIND,
     SCENES_SOME_STAY_BEHIND,
+    SCENE_OUT,
     SCENE_NOT_MADE,
 )
 _FORMAT_LIMIT_REASON_PREFIXES: tuple[str, ...] = (
@@ -20211,6 +20219,7 @@ __all__ = [
     "SAID_CANT_BEFORE",
     "SCENE_COMES_ALONG",
     "SCENE_NOT_MADE",
+    "SCENE_OUT",
     "SCENE_STAYS_BEHIND",
     "SCENES_SOME_STAY_BEHIND",
     "NARRATED_ALIGNMENT_RECOVERY",
