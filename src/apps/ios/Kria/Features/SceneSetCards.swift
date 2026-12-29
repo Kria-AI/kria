@@ -522,9 +522,12 @@ private struct SceneStatusCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// KRI-1812: the chat's Edit prompt opened at an accessibility text size edits in `ScenePromptSheet`. The editor's
     /// panel opens the same prompt for its own inline field, so the sheet is this card's state, not the coordinator's:
-    /// the chat under the editor never presents it. It stays open across a text size change, as the card behind it
-    /// switches.
-    @State private var editsInSheet = false
+    /// the chat under the editor never presents it. The sheet is tied to the tapped card, not to whichever prompt
+    /// happens to be open: a text size change can hide one scene's inline edit while another scene's pencil is tapped.
+    /// It stays open across a text size change, as the card behind it switches.
+    @State private var sheetCard: String?
+    /// `sheet(item:)` clears the item before `onDismiss`, so Cancel on a swipe still names the card the sheet showed.
+    @State private var sheetDismissCard: String?
 
     private var picked: [SceneSet.Scene] { current.picked }
     private var title: String {
@@ -541,7 +544,9 @@ private struct SceneStatusCard: View {
 
     var body: some View {
         Group {
-            if let editing, let card = editing.cardID, !typeSize.isAccessibilitySize {
+            // Keep the rows while the sheet is up, including after a drop back to the default size, so the inline
+            // editor does not mount behind the sheet and take the keyboard.
+            if sheetCard == nil, let editing, let card = editing.cardID, !typeSize.isAccessibilitySize {
                 SceneChangePromptCard(scene: editing, card: card, coordinator: coordinator)
             } else {
                 KriaQuestionCard(title: title, helper: current.isMaking ? String(localized: "\(current.madeCount) of \(picked.count) ready") : nil) {
@@ -560,20 +565,46 @@ private struct SceneStatusCard: View {
             }
         }
         // Save closes it once a change was sent; Cancel and a swipe down close the prompt.
-        .onChange(of: editing == nil) { _, closed in if closed { editsInSheet = false } }
-        .sheet(isPresented: $editsInSheet, onDismiss: {
-            if let card = editing?.cardID { coordinator.cancelPromptEdit(card: card) }
-        }) {
-            if let editing, let card = editing.cardID {
-                SceneChangePromptCard(scene: editing, card: card, coordinator: coordinator, inSheet: true)
+        .onChange(of: coordinator.promptEdits) { _, edits in
+            if let card = sheetCard, edits[card] == nil { sheetCard = nil }
+        }
+        .sheet(item: sheetItem, onDismiss: {
+            if let card = sheetDismissCard { coordinator.cancelPromptEdit(card: card) }
+            sheetDismissCard = nil
+        }) { item in
+            if let scene = current.scene(card: item.id) {
+                SceneChangePromptCard(scene: scene, card: item.id, coordinator: coordinator, inSheet: true)
+                    .id(item.id)
             }
         }
     }
 
+    private var sheetItem: Binding<ScenePromptSheetCard?> {
+        Binding(get: { sheetCard.map(ScenePromptSheetCard.init(id:)) },
+                set: { item in
+                    if let item {
+                        sheetCard = item.id
+                        sheetDismissCard = item.id
+                    } else {
+                        // Save can clear `sheetCard` before the sheet finishes dismissing.
+                        if sheetDismissCard == nil { sheetDismissCard = sheetCard }
+                        sheetCard = nil
+                    }
+                })
+    }
+
     private func editPrompt(card: String) {
         coordinator.beginPromptEdit(card: card)
-        if typeSize.isAccessibilitySize, coordinator.promptEdits[card] != nil { editsInSheet = true }
+        if typeSize.isAccessibilitySize, coordinator.promptEdits[card] != nil {
+            sheetDismissCard = card
+            sheetCard = card
+        }
     }
+}
+
+/// The made-scene card whose prompt the accessibility sheet is editing.
+private struct ScenePromptSheetCard: Identifiable {
+    let id: String
 }
 
 /// A made scene's prompt, edited inside the card, or in `ScenePromptSheet` when the chat opens it at the accessibility
