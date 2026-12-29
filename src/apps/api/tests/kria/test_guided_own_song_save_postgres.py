@@ -24,6 +24,9 @@ What can go wrong, each a test below:
     a clip was deleted.
 14. An added picture stays at its old time, or the Save is refused, when a clip and a text go
     together. The phone re-times the text itself and leaves the pictures it didn't touch out.
+15. The same, when the deleted text is linked to a picture that stays, or another picture is
+    deleted: the server then has to fill the pictures in. Or a text still linked to the picture
+    gets the Save refused, because the picture is looked for at its old time.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ from app.database import sync_session
 from app.models import Job, PlanItem, PlanItemAsset
 from app.routes import generative_jobs as gj
 from app.routes.generative_jobs import TimelineSlotEdit
+from app.schemas.guided_edit_revision import normalize_guided_editor_revision
 from app.services import editor_empty_drafts
 from app.services.device_render import device_status
 from app.services.phone_sources import PHONE_VISUALS_FIELD, PhoneVisualBinding
@@ -461,7 +465,9 @@ def test_13_a_crop_reset_with_the_deletion_stays_reset(world, monkeypatch):
         assert written({**second, "source_crop": None}) == [None, None]
 
 
-def add_photo(world: Any, start_s: float, end_s: float) -> None:
+def add_photo(
+    world: Any, start_s: float, end_s: float, *, texts: Any = None, others: Any = ()
+) -> None:
     """A photo from Visuals over the video, placed by a Save of its own."""
     asset_id = uuid4()
     path = f"users/{world.edit.user_id}/plan/{world.edit.item_id}/pool/{asset_id}.jpg"
@@ -511,7 +517,8 @@ def add_photo(world: Any, start_s: float, end_s: float) -> None:
         "start_s": 9.0,
         "end_s": 10.0,
     }
-    answer = send(world, visual_blocks=[block], text_elements=[title])
+    more = [{**block, **other} for other in others]
+    answer = send(world, visual_blocks=[block, *more], text_elements=texts or [title])
     assert answer.status_code == 200, answer.text
 
 
@@ -554,3 +561,112 @@ def test_14_an_added_picture_moves_with_its_clip(world, window, say, with_text):
     gone = rows[0]["duration_s"]
     assert photo(world) == [(round(window[0] - gone, 2), round(window[1] - gone, 2))]
     assert song_in_the_video(world)[:2] == (0.0, pytest.approx(0.0))
+
+
+def lists_its_texts(world: Any, *text_ids: str) -> None:
+    """An older edit, whose picture also names its texts."""
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id, with_for_update=True)
+        [variant] = job.assembly_plan["variants"]
+        for holder in (variant, variant["guided_edit_revision"]):
+            for block in holder["visual_blocks"]:
+                block["text_element_ids"] = list(text_ids)
+        variant["guided_edit_revision"] = normalize_guided_editor_revision(
+            {**variant["guided_edit_revision"], "state_hash": ""}
+        )
+        flag_modified(job, "assembly_plan")
+        db.commit()
+        [held] = {
+            tuple(block["text_element_ids"])
+            for block in gj._guided_v2_revision(job, variant)["visual_blocks"]
+        }
+        assert held == text_ids
+
+
+def looks(world: Any) -> list[dict[str, Any]]:
+    """The pictures without their time and their list of texts."""
+    moves = {"start_s", "end_s", "segment_id", "text_element_ids"}
+    return [
+        {key: value for key, value in row.items() if key not in moves}
+        for row in phone.variant(world)["visual_blocks"]
+    ]
+
+
+def linked_text(text_id: str, start_s: float, end_s: float) -> dict[str, Any]:
+    return {
+        "id": text_id,
+        "text": text_id,
+        "role": "generative_intro",
+        "start_s": start_s,
+        "end_s": end_s,
+        "visual_block_id": "photo",
+    }
+
+
+@pytest.mark.parametrize("window", [(5.0, 6.0), (10.0, 11.5)], ids=["middle", "last"])
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+@pytest.mark.parametrize("listed", [False, True], ids=["text_links", "both_link"])
+@pytest.mark.parametrize("delete_text", [False, True], ids=["clip", "clip_and_linked_text"])
+def test_15_a_picture_with_linked_texts_moves_with_its_clip(
+    world, window, say, listed, delete_text
+):
+    start, end = window
+    texts = [linked_text("goes", start, end), linked_text("stays", start + 0.2, end - 0.2)]
+    add_photo(world, *window, texts=texts)
+    if listed:
+        lists_its_texts(world, "goes", "stays")
+    before, rows = looks(world), opened(world)
+    gone = rows[0]["duration_s"]
+    lanes = say(rows, [0])
+    kept = [
+        {**row, "start_s": row["start_s"] - gone, "end_s": row["end_s"] - gone}
+        for row in texts[1 if delete_text else 0 :]
+    ]
+    lanes["text_elements"] = kept
+    if delete_text:
+        lanes["deletions"] = [*lanes.get("deletions", []), {"kind": "text", "id": "goes"}]
+    answer = send(world, **lanes)
+    assert answer.status_code == 200, answer.text
+    check(world, without(rows, [0]))
+    assert photo(world) == [(round(start - gone, 2), round(end - gone, 2))]
+    assert looks(world) == before
+    for texts_held in (
+        phone.sections(world)["text_elements"],
+        phone.variant(world)["text_elements"],
+    ):
+        shown = {row["id"]: row for row in texts_held if row["id"] in ("goes", "stays")}
+        assert set(shown) == {row["id"] for row in kept}
+        assert {row["visual_block_id"] for row in shown.values()} == {"photo"}
+        assert shown["stays"]["start_s"] == pytest.approx(start + 0.2 - gone, abs=0.05)
+    if delete_text:
+        assert "goes" not in str(phone.variant(world)["visual_blocks"])
+    assert song_in_the_video(world)[:2] == (0.0, pytest.approx(0.0))
+
+
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+def test_15_the_other_picture_moves_when_one_is_deleted(world, say):
+    add_photo(world, 5.0, 6.0, others=[{"id": "last", "start_s": 10.0, "end_s": 11.5}])
+    rows = opened(world)
+    lanes = say(rows, [0])
+    lanes["deletions"] = [*lanes.get("deletions", []), {"kind": "visual_block", "id": "photo"}]
+    answer = send(world, **lanes)
+    assert answer.status_code == 200, answer.text
+    gone = rows[0]["duration_s"]
+    assert photo(world) == [(round(10.0 - gone, 2), round(11.5 - gone, 2))]
+
+
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+def test_15_a_picture_on_the_deleted_clip_goes_with_it(world, say):
+    """As it does when only the clip is deleted."""
+    others = [{"id": "last", "start_s": 10.0, "end_s": 11.5}]
+    texts = [linked_text("goes", 1.0, 2.0)]
+    add_photo(world, 1.0, 2.0, others=others, texts=texts)
+    lists_its_texts(world, "goes")
+    rows = opened(world)
+    lanes = say(rows, [0])
+    lanes["text_elements"] = []
+    lanes["deletions"] = [*lanes.get("deletions", []), {"kind": "text", "id": "goes"}]
+    answer = send(world, **lanes)
+    assert answer.status_code == 200, answer.text
+    gone = rows[0]["duration_s"]
+    assert photo(world) == [(round(10.0 - gone, 2), round(11.5 - gone, 2))]

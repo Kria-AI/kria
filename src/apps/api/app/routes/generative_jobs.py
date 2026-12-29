@@ -1744,6 +1744,9 @@ class EditorCommitRequest(BaseModel):
     # delete a row it can no longer render, but may not smuggle an edit or a
     # new row through that exception.
     _deletion_survivors: dict[str, Any] = PrivateAttr(default_factory=dict)
+    # The app left the pictures out and a deletion filled them in from the saved edit. They are
+    # on the old timeline, unlike a lane the app sends (KRI-1933).
+    _visual_blocks_filled_in: bool = PrivateAttr(default=False)
     # KRI-1923: set only by the phone's Save route (`phone_mix_says_its_original_level`). A
     # guided phone mix without `original_level` clears the saved level; server callers keep it.
     _clear_original_level: bool = PrivateAttr(default=False)
@@ -2005,6 +2008,9 @@ def normalize_editor_deletion_request(
             "visual_blocks": coerce_visual_blocks(survivors["visual_blocks"]),
         }
     normalized._deletion_survivors = survivors
+    normalized._visual_blocks_filled_in = (
+        body.visual_blocks is None and normalized.visual_blocks is not None
+    )
     return normalized
 
 
@@ -11784,6 +11790,34 @@ def _merged_user_song_edit(
     return merged
 
 
+def _blocks_on_new_timeline(
+    job: Job, variant: dict, payload: EditorCommitRequest, blocks: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Saved pictures at the time this Save's clips give them, as the revision write places them.
+
+    A picture whose clip is gone is left out.
+    """
+    current = _guided_v2_revision(job, variant)
+    if payload.timeline_slots is None or current is None or not blocks:
+        return blocks
+    prospective = _guided_v2_revision_for_write(
+        job,
+        variant,
+        TimelineEditRequest(
+            slots=payload.timeline_slots,
+            revision_number=payload.guided_revision_number,
+            base_generation=payload.base_generation,
+        ),
+    )
+    lanes: dict[str, Any] = {"visual_blocks": copy.deepcopy(blocks)}
+    _project_guided_revision_lanes(
+        lanes,
+        old_segments=list(current["segments"]),
+        new_segments=list(prospective["segments"]),
+    )
+    return lanes["visual_blocks"]
+
+
 def _guided_v2_revision_from_commit(
     job: Job,
     variant: dict,
@@ -11857,7 +11891,10 @@ def _guided_v2_revision_from_commit(
         raw["sound_effects"] = sound_effects
     if media_overlays is not None:
         raw["media_overlays"] = media_overlays
-    if visual_blocks is not None:
+    if payload._visual_blocks_filled_in:
+        # Still on the old timeline; the projection below moves them with their clips.
+        raw["visual_blocks"] = visual_block_rows(payload.visual_blocks or [])
+    elif visual_blocks is not None:
         raw["visual_blocks"] = visual_blocks
     if motion_scenes is not None:
         raw["motion_scenes"] = motion_scenes
@@ -11955,6 +11992,7 @@ def _guided_v2_revision_from_commit(
                     ("motion_scenes", motion_scenes),
                 )
                 if value is not None
+                and not (lane == "visual_blocks" and payload._visual_blocks_filled_in)
             },
         )
         if text_elements is not None:
@@ -14241,6 +14279,11 @@ def _prepare_editor_commit(
         )
         from app.config import settings as _settings_visual  # noqa: PLC0415
 
+        sent_blocks = (
+            _blocks_on_new_timeline(job, variant, payload, visual_block_rows(payload.visual_blocks))
+            if guided_v2 and payload._visual_blocks_filled_in
+            else payload.visual_blocks
+        )
         phone_guided = guided_v2 and variant.get("render_destination") == "device"
         # KRI-287: a phone Voiceover edit has no clean base video either; Save
         # compiles its media blocks into the pinned device recipe.
@@ -14299,7 +14342,7 @@ def _prepare_editor_commit(
                         float(row["output_end_s"]) for row in prospective["segments"]
                     )
                 validated_visual_blocks = validate_visual_blocks(
-                    payload.visual_blocks,
+                    sent_blocks,
                     duration_s=visual_duration,
                 )
             except ValueError as exc:
@@ -14645,11 +14688,14 @@ def _prepare_editor_commit(
             validate_visual_block_text_links,
         )
 
-        effective_blocks = (
-            validated_visual_blocks
-            if validated_visual_blocks is not None
-            else list(variant.get("visual_blocks") or [])
-        )
+        effective_blocks = validated_visual_blocks
+        if effective_blocks is None:
+            effective_blocks = list(variant.get("visual_blocks") or [])
+            if guided_v2 and payload.text_elements is not None:
+                # The texts are on the new timeline, so look for their pictures there too.
+                moved = _blocks_on_new_timeline(job, variant, payload, effective_blocks)
+                by_id = {str(block["id"]): block for block in moved}
+                effective_blocks = [by_id.get(str(b["id"]), b) for b in effective_blocks]
         effective_elements = (
             validated_elements
             if validated_elements is not None

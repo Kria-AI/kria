@@ -45,14 +45,20 @@ their old time, which counted as "already placed": they stayed behind, or the Sa
 ("visual block exceeds the variant duration"). `apply_editor_deletions` now leaves them out unless
 a picture itself is deleted or lists the deleted text.
 
+In those two cases the server still has to fill the pictures in. The Save now remembers that it did
+(`_visual_blocks_filled_in`), so they move with their clips like any lane the phone left out. Texts
+linked to a picture had a check of their own: the text came at its new time and the picture was
+looked for at its old one, so even deleting only a clip got "linked text must stay inside its
+visual block". The check now uses the picture's new time (`_blocks_on_new_timeline`).
+
 The iPhone needs no change: it already sends the tombstone and the deletion.
 
 ## Tests
 
 `tests/kria/test_guided_own_song_save_postgres.py`, through the real Save and read routes on
-Postgres. Its docstring lists the ways this can fail; 6 and 8 to 14 are this ticket's. Without the
+Postgres. Its docstring lists the ways this can fail; 6 and 8 to 15 are this ticket's. Without the
 fix, the 4 Delete-button cases of 8/9, tests 10, 11 and 12, the Delete-button cases of 13 and the clip-and-text cases of 14
-fail: 15 in all.
+fail: 15 in all. The 20 cases of 15 (linked texts, one of two pictures) fail without their own fix.
 
 ## Not covered
 
