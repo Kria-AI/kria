@@ -5078,6 +5078,26 @@
       ]
     },
     {
+      "id": "visual-asks-chat",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
+      "paths": [
+        "src/apps/api/app/kria/visual_chat.py",
+        "src/apps/api/app/routes/visual_asks.py",
+        "src/apps/api/app/services/visual_asks.py",
+        "src/apps/api/app/services/clip_inputs.py",
+        "src/apps/api/prompts/edit_copilot_ops/visual_ask.txt",
+        "src/apps/api/tests/kria/test_visual_asks_postgres.py",
+        "src/apps/api/tests/services/test_fal_clip_edit_postgres.py",
+        "src/apps/ios/Kria/Core/VisualAsk.swift",
+        "src/apps/ios/Kria/Features/VisualAskCard.swift",
+        "src/apps/ios/Kria/Features/VisualAskUITestFixture.swift",
+        "src/apps/ios/Tests/KriaTests/VisualAskTests.swift",
+        "src/apps/ios/Tests/KriaUITests/VisualAskUITests.swift",
+        "docs/pipelines/visual-asks.md"
+      ]
+    },
+    {
       "id": "kri-1822-cutaway-chat",
       "needs_native": false,
       "api_tests": "tests/kria/test_cutaway_chat_postgres.py tests/kria/test_joke_chat_postgres.py tests/kria/test_cutaway_footage_words.py tests/agents/test_cutaway_chat_ops.py tests/agents/test_cutaway_prompt.py tests/services/test_cutaways_postgres.py tests/agents/test_punchline_idea.py tests/services/test_punchline.py tests/services/test_punchline_clips_postgres.py",
@@ -5175,13 +5195,13 @@
     {
       "id": "kri-1828-illustrated-intro",
       "needs_native": true,
-      "api_tests": "tests/kria/test_illustrated_intro_postgres.py tests/kria/test_illustrated_intro_iphone.py tests/pipeline/test_generated_clip_conform.py",
+      "api_tests": "tests/kria/test_illustrated_intro_postgres.py tests/kria/test_intro_ideas_postgres.py tests/evals/test_intro_ideas_evals.py tests/kria/test_illustrated_intro_iphone.py tests/pipeline/test_generated_clip_conform.py",
       "xctests": [
         "KriaTests/IllustratedIntroTests/testP1EachRequestSendsWhatTheServerWasRecordedWith",
-        "KriaTests/IllustratedIntroTests/testP2NothingIsOrderedWithoutThePriceOfThisRequest",
+        "KriaTests/IllustratedIntroTests/testP2LookingOrdersNothing",
         "KriaTests/IllustratedIntroTests/testP3ARefusedConsentOrdersNothing",
-        "KriaTests/IllustratedIntroTests/testP4AClipSheHasIsUsedForFree",
-        "KriaTests/IllustratedIntroTests/testP5AnUnansweredOrderIsRepeatedAndARefusedPriceIsGone",
+        "KriaTests/IllustratedIntroTests/testP4AClipThatIsThereIsReadyAtOnce",
+        "KriaTests/IllustratedIntroTests/testP5AnUnansweredTapIsRepeatedAndARefusedIdeaIsGone",
         "KriaTests/IllustratedIntroTests/testP6P7TheClipAndTheWordsWaitForHer",
         "KriaTests/IllustratedIntroTests/testP7AFailedClipIsNeverPlaced",
         "KriaTests/IllustratedIntroTests/testP8AnEditThatCannotBeStoredStopsTheChange",
@@ -5190,12 +5210,17 @@
         "KriaTests/IllustratedIntroTests/testTheFirstPictureIsCutAsTheServerCutsIt",
         "KriaTests/IllustratedIntroTests/testP9TheColorsBelongToTheRowTheServerColored",
         "KriaTests/IllustratedIntroTests/testP9OnlyTheIntroIsColoredInTheExportedVideo",
-        "KriaUITests/IllustratedIntroUITests/testP2P7P10AnIntroIsPricedMadeAddedAndSwitched",
+        "KriaUITests/IllustratedIntroUITests/testP2P7P10AnIntroIsPickedMadeAddedAndSwitched",
         "KriaUITests/IllustratedIntroUITests/testP11TheLargestTurkishTextKeepsEveryActionReachable"
       ],
       "paths": [
         "src/apps/api/app/routes/illustrated_intro.py",
         "src/apps/api/app/services/illustrated_intro.py",
+        "src/apps/api/app/services/intro_ideas.py",
+        "src/apps/api/app/agents/intro_ideas.py",
+        "src/apps/api/prompts/intro_ideas.txt",
+        "src/apps/api/tests/evals/test_intro_ideas_evals.py",
+        "src/apps/api/tests/kria/test_intro_ideas_postgres.py",
         "src/apps/api/tests/kria/test_illustrated_intro_postgres.py",
         "src/apps/api/tests/kria/test_illustrated_intro_iphone.py",
         "src/apps/api/tests/pipeline/test_generated_clip_conform.py",
@@ -5242,15 +5267,20 @@
     {
       "id": "kri-1830-transitions",
       "needs_native": false,
-      "api_tests": "tests/kria/test_transitions_postgres.py tests/pipeline/test_transition_frames.py",
+      "api_tests": "tests/kria/test_transitions_postgres.py tests/kria/test_transition_ideas_postgres.py tests/pipeline/test_transition_frames.py tests/evals/test_transition_ideas_evals.py",
       "paths": [
+        "src/apps/api/app/agents/transition_ideas.py",
         "src/apps/api/app/pipeline/boundary_pictures.py",
         "src/apps/api/app/pipeline/transition_frames.py",
         "src/apps/api/app/routes/transitions.py",
         "src/apps/api/app/services/transition_checks.py",
+        "src/apps/api/app/services/transition_ideas.py",
         "src/apps/api/app/services/transition_words.py",
         "src/apps/api/app/services/transitions.py",
         "src/apps/api/tests/fixtures/transition_clips.py",
+        "src/apps/api/prompts/transition_ideas.txt",
+        "src/apps/api/tests/evals/test_transition_ideas_evals.py",
+        "src/apps/api/tests/kria/test_transition_ideas_postgres.py",
         "src/apps/api/tests/kria/test_transitions_postgres.py",
         "src/apps/api/tests/pipeline/test_transition_frames.py"
       ]
@@ -5276,7 +5306,8 @@
       "xctests": [
         "KriaUITests/CutEffectUITests/testT1T3T7ATransitionIsMadeComparedUsedAndRemoved",
         "KriaUITests/CutEffectUITests/testT14TheLoopIsPlayedAcrossItsJoin",
-        "KriaUITests/CutEffectUITests/testT6T16ARefusedVersionLeavesTheCutInGermanAtTheLargestText"
+        "KriaUITests/CutEffectUITests/testT6T16ARefusedVersionLeavesTheCutInGermanAtTheLargestText",
+        "KriaUITests/CutEffectUITests/testT18OneTypedPromptIsEnough"
       ],
       "paths": [
         "src/apps/ios/Kria/Core/CutEffect.swift",

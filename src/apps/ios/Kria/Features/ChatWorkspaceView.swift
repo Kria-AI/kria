@@ -730,6 +730,7 @@ private struct CreationWorkspaceView: View {
     @State private var reviewOverlaySet: GeneratedOverlaySet?
     @StateObject private var sceneSets = SceneSetCoordinator()
     @StateObject private var cutaways = CutawayCoordinator()
+    @StateObject private var visualAsks = VisualAskCoordinator()
     /// The creator's own re-record steps; the rest of the flow is read from uploads and the thread (`rerecordPhase`).
     @State private var rerecordLocal: RerecordPhase.Local = .none
     /// The camera for a re-record. Open independently of `rerecordLocal` so it is not torn down by the flow moving on.
@@ -915,6 +916,7 @@ private struct CreationWorkspaceView: View {
     private var cutawayItemID: String? { capabilities?.cutawaysEnabled == true ? fullThread?.activePlanItemID : nil }
     /// A new video moves clips too, so the list is read again after one.
     private var clipsToRead: [String?] { [cutawayItemID, newestVideoEventID] }
+    private var asksToRead: [String?] { [fullThread?.activePlanItemID, newestVideoEventID] }
 
     private var sceneSetEntries: [SceneSetEntry] {
         timeline.compactMap { entry in if case .sceneSet(let set) = entry.content { set } else { nil } }
@@ -949,6 +951,7 @@ private struct CreationWorkspaceView: View {
         hasher.combine(showsOverlaySets)
         hasher.combine(showsSceneSets)
         hasher.combine(cutawayItemID)
+        hasher.combine(fullThread?.activePlanItemID)
         hasher.combine(hidesWaiting)
         for upload in uploads { hasher.combine(upload.id); hasher.combine(upload.afterSequence); hasher.combine(upload.localOrder) }
         hasher.combine(sentAgain.count)
@@ -970,7 +973,8 @@ private struct CreationWorkspaceView: View {
         let built = ChatTimeline.build(
             events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, sent: sentMessages,
             stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, sentAgain: sentAgain, photos: photos, thoughtSummaries: completedThoughtSummaries,
-            showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets, cutawayItemID: cutawayItemID
+            showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets, cutawayItemID: cutawayItemID,
+            visualItemID: fullThread?.activePlanItemID
         )
         derived.timelineKey = cacheable ? key : nil
         derived.timeline = built
@@ -2002,6 +2006,11 @@ private struct CreationWorkspaceView: View {
                 editorSession.clipToOpen = card
                 openEditor()
             }).id(entry.id)
+        case .visualAsk(let offer):
+            VisualAskRow(offer: offer, asks: visualAsks, open: { card in
+                editorSession.clipToOpen = card
+                openEditor()
+            }).id(entry.id)
         case .message, .media:
             EmptyView() // Drawn directly by the transcript.
         }
@@ -2840,6 +2849,7 @@ private struct CreationWorkspaceView: View {
             case .genericChat:
                 genericChatWorkspace
                     .task(id: clipsToRead) { await loadCutaways() }
+                    .task(id: asksToRead) { await watchVisualAsks() }
             }
         }
         .background(WorkspaceSurface())
@@ -3834,6 +3844,14 @@ private struct CreationWorkspaceView: View {
                            draftChanged: { [weak editorSession] in await editorSession?.synchronizePromptRevision() })
         await cutaways.load()
         await cutaways.watch()
+    }
+
+    private func watchVisualAsks() async {
+        guard let itemID = fullThread?.activePlanItemID else { return }
+        // `self` would keep the whole chat, as above.
+        visualAsks.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                             draftChanged: { [weak editorSession] in await editorSession?.synchronizePromptRevision() })
+        await visualAsks.watch()
     }
 
     @ViewBuilder private func sceneSetRow(_ entry: SceneSetEntry) -> some View {

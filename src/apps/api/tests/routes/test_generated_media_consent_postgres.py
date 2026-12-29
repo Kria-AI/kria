@@ -16,6 +16,7 @@ from app.database import AsyncSessionLocal, sync_engine
 from app.main import app
 from app.models import User
 from app.services.generated_media_consent import (
+    FOOTAGE_CONSENT_VERSION,
     GENERATED_MEDIA_CONSENT_VERSION,
     ConsentedCreator,
     require_generated_media_consent,
@@ -50,9 +51,14 @@ def _headers(user_id: uuid.UUID) -> dict[str, str]:
     return {"X-User-Id": str(user_id), "Authorization": f"Bearer {settings.internal_api_key}"}
 
 
-async def _call(method: str, user_id: uuid.UUID, body: dict | None = None):
+async def _call(
+    method: str, user_id: uuid.UUID, body: dict | None = None, features: str | None = None
+):
+    headers = _headers(user_id)
+    if features:
+        headers["X-Kria-Client-Features"] = features
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        return await client.request(method, URL, headers=_headers(user_id), json=body)
+        return await client.request(method, URL, headers=headers, json=body)
 
 
 def _stored(user_id: uuid.UUID):
@@ -131,6 +137,26 @@ async def test_an_older_accepted_version_counts_as_not_accepted(creator_id) -> N
     renewed = (await _call("POST", creator_id, {"version": GENERATED_MEDIA_CONSENT_VERSION})).json()
     assert renewed["accepted"] is True
     assert renewed["accepted_version"] == GENERATED_MEDIA_CONSENT_VERSION
+
+
+async def test_fm45_an_app_with_the_footage_notice_accepts_it_and_an_older_app_goes_on(creator_id):
+    old = {"version": GENERATED_MEDIA_CONSENT_VERSION}
+    await _call("POST", creator_id, old)
+    shown = (await _call("GET", creator_id, features="clipEdits")).json()
+    assert (shown["accepted"], shown["version"]) == (False, FOOTAGE_CONSENT_VERSION)
+    await _call("POST", creator_id, {"version": FOOTAGE_CONSENT_VERSION}, "clipEdits")
+    assert _stored(creator_id)[0] == FOOTAGE_CONSENT_VERSION
+
+    # The older app compares the accepted version with its own, and may accept once more.
+    for method, body in (("GET", None), ("POST", old), ("GET", None)):
+        seen = (await _call(method, creator_id, body)).json()
+        assert (seen["accepted"], seen["version"], seen["accepted_version"]) == (
+            True,
+            GENERATED_MEDIA_CONSENT_VERSION,
+            GENERATED_MEDIA_CONSENT_VERSION,
+        )
+    assert _stored(creator_id)[0] == FOOTAGE_CONSENT_VERSION
+    await _gate(creator_id)
 
 
 async def test_unauthenticated_callers_get_no_consent_state() -> None:

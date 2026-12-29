@@ -16,7 +16,6 @@ import hashlib
 import io
 import json
 import math
-import re
 import tempfile
 import uuid
 from collections.abc import Iterable, Mapping
@@ -33,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from app import storage
 from app.agents._runtime import RunContext
+from app.agents.transition_ideas import LETTERING
 from app.kria.recipes_v2 import EditRecipeV2
 from app.models import EffectJoin, GeneratedMediaOperation, PlanItem, PlanItemAsset
 from app.pipeline import boundary_pictures, transition_frames
@@ -79,12 +79,6 @@ _BALANCES = (0.5, 0.25, 0.75)
 _SHOWN_OPTIONS = 5
 _RANKED_SHORT_SIDE = 180
 _NEIGHBOUR_S = 0.1
-_LETTERING = re.compile(
-    r"\b(titles?|subtitles?|captions?|lettering|typograph\w*|logos?|watermarks?|slogans?|text"
-    r"|başlı[kğ]\w*|altyazı\w*|yazı(?:sı|yı|lar\w*)?|metin|logo\w*"
-    r"|titel\w*|untertitel\w*|schrift\w*|beschriftung\w*)\b",
-    re.IGNORECASE,
-)
 
 
 def buying_closed(effect_ids: tuple[str, ...] = EFFECT_IDS) -> bool:
@@ -117,7 +111,7 @@ class Idea:
 
 def plain_parts(parts: Iterable[str], language: str | None) -> list[str]:
     parts = [" ".join(part.split()).rstrip(" .") for part in parts]
-    if any(_LETTERING.search(part) for part in parts):
+    if any(LETTERING.search(part) for part in parts):
         raise TransitionRefused("idea_asks_for_words", language)
     return parts
 
