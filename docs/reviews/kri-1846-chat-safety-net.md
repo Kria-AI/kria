@@ -128,6 +128,25 @@ change's list and on main's as of `eba83e424`, side by side in one run, give the
 chat's own scroll calls is in them. It is the gap `kri-1780-chat-snap-back.md` names: a tall row more than 8 rows back is still
 lazy. The way up of FM49 can meet it too; it then pages on from there, within its 200 pages.
 
+**Room for the new screen tests in CI.** This change adds 24 screen tests to the creation group, and #2696 added two. Together
+the slowest of a PR's three Macs would have needed 9,054 s in the worst case, and its job ends at 9,000 s
+(`test_pr_ui_legs_finish_inside_their_job`). No test was dropped and no limit was raised:
+
+- 12 tests of the Account screen's text settings ran with creation as the only exceptions in `ui-test-groups.json`. They now
+  run with `projects`, like the rest of `AccountPrivacyUITests` and the screens that open them. `TextPreferencesView.swift`
+  moved with them. No creation test opens that view and it uses no type of a creation file, and before this a change to the
+  Account screen did not run its own 12 tests.
+- Four tests got the time measured on GitHub's Macs. One is slower than assumed (120 s), three are faster.
+
+| Group on a PR | Tests | Macs | Worst case, of 9,000 s |
+|---|---|---|---|
+| `smoke,creation` | 505 to 493 | 3 | 9,054 to 8,838 s |
+| `smoke,projects` | 33 to 45 | the unit leg's | 6,382 to 7,243 s |
+| `smoke,editor` | 317, the same | 3 | 6,371 s |
+
+All 783 screen tests are still in a group. Creation has room for about six minutes more of recorded time, so it is still the
+group to watch (KRI-1943).
+
 Not run on iOS 27 or on a real iPhone at the time of writing. The pull request says what was added later.
 
 ## What it logs

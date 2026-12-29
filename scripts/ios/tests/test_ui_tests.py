@@ -278,7 +278,7 @@ class UISelectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ui.expected_tests("smoke,editor")
         data = json.loads(ui.MANIFEST.read_text())
-        data["overrides"][next(iter(data["overrides"]))] = "nope"
+        data["overrides"][min(ui.discovered()).removeprefix("KriaUITests/")] = "nope"
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "manifest.json"
             path.write_text(json.dumps(data))
@@ -310,9 +310,15 @@ class UISelectionTests(unittest.TestCase):
         real = json.loads(ui.MANIFEST.read_text())
         smoke = real["smoke"][0]
         smoke_class, smoke_method = smoke.removeprefix("KriaUITests/").split("/")
+        # The registry may have no exception today, so the test brings its own.
         override = next(
-            name for name in real["overrides"] if name.split("/")[0] != smoke_class
+            name
+            for name in sorted(
+                test.removeprefix("KriaUITests/") for test in ui.discovered()
+            )
+            if name.split("/")[0] != smoke_class
         )
+        real["overrides"][override] = "projects"
         override_class, override_method = override.split("/")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -563,10 +569,19 @@ class UISelectionTests(unittest.TestCase):
 
     def test_shard_count_splits_long_selections_only(self):
         # The recorded durations size today's selections: the smoke tripwire
-        # and the short feature groups keep one leg, an editor PR splits, and
-        # main's full suite uses every leg the workflow defines.
+        # keeps one leg, an editor PR splits, and main's full suite uses every
+        # leg the workflow defines. `projects` (25 min) splits only at the
+        # target of a manual run; a PR keeps it on the unit leg's Mac.
         self.assertEqual(ui.shard_count("smoke"), 1)
-        self.assertEqual(ui.shard_count("smoke,projects"), 1)
+        self.assertEqual(ui.shard_count("smoke,projects"), 2)
+        self.assertEqual(
+            ui.shard_count(
+                "smoke,projects",
+                target=ui.PR_SHARD_TARGET_SECONDS,
+                max_shards=ui.PR_MAX_SHARDS,
+            ),
+            1,
+        )
         self.assertGreater(ui.shard_count("smoke,editor"), 1)
         self.assertEqual(ui.shard_count("full"), ui.MAX_SHARDS)
         # One leg per SHARD_TARGET_SECONDS of recorded time, clamped.
