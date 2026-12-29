@@ -23,7 +23,9 @@ The server could see both at that moment and said nothing.
 - **The phone answers it without asking the creator.** `NativeEditorSession.save` reads the draft (again after 1 and 3 s when a
   read is lost), puts it under the creator's own edits with the merge the Editor always uses, and sends the Save again.
 - **When no read gets through, nothing is saved.** The edits stay and Save says so. Before, it reported "Saved" on a video
-  without the scene.
+  without the scene. This also holds when the chat cannot be read any more: the runtime is switched off, or the project was
+  started over or deleted elsewhere. Every later Save asks the chat again. When no chat edit waits, the server takes the Save
+  although the chat cannot be read.
 
 No flag, no new text, no migration. Each side works with an older other side: a build that does not send the field saves as it
 did, and an older server ignores the field. The API deploys before the app reaches TestFlight.
@@ -57,7 +59,13 @@ this change in the same test:
 | 11 | while something is dragged | waits until the finger is up | saved without the scene |
 | 12 | and the chat's edit replaces one of the creator's | not saved over their head: notice, one Undo away | saved without the chat's edit |
 | 13 | while the chat keeps editing | stops after one more try, edits kept | saved without the scene |
-| 14, 15 | with nothing unread; to an older server; runtime v1; chat switched off | one request, no extra read | same |
+| 14, 15 | with nothing unread; to an older server; runtime v1 | one request, no extra read | same |
+| 16 | while the chat cannot be read any more (four answers of the server), known before the Save or not | not saved, edits kept, twice in a row; with no edit waiting it is saved | saved without the scene |
+| 17 | after the chat of 16 is back | the scene once and the creator's title; the "not linked" notice is gone | already saved without it |
+| 18 | when the chat's newest draft is of another cut of the video | an edit waiting on this cut is not left out | saved without the scene |
+
+16 to 18 came with the review of the PR. After a refusal, its first version sent the Save once more without the field when the
+chat was switched off, and the server takes that for an old app.
 
 The whole journey, real chat and Editor with a scripted server:
 `PlacedSceneOpenUITests.testASaveBeforeTheSceneIsReadStillHasIt`. The Editor opens with no connection for the chat's edit. The
@@ -66,10 +74,13 @@ placed it. Back to the chat and Open again: the scene is there.
 
 ## Checks
 
-- With the phone's half switched off (`chat_draft_revision` never sent), 14 of the 17 phone tests fail, and so does the journey:
-  one Save, without the scene. The three that pass guard what must not change. Without the server's check, 5 of its 7 tests
+- With the phone's half switched off (`chat_draft_revision` never sent), 14 of the first 17 phone tests fail, and so does the
+  journey: one Save, without the scene. The three that pass guard what must not change. Without the server's check, 5 of its 7 tests
   written by then failed.
-- With the fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5
+- With the PR's first version, the three tests for 16 to 18 fail: in all eight cases of 16 a video without the scene is saved.
+  With the review fix they pass. On that commit: `UnreadChatEditSaveTests` (20) and `PlacedCardTests` (15) 5 times each, 19 unit
+  classes around the Editor's Save (785 tests) and `PlacedSceneOpenUITests` once, 0 failed.
+- Before the review fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5
   times each, `PlacedSceneOpenUITests` 3 times, `SceneClipUITests` and `OverlayEditVerifyUITests` once, and the whole unit suite
   except the export and OCR proofs: 4,298 passed, 0 failed.
 - The bodies #2926 pinned (`effect_group_requests.json`) now carry the field: the app builds them and the server accepts them.
