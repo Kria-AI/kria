@@ -648,6 +648,8 @@ enum EditorOpenIntent { case warm, open }
         var frameSeconds = 0.01
     }
     private var scrubRead: ScrubRead?
+    private(set) var scrubReadsStartedForTesting = 0
+    var scrubReadIsRunningForTesting: Bool { scrubRead != nil }
     private var scrubLaneGenerators: [AVAssetImageGenerator] = []
     /// The drag's composition over the clips' scrub copies (`TimelineScrubCopies`, KRI-1788), and the live composition
     /// it stands in for. Built in the background from the live preview's recipe whenever copies exist; a drag reads the
@@ -715,6 +717,7 @@ enum EditorOpenIntent { case warm, open }
     private var sourcePreview: LivePreviewComposition? {
         didSet {
             guard sourcePreview !== oldValue else { return }
+            sourcePreviewMediaGeneration = nil
             scrubCopiesBuild?.task.cancel()
             scrubCopiesBuild = nil
             scrubCopies = nil
@@ -722,6 +725,9 @@ enum EditorOpenIntent { case warm, open }
             refreshScrubCopies()
         }
     }
+    /// The media service the live preview was built with. Frames are only read ahead from a preview of the service that
+    /// is up now (KRI-1951).
+    private var sourcePreviewMediaGeneration: Int?
     private var sourceCompiler: NativeEditorRenderCompiler?
     private var textMeasurer: NativeEditorRenderCompiler?
     private var sourceResolver: NativeEditorSourceResolver?
@@ -2087,6 +2093,8 @@ enum EditorOpenIntent { case warm, open }
     var previewShowsCurrentEdit: Bool {
         previewPresentationActive && admittedPreview?.ticket == currentPreviewWork && player?.currentItem === admittedPreview?.item
     }
+    /// Whether `previewShowsCurrentEdit` can turn true here: the chat's Visuals sheet shows the preview without tracking it.
+    var tracksPreviewRedraw: Bool { previewPresentationActive }
     /// Paused, and the picture on screen is the exact one drawn for the last position asked for, for the edit as it is now.
     /// The clock is at a new position before its picture is; until then an earlier picture stays (KRI-1910).
     var previewShowsLastSeek: Bool {
@@ -2111,9 +2119,12 @@ enum EditorOpenIntent { case warm, open }
         if loadState == .loaded, sourcePreviewState == .ready, sourcePreviewSettled, canDisplayCurrentPlayer {
             previewDisplayTicket = currentPreviewWork
         }
+        // The still landed while the Editor was only being prepared: read around it now that a drag can follow.
+        if scrubExactShown, let item = scrubFramePlayerItem, player?.currentItem === item { planScrubRead() }
     }
     func endPreviewPresentation() {
         previewPresentationActive = false
+        cancelScrubRead()
         clearPreviewAdmission()
         runRevalidationAfterFrame()
     }
@@ -3194,6 +3205,7 @@ enum EditorOpenIntent { case warm, open }
         ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.handleMediaServicesReset() }
         }
+        _ = MediaServices.shared // listens from the first editor on
     }
 
     deinit {
@@ -3682,8 +3694,12 @@ enum EditorOpenIntent { case warm, open }
     /// What became of one read of the chat's draft. Every way out names one, so an answer nobody used is read again: a
     /// chat edit whose one read was cut short, or arrived mid-save, used to stay hidden until the project was reopened.
     private enum PromptSyncOutcome {
-        /// The answer was used, or there is nothing to read.
+        /// The chat's edit was read, and its answer was used or brings nothing new.
         case settled
+        /// There was nothing to read: no video or chat is loaded, or this session has stopped reading.
+        case notRead
+        /// The chat's edit belongs to another video of this project, which loads on its own (`adoptLatestJob`).
+        case moved
         /// A newer sync, load or account owns the session now and reads for itself.
         case superseded
         /// The saved video changed under the read: read again at once.
@@ -3701,17 +3717,18 @@ enum EditorOpenIntent { case warm, open }
         await synchronizePromptRevision(identity: editorOperationIdentity, owner: api?.mediaLibraryOwner, carriedDraft: carriedDraft)
     }
 
-    private func synchronizePromptRevision(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async {
-        guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return }
+    @discardableResult
+    private func synchronizePromptRevision(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async -> PromptSyncOutcome {
+        guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
         // A load holds the session until its preview is built, and may have read the draft before this edit; remember it.
         if openFlight != nil || isLoadingEditor, isSaving || loadState != .loaded { syncDroppedByOpen = true }
         // A concurrent save/hydration can change the clean baseline while this
         // suspends; retain the initiating account through every baseline retry.
         for attempt in 0..<3 {
             let outcome = await runPromptRevisionSync(identity: identity, owner: owner, carriedDraft: attempt == 0 ? carriedDraft : nil)
-            guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return }
+            guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
             switch outcome {
-            case .settled, .superseded, .failed: return
+            case .settled, .notRead, .moved, .superseded, .failed: return outcome
             case .deferred: break
             case .readAgain:
                 guard !Task.isCancelled else { break }
@@ -3722,12 +3739,53 @@ enum EditorOpenIntent { case warm, open }
         }
         Self.stagingLog.debug("sync deferred: reading again shortly")
         scheduleRefreshRetry(retryAfter: nil)
+        return .deferred
+    }
+
+    /// What asking for a card the chat placed in this video (a made scene, a clip) found.
+    enum PlacedCard: Equatable {
+        case shown(NativeEditorTimelineItem)
+        /// The chat's edit was read and the card is not in it: the creator took it out, or the video moved on without it.
+        case absent
+        /// The chat's edit could not be read, so nobody here knows. Never offer to add the card: it may be placed already.
+        case unread
+    }
+
+    /// How long `placedCard` may keep a creator who tapped Open waiting, whatever holds it up. Internal so tests can shorten it.
+    var placedCardBound: Duration = .seconds(30)
+
+    /// The server places a card in the chat's edit, and the Editor learns of it from a read of its own. A card missing here
+    /// is therefore gone only once that read was used. An open or a Save is waited for, and a read that did not get through
+    /// is tried again, all within `placedCardBound`.
+    func placedCard(_ id: String) async -> PlacedCard {
+        let identity = editorOperationIdentity, owner = api?.mediaLibraryOwner
+        let deadline = ContinuousClock.now + placedCardBound
+        /// The answer, or nil once `done`. Every `shown` passes here: a card of another project, video or account is not hers.
+        func answer(orWaitUntil done: () -> Bool) async -> PlacedCard? {
+            while true {
+                guard !Task.isCancelled, editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .unread }
+                if let item = timelineItems.first(where: { $0.id == id }) { return .shown(item) }
+                if done() { return nil }
+                guard ContinuousClock.now < deadline else { return .unread }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        for delay in [Duration.zero] + refreshRetryDelays.prefix(2) {
+            let start = ContinuousClock.now + delay
+            if let answer = await answer(orWaitUntil: { ContinuousClock.now >= start && !isSaving && openFlight == nil }) { return answer }
+            // Not ended with the wait: a read that lands later still brings the card into the Editor.
+            var outcome: PromptSyncOutcome?
+            Task { outcome = await synchronizePromptRevision(identity: identity, owner: owner) }
+            if let answer = await answer(orWaitUntil: { outcome != nil }) { return answer }
+            if case .settled = outcome { return .absent }
+        }
+        return .unread
     }
 
     private func runPromptRevisionSync(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async -> PromptSyncOutcome {
         guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
         // Nothing loaded to sync: a load reads the draft itself.
-        guard loadState == .loaded, !promptSyncStopped, let api, let threadID else { return .settled }
+        guard loadState == .loaded, !promptSyncStopped, let api, let threadID else { return .notRead }
         guard !isSaving else { return .deferred }
         promptRefreshSequence &+= 1
         let sequence = promptRefreshSequence
@@ -3755,16 +3813,16 @@ enum EditorOpenIntent { case warm, open }
                     // is not seeded) is a normal moment, not an error: keep the
                     // loaded edit and wait for the next event.
                     guard let activeJob = latest.activeJobID.flatMap(UUID.init(uuidString:)),
-                          let activeItem = latest.activePlanItemID else { return .settled }
+                          let activeItem = latest.activePlanItemID else { return .notRead }
                     let variants = latest.job?.variants ?? []
                     let selected = latest.state?["selected_variant_id"]?.stringValue
                         ?? (variants.count == 1 ? variants.first?.variantID : nil)
-                    guard let selected, variants.contains(where: { $0.variantID == selected }) else { return .settled }
+                    guard let selected, variants.contains(where: { $0.variantID == selected }) else { return .notRead }
                     targetJob = activeJob; targetVariant = selected; targetItem = activeItem
                 } else {
                     // An unavailable projection can only reuse the complete
                     // currently loaded target; never mix old and new IDs.
-                    guard let jobID, let variantKey, let itemID else { return .settled }
+                    guard let jobID, let variantKey, let itemID else { return .notRead }
                     targetJob = jobID; targetVariant = variantKey; targetItem = itemID
                 }
                 let current = try await api.editorVariant(jobID: targetJob, variantID: targetVariant)
@@ -3794,7 +3852,7 @@ enum EditorOpenIntent { case warm, open }
             // A different job needs its video reloaded: adoptLatestJob owns that.
             if conversationRuntimeVersion == 2, nextJobID != jobID {
                 await adoptActiveJobFromThread(api: api, threadID: threadID)
-                return .settled
+                return .moved
             }
             if conversationRuntimeVersion == 1, sameTarget, nextDraft.serverSnapshot == legacyPromptSnapshot,
                sequence == promptRefreshSequence, cleanDocument == baseline, !Task.isCancelled {
@@ -3911,7 +3969,7 @@ enum EditorOpenIntent { case warm, open }
                 let before = jobID
                 await adoptActiveJobFromThread(api: api, threadID: threadID)
                 if let lost = lost() { return lost }
-                if jobID != before || newerJobPrompt != nil || refreshSync == .newVersionRendering { return .settled }
+                if jobID != before || newerJobPrompt != nil || refreshSync == .newVersionRendering { return .moved }
             }
             handleRefreshFailure(failure)
             return .failed
@@ -5562,12 +5620,14 @@ enum EditorOpenIntent { case warm, open }
                 } else if document != rawBaseline || hasUnsavedChanges || chatStagedDocument != nil {
                     throw APIError.baselineConflict
                 }
+                let mediaRun = MediaServices.shared.generation
                 let preview = try await LivePreviewComposition(recipe: request.recipe, assetURLs: urls, branding: branding)
                 guard branding == exportBranding, owner == api.mediaLibraryOwner,
                       workTicket == currentPreviewWork, !Task.isCancelled, document == rawBaseline,
                       !hasUnsavedChanges, chatStagedDocument == nil else { return }
                 holdPictureBeforeSwap(to: preview.preview.playerItem)
                 sourcePreview = preview
+                sourcePreviewMediaGeneration = mediaRun
                 liveSongVolumeActive = false
                 previewBuiltDocument = rawBaseline
                 serverBaseline = (rawBaseline, rawBaseline)
@@ -6313,6 +6373,8 @@ enum EditorOpenIntent { case warm, open }
             sourcePreviewUpdateDeferred = true
             return
         }
+        // UI tests: only the redraw that follows a gesture waits, so the next edit is redrawn at once.
+        let redrawDelay = sourcePreviewUpdateDeferred ? Self.uiTestingRedrawDelay : .zero
         sourcePreviewUpdateDeferred = false
         // From the edit (or the end of its gesture) to the first admitted frame that shows it.
         Perf.begin("editor.edit.toFrame")
@@ -6332,12 +6394,21 @@ enum EditorOpenIntent { case warm, open }
             } else {
                 await Task.yield()
             }
+            if redrawDelay > .zero { try? await Task.sleep(for: redrawDelay) }
             guard !Task.isCancelled else { return }
             await self?.rebuildSourcePreview(sequence: sequence)
         }
     }
 
     static let previewCoalesceMilliseconds = 80
+
+    /// How long the preview waits before it redraws a finished gesture; zero outside `-ui-testing-editor-slow-redraw`.
+    static let uiTestingRedrawDelay: Duration = {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-slow-redraw") { return .seconds(30) }
+        #endif
+        return .zero
+    }()
 
     private func rebuildSourcePreview(sequence: Int) async {
         guard let compiler = sourceCompiler, var sources = resolvedSources else { return }
@@ -6484,6 +6555,7 @@ enum EditorOpenIntent { case warm, open }
             NativePreviewDiagnostics.record("composition-start")
             #endif
             Perf.event("editor.preview.rebuilt")
+            let mediaRun = MediaServices.shared.generation
             let preview = try await Perf.measureAsync("editor.edit.composition") {
                 try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs, branding: branding)
             }
@@ -6538,6 +6610,7 @@ enum EditorOpenIntent { case warm, open }
             if adopted == nil { warmHolder?.automaticallyWaitsToMinimizeStalling = true }
             holdPictureBeforeSwap(to: preview.preview.playerItem)
             sourcePreview = preview
+            sourcePreviewMediaGeneration = mediaRun
             let outgoing = player
             installPlayer(item: preview.preview.playerItem, preferredDuration: TimelineMath.totalDuration(of: program.recipe),
                           reusing: adopted ?? warmHolder)
@@ -6593,6 +6666,9 @@ enum EditorOpenIntent { case warm, open }
     /// canvas, so its recovery and every later edit updated it in place: "ready", and Play did nothing.
     private func isDead(_ item: AVPlayerItem) -> Bool { item.status == .failed || failureHandledItem === item }
     private func playerCanStillPlay(_ preview: LivePreviewComposition) -> Bool {
+        // KRI-1951: nor does one built with a media service that has been replaced since. Updated in place it would
+        // stay the old one, and its frames would never be read ahead again.
+        if let media = MediaServices.shared.generation, media != sourcePreviewMediaGeneration { return false }
         let item = preview.preview.playerItem
         return player?.currentItem === item && !isDead(item)
     }
@@ -7106,6 +7182,7 @@ enum EditorOpenIntent { case warm, open }
     func installLivePreviewForTesting(_ preview: LivePreviewComposition) {
         player = AVPlayer(playerItem: preview.preview.playerItem)
         sourcePreview = preview
+        sourcePreviewMediaGeneration = MediaServices.shared.generation
     }
 
     /// Waits for the scrub copies' composition being built, if any; true when drags of the current preview read it.
@@ -7382,8 +7459,11 @@ enum EditorOpenIntent { case warm, open }
 
     /// Keeps the frames ahead of the finger read in order, then a few behind it so a turn finds them; while paused,
     /// the same around the paused frame. A read that still has frames to deliver in that reach is left to finish.
+    /// Only for an Editor on screen: the chat prepares one behind itself, where nobody can drag (KRI-1951).
     private func planScrubRead() {
         guard readsScrubFramesInOrder, scrubFrameTask == nil || interactiveScrub,
+              interactiveScrub || previewPresentationActive,
+              let media = MediaServices.shared.generation, media == sourcePreviewMediaGeneration,
               let item = scrubFramePlayerItem, let composition = scrubFrameComposition else { return }
         let moving = scrubLastInput.map { ContinuousClock.now - $0 < .milliseconds(80) } ?? false
         let speed = interactiveScrub && moving ? abs(scrubVelocity) / scrubFrameDuration.seconds : 0
@@ -7426,6 +7506,7 @@ enum EditorOpenIntent { case warm, open }
         scrubCounter += 1
         let token = scrubCounter
         let step = scrubFrameDuration
+        let missing = frames.count { scrubStills[$0] == nil }
         let task = Task { @MainActor [weak self] in
             await reader.read(frames) { index, image in
                 guard let self, self.scrubRead?.token == token else { return }
@@ -7445,10 +7526,14 @@ enum EditorOpenIntent { case warm, open }
             await Task.yield()
             guard let self, self.scrubRead?.token == token else { return }
             self.scrubRead = nil
-            self.planScrubRead()
+            // A read that brought nothing failed, and the same frames would be asked for at once, again and again: with
+            // the media service dying, each new reader is another chance to crash (KRI-1951). The next seek or finger
+            // sample asks again.
+            if frames.count(where: { self.scrubStills[$0] == nil }) < missing { self.planScrubRead() }
             self.fillScrubLanes()
         }
         scrubRead = ScrubRead(frames: frames, token: token, next: frames.lowerBound, task: task)
+        scrubReadsStartedForTesting += 1
     }
 
     /// A read that is delivering decodes its next frames in a few milliseconds each; a lane would duplicate them. A lane
@@ -14545,6 +14630,9 @@ enum EditorOpenIntent { case warm, open }
     /// rebuild every player and composition. The old ones never play again, so recovery budgets that
     /// were spent on failures from before the reset start over.
     func handleMediaServicesReset() {
+        // The next frames read in order come from the rebuilt composition.
+        cancelScrubRead()
+        scrubReader = nil
         clearPreviewAdmission()
         previewWork.reset()
         NativePreviewDiagnostics.record("media-services-reset", fields: ["state": sourcePreviewStateLabel])

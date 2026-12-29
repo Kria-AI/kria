@@ -274,6 +274,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Where an upload that is not attached yet sits in its chat, by upload id (KRI-1924). After a relaunch the chat
     /// sees these uploads before its transcript, too early to tell where they belong.
     private var chatUploadAnchors: [UUID: ChatPendingUpload] = [:]
+    /// KRI-1941: where the clips sit that were sent again: after a failure, or because Kria was closed before they were
+    /// done. They stay with their batch once they are added, for good. Any other clip is drawn where the server added it.
+    private(set) var placesOfClipsSentAgain: [UUID: ChatPendingUpload] = [:]
+    /// Uploads an earlier launch left unfinished.
+    private var leftoverUploadIDs: Set<UUID> = []
     /// Hands a thread the server just returned for a project-level change (the song's filming range, KRI-580) to
     /// the chat, exactly as an attach does: the workspace applies it through its stale-revision guard.
     func publishUpdatedThread(_ thread: CreationThread, projectID: UUID) {
@@ -392,11 +397,14 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         // Before KRI-1924 a photo could be saved above the chat's first message. Without a place it gets a new one.
         montagePhotoAnchors = montagePhotoAnchors.mapValues { $0.filter { $0.value.afterSequence >= 0 } }
         let live = liveUploadIDs()
+        leftoverUploadIDs = live
         pruneOrphanedClaims(live: live)
         // Places of uploads that are gone are left out, and off the disk with the next one saved.
         chatUploadAnchors = (UserDefaults.standard.data(forKey: chatUploadAnchorsKey)
             .flatMap { try? JSONDecoder().decode([UUID: ChatPendingUpload].self, from: $0) } ?? [:])
             .filter { live.contains($0.key) }
+        placesOfClipsSentAgain = UserDefaults.standard.data(forKey: placesOfClipsSentAgainKey)
+            .flatMap { try? JSONDecoder().decode([UUID: ChatPendingUpload].self, from: $0) } ?? [:]
         let configuration = sessionConfiguration ?? URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         configuration.isDiscretionary = false
         configuration.sessionSendsLaunchEvents = true
@@ -1260,6 +1268,16 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         }
     }
 
+    private var placesOfClipsSentAgainKey: String { "\(defaultsKey).places-of-clips-sent-again" }
+
+    private func keepPlaceInChat(_ id: UUID) {
+        guard placesOfClipsSentAgain[id] == nil, let place = chatUploadAnchors[id] else { return }
+        placesOfClipsSentAgain[id] = place
+        if let data = try? JSONEncoder().encode(placesOfClipsSentAgain) {
+            UserDefaults.standard.set(data, forKey: placesOfClipsSentAgainKey)
+        }
+    }
+
     private func bindMontageFootageOrder(record: UploadRecoveryRecord, to mediaID: String) {
         let project = record.projectID.uuidString
         guard var order = montageFootageOrder[project],
@@ -1760,6 +1778,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // Never reserved (the server was busy): re-run the intake instead of resuming an upload.
             if failures.contains(where: { $0.id == recordID }), let rerun = intakeRetries.removeValue(forKey: recordID) {
                 failures.removeAll { $0.id == recordID }
+                keepPlaceInChat(recordID)
                 await rerun()
             }
             return
@@ -1909,6 +1928,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         let active = await backgroundSession.allTasks
         guard !active.contains(where: { $0.taskIdentifier == record.taskIdentifier }),
               !cancellingRecords.contains(record.id), records.contains(where: { $0.id == record.id }) else { return }
+        if record.uploadFailed == true { keepPlaceInChat(record.id) }
         lastError = nil
         let localURL = URL(fileURLWithPath: record.localFilePath)
         guard FileManager.default.fileExists(atPath: localURL.path) else {
@@ -1962,6 +1982,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     private func attach(_ record: UploadRecoveryRecord) async {
         do { try Self.validateProjectUploadPurpose(record.purpose, contract: record.uploadContract) }
         catch { lastError = error.localizedDescription; return }
+        if record.uploadFailed == true || leftoverUploadIDs.contains(record.id) { keepPlaceInChat(record.id) }
 
         let projectID = record.projectID
         let predecessor = attachmentTasks[projectID]?.task

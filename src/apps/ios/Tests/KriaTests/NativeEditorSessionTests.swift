@@ -4784,6 +4784,38 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertTrue(reopened.hasUnsavedChanges, "and is there to save")
     }
 
+    /// KRI-1930, `PlacedCardTests` failure mode 3: the copy on this iPhone is from before the scene was placed, and Open on the
+    /// scene's chat card opens the Editor. The scene is asked for as soon as the video shows, while the open still holds the
+    /// session; the open's own re-read comes long after that, or right then.
+    func testAPlacedSceneIsFoundInAnEditorStillOpeningFromThisIPhone() async throws {
+        for bound in [Duration.seconds(30), .milliseconds(1)] {
+            let c = try await Self.diskCandidate(wording: true)
+            c.fake.authoritativeVariant?["editor_capabilities"] = .object(["timeline": .bool(true), "text_elements": .bool(true),
+                                                                            "media_overlays": .object(["editable": .bool(true)])])
+            await c.open(c.newSession())
+            let generation = try XCTUnwrap(c.fake.authoritativeVariant?["render_generation_id"])
+            let card: JSONValue = .object([
+                "id": .string("placed"), "kind": .string("video"), "src_gcs_path": .string("users/a/scene.mp4"), "start_s": .number(0.5),
+                "end_s": .number(1.5), "clip_trim_start_s": .number(0), "display_mode": .string("fullscreen"), "position": .string("custom"),
+                "x_frac": .number(0.5), "y_frac": .number(0.5), "scale": .number(1), "z": .number(1)])
+            c.fake.draftSnapshot = DraftSnapshot(draftID: "chat", itemID: "item", variantKey: "variant", draftRevision: 2, snapshotHash: "chat",
+                etag: "chat", baseJobID: c.jobID.uuidString, baseGenerationID: generation.stringValue,
+                snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": generation, "media_overlays": .array([card])])],
+                canUndo: true, createdAt: .now)
+            let reopened = c.newSession(bound: bound)
+            reopened.refreshRetryDelays = [.milliseconds(100), .milliseconds(200)]
+            let opening = Task { await c.open(reopened) }
+            let loaded = await waitUntil(timeout: .seconds(10)) { reopened.loadState == .loaded }
+            XCTAssertTrue(loaded)
+            XCTAssertFalse(reopened.timelineItems.contains { $0.id == "placed" }, "the phone's copy is from before the scene")
+            let found = await reopened.placedCard("placed")
+            await opening.value
+            guard case .shown(let item) = found else { return XCTFail("\(bound): the scene is in the chat's edit: \(found) \(c.requestsByRoute)") }
+            XCTAssertEqual(item.start, 0.5, accuracy: 0.001)
+            XCTAssertEqual(reopened.document.mediaOverlays.count, 1)
+        }
+    }
+
     func testDiskFirstOpenOfflineRevalidatesWhenTheServerAnswers() async throws {
         let c = try await Self.diskCandidate()
         await c.open(c.newSession())
