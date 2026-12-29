@@ -3579,8 +3579,16 @@ def _answers_only_scenes(response: Any) -> bool:
 
 
 def _caption_scope(snapshot: dict, requirements: Sequence[BriefRequirement]) -> dict:
-    """Restrict a caption-only turn to the original videos named in this message."""
+    """Restrict a turn that adds captions from spoken lines to the videos named in this message.
+
+    KRI-1956: "captions on" is also how "move the captions" is filed. A message that can be about
+    captions already on the video (her song's words, lines added earlier) keeps every tool: it
+    names no clip, asks for a look on a clip that has a spoken line, or no clip has a spoken
+    line to add. A named clip with no line still gets the missing-line question, look or not.
+    """
+    from app.kria.caption_look_ask import caption_look_ask
     from app.kria.route_capabilities._lines import asks_captions_on
+    from app.kria.spoken_text_ask import is_spoken_text_bar
 
     if (
         "montage_captions" not in snapshot
@@ -3589,17 +3597,27 @@ def _caption_scope(snapshot: dict, requirements: Sequence[BriefRequirement]) -> 
     ):
         return snapshot
     media = sorted({req.scope[5:] for req in requirements if req.scope.startswith("clip:")})
+    captioned = "captions" in snapshot or any(
+        is_spoken_text_bar(bar) for bar in snapshot.get("text_bars") or []
+    )
+    named_has_line = not media or set(media) <= {
+        line["media_id"] for line in snapshot["montage_captions"].values()
+    }
+    keeps_tools = captioned and (
+        not media
+        or not snapshot["montage_captions"]
+        or (named_has_line and any(caption_look_ask(req) is not None for req in requirements))
+    )
+    if keeps_tools and not media:
+        return snapshot
     choices = {
         key: line
         for key, line in snapshot["montage_captions"].items()
         if not media or line["media_id"] in media
     }
-    return {
-        **snapshot,
-        "allowed_op_families": ["montage_captions"],
-        "montage_captions": choices,
-        "requested_caption_sources": media,
-    }
+    # Whatever else the turn may do, a line it adds comes from the videos named in the message.
+    scoped = {**snapshot, "montage_captions": choices, "requested_caption_sources": media}
+    return scoped if keeps_tools else {**scoped, "allowed_op_families": ["montage_captions"]}
 
 
 async def _plan_editor_revision(
@@ -3695,7 +3713,9 @@ async def _plan_editor_revision(
     requested = (
         _caption_scope(target.snapshot, requirements) if not preview_only else target.snapshot
     )
-    scoped = "requested_caption_sources" in requested
+    scoped = "requested_caption_sources" in requested and requested["allowed_op_families"] == [
+        "montage_captions"
+    ]
     if scoped:
         sources = {line["media_id"] for line in requested["montage_captions"].values()}
         if not sources or not sources.issuperset(requested["requested_caption_sources"]):
