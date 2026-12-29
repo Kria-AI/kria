@@ -273,6 +273,24 @@ def test_9_a_second_wish_for_the_clip_takes_the_place_of_the_first(world, chat):
     assert second
 
 
+def test_9_an_older_change_that_finishes_late_does_not_replace_the_newer_one(world, chat):
+    [older] = asked(world, chat, SNOW)
+    [newer] = asked(world, chat, {**SNOW, "request": "Make it rain", "prompt": "Rain."})
+    ok(tap(world, older))
+    ok(tap(world, newer))
+    world.work()
+    phone.posters(world)
+    assert ok(call(world, newer))["state"] == "placed"  # the newer one is read first
+    assert ok(call(world, older))["state"] == "removed"
+    assert ok(call(world, newer))["state"] == "placed"
+    ok(call(world, newer, method="DELETE"))
+    assert ok(call(world, older))["state"] == "removed"  # it never comes back by itself
+    assert ok(call(world, older, "/place", "POST"))["state"] == "placed"  # her own tap may
+    ok(call(world, newer, "/place", "POST"))
+    assert ok(call(world, older, "/place", "POST"))["state"] == "placed"
+    assert len(generated(save(world))) == 1
+
+
 def test_10_a_picture_she_placed_there_is_not_hidden(world, chat, monkeypatch):
     from app.services import visual_asks
 

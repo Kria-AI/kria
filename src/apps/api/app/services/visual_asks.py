@@ -417,7 +417,7 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
     take, code = tried[-1] if tried else None, None
     if take is not None and _state(take) == "ready" and not take.request_metadata.get("placed"):
         try:
-            place(db, owner_id, item_id, ask_id)
+            place(db, owner_id, item_id, ask_id, by_itself=True)
         except AskRefused as exc:
             db.rollback()
             code = exc.code
@@ -447,8 +447,16 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
     }
 
 
-def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID) -> None:
-    """The finished clip over its clip, in one draft revision that Undo takes back."""
+def place(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    ask_id: uuid.UUID,
+    *,
+    by_itself: bool = False,
+) -> None:
+    """The finished clip over its clip, in one draft revision that Undo takes back. ``by_itself``:
+    nobody tapped, so it never takes the place of a change she ordered later (row 9)."""
     edit = _open(db, owner_id, item_id, lock=False)
     tried = _takes(db, owner_id, item_id, ask_id)
     if not tried or _state(tried[-1]) != "ready":
@@ -476,6 +484,12 @@ def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUI
         raise AskRefused("ask_clip_gone")
     facts = take.request_metadata[_FACTS]
     replaced = {row["id"] for row in _in_the_way(edit, base, now)}
+    if by_itself and any(
+        _ordered_later(db, owner_id, item_id, row_id, take) for row_id in replaced
+    ):
+        take.request_metadata = {**take.request_metadata, "placed": True}
+        db.commit()
+        return
     if binding is not None:
         played = scene_clips.length_receipt(edit, base.projected, now.start_s, binding)
         edit = scene_placement._admitted(edit, binding, played)
@@ -492,6 +506,18 @@ def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUI
     payload = intro._with_lanes(edit, base, **lanes)
     take.request_metadata = {**take.request_metadata, "placed": True}
     _write(db, edit, head, payload, en="Changed a clip with AI", tr="Bir klip YZ ile değiştirildi")
+
+
+def _ordered_later(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    row_id: str,
+    take: GeneratedMediaOperation,
+) -> bool:
+    """Was the change that ``row_id`` shows bought after ``take``?"""
+    shown = _takes(db, owner_id, item_id, uuid.UUID(row_id.removeprefix(_BLOCK)))
+    return bool(shown) and shown[-1].created_at > take.created_at
 
 
 def remove(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID) -> None:
