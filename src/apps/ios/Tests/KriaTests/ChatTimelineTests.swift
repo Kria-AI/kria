@@ -122,6 +122,30 @@ final class ChatTimelineTests: XCTestCase {
         }
     }
 
+    /// KRI-1941: a message came between the batch and the clip that was sent again. A clip that never failed stays where
+    /// the server added it, and the server's order of the rows, which the questions are read in, does not change.
+    func testAnAddedClipThatWasSentAgainStaysWithItsBatch() {
+        let (batch, again, late) = (UUID(), UUID(), UUID())
+        func added(_ id: UUID, _ sequence: Int) -> ThreadEvent {
+            event(id: "media-\(sequence)", sequence: sequence, role: "user", type: "media_added", content: nil, clientEventID: "ios-attach-\(id.uuidString)")
+        }
+        func row(_ id: UUID) -> String { "upload-\(id.uuidString)" }
+        let entries = ChatTimeline.build(
+            events: [
+                event(id: "question", sequence: 1, role: "assistant", type: "assistant_response", content: "What are we making?"),
+                added(batch, 2),
+                event(id: "message", sequence: 3, role: "user", type: "user_message", content: "Cut the pauses"),
+                event(id: "reply", sequence: 4, role: "assistant", type: "assistant_response", content: "Got it"),
+                added(again, 5), added(late, 6),
+            ],
+            pending: [], stage: nil,
+            sentAgain: [again: ChatPendingUpload(id: again, afterSequence: 1, localOrder: 2)]
+        )
+
+        XCTAssertEqual(entries.map(\.id), ["question", row(again), row(batch), "message", "reply", row(late)])
+        XCTAssertEqual(ChatTimeline.serverOrder(entries).map(\.id), ["question", row(batch), "message", "reply", row(again), row(late)])
+    }
+
     func testPendingUploadAnchorStaysBeforeLaterAssistantResponse() {
         let uploadID = UUID(uuidString: "00000000-0000-0000-0000-000000000022")!
         let entries = ChatTimeline.build(

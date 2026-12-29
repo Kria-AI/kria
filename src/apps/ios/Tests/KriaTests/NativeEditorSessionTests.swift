@@ -4784,6 +4784,38 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertTrue(reopened.hasUnsavedChanges, "and is there to save")
     }
 
+    /// KRI-1930, `PlacedCardTests` failure mode 3: the copy on this iPhone is from before the scene was placed, and Open on the
+    /// scene's chat card opens the Editor. The scene is asked for as soon as the video shows, while the open still holds the
+    /// session; the open's own re-read comes long after that, or right then.
+    func testAPlacedSceneIsFoundInAnEditorStillOpeningFromThisIPhone() async throws {
+        for bound in [Duration.seconds(30), .milliseconds(1)] {
+            let c = try await Self.diskCandidate(wording: true)
+            c.fake.authoritativeVariant?["editor_capabilities"] = .object(["timeline": .bool(true), "text_elements": .bool(true),
+                                                                            "media_overlays": .object(["editable": .bool(true)])])
+            await c.open(c.newSession())
+            let generation = try XCTUnwrap(c.fake.authoritativeVariant?["render_generation_id"])
+            let card: JSONValue = .object([
+                "id": .string("placed"), "kind": .string("video"), "src_gcs_path": .string("users/a/scene.mp4"), "start_s": .number(0.5),
+                "end_s": .number(1.5), "clip_trim_start_s": .number(0), "display_mode": .string("fullscreen"), "position": .string("custom"),
+                "x_frac": .number(0.5), "y_frac": .number(0.5), "scale": .number(1), "z": .number(1)])
+            c.fake.draftSnapshot = DraftSnapshot(draftID: "chat", itemID: "item", variantKey: "variant", draftRevision: 2, snapshotHash: "chat",
+                etag: "chat", baseJobID: c.jobID.uuidString, baseGenerationID: generation.stringValue,
+                snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": generation, "media_overlays": .array([card])])],
+                canUndo: true, createdAt: .now)
+            let reopened = c.newSession(bound: bound)
+            reopened.refreshRetryDelays = [.milliseconds(100), .milliseconds(200)]
+            let opening = Task { await c.open(reopened) }
+            let loaded = await waitUntil(timeout: .seconds(10)) { reopened.loadState == .loaded }
+            XCTAssertTrue(loaded)
+            XCTAssertFalse(reopened.timelineItems.contains { $0.id == "placed" }, "the phone's copy is from before the scene")
+            let found = await reopened.placedCard("placed")
+            await opening.value
+            guard case .shown(let item) = found else { return XCTFail("\(bound): the scene is in the chat's edit: \(found) \(c.requestsByRoute)") }
+            XCTAssertEqual(item.start, 0.5, accuracy: 0.001)
+            XCTAssertEqual(reopened.document.mediaOverlays.count, 1)
+        }
+    }
+
     func testDiskFirstOpenOfflineRevalidatesWhenTheServerAnswers() async throws {
         let c = try await Self.diskCandidate()
         await c.open(c.newSession())
@@ -7003,6 +7035,79 @@ final class NativeEditorSessionTests: XCTestCase {
         session.handlePlayerItemFailure(try XCTUnwrap(secondLive.currentItem), error: busy)
         XCTAssertEqual(Self.failedStateMessage(session), NativeEditorSession.sourcePreviewMessage(for: NativeEditorPlaybackFailure.liveItem),
                        "one quiet rebuild per episode, never a loop")
+    }
+
+    /// KRI-1771: with an unsaved edit no finished video may take a dead live player's place, so it stayed on the canvas:
+    /// the quiet rebuild updated its item in place and called the preview ready, and Play did nothing until the edit
+    /// was saved or thrown away. Leaving the editor and coming back kept the same player.
+    func testPlayWorksAfterTheLivePlayerDiesWithAnUnsavedEdit() async throws {
+        for leaves in [false, true] {
+            let c = try await openedWithAnUnsavedEdit()
+            let dead = try XCTUnwrap(c.session.player?.currentItem)
+
+            c.session.handlePlayerItemFailure(dead, error: NSError(domain: AVFoundationErrorDomain, code: -11800))
+            XCTAssertEqual(c.session.sourcePreviewState, .preparing, "leaves=\(leaves): the canvas says it is being built again")
+            if leaves {
+                c.session.endPreviewPresentation()
+                c.session.beginPreviewPresentation()
+                await c.open(.open)
+            }
+
+            try await assertPlaysOnANewItem(c.session, instead: dead, "leaves=\(leaves)")
+        }
+    }
+
+    /// KRI-1771 + KRI-626: no player made before iOS restarts its media services plays again. With an unsaved edit the
+    /// rebuild after the restart kept the old one, and no item failed, so nothing was reported either.
+    func testPlayWorksAfterIOSResetsItsMediaServicesWithAnUnsavedEdit() async throws {
+        let c = try await openedWithAnUnsavedEdit()
+        let orphaned = try XCTUnwrap(c.session.player?.currentItem)
+
+        NotificationCenter.default.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+
+        try await assertPlaysOnANewItem(c.session, instead: orphaned, "media services reset")
+    }
+
+    func testAPlayTapRightAfterAMediaServicesResetIsKept() async throws {
+        let c = try await openedWithAnUnsavedEdit()
+        let orphaned = try XCTUnwrap(c.session.player?.currentItem)
+        c.session.handleMediaServicesReset()
+
+        c.session.togglePlayback()
+
+        let playing = await waitUntil(timeout: .seconds(15)) {
+            c.session.player?.currentItem !== orphaned && c.session.isPlaying && c.session.currentTime > 0.2
+        }
+        XCTAssertTrue(playing, "the tap plays the rebuilt preview by itself")
+    }
+
+    private func openedWithAnUnsavedEdit() async throws -> WarmCandidate {
+        let c = try await Self.warmCandidate()
+        c.session.sourcePreviewQuietRetryDelay = .milliseconds(20)
+        c.session.beginPreviewPresentation()
+        addTeardownBlock { @MainActor in
+            c.session.pausePlayback()
+            c.session.endPreviewPresentation()
+        }
+        await c.open(.open)
+        c.session.addText(content: "Not saved")
+        let ready = await waitUntil(timeout: .seconds(15)) {
+            c.session.admissiblePreviewDisplayTicket != nil && c.session.player?.currentItem?.status == .readyToPlay
+        }
+        XCTAssertTrue(ready, "the preview of the edit never got ready: \(c.session.sourcePreviewState)")
+        XCTAssertTrue(c.session.hasUnsavedChanges)
+        return c
+    }
+
+    private func assertPlaysOnANewItem(_ session: NativeEditorSession, instead old: AVPlayerItem, _ message: String) async throws {
+        let replaced = await waitUntil(timeout: .seconds(15)) {
+            session.admissiblePreviewDisplayTicket != nil && session.player?.currentItem.map { $0 !== old && $0.status == .readyToPlay } == true
+        }
+        XCTAssertTrue(replaced, "\(message): the preview is \(session.sourcePreviewState) on the item that cannot play")
+        XCTAssertTrue(session.hasUnsavedChanges, message)
+        session.togglePlayback()
+        let playing = await waitUntil(timeout: .seconds(15)) { session.isPlaying && session.currentTime > 0.2 }
+        XCTAssertTrue(playing, "\(message): Play did nothing")
     }
 
     /// 4 + 6: once the finished render is known to be dead, the phone's own copy of the render replaces it
