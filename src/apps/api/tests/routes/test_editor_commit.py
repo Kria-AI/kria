@@ -27,7 +27,7 @@ from app.auth import get_current_user
 from app.database import get_db
 from app.db_locks import CONTENT_PLAN_LOCK
 from app.main import app
-from app.models import ContentPlan, Persona, PlanItem, User
+from app.models import ContentPlan, CreatorEditDraft, Persona, PlanItem, User
 from app.pipeline.narrated_assembler import is_valid_caption_font
 from app.pipeline.text_overlay import _FONT_REGISTRY
 
@@ -4972,6 +4972,8 @@ def _db(execute_results: list, plan, job=None) -> AsyncMock:
             return _result(item)
         if entity is User:  # the creator lock a Save takes first (KRI-1865)
             return _result(True)
+        if entity is CreatorEditDraft:  # the open draft, for its generated moments (KRI-1817)
+            return _result(None)
         return _result(extras.pop(0) if extras else None)
 
     async def _get(model, _pk, **_kwargs):
@@ -5355,9 +5357,9 @@ def test_endpoint_media_motion_loads_asset_pool_without_visual_block_edit(
     assert resp.status_code == 200, resp.text
     assert job.assembly_plan["variants"][0]["motion_scenes"] == [scene]
     assert resp.json()["sections"]["motion_scenes"] is True
-    # The creator lock (KRI-1865), initial + locked PlanItem reads, owned Persona read, and
-    # asset-pool read.
-    assert db.execute.await_count == 5
+    # The creator lock (KRI-1865), initial + locked PlanItem reads, owned Persona read, the open
+    # draft (KRI-1817), and asset-pool read.
+    assert db.execute.await_count == 6
     regen.apply_async.assert_called_once()
 
 

@@ -53,13 +53,16 @@ from app.routes import (
     dictation,
     editor_sources,
     editorial_taste,
+    effect_groups,
     generated_media,
     generated_media_consent,
     generative_jobs,
+    illustrated_intro,
     instrumentals,
     intro_styles,
     kria_runtime,
     landing,
+    loops,
     manual_drafts,
     me,
     media_assets,
@@ -81,6 +84,7 @@ from app.routes import (
     templates,
     thought_summaries,
     tiktok,
+    transitions,
     uploads,
     waitlist,
 )
@@ -464,6 +468,10 @@ app.include_router(slide_post_ai_requests.router, prefix="/plan-items", tags=["p
 app.include_router(editor_sources.router, prefix="/plan-items", tags=["plan-items"])
 app.include_router(generated_media.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(cutaways.router, prefix="/plan-items", tags=["generated-media"])
+app.include_router(loops.router, prefix="/plan-items", tags=["generated-media"])
+app.include_router(transitions.router, prefix="/plan-items", tags=["generated-media"])
+app.include_router(effect_groups.router, prefix="/plan-items", tags=["generated-media"])
+app.include_router(illustrated_intro.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(instrumentals.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(overlay_generation.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(

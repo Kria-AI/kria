@@ -2,6 +2,11 @@
  "note": "KRI-1362/KRI-1408: (file, en, tr) pairs this branch adds (pairs) or stops saying (retired); see test_codemod_kept_every_en_tr_pair. KRI-1408 split sentences with English fragments into whole sentences per case, so German gets whole sentences.",
  "pairs": [
   [
+   "app/kria/brief_checks.py",
+   "All your videos are in. Your photos are left out, as you asked.",
+   "Bütün videoların var. Fotoğrafların istediğin gibi dışarıda."
+  ],
+  [
    "app/services/slide_post_research.py",
    "I couldn't verify this. Which name, place or date should I check?",
    "Bunu doğrulayamadım. Hangi adı, yeri veya tarihi araştırayım?"
@@ -5008,8 +5013,8 @@
   ],
   [
    "app/routes/_copilot.py",
-   "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.",
-   "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
+   "I can't undo my last change from chat right now, so I left everything as it was, your own edits included, and didn't make the new change either. Tell me what to put back and what to change, and I'll do just that.",
+   "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden senin düzenlemelerin dahil her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi eski haline getireyim, neyi değiştireyim, söyle; yalnızca onları yapayım."
   ],
   [
    "app/kria/planner.py",
@@ -5087,6 +5092,16 @@
    "Bugün yapabileceğin tüm müzikleri yaptın. Yarın yeniden dene."
   ],
   [
+   "app/kria/brief_checks.py",
+   "The title lands on a face; that is where the look you picked puts it",
+   "Başlık bir yüzün üstüne denk geliyor; seçtiğin görünümde yeri orası"
+   ],
+   [
+   "app/kria/planner.py",
+   "I couldn't write a title in your video's language just now. Type your own, or ask me to try again.",
+   "Şu an videonun dilinde bir başlık yazamadım. Kendin yazabilir ya da tekrar denememi isteyebilirsin."
+   ],
+   [
    "app/agents/editor_ops_v2/montage_captions.py",
    "Added captions to selected clips",
    "Seçilen kliplere altyazı eklendi"
@@ -5110,6 +5125,281 @@
    "app/kria/planner.py",
    "I kept your edit unchanged. Which clip should I caption first?",
    "Düzenlemeni değiştirmedim. Önce hangi klibe altyazı ekleyeyim?"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Changed a moment's words in another language",
+   "Bir anın başka dildeki yazısı değişti"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Changed how the picture of a moment is framed",
+   "Bir anın görselinin kadrajı değişti"
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Changed the colours of a moment",
+   "Bir anın renkleri değişti"
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Changed the picture of a moment",
+   "Bir anın görseli değişti"
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Changed the sound of a moment",
+   "Bir anın sesi değişti"
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Changed the words of a moment",
+   "Bir anın yazısı değişti"
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "That needs a new version of the picture. Open the moment and tap New version to see it before anything is made. Nothing was changed.",
+   "Bunun için görselin yeni bir sürümü gerekiyor. Anı aç ve Yeni sürüm'e dokun. Sen onaylamadan hiçbir şey hazırlanmaz. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "That value does not work for this part of the moment.",
+   "Bu değer anın bu parçası için uygun değil."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "The edit has changed. Open the moment again.",
+   "Video değişti. Anı yeniden aç."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "The video's cuts changed after that, so this moment cannot be put back on its own. Use Undo in the editor.",
+   "Videonun kesimleri o zamandan sonra değişti, bu yüzden an tek başına geri alınamıyor. Editördeki Geri Al'ı kullan."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "These moments cannot be changed right now.",
+   "Bu anlar şu anda değiştirilemiyor."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This moment has no change to undo.",
+   "Bu anda geri alınacak bir değişiklik yok."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This moment has too many versions. Reject one, then try again.",
+   "Bu anın çok fazla sürümü var. Birini reddedip yeniden dene."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This moment is no longer in the video.",
+   "Bu an artık videoda yok."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Kria can't change the framing or the colours of a moment yet. Nothing was changed.",
+   "Kria bir anın kadrajını veya renklerini henüz değiştiremiyor. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This part of the moment cannot be changed that way.",
+   "Anın bu parçası bu şekilde değiştirilemiyor."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This part of the moment changed since you opened it. Check it, then try again.",
+   "Anın bu parçası sen açtıktan sonra değişti. Kontrol edip yeniden dene."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This part of the moment is gone.",
+   "Anın bu parçası artık yok."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This picture is a part of the video itself, so it cannot be swapped here.",
+   "Bu görsel videonun kendi parçası, bu yüzden burada değiştirilemiyor."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "This version is in the video. Pick another one first.",
+   "Bu sürüm videoda. Önce başka bir sürüm seç."
+  ],
+  [
+   "app/services/effect_group_edits.py",
+   "Update Kria to change this moment.",
+   "Bu anı değiştirmek için Kria'yı güncelle."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Added an intro",
+   "Giriş eklendi"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "An illustrated intro only works on a Montage.",
+   "Çizimli giriş yalnızca Montaj videolarında çalışır."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Another picture already plays at the start. Move it or take it out first.",
+   "Başlangıçta zaten başka bir görsel var. Önce onu taşı ya da çıkar."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Changed the language",
+   "Dil değiştirildi"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Drawings, timed cards and color moments cannot move with an intro. Cover the first clip instead.",
+   "Çizimler, zamanlı kartlar ve renk anları girişle birlikte kayamıyor. Bunun yerine ilk klibin üzerini kapat."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Kria cannot make an intro right now. Try again later.",
+   "Kria şu anda giriş hazırlayamıyor. Daha sonra yeniden dene."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Kria cannot use this picture. Pick another moment of the clip.",
+   "Kria bu görüntüyü kullanamıyor. Klipten başka bir an seç."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The first clip is too short to cover. Put the intro before it instead.",
+   "İlk klip üzerini kapatmak için çok kısa. Girişi onun önüne koy."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The intro has no words in this language yet.",
+   "Girişin bu dilde henüz yazısı yok."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The video has to open on one of your own video clips. Move one to the start, then try again.",
+   "Video kendi video kliplerinden biriyle açılmalı. Birini başa taşı, sonra yeniden dene."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The video or the price has changed. Check the price again.",
+   "Video ya da fiyat değişti. Fiyatı yeniden kontrol et."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "This sound is gone. Pick another one.",
+   "Bu ses artık yok. Başka bir ses seç."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "This version was made for another video shape. Make a new one.",
+   "Bu sürüm başka bir video biçimi için yapıldı. Yenisini yap."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Took the intro out",
+   "Giriş çıkarıldı"
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "Update Kria to add an illustrated intro.",
+   "Çizimli giriş eklemek için Kria'yı güncelle."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "You already have footage that shows “{quote}”: {name}. Use that one there. If you still want a new clip for those words, ask me again.",
+   "“{quote}” sözlerini gösteren bir görüntün zaten var: {name}. Orada onu kullan. Yine de bu sözler için yeni bir klip istersen bana tekrar söyle."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "I'm writing a joke idea for those words. No clip is made until you approve it.",
+   "Bu sözler için bir şaka fikri yazıyorum. Sen onaylamadan klip yapılmaz."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This joke idea is gone. Ask for a new one.",
+   "Bu şaka fikri artık yok. Yenisini iste."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Approve the joke idea first.",
+   "Önce şaka fikrini onayla."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "You said no to this joke idea. Approve it to use its clip.",
+   "Bu şaka fikrini istemedin. Klibini kullanmak için onayla."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Describe one thing and what it does, without a real person or a brand.",
+   "Bir nesne ve ne yaptığını yaz. Gerçek bir kişi ya da marka olmasın."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria has no joke idea right now. Write your own or try again.",
+   "Kria'nın şu anda bir şaka fikri yok. Kendi fikrini yaz ya da yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This project has too many joke ideas.",
+   "Bu projede çok fazla şaka fikri var."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "A joke clip needs you on camera, so it works on Talk to camera videos.",
+   "Şaka klibi için kamerada olman gerekir, bu yüzden Konuşmalı videolarda çalışır."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "These words are too short for a joke clip. Pick more words or a later reaction.",
+   "Bu sözler bir şaka klibi için çok kısa. Daha çok söz ya da daha geç bir tepki seç."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Pick a moment just after these words, at least 1.5 seconds after they begin.",
+   "Bu sözlerin hemen sonrasında, başladıktan en az 1,5 saniye sonra bir an seç."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Put the joke clip in the video first, then add its sound.",
+   "Önce şaka klibini videoya koy, sonra sesini ekle."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This sound cannot be used here. Pick another one.",
+   "Bu ses burada kullanılamıyor. Başka birini seç."
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Added a sound",
+   "Ses eklendi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Took the sound out",
+   "Ses çıkarıldı"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Fitted the clip to the words",
+   "Klip sözlere uyduruldu"
+  ],
+  [
+   "app/services/kria_editor_ops_text.py",
+   "that text isn't in this edit",
+   "o yazı bu düzenlemede yok"
+  ],
+  [
+   "app/services/kria_editor_ops_text.py",
+   "there isn't {wanted} in this edit",
+   "bu düzenlemede {wanted_tr} yok"
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "the title was only just added",
+   "başlık daha yeni eklendi"
   ]
  ],
  "retired": [
@@ -6407,6 +6697,11 @@
    "app/services/kria_editor_undo.py",
    "Undo has to be its own request. Nothing was changed.",
    "Geri alma ayrı bir istek olmalı. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.",
+   "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
   ]
  ]
 }

@@ -21,7 +21,8 @@ and every creator is asked again.
 - A paid submit is never retried here. `FalTransportError.request_may_have_been_accepted` is true
   when the outcome is unknown, so the caller must look the request up before submitting again.
 - Every call has one limit for all of it, from the DNS lookup to the last byte: 10 s for an answer,
-  45 s for a file, 60 s for a submit, 300 s for an upload. Then its connection is closed.
+  45 s for a file, 60 s for a submit, 300 s for an upload (20 s for a clip's frame). Then its
+  connection is closed.
 
 ## Video jobs (KRI-1818)
 
@@ -58,12 +59,25 @@ except a file another edit still uses: a kept finished video's clip, or a card o
 any kept edit shows. That file goes within a day of the last such edit being deleted or no longer
 showing it. The post's uploads stay, as before.
 
+**Image-to-video.** `alibaba/happy-wan/image-to-video` starts and ends on two stored frames
+(`app/services/frame_inputs.py`). It takes 720p, 9:16 or 16:9, 2 or 3 seconds, no sound, and both
+frames; anything else is refused. Nothing creator-facing calls it yet. The approved digest holds each
+frame's pixel hash and size. At submit both files are read by path and storage generation, checked
+against those hashes, and uploaded with the private lifecycle headers after the budget is reserved.
+The submit then names the two links, which are never stored or logged. A 16:9 clip gets a 1920x1080
+phone copy. Its Visuals row carries `cutaway: true` like any generated clip, so chat and autoplace
+leave it alone, but `request_metadata.cutaway` is absent, so the clip list does not show it.
+**Not yet seen live:** that the partner can read an upload with a private ACL. If it cannot,
+`_upload_frames` is the one place to send base64 data links instead.
+
 **Price.** `USD_PER_SECOND` holds $0.14 per second at 720p for
 `alibaba/happy-wan/prime/text-to-video`, read from fal's public model page on 2026-12-18
 (`fal-list-2026-12-18.v1`). A request the table cannot price is refused. The charge is the approved
 estimate: the seconds asked for times the price. fal bills those seconds, not the length it reports (3 s
 for a clip it called 3.041667 s). Until 2027-01-14 fal charges half of the list price; we book all of
-it. A row settles at its own estimate, so a new price only needs a new version name. When fal never
+it. Image-to-video is $0.10 per second at 720p, read on 2026-12-25 (`fal-list-2026-12-25.v1`): $0.20
+for 2 s, $0.30 for 3 s. That page has the same half-price offer and does not say whether $0.10 is
+before or after it. We book $0.10, so read the page again on 2027-01-14. A row settles at its own estimate, so a new price only needs a new version name. When fal never
 returned a result, the row and the admin view say that the charge is an estimate
 (`actual_is_estimate`).
 
@@ -194,11 +208,19 @@ the only paid run: it needs a real `FAL_KEY` in the environment and a database n
 `nova_live_test`, and is never part of `all`. Keep that database: it is what remembers the take was
 paid.
 
+`python -m app.cli.verify_image_video --out /tmp/image-video` does the same for image-to-video, from
+a saved join to the copy whose first and last picture are the chosen frames. It has no paid mode.
+
 ## Video jobs: failure modes (KRI-1818)
 
-Written before the code. Each mode names what must happen. `tests/services/test_fal_video_jobs_postgres.py`
-covers rows 1 to 19 and 21 to 24 against real Postgres and a fake fal server, and every case asserts at
-most one provider submit per `take_key`. Row 20 is the guard in `tests/conftest.py`. The upload links of
+Written before the code. Each mode names what must happen. The suite is split so CI can run the
+files on different workers: `tests/services/test_fal_video_jobs_submit_postgres.py` (rows 1-5, 8-9, 13),
+`tests/services/test_fal_video_jobs_cancel_postgres.py` (row 6),
+`tests/services/test_fal_video_jobs_poll_postgres.py` (rows 7, 10, 14, 16, 18, 24) and
+`tests/services/test_fal_video_jobs_admit_postgres.py` (rows 11-12, 15, 17, 19, 21-23). Shared
+fixtures live in `tests/services/_fal_video_jobs_harness.py`. Together they cover rows 1 to 19 and
+21 to 24 against real Postgres and a fake fal server, and every case asserts at most one provider
+submit per `take_key`. Row 20 is the guard in `tests/conftest.py`. The upload links of
 row 23, and the limits on an answer that never ends, are in `tests/services/test_fal_transport.py`.
 
 | # | Failure | Required outcome |
@@ -211,7 +233,7 @@ row 23, and the limits on an answer that never ends, are in `tests/services/test
 | 6 | Cancellation | Allowed while fal may still have the job: `queued`, or `unknown` with a request id. In any other state it is refused with no fal call. The row first records the ask and a 30 s lease. Then fal is asked, for 10 s at most, with no lock or connection held. During the lease a second cancel is refused (`cancel_pending`) and leaves nothing on the row, and a poll keeps a result it finds but does not close the job without one: it asks again later. fal answers `removed`: `cancelled`, reservation released. fal answers `stop_requested`, `already_completed` or `not_found`: the job goes on waiting, the poll finishes it, and a result is kept as this take and charged once. Each ask keeps its own answer. A job that fal then reports as failed, or no longer knows, is `cancelled` if any ask was answered `stop_requested` or never got its answer. The take then settles at the estimate, marked as one, because fal does not say a stopped job is free. An answer that arrives after the job was closed changes nothing, not even `removed`: if the asking process stalls past its lease, one estimate can stay counted for a job that was free. If the database refuses all four tries to write an answer, that answer is lost. |
 | 7 | Stale success | A duplicate or late poll or admission for a row that is already `ready`, `failed` or `cancelled` changes nothing: no second download, Visuals row or settlement. A result is written only to the row that holds its request id, so a late take never replaces another take. |
 | 8 | Budget exhaustion | Refused before provider contact. The row is `failed` (`budget_unavailable`) and the ledger names a `provider:fal` scope. |
-| 9 | Unpriced request | A model and resolution missing from the price table, a missing or non-integer duration, audio not `false`, a shape other than `9:16`, an empty prompt, or an unknown parameter: refused (`unpriced`) before any row, reservation or provider contact. An estimate above `AI_FAL_MAX_REQUEST_USD` is refused (`over_request_ceiling`). The ledger refuses a fal estimate of zero or less. |
+| 9 | Unpriced request | A model and resolution missing from the price table, a missing or non-integer duration, audio not `false`, a shape other than `9:16` (row 25 for image-to-video), an empty prompt, or an unknown parameter: refused (`unpriced`) before any row, reservation or provider contact. An estimate above `AI_FAL_MAX_REQUEST_USD` is refused (`over_request_ceiling`). The ledger refuses a fal estimate of zero or less. |
 | 10 | Provider link or result that cannot be used | The result or its file answers 403, 404 or 410, or the file does not arrive in 45 s. One such answer can be wrong, however late the job finishes, so fal is asked again. After `FAL_OUTPUT_EXPIRY_SECONDS` of them, counted from the first, fal's copy has expired: `failed` (`result_expired`). A refusal is asked about every few seconds at first, a slow file only every 5 minutes, so about a dozen times. The result is a 400 or 422 instead of a clip: the job ended in an error, and fal gives the same answer every time, so the take is `failed` (`provider_failed`) as in row 14. The result is not an object, its link is not one we may open, or the file redirects: `failed` (`malformed_output`). Nothing stored, the reservation settles at the charge, marked as an estimate when fal never returned a result. Any other error (a bad key, a rate limit, an outage) says nothing about the job and is asked again, for a day from the tap. Then the take is `failed` (`provider_outcome_unknown`) and settles the same way. |
 | 11 | Cross-account read | Another creator's operation id answers 404 with no media link. The admin view returns no media links. |
 | 12 | Malformed or oversized media | Truncated, no video in it, size different from fal's `file_size`, larger than the cap (checked before and after download), not decodable from start to end without an error, fewer frames than its index promises, more than 0.25 s shorter than the seconds asked for (a fragmented file cut between fragments has no index to compare with), or HDR (our copy does no tone mapping): `failed` (`malformed_output`), nothing stored, the reservation settles at the charge. The phone plays only our copy, so the original may be fragmented, 10-bit or VP9. The copy has to pass the phone's own check. |
@@ -227,3 +249,28 @@ row 23, and the limits on an answer that never ends, are in `tests/services/test
 | 22 | Deleting the Visual fails halfway | The route answers 503 and keeps the row. The next try, or the pool sweep, deletes every file the row and its take still name, then the row. |
 | 23 | A link reaches a log | fal's file links and pre-signed upload links open private media. httpx logs every URL at INFO, so its line is dropped for calls the fal transport makes. |
 | 24 | fal finishes and nobody looks | Polls stay 4 s apart for the first 12 minutes, so a finished clip is `ready` within 15 s of fal finishing, when a render worker is awake. After an error the next ask is 8 s away. A job slower than 12 minutes waits for reconcile (row 18). Only a job's newest poll sends the next one. Reconcile sends a new one when a message seems lost, so a message that was only late asks fal once more, keeps a result if there is one, and stops. |
+
+## Two-frame video jobs: failure modes (KRI-1818)
+
+Written before the code. `alibaba/happy-wan/image-to-video` runs through the same job path as the
+table above, so rows 1 to 24 hold for it too. These rows are what the two frames and the saved join
+add. Tests: `tests/services/test_fal_image_video_postgres.py`,
+`tests/services/test_saved_joins_postgres.py`.
+
+| # | Failure | Required outcome |
+| --- | --- | --- |
+| 25 | A request outside what is priced: another resolution, shape or length, a missing frame, a frame for text-to-video, a link in the payload | Refused (`unpriced`) before any row, reservation, read or upload. A frame whose shape is not the shape asked for is `frame_aspect`: fal would crop it and the join would jump. |
+| 26 | A frame that is another creator's or another post's | `frame_not_owned`, from its path alone. Nothing is read, reserved or uploaded. |
+| 27 | A frame that is gone, replaced, not a PNG or not the approved pixels | `frame_missing`, `frame_changed` or `frame_unusable`. Nothing is reserved or uploaded. The approval holds each frame's pixel hash and size, never a link, so another picture is another approval (`digest_mismatch`). |
+| 28 | An upload fails, or answers with a link that is not fal's | `failed` (`upload_failed`), reservation released, no submit. |
+| 29 | A crash after the uploads and before the submit | The row is still `pending`, so reconcile ends it as row 3 does: `submit_abandoned`, reservation released. The uploaded frames expire at fal after `FAL_OUTPUT_EXPIRY_SECONDS`. |
+| 30 | The take is ended, or its post deleted, while frames upload | The submitter looks again before `submitting` and stops: no submit, reservation released. No lock or transaction is held during an upload. |
+| 31 | A second tap after a frame was deleted | The same `take_key` returns its row without reading a frame. |
+| 32 | A fal link reaches a row or a log | Links stay in memory. The row keeps each frame's path, generation, hash and size. A failed upload writes a code only. |
+| 33 | A finished two-frame clip shows up as footage, a chat visual or a cutaway | Its Visuals row carries the marks a generated clip's row has, so every reader skips it, and it has no `request_metadata.cutaway`, so the clip list does not show it. |
+| 34 | A 16:9 clip is cropped to portrait | The copy is 1920x1080, and its Visuals row says so. |
+| 35 | A frame changes while a take is being made | The saved join has another dependency digest, so the late result is refused as stale, the clean cut, independent footage and a new quote are offered, and nothing is bought or replaced. Undo brings the earlier pair back, and with it the take is accepted. |
+| 36 | The creator decides otherwise, or picks another take, while a take is being made | The late result does not replace her choice. It is used only when she picks it. |
+| 37 | Two saves of one join at once | One wins. The other is `join_changed` and writes nothing. |
+| 38 | The same frames and prompt are wanted again (a loop, another language) | `find_admitted_take` returns the finished take of that creator and post. No quote, reservation or submit. A failed take, one whose Visual was deleted, and another creator's or post's take are never returned. |
+| 39 | A post, persona or account with a saved join is deleted | The join's folder of frames is queued for deletion as a take's is (row 17). |

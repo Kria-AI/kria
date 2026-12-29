@@ -107,13 +107,15 @@ def age_turn(turn_id: str, *, seconds: int) -> None:
         db.commit()
 
 
-def events(world: cutaway_chain.Cutaways) -> list[CreationThreadEvent]:
+def events(
+    world: cutaway_chain.Cutaways, event_type: str = cutaway_chat.EVENT_TYPE
+) -> list[CreationThreadEvent]:
     with sync_session() as db:
         rows = db.scalars(
             select(CreationThreadEvent)
             .where(
                 CreationThreadEvent.thread_id == world.edit.thread_id,
-                CreationThreadEvent.event_type == cutaway_chat.EVENT_TYPE,
+                CreationThreadEvent.event_type == event_type,
             )
             .order_by(CreationThreadEvent.sequence)
         ).all()

@@ -550,6 +550,39 @@ enum DeviceRenderGate: Equatable {
         await reconcile(key, capabilities: offered, retry: retry, origin: origin, intentAction: .automatic)
     }
 
+    /// Why nothing on this phone is working on `generation`'s render; nil while it is rendering, uploading or being read.
+    /// A fixed word, safe to record.
+    func idleReason(_ key: DeviceRenderKey, generation: String) async -> String? {
+        guard resetOperation == nil, tickets[key] == nil, transportReads[key] == nil, rereads[key] == nil, pendingRetries[key] == nil else { return nil }
+        let coordinator = entries[key]
+        if await coordinator?.isBusy() == true { return nil }
+        let started = await coordinator?.snapshot() != nil
+        let shown = presentations[key]
+        switch shown?.phase {
+        case .cancelled: return "stopped"
+        case .needsAttention: return "attention"
+        default: break
+        }
+        switch shown?.waiting {
+        case .connection: return "connection"
+        case .server: return "server"
+        case .checking: return "checking"
+        case .cooling: return "cooling"
+        case .storage: return "storage"
+        case nil: break
+        }
+        guard baseGenerations[key] == generation else { return "unread" }
+        return started ? "parked" : "not-started"
+    }
+
+    /// The server still waits for this phone's render of `generation` and nothing here is working on it: read it again,
+    /// which starts what may start. A running attempt, a creator's Stop and a render that needs the creator are left alone;
+    /// heat and free space have their own 30 s recheck.
+    func continueIdle(_ key: DeviceRenderKey, generation: String, capabilities: PhoneRenderingCapabilities) async {
+        guard let reason = await idleReason(key, generation: generation), !["stopped", "attention", "cooling", "storage"].contains(reason) else { return }
+        await reconcile(key, capabilities: capabilities)
+    }
+
     private func reconcile(_ key: DeviceRenderKey, capabilities offered: PhoneRenderingCapabilities, retry requestedRetry: Bool,
                            origin: DeviceRenderExecutionOrigin, intentAction requestedAction: IntentAction, observing parkedTarget: ResumeTarget? = nil) async {
         guard resetOperation == nil, await synchronizeOwner() else { return }

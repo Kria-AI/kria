@@ -105,6 +105,7 @@ from app.services.phone_rollout import (
     card_tilt_client_supported,
     clip_backdrop_media_client_supported,
     clip_dim_client_supported,
+    clip_grade_client_supported,
     clip_tilt_client_supported,
     color_moments_client_supported,
     edge_bleed_client_supported,
@@ -112,6 +113,7 @@ from app.services.phone_rollout import (
     freeze_frame_client_supported,
     recipe_has_clip_backdrop_media,
     recipe_has_clip_dim,
+    recipe_has_clip_grade,
     recipe_has_clip_tilt,
     recipe_has_color_moments,
     recipe_has_edge_bleed,
@@ -823,6 +825,14 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
             "code": "client_update_required",
             "feature": "clip_dim",
             "minimum_client_protocol": settings.clip_dim_min_client_protocol,
+        }
+    if not clip_grade_client_supported() and recipe_has_clip_grade(recipe):
+        from app.services.client_protocol import CLIP_GRADE_PROTOCOL  # noqa: PLC0415
+
+        return {
+            "code": "client_update_required",
+            "feature": "clip_grade",
+            "minimum_client_protocol": CLIP_GRADE_PROTOCOL,
         }
     if not clip_tilt_client_supported() and recipe_has_clip_tilt(recipe):
         # KRI-1134: an older build cannot decode the `clipTilt` capability token, so the whole

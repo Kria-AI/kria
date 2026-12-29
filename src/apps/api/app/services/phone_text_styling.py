@@ -64,12 +64,17 @@ def require_phone_text_style_client(policy, *, require_header=False):
         )
 
 
-def requested_style(strategy: dict, request: str, *, captions_off: bool = False) -> dict:
+def requested_style(
+    strategy: dict, request: str, *, captions_off: bool = False, brief=None
+) -> dict:
     """Read only unambiguous current-video asks, never treating them as memory.
 
     ``captions_off``: the pinned brief's typed ``captions`` fact is "off" (`_brief_captions_off`).
     No caption is drawn then, so a caption style from the words is her on-screen text's
-    ("No captions, white text in the middle"; Qendresa case 3)."""
+    ("No captions, white text in the middle"; Qendresa case 3).
+
+    ``brief``: the creative brief pinned with ``request``. With the plan's own colour it says which
+    of several colours is the title's now (KRI-1929, `title_colour.last_title_colour`)."""
     all_text = {}
     for source, dest in (
         ("font_family", "font_family"),
@@ -93,9 +98,39 @@ def requested_style(strategy: dict, request: str, *, captions_off: bool = False)
     if resolved is not None:
         role, values = resolved
         result[role] = {**result.get(role, {}), **values}
+    _title_colour_wins(result, strategy, request, brief)
     if strategy.get("label_position"):
         result["label"] = {"position": strategy["label_position"]}
     return result
+
+
+def _title_colour_wins(result: dict, strategy: dict, request: str, brief) -> None:
+    """KRI-1929: the last colour she asked for the title is ``result["title"]``'s, in place of what
+    one reading of the whole text found (nothing, once she has named two colours)."""
+    from app.kria.title_colour import last_title_colour
+    from app.services.kria_editor_ops_diff import color_family
+
+    try:
+        asked = last_title_colour(strategy, request, brief)
+    except Exception as exc:  # noqa: BLE001 - a title colour never fails a chat turn or a dispatch
+        log.warning("phone_text_style.title_colour_failed", error=str(exc)[:200])
+        return
+    if asked is None:
+        return
+    title = dict(result.pop("title", None) or {})
+    today = title.pop("color", None)
+    if asked.color is not None:
+        # One reading of the whole text already gave this colour: its shade stays.
+        same = color_family(today) == color_family(asked.color)
+        title["color"] = today if today and same else asked.color
+    if title:
+        result["title"] = title
+    everywhere = result.get("all_text") or {}
+    if asked.owns_plan_color and everywhere.get("color") == strategy.get("text_color"):
+        # The plan's colour has no role; it is this ask's, not every text's.
+        everywhere.pop("color", None)
+        if not everywhere:
+            result.pop("all_text", None)
 
 
 def approval_text_policy(strategy: dict) -> dict | None:
@@ -110,11 +145,13 @@ def approval_text_policy(strategy: dict) -> dict | None:
     return asked_text_policy(strategy, "", client_protocol=current_client_protocol())
 
 
-def asked_text_policy(strategy: dict, request: str, *, client_protocol: int | None) -> dict | None:
+def asked_text_policy(
+    strategy: dict, request: str, *, client_protocol: int | None, brief=None
+) -> dict | None:
     """What `stamp_phone_text_style` will pin from a draft's own inputs: her words for this video
-    (``request``, which can ask for a title look) and the approving build's informative-text
-    stamp. KRI-1660 asks an intro look only where the pinned policy will let the worker draw it.
-    The creator's saved direction is left out (see `approval_text_policy`)."""
+    (``request`` and ``brief``, which can ask for a title look) and the approving build's
+    informative-text stamp. KRI-1660 asks an intro look only where the pinned policy will let the
+    worker draw it. The creator's saved direction is left out (see `approval_text_policy`)."""
     from app.config import settings
 
     if not settings.phone_text_styling_enabled:
@@ -125,7 +162,7 @@ def asked_text_policy(strategy: dict, request: str, *, client_protocol: int | No
         {
             "version": PHONE_TEXT_STYLE_VERSION,
             "preferences": {"all_text": {}},
-            "requested": requested_style(strategy or {}, request),
+            "requested": requested_style(strategy or {}, request, brief=brief),
         },
         client_protocol=client_protocol,
     )
@@ -169,6 +206,7 @@ def stamp_phone_text_style(job) -> None:
             candidates.get("creator_strategy") or {},
             str(candidates.get("creator_request") or ""),
             captions_off=settings.text_style_segment_role_enabled and captions_off,
+            brief=_pinned_brief(current),
         ),
     }
     # KRI-1177: the look the creator typed onto the brief rides beside the parsed `requested`.
@@ -211,6 +249,20 @@ def stamp_phone_text_style(job) -> None:
         )
     current[PHONE_TEXT_STYLE_FIELD] = stamp_policy(stamped, client_protocol=protocol)
     job.assembly_plan = current
+
+
+def _pinned_brief(container: dict):
+    """The brief approval pinned on the job, or None (no binding, or an unreadable one)."""
+    raw_binding = container.get("creator_brief_binding")
+    if not raw_binding:
+        return None
+    from app.kria.brief_binding import BriefBinding
+
+    try:
+        return BriefBinding.model_validate(raw_binding).resolve()
+    except Exception as exc:  # noqa: BLE001 - an unreadable binding is "no brief"
+        log.warning("phone_text_style.brief_unreadable", error=str(exc)[:200])
+        return None
 
 
 def _brief_captions_off(container: dict) -> bool:
@@ -639,6 +691,13 @@ def generation_style_rows(
         inputs.setdefault(row["id"], copy.deepcopy(original))
         resolved_rows[row["id"]] = copy.deepcopy(row)
     return resolved
+
+
+def restyle_row(row_id: str) -> None:
+    """Style ``row_id`` afresh the next time it is asked for: what it must keep clear of changed."""
+    policy = _POLICY.get() or {}
+    for kept in ("_resolved_rows", "_row_inputs"):
+        policy.get(kept, {}).pop(row_id, None)
 
 
 def generation_resolved_rows(role: str) -> list[dict]:
@@ -2648,7 +2707,6 @@ def narrated_title_readable(row: dict, *, canvas) -> dict:
     policy = _POLICY.get()
     if not policy:
         return row
-    from app.pipeline.phone_text_style import animation_box, measure_box
     from app.pipeline.phone_title_legibility import narrated_title_outline
 
     row = copy.deepcopy(row)
@@ -2660,17 +2718,31 @@ def narrated_title_readable(row: dict, *, canvas) -> dict:
         row["color"] = "#FFFFFF"
     row, receipt = narrated_title_outline(row, generation_title_frames(), canvas=canvas)
     register_title_legibility(receipt)
-    boxes = [box for box in policy.get("_title_boxes") or [] if box["id"] != row["id"]]
-    boxes.append(
-        {
-            "id": row["id"],
-            "start_s": float(row["start_s"]),
-            "end_s": float(row["end_s"]),
-            "box": animation_box(row, measure_box(row, canvas), canvas),
-        }
-    )
-    policy["_title_boxes"] = boxes
+    register_title_boxes([row], canvas=canvas)
     return row
+
+
+def register_title_boxes(rows: list[dict], *, canvas) -> None:
+    """The drawn title is ``rows``: what is styled after it (`generation_caption_look`) keeps off
+    each of its lines while it is up."""
+    policy = _POLICY.get()
+    if not policy:
+        return
+    from app.pipeline.phone_text_style import animation_box, measure_box
+
+    ids = {row["id"] for row in rows}
+    policy["_title_boxes"] = [
+        *(box for box in policy.get("_title_boxes") or [] if box["id"] not in ids),
+        *(
+            {
+                "id": row["id"],
+                "start_s": float(row["start_s"]),
+                "end_s": float(row["end_s"]),
+                "box": animation_box(row, measure_box(row, canvas), canvas),
+            }
+            for row in rows
+        ),
+    ]
 
 
 def register_title_legibility(receipt: dict | None) -> None:

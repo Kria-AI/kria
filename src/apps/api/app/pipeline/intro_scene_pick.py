@@ -50,6 +50,7 @@ the `make verify-intro-scenes` picks section):
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import random
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -290,6 +291,7 @@ def intro_look_applies(
     strategy: Mapping[str, Any] | None,
     client_protocol: int | None,
     picked: bool = False,
+    plain: bool = False,
 ) -> bool:
     """KRI-1660: may the creator's own intro look be drawn on this edit's opening title?
     ``route`` is the title family that draws it (`intro_look_fit.LookTarget.family`). The one
@@ -302,7 +304,10 @@ def intro_look_applies(
     ``picked`` (KRI-1864, Emir: "A"): the stamp asks for a look she picked in the chat. Her
     colour ask for the title does not take that look away (`has_look_ask`); the worker draws it
     in her colour. The chat ask and an automatic look keep the KRI-1660 rule: the ask's tiles are
-    drawn in the look's own inks, and a look she never chose gives way to her colour."""
+    drawn in the look's own inks, and a look she never chose gives way to her colour.
+
+    ``plain`` (KRI-1912): what she picked is "Just the title". It has one face, so every later
+    style ask is written onto it (`intro_look_fit.pinned_plain_row`) and none takes it away."""
     from app.pipeline import informative_text  # noqa: PLC0415
     from app.pipeline.intro_look_fit import ROUTE_FAMILIES  # noqa: PLC0415
     from app.pipeline.phone_title_look import split_title_lines  # noqa: PLC0415
@@ -319,7 +324,7 @@ def intro_look_applies(
         and title.strip()
         and split_title_lines(title) is None
         and informative_text.shapes_enabled(policy)
-        and not (has_look_ask(policy) if picked else has_text_ask(policy))
+        and (plain or not (has_look_ask(policy) if picked else has_text_ask(policy)))
         and not title_logo_asked(strategy)
     )
 
@@ -407,7 +412,8 @@ def stamp_creator_intro_look(job: Any) -> bool:
     (``creator_strategy.choice_answers``, put back from the binding at dispatch). The stamp is
     that one look (`intro_look_fit.creator_stamp`), written only when the gate still holds for
     the pinned text policy and the approving build, and the job is a
-    fresh generation. "Just the title" keeps the plain title. Only an admitted editorial
+    fresh generation. "Just the title" is pinned as its tile drew it (`intro_look_fit.plain_stamp`),
+    and with no tile keeps the route's plain title. Only an admitted editorial
     account gets a fitted automatic pick when no decision matches this title."""
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline.phone_title_look import TITLE_LOOK_ASK_FIELD  # noqa: PLC0415
@@ -471,8 +477,7 @@ def stamp_creator_intro_look(job: Any) -> bool:
         return False
     option, detail = answer
     if (
-        option == fit.PLAIN
-        or INTRO_SCENE_ASK_FIELD in current
+        INTRO_SCENE_ASK_FIELD in current
         or TITLE_LOOK_ASK_FIELD in current
         or current.get("variants")
         or current.get("_device_render_v1")
@@ -484,10 +489,16 @@ def stamp_creator_intro_look(job: Any) -> bool:
             strategy=strategy,
             client_protocol=protocol,
             picked=picked,
+            plain=option == fit.PLAIN,
         )
     ):
         return True
-    stamp = fit.creator_stamp(target.title, seed, option, detail)
+    if option == fit.PLAIN:
+        stamp = fit.plain_stamp(seed, detail)
+        if stamp is None:
+            return True
+    else:
+        stamp = fit.creator_stamp(target.title, seed, option, detail)
     if stamp is None:
         log.warning("intro_look.answer_unreadable", option=option)
         return True
@@ -660,6 +671,13 @@ def fit_intro_scene(
     return None, None, info
 
 
+def asks_text_kept_clear(plan: Mapping[str, Any] | None) -> bool:
+    """Did she ask for no text on a face or an object?"""
+    from app.pipeline.phone_protected_text import binding_ask  # noqa: PLC0415
+
+    return binding_ask((plan or {}).get("creator_brief_binding")) is not None
+
+
 def draw_creator_look(
     plan: Mapping[str, Any] | None,
     title_rows: Sequence[Mapping[str, Any]],
@@ -681,17 +699,31 @@ def draw_creator_look(
     then inked and outlined on ``frames``. Returns ``(rows, receipt)``, the receipt is what
     `INTRO_LOOK_FIT_FIELD` keeps for the finished render's note. ``(None, None)``: the job has no
     creator stamp, or its stamp is not for this plain title (the route keeps its rows as they
-    are). ``(None, receipt)``: the look fit nowhere. Never raises."""
+    are). ``(None, receipt)``: the look fit nowhere. Never raises.
+
+    KRI-1912: a stamp picked from a tile is drawn as that tile on the canvas shape it was drawn
+    for, wherever her faces are; on another shape it is fitted here, size and spot only. "Just the
+    title" comes back as its own pinned row, with no receipt: nothing was fitted. Two things still
+    move it, size and spot only: a montage label printed where it stands, and her ask to keep
+    text off a face or an object."""
     from app.config import settings  # noqa: PLC0415
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline import intro_styles as styles  # noqa: PLC0415
+    from app.pipeline.phone_title_legibility import title_legibility_pass  # noqa: PLC0415
+    from app.pipeline.phone_title_look import title_clashes  # noqa: PLC0415
+    from app.services.phone_text_styling import register_title_legibility  # noqa: PLC0415
 
-    ask = pinned_intro_scene(plan)
+    plain = fit.pinned_plain_title(plan)
+    ask = plain or pinned_intro_scene(plan)
     if ask is None or ask.get("source") != "creator":
         return None, None
     live = [row for row in title_rows if not row.get("removed")]
     # KRI-1864: the stamp is only written past her colour ask for a look she picked.
-    if not settings.title_look_enabled or has_look_ask(policy) or len(live) != 1:
+    if (
+        not settings.title_look_enabled
+        or (plain is None and has_look_ask(policy))
+        or len(live) != 1
+    ):
         return None, None
     row = live[0]
     title = " ".join(str(row.get("text") or "").split())
@@ -704,6 +736,24 @@ def draw_creator_look(
         or fit.look_seed(thread_id, user_id, title) != ask.get("seed")
     ):
         return None, None
+    pin = ask.get(fit.TREATMENT_PINNED)
+
+    def on_labels(rows: Sequence[dict[str, Any]]) -> bool:
+        # The narrated captions are placed after a pinned title and give way to it; the montage
+        # labels already stand where she asked for them.
+        return route == "montage" and title_clashes(rows, avoid, canvas)
+
+    if plain is not None:
+        spot = fit.drawn_for(pin, canvas) and not asks_text_kept_clear(plan)
+        pinned = fit.pinned_plain_row(row, pin, keep_spot=spot, policy=policy)
+        if pinned is not None and spot and on_labels([pinned]):
+            pinned = fit.pinned_plain_row(row, pin, keep_spot=False, policy=policy)
+        if pinned is None:
+            return None, None
+        # In place of the receipt the route's own style pass left for the row this replaces.
+        rows, legibility = title_legibility_pass([pinned], frames, canvas=canvas)
+        register_title_legibility(legibility)
+        return rows, None
     try:
         top_band = {
             **ask,
@@ -719,15 +769,31 @@ def draw_creator_look(
             zones=styles._TOP_BAND_ZONES,
             regions=tuple(faces),
         )
-        rows, _receipt, info = fit_intro_scene(
-            top_band,
-            title,
-            canvas=canvas,
-            timeline_duration_s=timeline_duration_s,
-            duration_s=end - start,
-            language=language_of(title, language),
-            place=styles.place_with(evidence, canvas),
-        )
+        place = styles.place_with(evidence, canvas)
+        if pin is not None:
+            kept_clear = asks_text_kept_clear(plan)
+            draw = functools.partial(
+                fit.pinned_look,
+                top_band,
+                title,
+                family=route,
+                canvas=canvas,
+                window=(start, end),
+                strict=kept_clear,
+            )
+            rows, info = draw(refit=place if kept_clear or not fit.drawn_for(pin, canvas) else None)
+            if rows and on_labels(rows):
+                rows, info = draw(refit=place)
+        else:
+            rows, _receipt, info = fit_intro_scene(
+                top_band,
+                title,
+                canvas=canvas,
+                timeline_duration_s=timeline_duration_s,
+                duration_s=end - start,
+                language=language_of(title, language),
+                place=place,
+            )
         _record_intro_scene({**info, "route": route})
         if rows is None:
             return None, {"intro_scene": None, "reason": info.get("reason")}
@@ -737,9 +803,6 @@ def draw_creator_look(
 
             rows = retime_title_rows(rows, start, end)
         rows = intro_ink_pass(rows, frames, canvas=canvas, color=asked_title_color(policy))
-        from app.pipeline.phone_title_legibility import title_legibility_pass  # noqa: PLC0415
-        from app.services.phone_text_styling import register_title_legibility  # noqa: PLC0415
-
         rows, legibility = title_legibility_pass(rows, frames, canvas=canvas)
         register_title_legibility(legibility)
         return rows, {"intro_scene": info.get("chosen"), "reason": "ok"}
@@ -783,8 +846,9 @@ def intro_ink_pass(
     ``color`` (KRI-1864): the colour she asked for the title (`asked_title_color`). Every scene
     line takes it instead of an ink, marked as hers (``colour_asked``, as her typed stack's lines
     are), so this pass on a later compile and the legibility pass leave it. A line she recoloured
-    in the editor keeps her edit."""
+    in the editor keeps her edit. A look picked from its tile keeps the tile's ink (KRI-1912)."""
     from app.pipeline import caption_legibility as legibility  # noqa: PLC0415
+    from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline import phone_subtitled_title as title_mod  # noqa: PLC0415
     from app.pipeline.phone_title_look import TITLE_LOOK_PARAM  # noqa: PLC0415
 
@@ -847,7 +911,7 @@ def intro_ink_pass(
         fill = scene_mod.INKS[chosen]
         out = []
         for row in rows:
-            if inks_of(row) and not edited(row) and not asked(row):
+            if inks_of(row) and not (edited(row) or asked(row) or fit.is_pinned_row(row)):
                 row = {**row, "color": fill}
             out.append(row)
         return out

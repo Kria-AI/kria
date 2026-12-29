@@ -8,6 +8,8 @@ import Foundation
 /// `KRIA_CHAT_CUTAWAY_HOLD=1`: a version stays in the making. `_STALE=1`: the edit changes once after the first quote.
 /// `_FAIL=1`: the first version fails. `_STATE=<name>`: the first version ends in a state this app does not know.
 /// `_REFUSE=1`: the first check is refused. `_REVIEW=1`: the first version is to be checked once it is shown.
+/// `_JOKE=1` (KRI-1826): the offer is a joke idea, which has a price only once it is approved, and the clip has a cue sound.
+/// More ideas can be asked for (`asked`); they get a price like the first and are never made here.
 /// `_CAPABILITY=0`: the offer arrives but the account has no clips.
 enum CutawayUITestFixture {
     private static var environment: [String: String] { ProcessInfo.processInfo.environment }
@@ -17,16 +19,20 @@ enum CutawayUITestFixture {
     static var isAvailable: Bool { isEnabled && environment["KRIA_CHAT_CUTAWAY_CAPABILITY"] != "0" }
     static let cutawayID = "97c7e6d8-4959-539a-af9f-a603ca9e7cce"
     private static var quote: String { environment["KRIA_CHAT_CUTAWAY_QUOTE"] ?? "I scored 12 goals" }
+    private static let ideaID = "2f0b7a52-6c0e-4c53-9d0b-0f3c1b9a7e11"
+    static var eventType: String { flag("JOKE") ? CutawayOffer.ideaEventType : CutawayOffer.eventType }
 
     static func offerIfVideoReady(thread: inout [String: Any], itemID: String) -> [String: Any]? {
         guard isEnabled, thread["cutaway_fixture"] == nil, (thread["job"] as? [String: Any])?["status"] as? String == "ready" else { return nil }
         thread["cutaway_fixture"] = start()
-        return ["v": 1, "item_id": itemID, "cutaway_id": cutawayID, "quote": quote, "said_at_s": 9.8]
+        let offer: [String: Any] = ["v": 1, "item_id": itemID, "cutaway_id": cutawayID, "quote": quote, "said_at_s": 9.8]
+        return flag("JOKE") ? offer.merging(["idea_id": ideaID]) { $1 } : offer
     }
 
     /// `edit` counts the changes of the edit; `takes` are the versions; `active` is the shown one's place in them.
     static func start(takes: [[String: Any]] = [], active: Int? = nil, review: Bool = false) -> [String: Any] {
-        ["edit": 0, "takes": takes, "active": active as Any? ?? NSNull(), "undo": NSNull(), "approved": [String](), "review": review]
+        ["edit": 0, "takes": takes, "active": active as Any? ?? NSNull(), "undo": NSNull(), "approved": [String](), "review": review,
+         "idea": ["object": "Grass brain", "action": "wobbles on a football", "status": takes.isEmpty ? "proposed" : "approved"]]
     }
 
     static func take(_ index: Int, _ state: String) -> [String: Any] {
@@ -37,7 +43,14 @@ enum CutawayUITestFixture {
     private static func body(_ clip: [String: Any]) -> [String: Any] {
         let takes = clip["takes"] as? [[String: Any]] ?? []
         let active = clip["active"] as? Int
-        return ["cutaway": true, "cutaway_id": cutawayID, "quote": quote, "pending": takes.contains { $0["state"] as? String == "making" },
+        let idea = clip["idea"] as? [String: Any] ?? [:]
+        let sound = clip["cue"] as? String
+        let joke: [String: Any] = [
+            "idea_id": ideaID, "object": idea["object"] ?? "", "action": idea["action"] ?? "", "shows": active == nil ? "speaker" : "clip",
+            "reason": idea["status"] as? String == "rejected" ? "idea_rejected" as Any : NSNull(),
+            "cue_id": sound == nil ? NSNull() : "cue-1" as Any, "cue_sound_effect_id": sound as Any? ?? NSNull(),
+        ]
+        return ["punchline": flag("JOKE") ? joke as Any : NSNull(), "cutaway": true, "cutaway_id": cutawayID, "quote": quote, "pending": takes.contains { $0["state"] as? String == "making" },
                 "needs_review": clip["review"] as? Bool ?? false, "active_take_id": active.map { takes[$0]["take_id"] as Any } ?? NSNull(),
                 "card_id": active == nil ? NSNull() : card as Any, "start_s": active == nil ? NSNull() : 8.8 as Any,
                 "end_s": active == nil ? NSNull() : 10.8 as Any, "undo_change_id": clip["undo"] ?? NSNull(), "takes": takes]
@@ -58,11 +71,15 @@ enum CutawayUITestFixture {
             edit += 1
         }
         let digest = "digest-\(edit)-\(takes.count)"
+        if flag("JOKE"), let answered = respondToJoke(method: method, path: path, body: sent, clip: &clip, edit: &edit) {
+            return answered.0 == 200 && path.last == "cue" ? answer() : answered
+        }
         switch (method, path.first, path.last) {
         case ("GET", nil, _):
             return (200, ["cutaways": takes.isEmpty ? [] : [body(clip)]])
         case ("POST", "quote"?, _):
-            let moved = edit > 0 && takes.isEmpty
+            // Only the stale edit moves the clip: her answers to a joke idea change the edit too.
+            let moved = flag("STALE") && edit > 0 && takes.isEmpty
             return (200, ["cutaway_id": cutawayID, "quote": quote, "said_at_s": 9.8, "digest": digest, "start_s": moved ? 5.8 : 8.8, "length_s": 2.0])
         case ("POST", nil, _), ("POST", _, "takes"?):
             var approved = clip["approved"] as? [String] ?? []
@@ -105,6 +122,67 @@ enum CutawayUITestFixture {
             return answer()
         default:
             return (404, ["detail": ["code": "not_found", "message": "Not found."]])
+        }
+    }
+
+    /// The routes only a joke has, and the price an idea has only once it is approved. nil: the clip's own rules answer.
+    private static func respondToJoke(method: String, path: [String], body sent: [String: Any], clip: inout [String: Any],
+                                      edit: inout Int) -> (Int, Any)? {
+        var idea = clip["idea"] as? [String: Any] ?? [:]
+        var asked = clip["asked"] as? [[String: Any]] ?? []
+        func refused(_ code: String, _ message: String) -> (Int, Any) { (409, ["detail": ["code": code, "message": message]]) }
+        func shown() -> [String: Any] {
+            idea.merging(["idea_id": ideaID, "cutaway_id": cutawayID, "quote": quote, "said_at_s": 9.8, "by": "kria", "basis": "pause"]) { $1 }
+        }
+        switch (method, path.first, path.last) {
+        case ("GET", "ideas"?, _):
+            return (200, ["ideas": [shown()] + asked])
+        case ("POST", "ideas"?, "ideas"?):
+            let words = sent["quote"] as? String ?? ""
+            if words.contains("never said") { return refused("quote_not_found", "The video doesn’t say these words.") }
+            if words == quote, sent["object"] == nil, sent["another"] == nil, idea["status"] as? String != "rejected" { return (200, shown()) }
+            asked.append(["idea_id": "asked-\(asked.count)", "cutaway_id": "asked-clip-\(asked.count)", "quote": words, "said_at_s": 3.0,
+                          "object": sent["object"] ?? "Tiny goalkeeper", "action": sent["action"] ?? "sleeps in the net",
+                          "status": "proposed", "by": sent["object"] == nil ? "kria" : "creator", "basis": "pause"])
+            clip["asked"] = asked
+            return (200, asked[asked.count - 1])
+        case (_, "ideas"?, let last?) where asked.contains { $0["idea_id"] as? String == path[1] }:
+            guard let place = asked.firstIndex(where: { $0["idea_id"] as? String == path[1] }) else { return nil }
+            if last == "approve" { asked[place]["status"] = "approved" }
+            if last == "reject" { asked[place]["status"] = "rejected" }
+            if method == "PATCH", let object = sent["object"], let action = sent["action"] {
+                asked[place].merge(["object": object, "action": action, "status": "proposed"]) { $1 }
+            }
+            clip["asked"] = asked
+            return (200, asked[place])
+        case ("POST", "quote"?, _) where asked.contains { $0["idea_id"] as? String == sent["idea_id"] as? String }:
+            guard let priced = asked.first(where: { $0["idea_id"] as? String == sent["idea_id"] as? String }) else { return nil }
+            guard priced["status"] as? String == "approved" else { return refused("idea_not_approved", "Approve the joke idea first.") }
+            return (200, ["cutaway_id": priced["cutaway_id"] ?? "", "quote": priced["quote"] ?? "", "said_at_s": 3.0, "digest": "digest-asked",
+                          "start_s": 2.0, "length_s": 2.0])
+        case (_, "ideas"?, let last?):
+            if last == "approve" { idea["status"] = "approved" }
+            if last == "reject" {
+                idea["status"] = "rejected"
+                clip["active"] = NSNull()
+                clip["undo"] = NSNull()
+            }
+            if method == "PATCH", let object = sent["object"], let action = sent["action"] {
+                (idea["object"], idea["action"], idea["status"]) = (object, action, "proposed")
+            }
+            clip["idea"] = idea
+            edit += 1
+            return (200, shown())
+        case ("POST", _, "cue"?):
+            guard clip["active"] is Int else { return refused("cue_needs_clip", "Put the joke clip in the video first, then add its sound.") }
+            clip["cue"] = sent["sound_effect_id"] as? String as Any? ?? NSNull()
+            return (200, [:] as [String: Any])
+        case ("POST", "quote"?, _), ("POST", nil, _):
+            guard sent["idea_id"] != nil || sent["cutaway_id"] != nil else { return (422, ["detail": "a joke clip is asked for by its idea"]) }
+            if idea["status"] as? String == "approved" { return nil }
+            return refused("idea_not_approved", "Approve the joke idea first.")
+        default:
+            return nil
         }
     }
 
@@ -209,7 +287,11 @@ enum CutawayUITestFixture {
                 save()
                 return answer
             }
-            guard status == 200 else { throw APIError.requestFailed(status: status) }
+            guard status == 200 else {
+                let detail = (reply as? [String: Any])?["detail"] as? [String: Any]
+                guard let code = detail?["code"] as? String, let message = detail?["message"] as? String else { throw APIError.requestFailed(status: status) }
+                throw CutawayProblem.refused(code: code, message: message)
+            }
             return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: reply))
         }
 
@@ -230,7 +312,28 @@ enum CutawayUITestFixture {
         }
 
         func cutaways(itemID: String) async throws -> [Cutaway] { (try call("GET", []) as CutawayList).cutaways }
-        func quoteCutaway(itemID: String, _ ask: CutawayAsk) async throws -> CutawayQuote { try call("POST", ["quote"]) }
+        func quoteCutaway(itemID: String, _ ask: CutawayAsk) async throws -> CutawayQuote { 
+            if case .joke(let ideaID) = ask { return try call("POST", ["quote"], ["idea_id": ideaID]) }
+            return try call("POST", ["quote"], ["cutaway_id": cutawayID])
+        }
+        func jokeIdeas(itemID: String) async throws -> [JokeIdea] { (try call("GET", ["ideas"]) as JokeIdeaList).ideas }
+        func askForJoke(itemID: String, _ request: JokeRequest) async throws -> JokeIdea {
+            var sent: [String: Any] = ["quote": request.quote]
+            if let own = request.own { (sent["object"], sent["action"]) = (own.object, own.action) }
+            if request.another { sent["another"] = true }
+            return try call("POST", ["ideas"], sent)
+        }
+        func changeJoke(itemID: String, ideaID: String, _ change: JokeChange) async throws -> JokeIdea {
+            switch change {
+            case .approve: try call("POST", ["ideas", ideaID, "approve"])
+            case .reject: try call("POST", ["ideas", ideaID, "reject"])
+            case .words(let object, let action): try call("PATCH", ["ideas", ideaID], ["object": object, "action": action])
+            case .reaction(let second): try call("PATCH", ["ideas", ideaID], ["reaction_at_s": second])
+            }
+        }
+        func setJokeCue(itemID: String, cutawayID: String, soundID: String?) async throws -> Cutaway {
+            try call("POST", [cutawayID, "cue"], ["sound_effect_id": soundID as Any? ?? NSNull()])
+        }
         func makeCutaway(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway { try call("POST", [], ["digest": quote.digest]) }
         func makeCutawayTake(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway { try call("POST", [quote.cutawayID, "takes"], ["digest": quote.digest]) }
         func pollCutaway(itemID: String, cutawayID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
