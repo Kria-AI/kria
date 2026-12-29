@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.148.0] - 2026-12-29
+
+### Fixed
+- fix(ios): a dragged title stays where it is released, and the safe-zone message no longer covers it (KRI-1953, KRI-1954) (#2966) <!-- release-pr: 2966 -->
+
 ## [0.92.147.0] - 2026-12-29
 
 ### Changed

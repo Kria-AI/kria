@@ -42,6 +42,9 @@ SCENE_CLIPS_FEATURE = "sceneClips"
 # KRI-1778 (Tadic, #prs 2026-12-07): a build whose editor previews a Talking caption in one-row
 # pieces at the creator's size (`CaptionLineFit`), so the server may save the same pieces.
 CAPTION_PIECES_FEATURE = "captionPieces"
+# KRI-1955: a build whose editor previews every caption of a Talking sentence at one size, set by
+# its longest word (`CaptionLineFit.sentence`), so the server may save them so.
+CAPTION_SENTENCE_SIZE_FEATURE = "captionSentenceSize"
 # KRI-1816: a build whose choice card has a field per row, so the story question (what happened in
 # each part of the day) can be asked of it (`story_context_ask`).
 STORY_CONTEXT_FEATURE = "storyContext"
@@ -231,6 +234,10 @@ SPEECH_MONTAGE_EDITOR_PROTOCOL = 79
 # The first build that draws a clip's own `grade` (the `clipGrade` capability, KRI-1828). An older
 # one cannot read a recipe that has one.
 CLIP_GRADE_PROTOCOL = 80
+
+# KRI-1955: the first build whose editor previews a Talking sentence at one size. Older builds keep
+# each over-wide word at its own size (`phone_captions.one_size_per_sentence`).
+CAPTION_SENTENCE_SIZE_PROTOCOL = 81
 
 
 def chat_caption_size_max_px() -> int:
