@@ -67,20 +67,40 @@ final class ChatSafetyNetTests: XCTestCase {
         for tallNewest in [false, true] {
             let chat = try await show(rows: 60, tallNewest: tallNewest)
             try await drag(try scrollView(), by: -1_200)
+            try await noteDrawnRows(chat)
             try await Task.sleep(for: .milliseconds(700))
-            // Rows that left did so at the bottom, so what was last seen in the room is still there.
             let (row, top) = try XCTUnwrap(chat.model.frames.filter { (150...600).contains($0.value) }.min { $0.value < $1.value })
-            XCTAssertEqual(row >= 52, tallNewest, "precondition: row \(row) is one of the newest")
+            XCTAssertEqual(row >= 52, tallNewest, "precondition: row \(row) is one of the newest; \(places(chat))")
             chat.model.frames = [:]
             ChatRowLossFixture.shared.mode = .gone
             try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
             XCTAssertEqual(records("chat-list-rebuilt").first?["follows"], "0", "precondition: not following the end")
             XCTAssertGreaterThan(try ink(), 0.01)
-            XCTAssertEqual(try XCTUnwrap(chat.model.frames[row], "row \(row) is drawn"), top, accuracy: 2, "row \(row) is where it was (tall: \(tallNewest))")
+            XCTAssertEqual(try XCTUnwrap(chat.model.frames[row], "row \(row) is drawn; \(places(chat))"), top, accuracy: 2, "row \(row) is where it was (tall: \(tallNewest)); \(places(chat))")
             // Still reading: what arrives now does not take the chat to its end.
             chat.model.token += 1
             try await settle()
             XCTAssertEqual(try XCTUnwrap(chat.model.frames[row]), top, accuracy: 2, "and stays there (tall: \(tallNewest))")
+            try await tearDown(); try await setUp()
+        }
+    }
+
+    /// FM49: iOS does not find every row of a list this new: it goes to the chat's end for some, wherever they are. So several
+    /// places in a longer chat, and one from which the way leads past a message of several screens.
+    func testAReaderAnywhereInALongChatIsBroughtBack() async throws {
+        for (rows, drags, tallest) in [(60, 2, nil), (60, 3, nil), (100, 4, nil), (100, 6, nil), (60, 6, 40)] as [(Int, Int, Int?)] {
+            let chat = try await show(rows: rows, tallest: tallest)
+            for _ in 0..<drags { try await drag(try scrollView(), by: -900) }
+            try await noteDrawnRows(chat)
+            try await Task.sleep(for: .milliseconds(700))
+            let place = "\(drags) swipes up in \(rows) rows; \(places(chat))"
+            let (row, top) = try XCTUnwrap(chat.model.frames.filter { (150...600).contains($0.value) }.min { $0.value < $1.value }, place)
+            XCTAssertLessThan(row, tallest ?? rows - 8, "precondition: an old message, \(place)")
+            chat.model.frames = [:]
+            ChatRowLossFixture.shared.mode = .gone
+            try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
+            XCTAssertEqual(records("chat-list-rebuilt").first?["follows"], "0", "precondition: not following the end")
+            XCTAssertEqual(try XCTUnwrap(chat.model.frames[row], "row \(row) is drawn; \(places(chat))"), top, accuracy: 2, "row \(row) is where it was; before: \(place); now: \(places(chat))")
             try await tearDown(); try await setUp()
         }
     }
@@ -90,16 +110,17 @@ final class ChatSafetyNetTests: XCTestCase {
     func testAReaderStaysAtTheirMessageWhenAReplyComesIntoTheWhiteChat() async throws {
         let chat = try await show(rows: 60, tallNewest: true)
         try await drag(try scrollView(), by: -1_200)
+        try await noteDrawnRows(chat)
         try await Task.sleep(for: .milliseconds(700))
         let (row, top) = try XCTUnwrap(chat.model.frames.filter { (150...600).contains($0.value) }.min { $0.value < $1.value })
-        XCTAssertGreaterThan(row, 52, "precondition: one of the newest, and not the first of them")
+        XCTAssertGreaterThan(row, 52, "precondition: one of the newest, and not the first of them; \(places(chat))")
         ChatRowLossFixture.shared.mode = .gone
         try await Task.sleep(for: .milliseconds(300))
         chat.model.frames = [:]
         chat.model.rows += 1
         try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
         XCTAssertEqual(records("chat-list-rebuilt").first?["follows"], "0", "precondition: not following the end")
-        XCTAssertEqual(try XCTUnwrap(chat.model.frames[row], "row \(row) is drawn"), top, accuracy: 2, "row \(row) is where it was")
+        XCTAssertEqual(try XCTUnwrap(chat.model.frames[row], "row \(row) is drawn; \(places(chat))"), top, accuracy: 2, "row \(row) is where it was; \(places(chat))")
     }
 
     /// FM48: a row of the chat can have several parts, each a view of its own to the list: a message and the thoughts under
@@ -109,6 +130,7 @@ final class ChatSafetyNetTests: XCTestCase {
             let chat = try await show(rows: 60, twoParts: true)
             let scroll = try scrollView()
             try await drag(scroll, by: -1_200)
+            try await noteDrawnRows(chat)
             let from = (scroll.adjustedContentInset.top + 20)...
             let part = try XCTUnwrap((readsThoughts ? chat.model.thoughtFrames : chat.model.frames).filter { from.contains($0.value) }.min { $0.value < $1.value })
             // The part's top just under the header.
@@ -116,11 +138,11 @@ final class ChatSafetyNetTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(700))
             func top() -> CGFloat? { (readsThoughts ? chat.model.thoughtFrames : chat.model.frames)[part.key] }
             let before = try XCTUnwrap(top())
-            XCTAssertEqual(before, scroll.adjustedContentInset.top, accuracy: 30, "precondition: the first part on screen")
+            XCTAssertEqual(before, scroll.adjustedContentInset.top, accuracy: 30, "precondition: the first part on screen; \(places(chat))")
             chat.model.frames = [:]; chat.model.thoughtFrames = [:]
             ChatRowLossFixture.shared.mode = .gone
             try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
-            XCTAssertEqual(try XCTUnwrap(top(), "row \(part.key) is drawn"), before, accuracy: 2, "at the same part (thoughts: \(readsThoughts))")
+            XCTAssertEqual(try XCTUnwrap(top(), "row \(part.key) is drawn; \(places(chat))"), before, accuracy: 2, "at the same part (thoughts: \(readsThoughts)); \(places(chat))")
             try await tearDown(); try await setUp()
         }
     }
@@ -129,6 +151,7 @@ final class ChatSafetyNetTests: XCTestCase {
     func testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen() async throws {
         let chat = try await show(rows: 60, twoParts: true, tallest: 40)
         let scroll = try scrollView()
+        try await noteDrawnRows(chat)
         for _ in 0..<12 where chat.model.thoughtFrames[40] == nil { try await drag(scroll, by: -300) }
         for _ in 0..<2 {
             try await drag(scroll, by: try XCTUnwrap(chat.model.thoughtFrames[40], "the thoughts are drawn") - scroll.adjustedContentInset.top - 4)
@@ -172,19 +195,21 @@ final class ChatSafetyNetTests: XCTestCase {
 
     /// FM33: "View question" into a list that goes white. The new list shows the question.
     func testAJumpTheOldListSwallowedIsMadeAgain() async throws {
-        for isWhite in [false, true] {
+        // Row 24 is one iOS does not find in the new list (FM49).
+        for (isWhite, question) in [(false, 30), (true, 30), (true, 24)] {
             let chat = try await show(rows: 60)
             try await Task.sleep(for: .milliseconds(700))
             if isWhite { ChatRowLossFixture.shared.mode = .gone }
             chat.model.frames = [:]
-            chat.model.jump = ChatQuestionJump(messageID: "30", isNewest: false)
+            chat.model.jump = ChatQuestionJump(messageID: "\(question)", isNewest: false)
             if isWhite {
                 try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
                 XCTAssertEqual(records("chat-list-rebuilt-result").first?["painted"], "1")
             }
             try await settle()
-            let row = try XCTUnwrap(chat.model.frames[30], "row 30 is drawn (white: \(isWhite))")
-            XCTAssertEqual(row, 100, accuracy: 40, "row 30 is at the top of the chat, below the header (white: \(isWhite))")
+            let row = try XCTUnwrap(chat.model.frames[question], "row \(question) is drawn (white: \(isWhite))")
+            XCTAssertEqual(row, 100, accuracy: 40, "row \(question) is at the top of the chat, below the header (white: \(isWhite))")
+            try await tearDown(); try await setUp()
         }
     }
 
@@ -658,6 +683,22 @@ final class ChatSafetyNetTests: XCTestCase {
         }
         scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
         try await settle()
+    }
+
+    /// Leaves only the rows drawn now in `frames` and `thoughtFrames`: a short drag makes each of them say where it is. A row
+    /// that leaves the list says nothing, so what was noted until now can be about rows that are long gone: on iOS 26.2 these
+    /// tests followed row 5 while the reader was at one of the last eight of 60.
+    private func noteDrawnRows(_ chat: Shown) async throws {
+        chat.model.frames = [:]
+        chat.model.thoughtFrames = [:]
+        try await drag(try scrollView(), by: -6)
+    }
+
+    /// For the message of a failure: the noted rows, and where the chat is.
+    private func places(_ chat: Shown) -> String {
+        func list(_ frames: [Int: CGFloat]) -> String { frames.sorted { $0.key < $1.key }.map { "\($0.key) at \(Int($0.value))" }.joined(separator: ", ") }
+        let scroll = try? scrollView()
+        return "rows: \(list(chat.model.frames)); thoughts: \(list(chat.model.thoughtFrames)); offset \(Int(scroll?.contentOffset.y ?? -1)) of \(Int(scroll?.contentSize.height ?? -1))"
     }
 
     /// How far (pt) the chat can still be scrolled towards its end; a chat shorter than the screen rests at its top.

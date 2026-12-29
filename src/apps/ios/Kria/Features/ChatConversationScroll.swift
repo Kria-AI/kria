@@ -458,19 +458,12 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         if !userIsScrolling {
             followsLatest = blankWatch.reader.followsLatest || blankWatch.reader.firstRow == nil
             if let jump = blankWatch.unseenJump {
-                let moves = blankWatch.readerMoves
                 // At once: nothing is on screen to scroll from, and an animation that still runs when the reader swipes
                 // carries the chat back.
                 go(to: jump, animated: false, proxy)
                 // The new stack has measured none of its rows, so it can place the question by a wrong guess and rest
-                // there. By now the rows around it are drawn.
-                try? await Task.sleep(for: .milliseconds(500))
-                if !Task.isCancelled, blankWatch.readerMoves == moves, !userIsScrolling, !followsLatest {
-                    proxy.scrollTo(jump.messageID, anchor: .top)
-                    // As after a swipe that ends here. The jump is not animated, so no scroll phase says that it is over.
-                    try? await Task.sleep(for: .milliseconds(100))
-                    if !Task.isCancelled, blankWatch.readerMoves == moves, !userIsScrolling { followsLatest = nearBottom }
-                }
+                // there.
+                await bringBack(.init(id: jump.messageID, part: "", top: 0), proxy)
             } else if !followsLatest, let row = blankWatch.reader.firstRow {
                 await bringBack(row, proxy)
             } else {
@@ -490,9 +483,13 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     private func bringBack(_ row: ChatRowPlaces.Place, _ proxy: ScrollViewProxy) async {
         let moves = blankWatch.readerMoves
         var looksInPlace = 0
-        for look in 0..<12 where looksInPlace < 3 {
-            try? await Task.sleep(for: .milliseconds(150))
+        var looksLeft = 12
+        var search = RowSearch.byID
+        while looksInPlace < 3, looksLeft > 0 {
+            try? await Task.sleep(for: search.wait)
             guard !Task.isCancelled, blankWatch.readerMoves == moves else { return }
+            // On the way up a page is a look of its own (`RowSearch.pagesUp` counts them).
+            if !search.isPaging || userIsScrolling { looksLeft -= 1 }
             // A finger is down: a tap, or a swipe that is about to begin.
             if userIsScrolling { continue }
             // On the way the chat can come close to its end, which would make it follow.
@@ -500,17 +497,11 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             let position = blankWatch.layout.offset + blankWatch.layout.topInset
             guard let top = rowPlaces.top(of: row) else {
                 looksInPlace = 0
-                if look.isMultiple(of: 2) {
-                    proxy.scrollTo(row.id, anchor: .top)
-                } else if let bottom = rowPlaces.bottom(of: row.id) {
-                    // The row begins with a message taller than the screen, and the part the reader was at comes after it.
-                    scrollToEnd(to: CGPoint(x: 0, y: max(0, position + bottom - row.top)), reason: "chat.end.rebuiltReader")
-                } else if look % 4 == 1 {
-                    // `scrollTo` does not find one of the newest rows while their block is not drawn. It is at the end.
-                    scrollToEnd(reason: "chat.end.rebuiltReader")
-                }
+                search = drawRow(row, search, from: position, proxy)
+                if search == .gone { break }
                 continue
             }
+            search = .found
             // With more room than before (the keyboard went) the old height can lie past the end.
             let goal = min(max(0, position + top - row.top), scrollEnd.measured?.y ?? .greatestFiniteMagnitude)
             if abs(goal - position) <= 0.5 {
@@ -522,6 +513,45 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         }
         // As after a swipe that ends here.
         followsLatest = nearBottom
+    }
+
+    /// How a row the new list has not drawn is looked for. `scrollTo` is quick, but in a list that has measured so few rows
+    /// iOS puts some of them at the chat's end instead: row 24 of 60 and row 39 of 100, each time, with rows 12 and 38 fine
+    /// (iOS 26.5). So when it did not bring the row, the chat goes up from its end, page by page, until the row comes by.
+    private enum RowSearch: Equatable {
+        case byID, underTheRow, fromTheEnd, end, pagesUp(left: Int), found, gone
+
+        var isPaging: Bool { if case .pagesUp = self { true } else { false } }
+        /// A page is drawn with the next frames. The other steps move the chat further, or are a last look at a row in place.
+        var wait: Duration { .milliseconds(isPaging ? 50 : 150) }
+    }
+
+    /// The next step towards a row that is not drawn. Returns what to try after it.
+    private func drawRow(_ row: ChatRowPlaces.Place, _ search: RowSearch, from position: CGFloat, _ proxy: ScrollViewProxy) -> RowSearch {
+        switch search {
+        case .byID:
+            proxy.scrollTo(row.id, anchor: .top)
+            return .underTheRow
+        case .underTheRow:
+            // The row begins with a message taller than the screen, and the part the reader was at comes after it.
+            guard let bottom = rowPlaces.bottom(of: row.id) else { return drawRow(row, .fromTheEnd, from: position, proxy) }
+            scrollToEnd(to: CGPoint(x: 0, y: max(0, position + bottom - row.top)), reason: "chat.end.rebuiltReader")
+            return .fromTheEnd
+        case .fromTheEnd, .found:
+            // One of the newest rows is there already: their block is drawn whole, at the end.
+            scrollToEnd(reason: "chat.end.rebuiltReader")
+            return .end
+        case .end:
+            return drawRow(row, .pagesUp(left: 200), from: position, proxy)
+        case .pagesUp(let left) where left > 0 && position > 0:
+            let page = max(100, blankWatch.layout.viewport * 0.8)
+            scrollToEnd(to: CGPoint(x: 0, y: max(0, position - page)), reason: "chat.end.rebuiltReader")
+            return .pagesUp(left: left - 1)
+        case .pagesUp, .gone:
+            // It is not in the chat any more.
+            scrollToEnd(reason: "chat.end.rebuiltReader")
+            return .gone
+        }
     }
 
     /// Streaming auto-follow stays instant (it must not fight the reader); only the
