@@ -237,6 +237,10 @@ CLIP_GRADE_PROTOCOL = 80
 # each over-wide word at its own size (`phone_captions.one_size_per_sentence`).
 CAPTION_SENTENCE_SIZE_PROTOCOL = 81
 
+# The first build that draws a Treatment F scrim on karaoke-line and lyric-line
+# captions. Builds that already decode textDesigns reject those scrims.
+KARAOKE_LYRIC_SCRIM_PROTOCOL = 82
+
 
 def chat_caption_size_max_px() -> int:
     """The largest caption size chat may set for the build that sent the message (KRI-1779).

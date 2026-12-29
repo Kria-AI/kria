@@ -206,6 +206,21 @@ _AUTHORED_PAINT_KEYS = (
 def _text_shadow_style(overlay: dict) -> _TextShadowStyle:
     """Resolve the legacy toggle plus the editor's explicit shadow treatment."""
 
+    style = overlay.get("shadow_style")
+    authored_shadow = any(
+        overlay.get(key) is not None
+        for key in ("shadow_color", "shadow_opacity", "shadow_blur", "shadow_offset_y")
+    )
+    # A saved stroke_color is outline paint, not a shadow treatment. Treatment F
+    # stays on when the outline is gone, matching iOS, unless the creator also
+    # authored a custom shadow.
+    if (
+        style in _CAPTION_HYBRID_F_STYLES
+        and not authored_shadow
+        and overlay.get("shadow_enabled") is not False
+        and _finite_float(overlay.get("outline_px"), 0.0) <= 0
+    ):
+        return style
     if any(overlay.get(key) is not None for key in _AUTHORED_PAINT_KEYS):
         opacity = min(1.0, max(0.0, _finite_float(overlay.get("shadow_opacity"), 160 / 255)))
         red, green, blue, _ = _hex_to_rgba(overlay.get("shadow_color") or "#000000")
@@ -219,7 +234,6 @@ def _text_shadow_style(overlay: dict) -> _TextShadowStyle:
         return _AuthoredTextPaint(shadows, overlay.get("stroke_color") or "#000000")
     if overlay.get("shadow_enabled") is False:
         return "none"
-    style = overlay.get("shadow_style")
     if style == "high_visibility":
         return "high_visibility"
     if style in _CAPTION_HYBRID_F_STYLES:
@@ -239,7 +253,11 @@ def _text_shadow_layers(style: _TextShadowStyle) -> tuple[_TextShadowLayer, ...]
     return _STANDARD_TEXT_SHADOW_LAYERS
 
 
-def _text_outline_color(style: _TextShadowStyle, alpha: float) -> int:
+def _text_outline_color(style: _TextShadowStyle, alpha: float, overlay: dict | None = None) -> int:
+    # stroke_color is outline paint. Treatment F can keep its shadow stack
+    # while a saved outline colour still tints the stroke.
+    if overlay is not None and overlay.get("stroke_color"):
+        return _skia_color_from_hex(overlay.get("stroke_color"), _clamp_byte(230 * alpha))
     if isinstance(style, _AuthoredTextPaint):
         return _skia_color_from_hex(style.outline, _clamp_byte(230 * alpha))
     return skia.ColorSetARGB(_clamp_byte(230 * alpha), 0, 0, 0)
@@ -2128,7 +2146,7 @@ def _draw_handwriting_strokes(
     outline_paint = (
         skia.Paint(
             AntiAlias=True,
-            Color=_text_outline_color(shadow_style, alpha),
+            Color=_text_outline_color(shadow_style, alpha, overlay),
             Style=skia.Paint.kStroke_Style,
             StrokeWidth=ink_width + outline_px * 2.0,
             StrokeCap=skia.Paint.kRound_Cap,
@@ -2514,6 +2532,8 @@ def _draw_centered_text(
             draw_kwargs["letter_spacing_px"] = letter_spacing_px
         draw_kwargs["layer_alpha"] = alpha
         draw_kwargs["canvas_width"] = render_canvas.width
+        if overlay.get("stroke_color"):
+            draw_kwargs["stroke_color"] = overlay.get("stroke_color")
         draw_kwargs.update(_resolve_glow_kwargs(overlay, alpha))
         draw_line = draw_lines[i]
         if draw_line:
@@ -2581,6 +2601,7 @@ def _draw_line_with_layers(
     glow_strength: float = 0.0,
     shape_text: bool = False,
     canvas_width: float | None = None,
+    stroke_color: str | None = None,
 ) -> None:
     """Optional glow → shadow → stroke → fill, matching Pillow's base compositing.
 
@@ -2636,7 +2657,11 @@ def _draw_line_with_layers(
     if stroke_px > 0:
         stroke_paint = skia.Paint(
             AntiAlias=True,
-            Color=_text_outline_color(shadow_style, layer_alpha),
+            Color=_text_outline_color(
+                shadow_style,
+                layer_alpha,
+                {"stroke_color": stroke_color} if stroke_color else None,
+            ),
             Style=skia.Paint.kStroke_Style,
             StrokeWidth=stroke_px * 2.0,
             StrokeJoin=skia.Paint.kRound_Join,
@@ -2721,6 +2746,8 @@ def _draw_staggered_slice(
     if letter_spacing_px != 0.0:
         draw_kwargs["letter_spacing_px"] = letter_spacing_px
     draw_kwargs["canvas_width"] = render_canvas.width
+    if overlay.get("stroke_color"):
+        draw_kwargs["stroke_color"] = overlay.get("stroke_color")
     draw_kwargs.update(_resolve_glow_kwargs(overlay, 1.0))
 
     glyph_cursors = [0] * len(state.lines)
@@ -3021,6 +3048,7 @@ def _draw_pop_in_with_suffix(
             stroke_px,
             shadow_style=shadow_style,
             canvas_width=render_canvas.width,
+            stroke_color=overlay.get("stroke_color"),
             **glow_kwargs,
         )
 
@@ -3047,6 +3075,7 @@ def _draw_pop_in_with_suffix(
         stroke_px,
         shadow_style=shadow_style,
         canvas_width=render_canvas.width,
+        stroke_color=overlay.get("stroke_color"),
         **glow_kwargs,
     )
     canvas.restore()
@@ -3149,6 +3178,7 @@ def _draw_karaoke_line(
             draw_kwargs: dict[str, Any] = {
                 "shadow_style": shadow_style,
                 "canvas_width": render_canvas.width,
+                "stroke_color": overlay.get("stroke_color"),
             }
             if spacing_px != 0.0:
                 draw_kwargs["letter_spacing_px"] = spacing_px

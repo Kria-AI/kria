@@ -1578,7 +1578,8 @@ enum KriaClientProtocolContract {
     /// `generatedCutaways`).
     /// 80 (KRI-1828): draws the colours of one clip (`grade`, the `clipGrade` capability).
     /// 81 (KRI-1955): draws every caption of a Talking sentence at one size (a build that also names `captionSentenceSize`).
-    static let version = 81
+    /// 82: draws a Treatment F scrim on karaoke and lyric captions. Builds that already decode `textDesigns` reject those scrims.
+    static let version = 82
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build

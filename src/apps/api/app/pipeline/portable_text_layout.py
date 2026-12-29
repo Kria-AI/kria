@@ -139,7 +139,7 @@ def _outline_ink(overlay: dict):
     from app.kria.portable_text import TextInk
     from app.pipeline import text_overlay_skia as cloud
 
-    color = cloud._text_outline_color(cloud._text_shadow_style(overlay), 1)
+    color = cloud._text_outline_color(cloud._text_shadow_style(overlay), 1, overlay)
     return TextInk(
         red=skia.ColorGetR(color) / 255,
         green=skia.ColorGetG(color) / 255,
@@ -327,6 +327,18 @@ def _stamp_design_paint(layer, overlay: dict, *, layer_id: str, canvas):
     scrim = overlay.get("scrim")
     if not isinstance(scrim, dict):
         return layer
+    if layer.effect in {"karaoke-line", "lyric-line"}:
+        from app.services.client_protocol import (  # noqa: PLC0415
+            KARAOKE_LYRIC_SCRIM_PROTOCOL,
+            current_client_protocol,
+        )
+
+        # Builds that already decode textDesigns still reject a scrim on these
+        # effects. Check the stamped protocol even in a worker: require_client
+        # is False there, and an old phone would refuse the whole recipe.
+        protocol = current_client_protocol()
+        if protocol is None or protocol < KARAOKE_LYRIC_SCRIM_PROTOCOL:
+            return layer
     if layer.effect not in SCRIM_SUPPORTED_EFFECTS or layer.giant_title is not None:
         record_pipeline_event(
             "overlay",

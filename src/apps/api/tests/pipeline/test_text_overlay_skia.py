@@ -2191,6 +2191,16 @@ def test_caption_hybrid_f_layers_match_treatment_f_and_scale_with_canvas_width()
     assert (
         tos._text_shadow_style({"shadow_style": "caption_hybrid_f_mid"}) == "caption_hybrid_f_mid"
     )
+    assert (
+        tos._text_shadow_style(
+            {
+                "shadow_style": "caption_hybrid_f_mid",
+                "stroke_color": "#112233",
+                "outline_px": 0,
+            }
+        )
+        == "caption_hybrid_f_mid"
+    )
     scaled = tos._text_shadow_paints("caption_hybrid_f_bright", 1.0, canvas_width=540)
     assert [layer.sigma for layer, _paint in scaled] == pytest.approx([14.0, 5.0, 1.1])
     assert tos._STANDARD_TEXT_SHADOW_LAYERS[0].sigma == 12.0

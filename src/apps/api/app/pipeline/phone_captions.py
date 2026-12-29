@@ -1537,6 +1537,8 @@ def _merge_single_word_cues(
                     runs=[layer.runs[0] for layer in words[lower:upper]],
                     effect="karaoke-line",
                     animation_phases=anchor.animation_phases,
+                    scrim=anchor.scrim,
+                    srgb_blend=anchor.srgb_blend,
                     karaoke=KaraokeContent(
                         starts=[
                             round(value - absolute[lower], 3) for value in absolute[lower:upper]
@@ -2837,11 +2839,10 @@ def _base_overlay(cue: dict, look: PhoneCaptionLook) -> dict[str, Any]:
         if look.shadow_style == "caption_hybrid_f_bright":
             from app.pipeline.caption_legibility import caption_hybrid_f_scrim
 
-            overlay["scrim"] = (
-                look.scrim
-                if look.scrim is not None
-                else caption_hybrid_f_scrim(look.position_y_frac)
-            )
+            # The saved scrim is the generation position. A later move must
+            # recompute from the caption's final y, or a bottom scrim stays
+            # behind after the line moves to the top of the frame.
+            overlay["scrim"] = caption_hybrid_f_scrim(look.position_y_frac)
     elif look.shadow_style is not None and not str(look.shadow_style).startswith(
         "caption_hybrid_f_"
     ):

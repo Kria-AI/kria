@@ -1172,7 +1172,7 @@ enum CaptionGuides {
             var defaultCaptionStyle = AuthoredTextLayout.Style(fontAssetID: fontID, size: meta["size_px"]?.numberValue ?? 78,
                 widthFraction: CaptionGuides.widthFraction(stored: appearance["max_width_frac"]?.numberValue, alignment: captionAlignment.rawValue), xFraction: captionX, yFraction: appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? (talkingCaptionFrame ? 1 - 384.0 / 1920 : 1740.0 / 1920),
                 alignment: captionAlignment,
-                color: captionFill, stroke: try ink(appearance["stroke_color"], fallback: lightCaptionInk ? "#000000" : "#FFFFFF"), strokeWidth: meta["stroke_width"]?.numberValue ?? ((lightCaptionInk && shapeBox == nil) ? 0 : 4),
+                color: captionFill, stroke: try ink(appearance["stroke_color"], fallback: "#000000"), strokeWidth: meta["stroke_width"]?.numberValue ?? ((lightCaptionInk && shapeBox == nil) ? 0 : 4),
                 shadows: captionShadows,
                 bottomAligned: !centredCaptionY, fontVariations: fontInstances[defaultFace] ?? [:])
             defaultCaptionStyle.usesFontKerning = document.usesShapedCaptionLayout
@@ -1396,7 +1396,7 @@ enum CaptionGuides {
                                 // A word-highlight line keeps its sweep; the phases move the whole line.
                                 text.append(contentsOf: singles.map { Self.layer($0, phases: phases) })
                                 if Self.captionCueUsesHybridF(cue: cue, meta: meta, shapeBox: shapeBox, customShadow: customCaptionShadow, color: captionStyle.color, strokeWidth: captionStyle.strokeWidth) {
-                                    try Self.stampCaptionHybridFPaint(&text, from: captionStartIndex, cue: cue, appearance: appearance, yFrac: captionStyle.yFraction, canvas: canvas, compileScrim: { try textScrim($0, canvas: canvas) })
+                                    Self.stampCaptionHybridFPaint(&text, from: captionStartIndex, cue: cue, appearance: appearance, yFrac: captionStyle.yFraction, canvas: canvas)
                                 }
                                 continue
                             }
@@ -1421,7 +1421,7 @@ enum CaptionGuides {
                             }
                         }
                         if Self.captionCueUsesHybridF(cue: cue, meta: meta, shapeBox: shapeBox, customShadow: customCaptionShadow, color: captionStyle.color, strokeWidth: captionStyle.strokeWidth) {
-                            try Self.stampCaptionHybridFPaint(&text, from: captionStartIndex, cue: cue, appearance: appearance, yFrac: captionStyle.yFraction, canvas: canvas, compileScrim: { try textScrim($0, canvas: canvas) })
+                            Self.stampCaptionHybridFPaint(&text, from: captionStartIndex, cue: cue, appearance: appearance, yFrac: captionStyle.yFraction, canvas: canvas)
                         }
                     }
                 }
@@ -2357,33 +2357,22 @@ enum CaptionGuides {
         cue: EditorCaptionCue,
         appearance: [String: JSONValue],
         yFrac: Double,
-        canvas: KriaMediaEngine.Canvas,
-        compileScrim: (JSONValue?) throws -> TextScrim?
-    ) throws {
+        canvas: KriaMediaEngine.Canvas
+    ) {
         let cueStyle = cue.raw["shadow_style"]?.stringValue
         let trackStyle = appearance["shadow_style"]?.stringValue
         let tier = captionHybridFTier(cueStyle ?? trackStyle)
-        // A bright cue may carry its own scrim. Inherit the track scrim only when
-        // this cue is bright and did not stamp a different per-cue tier.
-        let cueScrim: JSONValue? = {
-            if cue.raw["scrim"] != nil { return cue.raw["scrim"] }
-            if tier == "bright" && (cueStyle == nil || cueStyle == "caption_hybrid_f_bright") {
-                return appearance["scrim"]
-            }
-            return nil
-        }()
         for index in start..<text.count where text[index].id.hasPrefix("caption-") {
             text[index].srgbBlend = true
             guard tier == "bright" else {
                 text[index].scrim = nil
                 continue
             }
-            if let compiled = try compileScrim(cueScrim) {
-                text[index].scrim = PortableTextLayer.scrimSupported(effect: text[index].effect) ? compiled : nil
-            } else {
-                text[index].scrim = PortableTextLayer.scrimSupported(effect: text[index].effect)
-                    ? captionHybridFScrim(yFrac: yFrac, canvas: canvas) : nil
-            }
+            // Saved scrim geometry is the generation position. Recompute from
+            // the caption's current y so a move from the bottom to the top
+            // takes the scrim with it.
+            text[index].scrim = PortableTextLayer.scrimSupported(effect: text[index].effect)
+                ? captionHybridFScrim(yFrac: yFrac, canvas: canvas) : nil
         }
     }
 

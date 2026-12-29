@@ -1469,8 +1469,14 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
     cue_tiers: list[dict] = []
     if treatment.kind == "shadow_hybrid_f":
         previous_tier = None
-        stamped = []
-        by_id = {id(cue): i for i, cue in enumerate(out_cues)}
+        # visible_cues() splits a hidden cue into pieces with new start/end and
+        # no hidden_spans. Stamp styling onto the original cue by id only, and
+        # keep one tier per cue so a later piece cannot overwrite the first.
+        for index, original in enumerate(out_cues):
+            if not isinstance(original.get("id"), str):
+                out_cues[index] = {**original, "id": f"native-caption-{index}"}
+        chosen: dict[str, tuple[str, dict | None]] = {}
+        tier_rank = {"dark": 0, "mid": 1, "bright": 2}
         for index, cue, box, mean_luma, p75_luma in cue_luma:
             if mean_luma is None:
                 tier = "mid"
@@ -1482,16 +1488,6 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
             y_frac = (box[1] + box[3]) / 2
             scrim = legibility.caption_hybrid_f_scrim(y_frac) if tier == "bright" else None
             cue_id = cue.get("id") if isinstance(cue.get("id"), str) else f"native-caption-{index}"
-            stamped_cue = {
-                **cue,
-                "id": cue_id,
-                "shadow_style": f"caption_hybrid_f_{tier}",
-                "stroke_width": 0,
-            }
-            if scrim is not None:
-                stamped_cue["scrim"] = scrim
-            else:
-                stamped_cue.pop("scrim", None)
             cue_tiers.append(
                 {
                     "cue": cue_id,
@@ -1501,22 +1497,24 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
                     "p75_luma": None if p75_luma is None else round(p75_luma, 3),
                 }
             )
-            # Match the original cue in out_cues (visible_cues may split hidden spans).
-            replaced = False
-            for out_index, original in enumerate(out_cues):
-                same_id = original.get("id") == cue.get("id") and cue.get("id") is not None
-                same_span = (
-                    original.get("text") == cue.get("text")
-                    and float(original.get("start_s", 0)) == float(cue.get("start_s", 0))
-                    and float(original.get("end_s", 0)) == float(cue.get("end_s", 0))
-                )
-                if same_id or same_span:
-                    out_cues[out_index] = {**original, **stamped_cue}
-                    replaced = True
-                    break
-            if not replaced:
-                stamped.append(stamped_cue)
-        del by_id, stamped
+            previous = chosen.get(cue_id)
+            if previous is None or tier_rank[tier] > tier_rank[previous[0]]:
+                chosen[cue_id] = (tier, scrim)
+        for out_index, original in enumerate(out_cues):
+            cue_id = original.get("id")
+            if not isinstance(cue_id, str) or cue_id not in chosen:
+                continue
+            tier, scrim = chosen[cue_id]
+            updated = {
+                **original,
+                "id": cue_id,
+                "shadow_style": f"caption_hybrid_f_{tier}",
+            }
+            if scrim is not None:
+                updated["scrim"] = scrim
+            else:
+                updated.pop("scrim", None)
+            out_cues[out_index] = updated
         track_tier = treatment.shadow_tier or "mid"
         cue_tier_names = {row["shadow_tier"] for row in cue_tiers}
         # Persist a track scrim only when every measured cue is bright. Mixed
@@ -1928,7 +1926,9 @@ def generation_persisted_cues(cues: list[dict]) -> list[dict]:
         if source is not None:
             if source.get("shadow_style") is not None:
                 row["shadow_style"] = source["shadow_style"]
-            if source.get("stroke_width") is not None:
+            # Default Treatment F stroke 0 lives on the track. Persist a per-cue
+            # stroke only when the creator overrode that line.
+            if source.get("stroke_width") not in (None, 0):
                 row["stroke_width"] = source["stroke_width"]
             if source.get("scrim") is not None:
                 row["scrim"] = source["scrim"]

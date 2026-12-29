@@ -1119,6 +1119,119 @@ def test_boxed_shadow_off_and_dark_ink_captions_skip_treatment_f(monkeypatch):
     assert dark_layers[0].scrim is None
     assert dark_layers[0].srgb_blend is not True
     assert len(dark_layers[0].runs[0].blur_layers) != 3
+    stroke = dark_layers[0].runs[0].stroke
+    assert (stroke.red, stroke.green, stroke.blue) == pytest.approx((0.0, 0.0, 0.0))
+
+
+def test_track_outline_edit_applies_when_cues_have_no_stroke_override():
+    """Gatekeeper #2887 blocker 2: a Save that sets caption_meta.stroke_width = 6
+    must outline every cue that did not ask for its own stroke."""
+    look = caption_look_from_variant({"caption_stroke_width": 6})
+    layers = compile_caption_layers(
+        [{"text": "Hello there", "start_s": 0.0, "end_s": 1.5}],
+        canvas_width=1080,
+        canvas_height=1920,
+        look=look,
+    )
+    assert layers[0].runs[0].stroke_width == pytest.approx(12)
+    overridden = compile_caption_layers(
+        [{"text": "Hello there", "start_s": 0.0, "end_s": 1.5, "stroke_width": 0}],
+        canvas_width=1080,
+        canvas_height=1920,
+        look=look,
+    )
+    assert overridden[0].runs[0].stroke_width == 0
+
+
+def test_saved_stroke_color_keeps_treatment_f_shadows_when_outline_is_zero(monkeypatch):
+    """Gatekeeper #2887 blocker 3: a saved stroke_color must not drop Treatment F
+    to one legacy shadow on Python while iOS still draws the three-layer stack."""
+    _open_treatment_f_gate(monkeypatch)
+    look = PhoneCaptionLook(
+        outline_px=0,
+        stroke_color="#112233",
+        shadow_style="caption_hybrid_f_mid",
+    )
+    layers = compile_caption_layers(
+        [{"text": "Hello there", "start_s": 0.0, "end_s": 1.5}],
+        canvas_width=1080,
+        canvas_height=1920,
+        look=look,
+    )
+    assert layers[0].runs[0].stroke_width == 0
+    assert len(layers[0].runs[0].blur_layers) == 3
+    assert layers[0].runs[0].blur_layers[0].sigma == pytest.approx(28.0)
+
+
+def test_one_word_captions_keep_scrim_and_srgb_blend(monkeypatch):
+    """Gatekeeper #2887 blocker 5: merging one-word karaoke layers must copy
+    scrim and srgb_blend from the laid-out word."""
+    from app.pipeline.caption_legibility import caption_hybrid_f_scrim
+    from app.services.client_protocol import (
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+        set_client_protocol,
+    )
+
+    _open_treatment_f_gate(monkeypatch)
+    set_client_protocol(KARAOKE_LYRIC_SCRIM_PROTOCOL)
+    look = PhoneCaptionLook(
+        shadow_style="caption_hybrid_f_bright",
+        scrim=caption_hybrid_f_scrim(0.22),
+        position_y_frac=0.22,
+        single_word=True,
+        highlight_spoken_word=True,
+    )
+    layers = compile_caption_layers(
+        [
+            {
+                "text": "Bright sky",
+                "start_s": 0.0,
+                "end_s": 1.6,
+                "words": [
+                    {"text": "Bright", "start_s": 0.0, "end_s": 0.8},
+                    {"text": "sky", "start_s": 0.8, "end_s": 1.6},
+                ],
+            }
+        ],
+        canvas_width=1080,
+        canvas_height=1920,
+        look=look,
+        style="word",
+    )
+    assert layers
+    assert all(layer.srgb_blend is True for layer in layers)
+    assert all(layer.scrim is not None for layer in layers)
+    assert layers[0].scrim.stops[0].color.alpha == pytest.approx(0.18)
+
+
+def test_moved_bright_caption_recomputes_the_scrim_from_its_new_position(monkeypatch):
+    """Gatekeeper #2887 blocker 6: a saved bottom scrim must not stay behind
+    after the caption moves from y=0.78 to y=0.20."""
+    from app.pipeline.caption_legibility import caption_hybrid_f_scrim
+
+    _open_treatment_f_gate(monkeypatch)
+    look = PhoneCaptionLook(
+        shadow_style="caption_hybrid_f_bright",
+        scrim=caption_hybrid_f_scrim(0.78),
+        position_y_frac=0.20,
+    )
+    layers = compile_caption_layers(
+        [
+            {
+                "text": "Bright sky",
+                "start_s": 0.0,
+                "end_s": 1.5,
+                "shadow_style": "caption_hybrid_f_bright",
+                "scrim": caption_hybrid_f_scrim(0.78),
+            }
+        ],
+        canvas_width=1080,
+        canvas_height=1920,
+        look=look,
+    )
+    assert layers[0].scrim is not None
+    assert layers[0].scrim.top == pytest.approx(0.0)
+    assert layers[0].scrim.height == pytest.approx(0.40 * 1920)
 
 
 def test_continuations_of_a_split_caption_do_not_fade_out_or_restart_the_entrance():

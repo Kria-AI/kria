@@ -343,15 +343,113 @@ def test_a_calm_photo_leaves_every_line_where_she_asked(media):
 
 
 def test_a_page_of_text_hides_the_line_for_its_window(media):
-    """8: no calm band on a page of text: no caption is drawn while it is up."""
+    """8: no calm band on a page of text: no caption is drawn while it is up.
+
+    A cue that starts inside the page and ends after it must keep the remaining
+    visible interval. Treatment F used to copy the trimmed piece back onto the
+    original cue, so 8.5–9.8 s with hidden [0, 0.5] became 9.0–9.8 s and then
+    hid 9.0–9.5 s again.
+    """
     recipe, fields = _compile((_card(PAGE, 5.0, 9.0),))
     assert fields["caption_legibility"]["hidden"]
-    for layer in _captions(recipe):
+    captions = _captions(recipe)
+    for layer in captions:
         assert layer.end <= 5.0 + 1e-6 or layer.start >= 9.0 - 1e-6, (
             layer.id,
             layer.start,
             layer.end,
         )
+    remaining = [layer for layer in captions if layer.start >= 9.0 - 1e-6]
+    assert remaining, "the last cue must stay visible after the page ends"
+    assert min(layer.start for layer in remaining) == pytest.approx(9.0, abs=0.02)
+    assert max(layer.end for layer in remaining) == pytest.approx(9.8, abs=0.02)
+
+
+def test_treatment_f_keeps_hidden_spans_and_original_cue_timing(media):
+    """Gatekeeper #2887 blocker 1: styling copies onto the original cue.
+
+    Failure modes: trimmed start/end overwrite the cue while hidden_spans stay
+    relative to the old start; a picture that splits a cue keeps only the last
+    piece; two id-less cues with the same text and timing collapse together.
+    """
+    from app.pipeline.caption_legibility import visible_cues
+
+    cards = (_card(PAGE, 5.0, 9.0),)
+    policy = {
+        "version": 1,
+        "preferences": {"all_text": {}},
+        "requested": {},
+        "caption_ask": WHITE_SMALL_MIDDLE,
+        "_source_bindings": [_binding().model_dump(mode="json")],
+    }
+    with styling.phone_text_policy_scope(policy):
+        cues = styling.generation_caption_cues([dict(c) for c in CUES])
+        compile_phone_subtitled_plan(
+            (_binding(),),
+            caption_cues=cues,
+            visuals=tuple(_visual(c.media_id) for c in cards),
+            lanes=PhoneSubtitledLanes(overlays=list(cards)),
+        )
+        treated = list((styling._POLICY.get() or {}).get("_caption_treated_cues") or [])
+        persisted = styling.generation_persisted_cues(cues)
+    last = next(c for c in treated if c["text"] == "for five years.")
+    assert last["start_s"] == pytest.approx(8.5)
+    assert last["end_s"] == pytest.approx(9.8)
+    assert last.get("hidden_spans") == [[0.0, 0.5]]
+    visible = visible_cues([last])
+    assert [(round(c["start_s"], 3), round(c["end_s"], 3)) for c in visible] == [(9.0, 9.8)]
+    persisted_last = next(c for c in persisted if c["text"] == "for five years.")
+    assert persisted_last["start_s"] == pytest.approx(8.5)
+    assert persisted_last["end_s"] == pytest.approx(9.8)
+
+    split_cues = [
+        {"id": "split-cue", "text": "across the page", "start_s": 4.5, "end_s": 9.5},
+        {"text": "twin line", "start_s": 1.0, "end_s": 2.0},
+        {"text": "twin line", "start_s": 1.0, "end_s": 2.0},
+    ]
+    with styling.phone_text_policy_scope(policy):
+        compile_phone_subtitled_plan(
+            (_binding(),),
+            caption_cues=styling.generation_caption_cues(split_cues),
+            visuals=tuple(_visual(c.media_id) for c in cards),
+            lanes=PhoneSubtitledLanes(overlays=list(cards)),
+        )
+        split_treated = list((styling._POLICY.get() or {}).get("_caption_treated_cues") or [])
+    split = next(c for c in split_treated if c.get("id") == "split-cue")
+    assert split["start_s"] == pytest.approx(4.5)
+    assert split["end_s"] == pytest.approx(9.5)
+    pieces = visible_cues([split])
+    assert [(round(c["start_s"], 3), round(c["end_s"], 3)) for c in pieces] == [
+        (4.5, 5.0),
+        (9.0, 9.5),
+    ]
+    twins = [c for c in split_treated if c["text"] == "twin line"]
+    assert len(twins) == 2
+    assert twins[0]["id"] != twins[1]["id"]
+
+
+def test_generation_does_not_persist_default_zero_stroke_on_cues(media):
+    """Gatekeeper #2887 blocker 2: default stroke 0 lives on the track only."""
+    policy = {
+        "version": 1,
+        "preferences": {"all_text": {}},
+        "requested": {},
+        "caption_ask": WHITE_SMALL_MIDDLE,
+        "_source_bindings": [_binding().model_dump(mode="json")],
+    }
+    with styling.phone_text_policy_scope(policy):
+        cues = styling.generation_caption_cues([dict(c) for c in CUES])
+        compile_phone_subtitled_plan(
+            (_binding(),),
+            caption_cues=cues,
+            visuals=(),
+            lanes=None,
+        )
+        fields = styling.generation_style_fields()
+        persisted = styling.generation_persisted_cues(cues)
+    assert fields["caption_stroke_width"] == 0
+    assert persisted
+    assert all("stroke_width" not in cue for cue in persisted)
 
 
 def test_an_explicit_no_outline_ask_is_kept_and_a_shadow_helps_instead(media):

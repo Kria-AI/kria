@@ -2332,6 +2332,62 @@ import KriaMediaEngine
         XCTAssertEqual(run.blurLayers.count, 1)
         XCTAssertNil(layer.scrim)
         XCTAssertNotEqual(layer.srgbBlend, true)
+        XCTAssertEqual(run.stroke.red, 0, accuracy: 0.001)
+        XCTAssertEqual(run.stroke.green, 0, accuracy: 0.001)
+        XCTAssertEqual(run.stroke.blue, 0, accuracy: 0.001)
+    }
+
+    func testAllCaptionsOutlineEditAppliesWhenCuesHaveNoStrokeOverride() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence"), "stroke_width": .number(6)],
+            captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "One more game")])
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let run = try XCTUnwrap(try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers.first?.runs.first)
+        XCTAssertEqual(run.strokeWidth, 12)
+    }
+
+    func testSavedStrokeColorKeepsTreatmentFShadowsWhenOutlineIsZero() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence"), "stroke_width": .number(0), "appearance": .object([
+                "stroke_color": .string("#112233"),
+                "shadow_style": .string("caption_hybrid_f_mid"),
+            ])],
+            captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "One more game")])
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let run = try XCTUnwrap(try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers.first?.runs.first)
+        XCTAssertEqual(run.strokeWidth, 0)
+        XCTAssertEqual(run.blurLayers.count, 3)
+        XCTAssertEqual(run.blurLayers[0].sigma, 28, accuracy: 0.001)
+    }
+
+    func testMovedBrightCaptionRecomputesTheScrimFromItsNewPosition() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let savedBottomScrim: JSONValue = .object([
+            "top_frac": .number(0.60),
+            "bottom_frac": .number(1.0),
+            "color": .string("#0B0E12"),
+            "opacity": .number(0.18),
+        ])
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence"), "appearance": .object([
+                "position_y_frac": .number(0.20),
+                "shadow_style": .string("caption_hybrid_f_bright"),
+                "scrim": savedBottomScrim,
+            ])],
+            captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "Snow light", raw: [
+                "shadow_style": .string("caption_hybrid_f_bright"),
+                "scrim": savedBottomScrim,
+            ])])
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let layer = try XCTUnwrap(try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers.first)
+        let scrim = try XCTUnwrap(layer.scrim)
+        XCTAssertEqual(scrim.top, 0.0, accuracy: 0.5)
+        XCTAssertEqual(scrim.height, 0.40 * 1920, accuracy: 0.5)
     }
 
     func testMixedCueTiersKeepTheBrightScrimOffDarkAndMidCues() throws {
