@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.153.0] - 2026-12-29
+
+### Changed
+- feat(scenes): open Montage scenes and the illustrated intro per account (KRI-1851) (#2956) <!-- release-pr: 2956 -->
+
 ## [0.92.152.0] - 2026-12-29
 
 ### Changed
