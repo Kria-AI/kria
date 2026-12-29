@@ -3439,6 +3439,18 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertTrue(overlays.allSatisfy { $0.visualPlacement != nil })
     }
 
+    /// KRI-1949: a visual goes to the time the creator chose when they tapped, also when the playhead
+    /// moves on while the server still prepares it.
+    func testAVisualGoesToTheTimeItWasAddedAt() async throws {
+        let (session, fake, uploads) = try await Self.phoneVoiceoverSession(mediaOpen: true)
+        defer { _ = uploads }
+        session.currentTime = 0.5
+        fake.onRegisterEditorSource = { session.currentTime = 1.2 }
+        await session.addLibraryVisual(try XCTUnwrap(fake.visualPool?.first { $0.kind == "image" }))
+        XCTAssertNil(session.visualError)
+        XCTAssertEqual(session.document.visualBlocks.map(\.startS), [0.5])
+    }
+
     /// KRI-287: reopening a saved Voiceover edit replays its added photo from
     /// the timeline's `visual_block` asset, so the preview matches the MP4.
     func testReopenedPhoneVoiceoverEditPreviewsItsSavedPhoto() async throws {
@@ -12759,9 +12771,11 @@ final class EditorCommitSpy: KriaAPIClient {
     }
     /// What `registerEditorSource` answers per source id; a missing id fails.
     var registerEditorSourceResponses: [String: EditorSourceRegistrationResponse] = [:]
+    var onRegisterEditorSource: (@MainActor () -> Void)?
     var registeredSourceIDs: [String] = []
     var registeredRevisionNumbers: [Int] = []
     func registerEditorSource(_ target: EditorSourceRegistrationTarget, sourceID: String) async throws -> EditorSourceRegistrationResponse {
+        await onRegisterEditorSource?()
         registeredSourceIDs.append(sourceID)
         registeredRevisionNumbers.append(target.guidedRevisionNumber)
         guard let response = registerEditorSourceResponses[sourceID] else { throw APIError.unsupported }

@@ -754,6 +754,11 @@ struct NativeVisualPanel: View {
         }
     }
 
+    /// Whether a time chosen by hand gets past ``reason``. A visual that did not open is tried again as it is.
+    private static func timeHelps(_ reason: String) -> Bool {
+        !["full", "already_placed", "prepare_failed", "unavailable"].contains(reason)
+    }
+
     private func reasonText(_ reason: String) -> String {
         switch reason {
         case "no_speech": String(localized: "No timed speech is available.")
@@ -777,16 +782,18 @@ struct NativeVisualPanel: View {
             if choosesTime { VisualStartTime(session: session).disabled(placing || session.isAddingVisual) }
             if let asset {
                 Button {
+                    // Where it was when tapped: the playhead can move on while the visual is prepared.
+                    let time = choosesTime ? VisualStartTime.chosen(session) : session.currentTime
                     Task {
                         guard !placing else { return }
                         placing = true
                         defer { placing = false }
                         let before = Set(placedItems.map(\.selection))
                         if placedIDs.contains(asset.id) || asset.generatedScene == true {
-                            do { try await session.reuseLibraryVisual(asset, at: session.currentTime) }
+                            do { try await session.reuseLibraryVisual(asset, at: time) }
                             catch { placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time."); return }
                         } else {
-                            await session.addLibraryVisual(asset)
+                            await session.addLibraryVisual(asset, at: time)
                             // The library's own error line can be scrolled out of sight.
                             if choosesTime { placementError = session.visualError }
                         }
@@ -899,9 +906,11 @@ struct NativeVisualPanel: View {
                     picks = Set(receipt.unplaced.keys)
                     guard !receipt.placed.isEmpty else {
                         // Each tile says why. One visual gets its start time to choose at once.
-                        let message = String(localized: "Nothing was added. Choose a time for each visual.")
+                        let timeHelps = receipt.unplaced.values.allSatisfy(Self.timeHelps)
+                        let message = timeHelps ? String(localized: "Nothing was added. Choose a time for each visual.")
+                            : String(localized: "Couldn’t place these visuals. Try again or choose a time.")
                         placementError = message
-                        if picks.count == 1 { manualAssetID = picks.first }
+                        if timeHelps, picks.count == 1 { manualAssetID = picks.first }
                         KriaAnnouncements.post(message, repeatsAfter: 0)
                         return
                     }
@@ -1358,22 +1367,31 @@ private struct VisualStartTime: View {
         _clock = ObservedObject(wrappedValue: session.playbackClock)
     }
 
+    /// The latest start leaves the visual a second to be seen.
+    private static func latest(_ session: NativeEditorSession) -> Double { max(0, session.duration - 1) }
+    static func chosen(_ session: NativeEditorSession) -> Double { min(session.currentTime, latest(session)) }
+
     var body: some View {
+        let latest = Self.latest(session)
+        let time = min(clock.currentTime, latest)
         VStack(spacing: 2) {
             HStack {
                 Text("Start time")
                 Spacer()
-                Text(NativeSfxFormat.clock(clock.currentTime)).monospacedDigit()
+                Text(NativeSfxFormat.clock(time)).monospacedDigit()
             }
             .font(.caption)
             .accessibilityHidden(true)
-            Slider(value: Binding(get: { min(clock.currentTime, session.duration) }, set: { session.scrub(to: $0) }),
-                   in: 0...max(session.duration, 0.01)) { editing in
+            Slider(value: Binding(get: { time }, set: { session.scrub(to: $0) }), in: 0...max(latest, 0.01)) { editing in
                 if !editing { session.finishScrubbing() }
             }
             .accessibilityLabel("Start time")
-            .accessibilityValue(NativeSfxFormat.clock(clock.currentTime))
+            .accessibilityValue(NativeSfxFormat.clock(time))
             .accessibilityIdentifier("visuals-start-time")
+            .accessibilityAdjustableAction { direction in
+                session.scrub(to: min(max(0, time + (direction == .increment ? 0.5 : -0.5)), latest))
+                session.finishScrubbing()
+            }
         }
         .padding(.top, 8)
     }

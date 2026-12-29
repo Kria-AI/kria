@@ -79,17 +79,19 @@ struct PendingEditorSourcePlacement: Codable, Identifiable, Sendable {
     /// The split panel a timeline add was aimed at, so a relaunch that lost the unsaved block still lands it there.
     struct SplitPanel: Codable, Equatable, Sendable { let sectionID: String; let panel: Int; let offset: Double }
     let splitPanel: SplitPanel?
+    /// Where on the timeline a visual goes: the time the creator added it at, not where the playhead is once it is ready.
+    let startS: Double?
     var status: String
     var error: String?
     var retryable: Bool
 
-    init(id: UUID, target: EditorSourceRegistrationTarget, lane: Lane, visual: CreationVisual?, localDurationS: Double?, replacingSlotID: String? = nil, splitPanel: SplitPanel? = nil, status: String = "preparing", error: String? = nil, retryable: Bool = true) {
+    init(id: UUID, target: EditorSourceRegistrationTarget, lane: Lane, visual: CreationVisual?, localDurationS: Double?, replacingSlotID: String? = nil, splitPanel: SplitPanel? = nil, startS: Double? = nil, status: String = "preparing", error: String? = nil, retryable: Bool = true) {
         self.id = id; self.target = target; self.lane = lane; self.visual = visual; self.localDurationS = localDurationS
-        self.replacingSlotID = replacingSlotID; self.splitPanel = splitPanel
+        self.replacingSlotID = replacingSlotID; self.splitPanel = splitPanel; self.startS = startS
         self.status = status; self.error = error; self.retryable = retryable
     }
 
-    enum CodingKeys: String, CodingKey { case id, target, lane, visual, localDurationS, replacingSlotID, splitPanel, status, error, retryable }
+    enum CodingKeys: String, CodingKey { case id, target, lane, visual, localDurationS, replacingSlotID, splitPanel, startS, status, error, retryable }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); target = try c.decode(EditorSourceRegistrationTarget.self, forKey: .target)
@@ -97,6 +99,7 @@ struct PendingEditorSourcePlacement: Codable, Identifiable, Sendable {
         localDurationS = try c.decodeIfPresent(Double.self, forKey: .localDurationS)
         replacingSlotID = try c.decodeIfPresent(String.self, forKey: .replacingSlotID)
         splitPanel = try c.decodeIfPresent(SplitPanel.self, forKey: .splitPanel)
+        startS = try c.decodeIfPresent(Double.self, forKey: .startS)
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "preparing"
         error = try c.decodeIfPresent(String.self, forKey: .error)
         retryable = try c.decodeIfPresent(Bool.self, forKey: .retryable) ?? true

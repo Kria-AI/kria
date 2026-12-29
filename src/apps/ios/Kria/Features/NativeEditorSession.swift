@@ -9198,7 +9198,7 @@ enum EditorOpenIntent { case warm, open }
                 durationS: sourceDuration(response) ?? asset.durationS, mediaStatus: asset.mediaStatus)
             let maxDuration = admitted.kind == "video" ? admitted.durationS ?? 0 : Self.addedClipDurationS
             guard maxDuration >= minimumClipDuration,
-                  let window = NativeVisualAuthoring.window(at: currentTime, duration: duration, projection: timelineProjection,
+                  let window = NativeVisualAuthoring.window(at: placement.startS ?? currentTime, duration: duration, projection: timelineProjection,
                     preferred: min(Self.addedClipDurationS, maxDuration)),
                   var block = NativeVisualAuthoring.media(asset: admitted, start: window.start,
                     end: min(window.end, window.start + maxDuration),
@@ -9928,13 +9928,15 @@ enum EditorOpenIntent { case warm, open }
         select(.init(kind: .visualBlock, id: block.id))
     }
 
-    func addLibraryVisual(_ asset: CreationVisual) async {
+    /// `time` is where it goes; the playhead when the creator chose none.
+    func addLibraryVisual(_ asset: CreationVisual, at time: Double? = nil) async {
+        let time = time ?? currentTime
         if rendersOnDevice {
-            await admitDeviceVisual(asset)
+            await admitDeviceVisual(asset, at: time)
             return
         }
         guard canAuthorVisuals, !isAddingVisual, document.visualBlocks.count < 20,
-              let window = NativeVisualAuthoring.window(at: currentTime, duration: duration, projection: timelineProjection,
+              let window = NativeVisualAuthoring.window(at: time, duration: duration, projection: timelineProjection,
                 preferred: min(3, asset.kind == "video" ? asset.durationS ?? 0 : 3)),
               let block = NativeVisualAuthoring.media(asset: asset, start: window.start, end: window.end,
                 z: Int(document.visualBlocks.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0) + 1) else {
@@ -9959,7 +9961,7 @@ enum EditorOpenIntent { case warm, open }
     /// uploader.  Device editing still needs an explicit variant admission
     /// before a media block can reference them; posting it here keeps a pool
     /// upload from changing an approved edit until the creator places it.
-    private func admitDeviceVisual(_ asset: CreationVisual) async {
+    private func admitDeviceVisual(_ asset: CreationVisual, at time: Double) async {
         guard canImportVisuals, !isAddingVisual, document.visualBlocks.count < 20, asset.status == "ready",
               phoneAllowsVisualKind(asset.kind), let target = editorSourceTarget(kind: .visual),
               let api else {
@@ -9970,7 +9972,7 @@ enum EditorOpenIntent { case warm, open }
         defer { isAddingVisual = false }
         var importID: UUID?
         do {
-            let placement = PendingEditorSourcePlacement(id: UUID(), target: target, lane: .visual, visual: asset, localDurationS: nil)
+            let placement = PendingEditorSourcePlacement(id: UUID(), target: target, lane: .visual, visual: asset, localDurationS: nil, startS: time)
             importID = placement.id
             mediaUploads?.beginEditorPlacement(placement)
             pendingPlacementIDs.insert(placement.id)
