@@ -1,8 +1,8 @@
 # OTA iPhone builds
 
 Install a Kria iPhone build of any branch, commit, or pull request without waiting
-for TestFlight. A GitHub Actions run archives an ad-hoc IPA, hosts it at an
-unguessable HTTPS URL, and posts a Safari install page plus QR code.
+for TestFlight. A GitHub Actions run archives an ad-hoc IPA, stores it in a
+private bucket, and delivers an expiring Safari install link to a private webhook.
 
 This path is for Emir's registered devices. It does not replace TestFlight and
 does not change `.github/workflows/testflight.yml` or `.github/workflows/ios.yml`.
@@ -13,11 +13,12 @@ does not change `.github/workflows/testflight.yml` or `.github/workflows/ios.yml
 
 1. Open **Actions**.
 2. Open **ota-build**.
-3. Tap **Run workflow**.
+3. Tap **Run workflow**. After this lands, run it from `main`.
 4. Set `ref` to a branch name, commit SHA, or pull request number.
 5. Optionally add a `note`. Leave `dry_run` off for a real installable build.
-6. When the run finishes, open the job summary and tap the install link, or scan
-   the QR code with the iPhone camera.
+6. When the run finishes, open the private notify webhook message on the phone
+   and tap the install link. The GitHub job summary and pull request comment
+   only say that the link was delivered; they do not include the URL.
 
 `workflow_dispatch` requires write access to the repository.
 
@@ -38,7 +39,7 @@ or:
 The first line must be the `/ota` command. The workflow accepts the comment only
 when the author has write, maintain, or admin permission, and only for pull
 requests whose head branch lives in `Kria-AI/kria`. Fork pull requests are
-refused. The install link and QR code are posted back on the same pull request.
+refused. Unrelated comments do not cancel a running build.
 
 `/ota` comments start working after this workflow is on `main`. Until then, use
 **Run workflow** on the branch that contains `ota-build.yml`.
@@ -46,30 +47,35 @@ refused. The install link and QR code are posted back on the same pull request.
 Each build is labelled `OTA <short-sha>` on the home screen and uses build number
 `200000 + run_number` so it stays distinct from TestFlight builds.
 
+OTA tooling always comes from the workflow commit, so a branch or older SHA that
+does not contain these scripts can still be archived. A pull request that changes
+the OTA files dry-runs that pull request's own tooling.
+
 ## Hosting
 
 GitHub Release assets are a poor fit for `itms-services`: GitHub redirects the
 download and often serves a Content-Type iOS will not install from.
 
-OTA builds go to a **dedicated Google Cloud Storage bucket** that is not the
-production user-media bucket. The repository already authenticates GitHub Actions
-to GCS with `GOOGLE_SERVICE_ACCOUNT_JSON`. Each build writes:
+OTA builds go to a **dedicated private Google Cloud Storage bucket** that is not
+the production user-media bucket. The repository already authenticates GitHub
+Actions to GCS with `GOOGLE_SERVICE_ACCOUNT_JSON`. Each build writes:
 
 - `Kria.ipa` as `application/octet-stream`
 - `manifest.plist` as `text/xml`
 - `index.html` install page
 - `qr.png`
 
-under `ota/<unguessable-token>/`. Public URLs look like:
+under `ota/<unguessable-token>/`. The bucket stays private. Downloads use V4
+signed HTTPS URLs that expire after 24 hours. `itms-services` can fetch those
+URLs because they do not redirect.
 
-```text
-https://storage.googleapis.com/<OTA_GCS_BUCKET>/ota/<token>/index.html
-```
+This repository is public. An ad-hoc IPA contains the provisioning profile and
+the registered device UDIDs, so the signed install URL is sent only to
+`OTA_NOTIFY_WEBHOOK`. A Slack incoming webhook is enough. Job logs, the job
+summary, and the pull request comment do not include the URL.
 
-The token is the access control. Anyone with the link can download the IPA; only
-iPhones whose UDID is in the ad-hoc profile can install it. Optional
-`OTA_PUBLIC_BASE_URL` overrides the public origin when a custom domain sits in
-front of the bucket.
+A lifecycle rule that deletes `ota/` objects after 2 days is required, so expired
+links cannot be revived from leftover objects.
 
 ## One-time setup
 
@@ -98,25 +104,30 @@ Ad-hoc profiles can include at most 100 iPhones per membership year.
 The profile must carry the same entitlements as the production App ID (Sign in
 with Apple, push, and the rest). A profile missing an entitlement fails export.
 
-### 3. Create the GCS bucket
+### 3. Create the private GCS bucket
 
 1. Create a dedicated bucket, for example `kria-ota-builds`. Do not reuse the
    production media bucket.
-2. Turn on public read for objects, or grant `allUsers` the Storage Object Viewer
-   role on this bucket only. Unguessable prefixes keep listings from being useful
-   even when object reads are public.
-3. Give the GitHub Actions service account permission to create objects in that
-   bucket.
-4. Optional: add a lifecycle rule that deletes `ota/` objects after 14 days.
+2. Leave public access off. Do not grant `allUsers` any role. Object Viewer
+   includes `storage.objects.list`, which would let anyone enumerate every
+   `ota/<token>/` prefix.
+3. Give the GitHub Actions service account permission to create objects and sign
+   URLs for that bucket.
+4. Add a lifecycle rule that deletes `ota/` objects after 2 days.
 
-### 4. Add GitHub variables and secrets
+### 4. Create the `ota-build` environment and add secrets
 
 TestFlight stores signing material on the `testflight-production` environment.
-Environment secrets are not visible to `ota-build`. Copy the shared signing
-values to repository secrets, or create an `ota-build` environment and point the
-workflow at it later.
+Repository secrets are visible to workflows on any branch, so OTA signing
+material lives on a restricted `ota-build` environment instead.
 
-**Repository variables**
+1. Create the `ota-build` environment.
+2. After this workflow is on `main`, limit deployment branches to `main`.
+   `workflow_dispatch` from `main` can still build any reachable branch, SHA, or
+   same-repo pull request.
+3. Put the values below on that environment, not on the repository.
+
+**Environment variables**
 
 | Name | Value |
 | --- | --- |
@@ -124,10 +135,9 @@ workflow at it later.
 | `KRIA_GOOGLE_CLIENT_ID` | Production iOS Google OAuth client ID |
 | `KRIA_GOOGLE_REDIRECT_SCHEME` | Matching Google redirect scheme |
 | `KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER` | Exact name of the ad-hoc profile |
-| `OTA_GCS_BUCKET` | Dedicated bucket name |
-| `OTA_PUBLIC_BASE_URL` | Optional custom HTTPS origin; leave unset to use `storage.googleapis.com` |
+| `OTA_GCS_BUCKET` | Dedicated private bucket name |
 
-**Repository secrets**
+**Environment secrets**
 
 | Name | Value |
 | --- | --- |
@@ -135,13 +145,14 @@ workflow at it later.
 | `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | Passphrase for that `.p12` |
 | `SIGNING_KEYCHAIN_PASSWORD` | Ephemeral CI keychain passphrase |
 | `IOS_ADHOC_PROVISIONING_PROFILE_BASE64` | Ad-hoc `.mobileprovision`, base64 |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Service-account JSON that can write the OTA bucket |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Service-account JSON that can write and sign the OTA bucket |
+| `OTA_NOTIFY_WEBHOOK` | Private HTTPS webhook that receives the install link |
 
 Encode files without wrapping:
 
 ```bash
-base64 -i Kria_AdHoc.mobileprovision | gh secret set IOS_ADHOC_PROVISIONING_PROFILE_BASE64
-base64 -i distribution.p12 | gh secret set IOS_DISTRIBUTION_CERTIFICATE_BASE64
+base64 -i Kria_AdHoc.mobileprovision | gh secret set IOS_ADHOC_PROVISIONING_PROFILE_BASE64 --env ota-build
+base64 -i distribution.p12 | gh secret set IOS_DISTRIBUTION_CERTIFICATE_BASE64 --env ota-build
 ```
 
 The workflow fails immediately and names any missing secret or variable.
@@ -150,8 +161,8 @@ The workflow fails immediately and names any missing secret or variable.
 
 The first install from a new distribution identity needs a trust step:
 
-1. Open the install link in **Safari**. Other browsers cannot start
-   `itms-services`.
+1. Open the install link from the private webhook message in **Safari**. Other
+   browsers cannot start `itms-services`.
 2. Tap **Install**.
 3. If iOS says the app is from an untrusted developer, open
    **Settings → General → VPN & Device Management**.
@@ -179,7 +190,13 @@ python3 -m unittest discover -s scripts/ios/tests -v
 ## Troubleshooting
 
 **Install button does nothing.** Open the link in Safari, not Chrome or the
-GitHub app browser. Confirm the manifest URL is HTTPS and does not redirect.
+GitHub app browser. Confirm the signed manifest URL is HTTPS, has not expired,
+and does not redirect.
+
+**The webhook never arrived.** Confirm `OTA_NOTIFY_WEBHOOK` is an HTTPS URL on
+the `ota-build` environment and that the endpoint accepts a JSON POST.
+
+**The install link expired.** Signed URLs last 24 hours. Dispatch a new build.
 
 **"Unable to install" / device not in profile.** The iPhone UDID is missing from
 the ad-hoc profile. Register the UDID, refresh the profile, update
@@ -196,8 +213,8 @@ build numbers start at 200001 so they sort above current TestFlight builds. If a
 future TestFlight build number passes that offset, raise the offset in
 `.github/workflows/ota-build.yml`.
 
-**Workflow says secrets are missing.** Copy the names from the error into
-repository secrets or variables. TestFlight environment secrets are not enough.
+**Workflow says secrets are missing.** Copy the names from the error onto the
+`ota-build` environment. TestFlight environment secrets are not enough.
 
 **Google sign-in fails on the OTA build.** The archive uses the production bundle
 ID `com.emirerben.kria`. `KRIA_GOOGLE_CLIENT_ID` and

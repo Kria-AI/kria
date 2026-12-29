@@ -1,28 +1,37 @@
 #!/usr/bin/env python3
-"""Build the OTA install page, manifest, and QR code, then upload to GCS.
+"""Build the OTA install page, manifest, and QR code, then upload to a private bucket.
 
-Hosting choice: a dedicated GCS bucket with unguessable object prefixes.
-GitHub Release assets redirect and often serve the wrong Content-Type, so
-itms-services cannot fetch them. The production user-media bucket is not used.
+Hosting choice: a dedicated private GCS bucket. Objects are never public.
+Each download uses a V4 signed HTTPS URL that expires. GitHub Release assets
+redirect and often serve the wrong Content-Type, so itms-services cannot fetch
+them. The production user-media bucket is not used.
+
+Install links are posted only to OTA_NOTIFY_WEBHOOK. This repository is public,
+and an ad-hoc IPA contains the provisioning profile with registered device UDIDs.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import html
 import json
 import os
 import plistlib
 import secrets
 import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 BUNDLE_ID = "com.emirerben.kria"
 IPA_NAME = "Kria.ipa"
 MANIFEST_NAME = "manifest.plist"
 PAGE_NAME = "index.html"
 QR_NAME = "qr.png"
+SIGNED_URL_TTL = timedelta(hours=24)
 
 CONTENT_TYPES = {
     IPA_NAME: "application/octet-stream",
@@ -32,10 +41,11 @@ CONTENT_TYPES = {
 }
 
 
-def public_base_url(bucket: str, prefix: str, override: str = "") -> str:
-    if override.strip():
-        return f"{override.rstrip('/')}/{prefix.strip('/')}"
-    return f"https://storage.googleapis.com/{bucket}/{prefix.strip('/')}"
+def require_https_url(url: str, *, what: str) -> str:
+    parsed = urlparse(url.strip())
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError(f"{what} must be an HTTPS URL")
+    return url.strip()
 
 
 def new_prefix() -> str:
@@ -161,47 +171,98 @@ def write_qr(path: Path, url: str) -> None:
     image.save(path)
 
 
-def comment_markdown(
+def qr_data_uri(path: Path) -> str:
+    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
+
+
+def public_status_markdown(
     *,
     title: str,
-    page_url: str,
-    qr_url: str,
     sha: str,
     note: str,
     run_url: str,
+    expires_at: str,
 ) -> str:
     note_line = f"\nNote: {note}\n" if note else "\n"
     return (
         f"**{title}** is ready to install over the air.\n"
         f"{note_line}"
-        f"Install: {page_url}\n\n"
-        f"![QR code for {title}]({qr_url})\n\n"
+        f"The install link expires at `{expires_at}` and was sent to the private "
+        f"notify webhook. It is not posted here because this repository is public.\n\n"
         f"Commit `{sha}` · [build log]({run_url})\n"
     )
 
 
-def upload_directory(bucket_name: str, prefix: str, directory: Path) -> None:
+def webhook_payload(
+    *,
+    title: str,
+    page_url: str,
+    sha: str,
+    note: str,
+    run_url: str,
+    expires_at: str,
+) -> dict[str, str]:
+    note_bit = f" ({note})" if note else ""
+    return {
+        "text": (
+            f"{title}{note_bit} is ready to install: {page_url}\n"
+            f"Expires {expires_at}. Commit {sha}. {run_url}"
+        ),
+        "title": title,
+        "page_url": page_url,
+        "sha": sha,
+        "note": note,
+        "run_url": run_url,
+        "expires_at": expires_at,
+    }
+
+
+def notify_webhook(webhook_url: str, payload: dict[str, str]) -> None:
+    require_https_url(webhook_url, what="OTA_NOTIFY_WEBHOOK")
+    request = urllib.request.Request(
+        webhook_url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if response.status >= 300:
+                raise SystemExit(f"OTA notify webhook returned HTTP {response.status}")
+    except urllib.error.URLError as error:
+        raise SystemExit(f"OTA notify webhook failed: {error}") from error
+
+
+def upload_private(bucket_name: str, prefix: str, directory: Path, names: tuple[str, ...]) -> None:
     from google.cloud import storage
 
     client = storage.Client()
     bucket = client.bucket(bucket_name)
-    for name, content_type in CONTENT_TYPES.items():
+    for name in names:
         local = directory / name
         if not local.is_file():
             raise FileNotFoundError(local)
         blob = bucket.blob(f"{prefix.strip('/')}/{name}")
-        blob.cache_control = "no-cache"
-        blob.upload_from_filename(str(local), content_type=content_type)
-        try:
-            blob.make_public()
-        except Exception:
-            # Uniform bucket-level access ignores object ACLs. The bucket
-            # must already grant allUsers objectViewer; unguessable prefixes
-            # are the access control.
-            pass
+        blob.cache_control = "private, no-store"
+        blob.upload_from_filename(str(local), content_type=CONTENT_TYPES[name])
 
 
-def prepare_artifacts(
+def sign_object(bucket_name: str, prefix: str, name: str, expires_at: datetime) -> str:
+    from google.cloud import storage
+
+    client = storage.Client()
+    blob = client.bucket(bucket_name).blob(f"{prefix.strip('/')}/{name}")
+    url = blob.generate_signed_url(
+        expiration=expires_at,
+        method="GET",
+        version="v4",
+        response_type=CONTENT_TYPES[name],
+    )
+    return require_https_url(url, what=f"signed URL for {name}")
+
+
+def prepare_local_artifacts(
     directory: Path,
     *,
     ipa_path: Path,
@@ -225,6 +286,7 @@ def prepare_artifacts(
         bundle_version=build_number,
         title=title,
     )
+    write_qr(directory / QR_NAME, page_url)
     write_install_page(
         directory / PAGE_NAME,
         title=title,
@@ -232,9 +294,66 @@ def prepare_artifacts(
         sha=sha,
         build_number=build_number,
         install_href=install_url(manifest_url),
-        qr_src=QR_NAME,
+        qr_src=qr_data_uri(directory / QR_NAME),
     )
+
+
+def publish_signed(
+    directory: Path,
+    *,
+    ipa_path: Path,
+    title: str,
+    note: str,
+    sha: str,
+    build_number: str,
+    bundle_id: str,
+    bucket: str,
+    prefix: str,
+    expires_at: datetime,
+) -> str:
+    directory.mkdir(parents=True, exist_ok=True)
+    target_ipa = directory / IPA_NAME
+    if ipa_path.resolve() != target_ipa.resolve():
+        target_ipa.write_bytes(ipa_path.read_bytes())
+    upload_private(bucket, prefix, directory, (IPA_NAME,))
+    ipa_url = sign_object(bucket, prefix, IPA_NAME, expires_at)
+
+    write_manifest(
+        directory / MANIFEST_NAME,
+        ipa_url=ipa_url,
+        bundle_id=bundle_id,
+        bundle_version=build_number,
+        title=title,
+    )
+    upload_private(bucket, prefix, directory, (MANIFEST_NAME,))
+    manifest_url = sign_object(bucket, prefix, MANIFEST_NAME, expires_at)
+
+    # The page URL is signed after upload, so the QR is generated against a
+    # placeholder and rewritten once the signed page URL exists.
+    write_qr(directory / QR_NAME, "https://storage.googleapis.com/")
+    write_install_page(
+        directory / PAGE_NAME,
+        title=title,
+        note=note,
+        sha=sha,
+        build_number=build_number,
+        install_href=install_url(manifest_url),
+        qr_src=qr_data_uri(directory / QR_NAME),
+    )
+    upload_private(bucket, prefix, directory, (PAGE_NAME, QR_NAME))
+    page_url = sign_object(bucket, prefix, PAGE_NAME, expires_at)
     write_qr(directory / QR_NAME, page_url)
+    write_install_page(
+        directory / PAGE_NAME,
+        title=title,
+        note=note,
+        sha=sha,
+        build_number=build_number,
+        install_href=install_url(manifest_url),
+        qr_src=qr_data_uri(directory / QR_NAME),
+    )
+    upload_private(bucket, prefix, directory, (PAGE_NAME, QR_NAME))
+    return sign_object(bucket, prefix, PAGE_NAME, expires_at)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -248,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bundle-id", default=BUNDLE_ID)
     parser.add_argument("--bucket", default=os.environ.get("OTA_GCS_BUCKET", ""))
     parser.add_argument("--public-base-url", default=os.environ.get("OTA_PUBLIC_BASE_URL", ""))
+    parser.add_argument("--webhook-url", default=os.environ.get("OTA_NOTIFY_WEBHOOK", ""))
     parser.add_argument("--prefix", default="")
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--run-url", default="")
@@ -259,57 +379,84 @@ def main(argv: list[str] | None = None) -> int:
         print(f"IPA not found: {args.ipa}", file=sys.stderr)
         return 2
 
+    if args.public_base_url.strip():
+        try:
+            require_https_url(args.public_base_url, what="OTA_PUBLIC_BASE_URL")
+        except ValueError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+        print(
+            "OTA_PUBLIC_BASE_URL is unused: downloads use expiring GCS signed URLs",
+            file=sys.stderr,
+        )
+
     prefix = args.prefix.strip() or new_prefix()
-    if args.upload and not args.bucket.strip() and not args.public_base_url.strip():
-        print("OTA_GCS_BUCKET must be set to upload an OTA build", file=sys.stderr)
-        return 2
-
-    base = public_base_url(args.bucket or "local", prefix, args.public_base_url)
-    page_url = f"{base}/{PAGE_NAME}"
-    manifest_url = f"{base}/{MANIFEST_NAME}"
-    ipa_url = f"{base}/{IPA_NAME}"
-    qr_url = f"{base}/{QR_NAME}"
-
-    prepare_artifacts(
-        args.out,
-        ipa_path=args.ipa,
-        title=args.title,
-        note=args.note,
-        sha=args.sha,
-        build_number=args.build_number,
-        bundle_id=args.bundle_id,
-        page_url=page_url,
-        manifest_url=manifest_url,
-        ipa_url=ipa_url,
-    )
+    expires_at = datetime.now(timezone.utc) + SIGNED_URL_TTL
+    expires_label = expires_at.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
     if args.upload:
-        upload_directory(args.bucket, prefix, args.out)
+        if not args.bucket.strip():
+            print("OTA_GCS_BUCKET must be set to upload an OTA build", file=sys.stderr)
+            return 2
+        if not args.webhook_url.strip():
+            print("OTA_NOTIFY_WEBHOOK must be set to deliver the install link privately", file=sys.stderr)
+            return 2
+        try:
+            require_https_url(args.webhook_url, what="OTA_NOTIFY_WEBHOOK")
+        except ValueError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+        page_url = publish_signed(
+            args.out,
+            ipa_path=args.ipa,
+            title=args.title,
+            note=args.note,
+            sha=args.sha,
+            build_number=args.build_number,
+            bundle_id=args.bundle_id,
+            bucket=args.bucket,
+            prefix=prefix,
+            expires_at=expires_at,
+        )
+        notify_webhook(
+            args.webhook_url,
+            webhook_payload(
+                title=args.title,
+                page_url=page_url,
+                sha=args.sha,
+                note=args.note,
+                run_url=args.run_url,
+                expires_at=expires_label,
+            ),
+        )
+    else:
+        page_url = f"https://example.test/{prefix}/{PAGE_NAME}"
+        prepare_local_artifacts(
+            args.out,
+            ipa_path=args.ipa,
+            title=args.title,
+            note=args.note,
+            sha=args.sha,
+            build_number=args.build_number,
+            bundle_id=args.bundle_id,
+            page_url=page_url,
+            manifest_url=f"https://example.test/{prefix}/{MANIFEST_NAME}",
+            ipa_url=f"https://example.test/{prefix}/{IPA_NAME}",
+        )
 
-    markdown = comment_markdown(
+    markdown = public_status_markdown(
         title=args.title,
-        page_url=page_url,
-        qr_url=qr_url,
         sha=args.sha,
         note=args.note,
         run_url=args.run_url,
+        expires_at=expires_label,
     )
     if args.comment_file:
         args.comment_file.write_text(markdown, encoding="utf-8")
     if args.summary_file:
         args.summary_file.write_text(markdown, encoding="utf-8")
 
-    print(
-        json.dumps(
-            {
-                "prefix": prefix,
-                "page_url": page_url,
-                "manifest_url": manifest_url,
-                "ipa_url": ipa_url,
-                "qr_url": qr_url,
-            }
-        )
-    )
+    print(json.dumps({"prefix": prefix, "expires_at": expires_label, "delivered": "webhook" if args.upload else "local"}))
     return 0
 
 

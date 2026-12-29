@@ -53,6 +53,8 @@ class OtaRequestTests(unittest.TestCase):
             ota_request.classify_ref("main; rm -rf /")
         with self.assertRaises(ValueError):
             ota_request.classify_ref("../etc/passwd")
+        with self.assertRaises(ValueError):
+            ota_request.classify_ref("refs/pull/1/head")
 
     def test_write_permission_is_required(self):
         self.assertTrue(ota_request.permission_allows_ota("admin"))
@@ -130,8 +132,24 @@ class OtaPublishTests(unittest.TestCase):
         prefix = ota_publish.new_prefix()
         self.assertTrue(prefix.startswith("ota/"))
         self.assertGreaterEqual(len(prefix), 20)
-        url = ota_publish.public_base_url("kria-ota", prefix)
-        self.assertEqual(url, f"https://storage.googleapis.com/kria-ota/{prefix}")
+        self.assertEqual(
+            ota_publish.require_https_url("https://hooks.example.test/ota", what="webhook"),
+            "https://hooks.example.test/ota",
+        )
+        with self.assertRaises(ValueError):
+            ota_publish.require_https_url("http://storage.googleapis.com/kria-ota", what="url")
+
+    def test_public_status_omits_the_install_url(self):
+        markdown = ota_publish.public_status_markdown(
+            title="OTA b3a59d8",
+            sha="b3a59d8",
+            note="",
+            run_url="https://github.com/Kria-AI/kria/actions/runs/1",
+            expires_at="2026-12-30T11:00:00Z",
+        )
+        self.assertNotIn("storage.googleapis.com", markdown)
+        self.assertNotIn("itms-services://", markdown)
+        self.assertIn("private notify webhook", markdown)
 
     def test_prepare_artifacts_writes_ipa_manifest_page_and_qr(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,7 +159,7 @@ class OtaPublishTests(unittest.TestCase):
             out = root / "out"
             with mock.patch.object(ota_publish, "write_qr") as write_qr:
                 write_qr.side_effect = lambda path, url: path.write_bytes(b"png")
-                ota_publish.prepare_artifacts(
+                ota_publish.prepare_local_artifacts(
                     out,
                     ipa_path=ipa,
                     title="OTA b3a59d8",
@@ -157,6 +175,7 @@ class OtaPublishTests(unittest.TestCase):
             self.assertTrue((out / "manifest.plist").is_file())
             self.assertTrue((out / "index.html").is_file())
             self.assertTrue((out / "qr.png").is_file())
+            self.assertIn("data:image/png;base64,", (out / "index.html").read_text())
 
 
 class OtaWorkflowPolicyTests(unittest.TestCase):
@@ -175,9 +194,14 @@ class OtaWorkflowPolicyTests(unittest.TestCase):
         self.assertIn("check-permission", self.workflow)
         self.assertIn("refuse fork pull requests", self.workflow)
         self.assertIn("runs-on: macos-15", self.workflow)
-        self.assertIn("maxim-lobanov/setup-xcode@v1", self.workflow)
+        self.assertIn("maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90", self.workflow)
         self.assertIn("ios-build-v2-", self.workflow)
         self.assertIn('dry_run=true', self.workflow)
+        self.assertNotIn("cancel-in-progress: true\n\njobs:", self.workflow)
+        self.assertIn("environment: ota-build", self.workflow)
+        self.assertIn(".ota-tooling/scripts/ios/archive-ota.sh", self.workflow)
+        self.assertIn("refs/heads/${value}", self.workflow)
+        self.assertIn("if: always()", self.workflow)
 
     def test_workflow_does_not_touch_testflight(self):
         self.assertNotIn("ota-build", self.testflight)
@@ -207,11 +231,17 @@ class OtaWorkflowPolicyTests(unittest.TestCase):
             "ios_adhoc_provisioning_profile_base64",
             "ota_gcs_bucket",
             "google_service_account_json",
+            "ota_notify_webhook",
             "vpn & device management",
             "device not in profile",
             "expired profile",
+            "signed https urls",
+            "24 hours",
         ):
             self.assertIn(needle, lowered)
+        self.assertIn("do not grant `allusers`", lowered)
+        publish = (SCRIPTS / "ota_publish.py").read_text()
+        self.assertNotIn("make_public", publish)
 
 
 if __name__ == "__main__":

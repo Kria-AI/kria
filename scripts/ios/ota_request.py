@@ -48,6 +48,8 @@ def classify_ref(ref: str) -> tuple[str, str]:
         return "pr", value
     if SHA.fullmatch(value):
         return "sha", value.lower()
+    if value.startswith("refs/") or value.startswith("pull/"):
+        raise ValueError("ref must be a branch name, SHA, or PR number, not a raw git ref")
     if BRANCH.fullmatch(value) and ".." not in value and not value.startswith("/"):
         return "branch", value
     raise ValueError(f"ref is not a branch, SHA, or PR number: {ref!r}")
@@ -61,8 +63,8 @@ def format_missing_secrets(missing: list[str]) -> str:
     names = ", ".join(missing)
     return (
         "OTA signing or hosting secrets are missing: "
-        f"{names}. Add them as repository secrets or on the ota-build "
-        "environment, then re-run. See docs/OTA_BUILDS.md."
+        f"{names}. Add them on the ota-build environment, then re-run. "
+        "See docs/OTA_BUILDS.md."
     )
 
 

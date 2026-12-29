@@ -46,12 +46,14 @@ fi
 [[ "$KRIA_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || die "KRIA_BUILD_NUMBER must be a positive integer"
 [[ "$KRIA_OTA_DISPLAY_NAME" =~ ^OTA\  ]] || die "KRIA_OTA_DISPLAY_NAME must start with 'OTA '"
 
-repo_root="$(git rev-parse --show-toplevel)"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_root="${KRIA_SOURCE_ROOT:-$(git rev-parse --show-toplevel)}"
 ios_root="$repo_root/src/apps/ios"
 archive_path="${KRIA_ARCHIVE_PATH:-$repo_root/build/Kria-ota.xcarchive}"
 export_path="${KRIA_EXPORT_PATH:-$repo_root/build/ota-export}"
 derived_data="${KRIA_DERIVED_DATA_PATH:-$ios_root/.derived-data}"
 info_plist="$ios_root/Kria/Support/Info.plist"
+export_template="$script_dir/ota-export-options.plist"
 export_options="$(mktemp "${TMPDIR:-/tmp}/kria-ota-export-options.XXXXXX.plist")"
 original_display_name=""
 
@@ -68,8 +70,9 @@ command -v xcodebuild >/dev/null 2>&1 || die "xcodebuild is required"
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
 
 if [[ "$DRY_RUN" != "1" ]]; then
+  [[ -f "$export_template" ]] || die "OTA export options are missing next to archive-ota.sh"
   python3 - \
-    "$repo_root/scripts/ios/ota-export-options.plist" \
+    "$export_template" \
     "$export_options" \
     "$KRIA_DEVELOPMENT_TEAM" \
     "$KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER" <<'PY'

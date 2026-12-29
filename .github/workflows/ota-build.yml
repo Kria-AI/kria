@@ -32,12 +32,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
-  issues: write
-
-concurrency:
-  group: ota-build-${{ github.event.issue.number || inputs.ref || github.run_id }}
-  cancel-in-progress: true
 
 jobs:
   authorize:
@@ -51,6 +45,9 @@ jobs:
       )
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       allowed: ${{ steps.gate.outputs.allowed }}
       sha: ${{ steps.gate.outputs.sha }}
@@ -58,6 +55,7 @@ jobs:
       pr_number: ${{ steps.gate.outputs.pr_number }}
       note: ${{ steps.gate.outputs.note }}
       dry_run: ${{ steps.gate.outputs.dry_run }}
+      tooling_ref: ${{ steps.gate.outputs.tooling_ref }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,6 +75,7 @@ jobs:
           COMMENT_USER: ${{ github.event.comment.user.login }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
           allowed=false
@@ -84,6 +83,7 @@ jobs:
           pr_number=""
           note=""
           dry_run=false
+          tooling_ref="$WORKFLOW_SHA"
 
           resolve_pr() {
             local number="$1"
@@ -99,12 +99,34 @@ jobs:
             pr_number="$number"
           }
 
+          sha_is_reachable() {
+            local candidate="$1"
+            git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+            if git branch -r --contains "$candidate" | grep -q .; then
+              return 0
+            fi
+            local prs
+            prs="$(gh api "repos/$REPO/pulls?state=open&per_page=100")"
+            printf '%s' "$prs" | python3 -c '
+          import json, sys
+          sha = sys.argv[1]
+          repo = sys.argv[2]
+          for item in json.load(sys.stdin):
+              head = item.get("head") or {}
+              head_repo = (head.get("repo") or {}).get("full_name") or ""
+              if head.get("sha") == sha and head_repo == repo:
+                  raise SystemExit(0)
+          raise SystemExit(1)
+          ' "$candidate" "$REPO"
+          }
+
           if [ "$EVENT_NAME" = "pull_request" ]; then
             # Prove the archive step on OTA workflow changes. Signing and
             # hosting stay off; this path never reads repository secrets.
             sha="$PR_HEAD_SHA"
             dry_run=true
             allowed=true
+            tooling_ref="$PR_HEAD_SHA"
           elif [ "$EVENT_NAME" = "issue_comment" ]; then
             parsed="$(python3 scripts/ios/ota_request.py parse-comment "$COMMENT_BODY" || true)"
             if ! printf '%s' "$parsed" | python3 -c 'import json,sys; raise SystemExit(0 if json.load(sys.stdin).get("ota") else 1)'; then
@@ -136,10 +158,14 @@ jobs:
                   git fetch --no-tags origin "$value"
                   sha="$(git rev-parse --verify "${value}^{commit}")"
                 fi
+                if ! sha_is_reachable "$sha"; then
+                  echo "::error::SHA $sha is not reachable from a branch or same-repo pull request"
+                  exit 1
+                fi
                 ;;
               branch)
-                git fetch --no-tags origin "$value"
-                sha="$(git rev-parse --verify "FETCH_HEAD^{commit}")"
+                git fetch --no-tags origin "refs/heads/${value}:refs/remotes/origin/ota-target"
+                sha="$(git rev-parse --verify "refs/remotes/origin/ota-target^{commit}")"
                 ;;
             esac
             allowed=true
@@ -152,6 +178,7 @@ jobs:
             echo "short_sha=$short_sha"
             echo "pr_number=$pr_number"
             echo "dry_run=$dry_run"
+            echo "tooling_ref=$tooling_ref"
           } >> "$GITHUB_OUTPUT"
           {
             echo "note<<EOF"
@@ -159,11 +186,16 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-  build:
+  dry-run:
     needs: authorize
-    if: needs.authorize.outputs.allowed == 'true'
+    if: needs.authorize.outputs.allowed == 'true' && needs.authorize.outputs.dry_run == 'true'
     runs-on: macos-15
     timeout-minutes: 90
+    concurrency:
+      group: ota-build-dry-${{ needs.authorize.outputs.sha }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -171,35 +203,16 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Fail fast when signing or hosting secrets are missing
-        if: needs.authorize.outputs.dry_run != 'true'
-        env:
-          KRIA_DEVELOPMENT_TEAM: ${{ vars.KRIA_DEVELOPMENT_TEAM }}
-          KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER: ${{ vars.KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER }}
-          KRIA_GOOGLE_CLIENT_ID: ${{ vars.KRIA_GOOGLE_CLIENT_ID }}
-          KRIA_GOOGLE_REDIRECT_SCHEME: ${{ vars.KRIA_GOOGLE_REDIRECT_SCHEME }}
-          OTA_GCS_BUCKET: ${{ vars.OTA_GCS_BUCKET }}
-          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
-          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
-          IOS_ADHOC_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_ADHOC_PROVISIONING_PROFILE_BASE64 }}
-          SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.SIGNING_KEYCHAIN_PASSWORD }}
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-        run: |
-          set -euo pipefail
-          python3 scripts/ios/ota_request.py missing-secrets \
-            KRIA_DEVELOPMENT_TEAM \
-            KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER \
-            KRIA_GOOGLE_CLIENT_ID \
-            KRIA_GOOGLE_REDIRECT_SCHEME \
-            OTA_GCS_BUCKET \
-            IOS_DISTRIBUTION_CERTIFICATE_BASE64 \
-            IOS_DISTRIBUTION_CERTIFICATE_PASSWORD \
-            IOS_ADHOC_PROVISIONING_PROFILE_BASE64 \
-            SIGNING_KEYCHAIN_PASSWORD \
-            GOOGLE_SERVICE_ACCOUNT_JSON
+      - name: Check out OTA tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.tooling_ref }}
+          fetch-depth: 1
+          persist-credentials: false
+          path: .ota-tooling
 
       - name: Configure Xcode
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
           xcode-version: latest-stable
 
@@ -220,7 +233,122 @@ jobs:
           echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       - name: Restore Xcode build data
-        id: build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            src/apps/ios/.derived-data/Build
+            src/apps/ios/.derived-data/SourcePackages
+            src/apps/ios/.derived-data/ModuleCache.noindex
+            src/apps/ios/.derived-data/SDKStatCaches.noindex
+            src/apps/ios/.derived-data/CompilationCache.noindex
+          key: ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-${{ github.sha }}
+          restore-keys: |
+            ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
+
+      - name: Choose OTA build number
+        id: build-number
+        run: echo "value=$((GITHUB_RUN_NUMBER + 200000))" >> "$GITHUB_OUTPUT"
+
+      - name: Archive unsigned OTA build
+        env:
+          KRIA_OTA_DRY_RUN: "1"
+          KRIA_SOURCE_ROOT: ${{ github.workspace }}
+          KRIA_MARKETING_VERSION: 0.1.0
+          KRIA_BUILD_NUMBER: ${{ steps.build-number.outputs.value }}
+          KRIA_OTA_DISPLAY_NAME: OTA ${{ needs.authorize.outputs.short_sha }}
+          KRIA_ARCHIVE_PATH: ${{ runner.temp }}/Kria-ota.xcarchive
+          KRIA_EXPORT_PATH: ${{ runner.temp }}/ota-export
+          KRIA_DERIVED_DATA_PATH: ${{ github.workspace }}/src/apps/ios/.derived-data
+        run: |
+          set -euo pipefail
+          bash .ota-tooling/scripts/ios/archive-ota.sh | tee "$RUNNER_TEMP/kria-ota-archive.log"
+          grep -q '^KRIA_OTA_DRY_RUN=1$' "$RUNNER_TEMP/kria-ota-archive.log"
+          {
+            echo "## OTA dry-run"
+            echo
+            echo "Unsigned archive succeeded for \`${{ needs.authorize.outputs.sha }}\`."
+            echo "Signing and hosting were skipped."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: authorize
+    if: needs.authorize.outputs.allowed == 'true' && needs.authorize.outputs.dry_run != 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    environment: ota-build
+    concurrency:
+      group: ota-build-${{ needs.authorize.outputs.sha }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    outputs:
+      comment_ready: ${{ steps.publish.outputs.comment_ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out OTA tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.tooling_ref }}
+          fetch-depth: 1
+          persist-credentials: false
+          path: .ota-tooling
+
+      - name: Fail fast when signing or hosting secrets are missing
+        env:
+          KRIA_DEVELOPMENT_TEAM: ${{ vars.KRIA_DEVELOPMENT_TEAM }}
+          KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER: ${{ vars.KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER }}
+          KRIA_GOOGLE_CLIENT_ID: ${{ vars.KRIA_GOOGLE_CLIENT_ID }}
+          KRIA_GOOGLE_REDIRECT_SCHEME: ${{ vars.KRIA_GOOGLE_REDIRECT_SCHEME }}
+          OTA_GCS_BUCKET: ${{ vars.OTA_GCS_BUCKET }}
+          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_ADHOC_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_ADHOC_PROVISIONING_PROFILE_BASE64 }}
+          SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.SIGNING_KEYCHAIN_PASSWORD }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          OTA_NOTIFY_WEBHOOK: ${{ secrets.OTA_NOTIFY_WEBHOOK }}
+        run: |
+          set -euo pipefail
+          python3 .ota-tooling/scripts/ios/ota_request.py missing-secrets \
+            KRIA_DEVELOPMENT_TEAM \
+            KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER \
+            KRIA_GOOGLE_CLIENT_ID \
+            KRIA_GOOGLE_REDIRECT_SCHEME \
+            OTA_GCS_BUCKET \
+            IOS_DISTRIBUTION_CERTIFICATE_BASE64 \
+            IOS_DISTRIBUTION_CERTIFICATE_PASSWORD \
+            IOS_ADHOC_PROVISIONING_PROFILE_BASE64 \
+            SIGNING_KEYCHAIN_PASSWORD \
+            GOOGLE_SERVICE_ACCOUNT_JSON \
+            OTA_NOTIFY_WEBHOOK
+
+      - name: Configure Xcode
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Identify Xcode cache
+        id: xcode-cache
+        run: |
+          echo "image=${ImageVersion:?Hosted runner image version is required for SDK caches}" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$({ xcode-select -p; xcodebuild -version; } | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Hash Xcode cache inputs
+        id: xcode-inputs
+        run: |
+          git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
+          test -s "$RUNNER_TEMP/xcode-inputs" || { echo "No Xcode cache inputs found" >&2; exit 1; }
+          echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Xcode build data
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -235,7 +363,6 @@ jobs:
             ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
 
       - name: Install ad-hoc signing assets
-        if: needs.authorize.outputs.dry_run != 'true'
         env:
           IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
           IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
@@ -264,7 +391,8 @@ jobs:
 
       - name: Archive OTA build
         env:
-          KRIA_OTA_DRY_RUN: ${{ needs.authorize.outputs.dry_run == 'true' && '1' || '0' }}
+          KRIA_OTA_DRY_RUN: "0"
+          KRIA_SOURCE_ROOT: ${{ github.workspace }}
           KRIA_DEVELOPMENT_TEAM: ${{ vars.KRIA_DEVELOPMENT_TEAM }}
           KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER: ${{ vars.KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER }}
           KRIA_GOOGLE_CLIENT_ID: ${{ vars.KRIA_GOOGLE_CLIENT_ID }}
@@ -277,27 +405,18 @@ jobs:
           KRIA_DERIVED_DATA_PATH: ${{ github.workspace }}/src/apps/ios/.derived-data
         run: |
           set -euo pipefail
-          bash scripts/ios/archive-ota.sh | tee "$RUNNER_TEMP/kria-ota-archive.log"
-          if [ "${KRIA_OTA_DRY_RUN}" = "1" ]; then
-            grep -q '^KRIA_OTA_DRY_RUN=1$' "$RUNNER_TEMP/kria-ota-archive.log"
-            {
-              echo "## OTA dry-run"
-              echo
-              echo "Unsigned archive succeeded for \`${{ needs.authorize.outputs.sha }}\`."
-              echo "Signing and hosting were skipped."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          bash .ota-tooling/scripts/ios/archive-ota.sh | tee "$RUNNER_TEMP/kria-ota-archive.log"
           ipa_path="$(sed -n 's/^KRIA_IPA_PATH=//p' "$RUNNER_TEMP/kria-ota-archive.log")"
           [ -n "$ipa_path" ] || { echo '::error::archive did not return an IPA path'; exit 1; }
           echo "KRIA_IPA_PATH=$ipa_path" >> "$GITHUB_ENV"
 
       - name: Publish install page
-        if: needs.authorize.outputs.dry_run != 'true'
+        id: publish
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           OTA_GCS_BUCKET: ${{ vars.OTA_GCS_BUCKET }}
           OTA_PUBLIC_BASE_URL: ${{ vars.OTA_PUBLIC_BASE_URL }}
+          OTA_NOTIFY_WEBHOOK: ${{ secrets.OTA_NOTIFY_WEBHOOK }}
           NOTE: ${{ needs.authorize.outputs.note }}
           SHA: ${{ needs.authorize.outputs.sha }}
           SHORT_SHA: ${{ needs.authorize.outputs.short_sha }}
@@ -305,11 +424,12 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet 'qrcode[pil]' google-cloud-storage
+          python3 -m venv "$RUNNER_TEMP/ota-venv"
+          "$RUNNER_TEMP/ota-venv/bin/pip" install --quiet 'qrcode[pil]' google-cloud-storage
           credentials="$RUNNER_TEMP/ota-gcs.json"
           printf '%s' "$GOOGLE_SERVICE_ACCOUNT_JSON" > "$credentials"
           export GOOGLE_APPLICATION_CREDENTIALS="$credentials"
-          python3 scripts/ios/ota_publish.py \
+          "$RUNNER_TEMP/ota-venv/bin/python" .ota-tooling/scripts/ios/ota_publish.py \
             --ipa "$KRIA_IPA_PATH" \
             --out "$RUNNER_TEMP/ota-publish" \
             --title "OTA $SHORT_SHA" \
@@ -318,17 +438,65 @@ jobs:
             --build-number "$BUILD_NUMBER" \
             --bucket "$OTA_GCS_BUCKET" \
             --public-base-url "${OTA_PUBLIC_BASE_URL:-}" \
+            --webhook-url "$OTA_NOTIFY_WEBHOOK" \
             --upload \
             --run-url "$RUN_URL" \
             --comment-file "$RUNNER_TEMP/ota-comment.md" \
             --summary-file "$GITHUB_STEP_SUMMARY"
-          rm -f "$credentials"
+          echo "comment_ready=true" >> "$GITHUB_OUTPUT"
 
-      - name: Comment the install link on the pull request
-        if: needs.authorize.outputs.dry_run != 'true' && needs.authorize.outputs.pr_number != ''
+      - name: Remove signing material and hosting credentials
+        if: always()
+        run: |
+          set +e
+          security delete-keychain "$RUNNER_TEMP/kria-signing.keychain-db"
+          rm -f "$RUNNER_TEMP/kria-distribution.p12"
+          rm -f "$RUNNER_TEMP/kria-adhoc.mobileprovision"
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/kria-adhoc.mobileprovision"
+          rm -f "$RUNNER_TEMP/ota-gcs.json"
+          rm -rf "$RUNNER_TEMP/ota-venv"
+
+  comment:
+    needs: [authorize, build]
+    if: needs.authorize.outputs.pr_number != '' && needs.build.outputs.comment_ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.tooling_ref }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Comment that the install link was delivered privately
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
+          SHA: ${{ needs.authorize.outputs.sha }}
+          SHORT_SHA: ${{ needs.authorize.outputs.short_sha }}
+          NOTE: ${{ needs.authorize.outputs.note }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/ota-comment.md"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "scripts/ios")
+          import ota_publish
+          Path("/tmp/ota-comment.md").write_text(
+              ota_publish.public_status_markdown(
+                  title=f"OTA {os.environ['SHORT_SHA']}",
+                  sha=os.environ["SHA"],
+                  note=os.environ.get("NOTE") or "",
+                  run_url=os.environ["RUN_URL"],
+                  expires_at="24 hours after publish",
+              ),
+              encoding="utf-8",
+          )
+          PY
+          gh pr comment "$PR_NUMBER" --body-file /tmp/ota-comment.md
