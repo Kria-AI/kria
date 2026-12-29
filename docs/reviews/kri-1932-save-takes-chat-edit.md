@@ -26,6 +26,9 @@ The server could see both at that moment and said nothing.
   without the scene. This also holds when the chat cannot be read any more: the runtime is switched off, or the project was
   started over or deleted elsewhere. Every later Save asks the chat again. When no chat edit waits, the server takes the Save
   although the chat cannot be read.
+- **An edit the chat replaces is never saved over.** From the tap on, the Save remembers that one of the creator's own edits was
+  replaced, whichever read did it: its own, or one that got in while it waited to read again or for a clip still being added. It
+  then ends without a new video, and the creator has the notice and Undo.
 - **What was read belongs to one cut.** When the chat moves an open Editor to another cut of the same video, that cut starts with
   its chat edit unread, and the Editor reads and shows it right after the move. A draft of another cut never counts for the cut
   on screen.
@@ -45,6 +48,8 @@ Server, on Postgres through the phone's own requests (`tests/kria/test_save_unre
 | 6 | the creator took the clip out after reading it | saved without it |
 | 7 | the chat changed nothing; the draft is of an earlier video; the draft is the last Save's own | saved |
 | 8 | a build that does not send the field | saved as before |
+| 9 | the clip is being placed at that very moment, its draft not committed yet | the Save waits for it, then 409, nothing stored |
+| 10 | the Save is being stored while the clip is placed | the clip waits, and lands on the new video |
 
 Phone, with a scripted server that keeps the same rules (`KriaTests/UnreadChatEditSaveTests`). "Old" is what the app did before
 this change in the same test:
@@ -70,6 +75,9 @@ this change in the same test:
 | 19 | and the read of that cut's edit does not get through | refused once, read, saved with the scene | saved without the scene |
 | 20 | after a draft of another cut arrived while text was being typed | it does not count for this cut: its own scene is not left out | saved without the scene |
 | 21 | and only the read after the refusal shows that the chat is on another cut | nothing is saved; the other cut is shown with its scene and the creator's title, and the next Save has both | the other cut saved without its scene |
+| 22 | and its first read fails, and another read replaces one of the creator's edits before the next try | not saved over their head, as 12 | the video with the chat's edit, over the creator's |
+| 23 | while a clip is still being added, and the chat's edit replaces one of the creator's meanwhile | the same, before any request | as 22 |
+| 24 | again after 12, 22 or 23, with or without Undo; or for the first time after the notice | saved as the creator sees it, in one request | saved |
 
 16 to 18 came with the review of the PR. After a refusal, its first version sent the Save once more without the field when the
 chat was switched off, and the server takes that for an old app.
@@ -77,6 +85,10 @@ chat was switched off, and the server takes that for an old app.
 19 to 21 came with its second review. The Editor noted the draft that moved it to another cut as read before it had used the
 chat's edit in it. 20 was right in the PR already; its test keeps it so. Each of the
 four tests runs twice: for another cut, and for another item whose cut has the same name.
+
+22 to 24 came with its third review. The Save looked only at what its own read had replaced. While it waits to read again nothing
+keeps other reads out, and after one of those its own read finds nothing new. 9 and 10 of the server's table were asked for there
+too: the locks were already right, and no test had raced them.
 
 The whole journey, real chat and Editor with a scripted server:
 `PlacedSceneOpenUITests.testASaveBeforeTheSceneIsReadStillHasIt`. The Editor opens with no connection for the chat's edit. The

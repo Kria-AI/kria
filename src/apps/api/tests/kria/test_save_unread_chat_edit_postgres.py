@@ -20,12 +20,23 @@ Failure list, written before the code:
 7. A project whose chat changed nothing, or whose draft belongs to an earlier video, is refused:
    nobody could save.
 8. A build from before this change names no draft: it saves as it did.
+9. The clip is being placed at that very moment, its draft not committed yet: the Save sees no
+   newer draft and goes through, and the clip stays behind on the video before it.
+10. The other way round: the Save is being stored while the clip is placed, on the video that is
+    about to be replaced.
 """
 
 from __future__ import annotations
 
-import pytest
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
 
+import pytest
+from sqlalchemy import text
+
+from app.database import sync_session
 from tests.fixtures.fake_fal import fake_clip
 from tests.kria import cutaway_chain
 from tests.kria import effect_group_chain as phone
@@ -73,6 +84,12 @@ def _save(world, seen, **lanes):  # noqa: ANN001, ANN003, ANN202
     return phone.save(
         world, **{"editor_state_version": 2, "text_elements": [TITLE], **named, **lanes}
     )
+
+
+def _save_with(world, draft: dict[str, Any]) -> Any:  # noqa: ANN001
+    """The Save after the phone has read ``draft``: the chat's cards and the creator's title."""
+    cards = draft["snapshot"]["editor_payload"]["media_overlays"]
+    return _save(world, draft["draft_revision"], media_overlays=cards)
 
 
 def _clip(world) -> str:  # noqa: ANN001
@@ -185,3 +202,99 @@ def test_8_a_build_from_before_saves_as_it_did(world):  # noqa: ANN001
     assert _save(world, OLD).status_code == 200
     assert _video(world) == ([], [TITLE["text"]]), "the loss this change is about"
     assert _exported(world, card) == []
+
+
+def _waits_for_a_lock() -> bool:
+    with sync_session() as db:
+        return bool(
+            db.scalar(
+                text(
+                    "select count(*) from pg_stat_activity"
+                    " where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0"
+                )
+            )
+        )
+
+
+class _Meanwhile:
+    """Runs ``work`` in a thread, and comes back once Postgres makes it wait for the caller."""
+
+    def __init__(self, work: Callable[[], Any]) -> None:
+        self.work, self.answer, self.error = work, None, None
+        self.thread: threading.Thread | None = None
+        self.waited = False
+
+    def _run(self) -> None:
+        try:
+            self.answer = self.work()
+        except BaseException as exc:  # noqa: BLE001 - told to the test in `result`
+            self.error = exc
+
+    def start(self) -> None:
+        if self.thread is not None:
+            return
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and self.thread.is_alive() and not self.waited:
+            self.waited = _waits_for_a_lock()
+            time.sleep(0.02)
+
+    def result(self) -> Any:
+        assert self.thread is not None, "never started"
+        self.thread.join(60)
+        assert not self.thread.is_alive(), "still waiting for a lock"
+        if self.error is not None:
+            raise self.error
+        return self.answer
+
+
+def test_9_a_save_waits_for_a_clip_that_is_being_placed(world, monkeypatch):  # noqa: ANN001
+    from app.services import scene_placement  # noqa: PLC0415
+
+    seen, before = phone.read(world)["draft_revision"], phone.variant(world)
+    save = _Meanwhile(lambda: _save(world, seen))
+    write = scene_placement._write
+
+    def placed_but_not_committed(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        write(*args, **kwargs)
+        save.start()
+
+    monkeypatch.setattr(scene_placement, "_write", placed_but_not_committed)
+    card = _clip(world)
+    assert save.waited, "the Save was not there while the clip was being placed"
+    answer = save.result()
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["detail"] == {"code": "chat_edit_unread"}
+    assert phone.variant(world) == before, "nothing of the Save is stored"
+
+    assert _save_with(world, phone.read(world)).status_code == 200
+    assert _video(world) == ([card], [TITLE["text"]])
+
+
+def test_10_a_clip_placed_during_a_save_lands_on_the_new_video(world, monkeypatch):  # noqa: ANN001
+    from app.routes import plan_items  # noqa: PLC0415
+
+    seen = phone.read(world)["draft_revision"]
+    cutaway = world.tap(world.quote())["cutaway_id"]
+    world.work()
+    assert world.cards() == [], "the clip is made and not placed yet"
+    place = _Meanwhile(lambda: world.ok(f"/{cutaway}/poll"))
+    refuse = plan_items._refuse_unread_chat_edit
+
+    async def checked_but_not_stored(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        await refuse(*args, **kwargs)
+        place.start()
+
+    monkeypatch.setattr(plan_items, "_refuse_unread_chat_edit", checked_but_not_stored)
+    answer = _save(world, seen)
+    assert answer.status_code == 200, answer.text
+    assert place.waited, "the clip was not being placed while the Save was stored"
+    card = place.result()["card_id"]
+    phone.posters(world)
+    draft = phone.read(world)
+    assert draft["head_current"] is True, "the clip's draft is of the new video"
+    assert card in [row["id"] for row in draft["snapshot"]["editor_payload"]["media_overlays"]]
+
+    assert _save_with(world, draft).status_code == 200
+    assert _video(world) == ([card], [TITLE["text"]])

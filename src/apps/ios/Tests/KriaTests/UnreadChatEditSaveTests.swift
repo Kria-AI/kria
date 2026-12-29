@@ -35,6 +35,11 @@ import XCTest
 /// 20. the Editor cannot take the other cut over yet (text is being typed): that draft must not count as this cut's either;
 /// 21. the Save itself finds out that the chat has moved on: nothing may be saved over an edit that nobody has seen.
 /// Each of them also for a draft of another item with the same cut name, which nothing but the item tells apart.
+/// And after its third review, for case 12 when it is not the Save's own read that replaces the creator's edit:
+/// 22. the Save waits to read again after a read that failed, and another read brings the chat's edit in: the Save's next read
+///     finds nothing new and sends the Save over the replaced edit;
+/// 23. the same while the Save waits for a clip that is still being added, before it has sent anything;
+/// 24. and it must not outlive that Save: the next tap sends the video as the creator sees it, replaced edit or not.
 @MainActor
 final class UnreadChatEditSaveTests: XCTestCase {
     private static let jobID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
@@ -292,29 +297,114 @@ final class UnreadChatEditSaveTests: XCTestCase {
         await assertSaved(session, server)
     }
 
+    /// The same card moved by the creator and by the chat; and a clip the creator cut shorter, which the editor never mixes
+    /// with another's timed edits.
+    private func openedWithAnEditTheChatReplaces(trims: Bool) async -> (NativeEditorSession, Server, edited: () -> Bool) {
+        let server = Server(cards: [Server.card("own", start: 0)])
+        let session = await open(server)
+        let edited = { trims ? session.document.clips.first?.durationS == 5 : session.document.mediaOverlays.first?.startS == 1 }
+        if trims { session.setClipTiming(clipID: "s1", durationS: 5) } else { session.setMediaOverlayTiming(id: "own", startS: 1, endS: 3) }
+        XCTAssertTrue(edited())
+        server.chatSets([Server.card("own", start: 3)])
+        return (session, server, edited)
+    }
+
+    /// The Save stopped without a new video, and the creator sees what the chat replaced.
+    private func assertWaitsForTheCreator(_ session: NativeEditorSession, _ server: Server, edited: () -> Bool, _ message: String = "",
+                                          file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(server.generation, 1, "nothing is saved until the creator has seen it. \(message)", file: file, line: line)
+        XCTAssertEqual(session.saveState, .idle, message, file: file, line: line)
+        XCTAssertTrue(session.hasUnsavedChanges, message, file: file, line: line)
+        XCTAssertEqual(session.document.mediaOverlays.first?.startS, 3, message, file: file, line: line)
+        XCTAssertFalse(edited(), message, file: file, line: line)
+        XCTAssertEqual(session.convergeNotice, String(localized: "Updated to the latest version. Some of your edits were replaced. Undo to restore them."),
+                       message, file: file, line: line)
+    }
+
     // 12
     func testAnEditTheChatReplacesIsNotSavedOverTheCreatorsHead() async {
-        // The same card moved by both; and a clip cut shorter, which the editor never mixes with another's timed edits.
         for trims in [false, true] {
-            let server = Server(cards: [Server.card("own", start: 0)])
-            let session = await open(server)
-            let edited = { trims ? session.document.clips.first?.durationS == 5 : session.document.mediaOverlays.first?.startS == 1 }
-            if trims { session.setClipTiming(clipID: "s1", durationS: 5) } else { session.setMediaOverlayTiming(id: "own", startS: 1, endS: 3) }
-            XCTAssertTrue(edited())
-            server.chatSets([Server.card("own", start: 3)])
+            let (session, server, edited) = await openedWithAnEditTheChatReplaces(trims: trims)
             await session.save()
-            XCTAssertEqual(server.generation, 1, "nothing is saved until the creator has seen it")
-            XCTAssertEqual(session.saveState, .idle)
-            XCTAssertTrue(session.hasUnsavedChanges)
-            XCTAssertEqual(session.document.mediaOverlays.first?.startS, 3)
-            XCTAssertFalse(edited())
-            XCTAssertEqual(session.convergeNotice, String(localized: "Updated to the latest version. Some of your edits were replaced. Undo to restore them."))
+            assertWaitsForTheCreator(session, server, edited: edited)
             session.undo()
             XCTAssertTrue(edited(), "the creator's edit is one Undo away")
             await session.save()
             XCTAssertEqual(server.generation, 2)
             XCTAssertEqual(server.commits.count, 2)
         }
+    }
+
+    // 22, 24
+    func testAnEditAnotherReadReplacesWhileTheSaveWaitsIsNotSavedOver() async {
+        for trims in [false, true] {
+            for undone in [false, true] {
+                let what = "a clip cut shorter: \(trims), undone: \(undone)"
+                let (session, server, edited) = await openedWithAnEditTheChatReplaces(trims: trims)
+                session.refreshRetryDelays = [.milliseconds(500), .milliseconds(60)]
+                server.api.draftError = .offline
+                let reads = server.api.draftCallCount
+                let saving = Task { await session.save() }
+                let waits = await settle { server.api.draftCallCount > reads && !server.commits.isEmpty }
+                XCTAssertTrue(waits, what)
+                server.api.draftError = nil
+                await session.synchronizePromptRevision()
+                XCTAssertFalse(edited(), "setup: the other read brought the chat's edit in, \(what)")
+                await saving.value
+                assertWaitsForTheCreator(session, server, edited: edited, what)
+                XCTAssertEqual(server.commits.count, 1, what)
+                if undone { session.undo() }
+                XCTAssertEqual(edited(), undone, what)
+                await session.save()
+                XCTAssertEqual(server.generation, 2, "the next tap saves what the creator sees, \(what)")
+                XCTAssertEqual(server.commits.count, 2, what)
+            }
+        }
+    }
+
+    // 23, 24
+    func testAnEditReplacedWhileTheSaveWaitsForAClipIsNotSavedOver() async {
+        let (session, server, edited) = await openedWithAnEditTheChatReplaces(trims: false)
+        var picked: CheckedContinuation<Void, Never>?
+        let adding = Task {
+            await session.addClip(source: { await withCheckedContinuation { picked = $0 }; throw APIError.offline })
+        }
+        let reading = await settle { picked != nil }
+        XCTAssertTrue(reading)
+        let saving = Task { await session.save() }
+        let waits = await settle { session.finishingUploadCount > 0 }
+        XCTAssertTrue(waits)
+        await session.synchronizePromptRevision()
+        XCTAssertFalse(edited(), "setup: the chat's edit came in")
+        picked?.resume()
+        await adding.value
+        await saving.value
+        assertWaitsForTheCreator(session, server, edited: edited)
+        XCTAssertTrue(server.commits.isEmpty)
+        await session.save()
+        XCTAssertEqual(server.generation, 2, "the next tap saves what the creator sees")
+        XCTAssertEqual(server.commits.map(\.chatDraft), [.read(2)])
+    }
+
+    // 24
+    func testAnEditReplacedBeforeSaveWasTappedDoesNotStopIt() async {
+        let (session, server, edited) = await openedWithAnEditTheChatReplaces(trims: false)
+        await session.synchronizePromptRevision()
+        XCTAssertFalse(edited())
+        await session.save()
+        XCTAssertEqual(server.generation, 2)
+        XCTAssertEqual(server.commits.count, 1)
+    }
+
+    /// A draft of an earlier video counts as read: the chat's next edit has a higher number.
+    func testADraftOfAnEarlierVideoDoesNotHideTheNextEdit() async {
+        let server = Server()
+        server.chatSets([Server.card("before")])
+        server.savedElsewhere()
+        let (session, _) = await opened(server)
+        await session.save()
+        await assertSaved(session, server)
+        XCTAssertEqual(server.commits.map(\.chatDraft), [.read(2), .read(3)])
     }
 
     // 13
