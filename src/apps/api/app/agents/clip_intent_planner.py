@@ -964,11 +964,15 @@ def says_one_thing(text: str) -> bool:
 
 
 def _names_a_photo(word: str) -> bool:
-    return word in PHOTO_NOUNS or word.removesuffix("s") in PHOTO_NOUNS
+    """A photo noun, or an inflected form of one ("photos", "fotoğrafları")."""
+    if word in PHOTO_NOUNS or word.removesuffix("s") in PHOTO_NOUNS:
+        return True
+    # ``_same_stem`` is defined below; a photo noun of four letters or more may take a suffix.
+    return any(len(noun) >= 4 and _same_stem(noun, word) for noun in PHOTO_NOUNS)
 
 
 def names_only_photos(label: str) -> bool:
-    """Every word of ``label`` is a photo noun ("photos", "still pictures", "fotoğraf")."""
+    """Every word of ``label`` is a photo noun ("photos", "still pictures", "fotoğrafları")."""
     words = _fold_words(label)
     return bool(words) and all(_names_a_photo(word) for word in words)
 

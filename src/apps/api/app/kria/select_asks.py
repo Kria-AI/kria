@@ -272,19 +272,38 @@ class NoPhotosSentences:
 
     asks: frozenset[str] = frozenset()
     others: tuple[str, ...] = ()
+    # Every saved "no photos" ask, including one that says more than one thing.
+    photo_asks: tuple[str, ...] = ()
 
     def holding(self, said: str | None) -> list[str]:
         """The sentences these words stand in."""
         words = _phrase(said)
         return [ask for ask in self.asks if words and words in ask]
 
+    def says_photos(self, said: str | None) -> bool:
+        """These words are about the photos: they name only photos, stand in a one-thing "no
+        photos" sentence, or are the photo part of a saved "no photos" ask."""
+        from app.agents.clip_intent_planner import (  # noqa: PLC0415
+            is_photo_part,
+            names_only_photos,
+        )
+
+        if not said:
+            return False
+        if names_only_photos(said) or self.holding(said):
+            return True
+        return any(is_photo_part(said, ask) for ask in self.photo_asks)
+
     def about_photos(self, attribute: str, quote: str | None) -> bool:
-        """The planner's row says the photos: its label names nothing else (and it quotes no other
-        live ask), or the label or the quote stands in such a sentence and the label (the quote,
-        with none) is its photo part.
+        """The planner's row says the photos: its label names nothing else (and a quote that is
+        the creator's own words is itself about the photos, and quotes no other live ask), or
+        the label or the quote stands in such a sentence and the label (the quote, with none)
+        is its photo part.
 
         Not enough on its own is that the row belongs to the ask or is the only one: one saved ask
         may hold two skips ("no photos, and leave out the stadium video"), and a link may be wrong.
+        A photo label with a quote about another clip ("photo" / "Fotoğraf duvarı olan çekimi
+        çıkar") is that other clip, even when the wall ask was never saved.
         """
         from app.agents.clip_intent_planner import (  # noqa: PLC0415
             is_photo_part,
@@ -292,6 +311,8 @@ class NoPhotosSentences:
         )
 
         if names_only_photos(attribute):
+            if quote and not self.says_photos(quote):
+                return False
             words = _phrase(quote)
             elsewhere = bool(words) and any(words in text for text in self.others)
             return bool(self.holding(quote)) or not elsewhere
@@ -324,11 +345,13 @@ def no_photos_sentences(
     asks += [
         messages.get(turn, "") for turn, reqs in by_turn.items() if all(map(only_video_ask, reqs))
     ]
+    folded = tuple(dict.fromkeys(phrase for text in asks if (phrase := _phrase(text)) != ""))
     return NoPhotosSentences(
         asks=frozenset(_phrase(text) for text in asks if says_one_thing(text)),
         others=tuple(
             _phrase(req.text()) for req in live if req.kind == "select" and not only_video_ask(req)
         ),
+        photo_asks=folded,
     )
 
 

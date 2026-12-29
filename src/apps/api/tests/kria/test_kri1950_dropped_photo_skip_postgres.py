@@ -51,6 +51,11 @@ Asked in review of the PR (Tadic, #prs, 2026-12-29), written before their fix:
 17. The fix for 15 brings the sentence back when both halves are about the photos ("Fotoğraf
     kullanma, sadece videolar olsun").
 18. The fix knows the photo words of some languages only: "Keine Bilder verwenden" is asked about.
+Asked in the Gatekeeper review of `f49745efd` (2026-12-29), written before their fix:
+20. A label that names only photos hides a skip whose quote is about a different clip ("photo"
+    quoting "Fotoğraf duvarı olan çekimi çıkar"), when that wall ask was never saved.
+21. On a two-part ask ("Fotoğrafları kullanma, sadece videolar olsun"), a kept row labelled
+    "fotoğrafları" no longer counts as settled, so Kria asks again which clips it means.
 """
 
 from __future__ import annotations
@@ -588,4 +593,37 @@ async def test_both_halves_about_the_photos(monkeypatch, quoted, link) -> None:
     row = _row("photos", quote, link)
     reply = await _say(chat, message, _extracted({**RECORDED, "description": message}), row)
     _assert_planned_without_photos(chat, reply)
+    _assert_planned_without_photos(chat, await _say(chat, REMAKE, _extracted(fresh=True), row))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r4", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize("label", ["photo", "fotoğraf", "photos"])
+async def test_a_photo_label_whose_quote_is_another_clip_is_still_said(
+    monkeypatch, label, link
+) -> None:
+    """Failure mode 20: the wall ask was never saved, so only the quote can tell."""
+    chat = _chat(monkeypatch, STANDS)
+    row = _row(label, WALL, link)
+    _assert_said(chat, await _say(chat, WALL, _extracted(), row), label)
+
+
+TWO_PART_PHOTOS = "Fotoğrafları kullanma, sadece videolar olsun"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize(
+    "quote",
+    ["fotoğrafları", "Fotoğrafları kullanma", TWO_PART_PHOTOS],
+    ids=["label", "photo-half", "whole"],
+)
+async def test_an_inflected_photo_label_on_a_two_part_ask_is_settled(
+    monkeypatch, quote, link
+) -> None:
+    """Failure mode 21, then the remake after it."""
+    chat = _chat(monkeypatch)
+    row = _row("fotoğrafları", quote, link)
+    recorded = _extracted({**RECORDED, "description": TWO_PART_PHOTOS})
+    _assert_planned_without_photos(chat, await _say(chat, TWO_PART_PHOTOS, recorded, row))
     _assert_planned_without_photos(chat, await _say(chat, REMAKE, _extracted(fresh=True), row))
