@@ -1004,17 +1004,15 @@ def request_for_receiving_client(request: Any) -> Any:
     The pin itself stays full so a later protocol-82 read still gets the scrim.
     The returned identity digest matches the recipe this caller receives.
     """
-    from app.kria.device_render import make_device_request  # noqa: PLC0415
+    from app.kria.device_render import recipe_digest  # noqa: PLC0415
 
     recipe = recipe_without_unsupported_karaoke_scrims(request.recipe)
     if recipe is request.recipe:
         return request
-    return make_device_request(
-        job_id=request.identity.job_id,
-        variant_id=request.identity.variant_id,
-        revision=request.identity.recipe_revision,
-        recipe=recipe,
-    )
+    # Copy the pinned request so recovery and every other field stay. Only the
+    # stripped recipe and the digest that names it change.
+    identity = request.identity.model_copy(update={"recipe_digest": recipe_digest(recipe)})
+    return request.model_copy(update={"identity": identity, "recipe": recipe})
 
 
 def text_designs_update_detail(recipe: Any) -> dict | None:

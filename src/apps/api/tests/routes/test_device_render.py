@@ -2350,6 +2350,81 @@ def test_a_protocol_82_build_still_receives_the_saved_karaoke_scrim(fixture, mon
         clear_request_context()
 
 
+def _pin_repair_recovery(fixture):
+    """Mark the pinned request as an automatic source-normalize repair."""
+    from app.kria.device_render import DeviceRepairInstruction
+
+    record = device_record(fixture.job, "first")
+    recovery = DeviceRepairInstruction(attempt=1, asset_ids=["a"]).model_dump(mode="json")
+    record["status"]["request"]["recovery"] = recovery
+    save_device_record(fixture.job, "first", record)
+    fixture.request = device_status(fixture.job, "first").request
+    return recovery
+
+
+def test_a_below_82_repair_get_keeps_the_normalize_instruction(fixture, monkeypatch):
+    """Gatekeeper #2887: stripping a karaoke scrim must not drop `recovery`.
+    A protocol 55-81 phone in automatic export repair still needs the
+    normalize-source instruction, or it repeats the unrepaired export."""
+    from app.services.client_protocol import clear_request_context
+
+    monkeypatch.setattr(routes, "_owned_job", AsyncMock(return_value=fixture.job))
+    _karaoke_scrim_recipe(fixture, monkeypatch)
+    recovery = _pin_repair_recovery(fixture)
+    try:
+        response = _get(fixture, "81")
+        assert response.status_code == 200, response.text
+        delivered = response.json()["request"]
+        assert delivered["recovery"] == recovery
+        assert "scrim" not in next(
+            layer for layer in delivered["recipe"]["text_layers"] if layer["id"] == "caption-k"
+        )
+    finally:
+        clear_request_context()
+
+
+def test_a_stripped_delivery_keeps_every_non_scrim_request_field(fixture, monkeypatch):
+    """The stripped view may change only karaoke/lyric scrims and the digest."""
+    from app.services.client_protocol import clear_request_context
+    from app.services.phone_rollout import request_for_receiving_client
+
+    monkeypatch.setattr(routes, "_owned_job", AsyncMock(return_value=fixture.job))
+    _karaoke_scrim_recipe(fixture, monkeypatch)
+    _pin_repair_recovery(fixture)
+    original = device_status(fixture.job, "first").request
+    try:
+        from app.services.client_protocol import set_client_protocol
+
+        set_client_protocol(81)
+        stripped = request_for_receiving_client(original)
+        assert stripped is not original
+        before = original.model_dump(mode="json")
+        after = stripped.model_dump(mode="json")
+        assert after["recovery"] == before["recovery"]
+        assert after["identity"]["job_id"] == before["identity"]["job_id"]
+        assert after["identity"]["variant_id"] == before["identity"]["variant_id"]
+        assert after["identity"]["recipe_revision"] == before["identity"]["recipe_revision"]
+        assert after["identity"]["recipe_digest"] != before["identity"]["recipe_digest"]
+        before_recipe = before["recipe"]
+        after_recipe = after["recipe"]
+        before_layers = {layer["id"]: layer for layer in before_recipe.pop("text_layers")}
+        after_layers = {layer["id"]: layer for layer in after_recipe.pop("text_layers")}
+        assert after_recipe == before_recipe
+        assert set(after_layers) == set(before_layers)
+        for layer_id, layer in before_layers.items():
+            delivered = dict(after_layers[layer_id])
+            pinned = dict(layer)
+            if pinned.get("effect") in {"karaoke-line", "lyric-line"}:
+                pinned.pop("scrim", None)
+                delivered.pop("scrim", None)
+            assert delivered == pinned
+        assert {k: v for k, v in after.items() if k not in {"identity", "recipe"}} == {
+            k: v for k, v in before.items() if k not in {"identity", "recipe"}
+        }
+    finally:
+        clear_request_context()
+
+
 def _text_check(status="failed", visible=True, at=11.89):
     return {
         "kind": "text",
