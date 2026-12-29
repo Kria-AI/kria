@@ -271,41 +271,23 @@ class NoPhotosSentences:
     """What the creator said when asking for "no photos" (KRI-1950)."""
 
     asks: tuple[str, ...] = ()
-    # The other live "which clips" asks.
-    others: tuple[str, ...] = ()
 
     def asked(self, said: str | None) -> bool:
         """These words stand in a "no photos" ask, whatever else it says."""
         words = _phrase(said)
         return bool(words) and any(words in _phrase(ask) for ask in self.asks)
 
-    def _photos(self, label: str) -> bool:
-        from app.agents.clip_intent_planner import (  # noqa: PLC0415
-            is_the_photos_of,
-            names_only_photos,
-        )
-
-        return names_only_photos(label) or any(is_the_photos_of(label, ask) for ask in self.asks)
-
     def about_photos(self, attribute: str, quote: str | None) -> bool:
-        """The planner's row itself says the photos and nothing else.
-
-        Its label (or, with no label, what its quote leaves out) is only photo words, or repeats
-        all that a "no photos" ask leaves out. And it does not quote another live ask, unless that
-        quote says the photos too.
+        """The planner's row itself says the photos and nothing else (``says_the_photos``).
 
         Any other row is not known to be about them, and is asked about or reported. That it
         belongs to the ask, stands in it or is the only row proves nothing: one saved ask may hold
         two skips ("no photos, and leave out the stadium video"), in any language, and a link may
         be wrong.
         """
-        from app.agents.clip_intent_planner import left_out  # noqa: PLC0415
+        from app.agents.clip_intent_planner import says_the_photos  # noqa: PLC0415
 
-        words, quoted = _phrase(quote), left_out(quote or "")
-        if words and any(words in _phrase(ask) for ask in self.others):
-            if not self._photos(quoted):
-                return False
-        return self._photos(attribute or quoted)
+        return says_the_photos(attribute, quote or "", self.asks)
 
 
 def no_photos_sentences(
@@ -324,26 +306,21 @@ def no_photos_sentences(
     saved = [req for req in recorded if only_video_ask(req)]
     texts = (req.text() for req in (*saved, *live) if only_video_ask(req))
     said = (messages.get(req.source_turn_id, "") for req in saved)
-    return NoPhotosSentences(
-        asks=tuple(dict.fromkeys((*texts, *said))),
-        others=tuple(
-            req.text() for req in live if req.kind == "select" and not only_video_ask(req)
-        ),
-    )
+    return NoPhotosSentences(tuple(dict.fromkeys((*texts, *said))))
 
 
-def dropped_skips_settled_by_videos_only(
+def dropped_skips_not_settled_by_videos_only(
     rows: Iterable[DroppedExclusion],
     brief: CreativeBrief | None,
     said: NoPhotosSentences,
     *,
     newest: str,
-) -> int:
-    """KRI-1950: how many skips the planner's parser threw out a typed "no photos" ask carries out.
+) -> tuple[DroppedExclusion, ...]:
+    """KRI-1950: the skips the planner's parser threw out that no typed "no photos" ask carries out.
 
     The photos are out of the plan, so "I couldn't tell which clips you asked me to leave out" is
-    false for them. A row that does not say the photos itself is always reported. Once the ask is
-    taken back, only a row that quotes the old one is settled, not what the creator says now
+    false for the others. A row that does not say the photos itself is always reported. Once the
+    ask is taken back, only a row that quotes the old one is settled, not what the creator says now
     (``newest``) or an ask that was never saved.
     """
     live = brief.live() if brief is not None else []
@@ -356,7 +333,27 @@ def dropped_skips_settled_by_videos_only(
         old = _phrase(row.source_quote) not in _phrase(newest)
         return stands or (old and said.asked(row.source_quote))
 
-    return sum(settled(row) for row in rows)
+    return tuple(row for row in rows if not settled(row))
+
+
+def unsettled_words(
+    dropped: Iterable[DroppedExclusion], unmatched: Iterable[ResolvedClipIntent]
+) -> tuple[str, ...]:
+    """The words Kria says back for each skip it could not tie to a clip (KRI-1950).
+
+    What the row calls the clip when that stands in the creator's words, else those words. A bare
+    "photo" is no name for another clip, so a row with nothing else has none.
+    """
+    from app.agents.clip_intent_planner import names_only_photos  # noqa: PLC0415
+
+    rows = [(row.attribute, row.source_quote if row.quote_is_theirs else "") for row in dropped]
+    rows += [(intent.attribute, intent.source_quote) for intent in unmatched]
+    names = []
+    for label, quote in rows:
+        name = "" if names_only_photos(label) else label
+        named = bool(_phrase(name)) and _phrase(name) in _phrase(quote)
+        names.append(name if named else quote or name)
+    return tuple(dict.fromkeys(name for name in names if name))
 
 
 def exclusion_facts(
@@ -454,7 +451,7 @@ __all__ = [
     "SelectionAuthor",
     "chosen_clips_on",
     "chosen_video_ids",
-    "dropped_skips_settled_by_videos_only",
+    "dropped_skips_not_settled_by_videos_only",
     "exclusion_facts",
     "holds_no_photos",
     "include_photo_ask",
@@ -464,6 +461,7 @@ __all__ = [
     "selection_author",
     "skips_settled_by_videos_only",
     "states_photo_choice",
+    "unsettled_words",
     "withdrawn_photo_asks",
     "worded_selection",
 ]

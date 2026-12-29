@@ -443,8 +443,9 @@ class DroppedExclusion(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     attribute: str = ""
-    # Only when these are the creator's own words.
     source_quote: str | None = None
+    # The quote is the creator's own words, so Kria may say it back.
+    quote_is_theirs: bool = False
     requirement_id: str | None = None
 
     @field_validator("attribute", mode="before")

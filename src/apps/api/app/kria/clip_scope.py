@@ -38,7 +38,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from app.agents._schemas.creator_agent import CreativeStrategy, ResolvedCreatorManifest
 from app.agents._schemas.creator_policy import MAX_MAIN_CREATOR_SELECTED_MEDIA
@@ -220,6 +220,38 @@ def _turkish_effect(clause: str, match: re.Match[str]) -> Effect | None:
     if _TR_ONLY.search(before) or match.group("suffix").endswith(("den", "dan", "ten", "tan")):
         return "only"
     return None
+
+
+class SkippedWords(NamedTuple):
+    """The words of a skip around the one word it is about (KRI-1950)."""
+
+    # Between the skip verb and the word: "any" in "I don't want any photos".
+    before: list[str]
+    turkish_verb: str
+    behind: list[str]
+
+
+def skipped_words(words: Sequence[str], at: int) -> SkippedWords:
+    """The folded ``words`` of one clause around ``words[at]``, without the verb that skips it."""
+    from app.kria.creator_cues import _negated_strict  # noqa: PLC0415
+
+    lead, behind = " ".join(words[:at]), list(words[at + 1 :])
+    verbs = list(_EN_SKIP.finditer(lead))
+    if _EN_OUT_TAIL.search(f" {' '.join(behind)}"):
+        out = _EN_OUT_VERB.search(lead)
+        if out:
+            verbs, behind = [out], behind[1:]
+    before = lead[verbs[-1].end() :].split() if verbs else lead.split()
+    turkish = behind and (_TR_SKIP.match(behind[0]) or _negated_strict(behind[0]))
+    return SkippedWords(before, behind.pop(0) if turkish else "", behind)
+
+
+def asks_only_for_videos(clause: str) -> bool:
+    """``clause`` says "only videos" and names none ("sadece videolar olsun", KRI-1950)."""
+
+    before, video, after = loose_text(clause).partition("video")
+    only = _EN_ONLY.match(before) or _TR_ONLY.match(before)
+    return bool(video and only) and len(after.split()) < 3
 
 
 def length_asks(text: str) -> list[LengthAsk]:

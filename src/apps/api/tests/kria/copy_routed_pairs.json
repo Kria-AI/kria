@@ -5390,6 +5390,16 @@
    "app/agents/edit_copilot.py",
    "the title was only just added",
    "başlık daha yeni eklendi"
+  ],
+  [
+   "app/kria/planner.py",
+   "I left all the photos out. If you meant another clip too, tell me which one.",
+   "Bütün fotoğrafları çıkardım. Başka bir klibi de kastettiysen hangisi olduğunu söyle."
+  ],
+  [
+   "app/kria/planner.py",
+   "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.",
+   "Bütün fotoğrafları çıkardım. {names} derken neyi kastettiğinden emin olamadım; başka bir klipse hangisi olduğunu söyle."
   ]
  ],
  "retired": [

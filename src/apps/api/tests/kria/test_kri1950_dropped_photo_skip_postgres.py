@@ -165,8 +165,27 @@ def _row(attribute: str | None, quote: str, link: str | None = None, **more: Any
 
 
 def _assert_said_nothing_was_left_out(reply) -> None:  # noqa: ANN001
+    """No "no photos" stands, so the photos play and this is true."""
     assert reply.event_type == "draft_applied", reply.content
     assert "çıkarmamı istediğini anlayamadım" in reply.content, reply.content
+
+
+def _assert_named(chat, reply, *, has_name: bool = True) -> None:  # noqa: ANN001
+    """The photos are out, and Kria names the other skip in the words of its row (the last one).
+
+    ``has_name=False``: the row says only "photo" and a quote the creator never wrote.
+    """
+    assert reply.event_type == "draft_applied", reply.content
+    assert "çıkarmamı istediğini anlayamadım" not in reply.content, reply.content
+    assert not _in_edit(chat, chat.strategy)
+    if not has_name:
+        assert "Bütün fotoğrafları çıkardım. Başka bir klibi de" in reply.content, reply.content
+        return
+    said = reply.content.partition("Bütün fotoğrafları çıkardım. “")[2]
+    words, _, rest = said.partition("” derken neyi kastettiğinden emin olamadım; başka bir klipse")
+    row = chat.models.turn["clip_intent_planner"][-1]
+    own = [row["attribute"], " ".join(row["source_quote"].split())]
+    assert rest and words in own, (words, own, reply.content)
 
 
 @pytest.mark.asyncio
@@ -399,7 +418,8 @@ async def test_a_thrown_out_skip_for_other_clips_is_still_said(
     others = [{"id": "r5", "kind": "select", "description": text} for text in saved[:1]]
     stands = {**STANDS, "description": saved[1]} if saved[1:] else STANDS
     chat = _chat(monkeypatch, stands, *others)
-    _assert_said_nothing_was_left_out(await _say(chat, message, _extracted(), *rows))
+    has_name = rows[-1]["attribute"] != "photo" or rows[-1]["source_quote"] in message
+    _assert_named(chat, await _say(chat, message, _extracted(), *rows), has_name=has_name)
 
 
 @pytest.mark.asyncio
@@ -457,9 +477,7 @@ async def test_two_skips_in_the_one_message_that_saved_the_ask(monkeypatch, mess
         for text in saved
     ]
     row = _row("blurry shot", message, "r2")
-    reply = await _say(chat, message, _extracted(RECORDED, *others), row)
-    _assert_said_nothing_was_left_out(reply)
-    assert not _in_edit(chat, chat.strategy)
+    _assert_named(chat, await _say(chat, message, _extracted(RECORDED, *others), row))
 
 
 @pytest.mark.asyncio
@@ -468,10 +486,8 @@ async def test_an_unsaved_skip_beside_the_ask_is_still_said(monkeypatch, between
     """Failure mode 10, then the remake after it."""
     chat = _chat(monkeypatch)
     row = _row("blurry shot", BLURRY)
-    reply = await _say(chat, f"{ASK}{between}{BLURRY}", _extracted(RECORDED), row)
-    _assert_said_nothing_was_left_out(reply)
-    reply = await _say(chat, REMAKE, _extracted(fresh=True), row)
-    _assert_said_nothing_was_left_out(reply)
+    _assert_named(chat, await _say(chat, f"{ASK}{between}{BLURRY}", _extracted(RECORDED), row))
+    _assert_named(chat, await _say(chat, REMAKE, _extracted(fresh=True), row))
 
 
 @pytest.mark.asyncio
@@ -505,8 +521,7 @@ def _assert_said(chat, reply, label: str = "stadium video") -> None:  # noqa: AN
     if reply.event_type == "assistant_response":
         _assert_asked_what_to_leave_out(chat, reply, label)
     else:
-        _assert_said_nothing_was_left_out(reply)
-        assert not _in_edit(chat, chat.strategy)
+        _assert_named(chat, reply)
 
 
 @pytest.mark.asyncio
@@ -549,7 +564,7 @@ async def test_a_row_with_no_words_that_quotes_both_skips_is_still_said(
     """Failure mode 15, for a row that does not say which half it is."""
     chat = _chat(monkeypatch)
     recorded = _extracted({**RECORDED, "description": message})
-    _assert_said_nothing_was_left_out(await _say(chat, message, recorded, _row(None, message)))
+    _assert_named(chat, await _say(chat, message, recorded, _row(None, message)))
 
 
 @pytest.mark.asyncio
@@ -574,8 +589,7 @@ async def test_a_skip_that_names_only_the_videos_is_still_said(monkeypatch, quot
     stands = {**STANDS, "description": "Sadece videolar kalsın"}
     chat = _chat(monkeypatch, stands)
     row = _row("videolar", quote)
-    reply = await _say(chat, "Karanlık videolar olmasın", _extracted(), row)
-    _assert_said_nothing_was_left_out(reply)
+    _assert_named(chat, await _say(chat, "Karanlık videolar olmasın", _extracted(), row))
 
 
 @pytest.mark.asyncio
@@ -719,8 +733,7 @@ async def test_a_row_that_does_not_say_the_photos_is_said(monkeypatch, label, qu
     message = "Don't use photos , leave out the videos from the stadium"
     chat = _chat(monkeypatch)
     recorded = _extracted({**RECORDED, "description": message})
-    reply = await _say(chat, message, recorded, _row(label, quote, link))
-    _assert_said_nothing_was_left_out(reply)
+    _assert_named(chat, await _say(chat, message, recorded, _row(label, quote, link)))
 
 
 @pytest.mark.asyncio
