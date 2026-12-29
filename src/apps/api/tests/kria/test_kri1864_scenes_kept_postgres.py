@@ -194,9 +194,12 @@ async def _video_with_a_scene(
     ask: str = SCENE_ASK,
     also: dict[str, Any] | None = None,
     make: bool = True,
+    more: tuple[str, ...] = (),
+    whisper: list[list] = chain.FIXTURE["take"]["whisper"],  # noqa: B006
 ) -> SimpleNamespace:
     """The finished Talking video, the scene ask in chat (``also``: another ask of the same
-    message), and the scene made and placed (``make``: or only offered)."""
+    message), and the scene made and placed (``make``: or only offered). ``more``: ideas
+    of other scenes, made too. ``whisper``: what the creator says."""
     world = chain.seed(monkeypatch, request=FIRST)
     world.replay.ideas = {"ideas": []}
     world.replay.designs = {
@@ -228,7 +231,7 @@ async def _video_with_a_scene(
         ),
     )
     job_id = chain.dispatch(world)
-    chain.render_first_video(world, job_id)
+    chain.render_first_video(world, job_id, whisper)
     generation = _phone_made_it(job_id)
     with sync_session() as db:
         thread = db.get(CreationThread, world.thread_id, with_for_update=True)
@@ -292,15 +295,21 @@ async def _video_with_a_scene(
     ]
     if not make:
         return SimpleNamespace(world=world, chat=chat, job_id=job_id, set_id=set_id)
-    picked = await chain.pick(world, set_id, own=[SCENE_PROMPT])
-    (row,) = [r for r in picked.scenes if r.own]
-    await chain.make(world, set_id, row.id)
-    chain.render_pending(world)
-    done = await chain.make(world, set_id, row.id)
-    (row,) = [r for r in done.scenes if r.own]
-    assert row.state == "ready" and row.placement_id, row
-    made = SimpleNamespace(world=world, chat=chat, job_id=job_id, row=row, set_id=set_id)
-    made.card = _card(made)
+    world.replay.designs.update({prompt: scene_answer(prompt) for prompt in more})
+    own = [
+        row
+        for row in (await chain.pick(world, set_id, own=[SCENE_PROMPT, *more])).scenes
+        if row.own
+    ]
+    for row in own:
+        await chain.make(world, set_id, row.id)
+        chain.render_pending(world)
+        done = await chain.make(world, set_id, row.id)
+    rows = [row for row in done.scenes if row.own]
+    assert all(row.state == "ready" and row.placement_id for row in rows), rows
+    made = SimpleNamespace(world=world, chat=chat, job_id=job_id, row=rows[0], set_id=set_id)
+    made.card = next(card for card in _cards(made) if card["id"] == rows[0].placement_id)
+    made.more = [card for card in _cards(made) if card["id"] != rows[0].placement_id]
     made.spent = _spent(made)
     return made
 
@@ -348,17 +357,19 @@ def _edit(made: SimpleNamespace) -> dict[str, Any]:
 
 
 def _cards(made: SimpleNamespace) -> list[dict[str, Any]]:
+    """The scenes' cards in the creator's edit: which file, from which second of it, where in the
+    video and how it looks."""
     paths = _scene_paths(made)
-    return [row for row in _edit(made).get("media_overlays") or [] if row["src_gcs_path"] in paths]
+    cards = [row for row in _edit(made).get("media_overlays") or [] if row["src_gcs_path"] in paths]
+    for card in cards:
+        # A card read back from a finished video also says it has no entrance and no exit.
+        assert {card.pop(key, "none") for key in ("entrance_token", "exit_token")} == {"none"}
+        card.pop("source", None)
+    return cards
 
 
 def _card(made: SimpleNamespace) -> dict[str, Any]:
-    """The scene's one card in the creator's edit: which file, from which second of it, where in
-    the video and how it looks."""
     (card,) = _cards(made)
-    # A card read back from a finished video also says it has no entrance and no exit.
-    assert {card.pop(key, "none") for key in ("entrance_token", "exit_token")} == {"none"}
-    card.pop("source", None)
     return card
 
 
@@ -508,14 +519,15 @@ def _without_words(*quotes: str) -> Any:
     return before
 
 
-def _cleaned(start_s: float, end_s: float, reason: str) -> Any:
-    """The new version's speech cleanup took this out. Everything after that is the worker's."""
+def _cleaned(cuts: list[tuple[float, float]], reason: str = "silence") -> Any:
+    """The new version's speech cleanup took these out. Everything after that is the worker's."""
     from app.pipeline.silence_cut import CutPlan, Removal
 
+    edges = [0.0, *(second for cut in cuts for second in cut), chain.TAKE_S]
     plan = CutPlan(
-        keep_segments=[(0.0, start_s), (end_s, chain.TAKE_S)],
-        removed=[Removal(start_s, end_s, reason)],
-        time_saved_s=end_s - start_s,
+        keep_segments=[(a, b) for a, b in zip(edges[::2], edges[1::2], strict=True) if b > a],
+        removed=[Removal(a, b, reason) for a, b in cuts],
+        time_saved_s=sum(b - a for a, b in cuts),
     )
 
     def before(mp) -> None:  # noqa: ANN001
@@ -562,7 +574,7 @@ async def test_a_new_version_keeps_the_scene_over_the_same_words(monkeypatch, me
     [
         _without_words("Hey everyone,"),
         _without_words("See you next week."),
-        _cleaned(3.4, 3.7, "filler_acoustic"),
+        _cleaned([(3.4, 3.7)], "filler_acoustic"),
     ],
     ids=["words-before-it", "words-after-it", "a-filler-sound-in-it"],
 )
@@ -640,6 +652,52 @@ async def test_a_scene_whose_words_are_cut_is_named_and_waits_in_visuals(monkeyp
     reply = await _redo(made, WHOLE_VIDEO)
     _assert_plan_card(made, reply)
     assert STARTS_WITHOUT in reply.content and "Yapamadım" not in reply.content
+
+
+SAID = "We won 3 games in a row this month."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cut", [None, SAID], ids=["both-said", "the-first-one-cut"])
+async def test_words_said_twice_are_never_mixed_up(monkeypatch, cut) -> None:
+    """Failure mode 6: the scene is over the first time, and never moves to the second."""
+    twice = [*chain.FIXTURE["take"]["whisper"][:5], [17.3, 19.3, SAID]]
+    made = await _video_with_a_scene(monkeypatch, whisper=twice)
+    assert made.card["end_s"] < 6.5
+    _assert_plan_card(made, await _redo(made))
+    speech = {"before": _without_words(cut)} if cut else {}
+    video = await _new_version(made, whisper=twice, **speech)
+    if cut is None:
+        assert _card(made) == made.card
+    else:
+        assert _cards(made) == []
+        assert "üzerinde durduğu sözler bu videoda yok" in video.review.content
+
+
+@pytest.mark.asyncio
+async def test_a_scene_with_no_room_left_is_named_never_squeezed_in(monkeypatch) -> None:
+    """Failure mode 7: a pause is cut, which brings the second scene over the first, and the third
+    now ends after the video does. Both wait in Visuals, and the first plays as before."""
+    lines = chain.FIXTURE["take"]["whisper"]
+    paused = [*lines[:2], [8.0, 9.9, lines[2][2]], *lines[3:]]
+    made = await _video_with_a_scene(monkeypatch, more=("Our coach", "See you"), whisper=paused)
+    second, third = made.more
+    cards = [
+        made.card,
+        {**second, "start_s": 7.0, "end_s": 10.0},
+        {**third, "start_s": chain.TAKE_S - 3.0, "end_s": chain.TAKE_S},
+    ]
+    _save(made, made.job_id, cards)
+    assert len(_cards(made)) == 3
+    reply = await _redo(made)
+    _assert_plan_card(made, reply)
+
+    speech = _cleaned([(6.35, 7.95), (19.35, chain.TAKE_S)])
+    video = await _new_version(made, whisper=paused, before=speech)
+    assert [c["id"] for c in _cards(made)] == [made.card["id"]]
+    assert "“Our coach” videoda yok: şimdi orada başka bir görsel var." in video.review.content
+    assert "“See you” videoda yok: video sahneden önce bitiyor." in video.review.content
+    assert "Hâlâ Görseller'inde duruyorlar. Orada onlara bir zaman seç" in video.review.content
 
 
 @pytest.mark.asyncio

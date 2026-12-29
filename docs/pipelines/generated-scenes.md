@@ -504,6 +504,43 @@ For a scene over the video (`NativeSceneTrim`, `NativeEditorSession.sceneTrimCon
   scene's end). A KRI-1713 change designs the new scene for the trimmed window and resets
   `clip_trim_start_s` to 0 (`replace_overlay_media`).
 
+### A new version keeps the scenes (KRI-1864)
+
+A re-plan ("redo", or any approved strategy draft on an item that has a video) makes the whole
+video again. The scenes placed in the edit the creator has now come along: the same file, the same
+card (id, trim, mode, position), muted, and the speaker's own sound plays on under it. Nothing is
+generated, designed or charged. Code: `app/services/carried_scenes.py` (which scenes, where they
+go), `app/kria/scene_remake.py` (what the chat knows and says).
+
+- **Anchor.** A scene is tied to the words under it, never to a second of the old video. Talking:
+  the source clip and the seconds of it where the words are said, so a repeated phrase is no
+  question. Voiceover: the words and which of their occurrences it was, because a cleanup rewrites
+  the recording's clock; a changed number of occurrences is `words_unclear`.
+- **Read** (`in_edit`) when the new version is planned, from the edit as the creator left it: the
+  saved video, an unsaved draft, or the phone's own unsaved lanes. So a scene they took out is
+  never seen again, and one they put back is. A plan that was held, denied or failed to render
+  still carries its scenes; one taken out in the chat since is left out (`_taken_out`).
+- **Storage.** `brief_coverage["carried_scenes"]` of the strategy draft, the job's
+  `all_candidates["carried_scenes"]`, and the variant's `carried_scenes` receipt (`placed`,
+  `left_out`). Server-owned: no client writes it.
+- **Placed** by the Talking and Voiceover workers after their own cards (`on_take`,
+  `on_voiceover`). A scene that does not fit is left out with a reason and stays in Visuals:
+  `words_gone`, `clip_gone`, `words_unclear`, `overlaps_card`, `past_end`, `asset_gone`,
+  `not_shown`. It is never moved, shortened or guessed, and never fails the render.
+- **Not carried yet:** a scene that pauses the take (KRI-1715), a Montage's scene clip (KRI-1717),
+  and any scene when the new version is a format without spoken words. The plan says so.
+- **The request.** The Main Creator reads the made scenes and the asks that may be asks for one
+  (`MainCreatorInput.kria_scenes`) and answers with typed links (`scene_asks`: requirement id,
+  scene ids). The server takes only ids it offered. A linked ask stays in the request. The plan
+  and the finished video say what became of it (`scene_ask_receipt`: kept, some, stays, not made).
+  It gets no row when the creator took the scene out: that is neither done nor failed. An ask that
+  is not linked, or that also asks for something else, is judged as before.
+- **The finished video** names every scene the plan promised and it does not show, why, and the
+  two ways on: choose a time for it in Visuals, or leave it out (`review_note`).
+
+Failure lists and tests: `tests/kria/test_kri1864_scenes_kept_postgres.py` (Talking, chat to
+finished video) and `tests/kria/test_kri1864_scenes_kept_voiceover_postgres.py`.
+
 ### Verification
 
 `tests/services/test_generated_scenes.py` (lifecycle failure list L1-L11) and
