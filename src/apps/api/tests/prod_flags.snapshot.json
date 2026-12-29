@@ -1527,6 +1527,10 @@
       "source": "default",
       "value": 999
     },
+    "scene_clips_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "scene_photos_enabled": {
       "source": "fly-digest:2026-12-19",
       "value": true
