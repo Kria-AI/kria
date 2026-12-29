@@ -529,6 +529,9 @@ class CreationCapabilitiesOut(BaseModel):
     # KRI-1676: Send stays live while footage uploads; the app holds the message and posts it once
     # every clip has attached (KRIA_HELD_SEND_ENABLED + its user-id list). iOS only.
     held_send: bool = False
+    # KRI-1862: POST /creation-threads/{id}/hidden-plans/{approval_id}/undo brings back a create
+    # card "I don't want this plan" closed (the same switch as "use this order"'s re-issue).
+    plan_hide_undo: bool = False
     # KRI-1682: `/delta?carry=...` carries the projection, approval and draft head the app
     # would read after a delta with events (KRIA_DELTA_CARRIES_STATE_ENABLED + its id list).
     delta_carries_state: bool = False
@@ -3886,6 +3889,7 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop(overlay_set.STATE_KEY, None)
     public_state.pop(scene_set.STATE_KEY, None)
     public_state.pop(cutaway_chat.STATE_KEY, None)
+    public_state.pop(cutaways.IDEAS_STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -4196,6 +4200,11 @@ class SongAudioOut(BaseModel):
 
 
 _SONG_AUDIO_URL_TTL_MIN = 15
+
+
+def plan_hide_undo_capability() -> bool:
+    """KRI-1862: the app may offer Undo after "I don't want this plan"."""
+    return bool(settings.kria_order_confirm_reissues_approval_enabled)
 
 
 @router.get("/{thread_id}/song-audio", response_model=SongAudioOut)
@@ -4692,6 +4701,7 @@ async def capabilities(
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),
         "steer_now": bool(settings.steer_now_for(user.id)),
         "held_send": bool(settings.held_send_for(user.id)),
+        "plan_hide_undo": plan_hide_undo_capability(),
         "delta_carries_state": bool(settings.delta_carries_state_for(user.id)),
         "request_outcome_context": True,
         "voiceover_script_cards": bool(settings.kria_voiceover_script_enabled),
@@ -4982,7 +4992,14 @@ async def list_threads(
                 state={
                     k: v
                     for k, v in (row.state or {}).items()
-                    if k not in {"suggestion_sets", "suggestion_suppressed"}
+                    if k
+                    not in {
+                        "suggestion_sets",
+                        "suggestion_suppressed",
+                        # They hold the clip prompts.
+                        cutaway_chat.STATE_KEY,
+                        cutaways.IDEAS_STATE_KEY,
+                    }
                 },
                 content_plan_id=str(row.content_plan_id) if row.content_plan_id else None,
                 active_plan_item_id=str(row.active_plan_item_id)

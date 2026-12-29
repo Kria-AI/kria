@@ -202,10 +202,10 @@ def dependency_digest(start: ExtractedReferenceFrame, end: ExtractedReferenceFra
 
 
 class EffectJoinStore:
-    """In-memory join store used by extraction callers and tests.
+    """Picks frames from local files and rechecks them after an edit, in memory.
 
-    Persistence onto a project draft is owned by the later illustrated-opening
-    work; this object is the contract those callers keep.
+    ``saved_joins.save_join`` keeps each outcome with the creator's post. This object is the
+    contract both follow.
     """
 
     def __init__(self, *, out_dir: str | Path) -> None:

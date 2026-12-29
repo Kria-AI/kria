@@ -53,8 +53,10 @@ def _bare_step_calls() -> list[str]:
     """Every `publish_step(...)` whose label is an English literal or f-string, as its text."""
     found: list[str] = []
     for path in sorted(_APP.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
+        source = path.read_text(encoding="utf-8")
+        if "publish_step" not in source:
+            continue  # cannot call it; parsing all of app/ took 22 s on CI
+        for node in ast.walk(ast.parse(source)):
             if not (
                 isinstance(node, ast.Call)
                 and getattr(node.func, "id", getattr(node.func, "attr", None)) == "publish_step"

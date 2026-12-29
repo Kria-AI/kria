@@ -8,7 +8,8 @@ import Foundation
 ///     group is drawn at `size`, never smaller;
 ///   - a word wider than `limit` on its own at `size` is shown alone at the largest size that fits, found by the
 ///     same shrink steps as every other one-row fit, never below `minimumSize` (or `size` when that is smaller);
-///     its neighbours keep `size`;
+///     its neighbours keep `size` (KRI-1955: the caller passes a `size` every word of the sentence fits at,
+///     `sharedSize`, so in a Talking caption no word is drawn smaller than its neighbours);
 ///   - a word still too wide at that floor is split between grapheme clusters into pieces that fit at the floor
 ///     (the server's `text_fit.break_wide_run`), so nothing runs off the frame or is lost.
 public enum CaptionLineFit {
@@ -49,13 +50,7 @@ public enum CaptionLineFit {
         for (index, word) in words.enumerated() {
             if try width(word, size) > limit {
                 flush()
-                var fitted = size
-                var measured = try width(word, fitted)
-                while fitted > smallest && measured > limit {
-                    fitted = max(smallest, min(fitted - 1, (fitted * limit / measured).rounded(.down)))
-                    measured = try width(word, fitted)
-                }
-                if measured <= limit {
+                if let fitted = try fittedSize(word, size: size, limit: limit, width: width) {
                     pieces.append(Piece(text: word, size: fitted, start: Place(word: index, share: 0),
                                         end: Place(word: index + 1, share: 0)))
                     continue
@@ -79,6 +74,48 @@ public enum CaptionLineFit {
         }
         flush()
         return pieces
+    }
+
+    /// The size `word` is drawn at alone on one row: `size` when it fits, else the largest the shrink steps reach, never
+    /// below `min(size, minimumSize)`. Nil: still too wide there. The server's `fitted_word_size`.
+    static func fittedSize(_ word: String, size: Double, limit: Double, width: (String, Double) throws -> Double) rethrows -> Double? {
+        let smallest = min(size, minimumSize)
+        var fitted = size
+        var measured = try width(word, fitted)
+        while fitted > smallest && measured > limit {
+            fitted = max(smallest, min(fitted - 1, (fitted * limit / measured).rounded(.down)))
+            measured = try width(word, fitted)
+        }
+        return measured <= limit ? fitted : nil
+    }
+
+    /// KRI-1955: the largest size, up to `size`, at which every word fits alone on one row. A word too wide even at the
+    /// floor is split there (`pieces`) and does not pull the others down.
+    public static func sharedSize(words: [String], size: Double, limit: Double,
+                                  width: (String, Double) throws -> Double) rethrows -> Double {
+        try words.reduce(size) { min($0, try fittedSize($1, size: size, limit: limit, width: width) ?? size) }
+    }
+
+    /// KRI-1955: for each caption line, the consecutive lines of the sentence it belongs to; a sentence runs until a line ends
+    /// it. All of them are drawn at one size, set by the longest word. The server's `phone_captions.sentence_sizes`.
+    public static func sentences(in lines: [String]) -> [ClosedRange<Int>] {
+        var ranges: [ClosedRange<Int>] = []
+        for index in lines.indices where index == lines.count - 1 || endsSentence(lines[index]) {
+            let range = ranges.count...index
+            ranges += Array(repeating: range, count: range.count)
+        }
+        return ranges
+    }
+
+    /// The server's `captions.text_ends_sentence`: `.`, `!`, `?` or the Arabic and Greek question marks, then any closing
+    /// quotes or brackets. A plain `;` ends a sentence only on a word with a Greek letter.
+    static func endsSentence(_ text: String) -> Bool {
+        guard let word = text.split(whereSeparator: \.isWhitespace).last else { return false }
+        var scalars = Substring(word).unicodeScalars
+        while let last = scalars.last, "\"'\u{2019}\u{201D})]".unicodeScalars.contains(last) { scalars.removeLast() }
+        guard let mark = scalars.last else { return false }
+        if ".!?\u{61F}\u{37E}".unicodeScalars.contains(mark) { return true }
+        return mark == ";" && scalars.contains { $0.properties.isAlphabetic && ($0.properties.name ?? "").hasPrefix("GREEK") }
     }
 
     /// Greedy rows of `run` no wider than `limit`, broken between grapheme clusters: the server's

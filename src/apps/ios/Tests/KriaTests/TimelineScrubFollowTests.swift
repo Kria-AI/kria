@@ -539,6 +539,7 @@ final class TimelineScrubFollowTests: XCTestCase {
             let preview = try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs)
             session.duration = TimelineMath.totalDuration(of: program.recipe)
             session.installLivePreviewForTesting(preview)
+            session.beginPreviewPresentation() // frames are read around a pause only for an Editor on screen (KRI-1951)
             // The import has written each clip's scrub copy (`BackgroundUploads`); the session builds the drag's
             // composition over them as soon as the preview is installed.
             let began = ContinuousClock.now

@@ -849,6 +849,11 @@ class PlanFacts:
     # None = not known (no manifest, no approved media snapshot, or ids that match nothing).
     attached_media_count: int | None = None
     unused_media_ids: tuple[str, ...] | None = None
+    # KRI-1936: which of the attached media are photos, so a live "no photos" ask takes them out
+    # of that count (`build_receipts`). () where only clips are counted (a finished montage).
+    attached_photo_ids: tuple[str, ...] = ()
+    # Set by `build_receipts` when it took them out: "use all" then says so, never a bare "Done".
+    photos_ruled_out: bool = False
     # KRI-1517: a finished phone Voiceover render whose accepted record says its narration is the
     # creator's recorded voiceover file (that writer narrates nothing else), and the language the
     # record heard in it (None = not known). False everywhere else: nothing is claimed.
@@ -895,6 +900,9 @@ class PlanFacts:
     # KRI-706: True when the rendered opening title still sits on the speaker's face
     # (`variant["opening_title_placement"]["face_collision"]`). None = no such receipt.
     title_face_collision: bool | None = None
+    # KRI-1912: the title stands where the look she picked from a tile puts it, so no other spot
+    # was looked for.
+    title_spot_picked: bool = False
     # KRI-827: per requirement that carries "no text on <face|object>", what a phone Talking
     # render's protected-text receipt says (`variant["protected_text_regions"]`):
     # (requirement_id, verdict, labels). None = no such receipt: nothing is claimed.
@@ -1722,10 +1730,11 @@ def narrated_media_use_facts(
 def _draft_media_use(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
     """The creator's clips and photos the strategy leaves out (KRI-1515), as the plan says."""
     own = [m.media_id for m in manifest.media if m.kind in ("video", "image")]
+    photos = tuple(dict.fromkeys(m.media_id for m in manifest.media if m.kind == "image"))
     selected = {str(x) for x in strategy.get("selected_media_ids") or []}
     if not selected or strategy.get("media_scope") == "all":
-        return media_use_facts(own, own)
-    return media_use_facts(own, selected)
+        selected = set(own)
+    return {**media_use_facts(own, selected), "attached_photo_ids": photos}
 
 
 def _draft_video_use(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
@@ -2876,7 +2885,7 @@ def _text_style_rows(
     from app.pipeline.canvas import canvas_for_orientation  # noqa: PLC0415
     from app.pipeline.text_stack_layout import row_canvas  # noqa: PLC0415
     from app.services.kria_editor_ops import is_caption_text_bar  # noqa: PLC0415
-    from app.services.kria_editor_ops_text import classify  # noqa: PLC0415
+    from app.services.kria_editor_ops_text import classify, title_facts  # noqa: PLC0415
 
     live = [
         row
@@ -2910,6 +2919,7 @@ def _text_style_rows(
                 if isinstance(start, (int, float)) and not isinstance(start, bool)
                 else None,
                 "caption": False,
+                **title_facts(row),
             }
         )
     kinds = classify(bars)
@@ -14157,7 +14167,10 @@ def _with_protected_text(
 def _title_face_facts(variant: Mapping[str, Any]) -> dict[str, Any]:
     placement = variant.get("opening_title_placement")
     if isinstance(placement, Mapping) and isinstance(placement.get("face_collision"), bool):
-        return {"title_face_collision": placement["face_collision"]}
+        return {
+            "title_face_collision": placement["face_collision"],
+            "title_spot_picked": placement.get("status") == "kept",
+        }
     return {}
 
 
@@ -14169,6 +14182,15 @@ def _with_title_face(
     the words alone."""
     if req.scope != "title" or base.status != "met" or not facts.title_face_collision:
         return base
+    if facts.title_spot_picked:
+        return _receipt(
+            req,
+            "partial",
+            say(
+                en="The title lands on a face; that is where the look you picked puts it",
+                tr="Başlık bir yüzün üstüne denk geliyor; seçtiğin görünümde yeri orası",
+            ),
+        )
     return _receipt(
         req,
         "partial",
@@ -18119,7 +18141,15 @@ def _check_all_clips_used(req: BriefRequirement, facts: PlanFacts) -> Requiremen
         return None
     missing = len(facts.unused_media_ids)
     if not missing:
-        return _receipt(req, "met", None, verification="checked", stage="checked")
+        reason = (
+            say(
+                en="All your videos are in. Your photos are left out, as you asked.",
+                tr="Bütün videoların var. Fotoğrafların istediğin gibi dışarıda.",
+            )
+            if facts.photos_ruled_out
+            else None
+        )
+        return _receipt(req, "met", reason, verification="checked", stage="checked")
     return _receipt(
         req,
         "partial",
@@ -19103,6 +19133,20 @@ def build_receipts(
     if any(_keeps_text_off_object(req) for req in requirements):
         # KRI-1475: another requirement keeps text off an object (`_closing_arrow_reason`).
         facts = dataclasses.replace(facts, text_kept_off_object=True)
+    ruled_out = set(facts.attached_photo_ids).intersection(facts.unused_media_ids or ())
+    if (
+        ruled_out
+        and facts.attached_media_count
+        and any(req.live and only_video_ask(req) for req in requirements)
+    ):
+        # KRI-1936: "use all these clips" and "no photos": the photos she ruled out are not left
+        # out of the clips she wants. A video the plan leaves out still counts.
+        facts = dataclasses.replace(
+            facts,
+            attached_media_count=facts.attached_media_count - len(ruled_out),
+            unused_media_ids=tuple(m for m in facts.unused_media_ids or () if m not in ruled_out),
+            photos_ruled_out=True,
+        )
     restated = frozenset(
         req.id
         for req in requirements

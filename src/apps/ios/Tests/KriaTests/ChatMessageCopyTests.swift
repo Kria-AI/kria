@@ -9,7 +9,7 @@ import XCTest
 @MainActor
 final class ChatMessageCopyTests: XCTestCase {
     func testPromptsAndRepliesExposeCopyAsAnAccessibilityAction() throws {
-        let restoreAutomation = try enableAccessibilityAutomation()
+        let restoreAutomation = try Self.enableAccessibilityAutomation()
         defer { restoreAutomation() }
 
         let messages = [
@@ -62,7 +62,7 @@ final class ChatMessageCopyTests: XCTestCase {
     /// SwiftUI builds no accessibility tree until an assistive client asks for
     /// one, so turn on the same automation switch XCUITest uses (the
     /// technique AccessibilitySnapshot relies on).
-    private func enableAccessibilityAutomation() throws -> () -> Void {
+    static func enableAccessibilityAutomation() throws -> () -> Void {
         let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] ?? ""
         let library = try XCTUnwrap(dlopen(root + "/usr/lib/libAccessibility.dylib", RTLD_NOW), "libAccessibility is unavailable")
         typealias IsEnabled = @convention(c) () -> Int32

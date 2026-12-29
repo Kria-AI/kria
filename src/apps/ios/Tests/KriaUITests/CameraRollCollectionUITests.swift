@@ -103,6 +103,7 @@ final class CameraRollCollectionUITests: XCTestCase {
         app.buttons["workspace-menu-toggle"].tap()
         XCTAssertTrue(app.buttons["camera-roll-collection-open"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["camera-roll-collection-open"].isHittable)
+        XCTAssertTrue(card(app, saturday).waitForNonExistence(timeout: 5), "Behind the open drawer the events are hidden from assistive tech")
     }
 
     func testUseFromTheDrawerOpensTheIdeasChat() {

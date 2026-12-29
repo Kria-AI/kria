@@ -563,6 +563,180 @@ async def test_native_http_save_reopens_and_resaves_creative_montage_layout(
         recipe_path.write_text(saved_recipe.model_dump_json(indent=2) + "\n")
 
 
+@pytest.mark.asyncio
+async def test_deleting_one_of_two_visuals_saves_and_reopens(saved_project, monkeypatch):
+    """KRI-1771: two styled photos saved over a phone montage, one deleted, Save, reopen.
+
+    In production this Save answered 500 (`VisualBlock` is a union alias without
+    `model_validate`), whenever at least one added visual stayed in the edit.
+    """
+    from app.services import client_protocol
+    from app.services.device_render import device_status
+    from app.services.editor_empty_drafts import attach_saved_editor_drafts, saved_editor_draft
+    from app.services.phone_editor_sources import EDITOR_SOURCES_FIELD
+    from tests.routes._editor_capability_job import capability_job, slot
+    from tests.routes._editor_save_matrix import _styled_photo
+
+    j = saved_project
+    item_id, job_id, uid = str(j.item.id), j.job.id, j.uid
+    seed = capability_job(monkeypatch)
+    photo_id = uuid.uuid4()
+    photo = seed.assembly_plan["variants"][0][EDITOR_SOURCES_FIELD]["sources"][-1]
+    photo["media_id"] = photo["visual_binding"]["media_id"] = str(photo_id)
+    j.job.assembly_plan = copy.deepcopy(seed.assembly_plan)
+    j.job.all_candidates = copy.deepcopy(seed.all_candidates)
+    j.db.add(
+        PlanItemAsset(
+            id=photo_id,
+            plan_item_id=j.item.id,
+            user_id=uid,
+            gcs_path=photo["gcs_path"],
+            gcs_generation=photo["generation"],
+            kind="image",
+            status="ready",
+        )
+    )
+    await j.db.commit()
+    monkeypatch.setattr(settings, "phone_editor_media_enabled", True)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [
+            *settings.phone_render_verified_features,
+            *("visualVideos", "visualBlocks", "alphaOverlay", "audioMix", "cardStyle"),
+        ],
+    )
+    monkeypatch.setattr(
+        "app.routes.plan_items.enqueue_editor_commit_render", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        "app.routes.editor_sources.storage.object_metadata",
+        lambda _path: SimpleNamespace(generation="1"),
+    )
+    source = {"asset_id": str(photo_id), "src_gcs_path": photo["gcs_path"]}
+    added = [_styled_photo(name, **source) for name in ("gone", "stays")]
+
+    async def save(base: str, **sections):
+        request = EditorCommitRequest(base_generation=base, editor_state_version=2, **sections)
+        return await _editor_commit_item(
+            item_id, "original_text", request, SimpleNamespace(id=uid), j.db
+        )
+
+    async def reopen():
+        j.db.expire_all()
+        loaded = await j.db.get(Job, job_id, populate_existing=True)
+        await attach_saved_editor_drafts(j.db, loaded)
+        payload = saved_editor_draft(loaded, "original_text").snapshot["editor_payload"]
+        return loaded, payload["sections"]["visual_blocks"]
+
+    client_protocol.set_client_protocol(client_protocol.CARD_STYLE_PROTOCOL)
+    try:
+        first = await save("first", timeline_slots=[slot(0)], visual_blocks=added)
+        _, saved = await reopen()
+        assert [row["id"] for row in saved] == ["gone", "stays"]
+
+        second = await save(
+            first.generation,
+            deletions=[{"kind": "visual_block", "id": "gone"}],
+            visual_blocks=[row for row in saved if row["id"] == "stays"],
+        )
+        assert second.ok
+        loaded, reopened = await reopen()
+    finally:
+        client_protocol.clear_request_context()
+    assert reopened == [row for row in saved if row["id"] == "stays"]
+    assert reopened[0]["editor_style"]["animation"]["entrance"] == "fade"
+    recipe = device_status(loaded, "original_text").request.recipe
+    pictures = [
+        clip.visual_placement.editor_style.zoom
+        for track in recipe.tracks
+        for clip in track.clips
+        if getattr(clip, "visual_placement", None) is not None
+    ]
+    assert pictures == [1.5]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("names", [("gone", "stays"), ("gone",)])
+async def test_voiceover_montage_photo_delete_saves_and_reopens(saved_project, monkeypatch, names):
+    """KRI-1771: photos added over a phone Voiceover montage, one deleted, Save, reopen.
+
+    The Save answered 422 "text_elements isn't supported on phone Voiceover edits yet" although
+    the phone sent no text: the deletion itself filled in the text lane.
+    """
+    from app.services import client_protocol
+    from app.services.device_render import device_status
+    from app.services.phone_editor_sources import EDITOR_SOURCES_FIELD
+    from tests.routes import test_phone_voiceover_editor_media as voiceover
+
+    j = saved_project
+    item_id, job_id, uid = str(j.item.id), j.job.id, j.uid
+    try:
+        voiceover._enable(monkeypatch)
+        seed, variant_id = voiceover._media_job("voiceover")
+        photo_id = uuid.uuid4()
+        photo = seed.assembly_plan["variants"][0][EDITOR_SOURCES_FIELD]["sources"][0]
+        photo["media_id"] = photo["visual_binding"]["media_id"] = str(photo_id)
+        # The recipe is pinned to its job, so the row takes the project's own id.
+        plan = json.loads(json.dumps(seed.assembly_plan).replace(str(seed.id), str(job_id)))
+        j.job.assembly_plan = plan
+        j.job.all_candidates = copy.deepcopy(seed.all_candidates)
+        j.db.add(
+            PlanItemAsset(
+                id=photo_id,
+                plan_item_id=j.item.id,
+                user_id=uid,
+                gcs_path=photo["gcs_path"],
+                gcs_generation=photo["generation"],
+                kind="image",
+                status="ready",
+            )
+        )
+        await j.db.commit()
+        monkeypatch.setattr(
+            "app.routes.plan_items.enqueue_editor_commit_render", lambda *args, **kwargs: None
+        )
+        monkeypatch.setattr(
+            "app.routes.editor_sources.storage.object_metadata",
+            lambda _path: SimpleNamespace(generation=str(photo["generation"])),
+        )
+
+        async def save(base: str, **sections):
+            request = EditorCommitRequest(base_generation=base, editor_state_version=2, **sections)
+            return await _editor_commit_item(
+                item_id, variant_id, request, SimpleNamespace(id=uid), j.db
+            )
+
+        async def reopen():
+            j.db.expire_all()
+            loaded = await j.db.get(Job, job_id, populate_existing=True)
+            return loaded, copy.deepcopy(loaded.assembly_plan["variants"][0])
+
+        source = {"asset_id": str(photo_id), "transform": {"fit_mode": "contain", "zoom": 1.5}}
+        first = await save(
+            "first", visual_blocks=[voiceover._photo_block(id=name, **source) for name in names]
+        )
+        _, saved = await reopen()
+        survivors = [row for row in saved["visual_blocks"] if row["id"] != "gone"]
+        assert len(saved["visual_blocks"]) == len(names)
+
+        second = await save(
+            first.generation,
+            deletions=[{"kind": "visual_block", "id": "gone"}],
+            visual_blocks=survivors,
+        )
+        assert second.ok
+        assert second.sections.text_elements is False
+        loaded, reopened = await reopen()
+    finally:
+        client_protocol.clear_request_context()
+    assert (reopened["visual_blocks"] or []) == survivors
+    assert not reopened.get("text_elements_user_edited")
+    tracks = {t.id: t.clips for t in device_status(loaded, variant_id).request.recipe.tracks}
+    assert len(tracks.get("editor-media", ())) == len(survivors)
+    assert tracks["montage"]
+
+
 @pytest_asyncio.fixture
 async def talking_project(saved_project, monkeypatch):
     from app import storage

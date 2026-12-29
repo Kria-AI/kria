@@ -825,6 +825,13 @@ class Settings(BaseSettings):
     # and save. Apply: fly secret + restart api and worker.
     generated_cutaways_enabled: bool = False
     generated_cutaways_user_ids: list[str] = []
+    # KRI-1817: a generated moment is saved as a group of separately editable layers
+    # (`services/effect_groups.py`, docs/pipelines/video-groups.md). Per-account JSON list of ids,
+    # ["*"] admits every account. Off = no group is made or changed; groups already in an edit stay
+    # in it through every Save. On also keeps a Visual that only Undo can still reach. Apply: fly
+    # secret + restart api and worker.
+    effect_groups_enabled: bool = False
+    effect_groups_user_ids: list[str] = []
     # KRI-1825: a generated instrumental mixed under original voice and crowd audio. Paid from
     # the fal budget. Per-account JSON list of ids, ["*"] admits every account. Off = the
     # instrumental routes are 404. Apply: fly secret + restart api and worker.
@@ -1023,6 +1030,12 @@ class Settings(BaseSettings):
         if not self.generated_cutaways_enabled or user_id is None:
             return False
         allowed = {value.strip() for value in self.generated_cutaways_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    def effect_groups_for(self, user_id: object) -> bool:
+        if not self.effect_groups_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.effect_groups_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
     def generated_instrumentals_for(self, user_id: object) -> bool:

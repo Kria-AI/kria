@@ -4728,6 +4728,36 @@ class GeneratedMediaOperation(Base):
     )
 
 
+class EffectJoin(Base):
+    """One saved frame pair and what was decided about it (`services.saved_joins`, KRI-1817)."""
+
+    __tablename__ = "effect_joins"
+    __table_args__ = (
+        CheckConstraint("version >= 1", name="ck_effect_joins_version"),
+        Index("idx_effect_joins_item", "plan_item_id"),
+        Index("idx_effect_joins_user", "user_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    plan_item_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("plan_items.id", ondelete="CASCADE"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    record: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # Newest last, each with its own `version`.
+    earlier: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMPTZ, nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMPTZ, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
 class FalRequestDeletion(Base):
     """A fal request whose payloads must still be erased. No foreign key: the row outlives the
     account (KRI-1818)."""

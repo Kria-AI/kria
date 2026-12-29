@@ -2398,8 +2398,9 @@ def test_narrated_keeps_her_voiceover_words_only_for_scene_accounts(monkeypatch,
 
     variant = job.assembly_plan["variants"][0]
     if not scenes:
-        assert "narration_words" not in variant
+        assert "narration_words" not in variant and "narration_language" not in variant
         return
+    assert variant["narration_language"] == "en"  # KRI-1911: hers, before any translation
     assert variant["narration_words"] == [
         {"word": "First", "start_s": 0.0, "end_s": 0.5},
         {"word": "clip.", "start_s": 0.5, "end_s": 1.0},

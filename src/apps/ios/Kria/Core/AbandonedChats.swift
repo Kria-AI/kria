@@ -45,6 +45,14 @@ final class ChatDraftStore: ObservableObject {
         revision += 1
     }
 
+    /// Every chat with a stored outgoing message, in any phase.
+    func submissionThreadIDs() -> [UUID] {
+        let prefix = "kria.chat-submission."
+        return defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(prefix) }
+            .compactMap { UUID(uuidString: String($0.dropFirst(prefix.count))) }
+            .sorted { $0.uuidString < $1.uuidString }
+    }
+
     func submission(for id: UUID) -> ChatSendReceipt? {
         guard let data = defaults.data(forKey: "kria.chat-submission.\(id.uuidString)") else { return nil }
         return try? JSONDecoder().decode(ChatSendReceipt.self, from: data)
