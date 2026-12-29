@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.145.0] - 2026-12-29
+
+### Changed
+- fix(ios): no scrub reads behind a chat or without the media service (KRI-1951) (#2964) <!-- release-pr: 2964 -->
+
 ## [0.92.144.0] - 2026-12-29
 
 ### Changed
