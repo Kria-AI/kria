@@ -235,6 +235,8 @@ class MadeScene:
     in_edit: bool
     # What the creator says where it was made for, and where it lies now, when known.
     said: tuple[str, ...] = ()
+    # The takes whose words it lies over now.
+    takes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -282,8 +284,11 @@ def in_edit(
         generation = variant_baseline(ed.variant)
     shown = {scene.asset_id for scene in scenes} | first.keys()
     over: dict[str, list[str]] = {}
+    takes: dict[str, list[str]] = {}
     for scene in scenes:
         over.setdefault(scene.asset_id, []).append(" ".join(word.text for word in scene.words))
+        if scene.media_id:
+            takes.setdefault(scene.asset_id, []).append(scene.media_id)
     made = [
         MadeScene(
             str(asset.id),
@@ -291,6 +296,7 @@ def in_edit(
             prompt,
             str(asset.id) in shown,
             tuple(filter(None, (made_for, *over.get(str(asset.id), ())))),
+            tuple(takes.get(str(asset.id), ())),
         )
         for asset, title, prompt, made_for in assets
     ]

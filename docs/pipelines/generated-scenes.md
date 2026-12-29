@@ -552,7 +552,11 @@ go), `app/kria/scene_remake.py` (what the chat knows and says).
   (`scene_remake.answered`), so the finished video is not judged by it either. One checker reads
   the link itself (`PlanFacts.scene_asks`): what is shown at a spoken word, where a scene is one
   more thing that can be shown. For such an ask a link counts only when each phrase it names has
-  one of the linked scenes, where the scene was made for or where it lies now (`Remake.moments`).
+  one of the linked scenes, where the scene was made for or where it lies now (`Remake.needs`).
+- **A file the request names is that file.** An ask whose typed record names one (`clip:<id>`) is
+  answered by a scene only when the file is the scene, or the take the scene lies in; "match my
+  pictures to what I say" (`visuals_match_speech`) never is (`brief_checks.named_media`). An ask
+  that records no file ("show the medal photo when I say medal") cannot be told apart this way.
 - **The finished video** names every scene the plan promised and it does not show, why, and the
   two ways on: choose a time for it in Visuals, or leave it out (`review_note`).
 

@@ -8974,6 +8974,16 @@ def said_at_its_words(
     )
 
 
+def named_media(req: BriefRequirement, media: Mapping[str, Sequence[str]]) -> frozenset[str] | None:
+    """For an ask whose typed facts say whose picture or clip it is about: the keys of ``media``
+    that are, or lie in, that file. None for an ask that names no file."""
+    if req.scope.startswith("clip:"):
+        named = _named_file(req, [*media, *(file for files in media.values() for file in files)])
+        return frozenset(key for key, files in media.items() if named in (key, *files))
+    # "Match my pictures to what I say": the ones they added, which Kria's scene is not.
+    return frozenset() if _fact_flag(req, "visuals_match_speech") is True else None
+
+
 def scene_ask_receipt(
     req: BriefRequirement, state: str, *, finished: bool = False
 ) -> RequirementReceipt:
@@ -18292,13 +18302,17 @@ def _check_own_voiceover(req: BriefRequirement, facts: PlanFacts) -> Requirement
     return _receipt(req, "met", None, verification="checked", stage="checked")
 
 
-def _own_photo(req: BriefRequirement, evidence: PhotoPlacementEvidence) -> str | None:
-    """The photo of ``evidence`` a ``clip:<photo id>`` requirement names, in the evidence's ids."""
+def _named_file(req: BriefRequirement, ids: Sequence[str]) -> str | None:
+    """The one of ``ids`` a ``clip:<id>`` requirement names."""
     from app.kria.asset_holds import resolve_clip_scope  # noqa: PLC0415
 
-    ids = sorted(evidence.expected)
     token = req.scope.split(":", 1)[1]
     return resolve_clip_scope(token, ids) or resolve_clip_scope(token.removeprefix("asset-"), ids)
+
+
+def _own_photo(req: BriefRequirement, evidence: PhotoPlacementEvidence) -> str | None:
+    """The photo of ``evidence`` a ``clip:<photo id>`` requirement names, in the evidence's ids."""
+    return _named_file(req, sorted(evidence.expected))
 
 
 def _photo_overlay_unavailable(evidence: PhotoPlacementEvidence) -> str:

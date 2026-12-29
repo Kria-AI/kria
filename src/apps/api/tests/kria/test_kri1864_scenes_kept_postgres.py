@@ -53,6 +53,8 @@ Ways this goes wrong, written before the code:
     photos, stickers and sounds and no scene.
 28. The chat said "I can't" to the ask, the scene was made after that, and the new version still
     says "Couldn't" with the scene in it.
+29. An ask at the very words the scene is over is for the creator's own photo or video, the request
+    names it, and a link to the scene says it is done.
 """
 
 from __future__ import annotations
@@ -1022,6 +1024,22 @@ def _links(made: SimpleNamespace, *descriptions: str, scenes: tuple[str, ...] = 
     }
 
 
+def _pin_ask(made: SimpleNamespace, description: str, media_id: str) -> None:
+    """The request names ``media_id`` for this ask."""
+    with sync_session() as db:
+        row = db.scalars(
+            select(CreativeBriefVersion)
+            .where(CreativeBriefVersion.thread_id == made.world.thread_id)
+            .order_by(CreativeBriefVersion.version.desc())
+            .limit(1)
+        ).one()
+        row.requirements = [
+            {**req, "scope": f"clip:{media_id}"} if req["description"] == description else req
+            for req in row.requirements
+        ]
+        db.commit()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scenes", [("s1",), ()], ids=["linked-to-the-scene", "linked-to-none"])
 @pytest.mark.parametrize(
@@ -1139,6 +1157,68 @@ async def test_a_scene_asked_for_at_words_is_answered_by_the_scene(
     assert (f"Yapıldı: {description}" in said) is (then in ("kept", "moved")), said
     assert (f"Yapamadım: {description}" in said) is (then == "its-words-cut"), said
     assert NO_POP_IN not in said, said
+
+
+THIS_PHOTO = "“3 games in a row” dediğimde bu fotoğrafı göster"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("other", "verdict"),
+    [
+        ({**_asked(THIS_PHOTO, UNDER_IT), "scope": "clip:asset-6f1d2c3b4a59"}, NO_POP_IN),
+        (
+            _asked(
+                "We won 3 games in a row derken fotoğraflarımı göster",
+                {"visuals_match_speech": True},
+            ),
+            NO_POP_IN,
+        ),
+        (
+            _asked(
+                "“3 games in a row” dediğimde kupa fotoğrafım küçük kart olsun",
+                {**UNDER_IT, "timed_card": {"visual": "kupa fotoğrafım", "at_s": 3.0}},
+            ),
+            "Tam zamanlı küçük kartlar bu düzenleme için henüz yok",
+        ),
+        (
+            _asked(
+                "“3 games in a row” dediğimde maç videomu araya koy",
+                {**UNDER_IT, "insert_clip": "maç videom"},
+            ),
+            "Konuşmanın ortasında klip oynatmak henüz yok",
+        ),
+    ],
+    ids=["this-photo", "my-photos", "photo-as-a-card", "my-clip-in-between"],
+)
+async def test_a_scene_never_answers_for_a_file_the_request_names(
+    monkeypatch, other, verdict
+) -> None:
+    """Failure mode 29: the words are the scene's, and the request records whose picture is wanted
+    there. The scene is not it, so the ask is judged as if nothing were linked."""
+    made = await _video_with_a_scene(
+        monkeypatch, ask=f"{SCENE_ASK}. {other['description']}", also=other
+    )
+    held = await _redo(made, REDO_WORD, _links(made, other["description"]))
+    assert _approval(made) is None, held.content
+    assert f"{other['description']}: {verdict}" in held.content, held.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("names", ["the-scene", "the-take-it-is-in"])
+async def test_a_file_the_request_names_can_be_the_scene_or_its_take(monkeypatch, names) -> None:
+    """Failure mode 29, the other way: an ask pinned to the scene itself, or to the video the scene
+    lies in, is still answered by the scene."""
+    ask = _asked("“3 games in a row” dediğimde kısa bir sahne ekle", UNDER_IT)
+    description = ask["description"]
+    made = await _video_with_a_scene(monkeypatch, ask=f"{SCENE_ASK}. {description}", also=ask)
+    with sync_session() as db:
+        (scene,) = carried_scenes.in_edit(db, made.world.user_id, made.world.item_id).made
+    # The worker's own id of the take, which `bind_phone_sources` holds to the chat's.
+    _pin_ask(made, description, scene.asset_id if names == "the-scene" else scene.takes[0])
+    reply = await _redo(made, REDO_WORD, _links(made, description))
+    _assert_plan_card(made, reply)
+    assert f"{description} ({ROW_KEPT})" in reply.content, reply.content
 
 
 @pytest.mark.asyncio

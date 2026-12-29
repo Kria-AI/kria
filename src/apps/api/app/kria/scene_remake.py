@@ -5,10 +5,11 @@
 * The Main Creator reads which scenes Kria made and which live asks may be asks for one. Told
   nothing, it read "add a short scene when I say 12 goals" as missing footage and asked for an
   upload (prod thread 275f9d57). It answers with a typed link per ask: this scene, or none.
-* The server takes a link only for an ask it offered and a scene it made (``Remake.asks``), and
-  for an ask at words the creator named only when the scenes are for those words
-  (``Remake.moments``). A linked ask stays in the request: it is only no longer held as "not
-  done yet", and the plan says what happens to it. An ask left unlinked is treated as before.
+* The server takes a link only for an ask it offered and a scene it made (``Remake.asks``), for
+  an ask at words the creator named only when the scenes are for those words, and for an ask that
+  names a file only when that is the scene, or the take it lies in (``Remake.needs``). A linked ask
+  stays in the request: it is only no longer held as "not done yet", and the plan says what
+  happens to it. An ask left unlinked is treated as before.
 * A link is the model's word, so it answers only where no checker does: what a checker found
   missing (the title, the captions, a photo) stays missing whatever the ask is linked to, and
   the link goes no further than the plan (`answered`). The checker of what is shown at a spoken
@@ -30,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.brief_checks import (
     is_scene_reason,
+    named_media,
     said_at_its_words,
     scene_ask_receipt,
 )
@@ -59,9 +61,9 @@ class Remake:
     asks: tuple[dict[str, str], ...]
     # The model's short id of each scene -> its Visuals id.
     asset_ids: Mapping[str, str] = field(default_factory=dict)
-    # An ask for something at words the creator says -> for each phrase it names, the Visuals ids
-    # of the scenes that are for those words.
-    moments: Mapping[str, tuple[frozenset[str], ...]] = field(default_factory=dict)
+    # An ask for something at words the creator says, or for a file it names -> for each phrase
+    # the Visuals ids of the scenes that are for those words, and for the file those that are it.
+    needs: Mapping[str, tuple[frozenset[str], ...]] = field(default_factory=dict)
 
     def for_model(self) -> dict[str, Any]:
         return {"made": list(self.made), "asks": list(self.asks)}
@@ -69,8 +71,8 @@ class Remake:
     def linked(self, answers: Iterable[Any]) -> dict[str, tuple[str, ...]]:
         """Requirement id -> the Visuals ids of the scenes made for it (none: not made yet), of
         the answers that name an ask and scenes of this chat. One that names a scene the chat
-        does not have, or an ask answered twice, is no answer; nor is one for an ask at
-        words the creator says, unless each of them has one of the scenes (`moments`)."""
+        does not have, or an ask answered twice, is no answer; nor is one without a scene for
+        each of the words and the file its ask names (`needs`)."""
         offered = {ask["id"] for ask in self.asks}
         links: dict[str, tuple[str, ...] | None] = {}
         for answer in answers:
@@ -81,7 +83,7 @@ class Remake:
         return {
             ask: assets
             for ask, assets in links.items()
-            if assets is not None and all(there & {*assets} for there in self.moments.get(ask, ()))
+            if assets is not None and all(one & {*assets} for one in self.needs.get(ask, ()))
         }
 
 
@@ -115,9 +117,11 @@ async def for_new_version(
     asks = [{"id": req.id, "text": req.text()[:400]} for req in offered]
     scenes = found.made if found else ()
     said = {scene.asset_id: scene.said for scene in scenes}
-    moments = {
-        req.id: there for req in offered if (there := said_at_its_words(req, said)) is not None
-    }
+    takes = {scene.asset_id: scene.takes for scene in scenes}
+    needs = {}
+    for req in offered:
+        file = named_media(req, takes)
+        needs[req.id] = (*(said_at_its_words(req, said) or ()), *(() if file is None else (file,)))
     made, asset_ids = [], {}
     for index, scene in enumerate(scenes[:MAX_SCENES], start=1):
         asset_ids[f"s{index}"] = scene.asset_id
@@ -129,7 +133,7 @@ async def for_new_version(
                 "in_the_video": scene.in_edit,
             }
         )
-    return Remake(tuple(made), tuple(asks), asset_ids, moments)
+    return Remake(tuple(made), tuple(asks), asset_ids, needs)
 
 
 async def _asked_in_scene_turns(
