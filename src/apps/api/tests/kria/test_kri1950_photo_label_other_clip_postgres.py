@@ -48,6 +48,8 @@ Found by breaking each condition of that rule once, written before their fix or 
 40. A label that is only a small word beside the photos ("any") also fits the other skip.
 41. A photo label quotes a whole ask whose photo word is not known, and which holds a second skip.
 42. The exception follows "only videos" with no mark between them.
+43. A row with no label and no quote says nothing at all, or only its link says that "photo" is the
+    photo wall, and it is taken for the photos.
 """
 
 from __future__ import annotations
@@ -346,6 +348,7 @@ async def test_a_row_with_no_label_and_the_whole_message(
     "ask",
     [
         "Fotoğraf olmasın",
+        "Fotoğraf kullanılmasın",
         TWO_PART_PHOTOS,
         "FOTOĞRAF İSTEMİYORUM",
         "Fotoğraf kullanmayın",
@@ -500,3 +503,12 @@ async def test_a_row_that_quotes_two_skips_whole_is_said(monkeypatch, message, l
     chat = _chat(monkeypatch)
     recorded = _extracted({**RECORDED, "description": message})
     _assert_said(chat, await _say(chat, message, recorded, _row(label, message)), label or "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("label", "link"), [(None, None), ("photo", "r5")])
+async def test_a_row_with_no_quote_that_is_not_the_photos_is_said(monkeypatch, label, link) -> None:
+    """Failure mode 43."""
+    wall = {"id": "r5", "kind": "select", "description": WALL}
+    chat = _chat(monkeypatch, STANDS, wall)
+    _assert_named(chat, await _say(chat, ASK, _extracted(), _row(label, "", link)), has_name=False)
