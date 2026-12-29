@@ -2602,6 +2602,8 @@
     "This request is no longer here. Ask again in the chat.": "Diese Anfrage gibt es nicht mehr. Frag im Chat noch einmal.",
     "Took the AI clip out": "Den KI-Clip herausgenommen",
     "Update Kria to continue.": "Aktualisiere Kria, um fortzufahren.",
-    "Your Visuals are full. Delete some, then try again.": "Dein Bildmaterial ist voll. Lösche etwas und versuch es dann noch einmal."
+    "Your Visuals are full. Delete some, then try again.": "Dein Bildmaterial ist voll. Lösche etwas und versuch es dann noch einmal.",
+    "I left all the photos out. If you meant another clip too, tell me which one.": "Ich habe alle Fotos weggelassen. Falls du noch einen anderen Clip gemeint hast, sag mir, welchen.",
+    "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.": "Ich habe alle Fotos weggelassen. Ich war mir nicht sicher, was du mit {names} meinst. Falls das ein anderer Clip ist, sag mir, welcher."
   }
 }

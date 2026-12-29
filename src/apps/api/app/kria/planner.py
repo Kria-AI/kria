@@ -87,6 +87,7 @@ from app.kria.brief import (
     apply_updates,
     bind_updates,
     brief_context,
+    load_brief_history,
     load_latest_brief,
     new_requirements,
     plan_shape_from_editor_snapshot,
@@ -166,10 +167,14 @@ from app.kria.reply_language import (
 )
 from app.kria.select_asks import (
     ONLY_KIND_FACT,
+    NoPhotosSentences,
+    dropped_skips_not_settled_by_videos_only,
     holds_no_photos,
+    no_photos_sentences,
     only_video_ask,
     selection_author,
     skips_settled_by_videos_only,
+    unsettled_words,
 )
 from app.kria.story_context_ask import is_story_answer
 from app.kria.strategy_policy import (
@@ -6857,9 +6862,39 @@ async def _plan_creator_action(
                 )
         # KRI-1936: "no photos" recorded as the typed ask is carried out by it, so the clip
         # planner's own skip for the photos is neither asked about nor reported as not done.
+        # KRI-1950: nor is one its parser threw out.
+        said_no_photos = NoPhotosSentences()
+        if planned.dropped_exclusion_rows or (
+            holds_no_photos(effective_brief)
+            and any(intent.op == "exclude" for intent in planned.resolution.intents)
+        ):
+            said_no_photos = no_photos_sentences(
+                effective_brief,
+                await _asks_as_recorded(db, thread_id, effective_brief),
+                {
+                    **{
+                        str(payload["turn_id"]): payload.get(CONTENT_KEY) or ""
+                        for role, payload in thread_events
+                        if role == "user" and payload.get("turn_id")
+                    },
+                    None: user_message,
+                },
+            )
+        dropped = dropped_skips_not_settled_by_videos_only(
+            planned.dropped_exclusion_rows, effective_brief, said_no_photos, newest=user_message
+        )
+        dropped_settled = len(planned.dropped_exclusion_rows) - len(dropped)
+        if dropped_settled:
+            log.info("kria_dropped_photo_skip_settled", thread_id=str(thread_id))
+            planned = replace(
+                planned,
+                dropped_exclusions=planned.dropped_exclusions - dropped_settled,
+                dropped_exclusion_rows=dropped,
+            )
         settled = skips_settled_by_videos_only(
             planned.resolution.intents,
             effective_brief,
+            said_no_photos,
             photo_ids={media.media_id for media in manifest.media if media.kind == "image"},
         )
         if settled:
@@ -7033,7 +7068,12 @@ async def _plan_creator_action(
             if _unapplied_exclusions(planned):
                 # KRI-680: "don't use the two very dark clips" that no clip matched was
                 # dropped without a word, and both clips rendered. Say so before the render.
-                notice = _unapplied_exclusion_notice()
+                # KRI-1950: not that nothing was left out, when "no photos" took the photos out.
+                notice = (
+                    _unclear_skip_beside_no_photos_notice(planned)
+                    if _photos_left_out(action.strategy, effective_brief)
+                    else _unapplied_exclusion_notice()
+                )
                 if notice not in policy_notices:
                     action = action.model_copy(
                         update={"summary": " ".join([action.summary.strip(), notice]).strip()}
@@ -7741,6 +7781,30 @@ async def _earlier_exclusions(db: AsyncSession, item_id: uuid.UUID) -> list[Reso
         return []
 
 
+# How much of a skip Kria says back.
+_SKIP_WORDS_CHARS = 120
+
+
+async def _asks_as_recorded(
+    db: AsyncSession, thread_id: uuid.UUID, brief: CreativeBrief | None
+) -> list[BriefRequirement]:
+    """Every ask of the chat in the words and with the facts each turn gave it (KRI-1950).
+
+    ``brief`` is this turn's: an ask it records has no turn yet, and a changed one no longer says
+    what it was. Read like ``_earlier_exclusions``; unreadable reads as ``brief`` alone.
+    """
+    try:
+        async with db.begin_nested():
+            history = await load_brief_history(db, thread_id)
+        await db.rollback()
+    except Exception as exc:  # noqa: BLE001 - see _earlier_exclusions: never a gate
+        log.info("kria_brief_history_unreadable", error_type=type(exc).__name__)
+        history = []
+    saved = [req for version in history for req in version.requirements]
+    now = brief.requirements if brief is not None else []
+    return [req for req in (*saved, *now) if req.source_turn_id or req not in saved]
+
+
 async def _earlier_hidden_parts(db: AsyncSession, item_id: uuid.UUID) -> list[ResolvedClipIntent]:
     """The settled ``hide_part`` intents of the item's head draft (Leverkusen M2).
 
@@ -7773,16 +7837,19 @@ def _unapplied_exclusions(planned: PlannedIntentResolution) -> int:
     KRI-807: an unmatched exclude asks with the clip picker first, so this is left for a
     dropped ask, the picker flag off, a one-clip project or nothing left to tap.
     """
-    unmatched = sum(
-        1
+    return planned.dropped_exclusions + len(_unmatched_exclusions(planned))
+
+
+def _unmatched_exclusions(planned: PlannedIntentResolution) -> list[ResolvedClipIntent]:
+    return [
+        intent
         for intent in planned.resolution.intents
         if intent.op == "exclude"
         and intent.status == "resolved"
         and not intent.assignments
         # KRI-1031: a measured length ask that matched nothing kept every clip on purpose.
         and intent.by_length is None
-    )
-    return planned.dropped_exclusions + unmatched
+    ]
 
 
 def _unapplied_exclusion_notice() -> str:
@@ -7795,6 +7862,39 @@ def _unapplied_exclusion_notice() -> str:
             "Hangi klipleri çıkarmamı istediğini anlayamadım, bu yüzden o istek için"
             " hiçbirini çıkarmadım. Hangilerini çıkarayım, söylersen çıkarırım."
         ),
+    )
+
+
+def _photos_left_out(strategy: Any, brief: CreativeBrief | None) -> bool:
+    """A live typed "no photos" ask took the photos out (KRI-1950). A guided voiceover contract
+    keeps its media whatever that ask says (``apply_clips_only``)."""
+    return holds_no_photos(brief) and strategy.execution_contract is None
+
+
+def _unclear_skip_beside_no_photos_notice(planned: PlannedIntentResolution) -> str:
+    """The photos are out, and another skip has no clip: says which one, in its own words."""
+    names = ", ".join(
+        f"“{trim_at_word(words, _SKIP_WORDS_CHARS)}”"
+        for words in unsettled_words(planned.dropped_exclusion_rows, _unmatched_exclusions(planned))
+    )
+    if not names:
+        return say(
+            en="I left all the photos out. If you meant another clip too, tell me which one.",
+            tr=(
+                "Bütün fotoğrafları çıkardım. Başka bir klibi de kastettiysen hangisi olduğunu"
+                " söyle."
+            ),
+        )
+    return say(
+        en=(
+            "I left all the photos out. I wasn't sure what you meant by {names}, so if that's"
+            " another clip, tell me which one."
+        ),
+        tr=(
+            "Bütün fotoğrafları çıkardım. {names} derken neyi kastettiğinden emin olamadım;"
+            " başka bir klipse hangisi olduğunu söyle."
+        ),
+        names=names,
     )
 
 
