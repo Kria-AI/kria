@@ -1,0 +1,314 @@
+name: ota-build
+
+# Ad-hoc iPhone installs for a branch, SHA, or PR. TestFlight stays on
+# testflight.yml; this workflow never uploads to App Store Connect.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, commit SHA, or pull request number
+        required: true
+        type: string
+      note:
+        description: Optional note shown on the install page
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: Archive with signing disabled and skip hosting
+        required: false
+        type: boolean
+        default: false
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: ota-build-${{ github.event.issue.number || inputs.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  authorize:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        startsWith(github.event.comment.body, '/ota')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      allowed: ${{ steps.gate.outputs.allowed }}
+      sha: ${{ steps.gate.outputs.sha }}
+      short_sha: ${{ steps.gate.outputs.short_sha }}
+      pr_number: ${{ steps.gate.outputs.pr_number }}
+      note: ${{ steps.gate.outputs.note }}
+      dry_run: ${{ steps.gate.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Authorize the request and resolve the source commit
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          DISPATCH_REF: ${{ inputs.ref }}
+          DISPATCH_NOTE: ${{ inputs.note }}
+          DISPATCH_DRY_RUN: ${{ inputs.dry_run }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_USER: ${{ github.event.comment.user.login }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          allowed=false
+          sha=""
+          pr_number=""
+          note=""
+          dry_run=false
+
+          resolve_pr() {
+            local number="$1"
+            local payload
+            payload="$(gh api "repos/$REPO/pulls/$number")"
+            local cross
+            cross="$(printf '%s' "$payload" | python3 -c 'import json,sys; data=json.load(sys.stdin); repo=data.get("head",{}).get("repo") or {}; print(repo.get("full_name") or "")')"
+            if [ "$cross" != "$REPO" ]; then
+              echo "::error::OTA builds refuse fork pull requests"
+              exit 1
+            fi
+            sha="$(printf '%s' "$payload" | python3 -c 'import json,sys; print(json.load(sys.stdin)["head"]["sha"])')"
+            pr_number="$number"
+          }
+
+          if [ "$EVENT_NAME" = "issue_comment" ]; then
+            parsed="$(python3 scripts/ios/ota_request.py parse-comment "$COMMENT_BODY" || true)"
+            if ! printf '%s' "$parsed" | python3 -c 'import json,sys; raise SystemExit(0 if json.load(sys.stdin).get("ota") else 1)'; then
+              echo "allowed=false" >> "$GITHUB_OUTPUT"
+              echo "Comment is not an /ota command."
+              exit 0
+            fi
+            note="$(printf '%s' "$parsed" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("note") or "")')"
+            permission="$(gh api "repos/$REPO/collaborators/$COMMENT_USER/permission" --jq .permission)"
+            if ! python3 scripts/ios/ota_request.py check-permission "$permission"; then
+              echo "::error::OTA comments are limited to repository members with write access"
+              exit 1
+            fi
+            resolve_pr "$ISSUE_NUMBER"
+            allowed=true
+          else
+            note="${DISPATCH_NOTE:-}"
+            if [ "${DISPATCH_DRY_RUN:-false}" = "true" ]; then
+              dry_run=true
+            fi
+            classified="$(python3 scripts/ios/ota_request.py classify-ref "$DISPATCH_REF")"
+            kind="$(printf '%s' "$classified" | python3 -c 'import json,sys; print(json.load(sys.stdin)["kind"])')"
+            value="$(printf '%s' "$classified" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
+            case "$kind" in
+              pr) resolve_pr "$value" ;;
+              sha)
+                sha="$(git rev-parse --verify "${value}^{commit}" 2>/dev/null || true)"
+                if [ -z "$sha" ]; then
+                  git fetch --no-tags origin "$value"
+                  sha="$(git rev-parse --verify "${value}^{commit}")"
+                fi
+                ;;
+              branch)
+                git fetch --no-tags origin "$value"
+                sha="$(git rev-parse --verify "FETCH_HEAD^{commit}")"
+                ;;
+            esac
+            allowed=true
+          fi
+
+          short_sha="${sha:0:7}"
+          {
+            echo "allowed=$allowed"
+            echo "sha=$sha"
+            echo "short_sha=$short_sha"
+            echo "pr_number=$pr_number"
+            echo "dry_run=$dry_run"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "note<<EOF"
+            echo "$note"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: authorize
+    if: needs.authorize.outputs.allowed == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Fail fast when signing or hosting secrets are missing
+        if: needs.authorize.outputs.dry_run != 'true'
+        env:
+          KRIA_DEVELOPMENT_TEAM: ${{ vars.KRIA_DEVELOPMENT_TEAM }}
+          KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER: ${{ vars.KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER }}
+          KRIA_GOOGLE_CLIENT_ID: ${{ vars.KRIA_GOOGLE_CLIENT_ID }}
+          KRIA_GOOGLE_REDIRECT_SCHEME: ${{ vars.KRIA_GOOGLE_REDIRECT_SCHEME }}
+          OTA_GCS_BUCKET: ${{ vars.OTA_GCS_BUCKET }}
+          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_ADHOC_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_ADHOC_PROVISIONING_PROFILE_BASE64 }}
+          SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.SIGNING_KEYCHAIN_PASSWORD }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ios/ota_request.py missing-secrets \
+            KRIA_DEVELOPMENT_TEAM \
+            KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER \
+            KRIA_GOOGLE_CLIENT_ID \
+            KRIA_GOOGLE_REDIRECT_SCHEME \
+            OTA_GCS_BUCKET \
+            IOS_DISTRIBUTION_CERTIFICATE_BASE64 \
+            IOS_DISTRIBUTION_CERTIFICATE_PASSWORD \
+            IOS_ADHOC_PROVISIONING_PROFILE_BASE64 \
+            SIGNING_KEYCHAIN_PASSWORD \
+            GOOGLE_SERVICE_ACCOUNT_JSON
+
+      - name: Configure Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Identify Xcode cache
+        id: xcode-cache
+        run: |
+          echo "image=${ImageVersion:?Hosted runner image version is required for SDK caches}" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$({ xcode-select -p; xcodebuild -version; } | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Hash Xcode cache inputs
+        id: xcode-inputs
+        run: |
+          git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
+          test -s "$RUNNER_TEMP/xcode-inputs" || { echo "No Xcode cache inputs found" >&2; exit 1; }
+          echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Xcode build data
+        id: build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            src/apps/ios/.derived-data/Build
+            src/apps/ios/.derived-data/SourcePackages
+            src/apps/ios/.derived-data/ModuleCache.noindex
+            src/apps/ios/.derived-data/SDKStatCaches.noindex
+            src/apps/ios/.derived-data/CompilationCache.noindex
+          key: ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-${{ github.sha }}
+          restore-keys: |
+            ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
+
+      - name: Install ad-hoc signing assets
+        if: needs.authorize.outputs.dry_run != 'true'
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_ADHOC_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_ADHOC_PROVISIONING_PROFILE_BASE64 }}
+          SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.SIGNING_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/kria-signing.keychain-db"
+          certificate="$RUNNER_TEMP/kria-distribution.p12"
+          profile="$RUNNER_TEMP/kria-adhoc.mobileprovision"
+          printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE_BASE64" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.buffer.read()))' > "$certificate"
+          printf '%s' "$IOS_ADHOC_PROVISIONING_PROFILE_BASE64" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.buffer.read()))' > "$profile"
+          security create-keychain -p "$SIGNING_KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$SIGNING_KEYCHAIN_PASSWORD" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$SIGNING_KEYCHAIN_PASSWORD" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security find-identity -v -p codesigning "$keychain" | grep -q 'Apple Distribution'
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$profile" "$HOME/Library/MobileDevice/Provisioning Profiles/kria-adhoc.mobileprovision"
+
+      - name: Archive OTA build
+        env:
+          KRIA_OTA_DRY_RUN: ${{ needs.authorize.outputs.dry_run == 'true' && '1' || '0' }}
+          KRIA_DEVELOPMENT_TEAM: ${{ vars.KRIA_DEVELOPMENT_TEAM }}
+          KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER: ${{ vars.KRIA_ADHOC_PROVISIONING_PROFILE_SPECIFIER }}
+          KRIA_GOOGLE_CLIENT_ID: ${{ vars.KRIA_GOOGLE_CLIENT_ID }}
+          KRIA_GOOGLE_REDIRECT_SCHEME: ${{ vars.KRIA_GOOGLE_REDIRECT_SCHEME }}
+          KRIA_MARKETING_VERSION: 0.1.0
+          KRIA_BUILD_NUMBER: ${{ github.run_number + 200000 }}
+          KRIA_OTA_DISPLAY_NAME: OTA ${{ needs.authorize.outputs.short_sha }}
+          KRIA_ARCHIVE_PATH: ${{ runner.temp }}/Kria-ota.xcarchive
+          KRIA_EXPORT_PATH: ${{ runner.temp }}/ota-export
+          KRIA_DERIVED_DATA_PATH: ${{ github.workspace }}/src/apps/ios/.derived-data
+        run: |
+          set -euo pipefail
+          bash scripts/ios/archive-ota.sh | tee "$RUNNER_TEMP/kria-ota-archive.log"
+          if [ "${KRIA_OTA_DRY_RUN}" = "1" ]; then
+            grep -q '^KRIA_OTA_DRY_RUN=1$' "$RUNNER_TEMP/kria-ota-archive.log"
+            {
+              echo "## OTA dry-run"
+              echo
+              echo "Unsigned archive succeeded for \`${{ needs.authorize.outputs.sha }}\`."
+              echo "Signing and hosting were skipped."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          ipa_path="$(sed -n 's/^KRIA_IPA_PATH=//p' "$RUNNER_TEMP/kria-ota-archive.log")"
+          [ -n "$ipa_path" ] || { echo '::error::archive did not return an IPA path'; exit 1; }
+          echo "KRIA_IPA_PATH=$ipa_path" >> "$GITHUB_ENV"
+
+      - name: Publish install page
+        if: needs.authorize.outputs.dry_run != 'true'
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          OTA_GCS_BUCKET: ${{ vars.OTA_GCS_BUCKET }}
+          OTA_PUBLIC_BASE_URL: ${{ vars.OTA_PUBLIC_BASE_URL }}
+          NOTE: ${{ needs.authorize.outputs.note }}
+          SHA: ${{ needs.authorize.outputs.sha }}
+          SHORT_SHA: ${{ needs.authorize.outputs.short_sha }}
+          BUILD_NUMBER: ${{ github.run_number + 200000 }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet 'qrcode[pil]' google-cloud-storage
+          credentials="$RUNNER_TEMP/ota-gcs.json"
+          printf '%s' "$GOOGLE_SERVICE_ACCOUNT_JSON" > "$credentials"
+          export GOOGLE_APPLICATION_CREDENTIALS="$credentials"
+          python3 scripts/ios/ota_publish.py \
+            --ipa "$KRIA_IPA_PATH" \
+            --out "$RUNNER_TEMP/ota-publish" \
+            --title "OTA $SHORT_SHA" \
+            --note "$NOTE" \
+            --sha "$SHA" \
+            --build-number "$BUILD_NUMBER" \
+            --bucket "$OTA_GCS_BUCKET" \
+            --public-base-url "${OTA_PUBLIC_BASE_URL:-}" \
+            --upload \
+            --run-url "$RUN_URL" \
+            --comment-file "$RUNNER_TEMP/ota-comment.md" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+          rm -f "$credentials"
+
+      - name: Comment the install link on the pull request
+        if: needs.authorize.outputs.dry_run != 'true' && needs.authorize.outputs.pr_number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
+        run: |
+          set -euo pipefail
+          gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/ota-comment.md"

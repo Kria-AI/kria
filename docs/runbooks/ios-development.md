@@ -3,6 +3,9 @@
 The native app lives in `src/apps/ios`. `project.yml` is the source of truth;
 `Kria.xcodeproj` is generated and must not be edited by hand.
 
+Phone installs of a branch or pull request, without TestFlight, are documented
+in [`docs/OTA_BUILDS.md`](../OTA_BUILDS.md).
+
 ## Prerequisites
 
 - Xcode with an iOS 18 simulator runtime
