@@ -118,12 +118,13 @@ def test_her_shot_goes_out_silent_and_comes_back_changed(stage, tmp_path):
         "audio": False,
     }
     (upload,) = [r for r in stage.fake.requests if r.method == "PUT"]
-    assert link == str(upload.url.copy_with(query=None))
+    plain, _, signature = link.partition("?")
+    assert plain == str(upload.url.copy_with(query=None)) and signature  # row 49
     assert upload.content == stage.objects[source.path]  # row 43
     (video,) = fal._streams(upload.content)  # row 42: one stream, no sound
     assert (video["width"], video["height"], video["nb_frames"]) == (720, 1280, "48")  # row 41
 
-    assert link not in json.dumps(op.request_metadata)
+    assert plain not in json.dumps(op.request_metadata)
     asset = stage.db.get(PlanItemAsset, op.asset_id)
     assert (asset.analysis["width"], asset.analysis["height"]) == (1080, 1920)
 
@@ -220,3 +221,24 @@ def test_fm48_a_failed_upload_costs_nothing(stage, tmp_path):
     assert (op.state, op.failure_code) == ("failed", "upload_failed")
     assert stage.fake.submits == []
     assert stage.ledger() == [("released", None)]
+
+
+def test_fm49_an_upload_that_cannot_be_signed_is_never_sent(stage, tmp_path):
+    source = cut(stage, tmp_path)
+    stage.fake.sign_status = 403
+    op = submit(stage, source)
+    assert (op.state, op.failure_code) == ("failed", "upload_failed")
+    assert stage.fake.submits == []
+    assert stage.ledger() == [("released", None)]
+
+
+@pytest.mark.parametrize("units, ledger", [("0", "released"), ("4", "settled"), (None, "settled")])
+def test_fm50_a_refused_clip_is_free_when_fal_bills_no_units(stage, tmp_path, units, ledger):
+    source = cut(stage, tmp_path)
+    stage.fake.result_status = 422
+    stage.fake.result_headers = {"x-fal-billable-units": units} if units else {}
+    op = submit(stage, source)
+    stage.drain()
+    op = stage.op(op.id)
+    assert (op.state, op.failure_code) == ("failed", "provider_failed")
+    assert [row[0] for row in stage.ledger()] == [ledger]

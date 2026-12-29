@@ -17,6 +17,8 @@ and every creator is asked again.
   `X-Fal-Object-Lifecycle-Preference` with `initial_acl.default = forbid` and an expiry from
   `FAL_OUTPUT_EXPIRY_SECONDS` (default 3600). Output files are private and short-lived.
 - Private output is read with a storage token (`read_private_output`), never by its bare URL.
+- An uploaded input is private too. The model is given a signed link to it, which opens without our
+  key and ends when the file does.
 - `FAL_KEY` is only sent to `*.fal.run`, `*.fal.ai` and (for reads) `*.fal.media` over https.
 - A paid submit is never retried here. `FalTransportError.request_may_have_been_accepted` is true
   when the outcome is unknown, so the caller must look the request up before submitting again.
@@ -67,8 +69,7 @@ against those hashes, and uploaded with the private lifecycle headers after the 
 The submit then names the two links, which are never stored or logged. A 16:9 clip gets a 1920x1080
 phone copy. Its Visuals row carries `cutaway: true` like any generated clip, so chat and autoplace
 leave it alone, but `request_metadata.cutaway` is absent, so the clip list does not show it.
-**Not yet seen live:** that the partner can read an upload with a private ACL. If it cannot,
-`_upload_frames` is the one place to send base64 data links instead.
+The links are signed (row 49), because the partner cannot open a private upload by its plain link.
 
 **Price.** `USD_PER_SECOND` holds $0.14 per second at 720p for
 `alibaba/happy-wan/prime/text-to-video`, read from fal's public model page on 2026-12-18
@@ -293,3 +294,5 @@ its bytes. Tests: `tests/services/test_fal_clip_edit_postgres.py`.
 | 46 | `duration` or `aspect_ratio` reaches fal, which has no such field for this model | They stay in the approved request and are left out of what is sent. |
 | 47 | HDR footage comes back washed out | The piece is converted to SDR bt709 before it is sent. |
 | 48 | An upload fails, or the take is ended while it uploads | As rows 28 to 31. |
+| 49 | The model's own servers cannot open a private upload (seen live on 2026-12-29: `422 file_download_error`) | Every upload is named by a signed link (`POST /v1/storage/files/sign`), valid as long as the file exists. Without one the take ends as `upload_failed` and nothing is reserved. The fake refuses an unsigned link. |
+| 50 | A clip fal refused and did not bill uses up the budget | A 400 or 422 result with `x-fal-billable-units: 0` releases the reservation. Without that header the estimate stays booked. |

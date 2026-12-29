@@ -502,8 +502,7 @@ def _load_files(
 def _upload_files(
     creator: ConsentedCreator, files: dict[str, _File], client: httpx.Client | None
 ) -> dict[str, str]:
-    """How fal is given the files. If its partner cannot read a private upload, base64 data
-    links replace them here."""
+    """Private uploads, each named by a signed link that the model's own servers can open."""
     return {
         field: fal_transport.upload_input(
             creator, *file, deadline_s=_FRAME_UPLOAD_S, client=client
@@ -694,6 +693,8 @@ def poll_video_job(
         slow_file = asking == "file" and exc.timed_out
         if slow_file:
             failure_code = "result_expired"
+        if failure_code == "provider_failed" and exc.unbilled:
+            charge = FREE
         gone = failure_code in _GONE
         if failure_code and (not gone or _is_gone(operation, asking)):
             return _close(operation, failure_code, charge, attempt)
