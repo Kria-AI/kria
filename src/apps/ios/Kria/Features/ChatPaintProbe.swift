@@ -105,33 +105,40 @@ struct ChatPaintProbeAnchor: UIViewRepresentable {
     struct Place: Equatable {
         /// What `scrollTo` knows the row by.
         let id: String
-        /// Where the row begins (pt from the top of the room).
+        /// Which of the row's views: a message and the thoughts under it are two, and the list draws each for itself.
+        let part: String
+        /// Where that view begins (pt from the top of the room).
         let top: CGFloat
     }
 
     private let anchors = NSHashTable<ChatRowAnchor.Anchor>.weakObjects()
 
-    /// The first row on screen. Below the last one (a card that is no row) the last one.
+    /// The first row on screen, by the part of it that is. Below the last one (a card that is no row) the last one.
     var first: Place? {
         let rows = drawn
         let row = rows.filter { $0.bottom > 0 }.min { $0.top < $1.top } ?? rows.max { $0.top < $1.top }
-        return row.map { Place(id: $0.id, top: $0.top) }
+        return row.map { Place(id: $0.id, part: $0.part, top: top(of: $0.id, $0.part) ?? $0.top) }
     }
 
-    /// nil when the row is not drawn.
-    func top(of id: String) -> CGFloat? { drawn.first { $0.id == id }?.top }
+    /// Where the same part of the same row is now; nil when it is not drawn.
+    func top(of place: Place) -> CGFloat? { top(of: place.id, place.part) }
+
+    /// The stage's content can be two views under one mark, always drawn together: the upper one counts.
+    private func top(of id: String, _ part: String) -> CGFloat? {
+        drawn.lazy.filter { $0.id == id && $0.part == part }.map(\.top).min()
+    }
 
     /// The list is made anew: the old one's rows are nowhere.
     func forgetAll() { anchors.removeAllObjects() }
 
     fileprivate func add(_ anchor: ChatRowAnchor.Anchor) { anchors.add(anchor) }
 
-    private var drawn: [(id: String, top: CGFloat, bottom: CGFloat)] {
+    private var drawn: [(id: String, part: String, top: CGFloat, bottom: CGFloat)] {
         anchors.allObjects.compactMap { anchor in
             guard anchor.window != nil, let scroll = ChatPaintProbe.scrollView(around: anchor) else { return nil }
             let frame = anchor.convert(anchor.bounds, to: scroll)
             let room = scroll.bounds.minY + scroll.adjustedContentInset.top
-            return (anchor.row, frame.minY - room, frame.maxY - room)
+            return (anchor.row, anchor.part, frame.minY - room, frame.maxY - room)
         }
     }
 }
@@ -141,33 +148,39 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Lets the safety net find this row of the transcript again. `id` is the row's id in its `ForEach`.
-    func chatRowPlace(_ id: String) -> some View { modifier(ChatRowPlaceMark(id: id)) }
+    /// Lets the safety net find this row of the transcript again. `id` is the row's id in its `ForEach`. Goes on one view: a
+    /// row of several marks each of them, with a `part` of its own. A view without a mark is passed over for the next one.
+    /// nil outside a chat.
+    func chatRowPlace(_ id: String?, part: String = "") -> some View { modifier(ChatRowPlaceMark(id: id, part: part)) }
 }
 
 private struct ChatRowPlaceMark: ViewModifier {
-    let id: String
+    let id: String?
+    let part: String
     @Environment(\.chatRowPlaces) private var places
 
     func body(content: Content) -> some View {
-        content.background { if let places { ChatRowAnchor(row: id, places: places).accessibilityHidden(true) } }
+        content.background { if let id, let places { ChatRowAnchor(row: id, part: part, places: places).accessibilityHidden(true) } }
     }
 }
 
-/// An empty view the size of its row.
+/// An empty view the size of its part of the row.
 private struct ChatRowAnchor: UIViewRepresentable {
     let row: String
+    let part: String
     let places: ChatRowPlaces
 
-    func makeUIView(context: Context) -> Anchor { Anchor(row: row, places: places) }
-    func updateUIView(_ view: Anchor, context: Context) { view.row = row }
+    func makeUIView(context: Context) -> Anchor { Anchor(row: row, part: part, places: places) }
+    func updateUIView(_ view: Anchor, context: Context) { (view.row, view.part) = (row, part) }
 
     final class Anchor: UIView {
         fileprivate(set) var row: String
+        fileprivate(set) var part: String
         private weak var places: ChatRowPlaces?
 
-        fileprivate init(row: String, places: ChatRowPlaces) {
+        fileprivate init(row: String, part: String, places: ChatRowPlaces) {
             self.row = row
+            self.part = part
             self.places = places
             super.init(frame: .zero)
             isUserInteractionEnabled = false

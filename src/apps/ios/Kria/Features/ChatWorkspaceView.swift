@@ -1697,14 +1697,12 @@ private struct CreationWorkspaceView: View {
         ForEach(rows) { row in
             conversationRow(row, echoes: echoes, entersWithMotion: false)
                 .chatTranscriptRow()
-                .chatRowPlace(row.id)
         }
     }
 
     @ViewBuilder private func conversationLatest(_ rows: ArraySlice<ChatTimelineRow>, echoes: Set<String>) -> some View {
         ForEach(rows) { row in
             conversationRow(row, echoes: echoes, entersWithMotion: true)
-                .chatRowPlace(row.id)
         }
         conversationFooter
     }
@@ -1712,12 +1710,12 @@ private struct CreationWorkspaceView: View {
     @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, echoes: Set<String>, entersWithMotion: Bool) -> some View {
         if row.isFile {
             if isAudioFileRow(row) {
-                audioFileRow(row)
+                audioFileRow(row).chatRowPlace(row.id)
             } else if isFootageStripLead(row) {
-                mediaStrip(startingAt: row)
+                mediaStrip(startingAt: row).chatRowPlace(row.id)
             }
         } else if case .message(let message) = row.entry.content {
-            messageBlock(message, rowID: row.entry.id, thoughts: row.entry.thoughts, echoes: echoes, entersWithMotion: entersWithMotion)
+            messageBlock(message, rowID: row.entry.id, in: row.id, thoughts: row.entry.thoughts, echoes: echoes, entersWithMotion: entersWithMotion)
         } else {
             timelineRow(row.entry, echoes: echoes)
         }
@@ -1854,10 +1852,12 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    @ViewBuilder private func messageBlock(_ message: ChatTranscriptMessage, rowID: String, thoughts: [KriaThoughtSummary] = [],
+    /// `row` is the timeline row it is drawn in.
+    @ViewBuilder private func messageBlock(_ message: ChatTranscriptMessage, rowID: String, in row: String, thoughts: [KriaThoughtSummary] = [],
                                            echoes: Set<String>, entersWithMotion: Bool = false) -> some View {
         if !echoes.contains(message.id) {
             ChatBubbleContent { messageRow(message) }
+                .chatRowPlace(row)
                 .id(rowID)
                 .transition(entersWithMotion ? Self.rowTransition(for: message, reduceMotion: reduceMotion) : .identity)
         }
@@ -1873,7 +1873,7 @@ private struct CreationWorkspaceView: View {
             SavedTextPreferenceUndo(operationID: operationID, api: model.api)
         }
         if !thoughts.isEmpty {
-            ThoughtSummaryDisclosure(summaries: thoughts).id("thought-\(rowID)")
+            ThoughtSummaryDisclosure(summaries: thoughts, row: row).id("thought-\(rowID)")
         }
     }
 
@@ -1971,16 +1971,18 @@ private struct CreationWorkspaceView: View {
         let _ = Perf.event("chat.rowBuilt")
         switch entry.content {
         case .stage(let message):
-            if let message { messageBlock(message, rowID: message.id, echoes: echoes) }
+            if let message { messageBlock(message, rowID: message.id, in: entry.id, echoes: echoes) }
             if let clipOrderStageStrip {
                 ClipOrderStripCard(clipOrderStageStrip, projectID: project.id)
+                    .chatRowPlace(entry.id, part: "order")
                     .id("clip-order-stage-strip")
             }
-            researchSelectionStageCard
-            stageContent.id("stage-\(entry.id)")
+            researchSelectionStageCard.chatRowPlace(entry.id, part: "research")
+            stageContent.chatRowPlace(entry.id, part: "stage").id("stage-\(entry.id)")
         case .pastVideo(let message, let jobID):
-            if let message { messageBlock(message, rowID: message.id, echoes: echoes) }
+            if let message { messageBlock(message, rowID: message.id, in: entry.id, echoes: echoes) }
             PastVideoCard(project: currentProject, isCurrent: jobID.flatMap(UUID.init(uuidString:)).map { $0 == currentProject.activeJobID } ?? false)
+                .chatRowPlace(entry.id, part: "video")
                 .id("past-video-\(entry.id)")
         case .pendingUpload(let recordID):
             KriaMediaRow(name: uploadRecords.first { $0.id == recordID }.map { BackgroundUploadCoordinator.displayFilename($0.filename) }
@@ -1994,14 +1996,14 @@ private struct CreationWorkspaceView: View {
         case .photo(let assetID):
             photoReceipt(entry, assetID: assetID)
         case .overlaySet(let set):
-            overlaySetRow(set).id(entry.id)
+            overlaySetRow(set).chatRowPlace(entry.id).id(entry.id)
         case .sceneSet(let set):
-            sceneSetRow(set).id(entry.id)
+            sceneSetRow(set).chatRowPlace(entry.id).id(entry.id)
         case .cutaway(let offer):
             CutawayRow(offer: offer, clips: cutaways, open: { card in
                 editorSession.clipToOpen = card
                 openEditor()
-            }).id(entry.id)
+            }).chatRowPlace(entry.id).id(entry.id)
         case .message, .media:
             EmptyView() // Drawn directly by the transcript.
         }

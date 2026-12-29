@@ -347,6 +347,48 @@ final class ChatBlankViewportUITests: XCTestCase {
         XCTAssertEqual(delta(app, before, "chat.listRebuilt"), 0, "built once, never again")
     }
 
+    /// FM48: someone reads further up and the first thing on screen is the "Thought for 3s" under their own message, which is
+    /// above the screen. After the list is built again it is where it was.
+    func testAReaderAtTheThoughtsUnderAMessageStaysThere() {
+        let app = launch(history: "100", extra: ["KRIA_CHAT_MIXED_THOUGHTS": "1", "KRIA_CHAT_LOSE_ROWS": "gone"])
+        defer { app.terminate() }
+        guard waitForChat(app) != nil, let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        let chat = app.otherElements["Conversation history"]
+        chat.swipeDown(); chat.swipeDown()
+        Thread.sleep(forTimeInterval: 1)
+        let thoughts = app.buttons.matching(identifier: "thought-summary-toggle")
+        /// Those on screen, from the top.
+        func onScreen() -> [CGFloat] {
+            thoughts.allElementsBoundByIndex.map(\.frame.minY).filter { region.minY - 10...region.maxY ~= $0 }.sorted()
+        }
+        // The message above them ends 20 pt higher: under the header.
+        let target = region.minY + 2
+        // A scroll view takes the first points of a pull for itself. How many is seen in the pull before.
+        var slop: CGFloat = 10
+        for _ in 0..<6 {
+            guard let first = onScreen().first else { chat.swipeDown(velocity: .slow); Thread.sleep(forTimeInterval: 1); continue }
+            let up = first - target
+            if abs(up) <= 6 { break }
+            // Too short a pull is a tap: first away from there, then back.
+            let by = up < 60 ? -120 : min(up, region.height - 100)
+            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: region.minX + 30, dy: by > 0 ? region.maxY - 30 : region.minY + 30))
+            // Left of the "Latest" pill, slowly, and held at the end, so the chat does not go on by itself.
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -by - (by > 0 ? slop : -slop))),
+                       withVelocity: 150, thenHoldForDuration: 0.3)
+            Thread.sleep(forTimeInterval: 0.7)
+            if by > 0, let now = onScreen().first, abs(first - by - now) < 30 { slop += now - (first - by) }
+        }
+        guard let before = onScreen().first else { return XCTFail("precondition: thoughts on screen\n\(app.debugDescription)") }
+        XCTAssertEqual(before, target, accuracy: 9, "precondition: they are the first thing on screen")
+        XCTAssertTrue(app.buttons["chat-jump-to-latest"].exists, "precondition: further up")
+        attach(app, "reading")
+        loseRows()
+        XCTAssertTrue(wait(app, for: "chat.listRebuilt", 1), "the list is built again")
+        Thread.sleep(forTimeInterval: 2.5)
+        attach(app, "built again")
+        XCTAssertEqual(onScreen().first ?? 0, before, accuracy: 3, "the same thoughts at the same height")
+    }
+
     /// Requests that change something on the server.
     private func writes(_ counters: [String: Int]) -> [String: Int] {
         counters.filter { $0.key.hasPrefix("net ") && !$0.key.hasPrefix("net GET ") }

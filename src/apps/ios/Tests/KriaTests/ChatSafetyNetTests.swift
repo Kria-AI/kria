@@ -102,6 +102,29 @@ final class ChatSafetyNetTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(chat.model.frames[row], "row \(row) is drawn"), top, accuracy: 2, "row \(row) is where it was")
     }
 
+    /// FM48: a row of the chat can have several parts, each a view of its own to the list: a message and the thoughts under
+    /// it. The reader is at the thoughts and the message is above the screen, then the other way round.
+    func testAReaderGoesBackToTheSamePartOfARow() async throws {
+        for readsThoughts in [true, false] {
+            let chat = try await show(rows: 60, twoParts: true)
+            let scroll = try scrollView()
+            try await drag(scroll, by: -1_200)
+            let from = (scroll.adjustedContentInset.top + 20)...
+            let part = try XCTUnwrap((readsThoughts ? chat.model.thoughtFrames : chat.model.frames).filter { from.contains($0.value) }.min { $0.value < $1.value })
+            // The part's top just under the header.
+            try await drag(scroll, by: part.value - scroll.adjustedContentInset.top - 4)
+            try await Task.sleep(for: .milliseconds(700))
+            func top() -> CGFloat? { (readsThoughts ? chat.model.thoughtFrames : chat.model.frames)[part.key] }
+            let before = try XCTUnwrap(top())
+            XCTAssertEqual(before, scroll.adjustedContentInset.top, accuracy: 30, "precondition: the first part on screen")
+            chat.model.frames = [:]; chat.model.thoughtFrames = [:]
+            ChatRowLossFixture.shared.mode = .gone
+            try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
+            XCTAssertEqual(try XCTUnwrap(top(), "row \(part.key) is drawn"), before, accuracy: 2, "at the same part (thoughts: \(readsThoughts))")
+            try await tearDown(); try await setUp()
+        }
+    }
+
     /// FM33: the white chat's swipe closes the keyboard. With that much more room the reader's row cannot be as high as it
     /// was: the chat rests at its end, and follows it.
     func testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone() async throws {
@@ -390,11 +413,15 @@ final class ChatSafetyNetTests: XCTestCase {
         var jump: ChatQuestionJump?
         /// Where the tops of the drawn rows are in the window.
         @ObservationIgnored var frames: [Int: CGFloat] = [:]
+        /// The same for the second part of rows that have one.
+        @ObservationIgnored var thoughtFrames: [Int: CGFloat] = [:]
         /// The composer's, or the composer's and the keyboard's.
         var bottomRoom: CGFloat
         let tallFrom: Int
-        init(rows: Int, tallNewest: Bool, bottomRoom: CGFloat) {
+        let twoParts: Bool
+        init(rows: Int, tallNewest: Bool, bottomRoom: CGFloat, twoParts: Bool) {
             self.rows = rows
+            self.twoParts = twoParts
             self.bottomRoom = bottomRoom
             tallFrom = tallNewest ? rows - 8 : .max
         }
@@ -409,27 +436,46 @@ final class ChatSafetyNetTests: XCTestCase {
                                    questionJump: model.jump, isCovered: model.isCovered, rowCount: model.rows) {
                 EmptyView()
             } content: {
-                ForEach((0..<start).map(String.init), id: \.self) { row(Int($0) ?? 0).chatTranscriptRow().chatRowPlace($0) }
+                // How many views a row has is part of what the list knows: rows of one stay rows of one.
+                if model.twoParts {
+                    ForEach(ids(0..<start), id: \.self) { row($0).chatTranscriptRow(); thoughts($0).chatTranscriptRow() }
+                } else {
+                    ForEach(ids(0..<start), id: \.self) { row($0).chatTranscriptRow() }
+                }
             } latest: {
-                ForEach((start..<model.rows).map(String.init), id: \.self) { row(Int($0) ?? 0).chatRowPlace($0) }
+                if model.twoParts {
+                    ForEach(ids(start..<model.rows), id: \.self) { row($0); thoughts($0) }
+                } else {
+                    ForEach(ids(start..<model.rows), id: \.self) { row($0) }
+                }
             }
             .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 100) }
             .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: model.bottomRoom) }
             .background(Color.white)
         }
 
-        private func row(_ index: Int) -> some View {
-            Text("Row \(index). " + String(repeating: "The market opens at nine. ",
+        private func ids(_ range: Range<Int>) -> [String] { range.map(String.init) }
+
+        private func thoughts(_ id: String) -> some View {
+            Text("Thought for 3s").font(.system(size: 13)).foregroundStyle(Color.black)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { model.thoughtFrames[Int(id) ?? 0] = $0 }
+                .chatRowPlace(id, part: "thoughts")
+        }
+
+        private func row(_ id: String) -> some View {
+            let index = Int(id) ?? 0
+            return Text("Row \(index). " + String(repeating: "The market opens at nine. ",
                                            count: (1 + index % 5) * (index >= model.tallFrom ? 10 : 1)))
                 .font(.system(size: 17)).foregroundStyle(Color.black)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { model.frames[index] = $0 }
+                .chatRowPlace(id)
         }
     }
 
     private struct Shown { let model: ChatModel }
 
-    private func show(rows: Int, tallNewest: Bool = false, bottomRoom: CGFloat = 98) async throws -> Shown {
-        let model = ChatModel(rows: rows, tallNewest: tallNewest, bottomRoom: bottomRoom)
+    private func show(rows: Int, tallNewest: Bool = false, bottomRoom: CGFloat = 98, twoParts: Bool = false) async throws -> Shown {
+        let model = ChatModel(rows: rows, tallNewest: tallNewest, bottomRoom: bottomRoom, twoParts: twoParts)
         try await present(Chat(model: model))
         if rows > 0 { XCTAssertGreaterThan(try ink(), 0.01, "precondition: \(rows) rows are drawn") }
         return Shown(model: model)

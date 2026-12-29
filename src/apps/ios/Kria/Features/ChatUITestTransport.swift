@@ -1389,6 +1389,13 @@ final class CreationChatFixture: @unchecked Sendable {
             }
             return response(["client_request_id": queried.map { $0 as Any } ?? NSNull(), "summaries": rows])
         }
+        if parts.last == "thought-summaries", PerfFixture.mixedHistoryThinks {
+            let requests = events.compactMap { $0["client_event_id"] as? String }.filter { $0.hasPrefix(Self.mixedRequestID) }
+            return response(["client_request_id": NSNull(), "summaries": requests.map { requestID -> [String: Any] in
+                ["id": "thought-\(requestID)", "client_request_id": requestID, "status": "completed", "text": Self.fixtureThoughtText,
+                 "started_at": "2026-12-18T10:00:00Z", "completed_at": "2026-12-18T10:00:03Z", "duration_ms": 3000]
+            }])
+        }
         if parts.last == "thought-summaries", thoughtsEnabled {
             // Streaming while the follow-up editor turn is still running, completed (3s) once its reply has landed.
             let queried = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "client_request_id" })?.value
@@ -2613,6 +2620,8 @@ final class CreationChatFixture: @unchecked Sendable {
         }
     }
 
+    private static let mixedRequestID = "mixed-request-"
+
     /// KRI-1846: a Montage chat shaped like the ones that went white on phones (row shapes only, no creator content).
     /// `.long(n)`: about `n` events of mixed heights: clip receipts (one row per file), short and long messages from
     /// both sides, bulleted replies and status lines, ending on an exchange that is done, so the next send gets the
@@ -2624,8 +2633,10 @@ final class CreationChatFixture: @unchecked Sendable {
         var events: [[String: Any]] = []
         var media: [[String: Any]] = []
         func append(_ type: String, role: String, content: String = "", payload: [String: Any] = [:]) {
-            events.append(["id": UUID().uuidString, "sequence": events.count, "revision": events.count + 1, "role": role,
-                           "event_type": type, "content": content, "payload": payload, "created_at": "2026-12-18T10:00:00Z"])
+            var event: [String: Any] = ["id": UUID().uuidString, "sequence": events.count, "revision": events.count + 1, "role": role,
+                                        "event_type": type, "content": content, "payload": payload, "created_at": "2026-12-18T10:00:00Z"]
+            if type == "user_message", PerfFixture.mixedHistoryThinks { event["client_event_id"] = "\(mixedRequestID)\(events.count)" }
+            events.append(event)
         }
         func addClips(_ count: Int) {
             for _ in 0..<count {

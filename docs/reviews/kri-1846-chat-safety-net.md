@@ -37,7 +37,7 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM31 | It fires on a chat nobody can see: under the editor, behind a sheet, in the background, hidden until it has loaded, empty | `testAChatNobodyCanSeeIsLeftAlone`; in the background the probe cannot tell, so nothing happens (read, not tested) |
 | FM32 | The text in the composer, its keyboard or its focus is lost | The UI test above (after a swipe at the chat the keyboard is down, as always), and `testAListBuiltAgainLeavesTheKeyboardWhereItIs`: an open scene field must not take the keyboard from the composer when it is drawn again |
 | FM33 | A reader who follows the end is not at the end afterwards, or one who reads further up is moved to the end | The reader goes back to where the chat was last seen painted: the FM26 test (the end), `testAReaderFurtherUpStaysThere` (the same line at the same height, in the old messages and inside tall newest ones). By the row, not by the offset: on iOS 26.2 the new lazy stack guessed the whole chat 1,015 pt shorter, and the offset led almost to the end (unit job of `9501c0c8b`). By their own row also among the newest, which are one block to the list: `testAReaderStaysAtTheirMessageWhenAReplyComesIntoTheWhiteChat`. Where that height now lies past the end, the end: `testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone`. `testASwipeAtTheWhiteChatDoesNotMoveTheReader`, `testAJumpTheOldListSwallowedIsMadeAgain` |
-| FM34 | Building the rows again sends something again, or buzzes, types out or animates old replies | The UI test above: no request other than reads, in a chat of messages and a question. For the other cards it was read in the code, not tested: none sends, buzzes or types out again; a song preview that plays stops |
+| FM34 | Building the rows again sends something again, or buzzes, types out or animates old replies | The UI test above: no request other than reads, in a chat of messages and a question. A finished video in the chat loads again and reports how that went (`playback-diagnostics`), as each time it is drawn. For the other cards it was read in the code, not tested: none sends, buzzes or types out again; a song preview that plays stops |
 | FM35 | The log says "white" when it was not, or carries chat text | `testAChatThatIsPainted…` (`painted=1`), `testAProbeThatHasNever…` (`unproven`), `testTheResultIsUnknownWhileTheChatMoves`; the other fields: `testTheLogLineIsNumbersAndNamesOnly` |
 | FM36 | The new layout is worse than the old one: "Latest", "View question", new replies, long chats, a tall card at the end | The layout is the usual one. `testTheListTheSafetyNetBuildsWorksInALongChat`: the jump to a question, "Latest" and a send after a rebuild |
 | FM37 | UIKit draws rows in a way the probe does not see (another iOS version), and every chat is rebuilt | `testTheProbeSeesRowsOnlyWhereTheyArePainted` (each kind of thing a row is made of) on the iOS it runs on, `testAProbeThatHasNeverSeenARowIsNotBelieved`. If SwiftUI counts no row either, the list is still built again, once |
@@ -51,15 +51,20 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM45 | The keyboard is on a card's field when the rows go | **Accepted:** the words come back, the keyboard is down and the next tap brings it back. A field tapped in the first second or so of the new list can be scrolled back while the reader's row is put in place |
 | FM46 | The answer changes faster than the frames, and what is kept is not the last one: a song wheel turned to 1:20 came back as 1:23 | Kept as it is drawn, not as `onChange` reports it, which skips changes within a frame. `ChatCardDraftUITests/testAPartOfTheSong` found it: it failed in 5 of 7 runs before and in 0 of 6 since. It depends on timing, and a unit test could not turn a wheel that fast |
 | FM47 | Knowing where the rows are disturbs the chat it watches | Read from UIKit only when it is needed (`ChatRowPlaces`). With a geometry callback on each row iOS dropped its own report that rows are on screen ("onScrollVisibility action tried to update multiple times per frame"), and a full chat was logged as blank. `ChatBlankViewportUITests/testTheFirstMessageOfANewMontageChatKeepsItsCardsDrawnAboveTheKeyboard` found it: 13 of 13 runs failed |
+| FM48 | The reader's row has several parts (a message and the "Thought for 3s" under it, a stage's cards), and another part of it is put where the one they were reading was | Each part of a row is marked for itself, and the reader goes back to the same part: `testAReaderGoesBackToTheSamePartOfARow`, and in the real chat `ChatBlankViewportUITests/testAReaderAtTheThoughtsUnderAMessageStaysThere` |
 
 FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version, FM41 to FM45 from the
 review of #2965: the first version dropped what cards held. FM46 was found by the tests for them. A last
 review of the reader's way back found the keyboard, the reply that comes meanwhile and the refusal's reason; FM47 was
-found by the existing tests after the fix for it.
+found by the existing tests after the fix for it. FM48 comes from a review of the whole change.
 
 **Known limits.** A card in the paper's own color, or a row that reaches a little into the room, counts as painted
 although the creator sees white. A chat with one row drawn and the rest missing is not noticed. Rows that vanish behind a sheet while SwiftUI still counts
 them are looked for during two minutes; after a longer sheet the next swipe, new row or return to the app finds them.
+
+What a card shows but holds no answer starts anew, as when the chat is closed and opened: an opened "Thought for 3s", reply
+details or plan feed is closed (a reader inside one lands further down), a "couldn't send" line can be gone while the words
+stay, and "Undo saved preference" is offered again after it was used.
 
 **A layout that was tried and dropped.** The first version put the newest rows outside the lazy stack, so that they would be
 drawn whatever that stack does. With it forced on, 24 chat screen tests passed and `testTappingCreateInALongMixedChat…`

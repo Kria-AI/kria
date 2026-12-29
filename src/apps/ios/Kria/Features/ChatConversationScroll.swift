@@ -485,10 +485,11 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             guard !Task.isCancelled, !userIsScrolling, blankWatch.unseenJump == nil, blankWatch.endRequests == endRequests else { return }
             // On the way the chat can come close to its end, which would make it follow.
             followsLatest = false
-            guard let top = rowPlaces.top(of: row.id) else {
+            guard let top = rowPlaces.top(of: row) else {
                 looksInPlace = 0
                 // `scrollTo` does not find one of the newest rows while their block is not drawn. The block is at the end.
-                if look.isMultiple(of: 2) { proxy.scrollTo(row.id, anchor: .top) } else { scrollToEnd(reason: "chat.end.rebuiltReader") }
+                // The last look asks for the row: at its top is nearer to the reader than the chat's end.
+                if look % 4 == 1 { scrollToEnd(reason: "chat.end.rebuiltReader") } else { proxy.scrollTo(row.id, anchor: .top) }
                 continue
             }
             let position = blankWatch.layout.offset + blankWatch.layout.topInset
