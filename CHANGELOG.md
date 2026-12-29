@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.158.0] - 2026-12-29
+
+### Changed
+- fix(kria): no match text over the parts the facts are not about, no misread sign as proof (KRI-1874) (#2801) <!-- release-pr: 2801 -->
+
 ## [0.92.157.0] - 2026-12-29
 
 ### Changed
