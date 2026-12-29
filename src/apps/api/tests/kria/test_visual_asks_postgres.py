@@ -285,7 +285,6 @@ def test_9_an_older_change_that_finishes_late_does_not_replace_the_newer_one(wor
     assert ok(call(world, newer))["state"] == "placed"  # the newer one is read first
     late = ok(call(world, older))
     assert late["state"] != "placed"
-    assert late["code"] == "ask_no_room"
     assert ok(call(world, newer))["state"] == "placed"
     assert refused(call(world, older, "/place", "POST")) == "ask_no_room"
     assert ok(call(world, newer))["state"] == "placed"
@@ -310,11 +309,46 @@ def test_9_an_older_ask_bought_after_the_newer_one_still_does_not_replace_it(wor
     assert ok(call(world, newer))["state"] == "placed"
     late = ok(call(world, older))
     assert late["state"] != "placed"
-    assert late["code"] == "ask_no_room"
     assert ok(call(world, newer))["state"] == "placed"
     assert refused(call(world, older, "/place", "POST")) == "ask_no_room"
     assert ok(call(world, newer))["state"] == "placed"
     assert len(generated(save(world))) == 1
+
+
+def test_7_9_taking_the_newer_change_out_does_not_put_the_older_one_back(world, chat):
+    """A finishes late and automatic placement is refused because B is over the clip. Taking B
+    out or undoing it gives the first video back (row 7). The next read of A must not place A."""
+    before = save(world)
+    pin(world)
+    [older] = asked(world, chat, SNOW)
+    [newer] = asked(world, chat, {**SNOW, "request": "Make it rain", "prompt": "Rain."})
+    ok(tap(world, older))
+    ok(tap(world, newer))
+    world.work()
+    phone.posters(world)
+    assert ok(call(world, newer))["state"] == "placed"
+    assert ok(call(world, older))["state"] != "placed"
+    ok(call(world, newer, method="DELETE"))
+    assert ok(call(world, older))["state"] != "placed"
+    assert clips(save(world)) == clips(before)
+    assert ok(call(world, older, "/place", "POST"))["state"] == "placed"
+
+
+def test_7_9_undoing_the_newer_change_does_not_put_the_older_one_back(world, chat):
+    before = save(world)
+    pin(world)
+    [older] = asked(world, chat, SNOW)
+    [newer] = asked(world, chat, {**SNOW, "request": "Make it rain", "prompt": "Rain."})
+    ok(tap(world, older))
+    ok(tap(world, newer))
+    world.work()
+    phone.posters(world)
+    assert ok(call(world, newer))["state"] == "placed"
+    assert ok(call(world, older))["state"] != "placed"
+    assert phone.undo(world).status_code == 200
+    assert ok(call(world, older))["state"] != "placed"
+    assert clips(save(world)) == clips(before)
+    assert ok(call(world, older, "/place", "POST"))["state"] == "placed"
 
 
 def test_10_a_picture_she_placed_there_is_not_hidden(world, chat, monkeypatch):

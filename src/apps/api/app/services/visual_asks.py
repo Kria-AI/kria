@@ -453,7 +453,7 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
     take, code = tried[-1] if tried else None, None
     if take is not None and _state(take) == "ready" and not take.request_metadata.get("placed"):
         try:
-            place(db, owner_id, item_id, ask_id)
+            place(db, owner_id, item_id, ask_id, by_itself=True)
         except AskRefused as exc:
             db.rollback()
             code = exc.code
@@ -483,9 +483,17 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
     }
 
 
-def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID) -> None:
+def place(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    ask_id: uuid.UUID,
+    *,
+    by_itself: bool = False,
+) -> None:
     """The finished clip over its clip, in one draft revision that Undo takes back. An ask older
-    than the ``visual-`` block already over that clip is refused (row 9)."""
+    than the ``visual-`` block already over that clip is refused (row 9). ``by_itself``: nobody
+    tapped, so a refusal for that reason still finishes automatic placement (rows 7 and 8)."""
     edit = _open(db, owner_id, item_id, lock=False)
     tried = _takes(db, owner_id, item_id, ask_id)
     if not tried or _state(tried[-1]) != "ready":
@@ -514,6 +522,10 @@ def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUI
     facts = take.request_metadata[_FACTS]
     replaced = {row["id"] for row in _in_the_way(edit, base, now)}
     if _newer_over(edit, replaced, ask):
+        if by_itself:
+            take.request_metadata = {**take.request_metadata, "placed": True}
+            db.commit()
+            return
         raise AskRefused("ask_no_room")
     if binding is not None:
         played = scene_clips.length_receipt(edit, base.projected, now.start_s, binding)
