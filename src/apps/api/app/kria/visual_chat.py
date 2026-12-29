@@ -71,11 +71,10 @@ async def view(
         return None
     if scene_host(variant, job) != "montage":
         return None
-    kept = ((thread.state or {}).get(visual_asks.STATE_KEY) or {}).values()
     return {
         "asked": [
             {key: ask.get(key) for key in ("kind", "request", "slot_id")}
-            for ask in kept
+            for ask in visual_asks.kept_asks(thread.state)
             if ask.get("item_id") == str(item_id)
         ][-8:]
     }

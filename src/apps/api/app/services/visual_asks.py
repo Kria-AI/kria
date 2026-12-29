@@ -65,6 +65,13 @@ class AskRefused(ValueError):
         super().__init__(code)
 
 
+class _KeptOut(AskRefused):
+    """A change she ordered later is over the clip (row 9)."""
+
+    def __init__(self) -> None:
+        super().__init__("ask_no_room")
+
+
 def message(code: str) -> str:
     told = {
         "ask_not_found": lambda: say(
@@ -281,9 +288,14 @@ def with_record(state: dict[str, Any] | None, ask: dict[str, Any]) -> dict[str, 
         )
         stored = {**ask, "order": nxt}
     kept = {**previous, ask["ask_id"]: stored}
-    for old in list(kept)[: max(0, len(kept) - MAX_KEPT)]:
-        kept.pop(old)
-    return {**(state or {}), STATE_KEY: kept}
+    # The database keeps an object's keys in no order of ours, so the order is on each ask.
+    newest = sorted(kept.items(), key=lambda row: _order(row[1]))[-MAX_KEPT:]
+    return {**(state or {}), STATE_KEY: dict(newest)}
+
+
+def kept_asks(state: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Every ask we still have, oldest first."""
+    return sorted(((state or {}).get(STATE_KEY) or {}).values(), key=_order)
 
 
 def _order(ask: dict[str, Any]) -> int:
@@ -294,15 +306,15 @@ def _order(ask: dict[str, Any]) -> int:
 
 
 def _newer_over(edit: Editable, replaced: set[str], ask: dict[str, Any]) -> bool:
-    """True when a ``visual-`` block over the clip belongs to a later ask, or to an ask we no
-    longer have. An older ask must not replace it (row 9)."""
+    """True when a ``visual-`` block over the clip belongs to a later ask, which an older one must
+    not replace (row 9). An ask we no longer have is older than all we do have."""
     mine = _order(ask)
     kept = (edit.thread.state or {}).get(STATE_KEY) or {}
     for row_id in replaced:
         if not str(row_id).startswith(_BLOCK):
             continue
         other = kept.get(str(row_id)[len(_BLOCK) :])
-        if not isinstance(other, dict) or _order(other) > mine:
+        if isinstance(other, dict) and _order(other) > mine:
             return True
     return False
 
@@ -361,7 +373,7 @@ def make(
         raise AskRefused("ask_clip_gone")
     over = {row["id"] for row in _in_the_way(edit, base, place)}
     if _newer_over(edit, over, ask):
-        raise AskRefused("ask_no_room")
+        raise _KeptOut
     if _price(place, kind) > estimate_usd:
         raise AskRefused("ask_changed")
     seconds, ratio = _seconds(place, kind), _RATIO[place.canvas]
@@ -457,6 +469,14 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
         except AskRefused as exc:
             db.rollback()
             code = exc.code
+            if isinstance(exc, _KeptOut):
+                # Its turn is over: when the later one is taken out, her own footage comes back,
+                # and only her own tap puts this one in (rows 7 and 8).
+                late = db.get(
+                    GeneratedMediaOperation, take.id, populate_existing=True, with_for_update=True
+                )
+                late.request_metadata = {**late.request_metadata, "placed": True}
+                db.commit()
         edit = _open(db, owner_id, item_id, lock=False)
         take = db.get(GeneratedMediaOperation, take.id, populate_existing=True)
     base = _opened(db, edit)
@@ -514,7 +534,7 @@ def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUI
     facts = take.request_metadata[_FACTS]
     replaced = {row["id"] for row in _in_the_way(edit, base, now)}
     if _newer_over(edit, replaced, ask):
-        raise AskRefused("ask_no_room")
+        raise _KeptOut
     if binding is not None:
         played = scene_clips.length_receipt(edit, base.projected, now.start_s, binding)
         edit = scene_placement._admitted(edit, binding, played)

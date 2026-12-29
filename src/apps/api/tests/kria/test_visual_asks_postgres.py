@@ -17,6 +17,7 @@ import pytest
 from app.config import settings
 from app.database import sync_session
 from app.models import CreationThread, CreatorAgentSession, Job, User
+from app.services import visual_asks
 from app.services.generated_media_consent import (
     FOOTAGE_CONSENT_VERSION,
     GENERATED_MEDIA_CONSENT_VERSION,
@@ -314,6 +315,42 @@ def test_9_an_older_ask_bought_after_the_newer_one_still_does_not_replace_it(wor
     assert ok(call(world, newer))["state"] == "placed"
     assert refused(call(world, older, "/place", "POST")) == "ask_no_room"
     assert ok(call(world, newer))["state"] == "placed"
+    assert len(generated(save(world))) == 1
+
+
+@pytest.mark.parametrize("back", ["DELETE", "undo"])
+def test_9_the_older_one_never_comes_back_by_itself(world, chat, back):
+    """The newer one kept the older one out. Taking the newer one out gives her own footage back,
+    and only her own tap puts the older one in."""
+    before = save(world)
+    pin(world)
+    [older] = asked(world, chat, SNOW)
+    [newer] = asked(world, chat, {**SNOW, "request": "Make it rain", "prompt": "Rain."})
+    ok(tap(world, older))
+    ok(tap(world, newer))
+    world.work()
+    phone.posters(world)
+    assert ok(call(world, newer))["state"] == "placed"
+    assert ok(call(world, older))["code"] == "ask_no_room"
+    if back == "undo":
+        assert phone.undo(world).status_code == 200
+    else:
+        ok(call(world, newer, method="DELETE"))
+    assert ok(call(world, older))["state"] == "removed"
+    assert clips(save(world)) == clips(before)
+    assert ok(call(world, older, "/place", "POST"))["state"] == "placed"
+
+
+def test_9_the_oldest_ask_is_forgotten_first(world, chat, monkeypatch):
+    """The database keeps the asks in no order of its own, so the newest could be dropped."""
+    monkeypatch.setattr(visual_asks, "MAX_KEPT", 1)
+    first = made(world, chat)
+    for n in range(4):
+        [newest] = asked(world, chat, {**SNOW, "request": f"Snow {n}", "prompt": f"Snow {n}."})
+        assert ok(call(world, newest))["state"] == "offered"
+    assert call(world, first).status_code == 404
+    ok(tap(world, newest))  # a forgotten ask is an older one, so it is replaced
+    assert finish(world, newest)["state"] == "placed"
     assert len(generated(save(world))) == 1
 
 
