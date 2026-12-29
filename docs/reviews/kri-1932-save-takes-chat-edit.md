@@ -112,7 +112,7 @@ placed it. Back to the chat and Open again: the scene is there.
   passed, 0 failed; the new test failed without the fix and passed again once the fix was restored.
 - On `a9e8d64fb`, which has the fix for 22, the test for 23 fails: the replacement comes before the attempt counts as begun, and
   the Save goes out over it. With the flag kept from the tap on, `UnreadChatEditSaveTests` (28) and `PlacedCardTests` (15) pass 5
-  times each. Once each: 19 unit classes around the Editor's Save (NEARUNIT tests) and `PlacedSceneOpenUITests` (2), 0 failed.
+  times each. Once each: 19 unit classes around the Editor's Save (786 tests) and `PlacedSceneOpenUITests` (2), 0 failed.
 - 9 and 10 of the server's table fail when the Save checks before it takes its locks: the Save goes through without the clip, and
   the clip does not wait for the Save. With the check where it is they pass, 5 runs of 5.
 - Before the review fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5
