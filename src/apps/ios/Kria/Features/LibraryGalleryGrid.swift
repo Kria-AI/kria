@@ -6,14 +6,16 @@ import SwiftUI
 /// pick-order numbers, and Photos-style slide-to-select (the system picker can't be given that).
 ///
 /// It edits the same `[PhotosPickerItem]` the system picker edits (built from `localIdentifier`s), so the
-/// upload ledger, diffing, proxy and un-choose paths downstream are untouched. Only used under full Photos
-/// access; limited/denied access keeps the system picker, and the host offers "Apple's picker" as a fallback.
+/// upload ledger, diffing, proxy and un-choose paths downstream are untouched. Used under full or limited
+/// Photos access; denied access stays on the host sheet's empty state.
 struct LibraryGalleryGrid: View {
     @Binding var selection: [PhotosPickerItem]
     let limit: Int
     let kinds: LibraryMediaKinds
     /// First cell of the grid: film instead of picking. Nil hides the cell.
     var onRecord: (() -> Void)?
+    /// Bumped after the limited-library picker or a return from Settings so the grid re-fetches.
+    var reloadToken = 0
     @State private var assets: PHFetchResult<PHAsset>?
     @State private var dragBase: LibraryGallerySelection?
     @State private var limitMessage: String?
@@ -64,7 +66,7 @@ struct LibraryGalleryGrid: View {
         }
         .sensoryFeedback(.selection, trigger: selection.count)
         .sensoryFeedback(.warning, trigger: tapToken)
-        .task { load() }
+        .task(id: reloadToken) { load() }
     }
 
     private var emptyTitle: String {

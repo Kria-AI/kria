@@ -161,6 +161,9 @@ struct SavedUploadsView: View {
                 .padding(.horizontal, 12)
                 .frame(minHeight: 36)
                 .background(on ? KriaColor.paper : KriaColor.fill, in: Capsule())
+                .overlay {
+                    if on { Capsule().stroke(KriaColor.ink.opacity(0.08), lineWidth: 1) }
+                }
         }
         .buttonStyle(.plain)
         .frame(minHeight: 44)

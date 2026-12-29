@@ -7912,6 +7912,22 @@
         }
       }
     },
+    "Add more photos" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Weitere Fotos hinzufügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Daha fazla fotoğraf ekle"
+          }
+        }
+      }
+    },
     "Add music" : {
       "localizations" : {
         "de" : {
@@ -9481,6 +9497,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Tüm görsellerin videoda."
+          }
+        }
+      }
+    },
+    "Allow access" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zugriff erlauben"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erişime izin ver"
           }
         }
       }
@@ -13949,6 +13981,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Bu videonun hangi bölümünün oynayacağını seç"
+          }
+        }
+      }
+    },
+    "Choose without access" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ohne Zugriff auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erişim olmadan seç"
           }
         }
       }
@@ -23995,6 +24043,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kria bu dosya türünü okuyamıyor. Fotoğraflar JPEG, PNG, WebP veya HEIC olmalı."
+          }
+        }
+      }
+    },
+    "Kria can't see your photos." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria kann deine Fotos nicht sehen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria fotoğraflarını göremiyor."
           }
         }
       }

@@ -1,6 +1,7 @@
 import SwiftUI
 import Photos
 import PhotosUI
+import UIKit
 import UniformTypeIdentifiers
 import CoreTransferable
 import KriaMediaEngine
@@ -28,7 +29,7 @@ struct MontageFootageBudget {
 }
 
 /// KRI-125 starts role-specific uploads on each tap when the picker has Photos access.
-/// Mixed montage footage and the limited-access system picker commit only after confirmation.
+/// Mixed montage footage commits only after confirmation. Limited access uses the Kria grid.
 struct FootagePickerView: View {
     let libraryEnabled: Bool
     let projectID: UUID
@@ -77,6 +78,7 @@ struct FootagePickerView: View {
     @State private var showingPhotosPicker = false
     @State private var showingFileImporter = false
     @State private var libraryAuthorized = false
+    @State private var photosAccess = LibraryPhotosPickerSheet.PhotosLibraryAccess.denied
     /// How many of the chosen assets the library can still show. Fetched when the set changes, not
     /// per render: the picker's limit must count what it will actually display.
     @State private var showablePreselectedCount = 0
@@ -375,6 +377,7 @@ struct FootagePickerView: View {
             filter: useVisualTypes ? visualPickerFilter : .videos,
             kinds: useVisualTypes ? visualGalleryKinds : .videos,
             libraryBacked: libraryAuthorized,
+            photosAccess: photosAccess,
             heading: heading,
             offersSaved: libraryEnabled,
             savedUploads: libraryEnabled ? SavedUploadsPickerHost(
@@ -514,7 +517,8 @@ struct FootagePickerView: View {
     /// The Photos permission prompt comes here, only when the user actually asks for Photos.
     private func presentPhotosPicker() async {
         let wasAuthorized = libraryAuthorized
-        libraryAuthorized = await LibraryPhotosPickerSheet.hasFullAccess()
+        photosAccess = await LibraryPhotosPickerSheet.photosAccess()
+        libraryAuthorized = photosAccess == .full || photosAccess == .limited
         if libraryAuthorized, ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-photo-video") { await Self.seedUITestVideo() }
         #if DEBUG
         if libraryAuthorized, ProcessInfo.processInfo.arguments.contains("-ui-testing-mixed-montage-photos") {
@@ -801,6 +805,7 @@ private struct FootagePhotosPicker: ViewModifier {
     let filter: PHPickerFilter
     let kinds: LibraryMediaKinds
     let libraryBacked: Bool
+    var photosAccess: LibraryPhotosPickerSheet.PhotosLibraryAccess = .full
     let heading: String
     let offersSaved: Bool
     var savedUploads: SavedUploadsPickerHost? = nil
@@ -850,6 +855,7 @@ private struct FootagePhotosPicker: ViewModifier {
                 heading: heading, offersSaved: offersSaved, savedUploads: savedUploads,
                 selection: $selection, limit: limit, filter: filter, kinds: kinds,
                 libraryBacked: libraryBacked,
+                photosAccess: photosAccess,
                 onRecord: onRecord.map { record in { afterDismiss = record; isPresented = false } },
                 onSwitch: onSwitch.map { switchTo in { kind in afterDismiss = { switchTo(kind) }; isPresented = false } },
                 cancel: { cancelled = true; isPresented = false },
@@ -885,14 +891,29 @@ struct SavedUploadsPickerHost {
 }
 
 struct LibraryPhotosPickerSheet: View {
-    /// Only `.authorized`. `.limited` is deliberately excluded: a library-backed picker under limited
-    /// access doesn't reliably show the whole library, and silently hiding footage is worse than
-    /// having no checkmarks.
+    enum PhotosLibraryAccess { case full, limited, denied }
+
+    /// Only `.authorized`. Editor galleries still require full access.
     static func hasFullAccess() async -> Bool {
-        if ProcessInfo.processInfo.arguments.contains("-ui-testing-no-photo-library") { return false }
+        await photosAccess() == .full
+    }
+
+    /// Full and limited both use the Kria grid. Denied stays on this sheet with an empty state.
+    static func photosAccess() async -> PhotosLibraryAccess {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-ui-testing-no-photo-library") || args.contains("-ui-testing-photo-library-denied") {
+            return .denied
+        }
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         let resolved = status == .notDetermined ? await PHPhotoLibrary.requestAuthorization(for: .readWrite) : status
-        return resolved == .authorized
+        if args.contains("-ui-testing-photo-library-limited") {
+            return (resolved == .authorized || resolved == .limited) ? .limited : .denied
+        }
+        switch resolved {
+        case .authorized: return .full
+        case .limited: return .limited
+        default: return .denied
+        }
     }
 
     let heading: String
@@ -902,8 +923,9 @@ struct LibraryPhotosPickerSheet: View {
     let limit: Int
     let filter: PHPickerFilter
     let kinds: LibraryMediaKinds
-    /// False when Photos access is limited or denied: the Photos tab uses the system picker.
+    /// True when Photos access is full or limited: the Photos tab uses the Kria grid.
     var libraryBacked = true
+    var photosAccess: PhotosLibraryAccess = .full
     let onRecord: (() -> Void)?
     let onSwitch: ((FootageSourceKind) -> Void)?
     /// Puts back what was ticked when the sheet opened, then closes without moving the host on.
@@ -912,6 +934,8 @@ struct LibraryPhotosPickerSheet: View {
     let close: (_ filled: Bool) -> Void
     /// Only for UI tests: the system's inline picker stands in for the Kria gallery.
     @State private var usesApplePicker = ProcessInfo.processInfo.arguments.contains("-ui-testing-apple-photo-picker")
+    @State private var showsSystemFallback = false
+    @State private var galleryReload = 0
     @State private var segment = GallerySegment.photos
     /// What was ticked when the sheet opened: the baseline Cancel returns to and the primary counts against.
     @State private var opening: [PhotosPickerItem]?
@@ -919,12 +943,13 @@ struct LibraryPhotosPickerSheet: View {
 
     private enum GallerySegment: Hashable { case photos, saved }
 
+    private var usesIdentifierSelection: Bool { libraryBacked && !showsSystemFallback }
     private var count: Int {
-        libraryBacked ? selection.compactMap(\.itemIdentifier).count : selection.count
+        usesIdentifierSelection ? selection.compactMap(\.itemIdentifier).count : selection.count
     }
     private var openingIDs: Set<String> { Set((opening ?? selection).compactMap(\.itemIdentifier)) }
     private var addedCount: Int {
-        if libraryBacked { return selection.compactMap(\.itemIdentifier).filter { !openingIDs.contains($0) }.count }
+        if usesIdentifierSelection { return selection.compactMap(\.itemIdentifier).filter { !openingIDs.contains($0) }.count }
         return max(0, selection.count - (opening ?? []).count)
     }
     private var removedAny: Bool { openingIDs.contains { id in !selection.contains { $0.itemIdentifier == id } } }
@@ -959,7 +984,7 @@ struct LibraryPhotosPickerSheet: View {
             header
                 .padding(.horizontal, 12).frame(minHeight: 56)
             // The system's inline picker (UI tests only) pulls the sheet under the status bar, where Cancel can't be tapped.
-            .padding(.top, usesApplePicker || !libraryBacked ? 50 : 0)
+            .padding(.top, usesApplePicker ? 50 : 0)
             if onSwitch != nil {
                 HStack(spacing: 8) {
                     if offersSaved {
@@ -989,12 +1014,19 @@ struct LibraryPhotosPickerSheet: View {
                         embeddedInPicker: true,
                         onEmbeddedFinished: { savedFinished?() }
                     )
-                } else if usesApplePicker || !libraryBacked {
+                } else if usesApplePicker {
                     PhotosPicker(selection: $selection, maxSelectionCount: limit, selectionBehavior: .continuousAndOrdered,
                                  matching: filter, photoLibrary: .shared()) { EmptyView() }
                         .photosPickerStyle(.inline)
+                } else if photosAccess == .denied || !libraryBacked {
+                    deniedPhotosState
                 } else {
-                    LibraryGalleryGrid(selection: $selection, limit: limit, kinds: kinds, onRecord: onRecord)
+                    VStack(spacing: 0) {
+                        if photosAccess == .limited {
+                            addMorePhotosRow
+                        }
+                        LibraryGalleryGrid(selection: $selection, limit: limit, kinds: kinds, onRecord: onRecord, reloadToken: galleryReload)
+                    }
                 }
             }
             if segment != .saved || savedUploads == nil {
@@ -1016,7 +1048,65 @@ struct LibraryPhotosPickerSheet: View {
             }
         }
         .background(KriaColor.paper)
+        .photosPicker(isPresented: $showsSystemFallback, selection: $selection, maxSelectionCount: limit,
+                      selectionBehavior: .continuousAndOrdered, matching: filter, photoLibrary: .shared())
         .onAppear { if opening == nil { opening = selection } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            galleryReload += 1
+        }
+    }
+
+    private var addMorePhotosRow: some View {
+        Button(action: presentLimitedLibraryPicker) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
+                Text("Add more photos").kriaType(.button)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(KriaColor.ink)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(KriaColor.fill)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("gallery-add-more-photos")
+    }
+
+    private var deniedPhotosState: some View {
+        VStack(spacing: 16) {
+            Text("Kria can't see your photos.")
+                .kriaType(.body)
+                .foregroundStyle(KriaColor.mutedInk)
+                .multilineTextAlignment(.center)
+            Button("Allow access", action: openAppSettings)
+                .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
+                .accessibilityIdentifier("gallery-allow-access")
+            Button("Choose without access") { showsSystemFallback = true }
+                .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
+                .accessibilityIdentifier("gallery-choose-without-access")
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("gallery-photos-denied")
+    }
+
+    private func presentLimitedLibraryPicker() {
+        guard let controller = Self.topViewController() else { return }
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: controller)
+        galleryReload += 1
+    }
+
+    private func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private static func topViewController() -> UIViewController? {
+        guard var controller = UIApplication.shared.connectedScenes
+            .compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first else { return nil }
+        while let presented = controller.presentedViewController { controller = presented }
+        return controller
     }
 }
 

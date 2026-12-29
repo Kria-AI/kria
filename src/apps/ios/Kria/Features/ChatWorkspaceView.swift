@@ -3029,6 +3029,8 @@ private struct CreationWorkspaceView: View {
                 )
             case "record":
                 model.uploads.seedFailedUploadForTesting(projectID: project.id)
+            case "visual-record":
+                model.uploads.seedFailedUploadForTesting(projectID: project.id, role: .visual)
             case "full":
                 model.uploads.seedOutOfSpaceFailureForTesting(projectID: project.id)
             case "unresumable":
@@ -3367,6 +3369,7 @@ private struct CreationWorkspaceView: View {
                     failures: uploadFailures.filter { $0.projectID == project.id },
                     dismissFailure: { model.uploads.dismissFailure(id: $0) },
                     retryFailure: { id in Task { await model.uploads.retryUpload(recordID: id) } },
+                    tileRetryIDs: Set(uploadRecords.filter { $0.projectID == project.id && $0.offersRetry }.map(\.id)),
                     // Only a project this iPhone renders can be made of Visuals
                     // alone, and only from the Visuals the server's rule counts.
                     visualCount: selectedFormat == .slides

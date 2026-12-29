@@ -876,7 +876,75 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["gallery-files"].waitForExistence(timeout: 5), "Files stays available without full Photos access")
         XCTAssertTrue(app.buttons["Saved uploads"].waitForExistence(timeout: 5) || app.descendants(matching: .any)["gallery-segments"].exists,
                       "Saved uploads stays available without full Photos access")
-        XCTAssertFalse(app.buttons["gallery-tile-0"].exists, "the library gallery needs full Photos access")
+        XCTAssertTrue(app.staticTexts["Kria can't see your photos."].waitForExistence(timeout: 5),
+                      "denied Photos access stays on the Kria sheet")
+        XCTAssertTrue(app.buttons["Allow access"].waitForExistence(timeout: 5) || app.buttons["gallery-allow-access"].exists)
+        XCTAssertTrue(app.buttons["Choose without access"].exists || app.buttons["gallery-choose-without-access"].exists)
+        XCTAssertFalse(app.buttons["gallery-tile-0"].exists, "denied access does not open the library grid")
+        app.buttons["Saved uploads"].tap()
+        XCTAssertTrue(app.buttons["saved-uploads-filter-all"].waitForExistence(timeout: 5),
+                      "Saved uploads stays usable when Photos access is denied")
+        app.descendants(matching: .any)["gallery-segments"].buttons["Photos"].tap()
+        XCTAssertTrue(app.staticTexts["Kria can't see your photos."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["gallery-files"].exists, "Files stays on the denied Photos sheet")
+    }
+
+    /// Limited Photos access keeps the Kria grid of allowed items, plus Add more photos, Files, and Saved uploads.
+    func testLimitedPhotosAccessShowsAllowedGridAndAddMore() {
+        let app = XCUIApplication()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launchArguments = ["-ui-testing-chat", "-ui-testing-photo-library-limited",
+                               "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_SAVED_UPLOADS"] = "1"
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("montage")
+        let seeAll = app.buttons["choose-videos"]
+        XCTAssertTrue(seeAll.waitForExistence(timeout: 5))
+        func allowFullAccess(_ alert: XCUIElement) -> Bool {
+            guard alert.buttons.count == 3 else { return false }
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
+        let monitor = addUIInterruptionMonitor(withDescription: "Photos access", handler: allowFullAccess)
+        defer { removeUIInterruptionMonitor(monitor) }
+        seeAll.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
+        XCTAssertTrue(app.buttons["gallery-add-more-photos"].waitForExistence(timeout: 8),
+                      "limited access offers Add more photos on the Kria grid")
+        XCTAssertTrue(app.buttons["gallery-tile-0"].waitForExistence(timeout: 8),
+                      "limited access shows the allowed items in the same grid")
+        XCTAssertTrue(app.buttons["gallery-files"].exists)
+        XCTAssertTrue(app.buttons["Saved uploads"].exists || app.descendants(matching: .any)["gallery-segments"].exists)
+        XCTAssertFalse(app.staticTexts["Kria can't see your photos."].exists)
+    }
+
+    /// Slides "Review files that need retrying" opens the manage list, not the photo picker.
+    func testSlidesReviewFilesOpensManageList() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_SLIDE_POST_FIXTURE"] = "1"
+        app.launchEnvironment["KRIA_SLIDE_POST_FIXTURE_PHOTOS"] = "1"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "visual-record"
+        app.launch()
+        createFreshChat(in: app)
+        let carousel = app.scrollViews["format-carousel"]
+        XCTAssertTrue(carousel.waitForExistence(timeout: 12))
+        for _ in 0..<4 where !app.buttons["format-slides"].isHittable { carousel.swipeLeft() }
+        app.chooseFormat("slides")
+        XCTAssertTrue(app.buttons["slidepost-add-tile"].waitForExistence(timeout: 12), "the slides workspace opens")
+        if app.buttons["slidepost-error"].exists { app.buttons["slidepost-error"].tap() }
+        let review = app.buttons["slidepost-retry-files"]
+        XCTAssertTrue(review.waitForExistence(timeout: 12), "the slides workspace shows the review banner")
+        review.tap()
+        XCTAssertTrue(app.buttons["attachment-close"].waitForExistence(timeout: 8),
+                      "review opens Add media, the same list as Manage clips")
+        XCTAssertFalse(app.buttons["gallery-cancel"].exists, "review does not open the photo picker")
+        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 8), "the manage list offers Retry")
+        XCTAssertTrue(app.buttons["Cancel"].exists || app.buttons["Remove"].exists,
+                      "the manage list offers Remove or Cancel for the failed file")
     }
 
     /// Montage start selects recent clips in place and adds them with the same numbered badge as the picker.
