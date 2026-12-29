@@ -377,3 +377,52 @@ async def test_an_edit_that_rewrites_approved_words_is_refused_and_changes_nothi
             .limit(1)
         )
     assert "wording you approved" in reply
+
+
+async def _settle_ready_render_by_thread_poll(case) -> None:  # noqa: ANN001
+    """The thread poll, not the observer, settles the ready video before the remake (KRI-1843).
+
+    Montage thread d4b205f9: the poll saw the session on the finished video
+    (`reconcile_render_state`'s ready branch) and rewrote `last_good` from it. The remake was
+    then dispatched to the job she stopped while it was still queued.
+    """
+    from app.services.creator_sessions import reconcile_render_state  # noqa: PLC0415
+
+    async with session_factory() as db:
+        session = await db.get(CreatorAgentSession, case.session_id)
+        session.phase = "rendering"
+        session.target_job_id = case.ready_id
+        assert await reconcile_render_state(db, session)
+        await db.commit()
+    with sync_session() as db:
+        session = db.get(CreatorAgentSession, case.session_id)
+        session.target_job_id = case.current_id
+        session.status = "awaiting_feedback"
+        db.commit()
+
+
+@pytest.mark.asyncio
+async def test_an_edit_after_stop_lands_on_the_video_the_thread_poll_settled(monkeypatch):
+    """KRI-1843 Montage (TestFlight 2240): Stop while the remake was queued, then "make the
+    title bigger" was refused 2 of 2. The poll had settled the earlier video, so the session's
+    `last_good` named that job without its variant and the fallback found nothing to edit."""
+    case = _seed(failed_current=True, stopped="queued")
+    monkeypatch.setattr(settings, "main_creator_agent_review_enabled", False)
+    await _settle_ready_render_by_thread_poll(case)
+    seen, creator = _agents(monkeypatch, case, _shorter)
+    jobs = _jobs(case.user_id)
+
+    accepted, result = await _run(case, _SHORTER)
+
+    assert result["status"] == "completed", result
+    creator.assert_not_called()
+    assert seen == [str(case.ready_id)]
+    assert _no_approval(accepted.turn_id)
+    assert _jobs(case.user_id) == jobs
+    head = _head(case.thread_id)
+    assert head is not None and head.base_job_id == case.ready_id
+    with sync_session() as db:
+        assert db.get(PlanItem, case.item_id).current_job_id == case.ready_id
+        session = db.get(CreatorAgentSession, case.session_id)
+        assert session.target_job_id == case.ready_id
+        assert session.target_variant_id == FIXTURE["variant"]["variant_id"]

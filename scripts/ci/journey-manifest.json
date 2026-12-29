@@ -1285,6 +1285,7 @@
       "api_tests": "tests/routes/test_scene_set_backend.py tests/kria/test_scene_set_render_ready_postgres.py",
       "paths": [
         "src/apps/api/app/services/scene_set_backend.py",
+        "src/apps/api/app/services/video_language.py",
         "src/apps/api/tests/routes/test_scene_set_backend.py",
         "scripts/kria/score_kri1723_scene_set.py",
         "src/apps/api/tests/fixtures/kria_replay/kri1723_scene_set/",
@@ -1429,6 +1430,15 @@
       "paths": [
         "src/apps/api/app/pipeline/phone_title_look.py",
         "src/apps/api/app/pipeline/phone_title_legibility.py"
+      ]
+    },
+    {
+      "id": "kri-1929-last-title-colour",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_kri1929_last_title_colour_postgres.py tests/kria/test_kri1864_picked_look_keeps_colour_postgres.py",
+      "paths": [
+        "src/apps/api/app/kria/title_colour.py",
+        "src/apps/api/tests/kria/test_kri1929_last_title_colour_postgres.py"
       ]
     },
     {
@@ -4532,6 +4542,12 @@
         "KriaTests/CutawayTests/testD10WithNoConnectionTheChecksEnd",
         "KriaTests/CutawayTests/testD22TheChecksEndWithTheLastScreenAndGoOnWhenOneComesBack",
         "KriaTests/CutawayTests/testD22AScreenThatGoesAwayLetsItsClipsGo",
+        "KriaTests/CutawayTests/testP1P2AnIdeaHasNoPriceUntilOneYesAndItsClipIsMadeFromTheIdea",
+        "KriaTests/CutawayTests/testP3HerOwnWordsDropThePriceUntilSheSaysYesAgain",
+        "KriaTests/CutawayTests/testP4AnIdeaThatIsGoneSaysSoAndSpinsNoMore",
+        "KriaTests/CutawayTests/testP6TheCueSoundChangesNoVersion",
+        "KriaTests/CutawayTests/testP7TheReasonIsSaidOnlyWhileTheSpeakerShows",
+        "KriaTests/CutawayTests/testP8OnlyAWholeIdeaEventIsDrawn",
         "KriaTests/NativeEditorSessionTests/testB1ASavedVersionGoesOnPlayingItsOwnFileAndTheEarlierOneItsOwn",
         "KriaTests/NativeEditorSessionTests/testB1AReplacedPictureGoesOnPlayingAfterSave",
         "KriaTests/NativeEditorSessionTests/testB1TheSavedVersionPlaysOnceItsVideoIsFinished",
@@ -4554,7 +4570,13 @@
         "KriaUITests/CutawayUITests/testD11D15VersionsAreChosenMadeCheckedAndUndoneWithoutASceneAction",
         "KriaUITests/CutawayUITests/testD24AClipWhoseListCannotBeReadOffersNoSceneAction",
         "KriaUITests/CutawayUITests/testD11AClipsEdgeStopsAtItsLastFrameAndSaysClip",
-        "KriaUITests/CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed"
+        "KriaUITests/CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed",
+        "KriaUITests/CutawayUITests/testP1P3AJokeIsApprovedChangedAndApprovedAgainBeforeItsClipIsMade",
+        "KriaUITests/CutawayUITests/testP6TheJokeSoundIsChosenAndRemovedAndTheVersionStays",
+        "KriaUITests/CutawayUITests/testP9TheLargestTextInGermanKeepsEveryJokeActionNamed",
+        "KriaUITests/CutawayUITests/testP14P16AJokeIsAskedForInVisualsAndTheOneInTheVideoOpens",
+        "KriaUITests/CutawayUITests/testP12P13AnotherIdeaForTheSameWordsWaitsForHerYesBesideTheFirst",
+        "KriaUITests/CutawayUITests/testP18TheLargestTextInGermanKeepsEveryActionOnTheJokesPageNamed"
       ],
       "paths": [
         "src/apps/api/app/services/cutaways.py",
@@ -4563,8 +4585,11 @@
         "src/apps/api/tests/services/test_cutaways_postgres.py",
         "src/apps/ios/Kria/Core/Cutaway.swift",
         "src/apps/ios/Kria/Core/CutawayCoordinator.swift",
+        "src/apps/ios/Kria/Core/JokeIdea.swift",
         "src/apps/ios/Kria/Features/CutawayCards.swift",
         "src/apps/ios/Kria/Features/CutawayUITestFixture.swift",
+        "src/apps/ios/Kria/Features/JokeCards.swift",
+        "src/apps/ios/Kria/Features/JokeList.swift",
         "src/apps/ios/Tests/KriaTests/CutawayTests.swift",
         "src/apps/ios/Tests/KriaUITests/CutawayUITests.swift"
       ]
@@ -4589,6 +4614,26 @@
         "src/apps/api/tests/services/test_fal_video_jobs_poll_postgres.py",
         "src/apps/api/tests/services/test_fal_video_jobs_admit_postgres.py",
         "src/apps/api/tests/services/test_fal_transport.py"
+      ]
+    },
+    {
+      "id": "kri-1817-saved-joins",
+      "needs_native": false,
+      "api_tests": "tests/services/test_fal_image_video_postgres.py tests/services/test_saved_joins_postgres.py tests/services/test_effect_joins.py tests/services/test_reference_frames.py tests/test_content_plan_schema.py",
+      "paths": [
+        "src/apps/api/app/services/fal_video_jobs.py",
+        "src/apps/api/app/services/fal_transport.py",
+        "src/apps/api/app/services/fal_fake.py",
+        "src/apps/api/app/services/frame_inputs.py",
+        "src/apps/api/app/services/saved_joins.py",
+        "src/apps/api/app/services/effect_joins.py",
+        "src/apps/api/app/services/reference_frames.py",
+        "src/apps/api/app/pipeline/generated_clip.py",
+        "src/apps/api/app/cli/verify_image_video.py",
+        "src/apps/api/app/migrations/versions/0151_effect_joins.py",
+        "src/apps/api/tests/services/_fal_video_jobs_harness.py",
+        "src/apps/api/tests/services/test_fal_image_video_postgres.py",
+        "src/apps/api/tests/services/test_saved_joins_postgres.py"
       ]
     },
     {
@@ -4633,6 +4678,7 @@
       "paths": [
         "src/apps/api/app/agents/opening_title.py",
         "src/apps/api/app/services/opening_titles.py",
+        "src/apps/api/app/services/video_language.py",
         "src/apps/api/tests/kria/test_kri1560_opening_titles_postgres.py",
         "src/apps/api/tests/fixtures/kria_replay/kri1560_opening_titles/",
         "src/apps/ios/Tests/KriaTests/ChatDraftStagingTests.swift",
@@ -5026,7 +5072,7 @@
     {
       "id": "kri-1822-cutaway-chat",
       "needs_native": false,
-      "api_tests": "tests/kria/test_cutaway_chat_postgres.py tests/agents/test_cutaway_chat_ops.py tests/agents/test_cutaway_prompt.py tests/services/test_cutaways_postgres.py",
+      "api_tests": "tests/kria/test_cutaway_chat_postgres.py tests/kria/test_joke_chat_postgres.py tests/kria/test_cutaway_footage_words.py tests/agents/test_cutaway_chat_ops.py tests/agents/test_cutaway_prompt.py tests/services/test_cutaways_postgres.py tests/agents/test_punchline_idea.py tests/services/test_punchline.py tests/services/test_punchline_clips_postgres.py",
       "paths": [
         "src/apps/api/app/kria/cutaway_chat.py",
         "src/apps/api/app/agents/cutaway_prompt.py",
@@ -5042,9 +5088,209 @@
         "src/apps/api/tests/agents/test_cutaway_prompt.py",
         "src/apps/api/tests/kria/cutaway_chat_chain.py",
         "src/apps/api/tests/kria/test_cutaway_chat_postgres.py",
+        "src/apps/api/app/services/word_forms.py",
+        "src/apps/api/tests/kria/test_cutaway_footage_words.py",
+        "src/apps/api/tests/kria/test_joke_chat_postgres.py",
+        "src/apps/api/prompts/edit_copilot_ops/cutaway_joke.txt",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_joke_en.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_joke_tr.json",
+        "src/apps/api/tests/fixtures/cutaway_chat/",
         "src/apps/api/tests/fixtures/agent_evals/cutaway_prompt/",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_en.json",
-        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_tr.json"
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_tr.json",
+        "src/apps/api/app/agents/punchline_idea.py",
+        "src/apps/api/app/services/cutaway_ideas.py",
+        "src/apps/api/app/services/punchline.py",
+        "src/apps/api/prompts/punchline_idea.txt",
+        "src/apps/api/tests/agents/test_punchline_idea.py",
+        "src/apps/api/tests/fixtures/agent_evals/punchline_idea/",
+        "src/apps/api/tests/kria/cutaway_chain.py",
+        "src/apps/api/tests/services/test_punchline.py",
+        "src/apps/api/tests/services/test_punchline_clips_postgres.py"
+      ]
+    },
+    {
+      "id": "kri-1817-video-groups",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_effect_groups_postgres.py tests/kria/test_draft_media_references_postgres.py",
+      "paths": [
+        "src/apps/api/app/schemas/effect_group.py",
+        "src/apps/api/app/services/effect_groups.py",
+        "src/apps/api/app/services/effect_group_takes.py",
+        "src/apps/api/app/services/draft_media_refs.py",
+        "src/apps/api/tests/kria/effect_group_chain.py",
+        "src/apps/api/tests/kria/test_effect_groups_postgres.py",
+        "src/apps/api/tests/kria/test_draft_media_references_postgres.py"
+      ]
+    },
+    {
+      "id": "kri-1819-group-edits",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_effect_group_edits_postgres.py tests/kria/test_effect_group_chat_postgres.py tests/kria/test_effect_group_locks_postgres.py tests/agents/test_effect_group_ops.py",
+      "paths": [
+        "src/apps/api/app/routes/effect_groups.py",
+        "src/apps/api/app/services/effect_group_edits.py",
+        "src/apps/api/app/services/effect_group_inspector.py",
+        "src/apps/api/app/kria/effect_group_chat.py",
+        "src/apps/api/app/agents/editor_ops_v2/effect_groups.py",
+        "src/apps/api/app/services/kria_editor_undo.py",
+        "src/apps/api/prompts/edit_copilot_ops/effect_groups.txt",
+        "src/apps/api/tests/agents/test_effect_group_ops.py",
+        "src/apps/api/tests/kria/test_effect_group_edits_postgres.py",
+        "src/apps/api/tests/kria/test_effect_group_chat_postgres.py",
+        "src/apps/api/tests/kria/test_effect_group_locks_postgres.py",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_background_en.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_zoom_tr.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_title_de.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/effect_group_new_pixels_en.json"
+      ]
+    },
+    {
+      "id": "kri-1819-moment-inspector",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_effect_group_inspector_iphone.py",
+      "xctests": [
+        "KriaUITests/SavedMomentUITests/testAPartOpensItsOwnTool",
+        "KriaUITests/SavedMomentUITests/testI11TheLargestTextKeepsEveryActionReachable",
+        "KriaUITests/SavedMomentUITests/testI1WithoutAMomentACardOpensItsOwnTool",
+        "KriaUITests/SavedMomentUITests/testI3I9PartsAreEditedHiddenAndUndone",
+        "KriaUITests/SavedMomentUITests/testI5AStaleChangeShowsTheNewerTitle",
+        "KriaUITests/SavedMomentUITests/testI7AFinishedVersionIsFoundUsedAndTheOldOneBroughtBack"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/SavedMoment.swift",
+        "src/apps/ios/Kria/Features/MomentPanel.swift",
+        "src/apps/ios/Kria/Features/SavedMomentUITestFixture.swift",
+        "src/apps/ios/Tests/KriaUITests/SavedMomentUITests.swift"
+      ]
+    },
+    {
+      "id": "kri-1828-illustrated-intro",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_illustrated_intro_postgres.py tests/kria/test_illustrated_intro_iphone.py tests/pipeline/test_generated_clip_conform.py",
+      "xctests": [
+        "KriaTests/IllustratedIntroTests/testP1EachRequestSendsWhatTheServerWasRecordedWith",
+        "KriaTests/IllustratedIntroTests/testP2NothingIsOrderedWithoutThePriceOfThisRequest",
+        "KriaTests/IllustratedIntroTests/testP3ARefusedConsentOrdersNothing",
+        "KriaTests/IllustratedIntroTests/testP4AClipSheHasIsUsedForFree",
+        "KriaTests/IllustratedIntroTests/testP5AnUnansweredOrderIsRepeatedAndARefusedPriceIsGone",
+        "KriaTests/IllustratedIntroTests/testP6P7TheClipAndTheWordsWaitForHer",
+        "KriaTests/IllustratedIntroTests/testP7AFailedClipIsNeverPlaced",
+        "KriaTests/IllustratedIntroTests/testP8AnEditThatCannotBeStoredStopsTheChange",
+        "KriaTests/IllustratedIntroTests/testP10LanguageAndPlaceAskForNoPrice",
+        "KriaTests/IllustratedIntroTests/testP12NothingIsOfferedWhereNoneCanBeMade",
+        "KriaTests/IllustratedIntroTests/testTheFirstPictureIsCutAsTheServerCutsIt",
+        "KriaTests/IllustratedIntroTests/testP9TheColorsBelongToTheRowTheServerColored",
+        "KriaTests/IllustratedIntroTests/testP9OnlyTheIntroIsColoredInTheExportedVideo",
+        "KriaUITests/IllustratedIntroUITests/testP2P7P10AnIntroIsPricedMadeAddedAndSwitched",
+        "KriaUITests/IllustratedIntroUITests/testP11TheLargestTurkishTextKeepsEveryActionReachable"
+      ],
+      "paths": [
+        "src/apps/api/app/routes/illustrated_intro.py",
+        "src/apps/api/app/services/illustrated_intro.py",
+        "src/apps/api/tests/kria/test_illustrated_intro_postgres.py",
+        "src/apps/api/tests/kria/test_illustrated_intro_iphone.py",
+        "src/apps/api/tests/pipeline/test_generated_clip_conform.py",
+        "src/apps/ios/Kria/Core/IllustratedIntro.swift",
+        "src/apps/ios/Kria/Features/IllustratedIntroPanel.swift",
+        "src/apps/ios/Kria/Features/IllustratedIntroUITestFixture.swift",
+        "src/apps/ios/Tests/Fixtures/illustrated_intro.json",
+        "src/apps/ios/Tests/KriaTests/IllustratedIntroTests.swift",
+        "src/apps/ios/Tests/KriaUITests/IllustratedIntroUITests.swift"
+      ]
+    },
+    {
+      "id": "kri-1828-clip-grade",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_clip_grades_postgres.py tests/kria/test_capability_matrix.py",
+      "xctests": [
+        "KriaTests/ClipGradeCompositionTests/test3And4EveryGradeDrawsTheFixtureColours",
+        "KriaTests/ClipGradeCompositionTests/test2And3OnlyTheGradedClipChangesInThePreviewAndInTheExport",
+        "KriaTests/ClipGradeCompositionTests/test1AnUngradedClipRendersAndEncodesAsBefore",
+        "KriaTests/ClipGradeCompositionTests/test5AGradedSpeakerKeepsTheirCutOut",
+        "KriaTests/ClipGradeCompositionTests/test6ALivePreviewTakesAGradeWithoutARebuild",
+        "KriaTests/ClipGradeCompositionTests/testAGradeOutOfRangeOrThatChangesNothingIsRefused"
+      ],
+      "paths": [
+        "docs/pipelines/clip-grade.md",
+        "src/apps/api/app/services/clip_grades.py",
+        "src/apps/api/tests/kria/test_clip_grades_postgres.py",
+        "src/apps/api/tests/fixtures/clip_grade_v1.json",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/ClipGrade.swift",
+        "src/apps/ios/Tests/KriaTests/ClipGradeCompositionTests.swift"
+      ]
+    },
+    {
+      "id": "kri-1827-cut-effect",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_cut_effects_postgres.py",
+      "paths": [
+        "src/apps/api/app/pipeline/phone_cut_effects.py",
+        "src/apps/api/app/services/cut_effects.py",
+        "src/apps/api/app/pipeline/generated_clip.py",
+        "src/apps/api/tests/kria/test_cut_effects_postgres.py"
+      ]
+    },
+    {
+      "id": "kri-1830-transitions",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_transitions_postgres.py tests/pipeline/test_transition_frames.py",
+      "paths": [
+        "src/apps/api/app/pipeline/boundary_pictures.py",
+        "src/apps/api/app/pipeline/transition_frames.py",
+        "src/apps/api/app/routes/transitions.py",
+        "src/apps/api/app/services/transition_checks.py",
+        "src/apps/api/app/services/transition_words.py",
+        "src/apps/api/app/services/transitions.py",
+        "src/apps/api/tests/fixtures/transition_clips.py",
+        "src/apps/api/tests/kria/test_transitions_postgres.py",
+        "src/apps/api/tests/pipeline/test_transition_frames.py"
+      ]
+    },
+    {
+      "id": "kri-1831-loop",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_loops_postgres.py tests/kria/test_cut_effects_wire_postgres.py",
+      "paths": [
+        "src/apps/api/app/pipeline/phone_loops.py",
+        "src/apps/api/app/routes/loops.py",
+        "src/apps/api/app/services/loops.py",
+        "src/apps/api/tests/fixtures/play_recipe.py",
+        "src/apps/api/tests/kria/test_loops_postgres.py",
+        "src/apps/api/tests/kria/test_cut_effects_wire_postgres.py",
+        "src/apps/api/tests/fixtures/cut_effects_wire.json"
+      ]
+    },
+    {
+      "id": "kri-1830-cut-effects-iphone",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_editor_capability_parity.py",
+      "xctests": [
+        "KriaUITests/CutEffectUITests/testT1T3T7ATransitionIsMadeComparedUsedAndRemoved",
+        "KriaUITests/CutEffectUITests/testT14TheLoopIsPlayedAcrossItsJoin",
+        "KriaUITests/CutEffectUITests/testT6T16ARefusedVersionLeavesTheCutInGermanAtTheLargestText"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/CutEffect.swift",
+        "src/apps/ios/Kria/Core/CutEffectCoordinator.swift",
+        "src/apps/ios/Kria/Features/CutEffectPanel.swift",
+        "src/apps/ios/Kria/Features/CutEffectUITestFixture.swift",
+        "src/apps/ios/Kria/Features/NativeCutEffects.swift",
+        "src/apps/ios/Tests/KriaTests/CutEffectTests.swift",
+        "src/apps/ios/Tests/KriaTests/CutEffectRenderTests.swift",
+        "src/apps/ios/Tests/KriaTests/CutEffectWireTests.swift",
+        "src/apps/api/tests/fixtures/cut_effects_wire.json",
+        "src/apps/ios/Tests/KriaUITests/CutEffectUITests.swift"
+      ]
+    },
+    {
+      "id": "guided-own-song-save",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_guided_own_song_save_postgres.py tests/kria/test_kri1921_lipsync_trim_save_postgres.py",
+      "paths": [
+        "src/apps/api/app/services/editor_empty_drafts.py",
+        "src/apps/api/tests/kria/test_guided_own_song_save_postgres.py",
+        "src/apps/api/tests/kria/test_kri1921_lipsync_trim_save_postgres.py"
       ]
     }
   ]

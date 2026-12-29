@@ -565,6 +565,11 @@ private struct CreationWorkspaceView: View {
     @State private var eventLog = ChatEventLog()
     private var events: [ThreadEvent] { eventLog.events }
     @State private var initialConversationLoaded = false
+    /// The transcript saved on this phone was read (or there was none).
+    @State private var savedTranscriptWasRead = false
+    /// New chat events may carry an edit the loaded editor has not read yet. Kept from poll to poll until the editor was
+    /// asked to: the events are taken in once, but Kria can still be answering, or another read can fail, right then.
+    @State private var editorSyncIsOwed = false
     @State private var pendingMessages: [ChatPendingMessage] = []
     /// Sent messages the server acknowledged after their bubble was drawn: each keeps the bubble's row and place.
     @State private var sentMessages: [ChatPendingMessage] = []
@@ -583,9 +588,11 @@ private struct CreationWorkspaceView: View {
     @StateObject private var clipOrder = ClipOrderCoordinator()
     @StateObject private var researchSelection = ResearchSelectionCoordinator()
     @State private var hasHistoryBaseline = false
-    /// False only while the transcript on screen came from the on-disk cache and the server has not answered yet:
-    /// the question cards stay read-only, because a cached "active" question may already be answered elsewhere.
-    @State private var transcriptIsFresh = true
+    /// False from opening a chat until the server's first answer (`apply`). What is on screen until then was kept on this
+    /// phone (the saved transcript, or the thread of the last attached clip) and may be minutes old: its questions stay
+    /// read-only, because a kept "active" question may already be answered, and none of it counts as just arrived.
+    @State private var transcriptIsFresh = false
+    @State private var historyConfirmation: Task<Void, Never>?
     @StateObject private var responsePresentation = ChatResponsePresentation()
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var reachability = NetworkReachability.shared
@@ -595,6 +602,8 @@ private struct CreationWorkspaceView: View {
     /// KRI-306: the creator's pending video-shape pick for the approval / plan on screen.
     @State private var renderShapePick = RenderShapePickerState()
     @State private var approvalNotice: String?
+    /// KRI-1862: "I don’t want this plan" closed the create card; Undo brings it back.
+    @State private var hiddenPlan: HiddenPlanLine?
     @State private var selectedFormat: CreationFormat?
     @State private var availableFormats: [CreationFormat] = []
     @State private var capabilities: CreationCapabilities?
@@ -887,6 +896,13 @@ private struct CreationWorkspaceView: View {
         return ids
     }
 
+    /// Uploads the phone calls failed although the transcript shows them as added (KRI-1935). Their tiles are the attached
+    /// clips' already, so nothing may count them as failed.
+    private var failedUploadsAlreadyAdded: Set<UUID> {
+        let failed = Set(uploadRecords.filter { $0.projectID == project.id && $0.uploadFailed == true && $0.uploadCompleted == true }.map(\.id))
+        return failed.isEmpty ? [] : failed.intersection(events.compactMap(ChatTimeline.uploadRecordID))
+    }
+
     private var showsOverlaySets: Bool { capabilities?.overlaySetsEnabled == true }
 
     private var overlaySetEntries: [OverlaySetEntry] {
@@ -916,6 +932,7 @@ private struct CreationWorkspaceView: View {
         let stage = stageAnchor
         let hidesWaiting = steerNowEnabled
         let uploads = activeUploadIDs.compactMap { uploadAnchors[$0] }
+        let sentAgain = model.uploads.placesOfClipsSentAgain
         let photos = chatPhotoEntries
         let pickedOrder = montagePickedOrder
         // A pending message that carries a song answer also changes how its card reads: always rebuild for those.
@@ -934,6 +951,7 @@ private struct CreationWorkspaceView: View {
         hasher.combine(cutawayItemID)
         hasher.combine(hidesWaiting)
         for upload in uploads { hasher.combine(upload.id); hasher.combine(upload.afterSequence); hasher.combine(upload.localOrder) }
+        hasher.combine(sentAgain.count)
         for photo in photos { hasher.combine(photo.rowID); hasher.combine(photo.assetID); hasher.combine(photo.afterSequence); hasher.combine(photo.localOrder) }
         hasher.combine(pickedOrder)
         for requestID in completedThoughtSummaries.keys.sorted() {
@@ -951,7 +969,7 @@ private struct CreationWorkspaceView: View {
         Perf.event("timeline.build")
         let built = ChatTimeline.build(
             events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, sent: sentMessages,
-            stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, photos: photos, thoughtSummaries: completedThoughtSummaries,
+            stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, sentAgain: sentAgain, photos: photos, thoughtSummaries: completedThoughtSummaries,
             showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets, cutawayItemID: cutawayItemID
         )
         derived.timelineKey = cacheable ? key : nil
@@ -1643,12 +1661,14 @@ private struct CreationWorkspaceView: View {
 
     @ViewBuilder private var submissionStatus: some View {
         // A message held for its footage has its own note (`heldSendNote`); Retry here would post it before the footage.
-        if let receipt = sendReceipt, receipt.phase != .accepted, !receipt.phase.waitsForFootage {
+        if let phase = sendReceipt?.phase, phase != .accepted, !phase.waitsForFootage {
             HStack {
-                Text(isSending ? String(localized: "Sending your message…") : String(localized: "Message not confirmed"))
+                Text(isSending ? String(localized: "Sending your message…")
+                     : reachability.isOnline ? String(localized: "Message not confirmed. Retrying…")
+                     : String(localized: "Message not confirmed. Retrying when you’re back online."))
                     .accessibilityIdentifier("chat-submission-status")
                 if !isSending {
-                    Button { Task { await send(retrying: receipt) } } label: {
+                    Button { Task { await retryUnconfirmedMessage() } } label: {
                         Text("Retry message").frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1795,7 +1815,6 @@ private struct CreationWorkspaceView: View {
             let filename = record?.filename ?? uploadInFlight[recordID]?.filename ?? ""
             let photo = filename.lowercased().hasSuffix(".jpg") || filename.lowercased().hasSuffix(".jpeg")
                 || filename.lowercased().hasSuffix(".png") || filename.lowercased().hasSuffix(".heic")
-            let uploading = uploadRecords.contains { $0.id == recordID }
             return ChatMediaStripItem(
                 id: recordID.uuidString,
                 kind: photo ? .photo : .video,
@@ -1805,7 +1824,8 @@ private struct CreationWorkspaceView: View {
                     recordID: recordID, version: previewVersion,
                     width: ChatMediaStripLayout.thumbWidth, height: ChatMediaStripLayout.thumbHeight
                 )),
-                phase: uploading ? .uploading(uploadProgress.values[recordID] ?? 0) : .preparing
+                phase: .upload(record, progress: uploadProgress.values[recordID]),
+                retry: record?.offersRetry == true ? { Task { await model.uploads.retryUpload(recordID: recordID) } } : nil
             )
         default:
             return nil
@@ -1866,6 +1886,14 @@ private struct CreationWorkspaceView: View {
         if overlaySets.openFailed {
             KriaInlineFailure(text: String(localized: "Couldn’t make your overlays.")).accessibilityIdentifier("overlay-open-failed")
         }
+        if sceneSets.openFailed {
+            KriaInlineFailure(text: String(localized: "Couldn’t open scenes. Try again.")).accessibilityIdentifier("scene-open-set-failed")
+        }
+        if let addSceneClip {
+            Button(action: addSceneClip) { Label("Add a scene", systemImage: "sparkles") }
+                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: sceneSets.isOpening))
+                .accessibilityIdentifier("chat-add-scene")
+        }
         if currentProject.status == .ready {
             FinishedEditSuggestionsView(api: model.api, refreshToken: "\(currentProject.serverRevision):\(finishedEditSuggestionRefresh)") {
                 finishedEditSuggestionUpdate += 1
@@ -1878,8 +1906,18 @@ private struct CreationWorkspaceView: View {
             if streamingThoughtSummaries.isEmpty && !hasCompletedThoughtForActiveRequest { ThinkingRow().id("thinking") }
         }
         if let approvalNotice { Text(approvalNotice).font(KriaFont.body(13)) }
+        if let hiddenPlan, approval == nil {
+            HiddenPlanRow(line: hiddenPlan, isBusy: isActing, undo: undoPlanHide).id("plan-hidden")
+        }
         if let failure {
-            RecoveryCard(failure: failure) { Task { await refreshCapabilities(); await refreshNow() } }
+            RecoveryCard(failure: failure) {
+                Task {
+                    // KRI-1841 D3: Reconnect also re-sends a message that never got its answer.
+                    _ = await model.sendDispatcher.resend(projectID: project.id, trigger: .reconnect)
+                    await refreshCapabilities()
+                    await refreshNow()
+                }
+            }
                 .id("recovery")
         }
     }
@@ -1897,6 +1935,7 @@ private struct CreationWorkspaceView: View {
         Perf.event("chat.rowBuilt")
         if message.role == .user { return ChatMessageRow(message: message) }
         return ChatMessageRow(message: message, onSelectOption: { option in Task { await send(message: option) } },
+                       optionsAreOpen: transcriptIsFresh,
                        responseStartedAt: responsePresentation.startTime(for: message.id),
                        requirements: briefRequirements,
                        briefSettled: briefSettled,
@@ -2493,13 +2532,31 @@ private struct CreationWorkspaceView: View {
         openAttachments(launch: isFull ? nil : launch)
     }
 
-    private func rememberUploadAnchors() {
-        let newIDs = activeUploadIDs.subtracting(uploadAnchors.keys)
-        for id in newIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
-            nextLocalOrder += 1
-            uploadAnchors[id] = ChatPendingUpload(id: id, afterSequence: afterSequence, localOrder: nextLocalOrder)
+    /// An upload keeps the place it was chosen at, also after a relaunch (KRI-1924). One seen before the transcript,
+    /// without a saved place, is placed for good once the transcript is there (`advanceAfterSequence`).
+    private func rememberUploadAnchors(after newest: Int? = nil) {
+        let place = newest ?? afterSequence
+        let unplaced = activeUploadIDs.filter { (uploadAnchors[$0]?.afterSequence ?? -1) < 0 }
+        for id in unplaced.sorted(by: { $0.uuidString < $1.uuidString }) {
+            if let saved = model.uploads.chatUploadAnchor(id) {
+                nextLocalOrder = max(nextLocalOrder, saved.localOrder)
+                uploadAnchors[id] = saved
+            } else if uploadAnchors[id] == nil || place >= 0 {
+                nextLocalOrder += 1
+                let anchor = ChatPendingUpload(id: id, afterSequence: place, localOrder: nextLocalOrder)
+                uploadAnchors[id] = anchor
+                if place >= 0 { model.uploads.rememberChatUploadAnchor(anchor) }
+            }
         }
         rememberPhotoAnchors()
+    }
+
+    /// Moves on to the newest event the chat has merged. Uploads waiting for the transcript get their place in the same
+    /// redraw, so they never show above the first message: with the footage attached last, or else at the end.
+    private func advanceAfterSequence(response: Int? = nil) {
+        let isFirst = afterSequence < 0
+        afterSequence = ChatTranscriptHistory.nextAfterSequence(current: afterSequence, response: response ?? afterSequence, events: events)
+        if isFirst { rememberUploadAnchors(after: events.last { $0.eventType == "media_added" }?.sequence) }
     }
 
     private var showsMontagePhotos: Bool {
@@ -2518,7 +2575,7 @@ private struct CreationWorkspaceView: View {
         let order = Set(montagePickedOrder)
         for record in uploadRecords where record.projectID == project.id && record.role == .visual {
             guard let assetID = record.visualReservationID, order.contains(record.id.uuidString) || order.contains(assetID),
-                  let anchor = uploadAnchors[record.id] else { continue }
+                  let anchor = uploadAnchors[record.id], anchor.afterSequence >= 0 else { continue }
             model.uploads.rememberMontagePhotoAnchor(
                 MontagePhotoAnchor(rowID: "upload-\(record.id.uuidString)", afterSequence: anchor.afterSequence, localOrder: anchor.localOrder),
                 assetID: assetID, projectID: project.id)
@@ -2549,6 +2606,7 @@ private struct CreationWorkspaceView: View {
             if let loaded = try? await model.api.visuals(itemID: itemID) {
                 photoPool = loaded.assets
                 photoPoolStale = false
+                model.uploads.settleRegistered(loaded.assets, itemID: itemID)
                 for asset in loaded.assets where asset.isChosenPhoto && photoAnchorsByProject[project.id.uuidString]?[asset.id] == nil
                     && model.uploads.montagePhotoAnchors[project.id.uuidString]?[asset.id] == nil {
                     nextLocalOrder += 1
@@ -2621,7 +2679,9 @@ private struct CreationWorkspaceView: View {
     private func observeResponses() {
         responsePresentation.observe(events: events, isInitialLoad: !hasHistoryBaseline,
                                      isActive: scenePhase == .active && !projectsDrawerOpen && !showsAttachments)
-        hasHistoryBaseline = true
+        // The server's first answer is the baseline: a reply that landed while the chat was closed must not fire a reveal
+        // or haptic as if it had just arrived.
+        hasHistoryBaseline = transcriptIsFresh
     }
 
     private var attachedClipCount: Int {
@@ -2801,7 +2861,24 @@ private struct CreationWorkspaceView: View {
                 if let text = model.sendDispatcher.takeProblem(projectID: project.id) { failure = ChatFailure(text) }
             }
         }
+        .onReceive(model.sendDispatcher.$refusedAnswers) { refused in
+            guard refused[project.id] != nil else { return }
+            Task { @MainActor in
+                if let answer = model.sendDispatcher.takeRefusedAnswer(projectID: project.id) { showRefusedAnswer(answer) }
+            }
+        }
         .onChange(of: renderShapeScope) { _, scope in renderShapePick.reset(scope: scope) }
+        // KRI-1862: once a create card is back (Undo, or any newer card), the "Plan hidden" line goes.
+        .onChange(of: approval?.approvalID) { _, id in
+            guard id != nil else { return }
+            hiddenPlan = nil
+            // Undo's answer was lost but the server had applied it, and a refresh brought the card: "couldn't" is no longer true.
+            if failure?.message.hasPrefix(HiddenPlanLine.undoFailed) == true { failure = nil }
+        }
+        // The capabilities can arrive after the first refresh of a reopened chat.
+        .onChange(of: capabilities?.planHideUndoEnabled) { _, enabled in
+            if enabled == true, approval == nil { refreshHiddenPlan() }
+        }
         .task {
             Perf.begin("chat.open", id: project.id.uuidString)
             Perf.begin("chat.toPixels", id: project.id.uuidString)
@@ -2867,6 +2944,9 @@ private struct CreationWorkspaceView: View {
         .onReceive(model.uploads.$inFlight) { uploadInFlight = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$photoSelections) { photoSelections = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$failures) { uploadFailures = $0 }
+        .onChange(of: failedUploadsAlreadyAdded, initial: true) { _, added in
+            if !added.isEmpty { Task { await model.uploads.settleAttached(added) } }
+        }
     }
 
     /// The second half of the chat's chain (see `chatBase`).
@@ -2908,6 +2988,8 @@ private struct CreationWorkspaceView: View {
         // KRI-211 fixtures: `1` = one file that couldn't be read; `record` = an upload that failed on
         // the way and still has its record (Retry). Neither may block Send.
         // KRI-1840: `full` = a file the phone had no room for (Retry).
+        // KRI-1916: `unresumable` = with `KRIA_CHAT_PARTIAL_UPLOADS`, the last of three failed uploads cannot be resumed.
+        // KRI-1935: `states` = no fixture failure, only the lists below: the picked files, and the server's footage (KRI-1941).
         .task(id: project.id) {
             switch ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] {
             case "1":
@@ -2919,8 +3001,18 @@ private struct CreationWorkspaceView: View {
                 model.uploads.seedFailedUploadForTesting(projectID: project.id)
             case "full":
                 model.uploads.seedOutOfSpaceFailureForTesting(projectID: project.id)
+            case "unresumable":
+                await model.uploads.makeLastFailedUploadUnresumableForTesting(projectID: project.id)
             default:
                 break
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if ["unresumable", "states"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"]) {
+                VStack(spacing: 0) {
+                    fixtureReadout("chat-upload-states-fixture", model.uploads.uploadStatesForTesting(projectID: project.id))
+                    fixtureReadout("chat-server-footage-fixture", CreationAttachedMedia.parse(threadState).map(\.id).joined(separator: "\n"))
+                }
             }
         }
         #endif
@@ -2928,7 +3020,7 @@ private struct CreationWorkspaceView: View {
         .onReceive(model.uploads.$progress) { uploadProgress.values = $0 }
         .onReceive(model.uploads.$attachedThreads) { threads in
             guard let thread = threads[project.id] else { return }
-            apply(thread)
+            apply(thread, isKept: true)
         }
         .sheet(isPresented: visibleChatVisualSheet(inEditor: false), onDismiss: startLibraryPicturesIfRequested) { chatVisualSheet }
         .sheet(isPresented: $showsAttachments, onDismiss: openEditorIfKriaWasAsked) {
@@ -3051,7 +3143,7 @@ private struct CreationWorkspaceView: View {
     private var genericChatWorkspace: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
+        return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
                                       isCovered: showsResult, rowCount: rows.history.count + rows.latest.count) {
             EmptyView()
         } content: {
@@ -3172,7 +3264,7 @@ private struct CreationWorkspaceView: View {
     private var editorConversation: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
+        return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
                                       surface: .editorSheet, rowCount: rows.history.count + rows.latest.count) {
             EmptyView()
         } content: {
@@ -3719,6 +3811,22 @@ private struct CreationWorkspaceView: View {
         sceneSets.reconcile(sceneSetEntries.map(\.set))
     }
 
+    /// KRI-1741: a Montage gets no scene ideas (nobody speaks in it), so the creator asks. Offered only where the server
+    /// takes a scene as a clip of this edit, and not while a set is still being answered or made.
+    private var addSceneClip: (() -> Void)? {
+        guard showsSceneSets, currentProject.status == .ready, !isThinking, editorSession.loadState == .loaded,
+              editorSession.document.capabilities["scene_clips"]?.editable == true,
+              !sceneSetEntries.contains(where: { entry in
+                  let set = sceneSets.shown(entry.set)
+                  return set.isMaking || (set.phase == .ideas && askFold.standing(entry.id, set.id) == .open)
+              }) else { return nil }
+        return {
+            configureSceneSets()
+            scrollRequest += 1
+            sceneSets.openNew()
+        }
+    }
+
     private func loadCutaways() async {
         guard let cutawayItemID else { return }
         // `self` would keep the whole chat: it holds `cutaways`.
@@ -3732,7 +3840,7 @@ private struct CreationWorkspaceView: View {
         let set = sceneSets.shown(entry.set)
         if let phase = set.askPhase(standing: askFold.standing(entry.id, set.id), isSending: sceneSets.isSending(set.id),
                                     failure: sceneSets.failure(for: set.id)) {
-            SceneSetRow(current: set, phase: phase, coordinator: sceneSets, open: { scene in
+            SceneSetRow(current: set, phase: phase, coordinator: sceneSets, isMontage: selectedFormat == .montage, open: { scene in
                 editorSession.sceneToOpen = scene
                 openEditor()
             }, revealEditor: { scrollRequest += 1 })
@@ -3808,41 +3916,31 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    private func send(message submittedMessage: String? = nil, clipSelection: ClipSelectionSubmission? = nil, songOrder: SongOrderSubmission? = nil, choiceSelection: ChoiceSelectionSubmission? = nil, songRange: SongRangeAnswer? = nil, suggestion: SuggestionTap? = nil, protectedRegion: ProtectedRegionAnswer? = nil, markQuestionID: String? = nil, momentOrder: MomentOrderAnswer? = nil, keepsDraft: Bool = false, retrying: ChatSendReceipt? = nil, suggestionOutcome: ((SuggestionTapOutcome) -> Void)? = nil) async {
+    private func send(message submittedMessage: String? = nil, clipSelection: ClipSelectionSubmission? = nil, songOrder: SongOrderSubmission? = nil, choiceSelection: ChoiceSelectionSubmission? = nil, songRange: SongRangeAnswer? = nil, suggestion: SuggestionTap? = nil, protectedRegion: ProtectedRegionAnswer? = nil, markQuestionID: String? = nil, momentOrder: MomentOrderAnswer? = nil, keepsDraft: Bool = false, suggestionOutcome: ((SuggestionTapOutcome) -> Void)? = nil) async {
         // Steer now: a typed message may go while Kria works; it waits as "Up next". Card answers and chips still wait.
         let composerSend = submittedMessage == nil && clipSelection == nil && songOrder == nil && choiceSelection == nil
-            && songRange == nil && suggestion == nil && protectedRegion == nil && momentOrder == nil && retrying == nil
+            && songRange == nil && suggestion == nil && protectedRegion == nil && momentOrder == nil
         guard selectedFormat != .slides, !isSending, !isActing, !isThinking || (steerNowEnabled && composerSend) else { return }
         if steerNowEnabled, composerSend, upNext != nil {
             // The server keeps one message waiting. A third stays in the composer with a plain note, never an error card.
             steerNote = steerStrings.oneAlreadyWaiting
             return
         }
-        if let retrying {
-            guard let current = chatDrafts.submission(for: project.id),
-                  current.clientEventID == retrying.clientEventID, current.phase == .unconfirmed else {
-                synchronizeSubmissionStorage()
-                return
-            }
-        }
-        guard sendReceipt == nil || retrying?.clientEventID == sendReceipt?.clientEventID else { return }
+        // An unconfirmed message is re-sent by `ChatSendDispatcher` (KRI-1841), never from here.
+        guard sendReceipt == nil else { return }
         // Only a composer message is held for footage; chips, card answers and retries keep waiting for it.
         let gate = sendGate(holding: composerSend)
-        guard let message = retrying?.message ?? gate.message(text: submittedMessage ?? prompt),
+        guard let message = gate.message(text: submittedMessage ?? prompt),
               !ChatSubmission.isBareCorrectionStub(message) else { return }
-        let draftToRestore = retrying?.draft ?? (keepsDraft ? "" : (submittedMessage == nil ? prompt : message))
-        var submission = retrying.map {
-            ChatTurnSubmissionIdentity(message: $0.message, clientEventID: $0.clientEventID, expectedRevision: $0.expectedRevision)
-        } ?? ChatTurnSubmissionIdentity(message: message, clientEventID: UUID().uuidString, expectedRevision: threadRevision)
-        var receipt = retrying ?? ChatSendReceipt(message: message, clientEventID: submission.clientEventID,
+        let draftToRestore = keepsDraft ? "" : (submittedMessage == nil ? prompt : message)
+        var submission = ChatTurnSubmissionIdentity(message: message, clientEventID: UUID().uuidString, expectedRevision: threadRevision)
+        var receipt = ChatSendReceipt(message: message, clientEventID: submission.clientEventID,
             expectedRevision: submission.expectedRevision, afterSequence: afterSequence,
             draft: draftToRestore, runtimeVersion: currentProject.runtimeVersion ?? 1)
-        if retrying == nil {
-            if let songRange { receipt.responseContext = .songRange(songRange.questionID) }
-            else if let momentOrder { receipt.responseContext = .momentOrder(momentOrder.questionID) }
-            else if protectedRegion != nil { receipt.responseContext = .protectedRegion(markQuestionID) }
-        }
-        if retrying == nil, gate.holds {
+        if let songRange { receipt.responseContext = .songRange(songRange.questionID) }
+        else if let momentOrder { receipt.responseContext = .momentOrder(momentOrder.questionID) }
+        else if protectedRegion != nil { receipt.responseContext = .protectedRegion(markQuestionID) }
+        if gate.holds {
             holdForFootage(receipt)
             return
         }
@@ -3889,34 +3987,34 @@ private struct CreationWorkspaceView: View {
         if !pendingMessages.contains(where: { $0.id == optimistic.id }) {
             pendingMessages.append(optimistic)
         }
-        if !keepsDraft && retrying == nil { prompt = "" }
-        if retrying == nil { answeringQuestion = nil }
+        if !keepsDraft { prompt = "" }
+        // KRI-1862: a new message asks past the hidden plan; its Undo goes.
+        hiddenPlan = nil
+        answeringQuestion = nil
         scrollRequest += 1
         // Edits staged from a chat draft already live in the server's draft head;
         // committing them here would render on every send. Only real local edits flush.
         // Runtime-v2 + server `editor_state_turns`: the copilot continues on top of the editor's
         // CURRENT unsaved state, so nothing is saved or rendered here.
         var editorState: EditorStateRequest?
-        if retrying?.requestBody == nil && retrying?.phase != .unconfirmed {
-            if currentProject.runtimeVersion == 2 {
-                if Date().timeIntervalSince(capabilitiesReadAt ?? .distantPast) > 30 {
-                    await refreshEditorStateCapability()
-                }
-                if capabilities?.editorStateTurnsEnabled == true {
-                    // KRI-529: stage the previous chat edit first; the server ignores its own head
-                    // draft when it receives this state, so an unstaged edit would be dropped.
-                    editorState = await editorSession.exportEditorStateSyncingDraft(maxBytes: capabilities?.editorStateMaxBytes)
-                }
+        if currentProject.runtimeVersion == 2 {
+            if Date().timeIntervalSince(capabilitiesReadAt ?? .distantPast) > 30 {
+                await refreshEditorStateCapability()
             }
-            if editorState == nil, editorSession.hasUnsavedChanges, !editorSession.hasOnlyChatStagedChanges {
-                await editorSession.save()
-                guard !editorSession.hasUnsavedChanges else {
-                    rejectSubmission(optimistic)
-                    failure = ChatFailure(String(localized: "Your message is still here. Save or resolve your editor changes before sending it."))
-                    return
-                }
-                await refreshNow()
+            if capabilities?.editorStateTurnsEnabled == true {
+                // KRI-529: stage the previous chat edit first; the server ignores its own head
+                // draft when it receives this state, so an unstaged edit would be dropped.
+                editorState = await editorSession.exportEditorStateSyncingDraft(maxBytes: capabilities?.editorStateMaxBytes)
             }
+        }
+        if editorState == nil, editorSession.hasUnsavedChanges, !editorSession.hasOnlyChatStagedChanges {
+            await editorSession.save()
+            guard !editorSession.hasUnsavedChanges else {
+                rejectSubmission(optimistic)
+                failure = ChatFailure(String(localized: "Your message is still here. Save or resolve your editor changes before sending it."))
+                return
+            }
+            await refreshNow()
         }
         if receipt.phase == .preparing {
             submission = ChatTurnSubmissionIdentity(message: message, clientEventID: receipt.clientEventID,
@@ -3989,7 +4087,6 @@ private struct CreationWorkspaceView: View {
                     choice: choiceSelection
                 )
             }
-            if let frozen = retrying?.requestBody { request.frozenBody = frozen }
             receipt.requestBody = try JSONEncoder().encode(request)
             receipt.phase = .unconfirmed
             try model.chatDrafts.setSubmission(receipt, for: project.id)
@@ -4133,6 +4230,7 @@ private struct CreationWorkspaceView: View {
         submissionAnchor = optimistic
         pendingMessages.append(optimistic)
         prompt = ""
+        hiddenPlan = nil
         answeringQuestion = nil
         failure = nil
         scrollRequest += 1
@@ -4302,6 +4400,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private func pollUntilDismissed() async {
+        defer { historyConfirmation?.cancel(); historyConfirmation = nil }
         await refreshNow()
         await refreshDeviceRender()
         if let routedKey = routedDeviceRenderKey { await refreshDeviceRender(routedKey) }
@@ -4309,6 +4408,7 @@ private struct CreationWorkspaceView: View {
         while !Task.isCancelled {
             do {
                 let changed = try await refreshDelta()
+                confirmHistoryIfOwed()
                 // A published device render never changes on its own; keep
                 // polling it only while it is unsettled or the thread moved.
                 let deviceSettled = serverDeviceRenderKey.map { model.deviceRenders.isSettled($0) } ?? false
@@ -4329,6 +4429,22 @@ private struct CreationWorkspaceView: View {
                 delay = min(delay * 2, 15_000_000_000)
             }
             try? await Task.sleep(nanoseconds: delay)
+        }
+    }
+
+    /// The first read failed and the connection is back. A delta only adds to what is on screen, so the whole chat is read
+    /// again: until then its questions stay read-only (`transcriptIsFresh`), for as long as the chat is open (KRI-1846).
+    /// Beside the poll loop, never in it: this read can hang where a delta does not, and new replies must not wait for it.
+    private func confirmHistoryIfOwed() {
+        guard !transcriptIsFresh, historyConfirmation == nil else { return }
+        historyConfirmation = Task {
+            let requestSequence = projectionOrder.begin()
+            if let thread = try? await model.api.project(threadID: project.id) {
+                if !Task.isCancelled { apply(thread, requestSequence: requestSequence) }
+            } else {
+                try? await Task.sleep(for: .seconds(8))
+            }
+            if !Task.isCancelled { historyConfirmation = nil }
         }
     }
 
@@ -4428,28 +4544,42 @@ private struct CreationWorkspaceView: View {
         }
     }
 
+    /// The chat is hidden only while it has nothing to show. KRI-1846: rows can arrive before the first server read ends
+    /// (the thread of a clip that attached, kept while another chat was open), and waiting for that read left a chat with
+    /// all its rows white for as long as the server stayed silent.
+    private var showsConversation: Bool {
+        initialConversationLoaded || (savedTranscriptWasRead && !timelineRows.isEmpty)
+    }
+
     /// Shows the transcript this device saved last time while the network answers. Events only: the mutable
-    /// projection (state, job, variants) still comes from the server, and nothing here can be acted on until it has.
+    /// projection (state, job, variants) still comes from the server, and no question can be answered until it has.
     private func restoreCachedTranscript() async {
+        defer { savedTranscriptWasRead = true }
+        // Once the server has answered, a saved copy adds nothing (the chat only came back on screen).
+        guard !initialConversationLoaded else { return }
         guard let owner = auth.localStorageIdentity,
-              let cached = await TranscriptCache.shared.load(owner: owner, threadID: project.id),
-              !cached.events.isEmpty, !Task.isCancelled, events.isEmpty else { return }
-        eventLog.merge(cached.events)
-        observeResponses()
-        // The server's first projection is still the baseline: a reply that landed while the app was closed must
-        // not fire a reveal or haptic as if it had just arrived.
-        hasHistoryBaseline = false
-        afterSequence = ChatTranscriptHistory.nextAfterSequence(current: afterSequence, response: afterSequence, events: events)
-        transcriptIsFresh = false
+              let cached = await savedTranscript(owner: owner),
+              // The server can answer another read while the file is being read. Its answer is the newer of the two.
+              !transcriptIsFresh, !cached.events.isEmpty, !Task.isCancelled else { return }
+        eventLog.merge(cached.events, at: cached.revision)
+        responsePresentation.observe(events: events, isInitialLoad: true, isActive: false)
+        advanceAfterSequence()
         initialConversationLoaded = true
         markTranscriptVisible(source: "cache")
+    }
+
+    private func savedTranscript(owner: String) async -> CachedTranscript? {
+        #if DEBUG
+        if isUITesting, await !CreationChatFixture.shared.savedCopyIsReadable() { return nil }
+        #endif
+        return await TranscriptCache.shared.load(owner: owner, threadID: project.id)
     }
 
     /// Saves what the server last confirmed (debounced and written off the main thread by the cache).
     private func scheduleTranscriptSave() {
         guard transcriptIsFresh, !events.isEmpty, let owner = auth.localStorageIdentity else { return }
         let transcript = CachedTranscript(
-            threadID: project.id, savedAt: .now, revision: threadRevision,
+            threadID: project.id, savedAt: .now, revision: eventLog.revision,
             runtimeVersion: currentProject.runtimeVersion, events: Array(events.suffix(TranscriptCache.maxEvents))
         )
         Task { await TranscriptCache.shared.save(owner: owner, transcript) }
@@ -4476,7 +4606,6 @@ private struct CreationWorkspaceView: View {
             let thread = try await model.api.project(threadID: project.id)
             Perf.mark("refresh.fullread")
             apply(thread, requestSequence: requestSequence)
-            transcriptIsFresh = true
             // The full projection contains the complete transcript. Reveal it
             // before a slow delta or approval request returns, so the user
             // never sees an empty ready state followed by old AI messages.
@@ -4500,19 +4629,20 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    private func apply(_ thread: CreationThread, requestSequence: Int? = nil) {
+    /// `isKept`: the thread was kept on this phone since a clip attached. Every other one is the server's answer.
+    private func apply(_ thread: CreationThread, requestSequence: Int? = nil, isKept: Bool = false) {
+        if !isKept { transcriptIsFresh = true }
         let acceptsProjection = ThreadRevisionOrder.acceptsProjection(
             current: threadRevision,
             incoming: thread.revision
         )
-        eventLog.merge(thread.events)
+        let knownEvents = events.count
+        eventLog.merge(thread.events, at: thread.revision)
+        // An event this read brought first is not new to the delta that follows it.
+        if initialConversationLoaded, events.count > knownEvents { editorSyncIsOwed = true }
         observeResponses()
 
-        afterSequence = ChatTranscriptHistory.nextAfterSequence(
-            current: afterSequence,
-            response: afterSequence,
-            events: events
-        )
+        advanceAfterSequence()
         reconcilePendingMessages()
         // Before the stale-revision guard: a reply delivered by an out-of-order projection still counts.
         settleThinking()
@@ -4539,7 +4669,7 @@ private struct CreationWorkspaceView: View {
             apply(thread, requestSequence: requestSequence)
             reconcilePendingMessages()
             let changed = threadRevision != previousRevision || events.map(\.id) != previousEventIDs
-            clearChatRefreshRecoveryMessage(&failure)
+            chatRefreshSucceeded()
             return changed
         }
         let delta: ThreadDelta
@@ -4588,16 +4718,14 @@ private struct CreationWorkspaceView: View {
             }
         }
         eventLog.merge(fresh)
+        if !fresh.isEmpty { editorSyncIsOwed = true }
+        let eventsWithDelta = events.count
         if let arrivingApproval,
            Self.pendingApprovalRequest(in: events)?.id == UUID(uuidString: arrivingApproval.approvalID) {
             applyApproval(arrivingApproval)
         }
         observeResponses()
-        afterSequence = ChatTranscriptHistory.nextAfterSequence(
-            current: afterSequence,
-            response: delta.nextAfterSequence,
-            events: events
-        )
+        advanceAfterSequence(response: delta.nextAfterSequence)
         if let latestFormat = events.reversed().compactMap({ CreationFormat(event: $0) }).first {
             selectedFormat = latestFormat
         }
@@ -4608,8 +4736,12 @@ private struct CreationWorkspaceView: View {
         // after `synchronizeApproval()`, whose own failure would otherwise
         // re-arm the recovery card underneath messages that just landed
         // successfully.
-        clearChatRefreshRecoveryMessage(&failure)
-        try await synchronizeApproval()
+        chatRefreshSucceeded()
+        do { try await synchronizeApproval() } catch {
+            // The card's failure is not the editor's: this delta's edit still reaches it.
+            await synchronizeEditorIfOwed()
+            throw error
+        }
         // A background mutation, such as assigning the first-prompt title,
         // advances the thread revision but may intentionally be a system event
         // that does not produce a chat row. Delta responses do not contain the
@@ -4632,9 +4764,17 @@ private struct CreationWorkspaceView: View {
             apply(thread)
             await editorSession.adoptLatestJob(thread.summary, api: model.api)
         }
-        if !fresh.isEmpty, !isThinking { await editorSession.synchronizePromptRevision(carriedDraft: delta.carried?.draft) }
+        // The carried draft is as old as the delta; events a full projection added since may have moved it.
+        await synchronizeEditorIfOwed(carriedDraft: events.count == eventsWithDelta ? delta.carried?.draft : nil)
         if !fresh.isEmpty { scheduleTranscriptSave() }
         return !fresh.isEmpty || threadRevision > revisionBeforeDelta
+    }
+
+    /// Has the loaded editor read the chat's draft, once Kria has finished answering.
+    private func synchronizeEditorIfOwed(carriedDraft: DraftSnapshot? = nil) async {
+        guard editorSyncIsOwed, !isThinking else { return }
+        editorSyncIsOwed = false
+        await editorSession.synchronizePromptRevision(carriedDraft: carriedDraft)
     }
 
     /// The full projection a delta carried, else the separate read the delta used to be followed by.
@@ -4684,8 +4824,10 @@ private struct CreationWorkspaceView: View {
         }
         if sendReceipt == nil, stored != nil { restoreSubmission() }
         else if let stored {
-            if sendReceipt?.phase.waitsForFootage == true, !stored.phase.waitsForFootage {
-                // The dispatcher released the held message: follow its thoughts as for a send made here.
+            if sendReceipt?.phase.waitsForFootage == true && !stored.phase.waitsForFootage
+                || sendReceipt?.phase == .unconfirmed && stored.phase == .accepted && thoughtRequestID != stored.clientEventID {
+                // The dispatcher released a held message or re-sent an unconfirmed one (KRI-1841): follow its
+                // thoughts as for a send made here.
                 thoughtRequestID = stored.clientEventID
                 liveThoughtSummaries = []
             }
@@ -4697,6 +4839,35 @@ private struct CreationWorkspaceView: View {
                 settleThinking()
             }
         }
+    }
+
+    /// A good poll: stale recovery lines go, and a message that never got its answer is re-sent (KRI-1841).
+    private func chatRefreshSucceeded() {
+        clearChatRefreshRecoveryMessage(&failure, keepingUnconfirmedSend: sendReceipt?.phase == .unconfirmed)
+        model.sendDispatcher.sweep(.poll, projectID: project.id)
+    }
+
+    /// A card answer the server refused on a re-send says why on its card, as the same refusal does on Send.
+    private func showRefusedAnswer(_ answer: ChatSendDispatcher.RefusedAnswer) {
+        let error = answer.error
+        // The server answered, so "Kria couldn't confirm your message… Tap Retry message" goes now, not on the next poll.
+        clearChatRefreshRecoveryMessage(&failure)
+        switch answer.cardLine {
+        case .closeSongRange(let questionID): closedSongRangeQuestions.insert(questionID)
+        case .songRangeProblem(let questionID): songRangeProblem = SongRangeProblem(questionID: questionID, error: error)
+        case .momentOrder(let questionID):
+            momentOrderProblem = MomentOrderProblem(questionID: questionID, error: error, language: ClipAnswerLanguage(threadState: threadState))
+        case .protectedRegion(let questionID): protectedRegionProblem = ProtectedRegionProblem(questionID: questionID, error: error)
+        case nil: break
+        }
+    }
+
+    /// Retry hands the stored message to the dispatcher, which posts it again with its own id; a tap that cannot
+    /// settle it now says why (KRI-1841 D5).
+    private func retryUnconfirmedMessage() async {
+        guard !isActing else { failure = ChatFailure(ChatSendResendOutcome.retryNoteWhileBusy); return }
+        let outcome = await model.sendDispatcher.resend(projectID: project.id, trigger: .retryTap)
+        if let note = outcome.retryNote { failure = ChatFailure(note) }
     }
 
     private func clearSubmissionReceipt() {
@@ -4767,6 +4938,18 @@ private struct CreationWorkspaceView: View {
 
     /// The newest `approval_requested` in `events` that no later event closed, with its approval id.
     #if DEBUG
+    /// What a UI test reads and nobody sees.
+    private func fixtureReadout(_ id: String, _ value: String) -> some View {
+        Text(verbatim: id)
+            .font(.system(size: 1))
+            .frame(width: 1, height: 1)
+            .clipped()
+            .opacity(0.01)
+            .allowsHitTesting(false)
+            .accessibilityValue(Text(verbatim: value))
+            .accessibilityIdentifier(id)
+    }
+
     /// Requests for the reads a delta with events used to be followed by (projection, approval, draft head), so the
     /// C3 bench can count what one event-bearing delta costs beyond itself.
     private static func deltaFollowReadCount() -> Int {
@@ -4795,6 +4978,7 @@ private struct CreationWorkspaceView: View {
         guard let pending = Self.pendingApprovalRequest(in: events) else {
             approval = nil
             approvalNotice = nil
+            refreshHiddenPlan()
             return
         }
         let (lastRequest, identifier) = (pending.event, pending.id)
@@ -4807,6 +4991,8 @@ private struct CreationWorkspaceView: View {
                 $0.sequence > lastRequest.sequence && terminalTypes.contains($0.eventType)
             })
             if requestStillCurrent { applyApproval(fetched) }
+            // The card that came back can have run out of time before this phone saw it: no line for the older one either.
+            if approval == nil { refreshHiddenPlan() }
         }
     }
 
@@ -4828,6 +5014,46 @@ private struct CreationWorkspaceView: View {
             get: { renderShapePick.choice(for: offer, scope: scope) },
             set: { renderShapePick.select($0, scope: scope) }
         ))
+    }
+
+    /// KRI-1862: a chat reopened (or the app relaunched) after "I don’t want this plan" still offers Undo, and a line the
+    /// creator has asked past goes.
+    private func refreshHiddenPlan() {
+        hiddenPlan = HiddenPlanLine.refreshed(hiddenPlan, events: events, undoEnabled: capabilities?.planHideUndoEnabled == true,
+                                              isSending: sendReceipt != nil)
+    }
+
+    /// KRI-1862: Undo "I don’t want this plan". The server brings the same card back (no model call); when it cannot,
+    /// the line says so in one sentence and offers no Undo.
+    private func undoPlanHide() {
+        guard let line = hiddenPlan, line.note == nil, !line.isUndoing, !isActing else { return }
+        hiddenPlan?.isUndoing = true
+        // A refresh can bring the card, and a message can go out, before Undo is answered. Its failure then says nothing.
+        func stillWaiting() -> Bool { approval == nil && hiddenPlan?.approvalID == line.approvalID && hiddenPlan?.isUndoing == true }
+        Task {
+            do {
+                try await model.api.undoPlanHide(threadID: project.id, approvalID: line.approvalID)
+            } catch let error as APIError where error == .conflict {
+                logCreationAction("plan-undo", "returned:unavailable", "code:\(error.conflictCode ?? "none");")
+                if stillWaiting() { hiddenPlan = HiddenPlanLine(approvalID: line.approvalID, note: HiddenPlanLine.unavailableNote) }
+                await refreshNow()
+                return
+            } catch {
+                logCreationAction("plan-undo", "returned:request-failed", "error:\(creationActionFailure(error));")
+                guard stillWaiting() else { return }
+                hiddenPlan?.isUndoing = false
+                failure = ChatFailure(HiddenPlanLine.undoFailed, error: error)
+                return
+            }
+            failure = await acceptedMutationRefreshError(
+                String(localized: "Kria recorded that decision, but the conversation couldn’t refresh."),
+                refresh: { try await refreshDelta() }
+            )
+            let cardBack = approval != nil
+            if cardBack { hiddenPlan = nil } else { hiddenPlan?.isUndoing = false }
+            scrollRequest += 1
+            logCreationAction("plan-undo", cardBack ? "returned:card-back" : "returned:accepted", "")
+        }
     }
 
     private func decide(_ decision: String, cleanupChoice: String? = nil, analysisID: String? = nil) {
@@ -4935,6 +5161,11 @@ private struct CreationWorkspaceView: View {
                 return
             }
             self.approval = nil
+            // A message that waited behind the card is what Kria works on now: the plan is already asked past.
+            if decision == "deny", approval.retryOfExecutionID == nil, capabilities?.planHideUndoEnabled == true,
+               sendReceipt == nil, !SteerNowPolicy.messageWaited(behind: approval.turnID, in: events) {
+                hiddenPlan = HiddenPlanLine(approvalID: identifier)
+            }
             thinkingAnchor = decision == "approve" ? afterSequence : nil
             thinkingTurnID = decision == "approve" ? approval.turnID : nil
             thinkingSettlesOnJobStatus = decision == "approve"
@@ -5058,9 +5289,21 @@ final class ChatDerivedMemo {
 struct ChatEventLog {
     private(set) var events: [ThreadEvent] = []
     private(set) var fingerprint = ChatFingerprint.events([])
+    /// The thread revision of the newest whole transcript merged so far.
+    private(set) var revision = -1
 
+    /// Events the log does not have yet (a delta).
     mutating func merge(_ incoming: [ThreadEvent]) {
         events = ChatTranscriptHistory.merge(events, with: incoming)
+        fingerprint = ChatFingerprint.events(events)
+    }
+
+    /// A whole transcript as of a thread revision. One kept on this phone can come in after a newer one, and the server
+    /// can change what it says about an old event, so an older transcript only fills gaps (KRI-1846).
+    mutating func merge(_ transcript: [ThreadEvent], at transcriptRevision: Int) {
+        events = transcriptRevision >= revision
+            ? ChatTranscriptHistory.merge(events, with: transcript) : ChatTranscriptHistory.merge(transcript, with: events)
+        revision = max(revision, transcriptRevision)
         fingerprint = ChatFingerprint.events(events)
     }
 }
@@ -5462,17 +5705,24 @@ func acceptedMutationRefreshError(
 
 /// A completed full or delta response is authoritative even when it contains
 /// no new events, so it clears a stale refresh-recovery banner.
-func clearChatRefreshRecoveryMessage(_ failure: inout ChatFailure?) {
+/// `keepingUnconfirmedSend`: a message still waits for its answer, so its Retry sentence stays (KRI-1841 D4).
+func clearChatRefreshRecoveryMessage(_ failure: inout ChatFailure?, keepingUnconfirmedSend: Bool = false) {
     guard let current = failure?.message else { return }
-    let recoveryPrefixes = [
+    let unconfirmedSend = [
+        String(localized: "Kria couldn’t confirm that message."),
+        String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice."),
+        ChatSendResendOutcome.alreadySending.retryNote ?? "",
+        ChatSendResendOutcome.willRetry.retryNote ?? "",
+        ChatSendResendOutcome.retryNoteWhileBusy
+    ]
+    if keepingUnconfirmedSend, unconfirmedSend.contains(where: current.hasPrefix) { return }
+    let recoveryPrefixes = unconfirmedSend + [
         String(localized: "Kria lost the live connection."),
         String(localized: "Kria lost the live connection. Your conversation is safe."),
         String(localized: "Kria couldn’t refresh this conversation."),
         String(localized: "Your message was sent, but the conversation couldn’t refresh."),
         String(localized: "Saved, but the conversation couldn’t refresh."),
-        String(localized: "Kria recorded that decision, but the conversation couldn’t refresh."),
-        String(localized: "Kria couldn’t confirm that message."),
-        String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice.")
+        String(localized: "Kria recorded that decision, but the conversation couldn’t refresh.")
     ]
     if recoveryPrefixes.contains(where: current.hasPrefix) {
         failure = nil

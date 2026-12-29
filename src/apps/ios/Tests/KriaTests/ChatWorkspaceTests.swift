@@ -55,6 +55,24 @@ final class ChatWorkspaceTests: XCTestCase {
         XCTAssertEqual(ChatTranscriptHistory.nextAfterSequence(current: -1, response: 2, events: merged), 4)
     }
 
+    /// Transcripts kept on the phone (the saved one, the thread of the last attached clip) and the server's answer can
+    /// come in any order, and two copies of one event can differ (KRI-1846): the copy of the newer thread revision stays.
+    func testAnOlderTranscriptNeverPutsItsVersionOverANewerOne() {
+        let older = [event(id: "note", sequence: 1, content: "old"), event(id: "reply", sequence: 2)]
+        let newer = [event(id: "note", sequence: 1, content: "new"), event(id: "clip", sequence: 3)]
+        var log = ChatEventLog()
+        log.merge(newer, at: 5)
+        log.merge(older, at: 4)
+        XCTAssertEqual(log.events.map(\.content), ["new", "reply", "clip"], "an older transcript only fills gaps")
+        log.merge([event(id: "note", sequence: 1, content: "older still")], at: 4)
+        XCTAssertEqual(log.events.first?.content, "new", "still measured against the newest one")
+
+        var other = ChatEventLog()
+        other.merge(older, at: 4)
+        other.merge(newer, at: 5)
+        XCTAssertEqual(other.events.map(\.content), ["new", "reply", "clip"], "a newer transcript wins")
+    }
+
     func testEventLogFingerprintFollowsEveryMergeThatChangesTheEvents() {
         var log = ChatEventLog()
         log.merge([event(id: "first", sequence: 1)])
@@ -215,6 +233,22 @@ final class ChatWorkspaceTests: XCTestCase {
         clearChatRefreshRecoveryMessage(&failure)
 
         XCTAssertNil(failure)
+    }
+
+    /// KRI-1841 D4: a good poll does not hide the Retry sentence while the message is still unconfirmed; once the
+    /// message is settled the next good poll clears it.
+    func testSuccessfulPollKeepsRetrySentenceWhileTheMessageIsUnconfirmed() {
+        for text in ["Kria couldn’t confirm that message. Your draft is saved here; retry to check it safely.",
+                     "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice."] {
+            var failure: ChatFailure? = ChatFailure(text)
+            clearChatRefreshRecoveryMessage(&failure, keepingUnconfirmedSend: true)
+            XCTAssertEqual(failure?.message, text)
+            clearChatRefreshRecoveryMessage(&failure)
+            XCTAssertNil(failure)
+        }
+        var lostConnection: ChatFailure? = ChatFailure("Kria lost the live connection.")
+        clearChatRefreshRecoveryMessage(&lostConnection, keepingUnconfirmedSend: true)
+        XCTAssertNil(lostConnection, "other recovery lines still clear")
     }
 
     func testAssistantQuestionExposesTappableOptionsAndRecommendation() throws {

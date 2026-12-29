@@ -20199,6 +20199,7 @@ def _run_phone_narrated_job(
     from app.pipeline.caption_correct import correct_caption_cues  # noqa: PLC0415
     from app.pipeline.caption_language import (  # noqa: PLC0415
         SOURCE_DETECTED,
+        SOURCE_FALLBACK,
         coerce_caption_language_request,
         resolve_spoken_caption_language,
     )
@@ -21336,11 +21337,15 @@ def _run_phone_narrated_job(
             # KRI-1717: scene ideas quote her voiceover. The caption cues cannot stand in: they
             # may be translated, dropped or edited, and nothing else keeps the words.
             from app.services.scene_host import (  # noqa: PLC0415
+                NARRATION_LANGUAGE_FIELD,
                 NARRATION_WORDS_FIELD,
                 narration_word_rows,
             )
 
             new_entry[NARRATION_WORDS_FIELD] = narration_word_rows(transcript.words)
+            # The job's own language is a guess for the captions, not something she was heard in.
+            if transcript.words and _lang_source != SOURCE_FALLBACK:
+                new_entry[NARRATION_LANGUAGE_FIELD] = spoken_lang
         if title_elements or spoken_rows:
             new_entry["narrated_title_text_elements"] = title_elements + spoken_rows
         if intro_look_receipt:
@@ -44820,6 +44825,8 @@ def _merge_speech_cut_prior_state(
         "visual_blocks",
         # KRI-589: freehand drawings are a creator-authored timed lane like the rest.
         "drawings",
+        # KRI-1817: the generated moments follow the rows above.
+        "effect_groups",
     ):
         if isinstance(prior.get(field), list):
             merged[field] = projected.get(field) or []
@@ -46004,6 +46011,8 @@ def _finalize_job_decision(
                     # a variant without any keeps a byte-identical row and a live drawing
                     # lane is never overwritten by an absent one).
                     **({"drawings": r["drawings"]} if r.get("drawings") else {}),
+                    # KRI-1817: the same rule for the generated moments.
+                    **({"effect_groups": r["effect_groups"]} if r.get("effect_groups") else {}),
                     # TextElement lane state — MUST survive finalization for any variant
                     # whose authored text is edited through PUT /text-elements.
                     "text_elements": r.get("text_elements"),

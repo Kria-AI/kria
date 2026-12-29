@@ -164,7 +164,13 @@ from app.kria.reply_language import (
     is_client_stock_message,
     say,
 )
-from app.kria.select_asks import ONLY_KIND_FACT, only_video_ask, selection_author
+from app.kria.select_asks import (
+    ONLY_KIND_FACT,
+    holds_no_photos,
+    only_video_ask,
+    selection_author,
+    skips_settled_by_videos_only,
+)
 from app.kria.story_context_ask import is_story_answer
 from app.kria.strategy_policy import (
     RefusedStrategy,
@@ -2574,6 +2580,19 @@ async def _copilot_clip_context(
         log.warning(
             "kria_copilot_chat_cutaways_unavailable", thread_id=str(thread_id), exc_info=True
         )
+    try:
+        # KRI-1819: change one part of a generated moment. Nothing is read without the switch.
+        if settings.effect_groups_for(thread.creator_id) and job.id == item.current_job_id:
+            from app.kria import effect_group_chat  # noqa: PLC0415
+
+            moments = await effect_group_chat.view(
+                db, thread=thread, item_id=item.id, variant=variant
+            )
+            if moments is not None:
+                context["effect_groups"] = moments.section
+                context["effect_group_pool"] = moments.pool
+    except Exception:  # noqa: BLE001 - fail closed: no section => no moment ops
+        log.warning("kria_copilot_moments_unavailable", thread_id=str(thread_id), exc_info=True)
     return context
 
 
@@ -3362,9 +3381,12 @@ async def _load_editor_target(
             job,
             variant,
             montage_captions=snapshot.get("montage_captions"),
-            pool_assets=generated_overlay_pool.pool_by_asset_id(
-                (clip_context or {}).get("generated_overlay_pool") or []
-            ),
+            pool_assets={
+                **generated_overlay_pool.pool_by_asset_id(
+                    (clip_context or {}).get("generated_overlay_pool") or []
+                ),
+                **((clip_context or {}).get("effect_group_pool") or {}),
+            },
         ),
     )
 
@@ -3407,6 +3429,8 @@ def _remake_can_help(
     """
     from app.agents.edit_copilot import remake_could_open  # noqa: PLC0415
 
+    if rejections and all(item.get("op") == "patch_group_child" for item in rejections):
+        return False  # its refusal names the way on, and that is the moment's own new version
     if not requirements:
         return True
     return any(
@@ -3438,17 +3462,63 @@ def _is_redo_word(message: str) -> bool:
     return loose_text(message).strip(" .!?") in words
 
 
-async def _accepts_redo_offer(db: AsyncSession, thread_id: uuid.UUID, message: str) -> bool:
-    """KRI-1392: the creator replied with the exact word one of our replies asked for.
+def _with_redo_offer(reply: str) -> str:
+    """``reply`` ending with the words that start a fresh version, once, within the reply limit."""
+    if any(offer in reply for offer in _redo_offer_words()):
+        return trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS)
+    offer = _redo_offer()
+    return f"{trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS - len(offer))}{offer}"
+
+
+def _naming_fresh_version(plan: KriaTurnPlan) -> KriaTurnPlan:
+    """KRI-1960: her redo word reached the model (right after an undo). Whatever the turn ends as,
+    its reply names the words that start a fresh version: a reply now, an edit on the receipt the
+    runtime writes. A wording question stays alone, since there the word asks for other words; so
+    does an advice list, which the phrase would cut short."""
+    if plan.choice_question or plan.editor_advice:
+        return plan
+    if plan.mode == "act":
+        return plan.model_copy(update={"redo_offer": _redo_offer().strip()})
+    return plan.model_copy(update={"response": _with_redo_offer(plan.response or "")})
+
+
+def refused_edit_reply(edit: KriaTurnPlan, reply: KriaTurnPlan) -> KriaTurnPlan:
+    """The ``reply`` to an ``edit`` its commit refused, still naming what that receipt would have:
+    nothing changed, so the words that start a fresh version are the way on."""
+    return _naming_fresh_version(reply) if edit.redo_offer else reply
+
+
+async def _has_scene_sets(db: AsyncSession, thread_id: uuid.UUID) -> bool:
+    """Whether Kria made or offered scenes in this chat. A new version is made without them and
+    the Main Creator, told nothing of scenes, reads the ask for one as missing footage (prod
+    thread 275f9d57). Until a new version can handle them, the bare word gets no new reading
+    there (KRI-1864)."""
+    from app.kria import scene_set  # noqa: PLC0415
+
+    sets = await db.execute(
+        select(CreationThread.state[scene_set.STATE_KEY]).where(CreationThread.id == thread_id)
+    )
+    return bool(sets.scalar_one_or_none())
+
+
+async def _accepts_redo_offer(
+    db: AsyncSession, thread_id: uuid.UUID, message: str, *, stands_alone: bool
+) -> bool:
+    """KRI-1392: the whole message is the word our replies teach for a fresh version.
 
     The one re-plan no model reads first. The copilot cannot rebuild, so its refusal and the
     unopenable-draft replies offer a fresh version; the word the offer quotes is our own, so
     matching it answers our question instead of guessing at free text. Any other wording is the
     brief extractor's or the copilot's to read, in any language.
 
-    KRI-1864: the offer stands after later replies (a chat edit, a question), since nothing after
-    it un-teaches the word. An undo after it does: "redo" may then mean the undone change, so the
-    model reads it.
+    KRI-1864: ``stands_alone`` (a chat with a video and no Kria scenes): the word needs no offer
+    before it. Creators send it on their own, and the copilot only asked "redo what?" (prod thread
+    f952536f). A plan card is the safe reading, since nothing is made or paid for before she
+    approves it. Elsewhere the word still only answers an offer.
+
+    One reading beats it. When the newest change to her edit is an undo, "redo" may mean the
+    undone change, so the model reads it, unless an offer was made after that undo. A change
+    applied after the undo replaces what was undone, so an older undo does not count.
     """
     if not _is_redo_word(message):
         return False
@@ -3470,11 +3540,13 @@ async def _accepts_redo_offer(db: AsyncSession, thread_id: uuid.UUID, message: s
         )
     ).all()
     for event_type, content in rows:
-        if event_type == "draft_undone" or is_undo_receipt(str(content)):
-            return False
         if any(offer in str(content) for offer in offers):
             return True
-    return False
+        if event_type == "draft_undone" or is_undo_receipt(str(content)):
+            return False
+        if stands_alone and event_type == "draft_applied":
+            return True
+    return stands_alone
 
 
 _WEB_PROPOSED_REPLY = "I prepared this edit. The editor will check it and apply it."
@@ -3774,12 +3846,18 @@ async def _plan_editor_revision(
     carries_scenes = scenes is not None and bool(scenes.sentences)
     carries_cutaways = cutaways is not None and bool(cutaways.sentences)
 
+    names_fresh_version = (
+        not preview_only
+        and _is_redo_word(user_message)
+        and not await _has_scene_sets(db, thread_id)
+    )
+
     def finish(plan: KriaTurnPlan) -> KriaTurnPlan:
         if carries_scenes:
             plan = scenes.carry(plan)
         if carries_cutaways:
             plan = cutaways.carry(plan)
-        return plan
+        return _naming_fresh_version(plan) if names_fresh_version else plan
 
     if title_answer is not None:
         ops = _with_settled_title(ops, title_answer.state, target.snapshot)
@@ -3930,14 +4008,11 @@ async def _plan_editor_revision(
             and response.outcome == "unsupported"
             and not placement_asks
             and not scoped
-            and _REDO_OFFER not in reply
-            and _REDO_OFFER_TR not in reply
             and _remake_can_help(
                 requirements, getattr(response, "rejection_reasons", None) or (), target.snapshot
             )
         ):
-            offer = _redo_offer()
-            reply = f"{trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS - len(offer))}{offer}"
+            reply = _with_redo_offer(reply)
         else:
             reply = trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS)
         return finish(
@@ -3987,6 +4062,8 @@ class _CreatorInputs:
     delegation_read_ids: tuple[str, ...] = ()
     # KRI-1560: what the creator said in her clips, as numbered sentences, for opening titles.
     talk: tuple = ()
+    # KRI-1911: the languages spoken on the video, one per sentence (`_spoken_on_video`).
+    spoken: tuple[str, ...] = ()
     # KRI-1736: her message replies to Kria's title offer (`answers_title_offer`).
     answers_title_offer: bool = False
 
@@ -4100,6 +4177,22 @@ async def _steered_away_lines(db: AsyncSession, *, thread_id: uuid.UUID) -> list
         for _sequence, text in sorted(messages[turn] for turn in chain if turn in messages)
         if text.strip() and not is_client_stock_message(text)
     ]
+
+
+async def _spoken_on_video(db: AsyncSession, item: PlanItem, talk: Sequence[Any]) -> list[str]:
+    """KRI-1911: what `video_language` reads as spoken: her recorded voiceover's language on a
+    Voiceover edit ([] when nothing has listened to it yet), never the chatter in the clips
+    under it; else the language of each sentence of ``talk``."""
+    from app.services.video_language import (  # noqa: PLC0415
+        plays_voiceover,
+        spoken_in_talk,
+        voiceover_language,
+    )
+
+    if not plays_voiceover(item):
+        return spoken_in_talk(talk)
+    language = await db.run_sync(voiceover_language, item)
+    return [language] if language else []
 
 
 async def _load_creator_inputs(
@@ -4234,6 +4327,8 @@ async def _load_creator_inputs(
         extra["changes_request"] = True
         # KRI-1594: the order the old request set goes with it (before a render).
         clip_order_ledger.note_restarted(clip_order_ledger.RESTART_CHANGE_REQUEST)
+    if brief_on and holds_no_photos(prior_brief):
+        extra["no_photos_stands"] = True
     if picks_intro_look(thread_events):
         extra["picked_intro_look"] = True
     compact_copy_state = [
@@ -4273,6 +4368,17 @@ async def _load_creator_inputs(
     story_answer = story_context_answer(thread_events)
     if story_answer is not None:
         media_context = with_creator_facts(media_context, creator_labels([story_answer]))
+    # KRI-1560: read before the rollback below expires ``item``.
+    talk = tuple(item_talk_sentences(item))
+    spoken = tuple(await _spoken_on_video(db, item, talk))
+    from app.pipeline.caption_language import infer_language_from_text  # noqa: PLC0415
+    from app.services.video_language import language_name, video_language  # noqa: PLC0415
+
+    on_video = video_language(spoken=spoken)
+    # A new chat has none kept yet; the message's own then, English when it does not say.
+    in_chat = current_reply_language() or infer_language_from_text(user_message) or "en"
+    if language_name(on_video) and on_video != in_chat:
+        extra["video_language"] = on_video
     agent_input = MainCreatorInput(
         user_message=user_message,
         creator_context=creator_summary,
@@ -4301,8 +4407,6 @@ async def _load_creator_inputs(
         today=today_utc(),
         **extra,
     )
-    # KRI-1560: read before the rollback below expires ``item``.
-    talk = tuple(item_talk_sentences(item))
     # Do not pin an async DB connection or block the event loop that renews the
     # durable turn lease while the synchronous model client is in flight.
     await db.rollback()
@@ -4316,6 +4420,7 @@ async def _load_creator_inputs(
         raw_creator_request=raw_creator_request,
         delegation_read_ids=delegation_read_ids,
         talk=talk,
+        spoken=spoken,
         answers_title_offer=answers_title_offer(thread_events),
     )
 
@@ -4732,6 +4837,22 @@ def _venue_follow_on_as_closing_candidate(
     )
 
 
+_FRESH_VERSION_NOTE = (
+    "Your last answer asked the creator a question instead of planning the new version. Every "
+    "earlier ask and answer is in this chat. Propose the strategy now. Ask again only if the new "
+    "version cannot be planned at all without that one answer, and never ask what to redo."
+)
+
+
+def _asks_instead_of_remaking(output: MainCreatorOutput, inputs: _CreatorInputs) -> bool:
+    """KRI-1864: a question on the creator's bare redo word, so the model looks once more."""
+    return (
+        isinstance(output.action, AskUser)
+        and getattr(output, "creative_decision", None) is None
+        and inputs.agent_input.fresh_version
+    )
+
+
 async def _plan_from_creator_output(
     db: AsyncSession,
     *,
@@ -4798,6 +4919,17 @@ async def _plan_from_creator_output(
             creator_id=creator_id,
             inputs=rerun_inputs or inputs,
             creator_agent_session_id=creator_agent_session_id,
+        )
+    elif not misplaced_venue and _asks_instead_of_remaking(output, inputs):
+        replaced = await _rerun_after_stale_refusal(
+            db,
+            capability="fresh_version_question",
+            thread_id=thread_id,
+            item_id=item_id,
+            creator_id=creator_id,
+            inputs=rerun_inputs or inputs,
+            creator_agent_session_id=creator_agent_session_id,
+            note=_FRESH_VERSION_NOTE,
         )
     if replaced is not None:
         output = replaced
@@ -6135,7 +6267,13 @@ async def _plan_creator_action(
             grounded = grounded or quoted
             if value and not (state and state.approved == value) and not (authored or grounded):
                 copy_turn = await _copy_question_turn(
-                    CreativeCopyDecision(target=target, status="candidate", proposed_text=value),
+                    CreativeCopyDecision(
+                        target=target,
+                        status="candidate",
+                        proposed_text=value,
+                        asked_language=getattr(decision, "asked_language", ""),
+                        asked_quote=getattr(decision, "asked_quote", ""),
+                    ),
                     inputs=inputs,
                     creator_request=user_message,
                     manifest=manifest,
@@ -6631,6 +6769,31 @@ async def _plan_creator_action(
                 planned = replace(
                     planned, resolution=replace(planned.resolution, intents=carried_intents)
                 )
+        # KRI-1936: "no photos" recorded as the typed ask is carried out by it, so the clip
+        # planner's own skip for the photos is neither asked about nor reported as not done.
+        settled = skips_settled_by_videos_only(
+            planned.resolution.intents,
+            effective_brief,
+            photo_ids={media.media_id for media in manifest.media if media.kind == "image"},
+        )
+        if settled:
+            log.info("kria_photo_skip_settled", thread_id=str(thread_id))
+            planned = replace(
+                planned,
+                requested_intents=[
+                    intent
+                    for intent in planned.requested_intents
+                    if intent.intent_id not in settled
+                ],
+                resolution=replace(
+                    planned.resolution,
+                    intents=[
+                        intent
+                        for intent in planned.resolution.intents
+                        if intent.intent_id not in settled
+                    ],
+                ),
+            )
         # Leverkusen M2: a part of a clip the head draft hid stays hidden, with the most seconds
         # the creator gave: a re-plan never shows it again.
         kept_hidden, carried_hidden = carry_hidden_parts(
@@ -6929,49 +7092,43 @@ async def _plan_creator_action(
     )
 
 
-async def _title_options_turn(
-    *,
-    talk: Sequence[Any],
-    digest: str,
-    request: str,
-    manifest: Any,
-    language: str | None = None,
-) -> PlannedKriaTurn | None:
-    """`_title_options_plan` as a turn of ``manifest``."""
-    plan = await _title_options_plan(talk=talk, digest=digest, request=request, language=language)
-    if plan is None:
-        return None
-    return PlannedKriaTurn(
-        plan=plan, manifest_hash=manifest.manifest_hash, context_hash=manifest.context_hash
-    )
-
-
 async def _title_options_plan(
+    *, talk: Sequence[Any], spoken: Sequence[str], digest: str, request: str
+) -> KriaTurnPlan | None:
+    """`_title_options`' question alone."""
+    return (await _title_options(talk=talk, spoken=spoken, digest=digest, request=request))[0]
+
+
+async def _title_options(
     *,
     talk: Sequence[Any],
+    spoken: Sequence[str],
     digest: str,
     request: str,
     language: str | None = None,
-) -> KriaTurnPlan | None:
+) -> tuple[KriaTurnPlan | None, str]:
     """KRI-1560: up to three opening titles built from what the creator said, in ONE question.
 
     None when she said nothing, the model failed, or no title survived the check
     (`app.services.opening_titles`); the caller then asks its older question. Nothing is put on
     the video here: a title becomes hers only when she taps it (`fold_creative_copy`).
+
+    Second value: the language her title has to be in (`video_language`).
     """
+    from app.services.video_language import video_language  # noqa: PLC0415
+
+    reply_language = current_reply_language() or language or ""
+    # The titles go on her video, so they are in its language; the question's own words follow
+    # the chat.
+    title_language = video_language(spoken=spoken, chat=reply_language)
     if not talk or not digest or not settings.kria_opening_title_options_enabled:
-        return None
+        return None, title_language
     from app.services.opening_titles import (  # noqa: PLC0415
         candidates_message,
         candidates_question,
         find_opening_titles,
     )
 
-    reply_language = current_reply_language() or language or ""
-    # The titles go on her video, so they are in the language she speaks there; the question's
-    # own words follow the chat.
-    spoken = [sentence.language for sentence in talk if getattr(sentence, "language", "")]
-    title_language = max(set(spoken), key=spoken.count) if spoken else reply_language
     titles = await asyncio.to_thread(
         find_opening_titles, list(talk), language=title_language, request=request
     )
@@ -6982,8 +7139,8 @@ async def _title_options_plan(
         language=chat_button_language() or reply_language,
     )
     if question is None:
-        return None
-    return KriaTurnPlan(
+        return None, titles.language
+    plan = KriaTurnPlan(
         mode="respond",
         turn_value="question",
         # The card lists the titles; the text says what they are. Typed answers still match a
@@ -6991,9 +7148,10 @@ async def _title_options_plan(
         response=candidates_message(titles),
         choice_question=question,
     )
+    return plan, titles.language
 
 
-def _authorship_plan(digest: str) -> KriaTurnPlan:
+def _authorship_plan(digest: str, message: str | None = None) -> KriaTurnPlan:
     """The older "do you have an idea, or should I write one?" question for the opening title."""
     question = authorship_question(target="opening_title", dependency_digest=digest)
     if (button_language := chat_button_language()) is not None:
@@ -7003,7 +7161,8 @@ def _authorship_plan(digest: str) -> KriaTurnPlan:
         turn_value="question",
         response=question_message(
             question,
-            say(
+            message
+            or say(
                 en="Do you have an idea, or would you like me to write one?",
                 tr="Aklında bir fikir var mı, yoksa ben mi yazayım?",
             ),
@@ -7062,8 +7221,9 @@ async def _open_title_question(
     if item is None:
         return None
     talk = item_talk_sentences(item)
+    spoken = await _spoken_on_video(db, item, talk)
     await db.rollback()  # no connection pinned across the model call
-    return await _title_options_plan(talk=talk, digest=digest, request=request)
+    return await _title_options_plan(talk=talk, spoken=spoken, digest=digest, request=request)
 
 
 async def _chat_title_turn(
@@ -7085,8 +7245,9 @@ async def _chat_title_turn(
     item = await _refetch_item(db, item_id)
     digest = media_digest(snapshot_media(item))
     talk = item_talk_sentences(item)
+    spoken = await _spoken_on_video(db, item, talk)
     await db.rollback()  # no connection pinned across the model call
-    plan = await _title_options_plan(talk=talk, digest=digest, request=request)
+    plan = await _title_options_plan(talk=talk, spoken=spoken, digest=digest, request=request)
     turn = (
         PlannedKriaTurn(
             plan=plan, manifest_hash=manifest.manifest_hash, context_hash=manifest.context_hash
@@ -7251,10 +7412,15 @@ def _with_settled_title(
     """Materialize the selected title in the native editor's timed text lane."""
     from types import SimpleNamespace  # noqa: PLC0415
 
-    from app.services.kria_editor_ops_text import title_bar_ids  # noqa: PLC0415
+    from app.services.kria_editor_ops_text import (  # noqa: PLC0415
+        is_guessed_title,
+        title_bar_ids,
+    )
     from app.services.suggestions.context import title_bar  # noqa: PLC0415
 
     existing = title_bar(SimpleNamespace(snapshot=snapshot), editor_ids=title_bar_ids(snapshot))
+    if existing is not None and is_guessed_title(existing[1]):
+        existing = None  # it may be her caption: her words stay (KRI-1928)
     title_id = existing[1].get("id") if existing is not None else None
     title_index = next(
         (
@@ -7304,8 +7470,9 @@ async def _title_question_plan(
     item = await _refetch_item(db, sa_inspect(item).identity[0])
     digest = media_digest(snapshot_media(item))
     talk = item_talk_sentences(item)
+    spoken = await _spoken_on_video(db, item, talk)
     await db.rollback()  # no connection pinned across the model call
-    plan = await _title_options_plan(talk=talk, digest=digest, request=request)
+    plan = await _title_options_plan(talk=talk, spoken=spoken, digest=digest, request=request)
     plan = plan or _authorship_plan(digest)
     question = {
         **(plan.choice_question or {}),
@@ -7331,6 +7498,15 @@ def _asks_title_without_words(requirements: Iterable[Any]) -> bool:
     )
 
 
+def _creator_lines(inputs: _CreatorInputs) -> list[str]:
+    """Her own earlier messages, as the Main Creator read them."""
+    return [
+        str(row.get("content") or "")
+        for row in getattr(getattr(inputs, "agent_input", None), "conversation", None) or ()
+        if row.get("role") == "user"
+    ]
+
+
 async def _copy_question_turn(
     decision: CreativeCopyDecision | None,
     *,
@@ -7341,7 +7517,10 @@ async def _copy_question_turn(
 ) -> PlannedKriaTurn | None:
     """`_creative_copy_turn`, but an opening title is first offered as several titles built
     from what the creator said (KRI-1560, one question). The single model-written wording, or
-    "do you have an idea?", is asked only when she said nothing usable or no title held up."""
+    "do you have an idea?", is asked only when she said nothing usable or no title held up.
+
+    KRI-1911: that single wording is offered unless it is clearly not in the video's language
+    (`clearly_not_in`); she is then told and asked instead. Her own words are hers and stay."""
     asked = _creative_copy_turn(
         decision,
         inputs=inputs,
@@ -7351,14 +7530,44 @@ async def _copy_question_turn(
     )
     if asked is None or decision is None or decision.target != "opening_title":
         return asked
-    titled = await _title_options_turn(
+    from app.services.video_language import (  # noqa: PLC0415
+        asked_language,
+        clearly_not_in,
+        language_code,
+    )
+
+    digest = inputs.creative_copy_digest
+    plan, title_language = await _title_options(
         talk=getattr(inputs, "talk", ()),
-        digest=inputs.creative_copy_digest,
+        spoken=getattr(inputs, "spoken", ()),
+        digest=digest,
         request=creator_request,
-        manifest=manifest,
         language=decision.language,
     )
-    return titled or asked
+    wording = decision.proposed_text
+    said = "\n".join([creator_request, *_creator_lines(inputs)])
+    wanted = asked_language(decision.asked_language, decision.asked_quote, said) or title_language
+    if (
+        plan is None
+        and wording
+        and normalize_copy(wording).casefold() not in normalize_copy(said).casefold()
+        and wanted != language_code(current_reply_language() or decision.language)
+        and clearly_not_in(wording, wanted)
+    ):
+        plan = _authorship_plan(
+            digest,
+            say(
+                en=(
+                    "I couldn't write a title in your video's language just now. Type your own, "
+                    "or ask me to try again."
+                ),
+                tr=(
+                    "Şu an videonun dilinde bir başlık yazamadım. Kendin yazabilir ya da tekrar "
+                    "denememi isteyebilirsin."
+                ),
+            ),
+        )
+    return replace(asked, plan=plan) if plan is not None else asked
 
 
 def _creative_copy_turn(
@@ -9284,8 +9493,15 @@ async def _gate_unresolved_choices(
     ) or _creator_messages(events)
     from app.kria import story_context_ask  # noqa: PLC0415
 
+    voiceover = ""
+    if item_id is not None and (planned.media_snapshot or {}).get("voiceover_path"):
+        from app.services.video_language import voiceover_language  # noqa: PLC0415
+
+        item = await db.get(PlanItem, item_id)
+        voiceover = await db.run_sync(voiceover_language, item) if item is not None else ""
     capability = ChoiceCapability(
         max_duration_s=_edit_cap_s(strategy),
+        voiceover_language=voiceover,
         creator_id=creator_id,
         voice_route=settings.voice_behind_footage_enabled,
         speech_occurrence=settings.speech_occurrence_question_enabled,
@@ -10437,8 +10653,15 @@ async def _plan_live_turn(
             or any(row.get("render_status") == "needs_attention" for row in latest_variants)
         )
     )
-    # The creator answered our fresh-version offer: a re-plan, never a correction or an edit.
-    accepts_redo = await _accepts_redo_offer(db, thread_id, user_message)
+    # The creator sent our fresh-version word: a re-plan, never a correction or an edit.
+    redo_stands_alone = (
+        item.current_job_id is not None
+        and _is_redo_word(user_message)
+        and not await _has_scene_sets(db, thread_id)
+    )
+    accepts_redo = await _accepts_redo_offer(
+        db, thread_id, user_message, stands_alone=redo_stands_alone
+    )
     correction_candidate = (
         compose_unmet_with_ops()
         and failed_render
@@ -10650,9 +10873,9 @@ async def _plan_live_turn(
                     tr="Neyi değiştirmemi istersin?",
                 )
                 if _is_redo_word(user_message):
-                    # KRI-1864: her redo word reached the model (no offer in this chat, or an
-                    # undo after it); its question names the reply that starts a fresh version.
-                    question += _redo_offer()
+                    # KRI-1864: her redo word reached the model (right after an undo); its
+                    # question names the reply that starts a fresh version.
+                    question = _with_redo_offer(question)
                 return PlannedKriaTurn(
                     plan=KriaTurnPlan(
                         mode="respond",
@@ -10917,6 +11140,11 @@ async def _plan_live_turn(
         )
         if isinstance(inputs, PlannedKriaTurn):
             return inputs
+        # Right after an undo the word is the model's to read; read as a rebuild, it means this too.
+        if redo_stands_alone and not creative_copy_pending:
+            inputs = replace(
+                inputs, agent_input=inputs.agent_input.model_copy(update={"fresh_version": True})
+            )
         if extraction_complete:
             inputs = replace(
                 inputs,

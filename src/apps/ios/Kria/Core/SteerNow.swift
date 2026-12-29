@@ -46,6 +46,18 @@ enum SteerNowPolicy {
         }
     }
 
+    /// KRI-1862: a message sent while `turn` was still open (its create card was up, say) waits behind it and is answered
+    /// once it closes, although its event is older than the event that closed it. One the creator took back does not count.
+    static func messageWaited(behind turn: String?, in events: [ThreadEvent]) -> Bool {
+        guard let turn else { return false }
+        // The turn's first event, whoever wrote it: an undo or a repair turn starts from a system event, not a message.
+        let own = events.first { same(turnID($0), turn) }?.sequence ?? .min
+        return events.contains { event in
+            guard isQueuedMessage(event), event.sequence > own, !same(turnID(event), turn) else { return false }
+            return !(turnID(event).map { wasRemoved($0, in: events) } ?? false)
+        }
+    }
+
     /// The message waiting behind a running turn, or nil. It stops waiting as soon as its own turn says anything, a
     /// Steer handed over to it, or the creator removed it.
     static func waiting(in events: [ThreadEvent]) -> Waiting? {

@@ -16,6 +16,9 @@ import XCTest
 /// - FM11 (TestFlight 2244, 2 of 2 on 12-19): in a ~100-event chat, the next message sent while Kria is still answering
 ///   the previous one. It waits in the bar on top of the input box (Steer now); the chat stayed empty for 9 s, until
 ///   Kria's reply landed and a long scroll. Waiting for each reply never did it.
+/// - TestFlight 2273 (12-26): the rows are drawn, but the paper behind the composer lies over them, so they show at 14%
+///   strength. With the keyboard up it was laid 160 to 222 pt too high each time content was hidden below the composer:
+///   for a frame or two at a send that waits, or as long as a reader rested a little above the end.
 /// Each test fails for what the creator sees: a stretch of the visible chat with no ink between the header and the
 /// composer, and the app's own blank detector (`chat.blankViewport`) firing. Reading back into the history and resting
 /// there must not count as blank (the detector's false alarm).
@@ -51,6 +54,35 @@ final class ChatBlankViewportUITests: XCTestCase {
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60))
         watch.sample(app, test: self, seconds: 2.5, moment: "composer shrank")
         finish(app, watch: watch, before: before)
+    }
+
+    func testReadingBackWithTheKeyboardUpKeepsEveryRowAtFullStrength() {
+        let app = launch(history: "100")
+        defer { app.terminate() }
+        guard let field = waitForChat(app) else { return }
+        let before = counters(app)
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the software keyboard comes up")
+        // A short drag that ends above the keyboard scrolls back without putting the keyboard away.
+        guard let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: region.midX, dy: region.minY + 40))
+        let latest = app.buttons["chat-jump-to-latest"]
+        // The drag moves the chat 105 pt, and 80 count as reading back. On an overloaded Mac the app can stall through
+        // it and move less or not at all, on the old layout as on this one: drag again until the chat rests there.
+        for _ in 0..<4 where !latest.exists {
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 120)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "precondition: the keyboard is still up")
+        XCTAssertTrue(latest.exists, "precondition: the reader rests above the end")
+        let shot = app.screenshot()
+        attach(shot, "reading back, keyboard up")
+        // The upper rows stayed dark in the broken chat, so the whole region's ink hides it: look at the lower half.
+        let lower = CGRect(x: region.minX, y: region.midY, width: region.width, height: region.height / 2)
+        let ink = Self.inkFraction(in: shot.image, region: lower)
+        XCTAssertGreaterThan(ink, 0.01, "the rows just above the composer are at full strength (ink \(ink))")
+        XCTAssertGreaterThan(delta(app, before, "chat.main.coverMeasured"), 0, "precondition: the cover behind the composer was drawn")
+        finish(app, watch: DrawnWatch(), before: before)
     }
 
     func testSendingInALongMixedChatWithTheKeyboardUpKeepsTheRowsDrawn() {
@@ -117,6 +149,7 @@ final class ChatBlankViewportUITests: XCTestCase {
         while !card.exists, Date() < deadline { watch.sample(app, test: self, seconds: 1, moment: "Kria still answering") }
         XCTAssertTrue(card.exists, "Kria's reply to the first message lands while the second waits\n\(app.debugDescription)")
         watch.sample(app, test: self, seconds: 4, moment: "first reply landed")
+        XCTAssertGreaterThan(delta(app, before, "chat.main.coverMeasured"), 0, "precondition: the cover behind the composer was drawn")
         finish(app, watch: watch, before: before)
     }
 
@@ -141,12 +174,179 @@ final class ChatBlankViewportUITests: XCTestCase {
         XCTAssertEqual(delta(app, before, "chat.blankViewport"), 0, "the jump counted as a blank chat")
     }
 
+    /// FM12: a clip attaches, another chat is opened and then the first one again, and the server does not answer. Every row
+    /// is on the phone, yet the chat stayed white with its format, question bar and composer drawn.
+    func testReopeningAChatAfterAClipShowsItsRowsWhileTheServerIsSilent() {
+        let app = launch(history: "ask", extra: ["KRIA_CHAT_CHOICE_QUESTION": "1", "KRIA_CHAT_UPLOADS_LAND": "1",
+                                                 "KRIA_CHAT_READS_STALL": "reopened", "KRIA_SEED_PHOTO_VIDEO_COUNT": "3"],
+                         arguments: ["-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"])
+        defer { app.terminate() }
+        guard waitForChat(app) != nil else { return }
+        let message = app.staticTexts["You: Hi, how are my clips?"]
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "precondition: the chat's rows are drawn\n\(app.debugDescription)")
+        addClip(app)
+        XCTAssertTrue(app.staticTexts["1 clip · 1 video"].waitForExistence(timeout: 20), "the clip attached\n\(app.debugDescription)")
+
+        let before = counters(app)
+        openAnotherChatAndComeBack(app)
+        XCTAssertTrue(message.waitForExistence(timeout: 5), "the reopened chat shows the rows it has\n\(app.debugDescription)")
+        XCTAssertTrue(app.staticTexts["1 clip · 1 video"].exists, "precondition: it is the chat the clip was added to\n\(app.debugDescription)")
+        var watch = DrawnWatch()
+        watch.sample(app, test: self, seconds: 3, moment: "reopened, no answer from the server")
+        XCTAssertGreaterThan(counters(app)["net.inFlight"] ?? 0, 0, "precondition: the first read is still waiting")
+        finish(app, watch: watch, before: before)
+    }
+
+    /// The answer is on the server only: the thread kept from the last attached clip still shows the question open, and
+    /// this phone saved no transcript. Until the server is heard, nothing says whether it was answered.
+    func testAnAnsweredQuestionStaysReadOnlyWhileTheReopenedChatIsOffline() {
+        let app = launchAskWithAnAttachedClip(reads: "reopened", savedCopy: "none")
+        defer { app.terminate() }
+        answerBowling(app)
+        openAnotherChatAndComeBack(app)
+        XCTAssertTrue(app.staticTexts["You: Hi, how are my clips?"].waitForExistence(timeout: 5), "the reopened chat shows its rows\n\(app.debugDescription)")
+        XCTAssertFalse(app.staticTexts["You: Bowling"].exists, "precondition: this phone does not know the answer")
+        assertBowlingStaysUnanswerable(app, seconds: 4)
+        attach(app, "answered question, reopened offline")
+    }
+
+    /// The same with the saved transcript, which has the answer.
+    func testASavedAnswerIsShownAndItsQuestionStaysReadOnlyWhileTheReopenedChatIsOffline() {
+        let app = launchAskWithAnAttachedClip(reads: "reopened")
+        defer { app.terminate() }
+        answerBowling(app)
+        openAnotherChatAndComeBack(app)
+        XCTAssertTrue(element(app, "You: Bowling").waitForExistence(timeout: 5), "the answer comes from the saved transcript\n\(app.debugDescription)")
+        assertBowlingStaysUnanswerable(app, seconds: 4)
+        attach(app, "saved answer, reopened offline")
+    }
+
+    /// The older kind of question keeps its options in every transcript. They stay where they are, so the chat does not
+    /// move when the server answers, but cannot be tapped before it does.
+    func testAPlainQuestionsOptionsCannotBeTappedWhileTheReopenedChatIsOffline() {
+        let app = launchAskWithAnAttachedClip(reads: "reopened", more: ["KRIA_CHAT_MIXED_PLAIN_ASK": "1"])
+        defer { app.terminate() }
+        let option = app.buttons["Bowling"]
+        XCTAssertTrue(option.waitForExistence(timeout: 10) && option.isEnabled, "precondition: the options can be tapped\n\(app.debugDescription)")
+        openAnotherChatAndComeBack(app)
+        XCTAssertTrue(option.waitForExistence(timeout: 5), "the reopened chat shows them\n\(app.debugDescription)")
+        XCTAssertFalse(option.isEnabled, "not before the server answered")
+        attach(app, "plain question, reopened offline")
+    }
+
+    /// Read-only lasts until the server is heard, not until the chat is opened again: the first read is lost, the
+    /// connection comes back, and the question is still open.
+    func testAnOpenQuestionCanBeAnsweredAgainOnceTheConnectionIsBack() {
+        let app = launchAskWithAnAttachedClip(reads: "first-drops")
+        defer { app.terminate() }
+        openAnotherChatAndComeBack(app)
+        XCTAssertTrue(app.staticTexts["You: Hi, how are my clips?"].waitForExistence(timeout: 5), "the reopened chat shows its rows\n\(app.debugDescription)")
+        XCTAssertTrue(bowling(app).waitForExistence(timeout: 20), "the question is open again once a read is answered\n\(app.debugDescription)")
+        answerBowling(app)
+    }
+
+    /// The saved transcript is read off the disk after the server has answered (the creator opened "+", which reads the
+    /// chat). It is the older of the two: the open question must stay answerable, though nothing after it is answered.
+    func testASavedTranscriptThatIsReadAfterTheServerAnsweredChangesNothing() {
+        let app = launchAskWithAnAttachedClip(reads: "after-first", savedCopy: "late")
+        defer { app.terminate() }
+        XCTAssertTrue(bowling(app).waitForExistence(timeout: 10), "precondition: the question is open\n\(app.debugDescription)")
+        openAnotherChatAndComeBack(app)
+        app.buttons["chat-attach"].tap()
+        let upload = app.buttons["attach-upload"]
+        XCTAssertTrue(upload.waitForExistence(timeout: 5)); upload.tap()
+        let photos = app.buttons["upload-source-photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 5)); photos.tap()
+        XCTAssertTrue(app.buttons["attachment-close"].waitForExistence(timeout: 10), "the footage sheet is up\n\(app.debugDescription)")
+        let end = Date().addingTimeInterval(30)
+        while (counters(app)["chat.savedCopyReadLate"] ?? 0) == 0, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
+        XCTAssertEqual(counters(app)["chat.savedCopyReadLate"], 1, "precondition: the saved transcript was read after the server's answer")
+        // The photo picker lies over the sheet; leaving it can close both.
+        app.buttons["Cancel"].firstMatch.tap()
+        let close = app.buttons["attachment-close"]
+        if !close.waitForNonExistence(timeout: 5) { close.tap() }
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "back in the chat")
+        XCTAssertTrue(bowling(app).waitForExistence(timeout: 5), "the question the server sent stays open\n\(app.debugDescription)")
+        let until = Date().addingTimeInterval(4)
+        while Date() < until {
+            XCTAssertTrue(bowling(app).exists && bowling(app).isEnabled, "the question can still be answered")
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        attach(app, "saved transcript read late")
+    }
+
     // MARK: - Steps
 
-    private func launch(history: String, extra: [String: String] = [:]) -> XCUIApplication {
+    /// A chat with an open question whose last clip was attached here, so the app keeps that thread (KRI-1846).
+    private func launchAskWithAnAttachedClip(reads: String, savedCopy: String? = nil, more: [String: String] = [:]) -> XCUIApplication {
+        var extra = ["KRIA_CHAT_CHOICE_QUESTION": "1", "KRIA_CHAT_UPLOADS_LAND": "1", "KRIA_CHAT_READS_STALL": reads,
+                     "KRIA_SEED_PHOTO_VIDEO_COUNT": "3"]
+        extra["KRIA_CHAT_SAVED_COPY"] = savedCopy
+        extra.merge(more) { $1 }
+        let app = launch(history: "ask", extra: extra, arguments: ["-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"])
+        guard waitForChat(app) != nil else { return app }
+        addClip(app)
+        XCTAssertTrue(app.staticTexts["1 clip · 1 video"].waitForExistence(timeout: 20), "the clip attached\n\(app.debugDescription)")
+        return app
+    }
+
+    private func bowling(_ app: XCUIApplication) -> XCUIElement { app.buttons["choice-option-bowling"] }
+
+    /// Taps the first option of the open question and waits for the server to have it, and for the phone to save it.
+    private func answerBowling(_ app: XCUIApplication) {
+        XCTAssertTrue(bowling(app).waitForExistence(timeout: 10), "precondition: the question is open\n\(app.debugDescription)")
+        bowling(app).tap()
+        XCTAssertTrue(element(app, "clip-order-strip").waitForExistence(timeout: 20), "the server took the answer and replied\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 2)
+    }
+
+    private func assertBowlingStaysUnanswerable(_ app: XCUIApplication, seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            XCTAssertFalse(bowling(app).exists && bowling(app).isEnabled, "a question that may be answered already offers no answers offline")
+            Thread.sleep(forTimeInterval: 0.5)
+        } while Date() < end
+        XCTAssertGreaterThan(counters(app)["net.inFlight"] ?? 0, 0, "precondition: the server is still silent")
+    }
+
+    /// Adds the first video of the photo library to the chat, as a creator does.
+    private func addClip(_ app: XCUIApplication) {
+        app.buttons["chat-attach"].tap()
+        let upload = app.buttons["attach-upload"]
+        XCTAssertTrue(upload.waitForExistence(timeout: 5)); upload.tap()
+        let photos = app.buttons["upload-source-photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 5)); photos.tap()
+        let tile = app.buttons["gallery-tile-0"]
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        let end = Date().addingTimeInterval(40)
+        while !tile.exists, Date() < end {
+            if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTAssertTrue(tile.exists, app.debugDescription); tile.tap()
+        app.buttons["photos-picker-done"].tap()
+        XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 15), "back in the chat")
+    }
+
+    /// The chat view goes away and is built again: a new chat is opened, then the first one from the drawer.
+    private func openAnotherChatAndComeBack(_ app: XCUIApplication) {
+        app.buttons["Open projects"].tap()
+        let newChat = app.buttons["drawer-new-chat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 5)); newChat.tap()
+        XCTAssertNotNil(waitForChat(app))
+        app.buttons["Open projects"].tap()
+        XCTAssertTrue(newChat.waitForExistence(timeout: 5))
+        let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Untitled video, "))
+        let other = (0..<rows.count).map { rows.element(boundBy: $0) }.first { !$0.isSelected }
+        XCTAssertNotNil(other, app.debugDescription); other?.tap()
+        XCTAssertTrue(app.textFields["Message Kria"].waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    private func launch(history: String, extra: [String: String] = [:], arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         // English labels whatever language the shared simulator was left in.
-        app.launchArguments = ["-ui-testing-chat", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["-ui-testing-chat", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + arguments
         app.launchEnvironment = [
             "KRIA_CHAT_CREATION_FLOW": "v2",
             "KRIA_CHAT_MIXED_HISTORY": history,
@@ -217,12 +417,15 @@ final class ChatBlankViewportUITests: XCTestCase {
 
     private func finish(_ app: XCUIApplication, watch: DrawnWatch, before: [String: Int]) {
         let after = counters(app)
+        XCTAssertFalse(after.isEmpty, "the app's counters can be read: a missing one counts as 0 below")
         let blank = (after["chat.blankViewport"] ?? 0) - (before["chat.blankViewport"] ?? 0)
         print("KRI-1846 \(name) samples=\(watch.samples) blankStretches=\(watch.blankStretches) blankSingles=\(watch.singles) "
-              + "detector=\(blank) squeezed=\(delta(after, before, "chat.squeezedLayout")) "
+              + "detector=\(blank) coverOverRows=\(after["chat.main.coverOverRows"] ?? 0) squeezed=\(delta(after, before, "chat.squeezedLayout")) "
               + "scrollToEnd=\(delta(after, before, "chat.scrollToEnd")) maxStallMs=\(after["main.maxStallMs"] ?? -1)")
         XCTAssertEqual(watch.blankStretches, [], "the chat showed no rows between the header and the composer")
         XCTAssertEqual(blank, 0, "the app's blank detector fired \(blank) times")
+        // The furthest it reached since launch: a frame or two is too short for a screenshot to catch.
+        XCTAssertEqual(after["chat.main.coverOverRows"] ?? 0, 0, "the paper behind the composer lay over the rows (pt)")
     }
 
     // MARK: - Reading the screen

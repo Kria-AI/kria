@@ -1663,6 +1663,16 @@ this message contradicts it or asks for that very thing. Record what the message
 usual."""
 
 
+# KRI-1936: only while a typed "no photos" ask is live. The server keeps that one through a fresh
+# start (`brief.start_fresh_updates`), which the `starts_fresh` paragraph says it withdraws.
+NO_PHOTOS_STANDS_SECTION = """NO PHOTOS STANDS
+The contract holds a live "no photos" requirement (`only_media_kind`). It is the one requirement
+`starts_fresh` does not withdraw: it limits what the video is made of, so it stands until the
+creator lifts it. When the CURRENT USER MESSAGE lifts it ("forget the no-photos thing", "you can
+use my photos again", "fotoğraf kullanabilirsin"), `remove` it as described above, also when
+`starts_fresh` is true. Otherwise leave it as it is."""
+
+
 # KRI-1912: only on the turn that taps a title look. The tap reaches the model as the bare label
 # ("Serif + script"), which it read as a font request it could only half keep.
 PICKED_INTRO_LOOK_SECTION = """PICKED TITLE LOOK
@@ -1670,6 +1680,38 @@ The CURRENT USER MESSAGE is the label of an opening title look the creator just 
 The server draws that look exactly as the card showed it, two fonts together included. It is
 not a font request: do not set `font_family` or `text_color` from it, and do not say in any text
 that the title uses one font or that the look, or part of it, cannot be made."""
+
+
+# KRI-1864: only on the turn whose whole message is the phrase Kria teaches for a fresh version.
+# Bare, the model read it as a question about what to redo.
+FRESH_VERSION_SECTION = """FRESH VERSION
+The CURRENT USER MESSAGE is the phrase Kria teaches creators for making the whole video again.
+It is a complete request: make a new version from everything they already asked for in this chat,
+the changes they made along the way included. Do not ask what to redo, and do not answer that
+something is already done. Propose the strategy. Ask a question only when the new version cannot
+be planned without an answer this chat does not hold."""
+
+
+_VIDEO_LANGUAGE_SECTION = """VIDEO LANGUAGE
+The people on this video speak {name} ({code}). Write the wording you propose for the video, its
+opening and closing titles (`proposed_text`), in {name}, whatever language the creator writes to
+you in. Everything you say to the creator stays in the chat's language: questions, options,
+summaries, rationales and replies, the sentence around a title you propose, and
+`creative_decision.language` too. Two things win over this:
+- Words the creator gave you stay exactly as they wrote them.
+- When the creator asks for that wording in another language, write it in that one and add to
+  `creative_decision` the keys `asked_language` (its two-letter code) and `asked_quote` (the
+  creator's own words that ask for it, copied exactly). The language they write to you in is not
+  such an ask; without one, leave both keys out."""
+
+
+def video_language_section(language: str) -> str:
+    """KRI-1911: the language of the wording the model proposes for the video."""
+    from app.services.video_language import language_name  # noqa: PLC0415
+
+    section = _VIDEO_LANGUAGE_SECTION.format(name=language_name(language), code=language)
+    audience = turkish_audience_instruction(language)
+    return f"{section}\n{audience}" if audience else section
 
 
 _MONTAGE_EXTERNAL_VISUALS_SECTION = """EXTERNAL FOOTAGE IN MONTAGE (KRI-1691):
@@ -1710,6 +1752,9 @@ class MainCreatorInput(BaseModel):
     # KRI-520: the chat's language (app.kria.reply_language). None/"en" => the
     # prompt is byte-identical and the field is left out of input dumps.
     reply_language: str | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None)
+    # KRI-1911: the video's language, set only when it is not the chat's. None => the prompt is
+    # byte-identical and the field is left out of input dumps.
+    video_language: str | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None)
     # KRI-815: footage attached, no voiceover, script flag on. False => the prompt is
     # byte-identical, the field is left out of input dumps, and the action is refused.
     voiceover_script_available: bool = Field(default=False, exclude_if=lambda v: not v)
@@ -1720,8 +1765,13 @@ class MainCreatorInput(BaseModel):
     # KRI-1360: this message answers the creator's "Change my request" tap. False => the prompt
     # is byte-identical and the field is left out of input dumps.
     changes_request: bool = Field(default=False, exclude_if=lambda v: not v)
+    # KRI-1936: a typed "no photos" ask is live. False => as `changes_request`.
+    no_photos_stands: bool = Field(default=False, exclude_if=lambda v: not v)
     # KRI-1912: this message is a tap on a title look. False => as `changes_request`.
     picked_intro_look: bool = Field(default=False, exclude_if=lambda v: not v)
+    # KRI-1864: this message is Kria's own phrase for a fresh version. False => as
+    # `changes_request`.
+    fresh_version: bool = Field(default=False, exclude_if=lambda v: not v)
     # The runtime asks for this source distinction only when its uploaded-clip resolver can run.
     montage_external_visuals: bool = Field(default=False, exclude_if=lambda v: not v)
     # Prod thread b44103a6: without it the model called a creator's match date from last week
@@ -1774,6 +1824,10 @@ class CreativeCopyDecision(BaseModel):
     proposed_text: str | None = Field(default=None, max_length=280)
     source_evidence: str | None = Field(default=None, max_length=1200)
     language: str = Field(default="en", max_length=16)
+    # KRI-1911: she asked for this wording in another language than the video's, and her words
+    # that ask for it. Read only through `video_language.asked_language`.
+    asked_language: str = Field(default="", max_length=16, exclude_if=lambda v: not v)
+    asked_quote: str = Field(default="", max_length=1200, exclude_if=lambda v: not v)
 
 
 class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
@@ -2050,12 +2104,19 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
         language_line = conversation_language_line(input.reply_language)
         if language_line:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{language_line}\n"
+        if input.video_language:
+            section = video_language_section(input.video_language)
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{section}\n"
         if input.server_note:
             prompt = f"{prompt.rstrip(chr(10))}\n\nSERVER CHECK\n{input.server_note}\n"
         if input.changes_request and input.brief_enabled:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{CHANGED_REQUEST_SECTION}\n"
+        if input.no_photos_stands and input.brief_enabled:
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{NO_PHOTOS_STANDS_SECTION}\n"
         if input.picked_intro_look:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{PICKED_INTRO_LOOK_SECTION}\n"
+        if input.fresh_version:
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{FRESH_VERSION_SECTION}\n"
         if (
             input.montage_external_visuals
             and settings.clip_intents_enabled
@@ -3048,6 +3109,7 @@ def _repair_story_structure(action: object) -> object:
 
 
 _DECISION_KEYS = ("target", "status", "proposed_text", "source_evidence", "language")
+_DECISION_ASK_KEYS = {"asked_language": 16, "asked_quote": 1200}  # key -> longest value kept
 _DECISION_KEY_ALIASES = {
     "status": ("resolution", "state"),
     "proposed_text": ("text", "candidate", "suggestion", "wording"),
@@ -3095,7 +3157,12 @@ def _repair_creative_decision(data: dict) -> dict:
                 if alias in repaired:
                     repaired[canonical] = repaired[alias]
                     break
-    repaired = {key: repaired[key] for key in _DECISION_KEYS if key in repaired}
+    asked = {
+        key: repaired[key]
+        for key, longest in _DECISION_ASK_KEYS.items()
+        if isinstance(repaired.get(key), str) and len(repaired[key]) <= longest
+    }
+    repaired = {key: repaired[key] for key in _DECISION_KEYS if key in repaired} | asked
     status = repaired.get("status")
     status = status.strip().lower() if isinstance(status, str) else status
     if status in _DECISION_SERVER_STATES:

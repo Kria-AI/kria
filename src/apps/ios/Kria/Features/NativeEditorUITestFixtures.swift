@@ -304,6 +304,7 @@ enum NativeEditorUITestFixtures {
             card("scene-cover", path: sceneTrimScenePath, start: 1, end: 2, from: 0.5, mode: "fullscreen"),
             card("upload-on-top", path: sceneTrimUploadPath, start: 3, end: 4, from: 0, mode: "pip"),
         ])
+        sections.merge(SavedMomentUITestFixture.lanes) { $1 }
         payload["sections"] = .object(sections)
         root["editor_payload"] = .object(payload)
         value.serverSnapshot = root
