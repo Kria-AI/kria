@@ -752,6 +752,11 @@ private struct NativeSelectedEffectInspector: View {
                     .onChange(of: end) { _, value in changeTiming(end: value) }
                     .accessibilityIdentifier("native-editor-selected-\(selection.kind.rawValue)-end")
                 LabeledContent("Range", value: "\(nativeTimecode(timing.0)) – \(nativeTimecode(timing.1))")
+                if selection.kind == .mediaOverlay, session.mediaOverlayTimingMessageID == selection.id,
+                   let message = session.mediaOverlayTimingMessage {
+                    Text(message).font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
+                        .accessibilityIdentifier("native-editor-selected-mediaOverlay-timing-message")
+                }
             }
             .disabled(!canEditTiming)
         }
