@@ -33,6 +33,21 @@ Ways this goes wrong, written before the fix:
 11. The chat has a scene Kria made (thread 275f9d57). A new version is made without it and nothing
     says so yet, so there the word is read as before this change, offered or not.
 12. The new version drops something she asked for on the way ("Başlığı sarı yap").
+
+The phone check of that fix (KRI-1960, 2026-12-29): she made the title red, sent "Geri al", then
+"Yeniden yap". The red came back, which is a fair reading, but the reply was only "Yapıldı: başlık
+için renk → kırmızı." and never said which words start a fresh version. More ways, written before
+that fix:
+13. After an undo the model puts the undone change back and the receipt names no words for a fresh
+    version (the check). With receipt rows the phone shows the lead instead of the reply, so
+    the words must be on both.
+14. The words on that receipt do not work when she sends them.
+15. The fix asks first, or calls one more model, instead of putting her change back.
+16. She undoes the change again: "yeniden yap" must mean that undo, not the older receipt's offer.
+17. The receipt of any other edit gets the words too, and so does one in a chat with a Kria scene.
+18. The edit made for the word is refused, so nothing changed, and the reply is a dead end.
+19. The word brings back a title and the reply is a wording question. There "yeniden yap" asks for
+    other words, so a reply that offers a new video for it would be false.
 """
 
 from __future__ import annotations
@@ -57,8 +72,11 @@ from app.models import (
     CreatorAgentApproval,
     CreatorAgentSession,
     CreatorEditDraft,
+    Job,
 )
+from app.services import kria_editor_undo
 from app.services.client_protocol import bind_sending_build, unbind_sending_build
+from app.tasks import kria_runtime
 from tests.kria.test_editor_state_turns_postgres import _seed_job
 from tests.kria.test_kri945_global_text_journey import (  # noqa: F401
     CASE,
@@ -90,6 +108,9 @@ FONT = {
     "patch": {"font_family": "Bebas Neue", "shadow_enabled": True},
 }
 UNDO = {"op": "undo_last_edit"}
+PHRASE = planner._REDO_OFFER_TR.strip()
+RED_AGAIN = "Başlığı kırmızı yap"
+ADD_TITLE = 'Başlık olarak "Sarı günler" yaz'
 
 
 def _colour(value: str) -> dict[str, Any]:
@@ -100,6 +121,8 @@ COPILOT: dict[str, list[dict[str, Any]] | str] = {
     MORE_FUN: [FONT],
     ONLY_RED: [UNDO, _colour("#FF0000")],
     YELLOW: [_colour("#FFD600")],
+    RED_AGAIN: [_colour("#FF0000")],
+    ADD_TITLE: [{"op": "add_text", "text": "Sarı günler", "start_s": 0, "end_s": 2}],
     UNDO_THAT: [UNDO],
     SLOWER: WHICH_PART,
     REDO_WORD: WHAT_AGAIN,
@@ -132,7 +155,7 @@ def _montage(monkeypatch: pytest.MonkeyPatch, *, with_video: bool = True) -> Cha
     async def extractor(inputs, **_kwargs):  # noqa: ANN001, ANN202
         # Production's reading: every message here, the bare word included, edits this video.
         message = inputs.agent_input.user_message
-        kind = "style" if message in (MORE_FUN, ONLY_RED, YELLOW) else None
+        kind = "style" if message in (MORE_FUN, ONLY_RED, YELLOW, RED_AGAIN) else None
         updates = [BriefUpdate(kind=kind, scope="title", description=message)] if kind else []
         scope = "rebuild" if message == NEW_TITLE else "edit"
         return SimpleNamespace(brief_updates=updates, request_scope=scope, clarification=None)
@@ -188,6 +211,11 @@ async def _say(chat: Chat, message: str, answers: dict[str, Any] | None = None):
 def _title(chat: Chat) -> dict[str, Any]:
     rows = _head(chat.thread_id).snapshot_json["editor_payload"]["text_elements"]
     return next(row for row in rows if row["id"] == "hook")
+
+
+def _title_words(chat: Chat) -> list[str]:
+    rows = _head(chat.thread_id).snapshot_json["editor_payload"].get("text_elements")
+    return [row["text"] for row in rows or []]
 
 
 def _fresh_version() -> dict[str, Any]:
@@ -374,3 +402,147 @@ async def test_a_chat_with_a_kria_scene_reads_the_word_as_before(monkeypatch) ->
     _assert_asked(chat, asked, "Neyi yeniden yapmamı istersin?")
     assert chat.models.calls["main_creator"] == 1
     assert "FRESH VERSION" not in chat.models.main_prompts[-1]
+
+
+def _puts_red_back(monkeypatch: pytest.MonkeyPatch, *, stated: bool = False) -> None:
+    """The models read the word as the undone change. ``stated``: the extractor also writes it down
+    as an ask, so the receipt has a row."""
+    monkeypatch.setitem(COPILOT, REDO_WORD, COPILOT[RED_AGAIN])
+    if not stated:
+        return
+    read = planner._call_brief_extractor
+
+    async def extractor(inputs, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        output = await read(inputs, **kwargs)
+        if planner._is_redo_word(inputs.agent_input.user_message):
+            output.brief_updates = [BriefUpdate(kind="style", scope="title", description=RED_AGAIN)]
+        return output
+
+    monkeypatch.setattr(planner, "_call_brief_extractor", extractor)
+
+
+async def _undone_red(chat: Chat) -> str:
+    """The title is made red, then the red is undone. Returns the colour it went back to."""
+    assert (await _say(chat, YELLOW)).event_type == "draft_applied"
+    red = await _say(chat, RED_AGAIN)
+    assert red.event_type == "draft_applied", red.content
+    assert PHRASE not in red.content, "an ordinary edit offers nothing"
+    assert PHRASE not in str(red.payload.get("reply_lead"))
+    undone = await _say(chat, UNDO_THAT)
+    assert undone.content.startswith("Son değişikliğimi geri aldım"), undone.content
+    assert PHRASE not in undone.content
+    assert _title(chat)["color"] == "#FFD600"
+    return "#FFD600"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stated", [False, True], ids=["reply", "receipt_rows"])
+async def test_the_change_put_back_after_an_undo_names_the_phrase(monkeypatch, stated) -> None:
+    """Failure modes 13, 14 and 15: the phone check of 2026-12-29."""
+    chat = _montage(monkeypatch)
+    _puts_red_back(monkeypatch, stated=stated)
+    await _undone_red(chat)
+
+    again = await _say(chat, REDO_WORD)
+    assert again.event_type == "draft_applied", again.content
+    assert _title(chat)["color"] == "#FF0000", "her change is back, with no question first"
+    assert not chat.models.calls.get("main_creator"), "no model is asked beyond an ordinary edit's"
+    assert again.content.startswith("Yapıldı"), again.content
+    assert again.content.endswith(f"\n{PHRASE}"), again.content
+    assert again.content.count(PHRASE) == 1, again.content
+    lead = again.payload.get("reply_lead")
+    assert bool(lead) is stated, again.payload
+    if stated:
+        assert lead.endswith(f" {PHRASE}") and lead.count(PHRASE) == 1, lead
+
+    _assert_plan_card(chat, await _say(chat, REDO_WORD, _fresh_version()))
+
+
+@pytest.mark.asyncio
+async def test_an_undo_after_that_receipt_beats_its_offer(monkeypatch) -> None:
+    """Failure mode 16."""
+    chat = _montage(monkeypatch)
+    _puts_red_back(monkeypatch)
+    before = await _undone_red(chat)
+    await _say(chat, REDO_WORD)
+    await _say(chat, UNDO_THAT)
+    assert _title(chat)["color"] == before
+
+    again = await _say(chat, REDO_WORD)
+    assert _title(chat)["color"] == "#FF0000", again.content
+    assert again.content.endswith(PHRASE), again.content
+
+
+@pytest.mark.asyncio
+async def test_a_chat_with_a_kria_scene_gets_no_phrase_on_the_receipt(monkeypatch) -> None:
+    """Failure mode 17: there the word starts nothing new (failure mode 11)."""
+    chat = _montage(monkeypatch)
+    _puts_red_back(monkeypatch)
+    await _undone_red(chat)
+    with sync_session() as db:
+        thread = db.get(CreationThread, chat.thread_id, with_for_update=True)
+        thread.state = {**thread.state, "scene_sets": {str(uuid.uuid4()): {"scenes": []}}}
+        db.commit()
+
+    again = await _say(chat, REDO_WORD)
+    assert _title(chat)["color"] == "#FF0000", again.content
+    assert PHRASE not in again.content, again.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refused_by", ["copilot", "op", "editor_state"])
+async def test_a_refused_edit_after_an_undo_names_the_phrase(monkeypatch, refused_by) -> None:
+    """Failure mode 18: refused by the copilot's own check (an undo cannot be undone from chat), or
+    later, by the commit."""
+    chat = _montage(monkeypatch)
+    _puts_red_back(monkeypatch)
+    before = await _undone_red(chat)
+    if refused_by == "copilot":
+        monkeypatch.setitem(COPILOT, REDO_WORD, [UNDO])
+    else:
+        error = {
+            "op": kria_runtime.KriaEditorOpError("bu başlık artık yok"),
+            "editor_state": kria_editor_undo.ChatUndoUnavailable(
+                kria_editor_undo.unavailable_reply()
+            ),
+        }[refused_by]
+
+        def refuse(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+            raise error
+
+        monkeypatch.setattr(kria_runtime, "compile_editor_ops", refuse)
+
+    refused = await _say(chat, REDO_WORD)
+    assert refused.event_type == "assistant_response", refused.content
+    assert _title(chat)["color"] == before
+    assert refused.content.endswith(f" {PHRASE}"), refused.content
+    assert refused.content.count(PHRASE) == 1
+    _assert_plan_card(chat, await _say(chat, REDO_WORD, _fresh_version()))
+
+
+@pytest.mark.asyncio
+async def test_a_wording_question_after_an_undo_offers_no_new_video(monkeypatch) -> None:
+    """Failure mode 19."""
+    chat = _montage(monkeypatch)
+    monkeypatch.setitem(COPILOT, REDO_WORD, COPILOT[ADD_TITLE])
+
+    async def nothing_said(**_kwargs) -> None:  # noqa: ANN003
+        return None
+
+    monkeypatch.setattr(planner, "_title_options_plan", nothing_said)
+    with sync_session() as db:
+        job = db.get(
+            Job, db.get(CreationThread, chat.thread_id).active_job_id, with_for_update=True
+        )
+        variant = {**job.assembly_plan["variants"][0], "text_elements": []}
+        job.assembly_plan = {**job.assembly_plan, "variants": [variant]}
+        db.commit()
+    added = await _say(chat, ADD_TITLE)
+    assert added.event_type == "draft_applied", added.content
+    assert _title_words(chat) == ["Sarı günler"]
+    await _say(chat, UNDO_THAT)
+    assert _title_words(chat) == []
+
+    asked = await _say(chat, REDO_WORD)
+    assert (asked.payload.get("choice_question") or {}).get("creative_target") == "opening_title"
+    assert PHRASE not in asked.content, asked.content

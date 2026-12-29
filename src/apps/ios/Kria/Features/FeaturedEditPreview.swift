@@ -100,6 +100,9 @@ struct FeaturedEditPreview: View {
         }
         .clipped()
         .allowsHitTesting(false)
+        // Decorative. Left visible, the playing video covers its card and the pause button for assistive tech and UI
+        // tests. Hide the whole preview: hiding only the video surface was not reliable.
+        .accessibilityHidden(true)
         .onAppear { update() }
         .onChange(of: active) { _, _ in update() }
         .onChange(of: allowed) { _, _ in update() }

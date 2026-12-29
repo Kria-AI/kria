@@ -220,6 +220,9 @@ COPILOT_EDITOR_CAPABILITIES = ("caption_animation",)
 
 # caption_meta keys stored on the variant under another name than `caption_<key>`.
 _CAPTION_META_VARIANT_KEYS = {"appearance": "caption_editor_style"}
+# KRI-1942: the look the unsaved draft itself holds (``caption_meta.appearance``), on the projected
+# variant only. The projection lays it over the saved look, which hides where a height came from.
+STAGED_CAPTION_LOOK_KEY = "_kria_staged_caption_look"
 
 
 def caption_default_phases(variant: dict[str, Any]) -> dict[str, Any] | None:
@@ -3193,7 +3196,13 @@ def project_editor_draft(
         _project_song(projected, bed)
     if payload.get("remove_music"):
         projected["music_track_id"] = None
-    for key, value in (payload.get("caption_meta") or {}).items():
+    caption_meta = dict(payload.get("caption_meta") or {})
+    projected.pop(STAGED_CAPTION_LOOK_KEY, None)
+    if isinstance(caption_meta.get("appearance"), dict):
+        # Last, so the look's own height wins whatever order the keys arrive in (KRI-1942).
+        caption_meta["appearance"] = caption_meta.pop("appearance")
+        projected[STAGED_CAPTION_LOOK_KEY] = copy.deepcopy(caption_meta["appearance"])
+    for key, value in caption_meta.items():
         if key == "appearance" and isinstance(value, dict):
             # The Save merges the appearance key by key over the stored style.
             projected["caption_editor_style"] = {
@@ -4764,6 +4773,20 @@ def _op_set_caption_meta(state: _DraftState, op: dict[str, Any]) -> None:
         from app.agents.editor_ops_v2.caption_lines import guard_caption_move  # noqa: PLC0415
 
         patch["y_frac"] = guard_caption_move(state, asked=float(y))
+    # KRI-1942: a look goes out whole (it replaces the draft's), so it starts from the one this
+    # message or the draft already holds. An older height in there would beat a newer lane-wide
+    # one everywhere, so that moves too. A height that is only saved is moved by the Save and by
+    # the phone.
+    held = state.caption_patch.get("appearance") or state.variant.get(STAGED_CAPTION_LOOK_KEY)
+    held = copy.deepcopy(held) if isinstance(held, dict) else {}
+    sent = patch.get("appearance")
+    if isinstance(sent, dict):
+        patch["appearance"] = {**held, **sent}
+    elif patch.get("y_frac") is not None and held.get("position_y_frac") is not None:
+        patch["appearance"] = held
+    if patch.get("y_frac") is not None and held.get("position_y_frac") is not None:
+        if (sent or {}).get("position_y_frac") is None:
+            patch["appearance"]["position_y_frac"] = patch["y_frac"]
     state.caption_patch.update(patch)
     state.changed.add("caption_meta")
 
@@ -5465,6 +5488,10 @@ def _before_lanes(
             for key in state.caption_patch
             if key != "font_set"
         }
+        staged_look = variant.get(STAGED_CAPTION_LOOK_KEY)
+        if "appearance" in before["caption_meta"] and isinstance(staged_look, dict):
+            # The draft's own look, not the one laid over the saved look: Undo writes it back whole.
+            before["caption_meta"]["appearance"] = copy.deepcopy(staged_look)
         # The carried lyric look is restored with the toggle, so Undo puts back the whole
         # `caption_meta` Save replaced rather than `{enabled}` alone.
         before["caption_meta"].update(_song_lyric_meta_carry(state))

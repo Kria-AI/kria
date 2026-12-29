@@ -75,8 +75,8 @@ stay, and the media file is the same one.
 ## Wire contract
 
 All under `/plan-items/{item_id}/illustrated-intro`, and all need `EFFECT_GROUPS_ENABLED` on for her.
-Asking the price, buying and placing also need an app that sends `effectGroups` and `sceneClips` and a
-protocol from `SCENE_CLIPS_MIN_CLIENT_PROTOCOL` on, and a server where a Save takes added media
+Asking the price, buying and placing also need her account in `SCENE_CLIPS_USER_IDS`, an app that sends
+`effectGroups` and `sceneClips` and a protocol from `SCENE_CLIPS_MIN_CLIENT_PROTOCOL` on, and a server where a Save takes added media
 (`PHONE_EDITOR_MEDIA_ENABLED`, `VISUAL_BLOCKS_ENABLED`). Reading, switching the language and removing do
 not, so an intro that is there can always be taken out. A refusal is `{code, message}`: 404 when the switch is off or there is no intro, 426
 `unsupported_client`, 409 for the rest.

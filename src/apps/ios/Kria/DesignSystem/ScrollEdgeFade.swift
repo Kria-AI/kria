@@ -80,6 +80,9 @@ extension View {
     /// A blurred edge appears only once content has scrolled past it; at rest,
     /// with nothing past an edge, nothing is drawn. Under Reduce Transparency the
     /// blur becomes a plain fade. Frames and hit testing are never changed.
+    /// Put an `.accessibilityHidden(_:)` of the screen's own before this modifier:
+    /// after it, a value of `false` un-hides the fade's full-screen layers and
+    /// they cover the content for assistive tech.
     ///
     /// `onCoverOverRows` hears how far (pt) the solid paper behind the composer
     /// reaches above the composer's top edge, over the rows (KRI-1846). This layout
