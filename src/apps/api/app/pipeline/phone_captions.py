@@ -2224,6 +2224,22 @@ def caption_preview_build(protocol: int | None, features: object = ()) -> Iterat
         _CAPTION_PREVIEW_BUILD.reset(token)
 
 
+def compile_client_protocol() -> int | None:
+    """The app build this compile is for.
+
+    A worker binds that build with ``caption_preview_build``. An HTTP request
+    records it with ``set_client_protocol``. When the preview build is bound,
+    including a bound protocol of ``None``, that value wins and does not fall
+    through to the request protocol. An unknown bound build stays closed.
+    """
+    bound = _CAPTION_PREVIEW_BUILD.get()
+    if bound is not None:
+        return bound[0]
+    from app.services.client_protocol import current_client_protocol
+
+    return current_client_protocol()
+
+
 def caption_pieces_for(protocol: int | None, features: frozenset[str]) -> bool:
     """Does the app build ``protocol`` naming ``features`` preview one-row caption pieces?"""
     from app.services.client_protocol import CAPTION_PIECES_FEATURE, CAPTION_PIECES_PROTOCOL

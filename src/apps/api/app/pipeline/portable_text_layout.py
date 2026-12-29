@@ -328,15 +328,14 @@ def _stamp_design_paint(layer, overlay: dict, *, layer_id: str, canvas):
     if not isinstance(scrim, dict):
         return layer
     if layer.effect in {"karaoke-line", "lyric-line"}:
-        from app.services.client_protocol import (  # noqa: PLC0415
-            KARAOKE_LYRIC_SCRIM_PROTOCOL,
-            current_client_protocol,
-        )
+        from app.pipeline.phone_captions import compile_client_protocol  # noqa: PLC0415
+        from app.services.client_protocol import KARAOKE_LYRIC_SCRIM_PROTOCOL  # noqa: PLC0415
 
         # Builds that already decode textDesigns still reject a scrim on these
-        # effects. Check the stamped protocol even in a worker: require_client
-        # is False there, and an old phone would refuse the whole recipe.
-        protocol = current_client_protocol()
+        # effects. The first Talking recipe is compiled in a worker inside
+        # caption_preview_build, which does not set current_client_protocol.
+        # compile_client_protocol reads that bound build, then the request.
+        protocol = compile_client_protocol()
         if protocol is None or protocol < KARAOKE_LYRIC_SCRIM_PROTOCOL:
             return layer
     if layer.effect not in SCRIM_SUPPORTED_EFFECTS or layer.giant_title is not None:

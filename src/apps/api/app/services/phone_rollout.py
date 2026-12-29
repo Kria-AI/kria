@@ -965,6 +965,58 @@ def recipe_has_text_designs(recipe: Any) -> bool:
     )
 
 
+def recipe_without_unsupported_karaoke_scrims(recipe: Any) -> Any:
+    """Drop karaoke-line and lyric-line scrims a receiving build below 82 rejects.
+
+    ``srgb_blend`` stays, and a static designed scrim stays: protocol 55 already
+    decodes those. Protocol 82 and later keep the pinned recipe unchanged. An
+    unknown receiving protocol stays closed and strips, so a phone never gets a
+    recipe it would refuse as a whole.
+    """
+    from app.services.client_protocol import (  # noqa: PLC0415
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+        current_client_protocol,
+    )
+
+    protocol = current_client_protocol()
+    if protocol is not None and protocol >= KARAOKE_LYRIC_SCRIM_PROTOCOL:
+        return recipe
+    layers = list(getattr(recipe, "text_layers", None) or [])
+    updated = []
+    changed = False
+    for layer in layers:
+        if (
+            getattr(layer, "effect", None) in {"karaoke-line", "lyric-line"}
+            and getattr(layer, "scrim", None) is not None
+        ):
+            updated.append(layer.model_copy(update={"scrim": None}))
+            changed = True
+        else:
+            updated.append(layer)
+    if not changed:
+        return recipe
+    return recipe.model_copy(update={"text_layers": updated})
+
+
+def request_for_receiving_client(request: Any) -> Any:
+    """The pinned request, or a same-revision view with karaoke/lyric scrims stripped.
+
+    The pin itself stays full so a later protocol-82 read still gets the scrim.
+    The returned identity digest matches the recipe this caller receives.
+    """
+    from app.kria.device_render import make_device_request  # noqa: PLC0415
+
+    recipe = recipe_without_unsupported_karaoke_scrims(request.recipe)
+    if recipe is request.recipe:
+        return request
+    return make_device_request(
+        job_id=request.identity.job_id,
+        variant_id=request.identity.variant_id,
+        revision=request.identity.recipe_revision,
+        recipe=recipe,
+    )
+
+
 def text_designs_update_detail(recipe: Any) -> dict | None:
     """The 426 detail for a build that cannot decode ``recipe``'s designed text, else None.
 

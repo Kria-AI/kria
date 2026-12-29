@@ -405,3 +405,55 @@ def test_karaoke_and_lyric_scrims_wait_for_the_supporting_client_protocol(monkey
     set_client_protocol(KARAOKE_LYRIC_SCRIM_PROTOCOL)
     new_lyric, _ = compile_text_overlay(lyric, layer_id="lyric-new", canvas=canvas)
     assert new_lyric.scrim is not None
+
+
+def test_worker_talking_compile_reads_the_caption_preview_build(monkeypatch):
+    """Gatekeeper #2887: the first Talking recipe is compiled in a worker inside
+    caption_preview_build, which does not call set_client_protocol. Protocol 82
+    must keep the karaoke scrim; 55 and an unknown build must not."""
+    from app.config import settings
+    from app.pipeline.phone_captions import caption_preview_build
+    from app.services.client_protocol import (
+        INFORMATIVE_TEXT_DESIGNS_PROTOCOL,
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+        clear_request_context,
+        current_client_protocol,
+    )
+
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", ["textDesigns"])
+    canvas = Canvas(1080, 1920)
+    overlay = {
+        **_karaoke_overlay(),
+        "shadow_style": "caption_hybrid_f_bright",
+        "srgb_blend": True,
+        "scrim": {
+            "top_frac": 0.0,
+            "bottom_frac": 0.40,
+            "color": "#0B0E12",
+            "opacity": 0.18,
+            "stops": [(0.0, 0.18), (0.50, 0.12), (1.0, 0.0)],
+        },
+        "outline_px": 0,
+        "text_color": "#FFFFFF",
+    }
+    clear_request_context()
+    assert current_client_protocol() is None
+    try:
+        with caption_preview_build(KARAOKE_LYRIC_SCRIM_PROTOCOL):
+            kept, _ = compile_text_overlay(overlay, layer_id="talking-82", canvas=canvas)
+        assert kept.effect == "karaoke-line"
+        assert kept.srgb_blend is True
+        assert kept.scrim is not None
+
+        with caption_preview_build(INFORMATIVE_TEXT_DESIGNS_PROTOCOL):
+            older, _ = compile_text_overlay(overlay, layer_id="talking-55", canvas=canvas)
+        assert older.srgb_blend is True
+        assert older.scrim is None
+
+        with caption_preview_build(None):
+            unknown, _ = compile_text_overlay(overlay, layer_id="talking-none", canvas=canvas)
+        assert unknown.scrim is None
+    finally:
+        clear_request_context()
+    assert current_client_protocol() is None

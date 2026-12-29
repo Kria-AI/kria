@@ -2194,6 +2194,162 @@ def test_a_build_below_the_designs_protocol_is_told_to_update_and_resumes_after(
     assert payload["request"]["recipe"]["text_layers"] == [pinned]
 
 
+def _karaoke_scrim_recipe(fixture, monkeypatch):
+    """A protocol-82 pin: a bright karaoke caption with a scrim, plus a static
+    designed line whose scrim older textDesigns builds already decode."""
+    import json
+
+    from app.kria.recipes import AssetFingerprint, MediaAsset
+    from app.kria.recipes_v2 import EditRecipeV2
+    from app.pipeline.canvas import PORTRAIT
+    from app.pipeline.portable_text_layout import compile_text_overlay
+    from app.services.client_protocol import (
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+        clear_request_context,
+        set_client_protocol,
+    )
+    from tests.pipeline.test_kri1581_text_shapes import _with_gate
+
+    _with_gate(monkeypatch)
+    set_client_protocol(KARAOKE_LYRIC_SCRIM_PROTOCOL)
+    scrim = {
+        "top_frac": 0.0,
+        "bottom_frac": 0.40,
+        "color": "#0B0E12",
+        "opacity": 0.18,
+        "stops": [(0.0, 0.18), (0.50, 0.12), (1.0, 0.0)],
+    }
+    karaoke, karaoke_font = compile_text_overlay(
+        {
+            "text": "one two three",
+            "effect": "karaoke-line",
+            "start_s": 0.2,
+            "end_s": 1.4,
+            "font_family": "TikTok Sans",
+            "text_size_px": 54,
+            "text_color": "#FFFFFF",
+            "outline_px": 0,
+            "shadow_style": "caption_hybrid_f_bright",
+            "scrim": scrim,
+            "position_y_frac": 0.22,
+            "word_timings": [
+                {"text": "one", "start_s": 0.2, "end_s": 0.6},
+                {"text": "two", "start_s": 0.6, "end_s": 1.0},
+                {"text": "three", "start_s": 1.0, "end_s": 1.4},
+            ],
+        },
+        layer_id="caption-k",
+        canvas=PORTRAIT,
+    )
+    static, static_font = compile_text_overlay(
+        {
+            "text": "Bright sky",
+            "start_s": 1.4,
+            "end_s": 1.9,
+            "font_family": "Inter",
+            "text_size_px": 54,
+            "text_color": "#FFFFFF",
+            "outline_px": 0,
+            "shadow_style": "caption_hybrid_f_bright",
+            "scrim": scrim,
+            "position_y_frac": 0.22,
+        },
+        layer_id="caption-s",
+        canvas=PORTRAIT,
+    )
+    assert karaoke.effect == "karaoke-line"
+    assert karaoke.scrim is not None and karaoke.srgb_blend is True
+    assert static.scrim is not None
+    document = json.loads(
+        (Path(__file__).parents[1] / "fixtures/kria_edit_recipe_v2.json").read_text()
+    )
+    for font in (karaoke_font, static_font):
+        asset = MediaAsset(
+            id=font.id,
+            relative_path=font.id,
+            fingerprint=AssetFingerprint(
+                hex=font.fingerprint.sha256, byte_count=font.fingerprint.byte_count
+            ),
+        ).model_dump(mode="json")
+        if asset["id"] not in {row["id"] for row in document["assets"]}:
+            document["assets"].append(asset)
+            document["asset_manifest"]["assets"].append(font.model_dump(mode="json"))
+    document["text_layers"] = [
+        karaoke.model_dump(mode="json"),
+        static.model_dump(mode="json"),
+    ]
+    recipe = EditRecipeV2.model_validate(document)
+    fixture.request = make_device_request(
+        job_id=fixture.job.id, variant_id="first", revision=2, recipe=recipe
+    )
+    pin_device_request(fixture.job, fixture.request, base_generation="approved")
+    clear_request_context()
+    return recipe
+
+
+@pytest.mark.parametrize("protocol", ["55", "81"])
+def test_a_saved_karaoke_scrim_is_stripped_for_builds_below_82(fixture, monkeypatch, protocol):
+    """Gatekeeper #2887: a protocol-82 pin must still open on protocol 55-81.
+    Those builds reject a karaoke scrim as a whole recipe. Strip only that
+    scrim, keep srgb_blend, and leave a static designed scrim alone."""
+    from app.kria.device_render import recipe_digest
+    from app.services.client_protocol import clear_request_context
+
+    monkeypatch.setattr(routes, "_owned_job", AsyncMock(return_value=fixture.job))
+    pinned = _karaoke_scrim_recipe(fixture, monkeypatch)
+    try:
+        response = _get(fixture, protocol)
+        assert response.status_code == 200, response.text
+        layers = {
+            layer["id"]: layer for layer in response.json()["request"]["recipe"]["text_layers"]
+        }
+        assert "scrim" not in layers["caption-k"]
+        assert layers["caption-k"]["srgb_blend"] is True
+        assert layers["caption-s"]["scrim"] is not None
+        delivered = response.json()["request"]
+        assert delivered["identity"]["recipe_digest"] == recipe_digest(
+            type(pinned).model_validate(delivered["recipe"])
+        )
+        assert delivered["identity"]["recipe_digest"] != fixture.request.identity.recipe_digest
+        still = device_status(fixture.job, "first").request.recipe
+        assert (
+            next(layer for layer in still.text_layers if layer.id == "caption-k").scrim is not None
+        )
+        reported = fixture.client.post(
+            f"/me/jobs/{fixture.job.id}/device-render/failures",
+            json={
+                "identity": delivered["identity"],
+                "reason_code": "export_failed",
+                "detail": "",
+            },
+            headers={"X-Kria-Client-Protocol": protocol},
+        )
+        assert reported.status_code == 200, reported.text
+    finally:
+        clear_request_context()
+
+
+def test_a_protocol_82_build_still_receives_the_saved_karaoke_scrim(fixture, monkeypatch):
+    from app.services.client_protocol import KARAOKE_LYRIC_SCRIM_PROTOCOL, clear_request_context
+
+    monkeypatch.setattr(routes, "_owned_job", AsyncMock(return_value=fixture.job))
+    _karaoke_scrim_recipe(fixture, monkeypatch)
+    try:
+        response = _get(fixture, str(KARAOKE_LYRIC_SCRIM_PROTOCOL))
+        assert response.status_code == 200, response.text
+        layers = {
+            layer["id"]: layer for layer in response.json()["request"]["recipe"]["text_layers"]
+        }
+        assert layers["caption-k"]["scrim"] is not None
+        assert layers["caption-k"]["srgb_blend"] is True
+        assert (
+            response.json()["request"]["identity"]["recipe_digest"]
+            == fixture.request.identity.recipe_digest
+        )
+    finally:
+        clear_request_context()
+
+
 def _text_check(status="failed", visible=True, at=11.89):
     return {
         "kind": "text",

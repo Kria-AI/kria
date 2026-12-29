@@ -2956,6 +2956,21 @@ def _run_generative_job_impl(
             # Planning uses its own short transactions. Release the entry locks
             # before invoking it, then recheck the owner/generation at publication.
             db.commit()
+            from app.pipeline.phone_captions import (  # noqa: PLC0415
+                caption_preview_build,
+            )
+            from app.services.phone_rollout import (  # noqa: PLC0415
+                stamped_client_protocol,
+            )
+
+            # Talking, Montage, and Voiceover compiles read this bound build.
+            # caption_preview_build is the one protocol source; an unknown stamp
+            # stays closed so a karaoke scrim is not pinned for an old phone.
+            preview_build = caption_preview_build(
+                stamped_client_protocol(candidates.get("creator_client_protocol")),
+                candidates.get("creator_client_features"),
+            )
+            preview_build.__enter__()
             try:
                 # Archetype-agnostic dispatch: a guided-story snapshot always uses the
                 # guided-story recipe; otherwise the plan-declared edit_format decides
@@ -3262,6 +3277,8 @@ def _run_generative_job_impl(
                 )
                 if not terminalized:
                     raise
+            finally:
+                preview_build.__exit__(None, None, None)
             return
         try:
             require_cloud_source_paths(
