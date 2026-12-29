@@ -465,6 +465,12 @@ def test_13_a_crop_reset_with_the_deletion_stays_reset(world, monkeypatch):
         assert written({**second, "source_crop": None}) == [None, None]
 
 
+def song_place(world: Any) -> tuple[float, float, float]:
+    """Where her song starts, in the video and in the file, and how loud it is."""
+    start, source_start, _length, level = song_in_the_video(world)
+    return start, source_start, level
+
+
 def add_photo(
     world: Any, start_s: float, end_s: float, *, texts: Any = None, others: Any = ()
 ) -> None:
@@ -550,7 +556,7 @@ def photo(world: Any) -> list[tuple[float, float]]:
 def test_14_an_added_picture_moves_with_its_clip(world, window, say, with_text):
     add_photo(world, *window)
     assert photo(world) == [window]
-    rows = opened(world)
+    rows, song = opened(world), song_place(world)
     lanes = say(rows, [0])
     if with_text:
         lanes["text_elements"] = []
@@ -560,7 +566,7 @@ def test_14_an_added_picture_moves_with_its_clip(world, window, say, with_text):
     check(world, without(rows, [0]))
     gone = rows[0]["duration_s"]
     assert photo(world) == [(round(window[0] - gone, 2), round(window[1] - gone, 2))]
-    assert song_in_the_video(world)[:2] == (0.0, pytest.approx(0.0))
+    assert song_place(world) == song
 
 
 def lists_its_texts(world: Any, *text_ids: str) -> None:
@@ -615,7 +621,7 @@ def test_15_a_picture_with_linked_texts_moves_with_its_clip(
     add_photo(world, *window, texts=texts)
     if listed:
         lists_its_texts(world, "goes", "stays")
-    before, rows = looks(world), opened(world)
+    before, rows, song = looks(world), opened(world), song_place(world)
     gone = rows[0]["duration_s"]
     lanes = say(rows, [0])
     kept = [
@@ -640,19 +646,20 @@ def test_15_a_picture_with_linked_texts_moves_with_its_clip(
         assert shown["stays"]["start_s"] == pytest.approx(start + 0.2 - gone, abs=0.05)
     if delete_text:
         assert "goes" not in str(phone.variant(world)["visual_blocks"])
-    assert song_in_the_video(world)[:2] == (0.0, pytest.approx(0.0))
+    assert song_place(world) == song
 
 
 @pytest.mark.parametrize("say", [named_deletion, marked_removed])
 def test_15_the_other_picture_moves_when_one_is_deleted(world, say):
     add_photo(world, 5.0, 6.0, others=[{"id": "last", "start_s": 10.0, "end_s": 11.5}])
-    rows = opened(world)
+    rows, song = opened(world), song_place(world)
     lanes = say(rows, [0])
     lanes["deletions"] = [*lanes.get("deletions", []), {"kind": "visual_block", "id": "photo"}]
     answer = send(world, **lanes)
     assert answer.status_code == 200, answer.text
     gone = rows[0]["duration_s"]
     assert photo(world) == [(round(10.0 - gone, 2), round(11.5 - gone, 2))]
+    assert song_place(world) == song
 
 
 @pytest.mark.parametrize("say", [named_deletion, marked_removed])
@@ -662,7 +669,7 @@ def test_15_a_picture_on_the_deleted_clip_goes_with_it(world, say):
     texts = [linked_text("goes", 1.0, 2.0)]
     add_photo(world, 1.0, 2.0, others=others, texts=texts)
     lists_its_texts(world, "goes")
-    rows = opened(world)
+    rows, song = opened(world), song_place(world)
     lanes = say(rows, [0])
     lanes["text_elements"] = []
     lanes["deletions"] = [*lanes.get("deletions", []), {"kind": "text", "id": "goes"}]
@@ -670,3 +677,4 @@ def test_15_a_picture_on_the_deleted_clip_goes_with_it(world, say):
     assert answer.status_code == 200, answer.text
     gone = rows[0]["duration_s"]
     assert photo(world) == [(round(10.0 - gone, 2), round(11.5 - gone, 2))]
+    assert song_place(world) == song
