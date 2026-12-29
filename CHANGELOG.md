@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.160.0] - 2026-12-29
+
+### Changed
+- fix(kria): a title changed by hand in the editor stays the title (KRI-1934) (#2976) <!-- release-pr: 2976 -->
+
 ## [0.92.159.0] - 2026-12-29
 
 ### Changed
