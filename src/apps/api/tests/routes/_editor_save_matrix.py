@@ -380,7 +380,7 @@ class Outcome:
 
     @property
     def recipe(self):
-        return device_status(self.job, VARIANT).request.recipe
+        return device_status(self.job, self.variant["variant_id"]).request.recipe
 
     @property
     def saved_requirements(self) -> list[tuple[str, str, float | None]]:
@@ -726,6 +726,291 @@ def talking_segment_save(monkeypatch, change: str) -> Outcome:
         gj.require_guided_story_editor_commit(baseline, TALKING_VARIANT, body)
         outcome.prep = prepare_authored_editor_commit(
             baseline, TALKING_VARIANT, body, validation_arguments={}
+        )
+    except Exception as exc:  # noqa: BLE001
+        outcome.error = exc
+    return outcome
+
+
+# --- deleting something while an added visual stays (KRI-1771) ------------------------------
+
+VISUAL_STYLE = {
+    "version": 1,
+    "rotation_deg": 0,
+    "fit_mode": "contain",
+    "zoom": 1.5,
+    "animation": {"version": 1, "entrance": "fade", "exit": "slide", "loop": "none", "speed": 1},
+}
+
+
+def _styled_photo(block_id: str, **changes) -> dict:
+    """An added photo over the first 3 s with zoom, fade in and slide out (the reported edit)."""
+    from tests.services import test_phone_visuals as pool
+
+    return {
+        "id": block_id,
+        "kind": "media",
+        "asset_id": pool.PHOTO_ID,
+        "src_gcs_path": pool.PHOTO_PATH,
+        "media_kind": "image",
+        "start_s": 0.0,
+        "end_s": 3.0,
+        "display_mode": "overlay",
+        "scale": 0.4,
+        "transform": {"fit_mode": "contain", "zoom": 1.5},
+        "editor_style": VISUAL_STYLE,
+    } | changes
+
+
+def visual_delete_save(
+    monkeypatch,
+    *,
+    stored: tuple[str, ...] = ("gone", "stays"),
+    delete: tuple[str, str] = ("visual_block", "gone"),
+    send_lane: bool = True,
+) -> Outcome:
+    """Save added photos on a phone montage, then delete one thing and Save again.
+
+    Both Saves run the route's authored sequence with editor protocol 2, as the iPhone does: the
+    first stages the guided cut, the second starts from the saved draft. ``value`` holds the
+    photos as the first Save stored them. ``send_lane=False`` leaves ``visual_blocks`` out, so
+    the server fills the survivors in itself.
+    """
+    from app.services.client_protocol import CARD_STYLE_PROTOCOL, set_client_protocol
+    from app.services.editor_empty_drafts import editor_sections, stage_saved_draft_baseline
+    from tests.routes.test_phone_editor_media import admit_photo, media_job
+    from tests.services import test_phone_visuals as pool
+
+    job, variant = media_job(monkeypatch)
+    admit_photo(variant)
+    monkeypatch.setattr(
+        gj.settings,
+        "phone_render_verified_features",
+        [*gj.settings.phone_render_verified_features, "cardStyle"],
+    )
+    set_client_protocol(CARD_STYLE_PROTOCOL)
+    arguments = {
+        "user_id": "owner",
+        "plan_item_id": "item",
+        "visual_assets": {
+            pool.PHOTO_ID: {"status": "ready", "gcs_path": pool.PHOTO_PATH, "kind": "image"}
+        },
+    }
+    rows = gj.editor_deletion_timeline(job, variant)
+    baseline = stage_initial_authored_baseline(job, VARIANT, rows)
+    prepare_authored_editor_commit(
+        baseline,
+        VARIANT,
+        gj.EditorCommitRequest(
+            base_generation=gj.variant_render_baseline(variant),
+            editor_state_version=2,
+            timeline_slots=[_slot(row) for row in rows],
+            text_elements=[
+                {"id": "title", "text": "Weekend", "start_s": 0.0, "end_s": 1.0},
+                {"id": "note", "text": "Lisbon", "start_s": 1.0, "end_s": 2.0},
+            ],
+            visual_blocks=[_styled_photo(block_id) for block_id in stored],
+        ),
+        validation_arguments=arguments,
+    )
+    job.assembly_plan = baseline.assembly_plan
+    variant = job.assembly_plan["variants"][0]
+    variant["editor_state_version"] = 2
+    sections = editor_sections(job, VARIANT)
+    job._saved_editor_drafts = {
+        VARIANT: SimpleNamespace(snapshot={"editor_payload": {"sections": sections}})
+    }
+    before = copy.deepcopy(variant["visual_blocks"])
+    kind, target = delete
+    body = gj.EditorCommitRequest(
+        base_generation=gj.variant_render_baseline(variant),
+        editor_state_version=2,
+        deletions=[{"kind": kind, "id": target}],
+        visual_blocks=[row for row in before if row["id"] != target] if send_lane else None,
+    )
+    staged = stage_saved_draft_baseline(job, VARIANT, body)
+    outcome = Outcome(job=staged, value=before)
+    try:
+        body = gj.normalize_editor_deletion_request(staged, VARIANT, body)
+        gj.require_guided_story_editor_commit(staged, VARIANT, body)
+        outcome.prep = prepare_authored_editor_commit(
+            staged, VARIANT, body, validation_arguments=arguments
+        )
+    except Exception as exc:  # noqa: BLE001
+        outcome.error = exc
+    return outcome
+
+
+VISUAL_KINDS = ("media", "text_card", "montage")
+# What else can go while a visual stays, as (deletion kind, id).
+VISUAL_NEIGHBOURS = {
+    "visual": ("visual_block", "gone"),
+    "text": ("text", "loose-text"),
+    "sound": ("sound_effect", "pop"),
+}
+
+
+def visual_kind_job(monkeypatch, kind: str):
+    """A cloud edit holding one ``kind`` block that stays, plus a visual, a text and a sound to
+    delete. Text cards and montages only exist on cloud edits; the phone compiles media blocks."""
+    from app.agents._schemas.visual_block import validate_visual_blocks
+    from tests.routes import test_editor_commit as cloud
+
+    cloud._arm(monkeypatch)
+    monkeypatch.setattr(gj.settings, "visual_blocks_enabled", True)
+    stays = {
+        "media": lambda: cloud._media_block() | {"editor_style": VISUAL_STYLE},
+        # A gradient's `from` is the one aliased key of a stored block.
+        "text_card": lambda: (
+            cloud._text_card_block()
+            | {"background": {"type": "gradient", "from": "#112233", "to": "#445566"}}
+        ),
+        "montage": cloud._montage_block,
+    }[kind]() | {"id": "stays"}
+    gone = cloud._media_block() | {"id": "gone", "start_s": 2.0, "end_s": 3.0}
+    texts = [
+        {**cloud._VALID_ELEMENT, "id": "loose-text"},
+        {**cloud._VALID_ELEMENT, "id": "card-text", "end_s": 1.5, "visual_block_id": "stays"},
+    ]
+    job = cloud._job(
+        visual_blocks=validate_visual_blocks([gone, stays], duration_s=8.0),
+        text_elements=texts,
+        text_elements_user_edited=True,
+        sound_effects=[
+            {
+                "id": "pop",
+                "src_gcs_path": "sound-effects/pop.mp3",
+                "at_s": 1.0,
+                "duration_s": 0.4,
+                "gain": 1.0,
+            }
+        ],
+    )
+    return job, cloud
+
+
+def visual_kind_save(
+    monkeypatch,
+    kind: str,
+    neighbour: str = "visual",
+    *,
+    closed: bool = False,
+    moved: bool = False,
+    unreadable: bool = False,
+) -> Outcome:
+    """Delete ``neighbour`` beside a ``kind`` block. ``closed`` switches visuals off, ``moved``
+    also edits the survivor, ``unreadable`` breaks the stored survivor (lane left out)."""
+    job, cloud = visual_kind_job(monkeypatch, kind)
+    variant = job.assembly_plan["variants"][0]
+    if unreadable:
+        variant["visual_blocks"][1]["end_s"] = -1.0
+    before = copy.deepcopy(variant["visual_blocks"])
+    if closed:
+        monkeypatch.setattr(gj.settings, "visual_blocks_enabled", False)
+    deletion, target = VISUAL_NEIGHBOURS[neighbour]
+    lane = [copy.deepcopy(row) for row in before if row["id"] != target]
+    if moved:
+        lane[-1]["end_s"] -= 0.5
+    outcome = Outcome(job=job, value=before)
+    try:
+        outcome.prep = gj.prepare_editor_commit(
+            job,
+            "song_text",
+            cloud._commit_req(
+                editor_state_version=1,
+                deletions=[{"kind": deletion, "id": target}],
+                visual_blocks=None if unreadable else lane,
+            ),
+            user_id="u",
+            plan_item_id="i",
+            visual_assets=cloud._visual_assets(),
+        )
+    except Exception as exc:  # noqa: BLE001
+        outcome.error = exc
+    return outcome
+
+
+def visual_delete_voice_save(
+    monkeypatch,
+    archetype: str,
+    *,
+    stored: tuple[str, ...] = ("gone", "stays"),
+    send_lane: bool = True,
+    with_sound: bool = False,
+    add_text: bool = False,
+) -> Outcome:
+    """The same deletion on the phone formats that follow a voice: Narrated, Talking and the
+    Voiceover montage (``voiceover``). ``with_sound`` deletes a sound effect in the same Save,
+    ``add_text`` also sends a new text."""
+    from tests.routes import test_phone_subtitled_editor_media as talking
+    from tests.routes import test_phone_voiceover_editor_media as voiceover
+
+    if archetype == "subtitled":
+        job, _ = talking._talking_job(monkeypatch)
+        variant_id = "subtitled"
+    else:
+        voiceover._enable(monkeypatch)
+        voiceover._fake_inspect(monkeypatch)
+        job, variant_id = voiceover._media_job(archetype)
+
+    def save(**sections) -> dict:
+        return voiceover.save(job, variant_id, **sections)
+
+    photo = {"transform": {"fit_mode": "contain", "zoom": 1.5}}
+    sounds = {"sound_effects": [voiceover._sfx_payload()]} if with_sound else {}
+    save(visual_blocks=[voiceover._photo_block(id=name, **photo) for name in stored], **sounds)
+    saved = copy.deepcopy(job.assembly_plan["variants"][0])
+    outcome = Outcome(job=job, value=saved["visual_blocks"])
+    deletions = [{"kind": "visual_block", "id": "gone"}]
+    if with_sound:
+        deletions.append({"kind": "sound_effect", "id": saved["sound_effects"][0]["id"]})
+    sections: dict = {}
+    if send_lane:
+        sections["visual_blocks"] = [row for row in outcome.value if row["id"] != "gone"]
+    if add_text:
+        sections["text_elements"] = [
+            {"id": "new", "text": "Hello", "role": "generative_intro", "start_s": 0.0, "end_s": 2.0}
+        ]
+    try:
+        outcome.prep = save(editor_state_version=2, deletions=deletions, **sections)
+    except Exception as exc:  # noqa: BLE001
+        outcome.error = exc
+    return outcome
+
+
+def visual_delete_text_save(monkeypatch, target: str, *, hidden_link: bool = False) -> Outcome:
+    """Delete a visual beside a loose text and a text card whose own text is linked to it, in an
+    edit whose texts the creator never touched. ``value`` holds the texts as stored before.
+    ``hidden_link``: the visual has a linked text the creator removed earlier (a tombstone)."""
+    job, cloud = visual_kind_job(monkeypatch, "text_card")
+    variant = job.assembly_plan["variants"][0]
+    variant["text_elements_user_edited"] = hidden_link
+    if hidden_link:
+        variant["text_elements"].append(
+            {
+                **cloud._VALID_ELEMENT,
+                "id": "removed-text",
+                "start_s": 2.0,
+                "end_s": 3.0,
+                "visual_block_id": target,
+                "removed": True,
+            }
+        )
+    outcome = Outcome(job=job, value=copy.deepcopy(variant["text_elements"]))
+    try:
+        outcome.prep = gj.prepare_editor_commit(
+            job,
+            "song_text",
+            cloud._commit_req(
+                editor_state_version=1,
+                deletions=[{"kind": "visual_block", "id": target}],
+                visual_blocks=[
+                    copy.deepcopy(row) for row in variant["visual_blocks"] if row["id"] != target
+                ],
+            ),
+            user_id="u",
+            plan_item_id="i",
+            visual_assets=cloud._visual_assets(),
         )
     except Exception as exc:  # noqa: BLE001
         outcome.error = exc

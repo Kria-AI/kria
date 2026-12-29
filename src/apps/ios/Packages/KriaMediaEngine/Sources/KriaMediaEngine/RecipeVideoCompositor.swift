@@ -39,6 +39,7 @@ struct RecipeVideoLayer: @unchecked Sendable {
     var backdrop: ClipBackdrop? = nil
     /// The clip's `TimelineClip.dim`, applied to its picture and backdrop before any fade or transition blend.
     var dim: Double? = nil
+    var grade: ClipGrade? = nil
     /// Set only on a layer that exists to be a clip's `.media` backdrop: the pool visual id it draws. Such a layer
     /// is never composed onto the canvas itself; `composeVideoLayer` reads it under the clips that name it.
     var backdropAssetID: String? = nil
@@ -444,9 +445,9 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             let occlusion: CIImage?
             do {
                 occlusion = try instruction.subjectOcclusion(activeText: activeText, time: time) {
-                    guard belowText.contains(where: { $0.dim != nil }) else { return frame }
+                    guard belowText.contains(where: { $0.dim != nil || $0.grade != nil }) else { return frame }
                     answers.replay()
-                    var scene = try composeBelowText(belowText.map { var layer = $0; layer.dim = nil; return layer }, onto: base,
+                    var scene = try composeBelowText(belowText.map { var layer = $0; layer.dim = nil; layer.grade = nil; return layer }, onto: base,
                                                      instruction: instruction, request: request, time: time, answers: answers)
                     if let moment { scene = try ColorMomentPainter.image(scene, sample: moment, canvas: instruction.canvas) }
                     if let motionImage { scene = motionImage.composited(over: scene) }
@@ -550,10 +551,10 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
         for layer in speakers { speaker = try composeVideoLayer(layer, onto: speaker, instruction: instruction, request: request, time: time) }
         // The person mask is found on the undimmed picture, so a dark (or black) speaker keeps the same cut-out.
         var maskSource = speaker
-        if speakers.contains(where: { $0.dim != nil }) {
+        if speakers.contains(where: { $0.dim != nil || $0.grade != nil }) {
             maskSource = CIImage(color: .clear).cropped(to: instruction.canvas)
             for var layer in speakers {
-                layer.dim = nil
+                layer.dim = nil; layer.grade = nil
                 maskSource = try composeVideoLayer(layer, onto: maskSource, instruction: instruction, request: request, time: time)
             }
         }
@@ -750,6 +751,7 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             background.transformed(by: CGAffineTransform(translationX: -viewport.minX, y: -viewport.minY)).cropped(to: canvas)
         } ?? background
         guard var source = try sourceImage(of: layer, request: request) else { return background }
+        if let grade = layer.grade { source = grade.image(source) }
         // Clamped BEFORE the transform, on the decoded frame's whole-pixel extent: clamping after it would
         // repeat the resampled, partly transparent edge column and leave grey bars over the black canvas.
         if layer.extendsEdgesToCanvas { source = source.clampedToExtent() }

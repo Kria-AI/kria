@@ -46,7 +46,6 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
-from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,7 +56,12 @@ from app.agents._schemas.text_element import (
     merge_projected_text_elements_for_variant,
     resolve_narrated_storyboard_rows,
 )
-from app.agents._schemas.visual_block import VisualBlock
+from app.agents._schemas.visual_block import (
+    VisualBlock,
+    coerce_visual_blocks,
+    parse_visual_blocks,
+    visual_block_rows,
+)
 from app.auth import CurrentUser, CurrentUserOrSynthetic, NativeClientOrSynthetic, ensure_job_owner
 from app.config import settings
 from app.database import get_db
@@ -98,6 +102,7 @@ from app.routes.waitlist import get_real_ip
 from app.schemas.clip_understanding import SpeechSegment
 from app.schemas.edit_proposal import MAX_PROPOSAL_DURATION_S
 from app.schemas.guided_edit_revision import (
+    CLIP_SOUND_FIELDS,
     GUIDED_EDITOR_LANES,
     MAX_GUIDED_EDITOR_TEXT_ELEMENTS,
     MAX_GUIDED_EDITOR_TOMBSTONES,
@@ -1698,8 +1703,8 @@ class EditorCommitRequest(BaseModel):
     color_moments: EditorCommitColorMoments | None = None
     # KRI-1817: the edit's generated moments (`schemas/effect_group.py`). TRI-STATE like
     # `speaker_background`. Read by the Save route alone, and only from a build that names
-    # `effectGroups`; hidden from the published schema until the iPhone has it.
-    effect_groups: SkipJsonSchema[list[dict] | None] = None
+    # `effectGroups`.
+    effect_groups: list[dict] | None = None
     # Carousel-moment edit (Blossom carousel), staged as a batched-Save section —
     # reuses `CarouselMomentEditRequest` verbatim (do not fork). Tri-state at
     # THIS level, mirroring `EditVariantRequest.carousel_moment` /
@@ -1740,6 +1745,12 @@ class EditorCommitRequest(BaseModel):
     # delete a row it can no longer render, but may not smuggle an edit or a
     # new row through that exception.
     _deletion_survivors: dict[str, Any] = PrivateAttr(default_factory=dict)
+    # The app left the pictures out and a deletion filled them in from the saved edit. They are
+    # on the old timeline, unlike a lane the app sends (KRI-1933).
+    _visual_blocks_filled_in: bool = PrivateAttr(default=False)
+    # KRI-1923: set only by the phone's Save route (`phone_mix_says_its_original_level`). A
+    # guided phone mix without `original_level` clears the saved level; server callers keep it.
+    _clear_original_level: bool = PrivateAttr(default=False)
 
     @field_validator("timeline_slots")
     @classmethod
@@ -1866,6 +1877,13 @@ def editor_deletion_timeline(job: Job, variant: dict) -> list[dict]:
     ]
 
 
+def _sent_slot(slot: TimelineSlotEdit) -> dict[str, Any]:
+    """The row as it was sent. An explicit null resets a crop, tilt, dim or speed, so it has to
+    survive a deletion in the same Save (KRI-1933); the model's own dump leaves some out."""
+    nulls = [name for name in slot.model_fields_set if getattr(slot, name) is None]
+    return {**slot.model_dump(exclude_unset=True), **dict.fromkeys(nulls)}
+
+
 def normalize_editor_deletion_request(
     job: Job, variant_id: str, body: EditorCommitRequest
 ) -> EditorCommitRequest:
@@ -1911,12 +1929,12 @@ def normalize_editor_deletion_request(
     sections = {
         "text_elements": body.text_elements,
         "caption_cues": body.caption_cues,
-        "timeline_slots": [slot.model_dump(exclude_none=True) for slot in body.timeline_slots]
+        "timeline_slots": [_sent_slot(slot) for slot in body.timeline_slots]
         if body.timeline_slots is not None
         else None,
         "sound_effects": body.sound_effects,
         "media_overlays": body.media_overlays,
-        "visual_blocks": [block.model_dump(exclude_none=True) for block in body.visual_blocks]
+        "visual_blocks": visual_block_rows(body.visual_blocks)
         if body.visual_blocks is not None
         else None,
         "motion_scenes": body.motion_scenes,
@@ -1941,7 +1959,11 @@ def normalize_editor_deletion_request(
     canonical_result = apply_editor_deletions(
         variant,
         deletions=[EditorDeletion(item.kind, item.id) for item in body.deletions],
-        sections={},
+        # The app may send the pictures back untouched beside a deleted text, so what stays of
+        # them is named here even when the Save itself leaves them out.
+        sections={"visual_blocks": baseline_sections["visual_blocks"]}
+        if "text" in result.deleted_kinds
+        else {},
         baseline_sections=baseline_sections,
     )
     values = result.sections
@@ -1959,9 +1981,13 @@ def normalize_editor_deletion_request(
         if key in values and values[key] is not None
     }
     if values.get("visual_blocks") is not None:
-        updates["visual_blocks"] = [
-            VisualBlock.model_validate(row) for row in values["visual_blocks"]
-        ]
+        try:
+            updates["visual_blocks"] = parse_visual_blocks(values["visual_blocks"])
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A photo or video in this edit could not be read, so nothing was saved.",
+            ) from exc
     if values.get("timeline_slots") is not None:
         updates["timeline_slots"] = [
             TimelineSlotEdit.model_validate(row) for row in values["timeline_slots"]
@@ -1976,21 +2002,23 @@ def normalize_editor_deletion_request(
     normalized = body.model_copy(update=updates)
     normalized._lyric_line_suppressions = values.get("lyric_line_suppressions")
     normalized._deleted_kinds = result.deleted_kinds
-    normalized._deletion_survivors = canonical_result.sections
+    survivors = canonical_result.sections
+    if survivors.get("visual_blocks") is not None:
+        # The request carries typed blocks, so its survivors are compared as blocks.
+        survivors = survivors | {
+            "visual_blocks": coerce_visual_blocks(survivors["visual_blocks"]),
+        }
+    normalized._deletion_survivors = survivors
+    normalized._visual_blocks_filled_in = (
+        body.visual_blocks is None and normalized.visual_blocks is not None
+    )
     return normalized
 
 
 def _is_exact_deletion_survivor(payload: EditorCommitRequest, lane: str, submitted: object) -> bool:
     """Whether a gated lane contains precisely its server-derived survivors."""
     expected = payload._deletion_survivors.get(lane)
-    if expected is None:
-        return False
-    if isinstance(submitted, list):
-        submitted = [
-            row.model_dump(exclude_none=True) if isinstance(row, BaseModel) else row
-            for row in submitted
-        ]
-    return submitted == expected
+    return expected is not None and submitted == expected
 
 
 class EditorCommitSections(BaseModel):
@@ -8161,6 +8189,12 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
 
         if phone_timed_cards_supported():
             capabilities["timed_overlay"] = True
+        from app.services.generated_scenes import scene_clips_available  # noqa: PLC0415
+        from app.services.scene_host import scene_host  # noqa: PLC0415
+
+        # KRI-1741: a scene set opened on this edit makes clips of it.
+        if scene_host(variant, job) == "montage" and scene_clips_available(job.user_id):
+            capabilities["scene_clips"] = True
     from app.services.client_protocol import current_client_protocol
     from app.services.phone_rollout import (
         montage_layouts_client_supported,
@@ -10543,6 +10577,68 @@ def _guided_v2_layouts(
     return segment_layout, layout_by_media_id
 
 
+def phone_clip_rows_say_their_mute(
+    job: Job, variant: dict, payload: EditorCommitRequest
+) -> EditorCommitRequest:
+    """KRI-1923: a phone Save's clip rows say the whole mute state of each clip.
+
+    The phone sends every row back as `_guided_v2_slot_rows` gave it, so a muted clip always
+    carries `muted: true` (a split copies it onto both halves). A row without the key is a heard
+    clip: its Undo restores the row as it was before the mute. `build_guided_segments` reads a
+    missing key as "keep the saved mute", which the server's own callers (chat, craft) rely on,
+    so only this route turns the omission into an explicit `muted: false`, and only on rows
+    whose saved clip (or the clip a new half was split from) is muted.
+    """
+    if payload.timeline_slots is None or variant.get("resolved_archetype") != "guided_story":
+        return payload
+    revision = _guided_v2_revision(job, variant)
+    if revision is None:
+        return payload
+    saved_muted = {
+        str(segment.get("segment_id"))
+        for segment in revision.get("segments") or []
+        if isinstance(segment, dict) and segment.get("source_audio_muted")
+    }
+    saved_ids = {str(segment.get("segment_id")) for segment in revision.get("segments") or []}
+    if not saved_muted:
+        return payload
+
+    def was_muted(slot: TimelineSlotEdit) -> bool:
+        if slot.slot_id is not None and str(slot.slot_id) in saved_ids:
+            return str(slot.slot_id) in saved_muted
+        return slot.parent_segment_id is not None and str(slot.parent_segment_id) in saved_muted
+
+    slots = [
+        slot.model_copy(update={"muted": False}) if slot.muted is None and was_muted(slot) else slot
+        for slot in payload.timeline_slots
+    ]
+    return payload.model_copy(update={"timeline_slots": slots})
+
+
+def phone_mix_says_its_original_level(
+    job: Job, variant: dict, payload: EditorCommitRequest
+) -> EditorCommitRequest:
+    """KRI-1923: a guided phone Save's `mix` says the whole original level.
+
+    The phone fills `mix.original_level` from the variant's saved `original_audio_level`, so a
+    `mix` sent without it means its document holds none: an Undo of the level (for example of
+    raising one clip while the video's own sound was off). A Save that did not touch the mix
+    sends no `mix` at all and keeps the level. Only guided revisions, and only this route:
+    authored timelines, other edit types and server callers keep "missing keeps".
+    """
+    if (
+        payload.mix is None
+        or payload.mix.original_level is not None
+        or variant.get("resolved_archetype") != "guided_story"
+        or variant.get("editor_timeline_mode") == "authored"
+        or _guided_v2_revision(job, variant) is None
+    ):
+        return payload
+    cleared = payload.model_copy()
+    cleared._clear_original_level = True
+    return cleared
+
+
 def _guided_v2_slot_rows(
     revision: dict,
     segment_layout: Callable[[dict[str, Any]], Literal["fullscreen", "supporting_card"]],
@@ -10588,6 +10684,7 @@ def _guided_v2_slot_rows(
                     else {}
                 ),
                 **({"muted": True} if segment.get("source_audio_muted") else {}),
+                **{key: segment[key] for key in CLIP_SOUND_FIELDS if segment.get(key) is not None},
                 # KRI-828: the slot's last frame holds for these seconds (inside duration_s).
                 # ``freeze_frame_s`` is that frame's source time: editor trims never rewrite
                 # it, so the preview holds the same frame Save keeps (the hold absorbs a trim
@@ -11359,11 +11456,16 @@ def _guided_v2_revision_for_write(
         )
     except GuidedTimelineError as exc:
         raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.code) from exc
-    from app.services.scene_clips import changed_scene_segment  # noqa: PLC0415
+    from app.services.scene_clips import (  # noqa: PLC0415
+        changed_scene_segment,
+        soft_scene_segment,
+    )
 
     if changed_scene_segment(variant, segments) is not None:
         # KRI-1717: a scene clip of a Montage plays whole; take it out to change it.
         raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "length_changed")
+    if soft_scene_segment(variant, segments):
+        raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "scene_hard_cut")
     raw = {
         **current,
         "revision_number": int(current["revision_number"]) + 1,
@@ -11690,6 +11792,34 @@ def _merged_user_song_edit(
     return merged
 
 
+def _blocks_on_new_timeline(
+    job: Job, variant: dict, payload: EditorCommitRequest, blocks: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Saved pictures at the time this Save's clips give them, as the revision write places them.
+
+    A picture whose clip is gone is left out.
+    """
+    current = _guided_v2_revision(job, variant)
+    if payload.timeline_slots is None or current is None or not blocks:
+        return blocks
+    prospective = _guided_v2_revision_for_write(
+        job,
+        variant,
+        TimelineEditRequest(
+            slots=payload.timeline_slots,
+            revision_number=payload.guided_revision_number,
+            base_generation=payload.base_generation,
+        ),
+    )
+    lanes: dict[str, Any] = {"visual_blocks": copy.deepcopy(blocks)}
+    _project_guided_revision_lanes(
+        lanes,
+        old_segments=list(current["segments"]),
+        new_segments=list(prospective["segments"]),
+    )
+    return lanes["visual_blocks"]
+
+
 def _guided_v2_revision_from_commit(
     job: Job,
     variant: dict,
@@ -11763,7 +11893,10 @@ def _guided_v2_revision_from_commit(
         raw["sound_effects"] = sound_effects
     if media_overlays is not None:
         raw["media_overlays"] = media_overlays
-    if visual_blocks is not None:
+    if payload._visual_blocks_filled_in:
+        # Still on the old timeline; the projection below moves them with their clips.
+        raw["visual_blocks"] = visual_block_rows(payload.visual_blocks or [])
+    elif visual_blocks is not None:
         raw["visual_blocks"] = visual_blocks
     if motion_scenes is not None:
         raw["motion_scenes"] = motion_scenes
@@ -11807,8 +11940,12 @@ def _guided_v2_revision_from_commit(
     original_level = (
         float(payload.mix.original_level)
         if payload.mix is not None and payload.mix.original_level is not None
+        else None
+        if payload._clear_original_level
         else (raw.get("audio") or {}).get("original_level")
     )
+    if payload._clear_original_level and isinstance(raw.get("audio"), dict):
+        raw["audio"].pop("original_level", None)
     if payload.remove_music:
         raw["audio"] = {
             "mode": "none",
@@ -11857,6 +11994,7 @@ def _guided_v2_revision_from_commit(
                     ("motion_scenes", motion_scenes),
                 )
                 if value is not None
+                and not (lane == "visual_blocks" and payload._visual_blocks_filled_in)
             },
         )
         if text_elements is not None:
@@ -12052,7 +12190,13 @@ def require_guided_story_editor_commit(
             )
         wants_camera_audio = (
             payload.mix is not None and payload.mix.original_level is not None
-        ) or any(slot.muted for slot in payload.timeline_slots or [])
+        ) or any(
+            slot.muted
+            or slot.source_audio_volume not in (None, 1)
+            or slot.audio_fade_in
+            or slot.audio_fade_out
+            for slot in payload.timeline_slots or []
+        )
         if wants_camera_audio and variant.get("render_destination") != "device":
             # Only the phone compiler plays the footage's sound at a creator-set level;
             # a cloud render would accept the Save and silently ignore it.
@@ -14143,6 +14287,11 @@ def _prepare_editor_commit(
         )
         from app.config import settings as _settings_visual  # noqa: PLC0415
 
+        sent_blocks = (
+            _blocks_on_new_timeline(job, variant, payload, visual_block_rows(payload.visual_blocks))
+            if guided_v2 and payload._visual_blocks_filled_in
+            else payload.visual_blocks
+        )
         phone_guided = guided_v2 and variant.get("render_destination") == "device"
         # KRI-287: a phone Voiceover edit has no clean base video either; Save
         # compiles its media blocks into the pinned device recipe.
@@ -14152,12 +14301,15 @@ def _prepare_editor_commit(
             or _phone_authored_media_available(job, variant)
             or _phone_subtitled_editor_media_available(job, variant)
         )
+        # A text deletion can fill this lane in as well (card links), so what it left
+        # untouched passes a closed lane exactly like a visual deletion's survivors.
+        exact_survivors = not payload._deleted_kinds.isdisjoint(
+            {"visual_block", "text"}
+        ) and _is_exact_deletion_survivor(payload, "visual_blocks", payload.visual_blocks)
         if not _settings_visual.visual_blocks_enabled:
-            if "visual_block" not in payload._deleted_kinds or not _is_exact_deletion_survivor(
-                payload, "visual_blocks", payload.visual_blocks
-            ):
+            if not exact_survivors:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-            validated_visual_blocks = payload.visual_blocks
+            validated_visual_blocks = visual_block_rows(payload.visual_blocks)
         elif variant.get("text_mode") == "lyrics" or (
             not variant.get("base_video_path") and not phone_media
         ):
@@ -14174,10 +14326,8 @@ def _prepare_editor_commit(
                     job_id=str(job.id),
                     variant_id=variant_id,
                 )
-            elif "visual_block" in payload._deleted_kinds and _is_exact_deletion_survivor(
-                payload, "visual_blocks", payload.visual_blocks
-            ):
-                validated_visual_blocks = payload.visual_blocks
+            elif exact_survivors:
+                validated_visual_blocks = visual_block_rows(payload.visual_blocks)
             else:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -14200,7 +14350,7 @@ def _prepare_editor_commit(
                         float(row["output_end_s"]) for row in prospective["segments"]
                     )
                 validated_visual_blocks = validate_visual_blocks(
-                    payload.visual_blocks,
+                    sent_blocks,
                     duration_s=visual_duration,
                 )
             except ValueError as exc:
@@ -14546,11 +14696,14 @@ def _prepare_editor_commit(
             validate_visual_block_text_links,
         )
 
-        effective_blocks = (
-            validated_visual_blocks
-            if validated_visual_blocks is not None
-            else list(variant.get("visual_blocks") or [])
-        )
+        effective_blocks = validated_visual_blocks
+        if effective_blocks is None:
+            effective_blocks = list(variant.get("visual_blocks") or [])
+            if guided_v2 and payload.text_elements is not None:
+                # The texts are on the new timeline, so look for their pictures there too.
+                moved = _blocks_on_new_timeline(job, variant, payload, effective_blocks)
+                by_id = {str(block["id"]): block for block in moved}
+                effective_blocks = [by_id.get(str(b["id"]), b) for b in effective_blocks]
         effective_elements = (
             validated_elements
             if validated_elements is not None
@@ -14694,6 +14847,11 @@ def _prepare_editor_commit(
                 updated["original_audio_level"] = float(payload.mix.original_level)
                 # KRI-821: the creator set it (a render-time level is the format's own).
                 updated["original_audio_level_source"] = "editor"
+            elif payload._clear_original_level:
+                # KRI-1923: the phone's document holds no level, so the edit plays at its
+                # default again and the reopened editor opens without one.
+                updated.pop("original_audio_level", None)
+                updated.pop("original_audio_level_source", None)
         if payload.music_track_id is not None:
             updated["music_track_id"] = payload.music_track_id
             if track_changed:
@@ -14926,7 +15084,8 @@ def _prepare_editor_commit(
         # Footage-level edits re-assemble the audio (the cloud renderer reads the
         # persisted `original_audio_level`), but carry no per-call override kwarg.
         "original_level_changed": bool(
-            payload.mix is not None and payload.mix.original_level is not None
+            payload.mix is not None
+            and (payload.mix.original_level is not None or payload._clear_original_level)
         ),
         "sfx_override": validated_sfx,
         "audio_sfx_override": (

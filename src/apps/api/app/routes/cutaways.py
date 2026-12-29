@@ -22,7 +22,7 @@ from app.database import sync_session
 from app.kria.reply_language import reply_language_for, say, thread_reply_language
 from app.models import CreationThread
 from app.routes.generated_media import _native
-from app.services import cutaways
+from app.services import cutaway_ideas, cutaways
 from app.services.cutaways import CutawayRefused
 from app.services.generated_media_consent import CONSENT_REQUIRED_CODE
 
@@ -65,11 +65,12 @@ class QuoteBody(_Body):
     quote: Quote | None = None
     said_at_s: SaidAt | None = None
     cutaway_id: uuid.UUID | None = None
+    idea_id: uuid.UUID | None = None  # KRI-1826: an approved joke
 
     @model_validator(mode="after")
     def _one(self) -> QuoteBody:
-        if (self.quote is None) == (self.cutaway_id is None):
-            raise ValueError("Send the words or the cutaway")
+        if [self.quote, self.cutaway_id, self.idea_id].count(None) != 2:
+            raise ValueError("Send the words, the cutaway or the joke idea")
         if self.said_at_s is not None and self.quote is None:
             raise ValueError("A cutaway has its place already")
         return self
@@ -80,8 +81,44 @@ class TakeBody(_Body):
 
 
 class MakeBody(TakeBody):
+    quote: Quote | None = None
+    said_at_s: SaidAt | None = None
+    idea_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> MakeBody:
+        if (self.quote is None) == (self.idea_id is None):
+            raise ValueError("Send the words or the joke idea")
+        return self
+
+
+IdeaText = Annotated[str, Field(min_length=1, max_length=120), AfterValidator(_printable)]
+
+
+class IdeaBody(_Body):
+    """Joke words. With ``object`` and ``action`` the idea is the creator's own."""
+
     quote: Quote
     said_at_s: SaidAt | None = None
+    object: IdeaText | None = None
+    action: IdeaText | None = None
+    another: bool = False
+
+    @model_validator(mode="after")
+    def _both(self) -> IdeaBody:
+        if (self.object is None) != (self.action is None):
+            raise ValueError("Send the object and the action, or neither")
+        return self
+
+
+class IdeaChangeBody(_Body):
+    object: IdeaText | None = None
+    action: IdeaText | None = None
+    reaction_at_s: SaidAt | None = None  # a second of the video
+
+
+class CueBody(_Body):
+    sound_effect_id: str | None = Field(min_length=1, max_length=160)
 
 
 class MoveBody(_Body):
@@ -124,6 +161,38 @@ class TakeOut(BaseModel):
     created_at: datetime
 
 
+class IdeaOut(BaseModel):
+    idea_id: uuid.UUID
+    cutaway_id: uuid.UUID
+    quote: str
+    said_at_s: float
+    object: str
+    action: str
+    status: Literal["proposed", "approved", "rejected"]
+    by: Literal["kria", "creator"]
+    basis: Literal["pause", "words", "creator"]
+    starts_at_s: float | None
+    reaction_at_s: float | None
+    reason: str | None
+
+
+class IdeasOut(BaseModel):
+    ideas: list[IdeaOut]
+
+
+class PunchlineOut(BaseModel):
+    idea_id: uuid.UUID
+    object: str
+    action: str
+    shows: Literal["clip", "speaker"]
+    reason: str | None
+    earliest_start_s: float | None
+    reaction_at_s: float | None
+    basis: str | None
+    cue_id: str | None
+    cue_sound_effect_id: str | None
+
+
 class CutawayOut(BaseModel):
     cutaway: Literal[True]
     cutaway_id: uuid.UUID
@@ -136,6 +205,7 @@ class CutawayOut(BaseModel):
     end_s: float | None
     undo_change_id: uuid.UUID | None
     takes: list[TakeOut]
+    punchline: PunchlineOut | None = None  # KRI-1826: only a joke clip
 
 
 class CutawaysOut(BaseModel):
@@ -273,6 +343,50 @@ def _message(code: str, reason: str | None = None) -> str:
             en="This version did not go through. Make another one.",
             tr="Bu sürüm hazırlanamadı. Yenisini yap.",
         ),
+        "idea_not_found": lambda: say(
+            en="This joke idea is gone. Ask for a new one.",
+            tr="Bu şaka fikri artık yok. Yenisini iste.",
+        ),
+        "idea_not_approved": lambda: say(
+            en="Approve the joke idea first.",
+            tr="Önce şaka fikrini onayla.",
+        ),
+        "idea_rejected": lambda: say(
+            en="You said no to this joke idea. Approve it to use its clip.",
+            tr="Bu şaka fikrini istemedin. Klibini kullanmak için onayla.",
+        ),
+        "idea_not_allowed": lambda: say(
+            en="Describe one thing and what it does, without a real person or a brand.",
+            tr="Bir nesne ve ne yaptığını yaz. Gerçek bir kişi ya da marka olmasın.",
+        ),
+        "idea_unavailable": lambda: say(
+            en="Kria has no joke idea right now. Write your own or try again.",
+            tr="Kria'nın şu anda bir şaka fikri yok. Kendi fikrini yaz ya da yeniden dene.",
+        ),
+        "too_many_ideas": lambda: say(
+            en="This project has too many joke ideas.",
+            tr="Bu projede çok fazla şaka fikri var.",
+        ),
+        "needs_speaker": lambda: say(
+            en="A joke clip needs you on camera, so it works on Talk to camera videos.",
+            tr="Şaka klibi için kamerada olman gerekir, bu yüzden Konuşmalı videolarda çalışır.",
+        ),
+        "joke_too_short": lambda: say(
+            en="These words are too short for a joke clip. Pick more words or a later reaction.",
+            tr="Bu sözler bir şaka klibi için çok kısa. Daha çok söz ya da daha geç bir tepki seç.",
+        ),
+        "reaction_out_of_range": lambda: say(
+            en="Pick a moment just after these words, at least 1.5 seconds after they begin.",
+            tr="Bu sözlerin hemen sonrasında, başladıktan en az 1,5 saniye sonra bir an seç.",
+        ),
+        "cue_needs_clip": lambda: say(
+            en="Put the joke clip in the video first, then add its sound.",
+            tr="Önce şaka klibini videoya koy, sonra sesini ekle.",
+        ),
+        "sound_unavailable": lambda: say(
+            en="This sound cannot be used here. Pick another one.",
+            tr="Bu ses burada kullanılamıyor. Başka birini seç.",
+        ),
     }[code]()
 
 
@@ -290,7 +404,7 @@ def _language(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> str | Non
 
 
 def _told(cutaway: dict[str, Any]) -> dict[str, Any]:
-    for take in cutaway["takes"]:
+    for take in cutaway.get("takes", ()):
         take["message"] = _message(take["code"], take.get("reason")) if take["code"] else None
     return cutaway
 
@@ -303,11 +417,13 @@ async def _run(
     action: Callable[[Session], _T],
     *,
     buys: bool = False,
+    jokes: bool = False,
 ) -> _T:
-    """``buys``: the route asks fal for a price or a take, so the effect list gates it too."""
+    """``buys``: the route asks fal for a price or a take, so the effect list gates it too.
+    ``jokes``: only a build that shows joke ideas may call it (KRI-1826)."""
     _native(native_client, client_protocol)
     gate = cutaways.unavailable_reason if buys else cutaways.closed_reason
-    if not cutaways.build_ok(client_protocol):
+    if not cutaways.build_ok(client_protocol) or (jokes and not cutaways.jokes_ok()):
         raise HTTPException(426, "Update Kria to continue")
 
     def run() -> _T:
@@ -384,8 +500,10 @@ async def quote_cutaway(
             quote=body.quote,
             said_at_s=body.said_at_s,
             cutaway_id=body.cutaway_id,
+            idea_id=body.idea_id,
         ),
         buys=True,
+        jokes=body.idea_id is not None,
     )
     return QuoteOut.model_validate(offer, from_attributes=True)
 
@@ -410,8 +528,122 @@ async def make_cutaway(
             digest=body.digest,
             quote=body.quote,
             said_at_s=body.said_at_s,
+            idea_id=body.idea_id,
         ),
         buys=True,
+        jokes=body.idea_id is not None,
+    )
+
+
+@router.get("/{item_id}/cutaways/ideas")
+async def list_ideas(
+    item_id: uuid.UUID,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> IdeasOut:
+    ideas = await _run(
+        user,
+        item_id,
+        native_client,
+        client_protocol,
+        lambda db: cutaway_ideas.list_ideas(db, user.id, item_id),
+        jokes=True,
+    )
+    return IdeasOut(ideas=ideas)
+
+
+@router.post("/{item_id}/cutaways/ideas")
+async def propose_idea(
+    item_id: uuid.UUID,
+    body: IdeaBody,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> IdeaOut:
+    own = (body.object, body.action) if body.object and body.action else None
+    return await _run(
+        user,
+        item_id,
+        native_client,
+        client_protocol,
+        lambda db: cutaway_ideas.propose_idea(
+            db,
+            user.id,
+            item_id,
+            quote=body.quote,
+            said_at_s=body.said_at_s,
+            own=own,
+            another=body.another,
+        ),
+        buys=True,
+        jokes=True,
+    )
+
+
+@router.patch("/{item_id}/cutaways/ideas/{idea_id}")
+async def change_idea(
+    item_id: uuid.UUID,
+    idea_id: uuid.UUID,
+    body: IdeaChangeBody,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> IdeaOut:
+    return await _run(
+        user,
+        item_id,
+        native_client,
+        client_protocol,
+        lambda db: cutaway_ideas.change_idea(
+            db,
+            user.id,
+            item_id,
+            idea_id,
+            thing=body.object,
+            action=body.action,
+            reaction_at_s=body.reaction_at_s,
+        ),
+        jokes=True,
+    )
+
+
+@router.post("/{item_id}/cutaways/ideas/{idea_id}/{answer}")
+async def answer_idea(
+    item_id: uuid.UUID,
+    idea_id: uuid.UUID,
+    answer: Literal["approve", "reject"],
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> IdeaOut:
+    status = "approved" if answer == "approve" else "rejected"
+    return await _run(
+        user,
+        item_id,
+        native_client,
+        client_protocol,
+        lambda db: cutaway_ideas.change_idea(db, user.id, item_id, idea_id, status=status),
+        jokes=True,
+    )
+
+
+@router.post("/{item_id}/cutaways/{cutaway_id}/cue")
+async def set_cue(
+    item_id: uuid.UUID,
+    cutaway_id: uuid.UUID,
+    body: CueBody,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> CutawayOut:
+    return await _run(
+        user,
+        item_id,
+        native_client,
+        client_protocol,
+        lambda db: cutaway_ideas.set_cue(db, user.id, item_id, cutaway_id, body.sound_effect_id),
+        jokes=True,
     )
 
 

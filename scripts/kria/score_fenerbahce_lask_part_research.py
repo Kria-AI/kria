@@ -37,7 +37,8 @@ Failure modes (written before the fix; each is a check below):
 8. Two parts ask the same words: one search paid twice.
 9. A part's fact lands on another part, or the score lands before the match.
 10. The hook over the opening part uses a part's fact its clips do not show (KRI-1901: her
-    arrival, a parking lot, under the market's name): it names the occasion instead.
+    arrival, a parking lot, under the market's name): it names the occasion instead. With
+    ``CREATOR_WORDS_TEXT_ENABLED`` a failed part search leaves that opening bare.
 11. The cache key misses a part's query, so a result researched for other words is replayed.
 12. With the switch off anything changes.
 
@@ -812,6 +813,11 @@ def run_checks(monkeypatch: Any, mixed: Any, fixtures: dict) -> list[dict]:
                 )
             elif got.get("p1", {}).get("outcome") != outcome:
                 problems.append(f"{outcome}: the receipt says {got.get('p1')}")
+            elif settings.creator_words_text_enabled:
+                if hook:
+                    problems.append(
+                        f"{outcome}: with creator words on, a hook is placed over Salzburg: {hook}"
+                    )
             elif not hook or researched_text._SCORE_IN_COPY.search(hook[0]["text"]):
                 problems.append(
                     f"{outcome}: the hook over Salzburg is not the occasion: {hook}"
@@ -839,7 +845,7 @@ def run_checks(monkeypatch: Any, mixed: Any, fixtures: dict) -> list[dict]:
         queries = part_queries(run, topic)
         dumped = run.prepared.model_dump(mode="json") if run.prepared else {}
         why = None
-        if getattr(off.plan, "footage_parts", []):
+        if getattr(off.plan, "footage_parts", []) and not settings.creator_words_text_enabled:
             why = "switch off still finds the footage's parts"
         elif queries:
             why = f"switch off still searches parts: {queries}"

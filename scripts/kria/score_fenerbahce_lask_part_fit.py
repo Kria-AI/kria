@@ -40,7 +40,8 @@ Failure modes (written before the fix; each is a check below):
 5. The hook plays over clips a part's fact is not about: the hook names the occasion instead.
 6. The copy is Turkish, or English with "I": a part line in her voice is still refused.
 7. The reviewer rejects a part line: the topic's lines still render.
-8. Every part bare: the topic's lines still render and the hook is the occasion.
+8. Every part bare: the topic's lines still render. With creator words on the opening stays
+   bare; with it off the hook is the occasion.
 9. Two adjacent rows read the same (the hook and the first heading), or a part fact is placed
    twice.
 10. The narrow window: a fitting fact's clips are too short to read (the Konditorei photo,
@@ -920,6 +921,9 @@ def run_checks(
             "p2": "no_fit",
         }:
             why = f"the receipts do not say why every part is bare: {got}"
+        elif settings.creator_words_text_enabled:
+            if hook:
+                why = f"with creator words on, a hook is placed over the arrival: {hook}"
         elif not hook or hook[0]["facts"] != _OCCASION["evidence_ids"]:
             why = f"the hook is not the occasion: {hook}"
         elif not any(row["level"] != "hook" for row in view):

@@ -165,7 +165,7 @@ extension ReviewPlanTransport {
     func decideReviewApproval(threadID: UUID, approvalID: UUID, expectedThreadRevision: Int, expectedDraftRevision: Int, fingerprint: String, expectedOwner: String) async throws { throw APIError.unsupported }
 }
 
-protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, GeneratedMediaConsentClient, Sendable {
+protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, SavedMomentClient, IllustratedIntroClient, CutEffectClient, GeneratedMediaConsentClient, Sendable {
     func editorialTaste() async throws -> EditorialTasteProfile
     func saveEditorialTaste(_ body: EditorialTasteWrite) async throws -> EditorialTasteProfile
     func forgetEditorialTaste(revision: Int, eventID: String) async throws -> EditorialTasteProfile
@@ -363,6 +363,8 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func removeWaitingMessage(threadID: UUID, turnID: String, revision: Int) async throws -> TurnCancelled
     func approval(threadID: UUID, approvalID: UUID) async throws -> ApprovalSnapshot
     func retryApprovedRender(threadID: UUID, executionID: UUID, expectedRevision: Int) async throws -> RenderRetryAccepted
+    /// KRI-1862: Undo "I don’t want this plan". The same create card comes back; no model call.
+    func undoPlanHide(threadID: UUID, approvalID: UUID) async throws
     /// `speechCleanupAware` must always be sent `true` from this client build --
     /// it tells the server this decision understands the `speech_cleanup_*` 409
     /// codes and the `speech_cleanup` thread projection, so gating the decision
@@ -465,6 +467,7 @@ extension KriaAPIClient {
         try await decideApproval(threadID: threadID, approvalID: approvalID, decision: decision, expectedThreadRevision: expectedThreadRevision, expectedDraftRevision: expectedDraftRevision, fingerprint: fingerprint, speechCleanupAware: speechCleanupAware, speechCleanupAnalysisID: speechCleanupAnalysisID, speechCleanupChoice: speechCleanupChoice, outputOrientation: outputOrientation, landscapeFit: landscapeFit, automaticRepairAttempts: automaticRepairAttempts)
     }
     func retryApprovedRender(threadID: UUID, executionID: UUID, expectedRevision: Int) async throws -> RenderRetryAccepted { throw APIError.unsupported }
+    func undoPlanHide(threadID: UUID, approvalID: UUID) async throws { throw APIError.unsupported }
     /// Substitutes that only know the whole library: everything as the first page, nothing after it.
     func libraryPage(cursor: String?, limit: Int) async throws -> LibraryPage {
         LibraryPage(projects: cursor == nil ? try await library() : [], nextCursor: nil)
@@ -1174,6 +1177,13 @@ enum EditorCarouselMomentPatch: Equatable, Sendable {
     case replace([String: JSONValue])
 }
 
+/// The commit's `effect_groups` (KRI-1817): omitted = the server keeps its own, remove = JSON null, replace = the list.
+enum EditorEffectGroupsPatch: Equatable, Sendable {
+    case omitted
+    case remove
+    case replace([JSONValue])
+}
+
 /// The commit's `speaker_background` lane (KRI-1118): omitted = untouched, remove = JSON null, replace = the object.
 enum EditorSpeakerBackgroundPatch: Equatable, Sendable {
     case omitted
@@ -1213,6 +1223,8 @@ struct EditorCommitRequest: Codable, Sendable {
     var carouselMoment: EditorCarouselMomentPatch
     /// KRI-1118 Talk-to-camera background lane; needs client protocol 27.
     var speakerBackground: EditorSpeakerBackgroundPatch
+    /// KRI-1817: the edit's generated moments. Only a build that names `effectGroups` is heard.
+    var effectGroups: EditorEffectGroupsPatch = .omitted
     var title: String?
     var acceptedSuggestionIDs: [String]?
     var copilotReceiptIDs: [UUID]
@@ -1227,18 +1239,22 @@ struct EditorCommitRequest: Codable, Sendable {
         self.splitScreenSections = splitScreenSections; self.timelineSlots = timelineSlots; self.textElements = textElements; self.captionCues = captionCues; self.captionMeta = captionMeta; self.mix = mix; self.musicTrackID = musicTrackID; self.removeMusic = removeMusic; self.musicWindow = musicWindow; self.backgroundMusic = backgroundMusic; self.userSong = userSong; self.lyrics = lyrics; self.orientation = orientation; self.landscapeFit = landscapeFit; self.soundEffects = soundEffects; self.mediaOverlays = mediaOverlays; self.phoneTimedCards = phoneTimedCards; self.visualBlocks = visualBlocks; self.motionScenes = motionScenes; self.motionRuntimeHash = motionRuntimeHash; self.cameraEffects = cameraEffects; self.drawings = drawings; self.carouselMoment = carouselMoment; self.speakerBackground = speakerBackground; self.title = title; self.acceptedSuggestionIDs = acceptedSuggestionIDs; self.copilotReceiptIDs = copilotReceiptIDs; self.guidedRevision = guidedRevision; self.guidedRevisionNumber = guidedRevisionNumber; self.retryGuidedRevision = retryGuidedRevision; self.editorStateVersion = editorStateVersion; self.deletions = deletions; self.baseGeneration = baseGeneration
     }
 
-    private enum CodingKeys: String, CodingKey { case splitScreenSections = "split_screen_sections"; case timelineSlots = "timeline_slots"; case textElements = "text_elements"; case captionCues = "caption_cues"; case captionMeta = "caption_meta"; case mix; case musicTrackID = "music_track_id"; case removeMusic = "remove_music"; case musicWindow = "music_window"; case backgroundMusic = "background_music"; case userSong = "user_song"; case lyrics; case orientation; case landscapeFit = "landscape_fit"; case soundEffects = "sound_effects"; case mediaOverlays = "media_overlays"; case phoneTimedCards = "phone_timed_cards"; case visualBlocks = "visual_blocks"; case motionScenes = "motion_scenes"; case motionRuntimeHash = "motion_runtime_hash"; case cameraEffects = "camera_effects"; case drawings; case carouselMoment = "carousel_moment"; case speakerBackground = "speaker_background"; case title; case acceptedSuggestionIDs = "accepted_suggestion_ids"; case copilotReceiptIDs = "copilot_receipt_ids"; case guidedRevision = "guided_revision"; case guidedRevisionNumber = "guided_revision_number"; case retryGuidedRevision = "retry_guided_revision"; case editorStateVersion = "editor_state_version"; case deletions; case baseGeneration = "base_generation" }
+    private enum CodingKeys: String, CodingKey { case splitScreenSections = "split_screen_sections"; case timelineSlots = "timeline_slots"; case textElements = "text_elements"; case captionCues = "caption_cues"; case captionMeta = "caption_meta"; case mix; case musicTrackID = "music_track_id"; case removeMusic = "remove_music"; case musicWindow = "music_window"; case backgroundMusic = "background_music"; case userSong = "user_song"; case lyrics; case orientation; case landscapeFit = "landscape_fit"; case soundEffects = "sound_effects"; case mediaOverlays = "media_overlays"; case phoneTimedCards = "phone_timed_cards"; case visualBlocks = "visual_blocks"; case motionScenes = "motion_scenes"; case motionRuntimeHash = "motion_runtime_hash"; case cameraEffects = "camera_effects"; case drawings; case carouselMoment = "carousel_moment"; case speakerBackground = "speaker_background"; case effectGroups = "effect_groups"; case title; case acceptedSuggestionIDs = "accepted_suggestion_ids"; case copilotReceiptIDs = "copilot_receipt_ids"; case guidedRevision = "guided_revision"; case guidedRevisionNumber = "guided_revision_number"; case retryGuidedRevision = "retry_guided_revision"; case editorStateVersion = "editor_state_version"; case deletions; case baseGeneration = "base_generation" }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(splitScreenSections, forKey: .splitScreenSections); try c.encodeIfPresent(timelineSlots, forKey: .timelineSlots); try c.encodeIfPresent(textElements, forKey: .textElements); try c.encodeIfPresent(captionCues, forKey: .captionCues); try c.encodeIfPresent(captionMeta, forKey: .captionMeta); try c.encodeIfPresent(mix, forKey: .mix); try c.encodeIfPresent(musicTrackID, forKey: .musicTrackID); try c.encode(removeMusic, forKey: .removeMusic); try c.encodeIfPresent(musicWindow, forKey: .musicWindow); try c.encodeIfPresent(backgroundMusic, forKey: .backgroundMusic); try c.encodeIfPresent(userSong, forKey: .userSong); try c.encodeIfPresent(lyrics, forKey: .lyrics); try c.encodeIfPresent(orientation, forKey: .orientation); try c.encodeIfPresent(landscapeFit, forKey: .landscapeFit); try c.encodeIfPresent(soundEffects, forKey: .soundEffects); try c.encodeIfPresent(mediaOverlays, forKey: .mediaOverlays); try c.encodeIfPresent(phoneTimedCards, forKey: .phoneTimedCards); try c.encodeIfPresent(visualBlocks, forKey: .visualBlocks); try c.encodeIfPresent(motionScenes, forKey: .motionScenes); try c.encodeIfPresent(motionRuntimeHash, forKey: .motionRuntimeHash); try c.encodeIfPresent(cameraEffects, forKey: .cameraEffects); try c.encodeIfPresent(drawings, forKey: .drawings)
         switch carouselMoment { case .omitted: break; case .remove: try c.encodeNil(forKey: .carouselMoment); case let .replace(value): try c.encode(value, forKey: .carouselMoment) }
         switch speakerBackground { case .omitted: break; case .remove: try c.encodeNil(forKey: .speakerBackground); case let .replace(value): try c.encode(value, forKey: .speakerBackground) }
+        switch effectGroups { case .omitted: break; case .remove: try c.encodeNil(forKey: .effectGroups); case let .replace(value): try c.encode(value, forKey: .effectGroups) }
         try c.encodeIfPresent(title, forKey: .title)
         try c.encodeIfPresent(acceptedSuggestionIDs, forKey: .acceptedSuggestionIDs); if !copilotReceiptIDs.isEmpty { try c.encode(copilotReceiptIDs, forKey: .copilotReceiptIDs) }; try c.encodeIfPresent(guidedRevision, forKey: .guidedRevision); try c.encodeIfPresent(guidedRevisionNumber, forKey: .guidedRevisionNumber); if retryGuidedRevision { try c.encode(retryGuidedRevision, forKey: .retryGuidedRevision) }; try c.encodeIfPresent(editorStateVersion, forKey: .editorStateVersion); try c.encodeIfPresent(deletions, forKey: .deletions); try c.encode(baseGeneration, forKey: .baseGeneration)
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         splitScreenSections = try c.decodeIfPresent([JSONValue].self, forKey: .splitScreenSections); timelineSlots = try c.decodeIfPresent([JSONValue].self, forKey: .timelineSlots); textElements = try c.decodeIfPresent([JSONValue].self, forKey: .textElements); captionCues = try c.decodeIfPresent([JSONValue].self, forKey: .captionCues); captionMeta = try c.decodeIfPresent([String: JSONValue].self, forKey: .captionMeta); mix = try c.decodeIfPresent([String: JSONValue].self, forKey: .mix); musicTrackID = try c.decodeIfPresent(String.self, forKey: .musicTrackID); removeMusic = try c.decodeIfPresent(Bool.self, forKey: .removeMusic) ?? false; musicWindow = try c.decodeIfPresent(EditorCommitMusicWindow.self, forKey: .musicWindow); backgroundMusic = try c.decodeIfPresent(EditorCommitBackgroundMusic.self, forKey: .backgroundMusic); userSong = try c.decodeIfPresent(EditorCommitUserSong.self, forKey: .userSong); lyrics = try c.decodeIfPresent(EditorCommitLyrics.self, forKey: .lyrics); orientation = try c.decodeIfPresent(String.self, forKey: .orientation); landscapeFit = try c.decodeIfPresent(String.self, forKey: .landscapeFit); soundEffects = try c.decodeIfPresent([JSONValue].self, forKey: .soundEffects); mediaOverlays = try c.decodeIfPresent([JSONValue].self, forKey: .mediaOverlays); phoneTimedCards = try c.decodeIfPresent([JSONValue].self, forKey: .phoneTimedCards); visualBlocks = try c.decodeIfPresent([JSONValue].self, forKey: .visualBlocks); motionScenes = try c.decodeIfPresent([JSONValue].self, forKey: .motionScenes); motionRuntimeHash = try c.decodeIfPresent(String.self, forKey: .motionRuntimeHash); cameraEffects = try c.decodeIfPresent([JSONValue].self, forKey: .cameraEffects); drawings = try c.decodeIfPresent([JSONValue].self, forKey: .drawings); if !c.contains(.carouselMoment) { carouselMoment = .omitted } else if try c.decodeNil(forKey: .carouselMoment) { carouselMoment = .remove } else { carouselMoment = .replace(try c.decode([String: JSONValue].self, forKey: .carouselMoment)) }; if !c.contains(.speakerBackground) { speakerBackground = .omitted } else if try c.decodeNil(forKey: .speakerBackground) { speakerBackground = .remove } else { speakerBackground = .replace(try c.decode([String: JSONValue].self, forKey: .speakerBackground)) }; title = try c.decodeIfPresent(String.self, forKey: .title); acceptedSuggestionIDs = try c.decodeIfPresent([String].self, forKey: .acceptedSuggestionIDs); copilotReceiptIDs = try c.decodeIfPresent([UUID].self, forKey: .copilotReceiptIDs) ?? []; guidedRevision = try c.decodeIfPresent([String: JSONValue].self, forKey: .guidedRevision); guidedRevisionNumber = try c.decodeIfPresent(Int.self, forKey: .guidedRevisionNumber); retryGuidedRevision = try c.decodeIfPresent(Bool.self, forKey: .retryGuidedRevision) ?? false; editorStateVersion = try c.decodeIfPresent(Int.self, forKey: .editorStateVersion); deletions = try c.decodeIfPresent([EditorDeletion].self, forKey: .deletions); baseGeneration = try c.decodeIfPresent(String.self, forKey: .baseGeneration) ?? ""
+        if !c.contains(.effectGroups) { effectGroups = .omitted }
+        else if try c.decodeNil(forKey: .effectGroups) { effectGroups = .remove }
+        else { effectGroups = .replace(try c.decode([JSONValue].self, forKey: .effectGroups)) }
     }
 }
 
@@ -1560,7 +1576,9 @@ enum KriaClientProtocolContract {
     /// happened in each part of the day (a build that also names `storyContext`).
     /// 78 (KRI-1822): makes, chooses and undoes clips over her words in the chat and the editor (a build that also names
     /// `generatedCutaways`).
-    static let version = 79
+    /// 80 (KRI-1828): draws the colours of one clip (`grade`, the `clipGrade` capability).
+    /// 81 (KRI-1955): draws every caption of a Talking sentence at one size (a build that also names `captionSentenceSize`).
+    static let version = 81
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1569,11 +1587,17 @@ enum KriaClientProtocolContract {
     /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
     /// may place a scene as its own part of the video.
     /// `captionPieces` (KRI-1778): this editor previews Talking captions in one-row pieces, so the server saves them so too.
+    /// `captionSentenceSize` (KRI-1955): this editor draws every caption of a Talking sentence at one size, set by its longest
+    /// word, so the server saves them so too.
     /// `storyContext` (KRI-1816) is the chat card that answers a question row by row, not a renderer.
     /// `generatedCutaways` (KRI-1822) is the "Make clip" card and the editor's list of versions, not a renderer.
+    /// `punchlineClips` (KRI-1826) is the chat's joke idea to approve and the clip's cue sound in the editor.
+    /// `sceneClips` (KRI-1741): this editor plays a generated scene as a clip of a Montage and locks it, and the chat can ask
+    /// for one. The server offers it only to a build at `scene_clips_min_client_protocol`.
+    /// `effectGroups` (KRI-1817): this editor keeps the generated moments it reads and sends them back with every Save.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
                                      "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces",
-                                     "storyContext", "generatedCutaways"]
+                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups", "punchlineClips", "captionSentenceSize"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -1817,6 +1841,9 @@ struct KriaAPI: KriaAPIClient {
         let payload: [String: JSONValue] = try await request(path: "creation-threads/\(threadID.uuidString)/overlay-sets" + path, method: "POST", bodyData: JSONEncoder().encode(body ?? [:]), decode: [String: JSONValue].self, timeoutInterval: timeout)
         guard let set = OverlaySet.parse(payload) else { throw APIError.invalidResponse }
         return set
+    }
+    func openSceneSet(threadID: UUID, setID: String) async throws -> SceneSet {
+        try await sceneSetRequest(threadID: threadID, path: "", body: JSONEncoder().encode(["set_id": setID]))
     }
     func pickScenes(threadID: UUID, setID: String, body: ScenePickBody) async throws -> SceneSet {
         try await sceneSetRequest(threadID: threadID, path: "/\(setID)/pick", body: JSONEncoder().encode(body))
@@ -2139,6 +2166,9 @@ struct KriaAPI: KriaAPIClient {
         try await request(path: "creation-threads/\(threadID.uuidString)/turns/\(turnID)/cancel-render", method: "POST", bodyData: try JSONEncoder().encode(CancelRenderRequest(expectedThreadRevision: revision)), decode: TurnCancelled.self)
     }
     func approval(threadID: UUID, approvalID: UUID) async throws -> ApprovalSnapshot { try await request(path: "creation-threads/\(threadID.uuidString)/approvals/\(approvalID.uuidString)", method: "GET", bodyData: nil, decode: ApprovalSnapshot.self) }
+    func undoPlanHide(threadID: UUID, approvalID: UUID) async throws {
+        _ = try await request(path: "creation-threads/\(threadID.uuidString)/hidden-plans/\(approvalID.uuidString)/undo", method: "POST", bodyData: Data("{}".utf8), decode: ApprovalResponse.self)
+    }
     func retryApprovedRender(threadID: UUID, executionID: UUID, expectedRevision: Int) async throws -> RenderRetryAccepted {
         try await request(path: "creation-threads/\(threadID.uuidString)/render-retries", method: "POST",
             bodyData: JSONSerialization.data(withJSONObject: ["execution_id": executionID.uuidString,
@@ -2533,6 +2563,8 @@ enum EditorSaveError: Error, LocalizedError, Equatable, Sendable {
     /// A readable sentence the server wrote for this refusal ("Video media is still being
     /// analyzed. Try again when its duration is ready."). Shown instead of the generic line.
     case serverMessage(String)
+    /// KRI-1817: the server does not take the edit's generated moments as they were sent.
+    case effectGroups(code: String)
     case rejected
 
     var errorDescription: String? {
@@ -2557,6 +2589,8 @@ enum EditorSaveError: Error, LocalizedError, Equatable, Sendable {
             Self.timelineCopy[code] ?? String(localized: "This save was rejected. Your edits are still here.")
         case .serverMessage(let message):
             message
+        case .effectGroups:
+            String(localized: "A generated moment in this video couldn’t be saved, so its latest saved version is back. Your other edits are still here. Save again.")
         case .rejected:
             String(localized: "This save was rejected. Your edits are still here.")
         }
@@ -2647,6 +2681,9 @@ enum EditorSaveError: Error, LocalizedError, Equatable, Sendable {
         ]
     }()
 
+    var refusesEffectGroups: Bool { if case .effectGroups = self { true } else { false } }
+    static let effectGroupCodes: Set<String> = ["effect_group_invalid", "effect_group_version", "effect_group_foreign_media"]
+
     private static func talkingRangeSaveCopy(_ code: String) -> String {
         String(localized: "\(NativePhoneTalkingSource.rangeClosedCopy(reason: code)) Your edits are still here.")
     }
@@ -2678,6 +2715,7 @@ enum EditorSaveError: Error, LocalizedError, Equatable, Sendable {
         case .userSongWindowOutOfRange: "user_song_window_out_of_range"
         case .timeline(let code): code
         case .serverMessage: "server_message"
+        case .effectGroups(let code): code
         case .rejected: "unknown"
         }
     }
@@ -2691,6 +2729,7 @@ enum EditorSaveError: Error, LocalizedError, Equatable, Sendable {
         case .code("user_song_unavailable", let reason): return .userSongUnavailable(reason: reason)
         case .code("user_song_lipsync_locked", _): return .userSongLipsyncLocked
         case .code("user_song_window_out_of_range", let reason): return .userSongWindowOutOfRange(reason: reason)
+        case .code(let code, _) where Self.effectGroupCodes.contains(code): return .effectGroups(code: code)
         case .code(let code, _) where Self.timelineCopy[code] != nil: return .timeline(code: code)
         case .code(let message, _) where Self.isReadableServerMessage(message):
             let sentence = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3385,7 +3424,7 @@ extension DraftSnapshot {
                 document["editor_payload"] = .object(payload)
             }
             document["editor_capabilities"] = authoritativeVariant["editor_capabilities"]
-            return decodedEditorDraft(projectID: projectID, document: document)
+            return decodedEditorDraft(projectID: projectID, document: Self.namingPhoneTalking(document, variant: authoritativeVariant))
         }
         var document = snapshot
         if let authoritativeVariant {
@@ -3433,6 +3472,8 @@ extension DraftSnapshot {
             if !isIntentionalEmpty, authoritativeVariant["speaker_background"] == nil {
                 sections["speaker_background"] = nil
             }
+            // KRI-1817: the saved video's own moments. The draft's are staged on top (`stagedChatEdit`).
+            if !isIntentionalEmpty { sections[Self.effectGroupsKey] = authoritativeVariant[Self.effectGroupsKey] }
             if !isIntentionalEmpty, sections["music_window"] == nil, let start = authoritativeVariant["music_preview_start_s"] {
                 sections["music_window"] = .object(["start_s": start, "alignment": .string("preserve_cuts")])
             }
@@ -3511,9 +3552,20 @@ extension DraftSnapshot {
             if let capabilities = authoritativeVariant["editor_capabilities"] {
                 document["editor_capabilities"] = capabilities
             }
+            document = Self.namingPhoneTalking(document, variant: authoritativeVariant)
         }
 
         return decodedEditorDraft(projectID: projectID, document: document)
+    }
+
+    /// A phone Talking video names itself only on the rendered variant (`resolved_archetype`), and an unnamed draft counts
+    /// as a montage. The preview splits long captions by this name, as the server's render does, so the draft has to say it
+    /// (KRI-1844 phone test: a caption the finished video shows in two pieces stood on one row in the Editor).
+    private static func namingPhoneTalking(_ document: [String: JSONValue], variant: [String: JSONValue]) -> [String: JSONValue] {
+        guard variant["render_destination"]?.stringValue == "device", variant["resolved_archetype"]?.stringValue == "subtitled" else { return document }
+        var document = document
+        document["edit_format"] = .string("subtitled")
+        return document
     }
 
     private func decodedEditorDraft(projectID: UUID, document: [String: JSONValue]) -> EditorDraft {
@@ -3599,6 +3651,36 @@ extension DraftSnapshot {
     /// The flat `user_song` key: the Save's `EditorCommitUserSong` section (`volume`, `window_start_s`,
     /// `window_end_s`, `removed`), relative to the saved song like the editor's own song edits.
     private static let userSongKey = "user_song"
+
+    static let effectGroupsKey = "effect_groups"
+
+    /// KRI-1817: the generated moments this head holds, nil when it does not say (the saved video's then stand). The
+    /// server's `effect_groups.payload_groups`.
+    var effectGroups: [JSONValue]? {
+        guard let payload = Self.object(snapshot["editor_payload"]) else { return nil }
+        if let sections = Self.object(payload["sections"]) { return Self.array(sections[Self.effectGroupsKey]) }
+        return payload[Self.effectGroupsKey].map { Self.array($0) }
+    }
+
+    /// This head's snapshot with `groups` as its generated moments.
+    func snapshot(withEffectGroups groups: [JSONValue]) -> [String: JSONValue] { snapshot(with: [Self.effectGroupsKey: .array(groups)]) }
+
+    /// This head's snapshot with these lanes. A flat copy of a lane is read before `sections`, so it changes too.
+    func snapshot(with lanes: [String: JSONValue]) -> [String: JSONValue] {
+        var next = snapshot
+        var payload = Self.object(snapshot["editor_payload"]) ?? [:]
+        if var sections = Self.object(payload["sections"]) {
+            for (key, value) in lanes {
+                sections[key] = value
+                if payload[key] != nil { payload[key] = value }
+            }
+            payload["sections"] = .object(sections)
+        } else {
+            payload.merge(lanes) { $1 }
+        }
+        next["editor_payload"] = .object(payload)
+        return next
+    }
 
     /// The draft's song edit, nil when it holds none or a field is unreadable. Empty when the section
     /// is the saved song (`removed: false`, no field set), as a chat undo of `set_user_song` writes it.
@@ -3689,7 +3771,11 @@ extension DraftSnapshot {
                 let rows = draftValue("timeline_slots") ?? baseSections["timeline_slots"]
                 if let merged = Self.mergedTimeline(draft: Self.array(rows), base: Self.array(baseSections["timeline_slots"]), authoritative: authoritative) {
                     candidate["timeline_slots"] = .array(merged)
-                } else if !authoritative { continue }
+                } else if !authoritative {
+                    // KRI-1848: rows equal to the saved ones put the clips back, like any other lane at its saved value.
+                    if !Self.array(rows).isEmpty { restored.insert(.timeline) }
+                    continue
+                }
                 if let explicitSections { candidate["split_screen_sections"] = explicitSections }
             } else {
                 for key in lane.sectionKeys {
@@ -3697,7 +3783,7 @@ extension DraftSnapshot {
                     // the previous track's window creates an unrepresentable
                     // selected state when a later rebase validates typed output.
                     if removesMusic { candidate[key] = .null }
-                    else if let value = draftValue(key) { candidate[key] = value }
+                    else if let value = draftValue(key) { candidate[key] = key == "caption_meta" ? Self.mergedCaptionMeta(value, over: baseSections) : value }
                 }
             }
             let differs = lane.sectionKeys.contains { Self.strippingNulls(candidate[$0]) != Self.strippingNulls(saved($0)) }
@@ -3709,9 +3795,33 @@ extension DraftSnapshot {
         if let song = Self.stagedUserSong(draftPayload[Self.userSongKey]) {
             if song.isEmpty { restored.insert(.userSong) } else { userSong = song; changed.insert(.userSong) }
         }
+        // `sections` is the whole edit, so its groups win over a flat copy and none there means none.
+        if let groups = effectGroups {
+            let key = Self.effectGroupsKey
+            if Self.strippingNulls(.array(groups)) != Self.strippingNulls(baseSections[key] ?? .array([])) {
+                sections[key] = .array(groups); changed.insert(.effectGroups)
+            } else if !groups.isEmpty { restored.insert(.effectGroups) }
+        }
         payload["sections"] = .object(sections)
         var next = base; next["editor_payload"] = .object(payload)
         return (changed, restored.subtracting(changed), next, userSong)
+    }
+
+    /// The chat's `caption_meta` holds only what it changed, and the server lays it over the saved look key by key when it
+    /// saves. Staged as it came, a new height alone would drop the saved width, colours and alignment from the Editor.
+    /// A lane-wide height (`y_frac`) also moves the height inside the saved look, which the editor and the server read
+    /// first, as `caption_y_fields` does on the server (KRI-1008).
+    private static func mergedCaptionMeta(_ draft: JSONValue, over sections: [String: JSONValue]) -> JSONValue {
+        guard let edit = object(draft) else { return draft }
+        let saved = object(sections["caption_meta"]) ?? [:]
+        var merged = saved.merging(edit) { $1 }
+        let savedLook = object(saved["appearance"] ?? sections["caption_editor_style"]) ?? [:]
+        var look = object(edit["appearance"])
+        if look?["position_y_frac"] == nil, savedLook["position_y_frac"] != nil, let y = edit["y_frac"], y.numberValue != nil {
+            look = (look ?? [:]).merging(["position_y_frac": y]) { $1 }
+        }
+        if let look { merged["appearance"] = .object(savedLook.merging(look) { $1 }) }
+        return .object(merged)
     }
 
     /// Merge chat `TimelineSlotEdit` rows (wire shape) onto the editor's richer
@@ -3743,9 +3853,10 @@ extension DraftSnapshot {
             // KRI-773: a draft clip that matches no saved clip is a new placement. An id it carries
             // (chat minted `cs-<state>-<n>` ids before #1698, and they live on in stored drafts) was
             // never a real slot; keeping it made every Save fail 409 TIMELINE_STALE, and "Reload and
-            // keep my edits" re-applied the same timeline.
+            // keep my edits" re-applied the same timeline. A generated scene's id is one the server wrote and knows
+            // (KRI-1741): without it the scene is an ordinary clip here and in the Save.
             if matched == nil, slot["removed"] != .bool(true),
-               let id = slot["slot_id"]?.stringValue, UUID(uuidString: id) == nil { slot.removeValue(forKey: "slot_id") }
+               let id = slot["slot_id"]?.stringValue, UUID(uuidString: id) == nil, !EditorTimelineSlot.isSceneClip(id: id) { slot.removeValue(forKey: "slot_id") }
             merged.append(slot)
         }
         if !authoritative { merged.append(contentsOf: unmatched) }

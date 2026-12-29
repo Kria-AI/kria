@@ -423,6 +423,205 @@ import XCTest
         XCTAssertFalse(CutawayRow.announcesAdded(from: true, to: false), "taken out")
         XCTAssertFalse(CutawayRow.announcesAdded(from: nil, to: false))
     }
+
+    // MARK: Joke clips (KRI-1826; rows P1 to P8 of the failure list)
+
+    private static let ideaID = "2f0b7a52-6c0e-4c53-9d0b-0f3c1b9a7e11"
+    private static let jokeOffer = CutawayOffer(itemID: "item", offerID: ideaID, cutawayID: id, quote: "I scored 12 goals", saidAt: 9.8,
+                                                sequence: 4, ideaID: ideaID)
+
+    private static func idea(_ status: String, object: String = "Grass brain", ideaID: String = ideaID, clip: String = id) -> JokeIdea {
+        let body: [String: Any] = ["idea_id": ideaID, "cutaway_id": clip, "quote": "I scored 12 goals", "said_at_s": 9.8, "object": object, "action": "wobbles on a football", "status": status]
+        return try! JSONDecoder().decode(JokeIdea.self, from: JSONSerialization.data(withJSONObject: body))
+    }
+
+    private static func joke(active: Bool = true, reason: String? = nil, cue: String? = nil) -> Cutaway {
+        let body: [String: Any] = [
+            "cutaway_id": id, "quote": "I scored 12 goals", "pending": false, "needs_review": false,
+            "active_take_id": active ? first as Any : NSNull(), "card_id": active ? "card-1" as Any : NSNull(),
+            "start_s": active ? 8.8 as Any : NSNull(), "end_s": active ? 10.8 as Any : NSNull(), "undo_change_id": NSNull(),
+            "takes": [take(first, "ready")],
+            "punchline": ["idea_id": ideaID, "object": "Grass brain", "action": "wobbles on a football", "shows": active ? "clip" : "speaker",
+                          "reason": reason as Any? ?? NSNull(), "cue_id": cue == nil ? NSNull() : "cue-1" as Any,
+                          "cue_sound_effect_id": cue as Any? ?? NSNull()] as [String: Any],
+        ]
+        return try! JSONDecoder().decode(Cutaway.self, from: JSONSerialization.data(withJSONObject: body))
+    }
+
+    func testP1P2AnIdeaHasNoPriceUntilOneYesAndItsClipIsMadeFromTheIdea() async {
+        let client = FakeCutawayClient(quotes: [Self.quote()], makes: [.success(Self.joke())], ideas: [[Self.idea("proposed")]],
+                                       ideaAnswers: [.success(Self.idea("approved"))])
+        let clips = rig(client)
+        clips.offer(Self.jokeOffer)
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["ideas"], "no price is asked for an idea she has not approved")
+        XCTAssertNil(clips.problem(Self.id))
+        clips.answer(Self.id, .approve)
+        clips.answer(Self.id, .approve)
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["ideas", "approve", "quote idea \(Self.ideaID)"])
+        clips.make(Self.id)
+        await clips.waitForIdle()
+        XCTAssertEqual(Array(client.calls.dropFirst(3)).first, "make idea \(Self.ideaID) \(Self.digest)")
+        XCTAssertEqual(clips.cutaway(Self.id), Self.joke())
+    }
+
+    func testP3HerOwnWordsDropThePriceUntilSheSaysYesAgain() async {
+        let client = FakeCutawayClient(quotes: [Self.quote()], ideas: [[Self.idea("approved")]],
+                                       ideaAnswers: [.success(Self.idea("proposed", object: "Cloud brain"))])
+        let clips = rig(client)
+        clips.offer(Self.jokeOffer)
+        await clips.waitForIdle()
+        XCTAssertNotNil(clips.quote(Self.id), "P5: a relaunch asks for no second yes")
+        clips.answer(Self.id, .words(object: "Cloud brain", action: "wobbles on a football"))
+        await clips.waitForIdle()
+        XCTAssertNil(clips.quote(Self.id))
+        XCTAssertEqual(clips.joke(Self.id)?.object, "Cloud brain")
+        clips.make(Self.id)
+        await clips.waitForIdle()
+        XCTAssertFalse(client.calls.contains { $0.hasPrefix("make") })
+    }
+
+    func testP4AnIdeaThatIsGoneSaysSoAndSpinsNoMore() async {
+        let clips = rig(FakeCutawayClient(ideas: [[]]))
+        clips.offer(Self.jokeOffer)
+        await clips.waitForIdle()
+        XCTAssertNotNil(clips.problem(Self.id))
+        XCTAssertNil(clips.step(Self.id))
+    }
+
+    func testP6TheCueSoundChangesNoVersion() async {
+        let client = FakeCutawayClient(lists: [[Self.joke()]], moves: [.success(Self.joke(cue: "fx-pop")), .success(Self.joke())])
+        let clips = rig(client)
+        await clips.load()
+        clips.setCue(Self.id, sound: "fx-pop")
+        await clips.waitForIdle()
+        XCTAssertEqual(clips.cutaway(Self.id)?.joke?.cueSoundID, "fx-pop")
+        XCTAssertEqual(clips.cutaway(Self.id)?.takes, Self.joke().takes)
+        clips.setCue(Self.id, sound: nil)
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls.filter { $0.hasPrefix("cue") }, ["cue fx-pop", "cue none"])
+        XCTAssertNil(clips.cutaway(Self.id)?.joke?.cueID)
+        clips.setCue(Self.id, sound: "fx-pop", settle: { false })
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls.filter { $0.hasPrefix("cue") }.count, 2, "an edit that could not be saved is not written over")
+    }
+
+    func testP7TheReasonIsSaidOnlyWhileTheSpeakerShows() {
+        for reason in ["idea_rejected", "words_changed", "too_short", "place_taken", "a_future_code"] {
+            XCTAssertNotNil(Self.joke(active: false, reason: reason).speakerReason, reason)
+        }
+        XCTAssertNil(Self.joke(reason: "too_short").speakerReason)
+        XCTAssertNil(Self.placed.speakerReason)
+        XCTAssertNil(Self.placed.joke, "P8: an ordinary clip is no joke")
+    }
+
+    func testP8OnlyAWholeIdeaEventIsDrawn() throws {
+        func event(_ change: (inout [String: Any]) -> Void = { _ in }) throws -> ThreadEvent {
+            var payload: [String: Any] = ["v": 1, "item_id": "item", "idea_id": Self.ideaID, "cutaway_id": Self.id,
+                                          "quote": "I scored 12 goals", "said_at_s": 9.8]
+            change(&payload)
+            let body: [String: Any] = ["id": "event-4", "sequence": 4, "revision": 4, "role": "assistant", "event_type": "cutaway_idea",
+                                       "content": NSNull(), "payload": payload, "created_at": "2026-12-19T10:44:54Z"]
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode(ThreadEvent.self, from: JSONSerialization.data(withJSONObject: body))
+        }
+        XCTAssertEqual(CutawayOffer.offers(in: [try event()], itemID: "item"), [Self.jokeOffer])
+        XCTAssertTrue(CutawayOffer.offers(in: [try event { $0["idea_id"] = nil }], itemID: "item").isEmpty)
+    }
+
+    // MARK: The "Joke clips" page (rows P11 to P17)
+
+    private static let words = JokeRequest(quote: "I scored 12 goals")
+    private static let secondIdea = idea("proposed", object: "Tiny goalkeeper", ideaID: "idea-2", clip: "clip-2")
+
+    func testP11NoIdeasAreKnownUntilTheServerListsThem() async {
+        let old = rig(FakeCutawayClient())
+        await old.loadJokes()
+        XCTAssertNil(old.jokeIdeas, "a server without the route")
+        let clips = rig(FakeCutawayClient(ideas: [[]]))
+        XCTAssertNil(clips.jokeIdeas)
+        await clips.loadJokes()
+        XCTAssertEqual(clips.jokeIdeas, [])
+    }
+
+    func testP12TwoTapsAskOnceAndTheIdeaIsOnTopOfTheList() async {
+        let client = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.success(Self.secondIdea)])
+        let clips = rig(client)
+        await clips.loadJokes()
+        var added = 0
+        clips.askForJoke(Self.words, added: { added += 1 })
+        clips.askForJoke(Self.words, added: { added += 1 })
+        XCTAssertEqual(clips.step(CutawayCoordinator.jokeForm), .asking)
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["ideas", "ask I scored 12 goals"])
+        XCTAssertEqual(added, 1)
+        XCTAssertEqual(clips.jokeIdeas?.map(\.id), ["idea-2", Self.ideaID])
+        XCTAssertEqual(clips.offer(for: Self.idea("approved")).ideaID, Self.ideaID)
+    }
+
+    func testP12ALostAnswerToHerOwnIdeaIsLookedUpAndNeverSentAgain() async {
+        let own = JokeRequest(quote: "I scored 12 goals", own: .init(object: "Tiny goalkeeper", action: "wobbles on a football"))
+        let kept = FakeCutawayClient(ideas: [[Self.idea("approved")], [Self.idea("approved"), Self.secondIdea]], asks: [.failure(APIError.offline)])
+        let clips = rig(kept)
+        await clips.loadJokes()
+        var added = 0
+        clips.askForJoke(own, added: { added += 1 })
+        await clips.waitForIdle()
+        XCTAssertEqual(kept.calls, ["ideas", "ask I scored 12 goals: Tiny goalkeeper, wobbles on a football", "ideas"])
+        XCTAssertEqual(added, 1)
+        XCTAssertNil(clips.problem(CutawayCoordinator.jokeForm))
+
+        let lost = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.failure(APIError.offline)])
+        let without = rig(lost)
+        await without.loadJokes()
+        without.askForJoke(own, added: { added += 1 })
+        await without.waitForIdle()
+        XCTAssertEqual(added, 1, "the form keeps her words")
+        XCTAssertNotNil(without.problem(CutawayCoordinator.jokeForm))
+    }
+
+    func testP13WordsWithAnOpenIdeaGetAnotherOneBesideIt() async {
+        let client = FakeCutawayClient(ideas: [[Self.idea("approved")]], asks: [.success(Self.idea("approved")), .success(Self.secondIdea)])
+        let clips = rig(client)
+        await clips.loadJokes()
+        clips.askForJoke(Self.words)
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["ideas", "ask I scored 12 goals", "ask I scored 12 goals another"])
+        XCTAssertEqual(clips.jokeIdeas?.map(\.id), ["idea-2", Self.ideaID])
+        XCTAssertEqual(clips.joke(Self.id)?.status, .approved)
+    }
+
+    func testP14P15ARefusalSaysWhyAndAnEditThatCannotBeSavedAsksForNothing() async {
+        let client = FakeCutawayClient(ideas: [[]], asks: [.failure(CutawayProblem.refused(code: "quote_not_found", message: "Not said."))])
+        let clips = rig(client)
+        await clips.loadJokes()
+        var added = 0
+        clips.askForJoke(Self.words, added: { added += 1 })
+        await clips.waitForIdle()
+        XCTAssertEqual(clips.problem(CutawayCoordinator.jokeForm), "Not said.")
+        clips.askForJoke(Self.words, settle: { client.record("save"); return false }, added: { added += 1 })
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["ideas", "ask I scored 12 goals", "save"])
+        XCTAssertNotNil(clips.problem(CutawayCoordinator.jokeForm))
+        XCTAssertEqual(added, 0)
+    }
+
+    func testP17HerAnswerStaysWhenAnOlderListArrivesAfterIt() async {
+        let client = FakeCutawayClient(ideas: [[Self.idea("proposed")], [Self.idea("proposed")], [Self.idea("approved")]],
+                                       ideaAnswers: [.success(Self.idea("approved"))])
+        let clips = rig(client)
+        await clips.loadJokes()
+        client.whileReadingIdeas = { @MainActor in
+            clips.answer(Self.id, .approve)
+            for _ in 0..<1_000 where clips.joke(Self.id)?.status != .approved { await Task.yield() }
+        }
+        await clips.loadJokes()
+        await clips.waitForIdle()
+        XCTAssertEqual(clips.joke(Self.id)?.status, .approved)
+        XCTAssertEqual(client.calls, ["ideas", "ideas", "approve", "ideas"], "the list that crossed her answer is read again")
+    }
 }
 
 private final class CutawaySentBodies: @unchecked Sendable {
@@ -436,12 +635,17 @@ private final class CutawaySentBodies: @unchecked Sendable {
 final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [String] = []
+    private var ideas: [[JokeIdea]], ideaAnswers: [Result<JokeIdea, Error>], asks: [Result<JokeIdea, Error>]
+    /// Runs once, after the next read of the ideas has its answer and before it arrives.
+    var whileReadingIdeas: (@Sendable () async -> Void)?
     private var lists: [[Cutaway]], quoteFailures: [Error], quotes: [CutawayQuote]
     private var makes: [Result<Cutaway, Error>], moves: [Result<Cutaway, Error>], polls: [Cutaway], pollFailures: Int
     private let pollError: Error
 
     init(lists: [[Cutaway]] = [], quoteFailures: [Error] = [], quotes: [CutawayQuote] = [], makes: [Result<Cutaway, Error>] = [],
-         moves: [Result<Cutaway, Error>] = [], polls: [Cutaway] = [], pollFailures: Int = 0, pollError: Error = APIError.offline) {
+         moves: [Result<Cutaway, Error>] = [], polls: [Cutaway] = [], pollFailures: Int = 0, pollError: Error = APIError.offline,
+         ideas: [[JokeIdea]] = [], ideaAnswers: [Result<JokeIdea, Error>] = [], asks: [Result<JokeIdea, Error>] = []) {
+        (self.ideas, self.ideaAnswers, self.asks) = (ideas, ideaAnswers, asks)
         (self.lists, self.quoteFailures, self.quotes, self.makes) = (lists, quoteFailures, quotes, makes)
         (self.moves, self.polls, self.pollFailures, self.pollError) = (moves, polls, pollFailures, pollError)
     }
@@ -460,11 +664,37 @@ final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
         switch ask {
         case .words(_, let saidAt): record("quote words \(saidAt)")
         case .cutaway(let id): record("quote \(id)")
+        case .joke(let ideaID): record("quote idea \(ideaID)")
         }
         return try lock.withLock {
             if !quoteFailures.isEmpty { throw quoteFailures.removeFirst() }
             return try next(&quotes)
         }
+    }
+    func jokeIdeas(itemID: String) async throws -> [JokeIdea] {
+        record("ideas")
+        let answer = try lock.withLock { try next(&ideas) }
+        if let whileReadingIdeas {
+            self.whileReadingIdeas = nil
+            await whileReadingIdeas()
+        }
+        return answer
+    }
+    func askForJoke(itemID: String, _ request: JokeRequest) async throws -> JokeIdea {
+        record("ask \(request.quote)" + (request.own.map { ": \($0.object), \($0.action)" } ?? "") + (request.another ? " another" : ""))
+        return try lock.withLock { try next(&asks).get() }
+    }
+    func changeJoke(itemID: String, ideaID: String, _ change: JokeChange) async throws -> JokeIdea {
+        record("\(change)")
+        return try lock.withLock { try next(&ideaAnswers).get() }
+    }
+    func makeJoke(itemID: String, ideaID: String, _ quote: CutawayQuote) async throws -> Cutaway {
+        record("make idea \(ideaID) \(quote.digest)")
+        return try lock.withLock { try next(&makes).get() }
+    }
+    func setJokeCue(itemID: String, cutawayID: String, soundID: String?) async throws -> Cutaway {
+        record("cue \(soundID ?? "none")")
+        return try lock.withLock { try next(&moves).get() }
     }
     func makeCutaway(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway {
         record("make \(quote.digest)")

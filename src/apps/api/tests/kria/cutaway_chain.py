@@ -235,11 +235,17 @@ class Cutaways:
             return [tuple(row) for row in rows]
 
 
-def start(monkeypatch, clip: bytes | None = None, *, keep: Any = KEEP) -> Cutaways:  # noqa: ANN001
+def start(
+    monkeypatch: Any,
+    clip: bytes | None = None,
+    *,
+    keep: Any = KEEP,
+    sentences: list[tuple[float, float, str]] = chain.SENTENCES,
+) -> Cutaways:
     """A finished Talking edit with a pause cut, and an account that may make clips."""
-    edit = chain.seed(monkeypatch)
+    edit = chain.seed(monkeypatch, sentences)
     if keep:
-        chain.pin_cut(edit, keep)
+        chain.pin_cut(edit, keep, sentences)
     run_id = f"cutaways:{uuid.uuid4()}"
     for key, value in {
         "generated_cutaways_enabled": True,
@@ -279,6 +285,8 @@ def finish(world: Cutaways) -> None:
             ("ai_cost_reservations", "test_run_id", world.run_id),
         ):
             connection.execute(text(f"DELETE FROM {table} WHERE {column} = :v"), {"v": value})
+        if sound_id := getattr(world, "sound_id", ""):
+            connection.execute(text("DELETE FROM sound_effects WHERE id = :v"), {"v": sound_id})
     scene_backend.register_backend(None)
     clear_request_context()
 
@@ -290,3 +298,197 @@ def make_it_a_voiceover(
 
     voiceover.allow_voiceover(monkeypatch)
     voiceover._pin(world.edit, sentences=sentences)
+
+
+@dataclass
+class Jokes(Cutaways):
+    """The same edit in Turkish on a build that shows joke ideas (KRI-1826), with a Save that is
+    kept, so the edit can be reopened."""
+
+    sound_id: str = ""
+    idea_id: str = ""
+    ideas_written: int = 0
+    sentences: list[tuple[float, float, str]] = field(default_factory=list)
+
+    def approved_offer(self, quote: str = TURKISH_QUOTE) -> dict[str, Any]:
+        self.idea_id = self.ok("/ideas", {"quote": quote})["idea_id"]
+        self.ok(f"/ideas/{self.idea_id}/approve")
+        return self.ok("/quote", {"idea_id": self.idea_id})
+
+    def make_joke(self, quote: str = TURKISH_QUOTE) -> dict[str, Any]:
+        """Idea, approval, clip, up to the card in the draft."""
+        offer = self.approved_offer(quote)
+        card = self.ok("", {"idea_id": self.idea_id, "digest": offer["digest"]})
+        self.work()
+        return self.ok(f"/{card['cutaway_id']}/poll")
+
+    def add_cue(self, card: dict[str, Any]) -> dict[str, Any]:
+        return self.ok(f"/{card['cutaway_id']}/cue", {"sound_effect_id": self.sound_id})
+
+    def cut(self, keep: list[tuple[float, float]]) -> None:
+        """What a new cleanup cut leaves on the same project."""
+        chain.pin_cut(self.edit, keep, self.sentences)
+
+    def projected(self) -> dict[str, Any]:
+        """The edit as it opens: the saved video with the draft over it."""
+        from app.services import scene_placement
+
+        with sync_session() as db:
+            ed = scene_placement.editable(db, self.edit.user_id, self.edit.item_id, lock=False)
+            edit = scene_placement.projected(db, ed).projected
+            shown = scene_placement.edit_base(ed.job, edit, None, ed.host).projected
+        return {
+            **shown,
+            "media_overlays": list(shown.get("media_overlays") or []),
+            "sound_effects": list(shown.get("sound_effects") or []),
+        }
+
+    def posted(self) -> dict[str, Any]:
+        """The lanes the phone holds in memory and sends with its Save."""
+        shown = self.projected()
+        return {
+            "media_overlays": [dict(row) for row in shown["media_overlays"]],
+            "sound_effects": [dict(row) for row in shown["sound_effects"]],
+        }
+
+    def slots(self, *, arranged: bool = False) -> list[dict[str, Any]]:
+        """The speaker's kept parts as the editor lists them. ``arranged``: the creator has opened
+        the timeline and moves the parts themselves."""
+        from app.routes import generative_jobs as gj
+        from app.services.editor_empty_drafts import stage_initial_authored_baseline
+        from app.services.phone_sources import PHONE_SOURCES_FIELD
+
+        removed = [{"start_s": a[1], "end_s": b[0]} for a, b in zip(KEEP, KEEP[1:], strict=False)]
+        self.set_variant(silence_cut={"removed": removed})
+        with sync_session() as db:
+            job = db.get(Job, self.edit.job_id, with_for_update=True)
+            job.all_candidates = {
+                "clip_paths": [job.assembly_plan[PHONE_SOURCES_FIELD][0]["proxy_path"]]
+            }
+            rows = gj.editor_deletion_timeline(job, job.assembly_plan["variants"][0])
+            if arranged:
+                staged = stage_initial_authored_baseline(job, "subtitled", rows)
+                job.assembly_plan = dict(staged.assembly_plan)
+            db.commit()
+        return [
+            {key: row[key] for key in ("slot_id", "clip_index", "in_s", "duration_s")}
+            for row in rows
+        ]
+
+    def pinned(self) -> Any:
+        from app.services.device_render import device_status
+
+        with sync_session() as db:
+            return device_status(db.get(Job, self.edit.job_id), "subtitled").request.recipe
+
+    def save(self, **sections: Any) -> tuple[Any, dict[str, Any]]:
+        """The phone's Save, kept: the recipe it renders and the saved edit. With nothing given,
+        the lanes the phone holds."""
+        import asyncio
+
+        from sqlalchemy.orm.attributes import flag_modified
+
+        from app.database import AsyncSessionLocal, engine
+        from app.routes import generative_jobs as gj
+        from app.services.device_render import device_status
+        from app.services.phone_speaker_background import pin_background_for_commit_sync
+
+        sections = sections or self.posted()
+
+        async def sounds(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            async with AsyncSessionLocal() as db:
+                return await gj.resolve_editor_sound_effect_placements(
+                    rows,
+                    user_id=str(self.edit.user_id),
+                    plan_item_id=str(self.edit.item_id),
+                    db=db,
+                )
+
+        if sections.get("sound_effects"):
+            engine.sync_engine.dispose(close=False)
+            sections["sound_effects"] = asyncio.run(sounds(sections["sound_effects"]))
+            engine.sync_engine.dispose(close=False)
+        with sync_session() as db:
+            job = db.get(Job, self.edit.job_id, with_for_update=True)
+            variant = job.assembly_plan["variants"][0]
+            request = gj.EditorCommitRequest(
+                base_generation=gj.variant_render_baseline(variant), **sections
+            )
+            pin_background_for_commit_sync(
+                db, job, "subtitled", request, plan_item_id=self.edit.item_id
+            )
+            prep = gj.prepare_editor_commit(
+                job,
+                "subtitled",
+                request,
+                user_id=str(self.edit.user_id),
+                plan_item_id=str(self.edit.item_id),
+            )
+            assert prep["render_destination"] == "device"
+            flag_modified(job, "assembly_plan")
+            db.commit()
+            recipe = device_status(job, "subtitled").request.recipe
+            saved = dict(job.assembly_plan["variants"][0])
+        return recipe, {
+            **saved,
+            "media_overlays": saved.get("media_overlays") or [],
+            "sound_effects": saved.get("sound_effects") or [],
+        }
+
+    def joke_media(self, recipe: Any) -> list[tuple[str, float, float]]:
+        """The generated clips a recipe plays: media id, start and end."""
+        made = {str(asset.id) for asset in self.visuals()}
+        ids = {a.id for a in recipe.asset_manifest.assets if getattr(a, "visual_id", "") in made}
+        return [
+            (c.source_asset_id, round(c.timeline_start, 3), round(c.source_duration, 3))
+            for track in recipe.tracks
+            for c in track.clips
+            if c.source_asset_id in ids
+        ]
+
+
+def start_joke(
+    monkeypatch: Any,
+    clip: bytes | None,
+    idea: Any,
+    sentences: list[tuple[float, float, str]] | None = None,
+) -> Jokes:
+    """``idea`` is what the model answers; nothing here calls one."""
+    from datetime import UTC, datetime
+
+    from app.models import SoundEffect
+    from app.services import phone_subtitled_editor
+    from tests.kria import scene_change_chain
+    from tests.pipeline.test_phone_subtitled_plan import _sfx_asset
+
+    said = sentences or TURKISH
+    plain = start(monkeypatch, clip, sentences=said)
+    scene_change_chain.set_language(plain.edit, "tr")
+    world = Jokes(plain.edit, plain.fake, plain.run_id, plain.queue, sentences=said)
+    world.features = "sceneSets,generatedCutaways,punchlineClips"
+    world.sound_id = f"pop-{uuid.uuid4().hex[:8]}"
+
+    def written(**_asked: Any) -> Any:
+        world.ideas_written += 1
+        return idea
+
+    monkeypatch.setattr("app.services.cutaway_ideas.write_idea", written)
+    monkeypatch.setattr(settings, "sound_effects_enabled", True)
+    monkeypatch.setattr(
+        phone_subtitled_editor,
+        "inspect_library_asset",
+        lambda *_a, **_k: _sfx_asset(catalog_id=world.sound_id),
+    )
+    with sync_session() as db:
+        db.add(
+            SoundEffect(
+                id=world.sound_id,
+                name="Pop",
+                audio_gcs_path=f"sound-effects/{world.sound_id}/audio.m4a",
+                duration_s=0.4,
+                status="ready",
+                published_at=datetime.now(UTC),
+            )
+        )
+        db.commit()
+    return world

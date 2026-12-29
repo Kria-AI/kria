@@ -2,6 +2,256 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.158.0] - 2026-12-29
+
+### Changed
+- fix(kria): no match text over the parts the facts are not about, no misread sign as proof (KRI-1874) (#2801) <!-- release-pr: 2801 -->
+
+## [0.92.157.0] - 2026-12-29
+
+### Changed
+- fix(api): "move the captions" is no longer refused on an own-song Montage (KRI-1956) (#2974) <!-- release-pr: 2974 -->
+
+## [0.92.156.0] - 2026-12-29
+
+### Fixed
+- fix(chat): a later "move all captions" replaces the older unsaved height (KRI-1942) (#2975) <!-- release-pr: 2975 -->
+
+## [0.92.155.0] - 2026-12-29
+
+### Fixed
+- fix(editor): deleting a clip in a Montage with her own song saves, and the song stays (KRI-1933) (#2971) <!-- release-pr: 2971 -->
+
+## [0.92.154.0] - 2026-12-29
+
+### Fixed
+- fix(api): clip volume and fades now play on a Montage with the creator's own song (#2922) <!-- release-pr: 2922 -->
+
+## [0.92.153.0] - 2026-12-29
+
+### Changed
+- feat(scenes): open Montage scenes and the illustrated intro per account (KRI-1851) (#2956) <!-- release-pr: 2956 -->
+
+## [0.92.152.0] - 2026-12-29
+
+### Changed
+- fix(ios): camera roll cards and the format pause button can be reached again by screen tests and assistive tech (#2955) <!-- release-pr: 2955 -->
+
+## [0.92.151.0] - 2026-12-29
+
+### Changed
+- fix(chat): a change put back for "redo" also names a fresh version (KRI-1960) (#2977) <!-- release-pr: 2977 -->
+
+## [0.92.150.0] - 2026-12-29
+
+### Changed
+- fix(ios): the timeline scrolls at its edge as fast on a slow device (KRI-1940) (#2970) <!-- release-pr: 2970 -->
+
+## [0.92.149.0] - 2026-12-29
+
+### Fixed
+- fix(captions): draw all caption words of one Talking sentence at the same size (KRI-1955) (#2967) <!-- release-pr: 2967 -->
+
+## [0.92.148.0] - 2026-12-29
+
+### Fixed
+- fix(ios): a dragged title stays where it is released, and the safe-zone message no longer covers it (KRI-1953, KRI-1954) (#2966) <!-- release-pr: 2966 -->
+
+## [0.92.147.0] - 2026-12-29
+
+### Changed
+- test(ios): a chat correction's undone caption height stays undone (KRI-1848) (#2969) <!-- release-pr: 2969 -->
+
+## [0.92.146.0] - 2026-12-29
+
+### Fixed
+- fix(ios): a clip that is sent again stays with its batch in the chat (KRI-1941) (#2962) <!-- release-pr: 2962 -->
+
+## [0.92.145.0] - 2026-12-29
+
+### Changed
+- fix(ios): no scrub reads behind a chat or without the media service (KRI-1951) (#2964) <!-- release-pr: 2964 -->
+
+## [0.92.144.0] - 2026-12-29
+
+### Changed
+- fix(ios): Open on a placed scene shows that scene, never a second one (KRI-1930) (#2961) <!-- release-pr: 2961 -->
+
+## [0.92.143.0] - 2026-12-28
+
+### Changed
+- ci(ios): plan a PR's UI tests at 45 minutes, on measured times (KRI-1943) (#2960) <!-- release-pr: 2960 -->
+
+## [0.92.142.0] - 2026-12-28
+
+### Changed
+- fix(api): frame rounding no longer refuses a lip-sync Save (KRI-1947) (#2963) <!-- release-pr: 2963 -->
+
+## [0.92.141.0] - 2026-12-28
+
+### Changed
+- fix(ios): Play works again with unsaved edits after the preview player died (KRI-1771) (#2948) <!-- release-pr: 2948 -->
+
+## [0.92.140.0] - 2026-12-28
+
+### Fixed
+- fix(ios): Retry on a refused song-range answer keeps the reason on the card (KRI-1841) (#2917) <!-- release-pr: 2917 -->
+
+## [0.92.139.0] - 2026-12-28
+
+### Changed
+- feat: "Plan hidden" with Undo after "I don't want this plan" (KRI-1862) (#2918) <!-- release-pr: 2918 -->
+
+## [0.92.138.0] - 2026-12-28
+
+### Changed
+- fix(kria): a bare "redo" plans a new version (KRI-1864) (#2959) <!-- release-pr: 2959 -->
+
+## [0.92.137.0] - 2026-12-28
+
+### Changed
+- fix(ios): a trimmed Visuals overlay shows no longer than its source lasts (KRI-1769) (#2916) <!-- release-pr: 2916 -->
+
+## [0.92.136.0] - 2026-12-28
+
+### Fixed
+- fix(ios): the editor keeps the last picture until a rebuilt preview has drawn (KRI-1927) (#2934) <!-- release-pr: 2934 -->
+
+## [0.92.135.0] - 2026-12-28
+
+### Fixed
+- fix(ios): show a reopened chat's rows before the server answers (KRI-1846) (#2952) <!-- release-pr: 2952 -->
+
+## [0.92.134.0] - 2026-12-28
+
+### Changed
+- fix(ios): a chat correction's undone clips stay undone in the Editor (KRI-1848) (#2949) <!-- release-pr: 2949 -->
+
+## [0.92.133.0] - 2026-12-28
+
+### Fixed
+- fix(ios): clips that lose the connection while preparing stay with Retry (KRI-1935) (#2953) <!-- release-pr: 2953 -->
+
+## [0.92.132.0] - 2026-12-28
+
+### Changed
+- fix(chat): "no photos" stays through a remake (KRI-1936) (#2954) <!-- release-pr: 2954 -->
+
+## [0.92.131.0] - 2026-12-27
+
+### Changed
+- fix(ios): a chat caption height moves captions that already have a saved height (KRI-1925) (#2944) <!-- release-pr: 2944 -->
+
+## [0.92.130.0] - 2026-12-27
+
+### Changed
+- feat(ios): generated transitions and the Montage loop in the clip panel (KRI-1830, KRI-1831) (#2925) <!-- release-pr: 2925 -->
+
+## [0.92.129.0] - 2026-12-27
+
+### Changed
+- fix(editor-chat): a title added in chat counts as the title afterwards (KRI-1928) (#2947) <!-- release-pr: 2947 -->
+
+## [0.92.128.0] - 2026-12-27
+
+### Fixed
+- fix(api): a Voiceover montage lets the creator delete an added photo (KRI-1771) (#2946) <!-- release-pr: 2946 -->
+
+## [0.92.127.0] - 2026-12-27
+
+### Changed
+- fix(editor-chat): an undo's receipt names every change it took back (KRI-1848) (#2945) <!-- release-pr: 2945 -->
+
+## [0.92.126.0] - 2026-12-27
+
+### Changed
+- test(ios): the editor Save tests no longer crash when they run on their own (KRI-1607) (#2941) <!-- release-pr: 2941 -->
+
+## [0.92.125.0] - 2026-12-27
+
+### Fixed
+- fix(ios): keep the chat's rows at full strength with the keyboard up (KRI-1846) (#2931) <!-- release-pr: 2931 -->
+
+## [0.92.124.0] - 2026-12-27
+
+### Changed
+- feat: editable generated moments and the illustrated intro, switched off (KRI-1828, KRI-1819, KRI-1817, KRI-1741) (#2926) <!-- release-pr: 2926 -->
+
+## [0.92.123.0] - 2026-12-27
+
+### Changed
+- fix(api): the check of a generated transition no longer slows down on a busy machine (KRI-1830) (#2943) <!-- release-pr: 2943 -->
+
+## [0.92.122.0] - 2026-12-27
+
+### Changed
+- feat(ios): ask for a joke clip in Visuals without the chat (KRI-1826) (#2942) <!-- release-pr: 2942 -->
+
+## [0.92.121.0] - 2026-12-27
+
+### Changed
+- fix(ios): a deleted joke clip takes its sound with it (KRI-1826) (#2936) <!-- release-pr: 2936 -->
+
+## [0.92.120.0] - 2026-12-27
+
+### Changed
+- fix(api): undo of a clip mute plays the clip again on an own-song Montage (KRI-1923) (#2939) <!-- release-pr: 2939 -->
+
+## [0.92.119.0] - 2026-12-27
+
+### Changed
+- fix(api): a lip-sync song trim that drops a clip saves (KRI-1921) (#2938) <!-- release-pr: 2938 -->
+
+## [0.92.118.0] - 2026-12-27
+
+### Changed
+- feat(cutaways): joke clips timed to the punchline, in chat and on the iPhone (KRI-1826, KRI-1822) (#2904) <!-- release-pr: 2904 -->
+
+## [0.92.117.0] - 2026-12-27
+
+### Changed
+- feat(api): generated transitions between Montage shots, and a seamless loop (KRI-1830, KRI-1831) (#2937) <!-- release-pr: 2937 -->
+
+## [0.92.116.0] - 2026-12-27
+
+### Fixed
+- fix(phone-text): the last colour asked for the title is the one the video draws (KRI-1929) (#2940) <!-- release-pr: 2940 -->
+
+## [0.92.115.0] - 2026-12-27
+
+### Changed
+- fix(kria): an edit after Stop in Montage lands on the last finished video (KRI-1843) (#2915) <!-- release-pr: 2915 -->
+
+## [0.92.114.0] - 2026-12-26
+
+### Fixed
+- fix(api): deleting one of several added visuals saves instead of answering 500 (KRI-1771) (#2935) <!-- release-pr: 2935 -->
+
+## [0.92.113.0] - 2026-12-26
+
+### Changed
+- fix(ios): a chat edit reaches the open Editor after a lost read (KRI-1926) (#2933) <!-- release-pr: 2933 -->
+
+## [0.92.112.0] - 2026-12-26
+
+### Changed
+- fix(ios): the Editor splits a Talking video's captions like the finished video (KRI-1925) (#2932) <!-- release-pr: 2932 -->
+
+## [0.92.111.0] - 2026-12-26
+
+### Fixed
+- fix(ios): failed uploads keep their place in the chat after a relaunch (KRI-1924) (#2927) <!-- release-pr: 2927 -->
+
+## [0.92.110.0] - 2026-12-26
+
+### Changed
+- fix(editor-chat): a correction Kria can't undo says hand edits are kept and how to go on (KRI-1848) (#2929) <!-- release-pr: 2929 -->
+
+## [0.92.109.0] - 2026-12-26
+
+### Changed
+- fix(editor-chat): "no, not that, do X" undoes the last change on a Montage too (KRI-1848) (#2928) <!-- release-pr: 2928 -->
+
 ## [0.92.108.0] - 2026-12-26
 
 ### Changed

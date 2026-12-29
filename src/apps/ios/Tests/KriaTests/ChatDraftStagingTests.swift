@@ -960,18 +960,20 @@ final class ChatDraftStagingTests: XCTestCase {
 
     /// KRI-1384: chat "undo that" writes a newer head whose lane is back to the saved value. Server
     /// rows placed by fractions carry `position: custom`, which the editor's clean document also spells.
-    private static func restoredHead(revision: Int) -> DraftSnapshot {
+    private static func restoredHead(revision: Int, music: Double? = nil) -> DraftSnapshot {
         let rows = variant()["text_elements"]?.arrayValue ?? []
         let published: JSONValue = .array(rows.map { row in
             guard case var .object(object) = row else { return row }
             object["position"] = .string("custom")
             return .object(object)
         })
+        var payload: [String: JSONValue] = ["base_generation": .string("g1"), "text_elements": published,
+                                            "sections": .object(["text_elements": published])]
+        if let music { payload["mix"] = .object(["music_level": .number(music)]) }
         return DraftSnapshot(draftID: "d\(revision)", itemID: "item", variantKey: "initial", draftRevision: revision,
             snapshotHash: "h\(revision)", etag: "e\(revision)", baseJobID: Self.jobID, baseGenerationID: "g1",
             snapshot: ["kind": .string("editor"), "schema_version": .number(2), "edit_format": .string("montage"),
-                       "editor_payload": .object(["base_generation": .string("g1"), "text_elements": published,
-                                                  "sections": .object(["text_elements": published])])],
+                       "editor_payload": .object(payload)],
             canUndo: true, createdAt: .now)
     }
 
@@ -1003,6 +1005,285 @@ final class ChatDraftStagingTests: XCTestCase {
         XCTAssertEqual(session.document.textElements.first?.text, "changed")
         XCTAssertEqual(session.document.textElements.first?.raw["font_family"], .string("Inter"))
         XCTAssertTrue(session.hasUnsavedChanges)
+    }
+
+    /// KRI-1848: heads of "make the clips shorter", then "no, not that, only make the title red". Lanes are the
+    /// server's: a lane the turn put back carries its saved value beside the new change. `durations` nil = no clip lane.
+    private static func correctionHead(revision: Int, durations: [Double]?, transition: String = "cut",
+                                       titleColor: String?, music: Double? = nil, echo: String) -> DraftSnapshot {
+        var payload: [String: JSONValue] = ["base_generation": .string("g1")]
+        if let durations {
+            payload["timeline_slots"] = .array(durations.enumerated().map { index, duration in
+                var row: [String: JSONValue] = ["slot_id": .string("s\(index + 1)"), "clip_index": .number(Double(index)), "in_s": .number(0),
+                    "duration_s": .number(duration), "source_duration_s": .number(6), "removed": .bool(false)]
+                // The undo writes the saved rows back as they were, and `variant()` stores no transition.
+                if index == 0, transition != "cut" { row["transition_after"] = .string(transition) }
+                return .object(row)
+            })
+        }
+        if let titleColor {
+            payload["text_elements"] = .array((variant()["text_elements"]?.arrayValue ?? []).map { row in
+                guard case var .object(object) = row else { return row }
+                object["color"] = .string(titleColor)
+                return .object(object)
+            })
+        }
+        if let music { payload["mix"] = .object(["music_level": .number(music)]) }
+        return echoing(echo, DraftSnapshot(draftID: "c\(revision)", itemID: "item", variantKey: "initial", draftRevision: revision,
+            snapshotHash: "c\(revision)", etag: "c\(revision)", baseJobID: Self.jobID, baseGenerationID: "g1",
+            snapshot: ["kind": .string("editor"), "editor_payload": .object(payload)], canUndo: true, createdAt: .now))
+    }
+
+    private static func lengths(_ session: NativeEditorSession) -> [Double] { session.document.clips.compactMap(\.durationS) }
+
+    /// An opened editor holding the chat's shorter clips, unsaved, as the phone holds them when the correction is sent.
+    private func shortenedByChat(transition: String = "cut", music: Double? = nil) async throws -> (NativeEditorSession, EditorCommitSpy) {
+        let (session, fake) = await loaded(Self.bootstrapSnapshot())
+        let first = try XCTUnwrap(session.exportEditorState())
+        fake.draftSnapshot = Self.correctionHead(revision: 2, durations: [1.5, 1.5, 1.5], transition: transition,
+                                                titleColor: nil, music: music, echo: first.clientStateID)
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(Self.lengths(session), [1.5, 1.5, 1.5])
+        return (session, fake)
+    }
+
+    /// Thread f6398380: the reply said the clips were back, the Editor and the Save kept them short.
+    func testACorrectionThatPutsTheClipsBackAndRecolorsTheTitleDoesNotBringTheUndoneClipsBack() async throws {
+        let (session, fake) = try await shortenedByChat()
+        let sent = try XCTUnwrap(session.exportEditorState())
+        XCTAssertNotNil(sent.lanes.timelineSlots, "the state the correction is sent with holds the short clips")
+        fake.draftSnapshot = Self.correctionHead(revision: 4, durations: [2, 2, 2], titleColor: "#FF0000", echo: sent.clientStateID)
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(Self.lengths(session), [2, 2, 2], "the undone clip change came back")
+        XCTAssertEqual(session.document.textElements.first?.raw["color"], .string("#FF0000"))
+        XCTAssertEqual(session.dirtySections, [.text], "only the title differs from the saved video")
+        XCTAssertTrue(session.hasOnlyChatStagedChanges)
+
+        let next = try XCTUnwrap(session.exportEditorState())
+        XCTAssertNil(next.lanes.timelineSlots, "the next message must not carry the undone clips")
+        await session.save()
+        XCTAssertEqual(fake.commitCount, 1)
+        XCTAssertNil(fake.lastRequest?.timelineSlots, "Save must not send the undone clips")
+        XCTAssertNotNil(fake.lastRequest?.textElements)
+    }
+
+    /// "Undo that" on its own, after a chat edit of the clips: nothing else in the head says the lane moved.
+    func testAChatUndoOfAClipChangeReachesTheLiveEditor() async throws {
+        for transition in ["cut", "crossfade"] {
+            let (session, fake) = try await shortenedByChat(transition: transition)
+            let sent = try XCTUnwrap(session.exportEditorState())
+            fake.draftSnapshot = Self.correctionHead(revision: 4, durations: [2, 2, 2], titleColor: nil, echo: sent.clientStateID)
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(Self.lengths(session), [2, 2, 2], transition)
+            XCTAssertEqual(Self.transition(session, "s1"), "cut", transition)
+            XCTAssertFalse(session.hasUnsavedChanges, transition)
+            session.undo()
+            XCTAssertEqual(Self.lengths(session), [1.5, 1.5, 1.5], "the editor's Undo brings the chat edit back, \(transition)")
+        }
+    }
+
+    /// The same with no clip lane at all: the chat's title wording is put back and only the music changes.
+    func testACorrectionThatPutsTheTitleBackAndLowersTheMusicDoesNotBringTheUndoneTitleBack() async throws {
+        let (session, fake) = await loaded(Self.bootstrapSnapshot())
+        fake.draftSnapshot = Self.chatSnapshot(textOnly: true)
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(session.document.textElements.first?.text, "changed")
+        let sent = try XCTUnwrap(session.exportEditorState())
+        fake.draftSnapshot = Self.echoing(sent.clientStateID, Self.restoredHead(revision: 4, music: 0.4))
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(session.document.textElements.first?.text, "hello", "the undone title came back")
+        XCTAssertEqual(session.document.mix["music_level"], .number(0.4))
+        XCTAssertEqual(session.dirtySections, [.mix])
+    }
+
+    /// With KRI-1925: the chat moves captions that have a saved height, then the correction puts the height back and only
+    /// recolours the title. A guided video stores its caption look, so there the head's height equals the saved one and the
+    /// lane counts as put back. A Talking video does not store it, so there the lane is staged again at the old height.
+    func testACorrectionThatPutsTheCaptionHeightBackAndRecolorsTheTitleDoesNotBringTheUndoneHeightBack() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/KRI1925CaptionHeights.json")
+        let fixture = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
+        let answers = try XCTUnwrap(fixture["saved"]?.objectValue)
+        let title = try XCTUnwrap(Self.variant()["text_elements"]?.arrayValue?.first?.objectValue)
+        let line: [String: JSONValue] = ["id": .string("line"), "text": .string("Spoken words"), "start_s": .number(0), "end_s": .number(2)]
+        let guidedLine = line.merging(["role": .string("generative_sequence"), "source_params": .object(["source": .string("caption_cue")])]) { $1 }
+        for kind in ["guided", "talking"] {
+            func texts(_ title: [String: JSONValue]) -> JSONValue { .array([.object(title)] + (kind == "guided" ? [.object(guidedLine)] : [])) }
+            var video = Self.variant().merging(try XCTUnwrap(answers[kind]?.objectValue)) { $1 }
+            video["resolved_archetype"] = .string(kind == "guided" ? "guided_story" : "subtitled")
+            video["render_destination"] = .string("device")
+            video["text_elements"] = texts(title)
+            if kind == "talking" { video["caption_cues"] = .array([.object(line)]) }
+            video["editor_capabilities"] = .object(["text_elements": .bool(true), "caption_cues": .object(["editable": .bool(true)]),
+                "caption_meta": .object(["editable": .bool(true)]), "caption_editor_style": .bool(true)])
+            func head(_ revision: Int, y: Double, title: [String: JSONValue]?, echo: String) -> DraftSnapshot {
+                var payload: [String: JSONValue] = ["base_generation": .string("g1"), "caption_meta": .object(["y_frac": .number(y)])]
+                if let title { payload["text_elements"] = texts(title) }
+                return Self.echoing(echo, DraftSnapshot(draftID: "c\(revision)", itemID: "item", variantKey: "initial", draftRevision: revision,
+                    snapshotHash: "c\(revision)", etag: "c\(revision)", baseJobID: Self.jobID, baseGenerationID: "g1",
+                    snapshot: ["kind": .string("editor"), "editor_payload": .object(payload)], canUndo: true, createdAt: .now))
+            }
+            let fake = EditorCommitSpy(draftSnapshot: Self.bootstrapSnapshot(), authoritativeVariant: video,
+                commitResponse: EditorCommitResponse(ok: true, generation: "g2",
+                    sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+                    revisionNumber: 4, revisionHash: "r4", expectedDuration: nil))
+            let session = NativeEditorSession()
+            await session.load(api: fake, threadID: UUID())
+            let first = try XCTUnwrap(session.exportEditorState())
+            fake.draftSnapshot = head(2, y: 0.6, title: nil, echo: first.clientStateID)
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(session.captionPosition(id: "line").y, 0.6, accuracy: 0.001, "\(kind): the chat moved the captions")
+
+            let sent = try XCTUnwrap(session.exportEditorState())
+            XCTAssertNotNil(sent.lanes.captionMeta, "\(kind): the state the correction is sent with holds the new height")
+            fake.draftSnapshot = head(4, y: 0.8, title: title.merging(["color": .string("#FF0000")]) { $1 }, echo: sent.clientStateID)
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(session.captionPosition(id: "line").y, 0.8, accuracy: 0.001, "\(kind): the undone height came back")
+            XCTAssertEqual(session.document.textElements.first { $0.id == "t1" }?.raw["color"], .string("#FF0000"), kind)
+            XCTAssertEqual(session.dirtySections, [.text], "\(kind): only the title differs from the saved video")
+            await session.save()
+            XCTAssertNotNil(fake.lastRequest?.textElements, kind)
+            XCTAssertNil(fake.lastRequest?.captionMeta, "\(kind): Save must not send the undone height")
+        }
+    }
+
+    /// Every lane the correction puts back, not only the clips.
+    func testACorrectionThatPutsSeveralLanesBackLeavesOnlyTheNewChange() async throws {
+        let (session, fake) = try await shortenedByChat(music: 0.3)
+        XCTAssertEqual(session.dirtySections, [.timeline, .mix])
+        let sent = try XCTUnwrap(session.exportEditorState())
+        fake.draftSnapshot = Self.correctionHead(revision: 4, durations: [2, 2, 2], titleColor: "#FF0000", music: 0.8, echo: sent.clientStateID)
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(Self.lengths(session), [2, 2, 2])
+        XCTAssertEqual(session.document.mix["music_level"], .number(0.8))
+        XCTAssertEqual(session.dirtySections, [.text])
+    }
+
+    /// The creator's own edit in another lane stays, whether it was made before the correction was sent or while the
+    /// reply was on its way. A new transition, unlike a plain trim, makes the merge treat every timed lane as one value.
+    func testACorrectionKeepsTheCreatorsOwnEditInAnotherLane() async throws {
+        for (beforeSending, transition) in [(true, "cut"), (false, "cut"), (true, "crossfade"), (false, "crossfade")] {
+            let context = "before sending: \(beforeSending), \(transition)"
+            let (session, fake) = try await shortenedByChat(transition: transition)
+            if beforeSending { session.setMusicLevel(0.4) }
+            let sent = try XCTUnwrap(session.exportEditorState())
+            if !beforeSending { session.setMusicLevel(0.4) }
+            fake.draftSnapshot = Self.correctionHead(revision: 4, durations: [2, 2, 2], titleColor: "#FF0000", echo: sent.clientStateID)
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(session.document.mix["music_level"], .number(0.4), context)
+            XCTAssertEqual(Self.lengths(session), [2, 2, 2], context)
+            XCTAssertEqual(Self.transition(session, "s1"), "cut", context)
+            XCTAssertEqual(session.document.textElements.first?.raw["color"], .string("#FF0000"), context)
+            XCTAssertEqual(session.dirtySections, [.text, .mix], context)
+            XCTAssertFalse(session.hasOnlyChatStagedChanges, "the music level is the creator's, \(context)")
+            await session.save()
+            XCTAssertNil(fake.lastRequest?.timelineSlots, context)
+            XCTAssertNotNil(fake.lastRequest?.mix, context)
+        }
+    }
+
+    /// The creator already took the clip change off with the Editor's Undo while the correction was on its way.
+    func testACorrectionAfterTheEditorsOwnUndoDoesNotBringTheUndoneClipsBack() async throws {
+        let (session, fake) = try await shortenedByChat()
+        let sent = try XCTUnwrap(session.exportEditorState())
+        session.undo()
+        XCTAssertEqual(Self.lengths(session), [2, 2, 2])
+        fake.draftSnapshot = Self.correctionHead(revision: 4, durations: [2, 2, 2], titleColor: "#FF0000", echo: sent.clientStateID)
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(Self.lengths(session), [2, 2, 2])
+        XCTAssertEqual(session.document.textElements.first?.raw["color"], .string("#FF0000"))
+        XCTAssertEqual(session.dirtySections, [.text])
+    }
+
+    /// A clip the creator trimmed by hand after the correction was sent stays theirs (KRI-1384's rule), and the title
+    /// change still lands.
+    func testACorrectionLeavesAClipTheCreatorTrimmedSinceAlone() async throws {
+        for transition in ["cut", "crossfade"] {
+            let (session, fake) = try await shortenedByChat(transition: transition)
+            let sent = try XCTUnwrap(session.exportEditorState())
+            session.setClipTiming(clipID: "s1", durationS: 1.1)
+            fake.draftSnapshot = Self.correctionHead(revision: 4, durations: [2, 2, 2], titleColor: "#FF0000", echo: sent.clientStateID)
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(Self.lengths(session).first, 1.1, transition)
+            XCTAssertEqual(session.document.textElements.first?.raw["color"], .string("#FF0000"), transition)
+            XCTAssertTrue(session.isDirty(.timeline), transition)
+        }
+    }
+
+    /// The real replay (thread f6398380, iPhone build 2273), clip ids, trims and lengths as recorded: 15 s, the chat's
+    /// 12 s, and a correction whose draft is back at 15 s with a red title. The Editor, the Save payload and the
+    /// reopened video must all hold what that draft holds.
+    func testTheRecordedCorrectionKeepsTheOriginalClipsThroughSaveAndReopen() async throws {
+        let trims = [0, 3.733333, 0, 2.733333], original = [5.5, 1.5, 5.5, 2.5], shorter = [4.4, 1.2, 4.4, 2.0]
+        func slots(_ durations: [Double]) -> [JSONValue] {
+            durations.enumerated().map { index, duration in
+                .object(["slot_id": .string("unified-cut-\(index + 1)"), "clip_index": .number(Double(index)), "order": .number(Double(index)),
+                         "in_s": .number(trims[index]), "duration_s": .number(duration), "source_duration_s": .number(6), "removed": .bool(false),
+                         "layout": .string("fullscreen"), "look_preset": .string("none"), "transition_after": .string("cut"),
+                         "source_crop": .null, "playback_rate": .null, "transition_duration_s": .null])
+            }
+        }
+        func title(_ color: String) -> [JSONValue] {
+            [("guided-title", "One", 0.6, 0.2328), ("guided-title-line-2", "Fine day", 0, 0.412)].map { id, text, start, y in
+                .object(["id": .string(id), "text": .string(text), "role": .string("generative_intro"), "color": .string(color),
+                         "start_s": .number(start), "end_s": .number(2.2), "position": .string("custom"), "x_frac": .number(0.5), "y_frac": .number(y)])
+            }
+        }
+        func windows(_ rows: [JSONValue]) -> [String] {
+            rows.compactMap(\.objectValue).map { "\($0["slot_id"]?.stringValue ?? "-") \($0["in_s"]?.numberValue ?? -1)+\($0["duration_s"]?.numberValue ?? -1)" }
+        }
+        func shown(_ session: NativeEditorSession) -> [String] { session.document.clips.map { "\($0.id ?? "-") \($0.inS)+\($0.durationS ?? -1)" } }
+        func colors(_ session: NativeEditorSession) -> [JSONValue?] { session.document.textElements.map { $0.raw["color"] } }
+        func head(_ revision: Int, _ durations: [Double], title rows: [JSONValue]?, echo: String) -> DraftSnapshot {
+            var payload: [String: JSONValue] = ["base_generation": .string("g1"), "timeline_slots": .array(slots(durations))]
+            if let rows { payload["text_elements"] = .array(rows) }
+            return Self.echoing(echo, DraftSnapshot(draftID: "r\(revision)", itemID: "item", variantKey: "initial", draftRevision: revision,
+                snapshotHash: "r\(revision)", etag: "r\(revision)", baseJobID: Self.jobID, baseGenerationID: "g1",
+                snapshot: ["kind": .string("editor"), "editor_payload": .object(payload)], canUndo: true, createdAt: .now))
+        }
+        var variant = Self.variant()
+        variant["resolved_archetype"] = .string("guided_story")
+        variant["duration_s"] = .number(15)
+        variant["user_timeline"] = .object(["slots": .array(slots(original))])
+        variant["text_elements"] = .array(title("#F6E7A8"))
+        let fake = EditorCommitSpy(draftSnapshot: Self.bootstrapSnapshot(), authoritativeVariant: variant,
+            commitResponse: EditorCommitResponse(ok: true, generation: "g2",
+                sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: true, mix: false),
+                revisionNumber: 4, revisionHash: "r4", expectedDuration: nil))
+        let session = NativeEditorSession()
+        await session.load(api: fake, threadID: UUID())
+        XCTAssertEqual(shown(session), windows(slots(original)))
+
+        let first = try XCTUnwrap(session.exportEditorState())
+        fake.draftSnapshot = head(2, shorter, title: nil, echo: first.clientStateID)
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(shown(session), windows(slots(shorter)))
+
+        let second = try XCTUnwrap(session.exportEditorState())
+        XCTAssertEqual(second.lanes.timelineSlots.map(windows), windows(slots(shorter)))
+        fake.draftSnapshot = head(4, original, title: title("#FF0000"), echo: second.clientStateID)
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(shown(session), windows(slots(original)), "the Editor does not hold the draft's clips")
+        XCTAssertEqual(session.duration, 15, accuracy: 0.001)
+        XCTAssertEqual(colors(session), [.string("#FF0000"), .string("#FF0000")])
+
+        await session.save()
+        let sent = try XCTUnwrap(fake.lastRequest)
+        // A Save that leaves the clips out keeps the saved ones, as the server does.
+        let savedSlots = sent.timelineSlots ?? slots(original)
+        XCTAssertEqual(windows(savedSlots), windows(slots(original)), "Save sent the undone clips")
+        variant["render_generation_id"] = .string("g2")
+        variant["user_timeline"] = .object(["slots": .array(savedSlots)])
+        variant["text_elements"] = .array(try XCTUnwrap(sent.textElements))
+        fake.authoritativeVariant = variant
+        fake.draftSnapshot = DraftSnapshot(draftID: "saved", itemID: "item", variantKey: "initial", draftRevision: 5, snapshotHash: "s", etag: "s",
+            baseJobID: Self.jobID, baseGenerationID: "g2",
+            snapshot: ["editor_payload": .object(["base_generation": .string("g2"), "sections": .object([:])])], canUndo: false, createdAt: .now)
+        let reopened = NativeEditorSession()
+        await reopened.load(api: fake, threadID: UUID())
+        XCTAssertEqual(shown(reopened), windows(slots(original)))
+        XCTAssertEqual(colors(reopened), [.string("#FF0000"), .string("#FF0000")])
+        XCTAssertFalse(reopened.hasUnsavedChanges)
     }
 
     /// A video whose bars/crop choice is open. `stored` is the fit the variant keeps; without one the
@@ -2055,6 +2336,98 @@ extension ChatDraftStagingTests {
         XCTAssertEqual(session.refreshSync, .idle)
     }
 
+    // MARK: KRI-1844 phone test: a chat edit that never reached the open editor
+    //
+    // The chat moved the captions while the Editor was open or opening on a weak connection. The Editor kept the old
+    // place, with nothing to save, until the project was closed and opened again. Failure modes, one test each; in every
+    // one the chat brings no further event, so nothing else asks the Editor to read again:
+    // 1. the open showed the edit but could not read the chat's draft with it;
+    // 2. the read arrived while a Save was in flight;
+    // 3. the view that started the read went away, and took the read with it;
+    // 4. a drag, or text being typed, owned the document when the answer came;
+    // 5. the connection failed in a way other than plain offline (a broken TLS handshake).
+    // The open from the phone's own copy has its test beside the other disk-first ones (`NativeEditorSessionTests`).
+
+    private func lands(_ text: String, in session: NativeEditorSession, _ message: String, file: StaticString = #filePath, line: UInt = #line) async {
+        let landed = await settle { session.document.textElements.first?.text == text }
+        XCTAssertTrue(landed, message, file: file, line: line)
+        XCTAssertTrue(session.hasUnsavedChanges, "the chat's edit is there to save", file: file, line: line)
+    }
+
+    func testAChatEditTheOpenCouldNotReadArrivesWithoutReopening() async throws {
+        for failure in [APIError.offline, .requestFailed(status: 503)] {
+            let project = threadProject(UUID(), revision: 5)
+            let fake = EditorCommitSpy(draftSnapshot: Self.textDraft(revision: 2, texts: [("t1", "from chat")]), draftError: failure,
+                                       authoritativeVariant: Self.variant())
+            let session = NativeEditorSession(project: project)
+            session.refreshRetryDelays = [.milliseconds(20)]
+            await session.load(project: project, api: fake)
+            XCTAssertEqual(session.loadState, .loaded, "the failed draft read never blocks the open")
+            XCTAssertEqual(session.document.textElements.first?.text, "hello")
+            fake.draftError = nil
+            await lands("from chat", in: session, "\(failure): the open reads the draft again on its own")
+        }
+    }
+
+    func testAChatEditThatArrivesDuringASaveIsStagedAfterIt() async throws {
+        let (session, fake) = await loaded(Self.bootstrapSnapshot())
+        session.refreshRetryDelays = [.milliseconds(20)]
+        session.setClipTiming(clipID: "s1", durationS: 1.1)
+        fake.suspendNextCommit = true
+        let saving = Task { await session.save() }
+        let suspended = await settle { fake.commitIsSuspended }
+        XCTAssertTrue(suspended, "the commit gate did not suspend in time")
+        // The server put the chat's edit on top of the version this Save made.
+        fake.authoritativeVariant = Self.variant(generation: "g2")
+        fake.draftSnapshot = Self.chatSnapshot(base: "g2", textOnly: true, shape: .flatOnly)
+        await session.synchronizePromptRevision()
+        fake.resumeCommit()
+        await saving.value
+        await lands("changed", in: session, "the read the Save held off runs after it")
+    }
+
+    func testAChatEditWhoseReadWasCutShortStillArrives() async throws {
+        let (session, fake) = await loaded(Self.bootstrapSnapshot())
+        session.refreshRetryDelays = [.milliseconds(20)]
+        fake.draftSnapshot = Self.textDraft(revision: 2, texts: [("t1", "from chat")])
+        fake.suspendNextDraft = true
+        let reading = Task { await session.synchronizePromptRevision() }
+        let held = await settle { fake.draftIsSuspended }
+        XCTAssertTrue(held)
+        reading.cancel()  // the chat screen that polled went away
+        fake.resumeDraft()
+        await reading.value
+        await lands("from chat", in: session, "the editor outlives the view that asked, so it reads again")
+    }
+
+    func testAChatEditThatArrivesDuringAGestureOrTypingLandsOnceItEnds() async throws {
+        for busy in ["gesture", "typing"] {
+            let (session, fake) = await loaded(Self.bootstrapSnapshot())
+            session.refreshRetryDelays = [.milliseconds(20)]
+            if busy == "gesture" { session.beginTransaction() } else { session.beginTextCreation() }
+            fake.draftSnapshot = Self.textDraft(revision: 2, texts: [("t1", "from chat")])
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(session.document.textElements.first?.text, "hello", "\(busy): the chat's edit waits")
+            let reads = fake.draftCallCount
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(fake.draftCallCount, reads, "\(busy): and asks the server nothing meanwhile")
+            if busy == "gesture" { session.endTransaction() } else { session.cancelTextCreation() }
+            await lands("from chat", in: session, "\(busy): it lands on its own afterwards")
+        }
+    }
+
+    func testABrokenConnectionOfAnyKindIsRetried() async throws {
+        for code in [URLError.Code.secureConnectionFailed, .badServerResponse, .cannotParseResponse] {
+            let (session, fake) = await loaded(Self.bootstrapSnapshot())
+            session.refreshRetryDelays = [.milliseconds(20)]
+            fake.draftSnapshot = Self.textDraft(revision: 2, texts: [("t1", "from chat")])
+            fake.editorVariantThrow = URLError(code)
+            await session.synchronizePromptRevision()
+            fake.editorVariantThrow = nil
+            await lands("from chat", in: session, "\(code): no answer from the server means ask again")
+        }
+    }
+
     func testServerRetryAfterIsHonouredBeforeTheNextTry() async throws {
         let (session, fake) = await loaded(Self.bootstrapSnapshot())
         session.refreshRetryDelays = [.milliseconds(10)]
@@ -2622,6 +2995,70 @@ extension ChatDraftStagingTests {
         head.headCurrent = headCurrent
         let input = Self.bootstrapSnapshot().editorDraft(projectID: UUID(), authoritativeVariant: variant).serverSnapshot
         return head.stagedChatEdit(over: input, variant: variant, appliedRevision: nil)
+    }
+
+    /// KRI-1925 review: the chat's lane-wide height (`set_caption_meta` sends only `y_frac`) moves captions whose saved look
+    /// already holds a height, as `caption_y_fields` does on the server. A height the chat put in the look itself wins. The
+    /// rest of that look stays, Save sends the height, and the reopened Editor shows it. The server answers `saved` and
+    /// `reopened`, and stages `chat`: `test_caption_height_round_trip.py` holds it to the same file.
+    func testAChatLaneHeightOverASavedHeightShowsSavesAndReopens() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/KRI1925CaptionHeights.json")
+        let fixture = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
+        let answers = try XCTUnwrap(fixture["saved"]?.objectValue)
+        let cases = try XCTUnwrap(fixture["cases"]?.arrayValue).compactMap(\.objectValue)
+        // KRI-1942: a later move, over an older height the unsaved draft already holds.
+        let later = try XCTUnwrap(fixture["later_moves"]?.arrayValue).compactMap(\.objectValue)
+        XCTAssertEqual([cases.count, later.count], [2, 4])
+        // A guided video's captions are text rows. A Talking video has cues.
+        let rows: [String: [String: JSONValue]] = [
+            "guided": ["resolved_archetype": .string("guided_story"),
+                "text_elements": .array([.object(["id": .string("line"), "text": .string("Spoken words"), "start_s": .number(0), "end_s": .number(2),
+                    "role": .string("generative_sequence"), "source_params": .object(["source": .string("caption_cue")])])])],
+            "talking": ["resolved_archetype": .string("subtitled"),
+                "caption_cues": .array([.object(["id": .string("line"), "text": .string("Spoken words"), "start_s": .number(0), "end_s": .number(2)])])],
+        ]
+        for row in cases + later {
+            for (kind, captions) in rows {
+                let name = "\(kind), \(row["name"]?.stringValue ?? "")"
+                let y = try XCTUnwrap(row["shown_y"]?.numberValue), sent = try XCTUnwrap(row["sent"]?.objectValue)
+                var video = Self.variant().merging(captions) { $1 }
+                video["render_destination"] = .string("device")
+                video["editor_capabilities"] = .object(["text_elements": .bool(true), "caption_cues": .object(["editable": .bool(true)]),
+                    "caption_meta": .object(["editable": .bool(true)]), "caption_editor_style": .bool(true)])
+                let saved = video.merging(try XCTUnwrap(answers[kind]?.objectValue)) { $1 }
+                let fake = EditorCommitSpy(draftSnapshot: Self.bootstrapSnapshot(), authoritativeVariant: saved,
+                    commitResponse: EditorCommitResponse(ok: true, generation: "g2",
+                        sections: EditorCommitSections(textElements: false, captionMeta: true, timeline: false, mix: false),
+                        revisionNumber: 4, revisionHash: "r4", expectedDuration: nil))
+                let session = NativeEditorSession()
+                await session.load(api: fake, threadID: UUID())
+                XCTAssertEqual(session.captionPosition(id: "line").y, 0.8, accuracy: 0.001, "\(name): as saved")
+
+                for (step, meta) in [row["unsaved"], row["chat"]].compactMap({ $0?.objectValue }).enumerated() {
+                    fake.draftSnapshot = DraftSnapshot(draftID: "d\(step + 2)", itemID: "item", variantKey: "initial", draftRevision: step + 2,
+                        snapshotHash: "h\(step + 2)", etag: "e\(step + 2)", baseJobID: Self.jobID, baseGenerationID: "g1",
+                        snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": .string("g1"),
+                            "caption_meta": .object(meta)])], canUndo: true, createdAt: .now)
+                    await session.synchronizePromptRevision()
+                }
+                XCTAssertEqual(session.captionPosition(id: "line").y, y, accuracy: 0.001, "\(name): the open Editor moves them")
+
+                await session.save()
+                XCTAssertEqual(fake.lastRequest?.captionMeta, sent, "\(name): what Save sends")
+
+                let answer = try XCTUnwrap(row["reopened"]?.objectValue?[kind]?.objectValue)
+                let reopened = video.merging(answer) { $1 }.merging(["render_generation_id": .string("g2")]) { $1 }
+                let again = NativeEditorSession()
+                await again.load(api: EditorCommitSpy(draftSnapshot: DraftSnapshot(draftID: "d9", itemID: "item", variantKey: "initial",
+                    draftRevision: 9, snapshotHash: "h9", etag: "e9", baseJobID: Self.jobID, baseGenerationID: "g2",
+                    snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": .string("g2"), "sections": .object([:])])],
+                    canUndo: false, createdAt: .now), authoritativeVariant: reopened), threadID: UUID())
+                XCTAssertEqual(again.captionPosition(id: "line").y, y, accuracy: 0.001, "\(name): reopened")
+                XCTAssertEqual(again.document.captionMeta["appearance"], sent["appearance"], "\(name): reopened")
+                XCTAssertFalse(again.hasUnsavedChanges, name)
+            }
+        }
     }
 
     func testHeadBasedOnTheVariantsFinishTimeIsStaged() {

@@ -37,6 +37,7 @@ from app.kria.clip_tilt import ClipTilt
 from app.kria.editor_head import payload_current
 from app.kria.split_screen import is_blank_row
 from app.pipeline.camera_effects import easing_bounds, resolve_easing
+from app.pipeline.title_family import ASKED_TITLE_PARAM, is_asked_title, mark_asked_title
 from app.routes.generative_jobs import (
     EditorCommitBackgroundMusic,
     EditorCommitCaptionMeta,
@@ -219,6 +220,9 @@ COPILOT_EDITOR_CAPABILITIES = ("caption_animation",)
 
 # caption_meta keys stored on the variant under another name than `caption_<key>`.
 _CAPTION_META_VARIANT_KEYS = {"appearance": "caption_editor_style"}
+# KRI-1942: the look the unsaved draft itself holds (``caption_meta.appearance``), on the projected
+# variant only. The projection lays it over the saved look, which hides where a height came from.
+STAGED_CAPTION_LOOK_KEY = "_kria_staged_caption_look"
 
 
 def caption_default_phases(variant: dict[str, Any]) -> dict[str, Any] | None:
@@ -1062,7 +1066,9 @@ def _slot_moments(job: Any, variant: dict[str, Any], rows: list[dict[str, Any]])
 
 def _visual_media_rows(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]]:
     """Use story-native desired state when present, including an explicitly empty lane."""
-    guided = _guided_v2_revision(job, variant)
+    # An authored edit keeps its lanes itself. The revision it came from is older.
+    authored = variant.get("editor_timeline_mode") == "authored" and "visual_blocks" in variant
+    guided = None if authored else _guided_v2_revision(job, variant)
     owner = guided if guided is not None else variant
     return copy.deepcopy(owner.get("visual_blocks") or [])
 
@@ -2146,6 +2152,9 @@ def _text_appearance_inventory(text_bars: list[dict[str, Any]], *, cues_present:
     the parser compares so a stale inventory cannot address a changed bar.
     Caption and motion targets are not modelled on this path yet.
     """
+    from app.services.kria_editor_ops_text import title_bar_ids  # noqa: PLC0415
+
+    titles = title_bar_ids({"text_bars": text_bars})
     targets = []
     for row in text_bars:
         bar_id = row.get("id")
@@ -2172,6 +2181,8 @@ def _text_appearance_inventory(text_bars: list[dict[str, Any]], *, cues_present:
             "identity": hashlib.sha256(identity_source.encode("utf-8")).hexdigest()[:16],
         }
         group = _appearance_group(bar_id)
+        if group is None and bar_id.startswith("kria-") and bar_id in titles:
+            group = "title"  # KRI-1928: the title she asked chat for
         if group is not None:
             target["group"] = group
         targets.append(target)
@@ -2428,6 +2439,7 @@ def build_editor_snapshot(
                 and isinstance(row["source_params"].get("sequence_source_id"), str)
                 else {}
             ),
+            **({ASKED_TITLE_PARAM: True} if is_asked_title(row) else {}),
             # Caption/narration bars: selector groups must not sweep them up.
             **({"caption_cue": True} if is_caption_text_bar(row) else {}),
             # Tombstoned generated text: selector ops must not match it.
@@ -2838,6 +2850,12 @@ def build_editor_snapshot(
         # clips open (`app.kria.cutaway_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway"]
         snapshot["cutaways"] = cutaways
+        if isinstance(cutaways.get("jokes"), list):  # KRI-1826
+            snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway_joke"]
+    if moments := clip_context.get("effect_groups"):
+        # KRI-1819: change one part of a generated moment (`app.kria.effect_group_chat.view`).
+        snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "effect_group"]
+        snapshot["effect_groups"] = moments
     # KRI-219: server-built snapshots ONLY (the web drawer builds its own in
     # snapshot.ts and never carries this). Unlocks v2 ops + their prompt
     # fragments in EditCopilot; see app/agents/editor_ops_v2.
@@ -3173,7 +3191,13 @@ def project_editor_draft(
         _project_song(projected, bed)
     if payload.get("remove_music"):
         projected["music_track_id"] = None
-    for key, value in (payload.get("caption_meta") or {}).items():
+    caption_meta = dict(payload.get("caption_meta") or {})
+    projected.pop(STAGED_CAPTION_LOOK_KEY, None)
+    if isinstance(caption_meta.get("appearance"), dict):
+        # Last, so the look's own height wins whatever order the keys arrive in (KRI-1942).
+        caption_meta["appearance"] = caption_meta.pop("appearance")
+        projected[STAGED_CAPTION_LOOK_KEY] = copy.deepcopy(caption_meta["appearance"])
+    for key, value in caption_meta.items():
         if key == "appearance" and isinstance(value, dict):
             # The Save merges the appearance key by key over the stored style.
             projected["caption_editor_style"] = {
@@ -3643,7 +3667,8 @@ def resolve_editor_base(
             reason = f"client_state_unusable:{type(exc).__name__}"
     fresh = fresh_editor_head_payload(head, variant, job)
     if fresh:
-        return EditorBase(project_editor_draft(variant, fresh, job), fresh, "head", reason)
+        projected = project_editor_draft(variant, effect_groups.whole_edit(fresh), job)
+        return EditorBase(projected, fresh, "head", reason)
     return EditorBase(project_editor_draft(variant, {}, job), {}, "variant", reason)
 
 
@@ -3970,6 +3995,8 @@ class _DraftState:
     video_shape: dict[str, Any] | None = None
     # KRI-1394: `make_split_full_screen` ran: the timeline it planned and the time it lost.
     split_full_screen: dict[str, Any] | None = None
+    # KRI-1819: the generated moments. Reach the payload only when "effect_groups" is in `changed`.
+    effect_groups: list[dict[str, Any]] = field(default_factory=list)
 
     def text_bar(self, index: object) -> dict[str, Any]:
         row = self.text_bars[_require_index(self.text_bars, index, "Text")]
@@ -4258,8 +4285,7 @@ def _op_add_text(state: _DraftState, op: dict[str, Any]) -> None:
         "text": str(op["text"]),
         "start_s": float(op["start_s"]),
         "end_s": float(op["end_s"]),
-        # Only the server's confirmed title planner supplies this marker.
-        "role": "title" if op.get("as_title") is True else "generative_intro",
+        "role": "generative_intro",
         "font_family": "Playfair Display",
         "size_px": 72,
         "color": "#FFFFFF",
@@ -4270,6 +4296,8 @@ def _op_add_text(state: _DraftState, op: dict[str, Any]) -> None:
     from app.pipeline.informative_text import mark_default_fields  # noqa: PLC0415
 
     mark_default_fields(row, row, (getattr(state, "variant", None) or {}).get("phone_text_style"))
+    if op.get("as_title") is True:
+        mark_asked_title(row)
     keep_authored_breaks(row)
     state.text.append(row)
     state.explicit_text_ids.add(str(state.text[-1]["id"]))
@@ -4536,6 +4564,17 @@ def _op_split_clip(state: _DraftState, op: dict[str, Any]) -> None:
     state.changed.add("timeline")
 
 
+def _same_clips(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
+    """Equal rows, however each spells "no value" and the length of a hard cut."""
+
+    def meaning(row: dict[str, Any]) -> dict[str, Any]:
+        cut = (row.get("transition_after") or "cut") == "cut"
+        unset = {"transition_after", "transition_duration_s"} if cut else set()
+        return {key: value for key, value in row.items() if value is not None and key not in unset}
+
+    return [meaning(row) for row in before] == [meaning(row) for row in after]
+
+
 def _op_set_transition(state: _DraftState, op: dict[str, Any]) -> None:
     active = [index for index, row in enumerate(state.slots) if not row.get("removed")]
     boundary = _require_index(active, op.get("boundary_index"), "Transition")
@@ -4729,6 +4768,20 @@ def _op_set_caption_meta(state: _DraftState, op: dict[str, Any]) -> None:
         from app.agents.editor_ops_v2.caption_lines import guard_caption_move  # noqa: PLC0415
 
         patch["y_frac"] = guard_caption_move(state, asked=float(y))
+    # KRI-1942: a look goes out whole (it replaces the draft's), so it starts from the one this
+    # message or the draft already holds. An older height in there would beat a newer lane-wide
+    # one everywhere, so that moves too. A height that is only saved is moved by the Save and by
+    # the phone.
+    held = state.caption_patch.get("appearance") or state.variant.get(STAGED_CAPTION_LOOK_KEY)
+    held = copy.deepcopy(held) if isinstance(held, dict) else {}
+    sent = patch.get("appearance")
+    if isinstance(sent, dict):
+        patch["appearance"] = {**held, **sent}
+    elif patch.get("y_frac") is not None and held.get("position_y_frac") is not None:
+        patch["appearance"] = held
+    if patch.get("y_frac") is not None and held.get("position_y_frac") is not None:
+        if (sent or {}).get("position_y_frac") is None:
+            patch["appearance"]["position_y_frac"] = patch["y_frac"]
     state.caption_patch.update(patch)
     state.changed.add("caption_meta")
 
@@ -5003,6 +5056,7 @@ def compile_editor_ops(
         ),
     )
     state.pool_assets = dict(pool_assets or {})
+    state.effect_groups = copy.deepcopy(variant.get(effect_groups.KEY) or [])
     state.montage_captions = montage_captions or {}
     state.caption_spot_named = caption_spot_named
     state.caption_spot = caption_spot
@@ -5045,6 +5099,14 @@ def compile_editor_ops(
     canvas_initial["speaker_background"] = copy.deepcopy(background_current(job, variant))
     canonical_duration_s = None
     sequence_ops = []
+    from app.services.scene_clips import (  # noqa: PLC0415
+        changed_scene_slot,
+        harden_scene_edges,
+        scene_sources,
+    )
+
+    scenes = scene_sources(variant)
+    scene_catalog = (_guided_v2_revision(job, variant) or {}).get("sources") or [] if scenes else []
     for op in ops:
         name = str(op.get("op") or "")
         handler = _OP_HANDLERS.get(name)
@@ -5055,12 +5117,19 @@ def compile_editor_ops(
             sequence_ops.append(op)
             continue
         before_ids = _text_ids(state.text)
+        slots_before = copy.deepcopy(state.slots) if scenes else None
         try:
             handler(state, op)
         except ValueError as exc:
             if isinstance(exc, KriaEditorOpError):
                 raise
             raise KriaEditorOpError(str(exc)) from exc
+        if (
+            scenes
+            and harden_scene_edges(variant, state.slots, scene_catalog)
+            and _same_clips(slots_before or [], state.slots)
+        ):
+            raise KriaEditorOpError("A scene always starts and ends with a hard cut")
         if state.split_full_screen is not None and state.slots != state.split_full_screen["slots"]:
             # Its lanes follow the time it lost, not a later clip edit's serial rebase.
             raise KriaEditorOpError(
@@ -5089,12 +5158,8 @@ def compile_editor_ops(
             from app.agents.editor_ops_v2.split_screen import validate_state
 
             validate_state(state)
-        from app.services.scene_clips import changed_scene_slot, scene_sources  # noqa: PLC0415
-
         # KRI-1717: a scene clip of a Montage plays whole; the Save would refuse the draft.
-        if scene_sources(variant) and changed_scene_slot(
-            variant, state.slots, (_guided_v2_revision(job, variant) or {}).get("sources") or []
-        ):
+        if scenes and changed_scene_slot(variant, state.slots, scene_catalog):
             raise KriaEditorOpError("A scene plays its whole length -- take it out to change it")
 
     if sequence_ops:
@@ -5339,6 +5404,7 @@ def compile_editor_ops(
         media_overlays=state.media_overlays if "media_overlays" in changed else None,
         phone_timed_cards=state.phone_timed_cards if "phone_timed_cards" in changed else None,
         user_song=EditorCommitUserSong(**state.user_song) if "user_song" in changed else None,
+        **({effect_groups.KEY: state.effect_groups} if effect_groups.KEY in changed else {}),
         **(state.video_shape if "video_shape" in changed and state.video_shape else {}),
         **background_section,
     )
@@ -5417,6 +5483,10 @@ def _before_lanes(
             for key in state.caption_patch
             if key != "font_set"
         }
+        staged_look = variant.get(STAGED_CAPTION_LOOK_KEY)
+        if "appearance" in before["caption_meta"] and isinstance(staged_look, dict):
+            # The draft's own look, not the one laid over the saved look: Undo writes it back whole.
+            before["caption_meta"]["appearance"] = copy.deepcopy(staged_look)
         # The carried lyric look is restored with the toggle, so Undo puts back the whole
         # `caption_meta` Save replaced rather than `{enabled}` alone.
         before["caption_meta"].update(_song_lyric_meta_carry(state))

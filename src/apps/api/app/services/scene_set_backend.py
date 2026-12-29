@@ -1117,7 +1117,7 @@ class SceneSetBackend:
                     made.update(start_s=start, length_s=end - start)
                 except PlacementRefused:
                     pass  # a pause or a removed card: the window `at` gave stands
-        return SceneMade("ready", placement_id=placed, **made, **frames_outcome(renders))
+        return SceneMade("ready", placement_id=placed, clip=clip, **made, **frames_outcome(renders))
 
     # -- change (KRI-1713) ----------------------------------------------------------------------
 

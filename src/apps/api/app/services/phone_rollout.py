@@ -515,6 +515,13 @@ def validate_phone_pilot_recipe(recipe: EditRecipeV2, *, allow_editor_media: boo
             "Dimmed clips await native parity and device qualification",
             capability="clipDim",
         )
+    if recipe_has_clip_grade(recipe) and "clipGrade" not in set(
+        settings.phone_render_verified_features
+    ):
+        raise PhoneCapabilityUnavailable(
+            "Graded clips await native parity and device qualification",
+            capability="clipGrade",
+        )
     if recipe_has_clip_backdrop_media(recipe) and "clipBackdropMedia" not in set(
         settings.phone_render_verified_features
     ):
@@ -1618,6 +1625,38 @@ def clip_dim_client_supported(*, require_client: bool | None = None) -> bool:
         return True
     protocol = current_client_protocol()
     return protocol is not None and protocol >= settings.clip_dim_min_client_protocol
+
+
+def recipe_has_clip_grade(recipe: Any) -> bool:
+    return any(
+        getattr(clip, "grade", None) is not None
+        for track in getattr(recipe, "tracks", None) or []
+        for clip in track.clips
+    )
+
+
+def clip_grade_client_supported(*, require_client: bool | None = None) -> bool:
+    """Does the build draw a clip's ``grade`` (KRI-1828)? An older one cannot read the recipe.
+    ``require_client`` follows `edge_bleed_client_supported`."""
+    from app.services.client_protocol import (  # noqa: PLC0415
+        CLIP_GRADE_PROTOCOL,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    if require_client is None:
+        require_client = in_http_request()
+    if not require_client:
+        return True
+    protocol = current_client_protocol()
+    return protocol is not None and protocol >= CLIP_GRADE_PROTOCOL
+
+
+def clip_grade_supported() -> bool:
+    """May a Save by this build put a grade in the recipe?"""
+    return "clipGrade" in set(
+        settings.phone_render_verified_features
+    ) and clip_grade_client_supported(require_client=True)
 
 
 def recipe_has_edge_bleed(recipe: Any) -> bool:

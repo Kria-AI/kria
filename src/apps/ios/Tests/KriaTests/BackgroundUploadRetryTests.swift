@@ -11,6 +11,321 @@ import UIKit
     override func setUp() { super.setUp(); UploadRetryProtocol.beginTest() }
     override func tearDown() { UploadRetryProtocol.endTest(); super.tearDown() }
 
+    // MARK: KRI-1924 places in the chat
+
+    /// A photo place saved as "before the first message" (`-1`) by an older version is dropped at launch, so the photo
+    /// gets a new one. Places of uploads that are gone are not kept.
+    func testUnusableChatPlacesAreDroppedAtLaunch() throws {
+        let key = "kria.test.places.\(UUID().uuidString)", project = UUID().uuidString
+        let photos = [project: ["top": MontagePhotoAnchor(rowID: "upload-a", afterSequence: -1, localOrder: 1),
+                                "kept": MontagePhotoAnchor(rowID: "upload-b", afterSequence: 4, localOrder: 2)]]
+        let gone = ChatPendingUpload(id: UUID(), afterSequence: 4, localOrder: 1)
+        UserDefaults.standard.set(try JSONEncoder().encode(photos), forKey: key + ".montage-photo-anchors")
+        UserDefaults.standard.set(try JSONEncoder().encode([gone.id: gone]), forKey: key + ".chat-upload-anchors")
+        defer { for suffix in [".montage-photo-anchors", ".chat-upload-anchors"] { UserDefaults.standard.removeObject(forKey: key + suffix) } }
+        let configuration = UploadRetryProtocol.configuration()
+        let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
+
+        let coordinator = BackgroundUploadCoordinator(api: api, defaultsKey: key, sessionConfiguration: configuration, backgroundActivity: RecordingBackgroundActivityAssertion())
+
+        XCTAssertEqual(coordinator.montagePhotoAnchors, [project: ["kept": MontagePhotoAnchor(rowID: "upload-b", afterSequence: 4, localOrder: 2)]])
+        XCTAssertNil(coordinator.chatUploadAnchor(gone.id))
+    }
+
+    // MARK: KRI-1935 no connection while a clip is being prepared, and an attach whose answer was lost
+
+    /// A server that can be out of reach. Reservations and attaches it answered, or did not, are counted.
+    private final class FlakyServer {
+        var offline = true
+        var uploadIDs: [String] = []
+        var attaches = 0
+        let mediaID = "analysis-proxy-1"
+        let projectID = UUID()
+        let key = "kria.test.flaky.\(UUID().uuidString)"
+        var project: ProjectDirectory { BackgroundUploadCoordinator.projectDirectory(projectID) }
+
+        @MainActor func start() {
+            UploadRetryProtocol.handler = { [self] transport in
+                let path = transport.request.url?.path ?? ""
+                let body = (try? JSONSerialization.jsonObject(with: NativeEditorTestSupport.bodyData(transport.request))) as? [String: Any]
+                if path.hasSuffix("upload-urls"), let id = (body?["files"] as? [[String: Any]])?.first?["client_upload_id"] as? String { uploadIDs.append(id) }
+                guard !offline else { transport.loseConnection(); return }
+                if transport.request.httpMethod == "PUT" { transport.finish(200, Data()); return }
+                if path.hasSuffix("upload-urls") {
+                    transport.finish(200, Data(#"[{"media_id":"\#(mediaID)","upload_url":"https://uploads.test/put","gcs_path":"users/u/clip.mp4","content_type":"video/mp4","upload_headers":{}}]"#.utf8))
+                    return
+                }
+                if path.hasSuffix("/media") { attaches += 1 }
+                let media = attaches > 0 ? #"{"media_id":"\#(mediaID)","filename":"clip.mov","kind":"video"}"# : ""
+                transport.finish(200, Data(#"{"id":"\#(projectID.uuidString)","title":"t","status":"draft","revision":1,"runtime_version":2,"updated_at":"2026-09-09T12:00:00Z","events":[],"state":{"media":[\#(media)]}}"#.utf8))
+            }
+        }
+    }
+
+    /// `launch` stands for one start of Kria: every coordinator reads what the last one saved.
+    private func flakyServer() -> (FlakyServer, launch: () -> BackgroundUploadCoordinator) {
+        let server = FlakyServer()
+        server.start()
+        addTeardownBlock { [key = server.key, root = server.project.root] in
+            for suffix in ["", ".preparing", ".photo-selection", ".chat-upload-anchors", ".places-of-clips-sent-again"] { UserDefaults.standard.removeObject(forKey: key + suffix) }
+            try? FileManager.default.removeItem(at: root)
+        }
+        return (server, {
+            let configuration = UploadRetryProtocol.configuration()
+            let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
+            let coordinator = BackgroundUploadCoordinator(api: api, defaultsKey: server.key, sessionConfiguration: configuration, backgroundActivity: RecordingBackgroundActivityAssertion())
+            coordinator.pickSettle = { _ in }
+            return coordinator
+        })
+    }
+
+    /// Picks one video for a phone-rendered project, as the Photos picker does, and waits until it is reserved or not.
+    private func pickVideo(_ server: FlakyServer, in coordinator: BackgroundUploadCoordinator) async throws -> UploadRecoveryRecord? {
+        let video = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)-clip.mov")
+        try await writeTestVideo(video)
+        await coordinator.select(.init(assetIdentifier: "asset-1", projectID: server.projectID, role: .clip, purpose: .analysisProxy,
+                                       itemID: nil, limit: nil, attachedMediaIDs: [])) { [capturedRaw] in
+            let id = try XCTUnwrap(coordinator.photoSelections[server.projectID.uuidString]?.entries.values.first?.recordID)
+            ClipCaptureStore.shared.set(capturedRaw, for: id)
+            return video
+        }?.value
+        if let id = coordinator.records.first?.id { addTeardownBlock { @MainActor in ClipCaptureStore.shared.remove(id) } }
+        return coordinator.records.first
+    }
+
+    private func files(in directory: URL) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] }
+    private func ledger(_ server: FlakyServer, _ coordinator: BackgroundUploadCoordinator) -> PhotoSelectionEntry? {
+        coordinator.photoSelections[server.projectID.uuidString]?.entries.values.first
+    }
+
+    func testAPickThatCannotReachTheServerIsKeptThroughARelaunchAndRetryAttachesItOnce() async throws {
+        let (server, launch) = flakyServer()
+        let first = launch()
+        let kept = try await pickVideo(server, in: first)
+        let record = try XCTUnwrap(kept, "the clip is kept")
+        XCTAssertTrue(record.offersRetry)
+        XCTAssertEqual(first.failures.map(\.cause), [.uploadFailed])
+        XCTAssertEqual(ledger(server, first)?.recordID, record.id, "it is still ticked in the picker")
+        XCTAssertTrue(BackgroundUploadCoordinator.inProgressRecords(first.records).isEmpty, "Send does not wait for it")
+        XCTAssertNotNil(ClipCaptureStore.shared.capture(for: record.id))
+
+        // Closed and opened again, still without a connection.
+        let second = launch()
+        XCTAssertTrue(second.recoverInterruptedPreparations().isEmpty, "it is not prepared a second time")
+        await second.restorePendingTasks()
+        XCTAssertEqual(second.records.map(\.id), [record.id])
+        XCTAssertEqual(second.records.first?.offersRetry, true)
+
+        server.offline = false
+        await second.retryUpload(recordID: record.id)
+        for _ in 0..<400 where !second.records.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+
+        XCTAssertTrue(second.records.isEmpty)
+        XCTAssertTrue(second.failures.isEmpty)
+        XCTAssertEqual(server.attaches, 1)
+        XCTAssertGreaterThanOrEqual(server.uploadIDs.count, 3)
+        XCTAssertEqual(Set(server.uploadIDs), ["ios-\(record.id.uuidString)"], "every try is the same upload to the server")
+        XCTAssertNotNil(try SourceAssetStore(project: server.project).resolve(mediaIDs: [server.mediaID])[server.mediaID], "the phone finds the clip's original for its render")
+        XCTAssertEqual(ledger(server, second)?.mediaID, server.mediaID)
+        XCTAssertNil(ClipCaptureStore.shared.capture(for: record.id))
+    }
+
+    func testAPickTakenOutBeforeItWasReservedLeavesNoFiles() async throws {
+        let (server, launch) = flakyServer()
+        let coordinator = launch()
+        let kept = try await pickVideo(server, in: coordinator)
+        let record = try XCTUnwrap(kept)
+        XCTAssertEqual(files(in: server.project.originals).count, 1)
+
+        let outcome = await coordinator.deselect(assetIdentifier: "asset-1", projectID: server.projectID, role: .clip, itemID: nil)
+
+        XCTAssertEqual(outcome, .cancelledUpload)
+        XCTAssertTrue(coordinator.records.isEmpty)
+        XCTAssertNil(ledger(server, coordinator))
+        XCTAssertEqual(files(in: server.project.originals), [])
+        XCTAssertEqual(files(in: server.project.proxies), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.localFilePath))
+    }
+
+    /// A camera take, a recording and an editor source are kept by their own screen, which offers its own way back.
+    func testACallerThatKeepsItsOwnFileIsStillToldNo() async throws {
+        let (server, launch) = flakyServer()
+        let coordinator = launch()
+        let take = FileManager.default.temporaryDirectory.appending(path: "take-\(UUID().uuidString).mov")
+        try await writeTestVideo(take)
+        defer { try? FileManager.default.removeItem(at: take) }
+
+        let accepted = await coordinator.enqueue(fileURL: take, projectID: server.projectID, source: .files, consentGiven: true, purpose: .analysisProxy)
+
+        XCTAssertFalse(accepted)
+        XCTAssertTrue(coordinator.records.isEmpty)
+        XCTAssertEqual(files(in: server.project.originals), [])
+    }
+
+    /// Kria was closed while the clip was being prepared, and is opened again without a connection.
+    func testAClipResumedWithoutAConnectionOffersRetryInsteadOfPreparingForever() async throws {
+        let (server, launch) = flakyServer()
+        let staged = FileManager.default.temporaryDirectory.appending(path: "staged-\(UUID().uuidString).mov")
+        try await writeTestVideo(staged)
+        let entry = PreparingUpload(id: UUID(), projectID: server.projectID, localFilePath: staged.path, filename: "clip.mov", source: .photos,
+                                    purpose: .analysisProxy, role: .clip, itemID: nil, lastHeartbeatAt: Date().addingTimeInterval(-120), launchToken: UUID())
+        UserDefaults.standard.set(try JSONEncoder().encode([entry]), forKey: "\(server.key).preparing")
+        let coordinator = launch()
+
+        for task in coordinator.recoverInterruptedPreparations() { await task.value }
+
+        XCTAssertEqual(coordinator.records.map(\.id), [entry.id])
+        XCTAssertEqual(coordinator.records.first?.offersRetry, true)
+        XCTAssertTrue(coordinator.inFlight.isEmpty, "Send does not wait for it")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path), "only the prepared copy is kept")
+
+        server.offline = false
+        await coordinator.retryUpload(recordID: entry.id)
+        for _ in 0..<400 where !coordinator.records.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(server.attaches, 1)
+    }
+
+    /// The chat reads that A and C were added. A's answer was lost, C's attach is still running, B really failed.
+    func testOnlyAFailedClipTheChatReadsAsAddedIsSettledAndNothingIsSent() async throws {
+        let projectID = UUID()
+        let server = AttachChainServer(projectID: projectID)
+        var a = try storedClip(projectID: projectID, mediaID: "clip-a", taskIdentifier: 991)
+        var b = try storedClip(projectID: projectID, mediaID: "clip-b", taskIdentifier: 992)
+        let c = try storedClip(projectID: projectID, mediaID: "clip-c", taskIdentifier: 993)
+        a.uploadFailed = true
+        b.uploadFailed = true
+        let pick = PhotoSelectionEntry(assetIdentifier: "asset-a", recordID: a.id, mediaID: nil, role: .clip, itemID: nil, boundAt: nil)
+        let coordinator = try attachChainCoordinator([a, b, c], projectID: projectID, ledger: [pick])
+        for record in [a, b] {
+            coordinator.reportFailure(id: record.id, projectID: projectID, role: .clip, filename: record.filename, message: "offline", cause: .uploadFailed)
+        }
+
+        await coordinator.settleAttached([a.id, c.id])
+
+        XCTAssertEqual(coordinator.records.map(\.id), [b.id, c.id])
+        XCTAssertEqual(coordinator.failures.map(\.id), [b.id])
+        XCTAssertEqual(server.requests, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: a.localFilePath))
+        XCTAssertEqual(coordinator.preselectedIdentifiers(projectID: projectID, role: .clip, itemID: nil, attachedMediaIDs: ["clip-a"]), ["asset-a"], "still ticked, so it is not added twice")
+    }
+
+    /// The same for a photo: the plan item lists it, so it was registered. A registration that was sent again when Kria
+    /// was opened, and fails after that, leaves no error line for it.
+    func testAFailedPhotoThePlanItemListsIsSettled() async throws {
+        let projectID = UUID()
+        func photo(_ reservation: String, task: Int) throws -> UploadRecoveryRecord {
+            let file = FileManager.default.temporaryDirectory.appending(path: "photo-\(UUID().uuidString).jpg")
+            try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: file)
+            addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+            return UploadRecoveryRecord(
+                id: UUID(), projectID: projectID, localFilePath: file.path, filename: file.lastPathComponent, source: .photos,
+                purpose: .cloudRenderSource, mediaID: reservation, gcsPath: "pool/\(reservation).jpg", contentType: "image/jpeg",
+                uploadCompleted: true, taskIdentifier: task, retryCount: 1, mediaRole: .visual, itemID: "item", visualReservationID: reservation,
+                uploadFailed: true
+            )
+        }
+        let added = try photo("photo-1", task: 991), failed = try photo("photo-2", task: 992)
+        let coordinator = try attachChainCoordinator([added, failed], projectID: projectID)
+        let listed = try JSONDecoder().decode(CreationVisual.self, from: Data(#"{"id":"photo-1","kind":"image","status":"ready"}"#.utf8))
+
+        var sentAgain: UploadRetryProtocol?
+        UploadRetryProtocol.handler = { transport in
+            if sentAgain == nil { sentAgain = transport } else { transport.loseConnection() }
+        }
+        let restore = Task { await coordinator.restorePendingTasks() }
+        for _ in 0..<200 where sentAgain == nil { try await Task.sleep(for: .milliseconds(10)) }
+
+        coordinator.settleRegistered([listed], itemID: "another item")
+        XCTAssertEqual(coordinator.records.count, 2)
+        coordinator.settleRegistered([listed], itemID: "item")
+        XCTAssertEqual(coordinator.records.map(\.id), [failed.id])
+
+        try XCTUnwrap(sentAgain).loseConnection()
+        await restore.value
+        XCTAssertEqual(coordinator.records.map(\.id), [failed.id])
+        XCTAssertEqual(coordinator.failures.map(\.id), [failed.id])
+    }
+
+    // MARK: KRI-1941 the place of a clip that was sent again
+
+    /// By Retry, or by itself when Kria is opened again: a failed clip, and one that was uploading or being prepared when
+    /// Kria was closed, also when iOS finished its upload in the meantime.
+    func testAClipSentAgainKeepsItsPlaceInTheChatForGood() async throws {
+        enum Way: CaseIterable { case retry, failed, uploading, uploadedMeanwhile, preparing }
+        let uploads = URLSession(configuration: UploadRetryProtocol.configuration())
+        defer { uploads.invalidateAndCancel() }
+        for way in Way.allCases {
+            let (server, launch) = flakyServer()
+            var first = launch()
+            let id: UUID
+            var uploaded: URLSessionTask?
+            if way == .preparing {
+                let staged = FileManager.default.temporaryDirectory.appending(path: "staged-\(UUID().uuidString).mov")
+                try await writeTestVideo(staged)
+                let entry = PreparingUpload(id: UUID(), projectID: server.projectID, localFilePath: staged.path, filename: "clip.mov", source: .photos,
+                                            purpose: .analysisProxy, role: .clip, itemID: nil, lastHeartbeatAt: Date().addingTimeInterval(-120), launchToken: UUID())
+                UserDefaults.standard.set(try JSONEncoder().encode([entry]), forKey: "\(server.key).preparing")
+                id = entry.id
+            } else {
+                let picked = try await pickVideo(server, in: first)
+                var record = try XCTUnwrap(picked)
+                id = record.id
+                if way == .uploadedMeanwhile {
+                    server.offline = false
+                    uploaded = await withCheckedContinuation { done in
+                        nonisolated(unsafe) var task: URLSessionDataTask!
+                        var request = URLRequest(url: URL(string: "https://uploads.test/put")!)
+                        request.httpMethod = "PUT"
+                        task = uploads.dataTask(with: request) { _, _, _ in done.resume(returning: task) }
+                        task.resume()
+                    }
+                    record.taskIdentifier = try XCTUnwrap(uploaded).taskIdentifier
+                    (record.mediaID, record.gcsPath, record.contentType) = (server.mediaID, "users/u/clip.mp4", "video/mp4")
+                }
+                if way == .uploading || way == .uploadedMeanwhile {
+                    record.uploadFailed = nil
+                    UserDefaults.standard.set(try JSONEncoder().encode([record]), forKey: server.key)
+                    first = launch()
+                }
+            }
+            first.rememberChatUploadAnchor(ChatPendingUpload(id: id, afterSequence: 4, localOrder: 2))
+            XCTAssertTrue(first.placesOfClipsSentAgain.isEmpty, "\(way)")
+
+            server.offline = false
+            let sender = way == .retry ? first : launch()
+            if way == .retry { await sender.retryUpload(recordID: id) } else if let uploaded {
+                sender.urlSession(uploads, task: uploaded, didCompleteWithError: nil)
+            } else {
+                for task in sender.recoverInterruptedPreparations() { await task.value }
+                await sender.restorePendingTasks()
+            }
+            for _ in 0..<400 where !sender.records.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+
+            XCTAssertEqual(server.attaches, 1, "\(way)")
+            for coordinator in [sender, launch()] {
+                let place = coordinator.placesOfClipsSentAgain[id]
+                XCTAssertEqual([place?.afterSequence, place?.localOrder], [4, 2], "\(way)")
+            }
+        }
+    }
+
+    /// Also when a chat is opened, which looks for unfinished uploads, while the clip is still on its way.
+    func testAClipThatNeverFailedKeepsNoPlace() async throws {
+        let (server, launch) = flakyServer()
+        server.offline = false
+        let coordinator = launch()
+        _ = try await pickVideo(server, in: coordinator)
+        let id = try XCTUnwrap(ledger(server, coordinator)?.recordID)
+        coordinator.rememberChatUploadAnchor(ChatPendingUpload(id: id, afterSequence: 4, localOrder: 2))
+        await coordinator.restorePendingTasks()
+        for _ in 0..<400 where !coordinator.records.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+
+        XCTAssertGreaterThanOrEqual(server.attaches, 1)
+        let later = launch()
+        XCTAssertTrue(coordinator.placesOfClipsSentAgain.isEmpty && later.placesOfClipsSentAgain.isEmpty)
+        XCTAssertNil(later.chatUploadAnchor(id))
+    }
+
     // MARK: KRI-300 capture-context cleanup
 
     private func visualCoordinator(attach: Bool) throws -> (BackgroundUploadCoordinator, UUID, URL, () -> Void) {
@@ -1330,9 +1645,14 @@ private final class UploadRetryProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    private func fail() {
+    private func fail() { fail(.cancelled) }
+
+    /// No answer: the phone lost its connection.
+    @MainActor func loseConnection() { fail(.notConnectedToInternet) }
+
+    private func fail(_ code: URLError.Code) {
         guard claimReply() else { return }
-        client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+        client?.urlProtocol(self, didFailWithError: URLError(code))
     }
 
     /// True once per request, and never after the client cancelled it.

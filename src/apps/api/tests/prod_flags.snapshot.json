@@ -309,6 +309,10 @@
       "source": "fly-digest:2026-12-19",
       "value": true
     },
+    "creator_words_text_enabled": {
+      "source": "default",
+      "value": false
+    },
     "credit_quality_review_billing_verified": {
       "source": "default",
       "value": false
@@ -1518,6 +1522,10 @@
     "scene_clips_min_client_protocol": {
       "source": "default",
       "value": 999
+    },
+    "scene_clips_user_ids": {
+      "source": "default",
+      "value": []
     },
     "scene_photos_enabled": {
       "source": "fly-digest:2026-12-19",
