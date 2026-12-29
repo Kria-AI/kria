@@ -124,11 +124,15 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # 4ec8f95f…); no lane gate changed.
 # On-camera captions: restoring just the previous per-clip and voice-mode sections
 # reproduces b031060d / c1726a45 / fabf6131 / 718c030b. Neither lane gate changed.
+# KRI-1934: the shared brief section teaches `restore_earlier_title`. Removing that
+# one paragraph reproduces all four previous digests (0b589351… / e3c34289… /
+# 7c9f2a13… / 4cb9d146…). Neither lane gate changed. Main after #2974 did not
+# change these prompts.
 MAIN_PROMPT_SHA = {
-    "neither": "0b5893510f76c9096327f0a92c94e2c4b3f99680bcdbd2c9146c6b4bbd6a2828",
-    (True, True): "e3c34289bbc985c10556b1bda78220fc00471243ef0b22c4f5d70f0ffaef4030",
-    (True, False): "7c9f2a13434c33f84526a87a1c55770b0d72f13178408adf536345e881d745dc",
-    (False, True): "4cb9d14644bc2af491138d599e72bf1380df20d56221addd1762c86f1e169c62",
+    "neither": "79213c5554b234acfc1090422ca66fab095550ac20ebfb260834b190b2bcc95a",
+    (True, True): "74248e22e2eb2dd73e67f43484c1a2b9ab726a5499a2beb509b96798ecdb5164",
+    (True, False): "dbe35d11f3c100301f3786f3d4e92ad32e13f16a50da0e6daf14493f346c52ef",
+    (False, True): "521b0a6bb70e7b87641b84d9219e2c6d1427a978635b21a2a9cdc26e3ca427fe",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (
