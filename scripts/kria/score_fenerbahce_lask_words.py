@@ -57,6 +57,8 @@ F13 Switch off is not main: any byte of the writer input or the rows moves (main
     CREATOR_WORDS_TEXT_ENABLED=false).
 F14 A misread sign proves a goal line, or a real sign ("DomQuartier Salzburg", "EUROPE" on two
     banners) is refused (misread_signs_refused, a_repeated_misread_loses_only_its_line).
+F17 A running guide (B1) drops a misread line with fewer than 70 s left, then fails the whole
+    research because that window has no line (b1_misread_without_time_loses_only_its_line).
 F15 Approval breaks: her rows become selectable facts, vanish on a kept selection, or the render
     refuses to replay a row with no source (approval_keeps_her_words).
 F16 Her words replace text or cover speech (never_covers_text_or_speech).
@@ -107,6 +109,8 @@ Checks (VERIFIED / NOT VERIFIED):
     match hook, and her Salzburg words are not placed over the stadium.
 20. misread_without_time_loses_only_its_line: with fewer than 70 s left, a misread quote drops
     only its line; the research stays ready.
+21. b1_misread_without_time_loses_only_its_line: the same drop on a running guide (B1) leaves
+    that window bare and the research ready, with the note that some clips have no sourced line.
 """
 
 from __future__ import annotations
@@ -386,6 +390,7 @@ def run() -> dict:
         checks.extend(_variant_checks(monkeypatch, fixture))
         checks.append(_mixed_opening_check(fixture))
         checks.append(_misread_without_time_check(monkeypatch, fixture))
+        checks.append(_b1_misread_without_time_check(monkeypatch, fixture))
     summary = {
         verdict: sum(c["verdict"] == verdict for c in checks)
         for verdict in ("VERIFIED", "NOT VERIFIED")
@@ -808,6 +813,78 @@ def _misread_without_time_check(monkeypatch: Any, fixture: dict) -> dict:
         "misread_without_time_loses_only_its_line",
         why,
         {"calls": len(calls), "texts": texts},
+    )
+
+
+def _b1_misread_without_time_check(monkeypatch: Any, fixture: dict) -> dict:
+    """Check 21: on B1, a misread drop with no time for a correction leaves that window bare."""
+    import time
+
+    from app.agents._runtime import RunContext
+    from app.services import researched_text
+
+    recorded = fixture["recorded"]["written"]
+    misread = {"işlrımıelırvıeş", "LANDFRASSLER"}
+    calls: list = []
+
+    def write(_self: Any, copy_input: Any, ctx: Any = None) -> Any:
+        calls.append(copy_input)
+        captions = []
+        for window in copy_input.snapshot["research_windows"]:
+            seen = "\n".join(str(row.get("text", "")) for row in window["seen"])
+            quote = next((sign for sign in misread if sign in seen), seen[:20])
+            captions.append(
+                {
+                    "window_id": window["id"],
+                    "heading": "",
+                    "text": "Fans in the stands.",
+                    "evidence_ids": ["fact-0"],
+                    "visual_quote": quote,
+                    "scope": "context",
+                }
+            )
+        return researched_text.DesignedCopyOutput.model_validate(
+            {
+                "hook": recorded["hook"] if copy_input.snapshot.get("hook_window") else None,
+                "captions": captions,
+                "limitations": "",
+                "unmet_requests": [],
+            }
+        )
+
+    monkeypatch.setattr(
+        researched_text.GroundedResearchAgent, "run", lambda *_a, **_k: _evidence(fixture)
+    )
+    monkeypatch.setattr(researched_text.ResearchCopyAgent, "run", write)
+    monkeypatch.setattr(researched_text.ResearchReviewAgent, "run", _TRIP._approve)
+    why = None
+    texts: list[str] = []
+    notes = ""
+    try:
+        output = researched_text.run_researched_revision(
+            researched_text.ResearchRequest(
+                topic=fixture["recorded"]["research_topic"],
+                request_quote=fixture["recorded"]["research_quote"],
+            ),
+            utterance=fixture["creator_request"],
+            snapshot=_recorded_snapshot(fixture),
+            text_design="B1",
+            ctx=RunContext(deadline_monotonic=time.monotonic() + 10),
+        )
+        texts = [op["text"] for op in output.ops if op["op"] == "add_text"]
+        notes = output.reply_notes
+    except researched_text.ResearchUnavailable as exc:
+        why = f"research failed instead of leaving the misread window bare: {exc}"
+    if why is None and len(calls) != 1:
+        why = f"the writer was asked {len(calls)} times, not once"
+    elif why is None and texts.count("Fans in the stands.") != 6:
+        why = f"expected 6 confirmed guide lines, got {texts.count('Fans in the stands.')}"
+    elif why is None and "No sourced line for 2 of the clips." not in notes:
+        why = f"the bare windows were not noted: {notes!r}"
+    return _check(
+        "b1_misread_without_time_loses_only_its_line",
+        why,
+        {"calls": len(calls), "texts": texts, "notes": notes},
     )
 
 

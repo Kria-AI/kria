@@ -37,6 +37,7 @@ CHECKS = (
     "never_covers_text_or_speech",
     "mixed_opening_stays_bare",
     "misread_without_time_loses_only_its_line",
+    "b1_misread_without_time_loses_only_its_line",
 )
 
 

@@ -2150,15 +2150,17 @@ of its words confirmed, in one of these places:
 "EUROPE" (two banners), "FENERBAHÇE LONDON" and "DomQuartier Salzburg" pass. "LANDFRASSLER" and
 "işlrımıelırvıeş" are sent back once with the reason, then dropped whenever no correction round
 can follow (`_misread_quote`): the last round, or a first round with fewer than 70 s left. One
-misread quote never fails the whole research. A quote of the description itself is still
-accepted, so footage without legible text can still be quoted.
+misread quote never fails the whole research. On a running guide (B1) that drop leaves the
+window bare; when no correction can follow, the research stays ready and notes that some clips
+have no sourced line. A quote of the description itself is still accepted, so footage without
+legible text can still be quoted.
 
 **Rollout.** `PreparedResearchText` is `extra="forbid"`. A pinned `origin: "creator"` row with
 empty sources and facts is unreadable by the previous release, so the switch stays off until
 every API and worker process runs this schema, then it is enabled with a fly secret.
 
 **Switch off:** no footage parts, no loose rows, no hook rule, no rows of hers and no quote check.
-Prompts and output are byte-identical. **Replay:** `fenerbahce-lask-words` (20 checks; checks 1 to
+Prompts and output are byte-identical. **Replay:** `fenerbahce-lask-words` (21 checks; checks 1 to
 3 are the red controls that reproduce the draft prod showed her).
 
 ### What happened in each part (`story_context` question, KRI-1816)

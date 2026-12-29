@@ -10,7 +10,7 @@ some of these pictures before going to Linz for the game". Twice after the draft
 
 The scorecard is `scripts/kria/score_fenerbahce_lask_words.py`, and
 `tests/kria/test_fenerbahce_lask_words_replay.py` runs it in CI. The failure modes, the answer key
-and the 20 checks are in the scorecard's docstring. There is no model call and no network.
+and the 21 checks are in the scorecard's docstring. There is no model call and no network.
 
 ## What went wrong
 

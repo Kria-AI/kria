@@ -3888,11 +3888,14 @@ def run_researched_revision(
             # A misread sign is sent back once. When no correction round can follow (the last
             # round, or fewer than ``_CORRECTION_MIN_S`` remain), that line is dropped and the
             # others stay: one garbled quote must not fail the whole research.
+            dropped_misread: set[str] = set()
             if final or not _time_for_correction(research_ctx):
+                before = {caption.window_id for caption in result.captions}
                 result = _captions_kept(
                     result,
                     lambda c: not _misread_caption(c, by_window, by_fact, utterance, snapshot),
                 )
+                dropped_misread = before - {caption.window_id for caption in result.captions}
             if final:
                 # KRI-1857: a line on another part's facts is dropped, never placed, and never
                 # costs her the other lines.
@@ -3911,10 +3914,20 @@ def run_researched_revision(
                     )
             ops, uncovered, review_input = placed(result)
             if uncovered and not final:
-                raise ResearchUnavailable(
-                    f"Design {text_design} needs one line on every clip; no line for "
-                    + ", ".join(uncovered)
-                )
+                # A running guide needs a line on every window. A window left bare because
+                # its misread line was dropped, with no correction round left, falls through
+                # to the note after the loop. Other missing lines still go back to the writer,
+                # or fail when no correction can follow.
+                missing = [
+                    key
+                    for key in uncovered
+                    if key not in dropped_misread or _time_for_correction(research_ctx)
+                ]
+                if missing:
+                    raise ResearchUnavailable(
+                        f"Design {text_design} needs one line on every clip; no line for "
+                        + ", ".join(missing)
+                    )
             if (
                 text_design is not None
                 and not final
