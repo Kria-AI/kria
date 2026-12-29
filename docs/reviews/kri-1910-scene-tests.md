@@ -137,7 +137,8 @@ own as well as the layer's report. A swapped-in video now does the same:
 
 Every video now gets an `AVPlayerLayer` of its own (`NativeEditorPlayerLayerView`), so a
 ready report can only be about that video. The video before stays under it until the new
-one has drawn, 1.5 s at most, so the canvas does not flash black. The session does not
+one has drawn, 1.5 s at most, so the canvas does not flash black (in the app it still did:
+the session emptied the old player at the swap, see `kri-1927-black-preview.md`). The session does not
 take that on trust: a swap refuses a report from a layer that was already ready when it
 got the video, whatever the compositor drew and however long it waits.
 

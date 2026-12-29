@@ -17,8 +17,8 @@ Ways this goes wrong, written before the fix:
 2. A chat edit's receipt (``draft_applied``) after the offer hides it (it does not today; kept).
 3. The fix lets an old offer win forever: after an undo (the chat's "undo that" receipt, or the
    card's Undo), "redo" can mean the undone change, so the word goes back to the model.
-4. A thread that never showed the offer: the model's "what do you mean?" question names no phrase
-   that works (the incident).
+4. A thread that never showed the offer: the word is read as unclear (the incident). It remakes
+   the video (``test_kri1864_redo_never_offered_postgres``).
 5. The phrase that question names does not work: replying with it must start the remake.
 6. Every "what do you mean?" question gets the offer: only a redo word's question may carry it.
 7. Turkish, the incident's language: the offer must be in the chat's language.
@@ -184,8 +184,9 @@ async def test_an_undo_after_the_offer_hands_the_word_back_to_the_model(
 
 
 @pytest.mark.asyncio
-async def test_a_what_do_you_mean_question_names_the_phrase(monkeypatch):
-    """Failure modes 4, 5 and 7: thread 0e1ae5b5 in its own language; the offer was never shown."""
+async def test_the_word_remakes_in_a_chat_that_never_offered_it(monkeypatch):
+    """Failure modes 4 and 7: thread 0e1ae5b5 in its own language; the offer was never shown. The
+    recheck on a phone (2026-12-26) made a plan without a question the rule."""
     saved = _scripted(monkeypatch)
     _reads(monkeypatch, {"Yeniden yap.": WHAT_DO_YOU_MEAN_TR})
     chat = saved.chat
@@ -194,8 +195,5 @@ async def test_a_what_do_you_mean_question_names_the_phrase(monkeypatch):
     edited = await chat.send("Başa 'Camp lantern' başlığını ekle", {})
     assert edited.event_type == "draft_applied", edited.content
     assert _offer_replies(chat.thread_id) == []
-    asked = await chat.send("Yeniden yap.", {})
-    _assert_asked(chat, asked, WHAT_DO_YOU_MEAN_TR + planner._REDO_OFFER_TR)
-
-    redone = await chat.send("yeniden yap", _redo())
+    redone = await chat.send("Yeniden yap.", _redo(opening_title=TITLE))
     _assert_remade(chat, redone)

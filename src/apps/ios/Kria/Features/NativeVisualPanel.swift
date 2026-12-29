@@ -43,6 +43,7 @@ struct NativeVisualPanel: View {
     @State private var adding = false
     @State private var showsTools = false
     @State private var placing = false
+    @State private var findingCard = false
     @State private var manualAssetID: String?
     @State private var hintFingerprint: String?
     @State private var placementError: String?
@@ -182,7 +183,7 @@ struct NativeVisualPanel: View {
             addID: "visuals-add-sources",
             showsHeader: !showsGenerator || selected != nil) {
             VStack(spacing: 12) {
-                if session.isAddingVisual && !placing { KriaWorkStatus(title: String(localized: "Opening visual…")).frame(minHeight: 44) }
+                if findingCard || (session.isAddingVisual && !placing) { KriaWorkStatus(title: String(localized: "Opening visual…")).frame(minHeight: 44) }
                 ForEach(session.pendingEditorImports.filter { $0.lane == .visual }) { pending in
                     HStack(spacing: 8) {
                         if pending.status == "failed" { Image(systemName: "exclamationmark.circle").foregroundStyle(KriaColor.failureText) }
@@ -568,11 +569,21 @@ struct NativeVisualPanel: View {
     }
 
     private func openChatClip(_ card: String) async {
-        await session.synchronizePromptRevision()
+        let found = await placedCard(card)
         guard !Task.isCancelled else { return }
-        if let item = session.timelineItems.first(where: { $0.id == card }) { session.select(item) }
-        else { session.visualError = String(localized: "This visual is unavailable.") }
+        switch found {
+        case .shown(let item): session.select(item)
+        case .absent: session.visualError = String(localized: "This visual is unavailable.")
+        case .unread: session.visualError = String(localized: "Couldn’t open this visual. Try again.")
+        }
         session.clipToOpen = nil
+    }
+
+    private func placedCard(_ id: String) async -> NativeEditorSession.PlacedCard {
+        session.visualError = nil
+        findingCard = true
+        defer { findingCard = false }
+        return await session.placedCard(id)
     }
 
     /// Opening the editor starts its own read of the draft, which overtakes the one above and leaves it empty-handed: look
@@ -593,16 +604,23 @@ struct NativeVisualPanel: View {
     private func openChatScene(_ scene: SceneSet.Scene) async {
         guard let scope = session.overlayPlanScope, let itemID = session.visualItemID else { return }
         defer { if session.sceneToOpen == scene && !Task.isCancelled { session.sceneToOpen = nil } }
-        await session.synchronizePromptRevision()
-        guard !Task.isCancelled, session.overlayPlanScope == scope else { return }
-        if let placement = scene.placementID,
-           let item = session.timelineItems.first(where: { $0.id == placement }) {
-            session.select(item)
-            return
-        }
         if scene.mode == .clip {
+            await session.synchronizePromptRevision()
+            guard !Task.isCancelled, session.overlayPlanScope == scope else { return }
             await openSceneClip(scene, scope: scope)
             return
+        }
+        if let placement = scene.placementID {
+            let found = await placedCard(placement)
+            guard !Task.isCancelled, session.overlayPlanScope == scope else { return }
+            switch found {
+            case .shown(let item): session.select(item); return
+            case .unread: session.visualError = String(localized: "Couldn’t open this visual. Try again."); return
+            case .absent: break  // It was taken out of the video, so it can be added again.
+            }
+        } else {
+            await session.synchronizePromptRevision()
+            guard !Task.isCancelled, session.overlayPlanScope == scope else { return }
         }
         guard let operation = scene.operationID, let api = session.overlayGenerationAPI else {
             session.visualError = String(localized: "This visual is unavailable.")

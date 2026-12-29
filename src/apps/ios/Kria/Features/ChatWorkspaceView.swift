@@ -565,6 +565,8 @@ private struct CreationWorkspaceView: View {
     @State private var eventLog = ChatEventLog()
     private var events: [ThreadEvent] { eventLog.events }
     @State private var initialConversationLoaded = false
+    /// The transcript saved on this phone was read (or there was none).
+    @State private var savedTranscriptWasRead = false
     /// New chat events may carry an edit the loaded editor has not read yet. Kept from poll to poll until the editor was
     /// asked to: the events are taken in once, but Kria can still be answering, or another read can fail, right then.
     @State private var editorSyncIsOwed = false
@@ -586,9 +588,11 @@ private struct CreationWorkspaceView: View {
     @StateObject private var clipOrder = ClipOrderCoordinator()
     @StateObject private var researchSelection = ResearchSelectionCoordinator()
     @State private var hasHistoryBaseline = false
-    /// False only while the transcript on screen came from the on-disk cache and the server has not answered yet:
-    /// the question cards stay read-only, because a cached "active" question may already be answered elsewhere.
-    @State private var transcriptIsFresh = true
+    /// False from opening a chat until the server's first answer (`apply`). What is on screen until then was kept on this
+    /// phone (the saved transcript, or the thread of the last attached clip) and may be minutes old: its questions stay
+    /// read-only, because a kept "active" question may already be answered, and none of it counts as just arrived.
+    @State private var transcriptIsFresh = false
+    @State private var historyConfirmation: Task<Void, Never>?
     @StateObject private var responsePresentation = ChatResponsePresentation()
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var reachability = NetworkReachability.shared
@@ -598,6 +602,8 @@ private struct CreationWorkspaceView: View {
     /// KRI-306: the creator's pending video-shape pick for the approval / plan on screen.
     @State private var renderShapePick = RenderShapePickerState()
     @State private var approvalNotice: String?
+    /// KRI-1862: "I don’t want this plan" closed the create card; Undo brings it back.
+    @State private var hiddenPlan: HiddenPlanLine?
     @State private var selectedFormat: CreationFormat?
     @State private var availableFormats: [CreationFormat] = []
     @State private var capabilities: CreationCapabilities?
@@ -1898,6 +1904,9 @@ private struct CreationWorkspaceView: View {
             if streamingThoughtSummaries.isEmpty && !hasCompletedThoughtForActiveRequest { ThinkingRow().id("thinking") }
         }
         if let approvalNotice { Text(approvalNotice).font(KriaFont.body(13)) }
+        if let hiddenPlan, approval == nil {
+            HiddenPlanRow(line: hiddenPlan, isBusy: isActing, undo: undoPlanHide).id("plan-hidden")
+        }
         if let failure {
             RecoveryCard(failure: failure) {
                 Task {
@@ -1924,6 +1933,7 @@ private struct CreationWorkspaceView: View {
         Perf.event("chat.rowBuilt")
         if message.role == .user { return ChatMessageRow(message: message) }
         return ChatMessageRow(message: message, onSelectOption: { option in Task { await send(message: option) } },
+                       optionsAreOpen: transcriptIsFresh,
                        responseStartedAt: responsePresentation.startTime(for: message.id),
                        requirements: briefRequirements,
                        briefSettled: briefSettled,
@@ -2667,7 +2677,9 @@ private struct CreationWorkspaceView: View {
     private func observeResponses() {
         responsePresentation.observe(events: events, isInitialLoad: !hasHistoryBaseline,
                                      isActive: scenePhase == .active && !projectsDrawerOpen && !showsAttachments)
-        hasHistoryBaseline = true
+        // The server's first answer is the baseline: a reply that landed while the chat was closed must not fire a reveal
+        // or haptic as if it had just arrived.
+        hasHistoryBaseline = transcriptIsFresh
     }
 
     private var attachedClipCount: Int {
@@ -2847,7 +2859,24 @@ private struct CreationWorkspaceView: View {
                 if let text = model.sendDispatcher.takeProblem(projectID: project.id) { failure = ChatFailure(text) }
             }
         }
+        .onReceive(model.sendDispatcher.$refusedAnswers) { refused in
+            guard refused[project.id] != nil else { return }
+            Task { @MainActor in
+                if let answer = model.sendDispatcher.takeRefusedAnswer(projectID: project.id) { showRefusedAnswer(answer) }
+            }
+        }
         .onChange(of: renderShapeScope) { _, scope in renderShapePick.reset(scope: scope) }
+        // KRI-1862: once a create card is back (Undo, or any newer card), the "Plan hidden" line goes.
+        .onChange(of: approval?.approvalID) { _, id in
+            guard id != nil else { return }
+            hiddenPlan = nil
+            // Undo's answer was lost but the server had applied it, and a refresh brought the card: "couldn't" is no longer true.
+            if failure?.message.hasPrefix(HiddenPlanLine.undoFailed) == true { failure = nil }
+        }
+        // The capabilities can arrive after the first refresh of a reopened chat.
+        .onChange(of: capabilities?.planHideUndoEnabled) { _, enabled in
+            if enabled == true, approval == nil { refreshHiddenPlan() }
+        }
         .task {
             Perf.begin("chat.open", id: project.id.uuidString)
             Perf.begin("chat.toPixels", id: project.id.uuidString)
@@ -2994,7 +3023,7 @@ private struct CreationWorkspaceView: View {
         .onReceive(model.uploads.$progress) { uploadProgress.values = $0 }
         .onReceive(model.uploads.$attachedThreads) { threads in
             guard let thread = threads[project.id] else { return }
-            apply(thread)
+            apply(thread, isKept: true)
         }
         .sheet(isPresented: visibleChatVisualSheet(inEditor: false), onDismiss: startLibraryPicturesIfRequested) { chatVisualSheet }
         .sheet(isPresented: $showsAttachments, onDismiss: openEditorIfKriaWasAsked) {
@@ -3117,7 +3146,7 @@ private struct CreationWorkspaceView: View {
     private var genericChatWorkspace: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
+        return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
                                       isCovered: showsResult, rowCount: rows.history.count + rows.latest.count) {
             EmptyView()
         } content: {
@@ -3238,7 +3267,7 @@ private struct CreationWorkspaceView: View {
     private var editorConversation: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
+        return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
                                       surface: .editorSheet, rowCount: rows.history.count + rows.latest.count) {
             EmptyView()
         } content: {
@@ -3962,6 +3991,8 @@ private struct CreationWorkspaceView: View {
             pendingMessages.append(optimistic)
         }
         if !keepsDraft { prompt = "" }
+        // KRI-1862: a new message asks past the hidden plan; its Undo goes.
+        hiddenPlan = nil
         answeringQuestion = nil
         scrollRequest += 1
         // Edits staged from a chat draft already live in the server's draft head;
@@ -4202,6 +4233,7 @@ private struct CreationWorkspaceView: View {
         submissionAnchor = optimistic
         pendingMessages.append(optimistic)
         prompt = ""
+        hiddenPlan = nil
         answeringQuestion = nil
         failure = nil
         scrollRequest += 1
@@ -4371,6 +4403,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private func pollUntilDismissed() async {
+        defer { historyConfirmation?.cancel(); historyConfirmation = nil }
         await refreshNow()
         await refreshDeviceRender()
         if let routedKey = routedDeviceRenderKey { await refreshDeviceRender(routedKey) }
@@ -4378,6 +4411,7 @@ private struct CreationWorkspaceView: View {
         while !Task.isCancelled {
             do {
                 let changed = try await refreshDelta()
+                confirmHistoryIfOwed()
                 // A published device render never changes on its own; keep
                 // polling it only while it is unsettled or the thread moved.
                 let deviceSettled = serverDeviceRenderKey.map { model.deviceRenders.isSettled($0) } ?? false
@@ -4398,6 +4432,22 @@ private struct CreationWorkspaceView: View {
                 delay = min(delay * 2, 15_000_000_000)
             }
             try? await Task.sleep(nanoseconds: delay)
+        }
+    }
+
+    /// The first read failed and the connection is back. A delta only adds to what is on screen, so the whole chat is read
+    /// again: until then its questions stay read-only (`transcriptIsFresh`), for as long as the chat is open (KRI-1846).
+    /// Beside the poll loop, never in it: this read can hang where a delta does not, and new replies must not wait for it.
+    private func confirmHistoryIfOwed() {
+        guard !transcriptIsFresh, historyConfirmation == nil else { return }
+        historyConfirmation = Task {
+            let requestSequence = projectionOrder.begin()
+            if let thread = try? await model.api.project(threadID: project.id) {
+                if !Task.isCancelled { apply(thread, requestSequence: requestSequence) }
+            } else {
+                try? await Task.sleep(for: .seconds(8))
+            }
+            if !Task.isCancelled { historyConfirmation = nil }
         }
     }
 
@@ -4497,28 +4547,42 @@ private struct CreationWorkspaceView: View {
         }
     }
 
+    /// The chat is hidden only while it has nothing to show. KRI-1846: rows can arrive before the first server read ends
+    /// (the thread of a clip that attached, kept while another chat was open), and waiting for that read left a chat with
+    /// all its rows white for as long as the server stayed silent.
+    private var showsConversation: Bool {
+        initialConversationLoaded || (savedTranscriptWasRead && !timelineRows.isEmpty)
+    }
+
     /// Shows the transcript this device saved last time while the network answers. Events only: the mutable
-    /// projection (state, job, variants) still comes from the server, and nothing here can be acted on until it has.
+    /// projection (state, job, variants) still comes from the server, and no question can be answered until it has.
     private func restoreCachedTranscript() async {
+        defer { savedTranscriptWasRead = true }
+        // Once the server has answered, a saved copy adds nothing (the chat only came back on screen).
+        guard !initialConversationLoaded else { return }
         guard let owner = auth.localStorageIdentity,
-              let cached = await TranscriptCache.shared.load(owner: owner, threadID: project.id),
-              !cached.events.isEmpty, !Task.isCancelled, events.isEmpty else { return }
-        eventLog.merge(cached.events)
-        observeResponses()
-        // The server's first projection is still the baseline: a reply that landed while the app was closed must
-        // not fire a reveal or haptic as if it had just arrived.
-        hasHistoryBaseline = false
+              let cached = await savedTranscript(owner: owner),
+              // The server can answer another read while the file is being read. Its answer is the newer of the two.
+              !transcriptIsFresh, !cached.events.isEmpty, !Task.isCancelled else { return }
+        eventLog.merge(cached.events, at: cached.revision)
+        responsePresentation.observe(events: events, isInitialLoad: true, isActive: false)
         advanceAfterSequence()
-        transcriptIsFresh = false
         initialConversationLoaded = true
         markTranscriptVisible(source: "cache")
+    }
+
+    private func savedTranscript(owner: String) async -> CachedTranscript? {
+        #if DEBUG
+        if isUITesting, await !CreationChatFixture.shared.savedCopyIsReadable() { return nil }
+        #endif
+        return await TranscriptCache.shared.load(owner: owner, threadID: project.id)
     }
 
     /// Saves what the server last confirmed (debounced and written off the main thread by the cache).
     private func scheduleTranscriptSave() {
         guard transcriptIsFresh, !events.isEmpty, let owner = auth.localStorageIdentity else { return }
         let transcript = CachedTranscript(
-            threadID: project.id, savedAt: .now, revision: threadRevision,
+            threadID: project.id, savedAt: .now, revision: eventLog.revision,
             runtimeVersion: currentProject.runtimeVersion, events: Array(events.suffix(TranscriptCache.maxEvents))
         )
         Task { await TranscriptCache.shared.save(owner: owner, transcript) }
@@ -4545,7 +4609,6 @@ private struct CreationWorkspaceView: View {
             let thread = try await model.api.project(threadID: project.id)
             Perf.mark("refresh.fullread")
             apply(thread, requestSequence: requestSequence)
-            transcriptIsFresh = true
             // The full projection contains the complete transcript. Reveal it
             // before a slow delta or approval request returns, so the user
             // never sees an empty ready state followed by old AI messages.
@@ -4569,13 +4632,15 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    private func apply(_ thread: CreationThread, requestSequence: Int? = nil) {
+    /// `isKept`: the thread was kept on this phone since a clip attached. Every other one is the server's answer.
+    private func apply(_ thread: CreationThread, requestSequence: Int? = nil, isKept: Bool = false) {
+        if !isKept { transcriptIsFresh = true }
         let acceptsProjection = ThreadRevisionOrder.acceptsProjection(
             current: threadRevision,
             incoming: thread.revision
         )
         let knownEvents = events.count
-        eventLog.merge(thread.events)
+        eventLog.merge(thread.events, at: thread.revision)
         // An event this read brought first is not new to the delta that follows it.
         if initialConversationLoaded, events.count > knownEvents { editorSyncIsOwed = true }
         observeResponses()
@@ -4785,6 +4850,21 @@ private struct CreationWorkspaceView: View {
         model.sendDispatcher.sweep(.poll, projectID: project.id)
     }
 
+    /// A card answer the server refused on a re-send says why on its card, as the same refusal does on Send.
+    private func showRefusedAnswer(_ answer: ChatSendDispatcher.RefusedAnswer) {
+        let error = answer.error
+        // The server answered, so "Kria couldn't confirm your message… Tap Retry message" goes now, not on the next poll.
+        clearChatRefreshRecoveryMessage(&failure)
+        switch answer.cardLine {
+        case .closeSongRange(let questionID): closedSongRangeQuestions.insert(questionID)
+        case .songRangeProblem(let questionID): songRangeProblem = SongRangeProblem(questionID: questionID, error: error)
+        case .momentOrder(let questionID):
+            momentOrderProblem = MomentOrderProblem(questionID: questionID, error: error, language: ClipAnswerLanguage(threadState: threadState))
+        case .protectedRegion(let questionID): protectedRegionProblem = ProtectedRegionProblem(questionID: questionID, error: error)
+        case nil: break
+        }
+    }
+
     /// Retry hands the stored message to the dispatcher, which posts it again with its own id; a tap that cannot
     /// settle it now says why (KRI-1841 D5).
     private func retryUnconfirmedMessage() async {
@@ -4889,6 +4969,7 @@ private struct CreationWorkspaceView: View {
         guard let pending = Self.pendingApprovalRequest(in: events) else {
             approval = nil
             approvalNotice = nil
+            refreshHiddenPlan()
             return
         }
         let (lastRequest, identifier) = (pending.event, pending.id)
@@ -4901,6 +4982,8 @@ private struct CreationWorkspaceView: View {
                 $0.sequence > lastRequest.sequence && terminalTypes.contains($0.eventType)
             })
             if requestStillCurrent { applyApproval(fetched) }
+            // The card that came back can have run out of time before this phone saw it: no line for the older one either.
+            if approval == nil { refreshHiddenPlan() }
         }
     }
 
@@ -4922,6 +5005,46 @@ private struct CreationWorkspaceView: View {
             get: { renderShapePick.choice(for: offer, scope: scope) },
             set: { renderShapePick.select($0, scope: scope) }
         ))
+    }
+
+    /// KRI-1862: a chat reopened (or the app relaunched) after "I don’t want this plan" still offers Undo, and a line the
+    /// creator has asked past goes.
+    private func refreshHiddenPlan() {
+        hiddenPlan = HiddenPlanLine.refreshed(hiddenPlan, events: events, undoEnabled: capabilities?.planHideUndoEnabled == true,
+                                              isSending: sendReceipt != nil)
+    }
+
+    /// KRI-1862: Undo "I don’t want this plan". The server brings the same card back (no model call); when it cannot,
+    /// the line says so in one sentence and offers no Undo.
+    private func undoPlanHide() {
+        guard let line = hiddenPlan, line.note == nil, !line.isUndoing, !isActing else { return }
+        hiddenPlan?.isUndoing = true
+        // A refresh can bring the card, and a message can go out, before Undo is answered. Its failure then says nothing.
+        func stillWaiting() -> Bool { approval == nil && hiddenPlan?.approvalID == line.approvalID && hiddenPlan?.isUndoing == true }
+        Task {
+            do {
+                try await model.api.undoPlanHide(threadID: project.id, approvalID: line.approvalID)
+            } catch let error as APIError where error == .conflict {
+                logCreationAction("plan-undo", "returned:unavailable", "code:\(error.conflictCode ?? "none");")
+                if stillWaiting() { hiddenPlan = HiddenPlanLine(approvalID: line.approvalID, note: HiddenPlanLine.unavailableNote) }
+                await refreshNow()
+                return
+            } catch {
+                logCreationAction("plan-undo", "returned:request-failed", "error:\(creationActionFailure(error));")
+                guard stillWaiting() else { return }
+                hiddenPlan?.isUndoing = false
+                failure = ChatFailure(HiddenPlanLine.undoFailed, error: error)
+                return
+            }
+            failure = await acceptedMutationRefreshError(
+                String(localized: "Kria recorded that decision, but the conversation couldn’t refresh."),
+                refresh: { try await refreshDelta() }
+            )
+            let cardBack = approval != nil
+            if cardBack { hiddenPlan = nil } else { hiddenPlan?.isUndoing = false }
+            scrollRequest += 1
+            logCreationAction("plan-undo", cardBack ? "returned:card-back" : "returned:accepted", "")
+        }
     }
 
     private func decide(_ decision: String, cleanupChoice: String? = nil, analysisID: String? = nil) {
@@ -5029,6 +5152,11 @@ private struct CreationWorkspaceView: View {
                 return
             }
             self.approval = nil
+            // A message that waited behind the card is what Kria works on now: the plan is already asked past.
+            if decision == "deny", approval.retryOfExecutionID == nil, capabilities?.planHideUndoEnabled == true,
+               sendReceipt == nil, !SteerNowPolicy.messageWaited(behind: approval.turnID, in: events) {
+                hiddenPlan = HiddenPlanLine(approvalID: identifier)
+            }
             thinkingAnchor = decision == "approve" ? afterSequence : nil
             thinkingTurnID = decision == "approve" ? approval.turnID : nil
             thinkingSettlesOnJobStatus = decision == "approve"
@@ -5152,9 +5280,21 @@ final class ChatDerivedMemo {
 struct ChatEventLog {
     private(set) var events: [ThreadEvent] = []
     private(set) var fingerprint = ChatFingerprint.events([])
+    /// The thread revision of the newest whole transcript merged so far.
+    private(set) var revision = -1
 
+    /// Events the log does not have yet (a delta).
     mutating func merge(_ incoming: [ThreadEvent]) {
         events = ChatTranscriptHistory.merge(events, with: incoming)
+        fingerprint = ChatFingerprint.events(events)
+    }
+
+    /// A whole transcript as of a thread revision. One kept on this phone can come in after a newer one, and the server
+    /// can change what it says about an old event, so an older transcript only fills gaps (KRI-1846).
+    mutating func merge(_ transcript: [ThreadEvent], at transcriptRevision: Int) {
+        events = transcriptRevision >= revision
+            ? ChatTranscriptHistory.merge(events, with: transcript) : ChatTranscriptHistory.merge(transcript, with: events)
+        revision = max(revision, transcriptRevision)
         fingerprint = ChatFingerprint.events(events)
     }
 }
