@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.156.0] - 2026-12-29
+
+### Fixed
+- fix(chat): a later "move all captions" replaces the older unsaved height (KRI-1942) (#2975) <!-- release-pr: 2975 -->
+
 ## [0.92.155.0] - 2026-12-29
 
 ### Fixed
