@@ -99,12 +99,14 @@ def fake_two_frame_clip(start: bytes, end: bytes, duration_s: int, size: tuple[i
 
 
 def fake_edited_clip(source: Path) -> bytes:
-    """The clip it was sent with its colors turned round: as long, and easy to tell apart."""
+    """The clip it was sent with its colors turned round, so it is easy to tell apart. As fal
+    answered on 2026-12-29, the last 3 frames are missing: 69 for 3 seconds."""
     with tempfile.TemporaryDirectory(prefix="fake-fal-") as directory:
         path = Path(directory) / "clip.mp4"
         subprocess.run(
             [
-                *("ffmpeg", "-v", "error", "-i", str(source), "-an", "-vf", "negate"),
+                *("ffmpeg", "-v", "error", "-i", str(source), "-an"),
+                *("-vf", "reverse,trim=start_frame=3,setpts=PTS-STARTPTS,reverse,negate"),
                 *("-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p"),
                 *("-movflags", "+faststart", str(path)),
             ],

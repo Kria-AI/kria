@@ -127,6 +127,8 @@ def test_her_shot_goes_out_silent_and_comes_back_changed(stage, tmp_path):
     assert plain not in json.dumps(op.request_metadata)
     asset = stage.db.get(PlanItemAsset, op.asset_id)
     assert (asset.analysis["width"], asset.analysis["height"]) == (1080, 1920)
+    (copy,) = fal._streams(stage.objects[op.output_path])
+    assert copy["nb_frames"] == "60"  # row 51: fal answers a little short, the copy never is
 
 
 @pytest.mark.parametrize(

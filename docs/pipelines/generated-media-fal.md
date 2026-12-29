@@ -296,3 +296,4 @@ its bytes. Tests: `tests/services/test_fal_clip_edit_postgres.py`.
 | 48 | An upload fails, or the take is ended while it uploads | As rows 28 to 31. |
 | 49 | The model's own servers cannot open a private upload (seen live on 2026-12-29: `422 file_download_error`) | Every upload is named by a signed link (`POST /v1/storage/files/sign`), valid as long as the file exists. Without one the take ends as `upload_failed` and nothing is reserved. The fake refuses an unsigned link. |
 | 50 | A clip fal refused and did not bill uses up the budget | A 400 or 422 result with `x-fal-billable-units: 0` releases the reservation. Without that header the estimate stays booked. |
+| 51 | A changed clip comes back a little shorter than its piece (seen live on 2026-12-29: 69 of 72 frames), so it cannot cover the shot and the draft is refused | The phone copy of a changed clip is stretched to exactly the seconds bought, about 4% slower. The fake answers 3 frames short. |

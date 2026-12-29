@@ -51,6 +51,7 @@ from app.models import (
 )
 from app.pipeline.canvas import LANDSCAPE, PORTRAIT
 from app.pipeline.generated_clip import UnusableClip, check_provider_clip, make_phone_copy
+from app.pipeline.scene_doc import SCENE_FPS
 from app.services import fal_transport, transition_checks
 from app.services.ai_cost_control import (
     PaidCallRequest,
@@ -915,6 +916,8 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
     copy = original.with_name("copy.mp4")
     # KRI-1827: an effect on a cut needs a copy of an exact length (`cut_effects.boundary_frames`).
     frames = (operation.request_metadata.get("effect_group") or {}).get("frames")
+    if operation.model == HAPPY_WAN_EDIT:  # it answers up to 3 frames short of what it was sent
+        frames = operation.request_metadata["payload"]["duration"] * SCENE_FPS
     canvas = _CANVASES[operation.request_metadata["payload"]["aspect_ratio"]]
     make_phone_copy(original, copy, canvas, **({"frames": frames} if frames else {}))
     video = inspect_full_screen_video(copy, canvas)
