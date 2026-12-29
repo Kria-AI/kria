@@ -471,9 +471,10 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   listed inflection such as "fotoğrafları", not a word that only starts like one, such as
   "photographer" or "fotoğrafçı"), and a quote that is the creator's own words must itself
   be about the photos; or it stands in the ask, or in the whole message that recorded it, when
-  that says one thing or every skip in it is the photos. Only the clauses that are themselves
-  about the photos are kept from a longer message, so a second skip with another verb
-  ("istemiyorum", "olmasın") is still said. Its link to the ask, or being the only
+  that says one thing. Only the clauses that are themselves about the photos are kept from a
+  longer message, so a second skip is still said even when its verb is not listed
+  ("delete", "çıkart"). A quote of a saved two-part ask is settled only when each clause is
+  a saved photo clause or an explicit videos-only half ("only videos", "sadece videolar olsun"). Its link to the ask, or being the only
   row, proves nothing: one saved ask may hold a second skip ("no photos, and leave out the
   stadium video"), which is still asked about or reported. A photo label whose quote is another
   clip ("photo" / "Fotoğraf duvarı olan çekimi çıkar") is still said, even when that wall ask

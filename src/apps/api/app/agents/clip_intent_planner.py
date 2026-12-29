@@ -981,10 +981,13 @@ _SKIP_GLUE = (
     | frozenset(
         "skip remove omit exclude excluding ignore lose without except drop get rid of "
         "leave out cut don dont do not use include show want need put no more please "
-        "and but also then so just oh t any hic lutfen "
+        "and but also then so just oh t any hic lutfen i hicbir "
         "kullanma atla cikar koyma gosterme ekleme istemiyorum istemem olmasin".split()
     )
 )
+# A half that asks for videos and skips nothing ("only videos", "sadece videolar olsun").
+_VIDEO_WORDS = frozenset("video videos videolar videolari videoyu videosu videonun".split())
+_VIDEOS_ONLY_GLUE = frozenset("only sadece olsun the".split())
 # Skip verbs ``_is_exclusion_ask`` does not list, folded. A clause with one of these is
 # still a skip, so a mixed message cannot count as leaving out only photos.
 _OTHER_SKIP_VERBS = frozenset("istemiyorum istemem olmasin kaldir sil".split())
@@ -1020,37 +1023,44 @@ def _skip_leaves_out_only_photos(clause: str) -> bool:
     )
 
 
+def _no_photos_clause(clause: str) -> bool:
+    """A clause that is "no" plus photo nouns and nothing else ("No photos")."""
+    own = _content_words(clause)
+    return len(own) >= 2 and own[0] == "no" and all(_names_a_photo(word) for word in own[1:])
+
+
 def _clause_is_skip(clause: str) -> bool:
     """This clause asks to leave something out, including verbs ``_is_exclusion_ask`` misses."""
-    if _is_exclusion_ask(clause) or names_only_photos(clause):
+    if _is_exclusion_ask(clause) or names_only_photos(clause) or _no_photos_clause(clause):
         return True
     return bool(set(_fold_words(clause)) & _OTHER_SKIP_VERBS)
 
 
 def clause_about_photos(clause: str) -> bool:
     """This one clause is a "no photos" ask and nothing else."""
-    return names_only_photos(clause) or (
-        _clause_is_skip(clause) and _skip_leaves_out_only_photos(clause)
+    return (
+        names_only_photos(clause)
+        or _no_photos_clause(clause)
+        or (_clause_is_skip(clause) and _skip_leaves_out_only_photos(clause))
+    )
+
+
+def videos_only_clause(clause: str) -> bool:
+    """This clause asks for videos and leaves nothing out ("only videos")."""
+    words = _fold_words(clause)
+    return (
+        bool(words)
+        and any(word in _VIDEO_WORDS for word in words)
+        and all(
+            word in _VIDEO_WORDS or word in _VIDEOS_ONLY_GLUE or word in _STOPWORDS
+            for word in words
+        )
     )
 
 
 def photo_clauses(text: str) -> list[str]:
     """The clauses of ``text`` that are themselves about the photos."""
     return [clause for clause in _ask_clauses(text) if clause_about_photos(clause)]
-
-
-def leaves_out_only_photos(text: str) -> bool:
-    """Every skip in ``text`` leaves out photos and nothing else.
-
-    A second skip ("fotoğraf duvarı olan çekimi çıkar") makes this false, even when the
-    same sentence also says "no photos". A half that asks for videos only and skips
-    nothing ("sadece videolar olsun") does not.
-    """
-    clauses = _ask_clauses(text)
-    skips = [clause for clause in clauses if _clause_is_skip(clause)]
-    if not skips:
-        return names_only_photos(text)
-    return all(_skip_leaves_out_only_photos(clause) for clause in skips)
 
 
 def _ask_clauses(text: str) -> list[str]:
