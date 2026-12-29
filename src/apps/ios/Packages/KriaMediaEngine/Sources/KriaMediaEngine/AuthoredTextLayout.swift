@@ -282,6 +282,38 @@ public enum AuthoredTextLayout {
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
+    /// The largest whole point size below `style.size` at which `word` fits the caption box and the frame's room at the
+    /// anchor, never below `min(size, 24)`. The server's `phone_captions._single_word_px`.
+    private static func fittedWordSize(_ word: String, style: Style, graphics: CGFont, canvas: Canvas) -> Double {
+        let room = Swift.min(Double(canvas.width) * style.widthFraction,
+                             AuthoredTextFit.safeWidth(canvasWidth: Double(canvas.width), xFraction: style.xFraction,
+                                                       alignment: style.alignment.rawValue))
+        func fits(_ points: Double) -> Bool {
+            let font = NativeFontIdentity.font(graphics, size: points, variations: style.fontVariations)
+            return AuthoredTextFit.width(word, attributes: style.attributes(for: font)) <= room
+        }
+        var low = Swift.min(style.size, AuthoredTextFit.minimumSize), high = style.size.rounded(.up) - 1
+        while low < high {
+            let mid = ((low + high + 1) / 2).rounded(.down)
+            if fits(mid) { low = mid } else { high = mid - 1 }
+        }
+        return low
+    }
+
+    /// KRI-1955: the largest size, up to `style.size`, at which every word of `text` fits its box when shown alone. A word
+    /// that overflows even at the floor does not pull the others down. The server's `_one_word_sentence_sizes`.
+    public static func sharedWordSize(_ text: String, style: Style, fontURL: URL, canvas: Canvas) throws -> Double {
+        guard let provider = CGDataProvider(url: fontURL as CFURL), let graphics = CGFont(provider) else { throw RecipeError.invalidTimeline }
+        let font = NativeFontIdentity.font(graphics, size: style.size, variations: style.fontVariations)
+        let attributes = style.attributes(for: font), box = Double(canvas.width) * style.widthFraction
+        let floor = Swift.min(style.size, AuthoredTextFit.minimumSize)
+        return text.split(whereSeparator: \.isWhitespace).map(String.init).reduce(style.size) { size, word in
+            guard AuthoredTextFit.width(word, attributes: attributes) > box else { return size }
+            let fitted = fittedWordSize(word, style: style, graphics: graphics, canvas: canvas)
+            return fitted > floor ? Swift.min(size, fitted) : size
+        }
+    }
+
     /// One-word-at-a-time caption for a cue (`KaraokeContent.singleWord`; see its wire contract). Every word is laid
     /// out STANDALONE with `compile`, so it is positioned exactly as a one-word caption layer of this style would
     /// be, and the layer carries all of them as runs. `starts` are layer-local, one per word. A cue of more than 100
@@ -298,27 +330,15 @@ public enum AuthoredTextLayout {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty, words.count == starts.count, end > start,
               let provider = CGDataProvider(url: fontURL as CFURL), let graphics = CGFont(provider) else { throw RecipeError.invalidTimeline }
-        let room = Swift.min(Double(canvas.width) * style.widthFraction,
-                             AuthoredTextFit.safeWidth(canvasWidth: Double(canvas.width), xFraction: style.xFraction,
-                                                       alignment: style.alignment.rawValue))
         var runs: [PositionedTextRun] = []
         var anchor: PortableTextLayer?
         for word in words {
             var layout = try compile(id: id, text: word, start: start, end: end, style: style, fontURL: fontURL, canvas: canvas)
             if layout.runs.count != 1 {
                 // The box would break this word between lines: draw it as one line at its own fitted size.
-                func fits(_ points: Double) -> Bool {
-                    let font = NativeFontIdentity.font(graphics, size: points, variations: style.fontVariations)
-                    return AuthoredTextFit.width(word, attributes: style.attributes(for: font)) <= room
-                }
-                var low = Swift.min(style.size, AuthoredTextFit.minimumSize), high = style.size.rounded(.up) - 1
-                while low < high {
-                    let mid = ((low + high + 1) / 2).rounded(.down)
-                    if fits(mid) { low = mid } else { high = mid - 1 }
-                }
                 var fitted = style
                 fitted.wrapsLines = false
-                fitted.size = low
+                fitted.size = fittedWordSize(word, style: style, graphics: graphics, canvas: canvas)
                 layout = try compile(id: id, text: word, start: start, end: end, style: fitted, fontURL: fontURL, canvas: canvas,
                                      keepsWordsWhole: true)
             }

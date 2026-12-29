@@ -521,7 +521,10 @@ A blurred edge appears only once content has scrolled past it; at rest, with
 nothing past an edge, nothing is drawn. Both bands ease out over their inner
 ~10pt so they don't end on a hard line. Apply the modifier directly on the
 `ScrollView`, before any `.overlay`/`.background` that must stay unmasked. It
-never changes frames or hit testing.
+never changes frames or hit testing. A screen's own `.accessibilityHidden(_:)`
+goes before it: placed after, `false` un-hides the fade's full-screen layers, and
+XCUITest and assistive tech reach those instead of the rows (camera roll cards,
+nightly of 2026-12-28).
 
 - **Floating chat chrome:** the chat header (menu, title, actions, editor
   switch) and the composer float over the transcript as frosted capsules

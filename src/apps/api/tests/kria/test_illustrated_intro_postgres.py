@@ -102,6 +102,7 @@ def _world(monkeypatch, footage: bytes, shape: str):  # noqa: ANN001, ANN202
         ),
     )
     monkeypatch.setattr(settings, "scene_clips_min_client_protocol", built.protocol)
+    monkeypatch.setattr(settings, "scene_clips_user_ids", ["*"])
     monkeypatch.setattr(phone, "VARIANT", montage.VARIANT)
     phone.allow_editing(monkeypatch)
     phone.switch_on(built, monkeypatch)
@@ -690,6 +691,9 @@ def test_14_the_app_is_told_when_it_may_offer_an_intro(world, monkeypatch):
     assert told() is True
     with monkeypatch.context() as off:
         off.setattr(settings, "scene_clips_min_client_protocol", world.protocol + 1)
+        assert told() is False
+    with monkeypatch.context() as off:
+        off.setattr(settings, "scene_clips_user_ids", [str(uuid.uuid4())])
         assert told() is False
     with monkeypatch.context() as off:
         off.setattr(settings, "generated_effects_enabled_ids", ["01"])

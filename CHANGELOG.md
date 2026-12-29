@@ -2,6 +2,66 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.156.0] - 2026-12-29
+
+### Fixed
+- fix(chat): a later "move all captions" replaces the older unsaved height (KRI-1942) (#2975) <!-- release-pr: 2975 -->
+
+## [0.92.155.0] - 2026-12-29
+
+### Fixed
+- fix(editor): deleting a clip in a Montage with her own song saves, and the song stays (KRI-1933) (#2971) <!-- release-pr: 2971 -->
+
+## [0.92.154.0] - 2026-12-29
+
+### Fixed
+- fix(api): clip volume and fades now play on a Montage with the creator's own song (#2922) <!-- release-pr: 2922 -->
+
+## [0.92.153.0] - 2026-12-29
+
+### Changed
+- feat(scenes): open Montage scenes and the illustrated intro per account (KRI-1851) (#2956) <!-- release-pr: 2956 -->
+
+## [0.92.152.0] - 2026-12-29
+
+### Changed
+- fix(ios): camera roll cards and the format pause button can be reached again by screen tests and assistive tech (#2955) <!-- release-pr: 2955 -->
+
+## [0.92.151.0] - 2026-12-29
+
+### Changed
+- fix(chat): a change put back for "redo" also names a fresh version (KRI-1960) (#2977) <!-- release-pr: 2977 -->
+
+## [0.92.150.0] - 2026-12-29
+
+### Changed
+- fix(ios): the timeline scrolls at its edge as fast on a slow device (KRI-1940) (#2970) <!-- release-pr: 2970 -->
+
+## [0.92.149.0] - 2026-12-29
+
+### Fixed
+- fix(captions): draw all caption words of one Talking sentence at the same size (KRI-1955) (#2967) <!-- release-pr: 2967 -->
+
+## [0.92.148.0] - 2026-12-29
+
+### Fixed
+- fix(ios): a dragged title stays where it is released, and the safe-zone message no longer covers it (KRI-1953, KRI-1954) (#2966) <!-- release-pr: 2966 -->
+
+## [0.92.147.0] - 2026-12-29
+
+### Changed
+- test(ios): a chat correction's undone caption height stays undone (KRI-1848) (#2969) <!-- release-pr: 2969 -->
+
+## [0.92.146.0] - 2026-12-29
+
+### Fixed
+- fix(ios): a clip that is sent again stays with its batch in the chat (KRI-1941) (#2962) <!-- release-pr: 2962 -->
+
+## [0.92.145.0] - 2026-12-29
+
+### Changed
+- fix(ios): no scrub reads behind a chat or without the media service (KRI-1951) (#2964) <!-- release-pr: 2964 -->
+
 ## [0.92.144.0] - 2026-12-29
 
 ### Changed

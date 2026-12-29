@@ -136,6 +136,9 @@ class KriaTurnPlan(_KriaModel):
     scene_reply: SkipJsonSchema[str | None] = Field(
         default=None, exclude_if=lambda value: not value
     )
+    # KRI-1960: the words that start a fresh version, when this edit answers the redo word (right
+    # after an undo). Added to the reply like ``scene_reply``; server-only, same omit rule.
+    redo_offer: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda value: not value)
     # KRI-1822: the clip offers this turn starts after its commit (`app.kria.cutaway_chat`).
     # Server-only, never in the model's schema; same omit-when-unset rule.
     cutaway_actions: SkipJsonSchema[list[dict[str, Any]] | None] = Field(
