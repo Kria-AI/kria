@@ -161,10 +161,11 @@
     "AccountPrivacyUITests/testUnsavedTextTypesAreMarkedAndLeavingAsksBeforeDiscarding": "creation"
   },
   "smoke": [
-    "KriaUITests/VisualAskUITests/testP2P7HerWordsThePriceTheClipAndTakingItOut",
-    "KriaUITests/VisualAskUITests/testP3AChangedPriceWaitsForANewTap",
-    "KriaUITests/VisualAskUITests/testP10TheLargestGermanTextKeepsEveryActionOnTheCard",
-    "KriaUITests/CutawayUITests/testD1D16MakeClipIsMadeOnceAndUndoLeavesTheVersionToUseAgain"
+    "KriaUITests/CreationUITests/testLaunchEntersChatFirstWorkspace",
+    "KriaUITests/CreationUITests/testCreationWithAttachedFootageReachesConfirmationAndReadyForBothRuntimes",
+    "KriaUITests/EditorUITests/testNativeEditorBackButtonReturnsToPreviousSurface",
+    "KriaUITests/EditorUITests/testNativeEditorFixturePlaysAndAdvancesTheClock",
+    "KriaUITests/NativeEditorPlaybackAdmissionUITests/testPlayingTitleUpdateSettlesThroughTheRealSurfaceAndCompositor"
   ],
   "sources": {
     "src/apps/ios/Kria/Core/CreationFlow.swift": "creation",
