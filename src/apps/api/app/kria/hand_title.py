@@ -17,7 +17,6 @@ for differing from it.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -31,18 +30,19 @@ from app.kria.brief import (
     CreativeBrief,
 )
 from app.kria.reply_language import say
+from app.pipeline.phrase_sequence import split_sentences
 from app.text_fold import fold_text
 
 RECORD_KEY = "hand_title"  # on the assistant event of a remake's draft
 _MAX_WORDINGS = 12
-_NOT_WORD = re.compile(r"[\W_]+")
 
 
 def _key(text: object) -> str:
     """One wording as compared with another: letter case, spacing and punctuation aside. A title
     of nothing but symbols keeps them."""
     folded = fold_text(str(text or ""))
-    return " ".join(_NOT_WORD.sub(" ", folded).split()) or folded
+    spaced = "".join(char if char.isalnum() else " " for char in folded)
+    return " ".join(spaced.split()) or folded
 
 
 def _clean(text: object) -> str:
@@ -389,7 +389,7 @@ def retold(text: str | None, old: str | None, now: str | None) -> str | None:
         return text
     if now:
         return text.replace(old, now)
-    kept = [part for part in re.split(r"(?<=[.!?…])\s+", text) if old not in part]
+    kept = [part for part in split_sentences(text) if old not in part]
     return " ".join(kept) or say(
         en="Here's a new version without a title.", tr="Başlıksız yeni bir sürüm hazırladım."
     )
