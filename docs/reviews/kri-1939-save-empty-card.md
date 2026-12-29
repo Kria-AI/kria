@@ -26,6 +26,8 @@ recording, the clips and the one photo were the same files before and after the 
   new version may have fewer of them, never one the preview was not built with.
 - A preview with a card it could not read is still rebuilt, because only that tries the card again.
 - The kept preview's files are filed under the saved version too, so opening it later needs no new download.
+- The session takes the saved version over in one step, before it waits for any filing. After a wait, it goes on only if the
+  same project still shows that version. (Added in review: a second Save or another project can come in during that wait.)
 
 No flag, no new text, no server change. `editor_keep_preview_on_save` still switches the keeping as a whole.
 
@@ -51,6 +53,13 @@ No flag, no new text, no server change. `editor_keep_preview_on_save` still swit
 | 5. A rebuild that is needed starts with an empty frame | `NativeEditorPreviewSwapPictureTests.testASaveThatMustRebuildHoldsThePictureFromItsFirstFrame` | fails, every run |
 | 6. The same when a newer version made elsewhere is taken over | `…testTakingOverANewerVersionHoldsThePictureFromItsFirstFrame` | passes, see below |
 
+Added after the review of the PR, written before their fix. The first Save's version is held while it is filed:
+
+| Mode | Test | Without the fix |
+|---|---|---|
+| 7. A second Save's video arrives, with the same photo or another one | `NativeEditorSessionTests.testASecondSaveIsNotUndoneByTheFilingOfTheFirst` | fails: the preview on screen counts as the older version's, and the next open starts with the older version and its photo |
+| 8. Another project is opened in the same session | `…testOpeningAnotherProjectWhileASaveIsFiledKeepsTheTwoApart` | fails: the other project's preview counts as this project's version, and the saved version has no photo on the phone |
+
 **The test of 5 does not depend on luck.** Looking at the canvas every few milliseconds missed the frame in 2 of 6 runs. The
 test draws the real canvas in the first moment the main thread is free after the preview empties, before anything the
 rebuild has queued. That is the first frame the screen could show.
@@ -71,7 +80,7 @@ Local iPhone 17 simulator (iOS 26.5), 2026-12-27, on main `536fa4b70`.
 | Suites with the fix | Result |
 |---|---|
 | All 35 unit test classes that Save, take a saved version over, or read preview media | 1071 of 1071 |
-| `NativeSceneTrimUITests`, `NativeSceneSegmentUITests`, `NativeEditorPlaybackAdmissionUITests`, `SceneChangeExportUITests`, `DeviceRenderUITests`, `NativeMontagePreviewPlaybackUITests`, `NativeCaptionVisualUITests`, `OverlayEditVerifyUITests`, `SceneChatUITests` | 53 of 53 |
+| `NativeSceneTrimUITests`, `NativeSceneSegmentUITests`, `NativeEditorPlaybackAdmissionUITests`, `DeviceRenderUITests`, `NativeMontagePreviewPlaybackUITests`, `NativeCaptionVisualUITests`, `OverlayEditVerifyUITests`, `SceneChatUITests` | 53 of 53 |
 
 Again on 2026-12-29, on main `128505f8c`, which has #2948, #2961, #2964 and #2966 in the same files:
 
@@ -79,7 +88,25 @@ Again on 2026-12-29, on main `128505f8c`, which has #2948, #2961, #2964 and #296
 |---|---|
 | The four tests above, five times each | 20 of 20 |
 | The 24 unit test classes next to the change | 901 of 901 |
-| `NativeEditorPlaybackAdmissionUITests`, `SceneChangeExportUITests`, `OverlayEditVerifyUITests`, `SceneClipUITests` | 16 of 16 |
+| `NativeEditorPlaybackAdmissionUITests`, `OverlayEditVerifyUITests`, `SceneClipUITests` | 16 of 16 |
+
+With the review fix, 2026-12-29, on the same main:
+
+| Run | Result |
+|---|---|
+| The tests of 7 and 8 on the PR's first version | 0 of 2 |
+| Those two and the four tests above, five times each | 30 of 30 |
+| The 24 unit test classes next to the change | 902 of 903, see below |
+| The three UI test classes above | 16 of 16, see below |
+
+The one that failed is `SavedIntroPreviewTests.testSavedChatIntroDraftChangesTheActualPausedAndPlayingPreview`: "The update keeps
+playback running". It saves nothing, so it does not reach this change. The Mac was overloaded (the test took 23 s instead of 5,
+and its log says that audio cycles were skipped "due to overload") and restarted minutes later, during the UI tests, after one of
+them had failed as well (`OverlayEditVerifyUITests.testDrawing`). After the restart, on the same build: the unit test 10 of 10, all
+three UI classes 16 of 16.
+
+`SceneChangeExportUITests` was asked for in these runs too, but it skips itself without a prepared render folder, so it proves
+nothing here.
 
 **A kept preview that dies later** (KRI-1771, KRI-1951): a temporary test killed the player half a second after such a Save, once
 with a failed item and once with a reset of the media services. Both times the editor built a new preview and it played.
