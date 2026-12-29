@@ -3470,6 +3470,24 @@ def _with_redo_offer(reply: str) -> str:
     return f"{trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS - len(offer))}{offer}"
 
 
+def _naming_fresh_version(plan: KriaTurnPlan) -> KriaTurnPlan:
+    """KRI-1960: her redo word reached the model (right after an undo). Whatever the turn ends as,
+    its reply names the words that start a fresh version: a reply now, an edit on the receipt the
+    runtime writes. A wording question stays alone, since there the word asks for other words; so
+    does an advice list, which the phrase would cut short."""
+    if plan.choice_question or plan.editor_advice:
+        return plan
+    if plan.mode == "act":
+        return plan.model_copy(update={"redo_offer": _redo_offer().strip()})
+    return plan.model_copy(update={"response": _with_redo_offer(plan.response or "")})
+
+
+def refused_edit_reply(edit: KriaTurnPlan, reply: KriaTurnPlan) -> KriaTurnPlan:
+    """The ``reply`` to an ``edit`` its commit refused, still naming what that receipt would have:
+    nothing changed, so the words that start a fresh version are the way on."""
+    return _naming_fresh_version(reply) if edit.redo_offer else reply
+
+
 async def _has_scene_sets(db: AsyncSession, thread_id: uuid.UUID) -> bool:
     """Whether Kria made or offered scenes in this chat. A new version is made without them and
     the Main Creator, told nothing of scenes, reads the ask for one as missing footage (prod
@@ -3844,12 +3862,18 @@ async def _plan_editor_revision(
     carries_scenes = scenes is not None and bool(scenes.sentences)
     carries_cutaways = cutaways is not None and bool(cutaways.sentences)
 
+    names_fresh_version = (
+        not preview_only
+        and _is_redo_word(user_message)
+        and not await _has_scene_sets(db, thread_id)
+    )
+
     def finish(plan: KriaTurnPlan) -> KriaTurnPlan:
         if carries_scenes:
             plan = scenes.carry(plan)
         if carries_cutaways:
             plan = cutaways.carry(plan)
-        return plan
+        return _naming_fresh_version(plan) if names_fresh_version else plan
 
     if title_answer is not None:
         ops = _with_settled_title(ops, title_answer.state, target.snapshot)
@@ -4004,14 +4028,6 @@ async def _plan_editor_revision(
                 requirements, getattr(response, "rejection_reasons", None) or (), target.snapshot
             )
         ):
-            reply = _with_redo_offer(reply)
-        elif (
-            not preview_only
-            and _is_redo_word(user_message)
-            and not await _has_scene_sets(db, thread_id)
-        ):
-            # KRI-1864: her redo word reached the copilot (right after an undo). Whatever it
-            # answers, the reply names the words that start a fresh version.
             reply = _with_redo_offer(reply)
         else:
             reply = trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS)

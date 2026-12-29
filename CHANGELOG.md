@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.153.0] - 2026-12-29
+
+### Changed
+- feat(scenes): open Montage scenes and the illustrated intro per account (KRI-1851) (#2956) <!-- release-pr: 2956 -->
+
+## [0.92.152.0] - 2026-12-29
+
+### Changed
+- fix(ios): camera roll cards and the format pause button can be reached again by screen tests and assistive tech (#2955) <!-- release-pr: 2955 -->
+
+## [0.92.151.0] - 2026-12-29
+
+### Changed
+- fix(chat): a change put back for "redo" also names a fresh version (KRI-1960) (#2977) <!-- release-pr: 2977 -->
+
+## [0.92.150.0] - 2026-12-29
+
+### Changed
+- fix(ios): the timeline scrolls at its edge as fast on a slow device (KRI-1940) (#2970) <!-- release-pr: 2970 -->
+
+## [0.92.149.0] - 2026-12-29
+
+### Fixed
+- fix(captions): draw all caption words of one Talking sentence at the same size (KRI-1955) (#2967) <!-- release-pr: 2967 -->
+
 ## [0.92.148.0] - 2026-12-29
 
 ### Fixed
