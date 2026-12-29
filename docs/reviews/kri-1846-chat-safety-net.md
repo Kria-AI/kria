@@ -49,7 +49,7 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM43 | Putting an answer back sends it, or sends it twice | `ChatCardDraftUITests`: no request but reads until the creator taps, then one |
 | FM44 | An answer whose send is under way comes back as "sending" and its card stays locked | Not kept while it is being sent (`testAnAnswerBeingSentIsNotKept`). **Accepted:** if that send then fails, the options can be tapped again, but there may be no "Try again" line |
 | FM45 | The keyboard is on a card's field when the rows go | **Accepted:** the words come back, the keyboard is down and the next tap brings it back |
-| FM46 | The answer changes faster than the frames, and what is kept is not the last one: a song wheel turned to 1:20 came back as 1:23 | Kept as it is drawn, not as `onChange` reports it, which skips changes within a frame (`testTheLastOfManyChangesInOneFrameIsKept`, `ChatCardDraftUITests/testAPartOfTheSong`, which found it) |
+| FM46 | The answer changes faster than the frames, and what is kept is not the last one: a song wheel turned to 1:20 came back as 1:23 | Kept as it is drawn, not as `onChange` reports it, which skips changes within a frame. `ChatCardDraftUITests/testAPartOfTheSong` found it: it failed in 5 of 7 runs before and in 0 of 6 since. It depends on timing, and a unit test could not turn a wheel that fast |
 
 FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version, FM41 to FM45 from the
 review of #2965: the first version dropped what cards held.
@@ -68,18 +68,23 @@ server). `ChatRowLossFixture` takes the rows away; it exists in debug builds onl
 
 ## Results
 
-iPhone 17 simulator, iOS 26.5, with main at `536fa4b70`:
+iPhone 17 simulator, iOS 26.5, with main at `1b6b3317c`:
 
 | | Result |
 |---|---|
-| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests` | 78 of 78 pass |
-| `ChatBlankViewportUITests` (15), `EditorChatSheetUITests` (9), `ChatAppendOnlyUITests` (2), 2 of `SceneChatUITests` | 28 of 28 pass |
-| Three of them again after the last small changes (rows lost in a short, a long and a scene chat) | 3 of 3 pass |
-| The list is never built again (`isRebuilt = true` taken out) | 6 unit and 2 screen tests fail: the chat stays white |
-| It is built again, without what the review of the first version asked for | 7 unit tests and 1 screen test fail, each for its own reason |
+| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests` | 82 run, all pass |
+| `ChatCardDraftUITests` (13), `ChatBlankViewportUITests` (15), 2 of `SceneChatUITests` | 30 of 30 pass |
+| The touched cards' own tests: a box around an object, order of moments, facts, part of a song, looks, speech clean-up | 29 of 29 pass |
+| Red: the new list gives the cards nothing back | 13 of 13 card tests fail |
+| Red: the reader's row is not remembered | `testAReaderFurtherUpStaysThere` fails |
+| Red, earlier version: the list is never built again (`isRebuilt = true` taken out) | 6 unit and 2 screen tests fail: the chat stays white |
+| Red, earlier version: built again, without what the review of the first version asked for | 7 unit tests and 1 screen test fail, each for its own reason |
 
 `testAJumpTheOldListSwallowedIsMadeAgain` first failed in 3 of 10 runs: the new stack placed the question by a wrong guess.
 The jump is corrected half a second later now, and 10 of 10 runs pass.
+
+On iOS 26.2 (CI) the reader first came back about a thousand points off: the same offset is not the same row in a stack that
+has measured few rows. They come back to their row now.
 
 Not run on iOS 27 or on a real iPhone at the time of writing. The pull request says what was added later.
 

@@ -191,19 +191,6 @@ final class ChatSafetyNetTests: XCTestCase {
 
     @Observable final class PickModel { var pick = ""; var maybe: String? }
 
-    /// FM46: a wheel runs through its times faster than the frames. `onChange` skips some of them, and the last of them too.
-    func testTheLastOfManyChangesInOneFrameIsKept() async throws {
-        let model = PickModel(), drafts = ChatCardDrafts()
-        try await present(PickCard(model: model).environment(\.chatCardDrafts, drafts))
-        for second in (20...89).reversed() {
-            model.pick = "1:\(second)"
-            window?.rootViewController?.view.setNeedsLayout()
-            window?.layoutIfNeeded()
-        }
-        drafts.listIsBuiltAgain()
-        XCTAssertEqual(drafts.take("question/pick", as: String.self), "1:20")
-    }
-
     private struct MaybeCard: View {
         @Bindable var model: PickModel
         var body: some View { Text(model.maybe ?? "").keepsChatDraft($model.maybe, "question/maybe") }
