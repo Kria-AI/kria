@@ -50,6 +50,10 @@ Found by breaking each condition of that rule once, written before their fix or 
 42. The exception follows "only videos" with no mark between them.
 43. A row with no label and no quote says nothing at all, or only its link says that "photo" is the
     photo wall, and it is taken for the photos.
+44. The ask is an older turn's, in a language whose photo word is not known: only its saved words
+    say that the row quotes it.
+45. The planner names the clip in another language than the creator, and Kria says that name back.
+    Or it writes the skip twice, and Kria names it twice.
 """
 
 from __future__ import annotations
@@ -77,6 +81,7 @@ from tests.kria.test_kri1936_no_photos_remake_postgres import (
 )
 from tests.kria.test_kri1950_dropped_photo_skip_postgres import (  # noqa: F401
     ASK,
+    BLURRY,
     RECORDED,
     STANDS,
     WALL,
@@ -512,3 +517,24 @@ async def test_a_row_with_no_quote_that_is_not_the_photos_is_said(monkeypatch, l
     wall = {"id": "r5", "kind": "select", "description": WALL}
     chat = _chat(monkeypatch, STANDS, wall)
     _assert_named(chat, await _say(chat, ASK, _extracted(), _row(label, "", link)), has_name=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r4", None], ids=["planner-linked", "unlinked"])
+async def test_the_saved_words_of_an_older_ask_are_enough(monkeypatch, link) -> None:
+    """Failure mode 44."""
+    ask = "Keine Bilder verwenden"
+    chat = _chat(monkeypatch, {**STANDS, "description": ask})
+    reply = await _say(chat, REMAKE, _extracted(fresh=True), _row("photos", ask, link))
+    _assert_planned_without_photos(chat, reply)
+
+
+@pytest.mark.asyncio
+async def test_the_creators_words_are_said_back_not_the_planners(monkeypatch) -> None:
+    """Failure mode 45."""
+    chat = _chat(monkeypatch)
+    row = _row("blurry shot", BLURRY)
+    message = f"{ASK}, {BLURRY}"
+    reply = await _say(chat, message, _extracted(RECORDED), row, {**row, "intent_id": "i2"})
+    _assert_named(chat, reply)
+    assert reply.content.count(f"“{BLURRY}”") == 1, reply.content
