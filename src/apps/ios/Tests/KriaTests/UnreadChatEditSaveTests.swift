@@ -34,6 +34,9 @@ import XCTest
 ///     it out. Also when the creator has an edit of their own, and when the next read does not get through;
 /// 20. the Editor cannot take the other cut over yet (text is being typed): that draft must not count as this cut's either;
 /// 21. the Save itself finds out that the chat has moved on: nothing may be saved over an edit that nobody has seen.
+/// And after Gatekeeper's review of the same PR:
+/// 22. the recovery read fails once, and while it waits to retry a background sync applies a chat edit that replaces one of
+///     the creator's: the next recovery sync finds the draft already applied, and the Save must still wait for her.
 @MainActor
 final class UnreadChatEditSaveTests: XCTestCase {
     private static let jobID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
@@ -312,6 +315,44 @@ final class UnreadChatEditSaveTests: XCTestCase {
             await session.save()
             XCTAssertEqual(server.generation, 2)
             XCTAssertEqual(server.commits.count, 2)
+        }
+    }
+
+    // 22
+    func testAReplacementDuringAFailedRecoveryReadIsNotSavedOverTheCreatorsHead() async {
+        // The same card moved by both; and a clip cut shorter, which the editor never mixes with another's timed edits.
+        for trims in [false, true] {
+            let what = "the creator trimmed a clip: \(trims)"
+            let server = Server(cards: [Server.card("own", start: 0)])
+            let session = await open(server)
+            // Long enough that recovery is still waiting when the background sync applies the chat's edit.
+            session.refreshRetryDelays = [.seconds(2), .seconds(2)]
+            let edited = { trims ? session.document.clips.first?.durationS == 5 : session.document.mediaOverlays.first?.startS == 1 }
+            if trims { session.setClipTiming(clipID: "s1", durationS: 5) } else { session.setMediaOverlayTiming(id: "own", startS: 1, endS: 3) }
+            XCTAssertTrue(edited(), what)
+            server.chatSets([Server.card("own", start: 3)])
+            server.api.draftError = .offline
+            let reads = server.api.draftCallCount
+            let saving = Task { await session.save() }
+            let recoveryReadFailed = await settle { !server.commits.isEmpty && server.api.draftCallCount > reads }
+            XCTAssertTrue(recoveryReadFailed, "setup: the Save was refused and the recovery read failed, \(what)")
+            XCTAssertEqual(session.saveState, .saving, "setup: recovery is still waiting to retry, \(what)")
+            XCTAssertTrue(edited(), "setup: the creator's edit is still here, \(what)")
+            session.refreshRetryTask?.cancel()
+            server.api.draftError = nil
+            await session.synchronizePromptRevision()
+            XCTAssertEqual(session.document.mediaOverlays.first?.startS, 3, "the background sync applied the chat's edit, \(what)")
+            XCTAssertFalse(edited(), "and replaced the creator's, \(what)")
+            XCTAssertEqual(session.saveState, .saving, "setup: recovery has not finished yet, \(what)")
+            await saving.value
+            XCTAssertEqual(server.generation, 1, "nothing is saved until the creator has seen it, \(what)")
+            XCTAssertEqual(session.saveState, .idle, what)
+            XCTAssertTrue(session.hasUnsavedChanges, what)
+            XCTAssertEqual(session.convergeNotice, String(localized: "Updated to the latest version. Some of your edits were replaced. Undo to restore them."), what)
+            session.undo()
+            XCTAssertTrue(edited(), "the creator's edit is one Undo away, \(what)")
+            await session.save()
+            XCTAssertEqual(server.generation, 2, what)
         }
     }
 

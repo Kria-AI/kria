@@ -2008,6 +2008,9 @@ enum EditorOpenIntent { case warm, open }
     private var editorLoadEpoch: UInt64 = 0
     var editorLifetimeID: UInt64 { editorLoadEpoch }
     private var activeSaveAttemptID: UUID?
+    /// A sync replaced some of the creator's edits during this Save attempt, whichever read applied it. Recovery that
+    /// later finds the draft already applied must still wait, or the Save would go out over her edit (KRI-1932).
+    private var saveAttemptReplacedCreatorEdits = false
     private struct AdmittedPreview {
         let ticket: NativeEditorPreviewWork
         let player: AVPlayer
@@ -12593,9 +12596,11 @@ enum EditorOpenIntent { case warm, open }
         let attemptID = UUID()
         let identity = editorOperationIdentity
         activeSaveAttemptID = attemptID
+        saveAttemptReplacedCreatorEdits = false
         defer {
             if activeSaveAttemptID == attemptID {
                 activeSaveAttemptID = nil
+                saveAttemptReplacedCreatorEdits = false
                 defer { if editorOperationIdentity == identity { drainPendingLatestJob() } }
                 // Every exit still owned by this editor must be terminal. A
                 // load/reset owns its own state, even for identical target IDs.
@@ -12639,7 +12644,9 @@ enum EditorOpenIntent { case warm, open }
                 // The newest version may already contain everything the creator changed.
                 guard hasUnsavedChanges || !retrySections.isEmpty else { saveState = .saved; return }
                 // Resending now would drop the Undo step that restores what the latest version replaced.
+                // A background sync can apply that replacement while recovery waits, so the attempt remembers it too.
                 if case .replaced = reload { saveState = .idle; return }
+                if saveAttemptReplacedCreatorEdits { saveState = .idle; return }
             case .superseded:
                 return
             case .deferred:
@@ -12960,9 +12967,11 @@ enum EditorOpenIntent { case warm, open }
                 try? await Task.sleep(for: .milliseconds(50))
             }
             guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
+            if saveAttemptReplacedCreatorEdits { return .replaced }
             let outcome = await synchronizePromptRevision(identity: identity, owner: owner)
             guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
-            if chatDraftRead != sent { return outcome == .replaced ? .replaced : .reloaded }
+            if saveAttemptReplacedCreatorEdits || outcome == .replaced { return .replaced }
+            if chatDraftRead != sent { return .reloaded }
             // A chat that cannot be read any more has a final answer: nothing is saved without its edit.
             if outcome == .moved || promptSyncStopped || Task.isCancelled { break }
         }
@@ -13296,7 +13305,9 @@ enum EditorOpenIntent { case warm, open }
         if creatorReplayed, converged.replacedCreatorEdits || (target.isNewVersion && converged.document != before) {
             showConvergeNotice(replaced: converged.replacedCreatorEdits, canUndo: pushedUndo)
         }
-        return creatorReplayed && converged.replacedCreatorEdits
+        let replaced = creatorReplayed && converged.replacedCreatorEdits
+        if replaced, activeSaveAttemptID != nil { saveAttemptReplacedCreatorEdits = true }
+        return replaced
     }
 
     /// KRI-1695: a Narrated edit's documents carry what its preview filled in (clips seeded from the device recipe,

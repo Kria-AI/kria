@@ -22,6 +22,8 @@ The server could see both at that moment and said nothing.
   the same moment is either seen by the Save or placed on the new video.
 - **The phone answers it without asking the creator.** `NativeEditorSession.save` reads the draft (again after 1 and 3 s when a
   read is lost), puts it under the creator's own edits with the merge the Editor always uses, and sends the Save again.
+  If any read during that Save replaced one of the creator's edits, the Save remembers it and waits, even when a later
+  recovery read finds the draft already applied.
 - **When no read gets through, nothing is saved.** The edits stay and Save says so. Before, it reported "Saved" on a video
   without the scene. This also holds when the chat cannot be read any more: the runtime is switched off, or the project was
   started over or deleted elsewhere. Every later Save asks the chat again. When no chat edit waits, the server takes the Save
@@ -70,12 +72,16 @@ this change in the same test:
 | 19 | and the read of that cut's edit does not get through | refused once, read, saved with the scene | saved without the scene |
 | 20 | after a draft of another cut arrived while text was being typed | it does not count for this cut: its own scene is not left out | saved without the scene |
 | 21 | and only the read after the refusal shows that the chat is on another cut | nothing is saved; the other cut is shown with its scene and the creator's title, and the next Save has both | the other cut saved without its scene |
+| 22 | the recovery read fails once, and while it waits a background sync applies a chat edit that replaces one of the creator's | not saved over their head: notice, one Undo away | saved over the replaced edit |
 
 16 to 18 came with the review of the PR. After a refusal, its first version sent the Save once more without the field when the
 chat was switched off, and the server takes that for an old app.
 
 19 to 21 came with its second review. The Editor noted the draft that moved it to another cut as read before it had used the
 chat's edit in it. 20 was right in the PR already; its test keeps it so.
+
+22 came with Gatekeeper's review. Recovery returned `.replaced` only when its own sync did; a background sync during the retry
+wait could apply the replacement, the next recovery sync then returned `.settled`, and the Save went out.
 
 The whole journey, real chat and Editor with a scripted server:
 `PlacedSceneOpenUITests.testASaveBeforeTheSceneIsReadStillHasIt`. The Editor opens with no connection for the chat's edit. The
@@ -94,6 +100,8 @@ placed it. Back to the chat and Open again: the scene is there.
   a draft (`.read(9)`) that was never shown. The one for 20 passes. With the second fix `UnreadChatEditSaveTests` (24) and
   `PlacedCardTests` (15) pass 5 times each. Once each: 19 unit classes around the Editor's Save (785 tests) and `PlacedSceneOpenUITests` (2),
   0 failed.
+- With the second review fix only, the test for 22 fails: after a failed recovery read, a background sync replaces the creator's
+  edit, and the Save goes out. With that replacement remembered for the whole Save attempt, it waits.
 - Before the review fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5
   times each, `PlacedSceneOpenUITests` 3 times, `SceneClipUITests` and `OverlayEditVerifyUITests` once, and the whole unit suite
   except the export and OCR proofs: 4,298 passed, 0 failed.
