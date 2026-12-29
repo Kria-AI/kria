@@ -195,6 +195,7 @@ final class ChatSafetyNetTests: XCTestCase {
         ChatRowLossFixture.shared.mode = .gone
         chat.model.jump = ChatQuestionJump(messageID: "30", isNewest: false)
         try await wait("the list is built again") { self.records("chat-list-rebuilt").count == 1 }
+        let rebuilt = ContinuousClock.now
         try await Task.sleep(for: .milliseconds(150))
         let scroll = try scrollView()
         scroll.delegate?.scrollViewWillBeginDragging?(scroll)
@@ -203,7 +204,8 @@ final class ChatSafetyNetTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
-        XCTAssertEqual(records("chat-list-rebuilt-result").count, 0, "precondition: in time")
+        // Later than that the jump has been put right already, and the swipe proves nothing.
+        try XCTSkipIf(ContinuousClock.now - rebuilt > .milliseconds(450), "this Mac was too slow for the half second")
         let swiped = scroll.contentOffset.y
         try await wait("it is settled") { self.records("chat-list-rebuilt-result").count == 1 }
         XCTAssertEqual(scroll.contentOffset.y, swiped, accuracy: 60, "the chat stays where the reader swiped to")

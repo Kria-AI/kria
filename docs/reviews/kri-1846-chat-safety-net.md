@@ -36,7 +36,7 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM30 | It fires again and again (a rebuild that does not help, a rebuild that goes white itself) | `testAListThatStaysWhiteIsBuiltAgainOnlyOnce` |
 | FM31 | It fires on a chat nobody can see: under the editor, behind a sheet or an open "Copy" menu, in the background, hidden until it has loaded, empty | `testAChatNobodyCanSeeIsLeftAlone`; in the background the probe cannot tell, so nothing happens (read, not tested). With a message taller than the screen held for "Copy", the probe said "cannot tell" 29 of 29 times and nothing was built again (one-off run, iOS 26.5) |
 | FM32 | The text in the composer, its keyboard or its focus is lost | The UI test above (after a swipe at the chat the keyboard is down, as always), and `testAListBuiltAgainLeavesTheKeyboardWhereItIs`: an open scene field must not take the keyboard from the composer when it is drawn again |
-| FM33 | A reader who follows the end is not at the end afterwards, or one who reads further up is moved to the end | The reader goes back to where the chat was last seen painted: the FM26 test (the end), `testAReaderFurtherUpStaysThere` (the same line at the same height, in the old messages and inside tall newest ones). By the row, not by the offset: on iOS 26.2 the new lazy stack guessed the whole chat 1,015 pt shorter, and the offset led almost to the end (unit job of `9501c0c8b`). By their own row also among the newest, which are one block to the list: `testAReaderStaysAtTheirMessageWhenAReplyComesIntoTheWhiteChat`. Where that height now lies past the end, the end: `testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone`. `testASwipeAtTheWhiteChatDoesNotMoveTheReader`, `testAJumpTheOldListSwallowedIsMadeAgain`. What the reader does meanwhile wins: `testASwipeRightAfterTheSwallowedJumpIsNotUndone` |
+| FM33 | A reader who follows the end is not at the end afterwards, or one who reads further up is moved to the end | The reader goes back to where the chat was last seen painted: the FM26 test (the end), `testAReaderFurtherUpStaysThere` (the same line at the same height, in the old messages and inside tall newest ones). By the row, not by the offset: on iOS 26.2 the new lazy stack guessed the whole chat 1,015 pt shorter, and the offset led almost to the end (unit job of `9501c0c8b`). By their own row also among the newest, which are one block to the list: `testAReaderStaysAtTheirMessageWhenAReplyComesIntoTheWhiteChat`. Where that height now lies past the end, the end: `testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone`. `testASwipeAtTheWhiteChatDoesNotMoveTheReader`, `testAJumpTheOldListSwallowedIsMadeAgain`. What the reader does meanwhile wins: `testASwipeRightAfterTheSwallowedJumpIsNotUndone`. A tap is no swipe and does not end the way back (read, not tested: a unit test cannot put a finger down) |
 | FM34 | Building the rows again sends something again, or buzzes, types out or animates old replies | The UI test above: no request other than reads, in a chat of messages and a question. A finished video in the chat loads again and reports how that went (`playback-diagnostics`), as each time it is drawn. For the other cards it was read in the code, not tested: none sends, buzzes or types out again; a song preview that plays stops |
 | FM35 | The log says "white" when it was not, or carries chat text | `testAChatThatIsPainted…` (`painted=1`), `testAProbeThatHasNever…` (`unproven`), `testTheResultIsUnknownWhileTheChatMoves`; the other fields: `testTheLogLineIsNumbersAndNamesOnly` |
 | FM36 | The new layout is worse than the old one: "Latest", "View question", new replies, long chats, a tall card at the end | The layout is the usual one. `testTheListTheSafetyNetBuildsWorksInALongChat`: the jump to a question, "Latest" and a send after a rebuild |
@@ -84,15 +84,17 @@ iPhone 17 simulator, iOS 26.5, with main at `1b6b3317c`:
 
 | | Result |
 |---|---|
-| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests` | 83 run, all pass |
-| `ChatCardDraftUITests` (13), `ChatBlankViewportUITests` (15), 2 of `SceneChatUITests` | 30 of 30 pass |
-| The touched cards' own tests: a box around an object, order of moments, facts, part of a song, looks, speech clean-up | 29 of 29 pass |
-| Red, before the last review: the new list gives the cards nothing back | 13 of 13 card tests fail |
-| Red: the reader's row is not remembered | `testAReaderFurtherUpStaysThere` fails |
-| Red: the way back as it was before the last review | `testAReaderStaysAtTheirMessageWhenAReplyComesIntoTheWhiteChat` and `testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone` fail |
-| Red: a geometry callback on each row (FM47) | `testTheFirstMessageOfANewMontageChatKeepsItsCardsDrawnAboveTheKeyboard` fails in 13 of 13 runs; 7 of 7 pass now |
-| Red, earlier version: the list is never built again (`isRebuilt = true` taken out) | 6 unit and 2 screen tests fail: the chat stays white |
-| Red, earlier version: built again, without what the review of the first version asked for | 7 unit tests and 1 screen test fail, each for its own reason |
+| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests`, `SongRangeQuestionTests` | 108 run, all pass |
+| `ChatBlankViewportUITests` (16), `ChatCardDraftUITests` (13), 2 of `SceneChatUITests` | 31 of 31 pass |
+| The touched cards' own tests: a box around an object, order of moments, facts, part of a song, looks, speech clean-up | CARDS |
+| Red: the parts of a row are not told apart | `testAReaderGoesBackToTheSamePartOfARow` REDA |
+| Red: before what the last whole review asked for | REDB |
+| Red, before earlier reviews: the new list gives the cards nothing back | 13 of 13 card tests fail |
+| Red, before earlier reviews: the reader's row is not remembered | `testAReaderFurtherUpStaysThere` fails |
+| Red, before earlier reviews: the way back as it was on `4ef9f9aca` | `testAReaderStaysAtTheirMessageWhenAReplyComesIntoTheWhiteChat` and `testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone` fail |
+| Red: a geometry callback on each row (FM47) | `testTheFirstMessageOfANewMontageChatKeepsItsCardsDrawnAboveTheKeyboard` fails in 13 of 13 runs; 7 of 7 pass without it |
+| Red, first version: the list is never built again (`isRebuilt = true` taken out) | 6 unit and 2 screen tests fail: the chat stays white |
+| Red, first version: built again, without what its review asked for | 7 unit tests and 1 screen test fail, each for its own reason |
 
 `testAJumpTheOldListSwallowedIsMadeAgain` first failed in 3 of 10 runs: the new stack placed the question by a wrong guess.
 The jump is corrected half a second later now, and 10 of 10 runs pass.

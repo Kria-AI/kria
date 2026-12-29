@@ -142,9 +142,10 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 followsLatest = true
             }
         }
-        .onScrollPhaseChange { _, phase in
+        .onScrollPhaseChange { oldPhase, phase in
             let scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
-            if scrolling, !userIsScrolling { blankWatch.readerMoves += 1 }
+            // Not `.tracking`: a finger that only taps moves nothing.
+            if phase == .interacting, oldPhase != .interacting { blankWatch.readerMoves += 1 }
             userIsScrolling = scrolling
             watchBlank { $0.userIsScrolling = scrolling }
             if phase == .idle {
@@ -462,7 +463,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 // The new stack has measured none of its rows, so it can place the question by a wrong guess and rest
                 // there. By now the rows around it are drawn.
                 try? await Task.sleep(for: .milliseconds(500))
-                if !Task.isCancelled, blankWatch.readerMoves == moves, !followsLatest { proxy.scrollTo(jump.messageID, anchor: .top) }
+                if !Task.isCancelled, blankWatch.readerMoves == moves, !userIsScrolling, !followsLatest { proxy.scrollTo(jump.messageID, anchor: .top) }
             } else if !followsLatest, let row = blankWatch.reader.firstRow {
                 await bringBack(row, proxy)
             } else {
@@ -485,6 +486,8 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         for look in 0..<12 where looksInPlace < 3 {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled, blankWatch.readerMoves == moves else { return }
+            // A finger is down: a tap, or a swipe that is about to begin.
+            if userIsScrolling { continue }
             // On the way the chat can come close to its end, which would make it follow.
             followsLatest = false
             let position = blankWatch.layout.offset + blankWatch.layout.topInset
