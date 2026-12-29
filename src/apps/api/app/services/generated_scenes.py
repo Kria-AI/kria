@@ -216,10 +216,11 @@ def scene_segments_available(user_id: object) -> bool:
 
 
 def scene_clips_available(user_id: object) -> bool:
-    """May this account start a scene as a clip of a Montage (KRI-1717): scenes are available and
-    the calling build is at ``scene_clips_min_client_protocol`` and names ``sceneClips`` (a chat
-    turn's worker reads the sending build's protocol). It gates the offer and a new make only: a
-    scene already placed keeps its Undo and its Save whatever this says."""
+    """May this account start a scene as a clip of a Montage (KRI-1717): scenes are available, the
+    account is in ``scene_clips_user_ids``, and the calling build is at
+    ``scene_clips_min_client_protocol`` and names ``sceneClips`` (a chat turn's worker reads the
+    sending build's protocol). It gates the offer and a new make only: a scene already placed keeps
+    its Undo and its Save whatever this says."""
     from app.services.client_protocol import (  # noqa: PLC0415
         SCENE_CLIPS_FEATURE,
         current_client_features,
@@ -230,6 +231,7 @@ def scene_clips_available(user_id: object) -> bool:
     protocol = current_client_protocol()
     return bool(
         generated_scenes_available(user_id)
+        and settings.scene_clips_for(user_id)
         and protocol is not None
         and protocol >= settings.scene_clips_min_client_protocol
         and (not in_http_request() or SCENE_CLIPS_FEATURE in current_client_features())

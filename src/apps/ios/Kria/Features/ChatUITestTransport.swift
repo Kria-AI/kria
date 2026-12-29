@@ -186,6 +186,19 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
             return
         }
+        // `KRIA_CHAT_UNDO_LOST=late` (KRI-1862): Undo is applied at once but its request fails only 15 s later (a timeout),
+        // after a refresh has already brought the card.
+        if request.httpMethod == "POST", request.url?.pathComponents.contains("hidden-plans") == true,
+           ProcessInfo.processInfo.environment["KRIA_CHAT_UNDO_LOST"] == "late" {
+            _ = CreationChatFixture.shared.respond(buffered ?? request)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            }
+            delayedResponse = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: work)
+            return
+        }
         if PerfFixture.isFullProjectionRead(request) {
             Perf.mark("fixture.full.arrived")
             PerfCounters.shared.setOnce("fixture fullDelayMS", Int(PerfFixture.delay(for: request) * 1000))
@@ -239,12 +252,12 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
         if answersHeldReserve { PerfUploadBench.shared.heldReserveAnswered() }
         if PerfFixture.isFullProjectionRead(request) { Perf.mark("fixture.full.sent") }
         let served = buffered ?? request
-        if let error = ChatCaptionMoveFixture.brokenRead(served) {
+        if let error = ChatCaptionMoveFixture.brokenRead(served) ?? PlacedSceneFixture.brokenRead(served) {
             countOutcome(nil)
             client?.urlProtocol(self, didFailWithError: error)
             return
         }
-        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? SceneClipUITestFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? ChatCaptionMoveFixture.respond(served) ?? PerfFixture.respond(served) {
+        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? SceneClipUITestFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? ChatCaptionMoveFixture.respond(served) ?? PlacedSceneFixture.respond(served) ?? PerfFixture.respond(served) {
             guard let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: perf.status, httpVersion: nil, headerFields: perf.headers.merging(["Content-Type": "application/json"]) { first, _ in first }) else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -325,7 +338,7 @@ enum DeltaCarryFixture {
         var request = original
         request.url = components.url
         request.httpMethod = "GET"
-        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? SceneClipUITestFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? ChatCaptionMoveFixture.respond(request) ?? PerfFixture.respond(request))
+        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? SceneClipUITestFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? ChatCaptionMoveFixture.respond(request) ?? PlacedSceneFixture.respond(request) ?? PerfFixture.respond(request))
             .map { ($0.status, $0.data) } ?? CreationChatFixture.shared.respond(request)
         guard let answer, answer.0 == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: answer.1)
@@ -353,8 +366,8 @@ enum ChatRequestCapture {
             }
         }
         var buffered = request
+        buffered.httpBodyStream = nil  // First: setting a stream, nil too, drops the body.
         buffered.httpBody = data
-        buffered.httpBodyStream = nil
         let body = (try? JSONSerialization.jsonObject(with: data)) ?? NSNull()
         guard var line = try? JSONSerialization.data(withJSONObject: ["path": route, "body": body]) else { return buffered }
         line.append(Data("\n".utf8))
@@ -401,6 +414,8 @@ final class CreationChatFixture: @unchecked Sendable {
     private var sendRefused = false
     /// `KRIA_CHAT_OFFLINE` (KRI-1841): after the first lost send the phone reads offline and every message POST is
     /// dropped: for the rest of the launch ("launch") or until the app next comes to the front ("until-foreground").
+    /// "reads-offline": only the phone's own reading is offline, as when iOS is late to see the network again. Kria then
+    /// re-sends nothing on its own, and a Retry tap gets through.
     private var connectionDown = false
     private var slideDrafts: [String: [String: Any]] = [:]
     private var slideRendered: Set<String> = []
@@ -553,6 +568,7 @@ final class CreationChatFixture: @unchecked Sendable {
     private var clipOrderSeen: [String: String] = [:]
     private var researchSelection = ResearchSelectionUITestFixture()
     private var clipOrderLostOnce = false
+    private var undoLostOnce = false
     private var clipOrderLostKey: String?
     private var clipOrderLostDigest: String?
     /// `KRIA_CHAT_TURN_STAMPS=1`: approvals and finished renders carry their turn and job, as the server writes them
@@ -723,7 +739,7 @@ final class CreationChatFixture: @unchecked Sendable {
     /// Called under `lock`.
     private func dropConnection() {
         guard let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_OFFLINE"] else { return }
-        connectionDown = true
+        connectionDown = mode != "reads-offline"
         DispatchQueue.main.async {
             MainActor.assumeIsolated { NetworkReachability.shared.setOnlineForUITests(false) }
             guard mode == "until-foreground" else { return }
@@ -786,6 +802,7 @@ final class CreationChatFixture: @unchecked Sendable {
             let heldSend = ProcessInfo.processInfo.environment["KRIA_CHAT_HELD_SEND"]
                 ?? (ProcessInfo.processInfo.environment["KRIA_FIXTURE_UPLOAD_BENCH"] == "1" ? "1" : "0")
             if heldSend == "1" { capabilities["held_send"] = true }
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_ORDER"] == "reissue" { capabilities["plan_hide_undo"] = true }
             // KRI-1682: `KRIA_CHAT_DELTA_CARRY=1` offers `delta_carries_state` and carries the state (`DeltaCarryFixture`);
             // `omit` offers it but the delta never carries anything, as from a server whose flag is off for the account.
             if ["1", "omit"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_DELTA_CARRY"] ?? "") {
@@ -2204,6 +2221,33 @@ final class CreationChatFixture: @unchecked Sendable {
                     "plan_hash": "fixture-plan-\(version)"
                 ])
             }
+        } else if parts.contains("hidden-plans"), parts.last == "undo" {
+            // KRI-1862: Undo after "I don’t want this plan" re-issues the denied card (`runtime.undo_plan_hide`); a
+            // second tap answers with the card the first brought back; anything else is `plan_undo_unavailable`.
+            let lastDecision = events.last { ($0["event_type"] as? String ?? "").hasPrefix("approval_") }
+            let denied = events.last(where: { $0["event_type"] as? String == "approval_denied" })?["payload"] as? [String: Any]
+            if lastDecision?["event_type"] as? String == "approval_requested",
+               (lastDecision?["payload"] as? [String: Any])?["reissued_from_approval_id"] != nil {
+                return response(["approval_id": Self.reissuedApprovalID, "turn_id": denied?["turn_id"] ?? id,
+                                 "thread_revision": revision, "replayed": true])
+            }
+            guard lastDecision?["event_type"] as? String == "approval_denied", let denied,
+                  !events.contains(where: { $0["role"] as? String == "user" && ($0["sequence"] as? Int ?? 0) > (lastDecision?["sequence"] as? Int ?? 0) }) else {
+                return response(["detail": ["code": "plan_undo_unavailable",
+                                            "message": "This plan can't come back now. Ask Kria for a new one."]], status: 409)
+            }
+            append("approval_requested", role: "system", payload: [
+                "approval_id": Self.reissuedApprovalID, "turn_id": denied["turn_id"] ?? id,
+                "draft_id": denied["draft_id"] ?? id, "draft_revision": denied["draft_revision"] ?? 1,
+                "reissued_from_approval_id": denied["approval_id"] ?? approvalID])
+            thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
+            // `KRIA_CHAT_UNDO_LOST`: the first Undo is applied but its answer never arrives (the network dropped it).
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_UNDO_LOST"] == "1", !undoLostOnce {
+                undoLostOnce = true
+                return nil
+            }
+            return response(["approval_id": Self.reissuedApprovalID, "turn_id": denied["turn_id"] ?? id,
+                             "thread_revision": revision, "replayed": false])
         } else if parts.contains("approvals"), steerMode != nil {
             // Steer now: the card names its own approval (the first turn's, or the waiting message's after a Steer).
             let approvalKey = parts.count >= 4 ? parts[3] : approvalID
@@ -3639,6 +3683,99 @@ enum ChatCaptionMoveFixture {
             ])
         }
         return nil
+    }
+
+    private static func json(_ object: Any, status: Int = 200) -> PerfFixture.Response {
+        PerfFixture.Response(status: status, data: (try? JSONSerialization.data(withJSONObject: object)) ?? Data())
+    }
+}
+
+/// `KRIA_CHAT_PLACED_SCENE`: a seeded chat whose made scene the server has already placed at 1.0-1.8 s, in its draft only,
+/// as `scene_placement.place` leaves it. The scene's chat card says "Added" and offers Open.
+/// The value is a file's path: while that file exists, no read of the draft finds a connection.
+/// Seeded chats only (`KRIA_CHAT_SEED_THREADS` + `KRIA_EDITOR_FIXTURE=1`), with `KRIA_CHAT_SCENE_SETS=1`.
+enum PlacedSceneFixture {
+    static let cardID = "placed-scene-card"
+    private static let operationID = "placed-scene-operation"
+    private static let assetID = "placed-scene-asset"
+    private static let path = "fixture/placed-scene.mp4"
+    private static let outage = ProcessInfo.processInfo.environment["KRIA_CHAT_PLACED_SCENE"]
+    private static let lock = NSLock()
+    /// The cards of the last Save, which is the video from then on; nil until there is one.
+    nonisolated(unsafe) private static var savedCards: [[String: Any]]?
+
+    /// The scene's row at the end of the chat, as `scene_set.event_payload` writes it once the scene is placed.
+    static func event(sequence: Int, createdAt: String) -> [String: Any]? {
+        guard outage != nil else { return nil }
+        let scene: [String: Any] = [
+            "id": "placed-scene", "title": "The biggest muscles", "shows": "The muscles light up.", "mode": "cover", "quote": "",
+            "quote_start_s": NSNull(), "quote_end_s": NSNull(), "start_s": 1.0, "length_s": 0.8, "own": true,
+            "prompt": "The muscles light up.", "state": "ready", "operation_id": operationID, "placement_id": cardID,
+            "error_code": NSNull(), "retryable": false, "pictures_made": 0, "pictures_note": NSNull(),
+        ]
+        return ["id": UUID().uuidString, "sequence": sequence, "revision": sequence + 1, "role": "assistant", "event_type": "scene_set",
+                "content": "", "created_at": createdAt,
+                "payload": ["v": 1, "set_id": "placed-scene-set", "phase": "done", "origin": "server", "request": "", "max_scenes": 4,
+                            "skipped": NSNull(), "scenes": [scene], "scene_ids": ["placed-scene"]] as [String: Any]]
+    }
+
+    private static func parts(_ request: URLRequest) -> [String]? {
+        guard outage != nil, let parts = request.url?.path.split(separator: "/").map(String.init),
+              parts.count >= 3, PerfFixture.seededIndex(of: parts[1]) != nil else { return nil }
+        return parts
+    }
+
+    static func brokenRead(_ request: URLRequest) -> URLError? {
+        guard let parts = parts(request), request.httpMethod ?? "GET" == "GET", parts.count == 3, parts[2] == "draft",
+              let outage, FileManager.default.fileExists(atPath: outage) else { return nil }
+        return URLError(.notConnectedToInternet)
+    }
+
+    static func respond(_ request: URLRequest) -> PerfFixture.Response? {
+        guard let parts = parts(request) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        switch (request.httpMethod ?? "GET", parts.count, parts[0], parts[parts.count - 1]) {
+        case ("GET", 3, "generative-jobs", "status"):
+            var variant: [String: Any] = [
+                "variant_id": "montage", "render_generation_id": savedCards == nil ? "gen-1" : "gen-2", "render_status": "ready",
+                "duration_s": 4.0, "output_url": PerfFixture.editorRenderURL, "resolved_archetype": "subtitled",
+                "editor_capabilities": ["timeline": true, "text_elements": true, "media_overlays": ["editable": true], "mix": false] as [String: Any],
+                "user_timeline": ["slots": [["slot_id": "s0", "clip_index": 0, "in_s": 0, "duration_s": 4,
+                                             "source_duration_s": 4.6, "removed": false] as [String: Any]]],
+            ]
+            if let savedCards { variant["media_overlays"] = savedCards }
+            return json(["variants": [variant]])
+        case ("GET", 5, "generative-jobs", "timeline") where savedCards != nil:
+            guard let served = PerfFixture.respond(request),
+                  var timeline = (try? JSONSerialization.jsonObject(with: served.data)) as? [String: Any] else { return nil }
+            timeline["base_generation"] = "gen-2"
+            return json(timeline)
+        case ("GET", 3, "creation-threads", "draft"):
+            let card: [String: Any] = [
+                "id": cardID, "kind": "video", "src_gcs_path": path, "start_s": 1.0, "end_s": 1.8, "clip_trim_start_s": 0,
+                "display_mode": "fullscreen", "position": "custom", "x_frac": 0.5, "y_frac": 0.5, "scale": 1, "z": 1,
+            ]
+            return json([
+                "draft_id": "placed-scene", "item_id": parts[1], "variant_key": "montage", "draft_revision": 2,
+                "snapshot_hash": "placed-scene", "etag": "placed-scene", "base_job_id": parts[1], "base_generation_id": "gen-1",
+                "snapshot": ["kind": "editor", "editor_payload": ["base_generation": "gen-1", "media_overlays": [card]] as [String: Any]] as [String: Any],
+                "can_undo": true, "created_at": "2026-09-10T10:00:00Z",
+                "head_current": savedCards == nil,  // A Save leaves the chat's draft on the video before it.
+            ])
+        case ("GET", 3, "plan-items", "assets"):
+            return json(["assets": [["id": assetID, "kind": "video", "status": "ready", "duration_s": 0.8, "generated_scene": true,
+                                     "source_filename": "scene.mp4", "gcs_path": path,
+                                     "source_url": "https://\(PerfSourceURLProtocol.host)/clip0.mp4"] as [String: Any]], "max_assets": 20])
+        case ("GET", 4, "plan-items", operationID):
+            return json(["state": "ready", "asset_id": assetID])
+        case ("POST", 5, "plan-items", "editor-commit"):
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            savedCards = body?["media_overlays"] as? [[String: Any]] ?? []
+            return json(["ok": true, "generation": "gen-2", "sections": ["media_overlays": true], "revision_number": 3,
+                         "revision_hash": "placed-scene", "expected_duration_s": 4.0])
+        default:
+            return nil
+        }
     }
 
     private static func json(_ object: Any, status: Int = 200) -> PerfFixture.Response {

@@ -207,18 +207,20 @@ def test_a_replaced_song_fails_closed(changes):
 # ── lip-sync refit guard ────────────────────────────────────────────────────
 
 
-def test_lipsync_refit_truncates_the_end_and_never_shifts_the_start():
+def test_lipsync_refit_holds_the_last_frame_and_never_shifts_the_start():
     result = lipsync_plan()
     plan = compiled_plan(result)
-    # The phone measures the take a hair (30 ms) shorter than the server did: the
-    # export safety margin trims the end; the start never moves.
+    # The phone measures the take a hair (30 ms) shorter than the server did: the clip plays to
+    # its end and holds the last frame for the rest of its slot (KRI-1947; the slot used to end
+    # in black frames under the song). The start never moves.
     footage, visuals = bindings_for(result, original_duration={"A": 15.97})
     recipe = compile_phone_guided_plan(plan, footage, visuals, song=song_bed())
     first = next(c for c in recipe.tracks[0].clips if c.id == plan.story_timeline[0].moment_id)
     moment = plan.story_timeline[0]
     assert first.source_start == pytest.approx(moment.source_start_s)  # unchanged
-    assert first.source_duration == pytest.approx(15.97 - 0.05 - moment.source_start_s)
-    assert first.source_duration < moment.duration_s
+    assert first.source_duration == pytest.approx(15.97 - moment.source_start_s)
+    assert first.source_duration + first.hold_duration == pytest.approx(moment.duration_s)
+    assert "freezeFrame" not in recipe.required_capabilities  # every phone can play it
 
 
 def test_lipsync_refit_refuses_to_truncate_more_than_a_frame_of_footage():

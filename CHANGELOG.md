@@ -2,6 +2,96 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.153.0] - 2026-12-29
+
+### Changed
+- feat(scenes): open Montage scenes and the illustrated intro per account (KRI-1851) (#2956) <!-- release-pr: 2956 -->
+
+## [0.92.152.0] - 2026-12-29
+
+### Changed
+- fix(ios): camera roll cards and the format pause button can be reached again by screen tests and assistive tech (#2955) <!-- release-pr: 2955 -->
+
+## [0.92.151.0] - 2026-12-29
+
+### Changed
+- fix(chat): a change put back for "redo" also names a fresh version (KRI-1960) (#2977) <!-- release-pr: 2977 -->
+
+## [0.92.150.0] - 2026-12-29
+
+### Changed
+- fix(ios): the timeline scrolls at its edge as fast on a slow device (KRI-1940) (#2970) <!-- release-pr: 2970 -->
+
+## [0.92.149.0] - 2026-12-29
+
+### Fixed
+- fix(captions): draw all caption words of one Talking sentence at the same size (KRI-1955) (#2967) <!-- release-pr: 2967 -->
+
+## [0.92.148.0] - 2026-12-29
+
+### Fixed
+- fix(ios): a dragged title stays where it is released, and the safe-zone message no longer covers it (KRI-1953, KRI-1954) (#2966) <!-- release-pr: 2966 -->
+
+## [0.92.147.0] - 2026-12-29
+
+### Changed
+- test(ios): a chat correction's undone caption height stays undone (KRI-1848) (#2969) <!-- release-pr: 2969 -->
+
+## [0.92.146.0] - 2026-12-29
+
+### Fixed
+- fix(ios): a clip that is sent again stays with its batch in the chat (KRI-1941) (#2962) <!-- release-pr: 2962 -->
+
+## [0.92.145.0] - 2026-12-29
+
+### Changed
+- fix(ios): no scrub reads behind a chat or without the media service (KRI-1951) (#2964) <!-- release-pr: 2964 -->
+
+## [0.92.144.0] - 2026-12-29
+
+### Changed
+- fix(ios): Open on a placed scene shows that scene, never a second one (KRI-1930) (#2961) <!-- release-pr: 2961 -->
+
+## [0.92.143.0] - 2026-12-28
+
+### Changed
+- ci(ios): plan a PR's UI tests at 45 minutes, on measured times (KRI-1943) (#2960) <!-- release-pr: 2960 -->
+
+## [0.92.142.0] - 2026-12-28
+
+### Changed
+- fix(api): frame rounding no longer refuses a lip-sync Save (KRI-1947) (#2963) <!-- release-pr: 2963 -->
+
+## [0.92.141.0] - 2026-12-28
+
+### Changed
+- fix(ios): Play works again with unsaved edits after the preview player died (KRI-1771) (#2948) <!-- release-pr: 2948 -->
+
+## [0.92.140.0] - 2026-12-28
+
+### Fixed
+- fix(ios): Retry on a refused song-range answer keeps the reason on the card (KRI-1841) (#2917) <!-- release-pr: 2917 -->
+
+## [0.92.139.0] - 2026-12-28
+
+### Changed
+- feat: "Plan hidden" with Undo after "I don't want this plan" (KRI-1862) (#2918) <!-- release-pr: 2918 -->
+
+## [0.92.138.0] - 2026-12-28
+
+### Changed
+- fix(kria): a bare "redo" plans a new version (KRI-1864) (#2959) <!-- release-pr: 2959 -->
+
+## [0.92.137.0] - 2026-12-28
+
+### Changed
+- fix(ios): a trimmed Visuals overlay shows no longer than its source lasts (KRI-1769) (#2916) <!-- release-pr: 2916 -->
+
+## [0.92.136.0] - 2026-12-28
+
+### Fixed
+- fix(ios): the editor keeps the last picture until a rebuilt preview has drawn (KRI-1927) (#2934) <!-- release-pr: 2934 -->
+
 ## [0.92.135.0] - 2026-12-28
 
 ### Fixed
