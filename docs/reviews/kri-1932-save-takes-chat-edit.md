@@ -75,7 +75,8 @@ this change in the same test:
 chat was switched off, and the server takes that for an old app.
 
 19 to 21 came with its second review. The Editor noted the draft that moved it to another cut as read before it had used the
-chat's edit in it. 20 was right in the PR already; its test keeps it so.
+chat's edit in it. 20 was right in the PR already; its test keeps it so. Each of the
+four tests runs twice: for another cut, and for another item whose cut has the same name.
 
 The whole journey, real chat and Editor with a scripted server:
 `PlacedSceneOpenUITests.testASaveBeforeTheSceneIsReadStillHasIt`. The Editor opens with no connection for the chat's edit. The
@@ -91,7 +92,7 @@ placed it. Back to the chat and Open again: the scene is there.
   With the review fix they pass. On that commit: `UnreadChatEditSaveTests` (20) and `PlacedCardTests` (15) 5 times each, 19 unit
   classes around the Editor's Save (785 tests) and `PlacedSceneOpenUITests` once, 0 failed.
 - With the first review fix only, the three tests for 19 and 21 fail: the other cut is saved without its scene, and the Save names
-  a draft (`.read(9)`) that was never shown. The one for 20 passes. With the second fix `UnreadChatEditSaveTests` (24) and
+  a draft (`.read(9)`) that was never shown. The one for 20 passes. It is the same for another cut and for another item. With the second fix `UnreadChatEditSaveTests` (24) and
   `PlacedCardTests` (15) pass 5 times each. Once each: 19 unit classes around the Editor's Save (785 tests) and `PlacedSceneOpenUITests` (2),
   0 failed.
 - Before the review fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5
