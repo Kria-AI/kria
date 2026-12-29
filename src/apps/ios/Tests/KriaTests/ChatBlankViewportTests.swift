@@ -6,7 +6,8 @@ import XCTest
 /// Ways the decision could be wrong, written before it was:
 /// 1. It stays silent on a blank chat: loaded, with content, no row on screen for 300 ms.
 /// 2. It reports a glance: a moment with no row (a fast swipe, a row swap) shorter than 300 ms.
-/// 3. It reports a chat that is still opening (not loaded) or has nothing in it (no rows, only the transcript's padding).
+/// 3. It reports a chat that is still opening (not loaded, no rows yet) or has nothing in it (only the transcript's
+///    padding).
 /// 4. It reports while a row is on screen.
 /// 5. It reports while the reader is swiping (rows leave and come back), or never again once the swipe ends blank.
 /// 6. It reports one blank stretch over and over (every geometry callback, every re-armed timer).
@@ -17,6 +18,8 @@ import XCTest
 ///     a row already ended.
 /// 11. It counts rows that lie under the paper behind the composer (14% strength, TestFlight 2273) as on screen and stays
 ///     silent; or reports the paper where it belongs, or a brush of a few points over the last row.
+/// 12. It stays silent on a chat that has its rows but is still hidden (the rows are laid out, so they count as on
+///     screen, and nobody sees them), or a hidden stretch never ends for it once the chat shows.
 final class ChatBlankViewportTests: XCTestCase {
     private let past = ChatBlankViewportWatch.threshold
     private let glance = Duration.milliseconds(120)
@@ -48,8 +51,8 @@ final class ChatBlankViewportTests: XCTestCase {
 
     func testAChatThatIsStillOpeningOrEmptyIsNeverBlank() {
         let opening = ChatBlankViewportWatch()
-        XCTAssertNil(opening.update { $0.contentHeight = 900; $0.rowCount = 12 })
-        XCTAssertFalse(opening.looksBlank, "not loaded yet")
+        XCTAssertNil(opening.update { $0.contentHeight = 48 })
+        XCTAssertFalse(opening.looksBlank, "not loaded yet, nothing to show")
         XCTAssertFalse(opening.shouldReport(arm: opening.arm, elapsed: past))
 
         let empty = ChatBlankViewportWatch()
@@ -59,6 +62,20 @@ final class ChatBlankViewportTests: XCTestCase {
         XCTAssertNil(empty.update { $0.contentHeight = 48 })
         XCTAssertFalse(empty.looksBlank, "no row: an empty chat, not a blank one")
         XCTAssertFalse(empty.shouldReport(arm: empty.arm, elapsed: past))
+    }
+
+    func testAChatThatHasItsRowsButIsStillHiddenIsReportedUntilItShows() {
+        let watch = ChatBlankViewportWatch()
+        XCTAssertNil(watch.update { $0.contentHeight = 900 })
+        XCTAssertNil(watch.update { $0.visibleRows = 3 })
+        guard let arm = watch.update({ $0.rowCount = 9 }) else { return XCTFail("rows nobody can see: armed") }
+        XCTAssertFalse(watch.shouldReport(arm: arm, elapsed: glance), "a chat that shows a moment later")
+        XCTAssertTrue(watch.shouldReport(arm: arm, elapsed: past))
+        XCTAssertEqual(watch.fields(surface: .main, followsLatest: true, budgetLeft: 7)["hidden"], "1")
+        XCTAssertNil(watch.update { $0.isLoaded = true })
+        XCTAssertFalse(watch.looksBlank)
+        guard let next = watch.update({ $0.visibleRows = 0 }) else { return XCTFail("shown, then blank: a new stretch") }
+        XCTAssertTrue(watch.shouldReport(arm: next, elapsed: past), "the hidden stretch ended when the chat showed")
     }
 
     func testARowOnScreenEndsTheBlankStretch() {
@@ -151,6 +168,7 @@ final class ChatBlankViewportTests: XCTestCase {
         XCTAssertEqual(fields["budget"], "7")
         XCTAssertEqual(fields["rows"], "105")
         XCTAssertEqual(fields["visible"], "0")
+        XCTAssertEqual(fields["hidden"], "0")
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-.")
         for (key, value) in fields {
             XCTAssertTrue(value.unicodeScalars.allSatisfy(allowed.contains), "\(key)=\(value) is not a number or a name")

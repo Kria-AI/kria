@@ -165,7 +165,7 @@ extension ReviewPlanTransport {
     func decideReviewApproval(threadID: UUID, approvalID: UUID, expectedThreadRevision: Int, expectedDraftRevision: Int, fingerprint: String, expectedOwner: String) async throws { throw APIError.unsupported }
 }
 
-protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, SavedMomentClient, IllustratedIntroClient, GeneratedMediaConsentClient, Sendable {
+protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, SavedMomentClient, IllustratedIntroClient, CutEffectClient, GeneratedMediaConsentClient, Sendable {
     func editorialTaste() async throws -> EditorialTasteProfile
     func saveEditorialTaste(_ body: EditorialTasteWrite) async throws -> EditorialTasteProfile
     func forgetEditorialTaste(revision: Int, eventID: String) async throws -> EditorialTasteProfile
@@ -363,6 +363,8 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func removeWaitingMessage(threadID: UUID, turnID: String, revision: Int) async throws -> TurnCancelled
     func approval(threadID: UUID, approvalID: UUID) async throws -> ApprovalSnapshot
     func retryApprovedRender(threadID: UUID, executionID: UUID, expectedRevision: Int) async throws -> RenderRetryAccepted
+    /// KRI-1862: Undo "I don’t want this plan". The same create card comes back; no model call.
+    func undoPlanHide(threadID: UUID, approvalID: UUID) async throws
     /// `speechCleanupAware` must always be sent `true` from this client build --
     /// it tells the server this decision understands the `speech_cleanup_*` 409
     /// codes and the `speech_cleanup` thread projection, so gating the decision
@@ -465,6 +467,7 @@ extension KriaAPIClient {
         try await decideApproval(threadID: threadID, approvalID: approvalID, decision: decision, expectedThreadRevision: expectedThreadRevision, expectedDraftRevision: expectedDraftRevision, fingerprint: fingerprint, speechCleanupAware: speechCleanupAware, speechCleanupAnalysisID: speechCleanupAnalysisID, speechCleanupChoice: speechCleanupChoice, outputOrientation: outputOrientation, landscapeFit: landscapeFit, automaticRepairAttempts: automaticRepairAttempts)
     }
     func retryApprovedRender(threadID: UUID, executionID: UUID, expectedRevision: Int) async throws -> RenderRetryAccepted { throw APIError.unsupported }
+    func undoPlanHide(threadID: UUID, approvalID: UUID) async throws { throw APIError.unsupported }
     /// Substitutes that only know the whole library: everything as the first page, nothing after it.
     func libraryPage(cursor: String?, limit: Int) async throws -> LibraryPage {
         LibraryPage(projects: cursor == nil ? try await library() : [], nextCursor: nil)
@@ -2160,6 +2163,9 @@ struct KriaAPI: KriaAPIClient {
         try await request(path: "creation-threads/\(threadID.uuidString)/turns/\(turnID)/cancel-render", method: "POST", bodyData: try JSONEncoder().encode(CancelRenderRequest(expectedThreadRevision: revision)), decode: TurnCancelled.self)
     }
     func approval(threadID: UUID, approvalID: UUID) async throws -> ApprovalSnapshot { try await request(path: "creation-threads/\(threadID.uuidString)/approvals/\(approvalID.uuidString)", method: "GET", bodyData: nil, decode: ApprovalSnapshot.self) }
+    func undoPlanHide(threadID: UUID, approvalID: UUID) async throws {
+        _ = try await request(path: "creation-threads/\(threadID.uuidString)/hidden-plans/\(approvalID.uuidString)/undo", method: "POST", bodyData: Data("{}".utf8), decode: ApprovalResponse.self)
+    }
     func retryApprovedRender(threadID: UUID, executionID: UUID, expectedRevision: Int) async throws -> RenderRetryAccepted {
         try await request(path: "creation-threads/\(threadID.uuidString)/render-retries", method: "POST",
             bodyData: JSONSerialization.data(withJSONObject: ["execution_id": executionID.uuidString,
@@ -3762,7 +3768,11 @@ extension DraftSnapshot {
                 let rows = draftValue("timeline_slots") ?? baseSections["timeline_slots"]
                 if let merged = Self.mergedTimeline(draft: Self.array(rows), base: Self.array(baseSections["timeline_slots"]), authoritative: authoritative) {
                     candidate["timeline_slots"] = .array(merged)
-                } else if !authoritative { continue }
+                } else if !authoritative {
+                    // KRI-1848: rows equal to the saved ones put the clips back, like any other lane at its saved value.
+                    if !Self.array(rows).isEmpty { restored.insert(.timeline) }
+                    continue
+                }
                 if let explicitSections { candidate["split_screen_sections"] = explicitSections }
             } else {
                 for key in lane.sectionKeys {
@@ -3796,13 +3806,18 @@ extension DraftSnapshot {
 
     /// The chat's `caption_meta` holds only what it changed, and the server lays it over the saved look key by key when it
     /// saves. Staged as it came, a new height alone would drop the saved width, colours and alignment from the Editor.
+    /// A lane-wide height (`y_frac`) also moves the height inside the saved look, which the editor and the server read
+    /// first, as `caption_y_fields` does on the server (KRI-1008).
     private static func mergedCaptionMeta(_ draft: JSONValue, over sections: [String: JSONValue]) -> JSONValue {
         guard let edit = object(draft) else { return draft }
         let saved = object(sections["caption_meta"]) ?? [:]
         var merged = saved.merging(edit) { $1 }
-        if let look = object(edit["appearance"]) {
-            merged["appearance"] = .object((object(saved["appearance"] ?? sections["caption_editor_style"]) ?? [:]).merging(look) { $1 })
+        let savedLook = object(saved["appearance"] ?? sections["caption_editor_style"]) ?? [:]
+        var look = object(edit["appearance"])
+        if look?["position_y_frac"] == nil, savedLook["position_y_frac"] != nil, let y = edit["y_frac"], y.numberValue != nil {
+            look = (look ?? [:]).merging(["position_y_frac": y]) { $1 }
         }
+        if let look { merged["appearance"] = .object(savedLook.merging(look) { $1 }) }
         return .object(merged)
     }
 

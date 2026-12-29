@@ -33,6 +33,16 @@ value, and `dropRestoredChatSections` returns each one the chat staged and the c
 touched since to the clean document (one Undo brings the edit back). Protocol 50 declares it; the
 server offers chat undo only from `chat_undo_min_client_protocol` (50).
 
+Clip rows equal to the saved ones count as put back too (KRI-1848). Until then they were skipped, so
+"undo that" after a clip change moved nothing in the Editor.
+
+A head that puts a lane back and changes another one in the same turn ("no, not that, only make the
+title red", KRI-1848) needs both halves. After the drop, `mergeChatDraft` lays the new change over
+the editor state the turn was sent with, and that state still holds the undone lane, so it used to
+come back as an unsaved edit and the next Save sent it (iPhone build 2273: the reply said 12 s to
+15 s, the saved video stayed 12 s). A lane the head puts back now merges as the Editor shows it: the
+saved value, or the creator's own edit since.
+
 ## The rule
 
 Undo is offered only when all of these hold (`kria_editor_undo.undo_point`, re-derived under the

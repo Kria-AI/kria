@@ -21,6 +21,7 @@ struct NativeEditorView: View {
     @StateObject private var ownCutaways = CutawayCoordinator()
     @State private var moments = SavedMomentCoordinator()
     @State private var intro = IllustratedIntroCoordinator()
+    @State private var cutEffects = CutEffectCoordinator()
     /// The row whose own tool was opened from its moment, so its next selection does not lead back there.
     @State private var toolOutsideMoment: EditorSelection?
     @EnvironmentObject private var auth: AuthStore
@@ -321,6 +322,10 @@ struct NativeEditorView: View {
                     secondary: NativeEditorNoticeAction(title: String(localized: "Keep mine"), identifier: "native-editor-keep-editing") {
                         session.keepEditingCurrentJob()
                     })
+            } else if let message = session.mediaOverlayTimingMessage, session.convergeNotice == nil {
+                // KRI-1769: answers the drag the creator just made and leaves by itself, so a waiting moment comes after it.
+                // "Some of your edits were replaced" also leaves by itself and matters more: it keeps its place.
+                NativeEditorNoticeCard(message: message)
             } else if let waiting = moments.waiting, panel != .moment(waiting) {
                 NativeEditorNoticeCard(
                     title: String(localized: "A new version of a moment is ready"),
@@ -336,6 +341,7 @@ struct NativeEditorView: View {
 
     private var topNoticeKey: String {
         if let newer = session.newerJobPrompt { return "newer:\(newer.id)" }
+        if let message = session.mediaOverlayTimingMessage, session.convergeNotice == nil { return "refresh:\(message)" }
         if let waiting = moments.waiting, panel != .moment(waiting) { return "moment:\(waiting)" }
         return (session.convergeNotice ?? session.latestJobRefreshMessage).map { "refresh:\($0)" } ?? "none"
     }
@@ -395,6 +401,8 @@ struct NativeEditorView: View {
             // KRI-1819: a video without moments asks for nothing and shows nothing.
             .task(id: session.document.effectGroups) { await loadMoments(); await loadIntro() }
             .task(id: session.visualItemID) { await loadIntro() }
+            // KRI-1830: a video without an effect on a cut asks for nothing; its Transition tab does when it opens.
+            .modifier(CutEffectWatch(session: session, effects: cutEffects, load: loadCutEffects))
             // KRI-1888: each move of a clip says which version its card shows and where in its file it starts.
             .onAppear { (cutaways ?? ownCutaways).shownVersion = { [weak session] in session?.shownVersion(of: $0) } }
             // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
@@ -914,7 +922,7 @@ struct NativeEditorView: View {
             NativeBackgroundBarPanel(session: session, barID: id) { changePanel(to: nil) }.id(id)
         case .clip:
             // The sheets keep the panel open underneath; `changePanel` is what clears them.
-            NativeClipPanel(session: session, tab: $panelDrafts.clipTab, onOpen: { screen, selection in
+            NativeClipPanel(session: session, tab: $panelDrafts.clipTab, effects: cutEffects, loadEffects: loadCutEffects, onOpen: { screen, selection in
                 switch screen {
                 case .range: inspector = .sourceWindow(selection)
                 case .crop: inspector = .crop(selection)
@@ -1297,6 +1305,22 @@ struct NativeEditorView: View {
         await intro.load()
     }
 
+    private func loadCutEffects() async {
+        #if DEBUG
+        if CutEffectUITestFixture.isEnabled {
+            let server = CutEffectUITestFixture.server
+            cutEffects.configure(.init(client: server, itemID: "fixture", consent: { .granted }, settle: { true },
+                                       draftChanged: { [weak session] in session?.showFixtureCutEffects(server.groups) }))
+            return await cutEffects.load()
+        }
+        #endif
+        guard session.canHaveCutEffects, let itemID = session.visualItemID else { return cutEffects.clear() }
+        cutEffects.configure(.init(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                                   settle: { [weak session] in await session?.storeForCutEffects() ?? false },
+                                   draftChanged: { [weak session] in await session?.synchronizePromptRevision() }))
+        await cutEffects.load()
+    }
+
     private func loadEditor() async {
         session.isClipCard = { [weak clips = cutaways ?? ownCutaways] card in
             guard let clips else { return false }
@@ -1328,7 +1352,8 @@ struct NativeEditorView: View {
             let sceneTrim = arguments.contains("-ui-testing-editor-scene-trim")
             await session.prepareFixtureSourcePreview(
                 url: url, delayedLoad: delayed,
-                mediaSources: scenes ? Self.sceneSegmentFixtureMedia() : sceneTrim ? Self.sceneTrimFixtureMedia() : [:],
+                mediaSources: scenes ? Self.sceneSegmentFixtureMedia() : sceneTrim ? Self.sceneTrimFixtureMedia()
+                    : CutEffectUITestFixture.isEnabled ? CutEffectUITestFixture.media() : [:],
                 forceFailure: forcedFailure != nil, failure: forcedFailure ?? NativeEditorRenderError.missingVideoTrack
             )
             if scenes, NativeEditorUITestFixtures.sceneSegmentsStagedWhilePlaying {
