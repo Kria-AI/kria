@@ -969,7 +969,8 @@ def says_one_thing(text: str) -> bool:
 _PHOTO_INFLECTIONS = frozenset(
     "i a e u in un yi yu ya ye nin nun ta te da de tan ten dan den nda nde ndan nden "
     "la le lar ler lari leri larin lerin lara lere larda lerde lardan lerden larla lerle "
-    "im um imiz umuz iniz unuz ini ina inda indan larim larimiz lariniz larini si su".split()
+    "im um imi imu ima ime imin imun imiz umuz iniz unuz ini ina inda indan "
+    "larim larimi larimin larima larimiz larimizi lariniz larini si su".split()
 )
 # Words a photo skip may hold besides the photo noun: the exclusion verbs and glue the
 # parser already knows. Built from those sets, not a new reading of the creator's ask.
@@ -980,9 +981,13 @@ _SKIP_GLUE = (
     | frozenset(
         "skip remove omit exclude excluding ignore lose without except drop get rid of "
         "leave out cut don dont do not use include show want need put no more please "
-        "and but also then so just oh t kullanma atla cikar koyma gosterme ekleme".split()
+        "and but also then so just oh t any hic lutfen "
+        "kullanma atla cikar koyma gosterme ekleme istemiyorum istemem olmasin".split()
     )
 )
+# Skip verbs ``_is_exclusion_ask`` does not list, folded. A clause with one of these is
+# still a skip, so a mixed message cannot count as leaving out only photos.
+_OTHER_SKIP_VERBS = frozenset("istemiyorum istemem olmasin kaldir sil".split())
 
 
 def _names_a_photo(word: str) -> bool:
@@ -1015,6 +1020,25 @@ def _skip_leaves_out_only_photos(clause: str) -> bool:
     )
 
 
+def _clause_is_skip(clause: str) -> bool:
+    """This clause asks to leave something out, including verbs ``_is_exclusion_ask`` misses."""
+    if _is_exclusion_ask(clause) or names_only_photos(clause):
+        return True
+    return bool(set(_fold_words(clause)) & _OTHER_SKIP_VERBS)
+
+
+def clause_about_photos(clause: str) -> bool:
+    """This one clause is a "no photos" ask and nothing else."""
+    return names_only_photos(clause) or (
+        _clause_is_skip(clause) and _skip_leaves_out_only_photos(clause)
+    )
+
+
+def photo_clauses(text: str) -> list[str]:
+    """The clauses of ``text`` that are themselves about the photos."""
+    return [clause for clause in _ask_clauses(text) if clause_about_photos(clause)]
+
+
 def leaves_out_only_photos(text: str) -> bool:
     """Every skip in ``text`` leaves out photos and nothing else.
 
@@ -1023,7 +1047,7 @@ def leaves_out_only_photos(text: str) -> bool:
     nothing ("sadece videolar olsun") does not.
     """
     clauses = _ask_clauses(text)
-    skips = [clause for clause in clauses if _is_exclusion_ask(clause) or names_only_photos(clause)]
+    skips = [clause for clause in clauses if _clause_is_skip(clause)]
     if not skips:
         return names_only_photos(text)
     return all(_skip_leaves_out_only_photos(clause) for clause in skips)

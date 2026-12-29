@@ -272,8 +272,8 @@ class NoPhotosSentences:
 
     asks: frozenset[str] = frozenset()
     others: tuple[str, ...] = ()
-    # Saved "no photos" asks whose every skip is the photos, including a two-part one
-    # such as "Fotoğrafları kullanma, sadece videolar olsun". A mixed message is not here.
+    # Clauses that are themselves about the photos, plus a whole ask only when every
+    # skip in it is the photos. A mixed message is not stored whole.
     photo_asks: tuple[str, ...] = ()
 
     def holding(self, said: str | None) -> list[str]:
@@ -293,7 +293,14 @@ class NoPhotosSentences:
             return False
         if names_only_photos(said) or self.holding(said):
             return True
-        return any(is_photo_part(said, ask) for ask in self.photo_asks)
+        if any(is_photo_part(said, ask) for ask in self.photo_asks):
+            return True
+        from app.agents.clip_intent_planner import (  # noqa: PLC0415
+            _ask_clauses,
+            leaves_out_only_photos,
+        )
+
+        return len(_ask_clauses(said)) > 1 and leaves_out_only_photos(said)
 
     def about_photos(self, attribute: str, quote: str | None) -> bool:
         """The planner's row says the photos: its label names nothing else (and a quote that is
@@ -339,6 +346,7 @@ def no_photos_sentences(
     """
     from app.agents.clip_intent_planner import (  # noqa: PLC0415
         leaves_out_only_photos,
+        photo_clauses,
         says_one_thing,
     )
 
@@ -359,8 +367,11 @@ def no_photos_sentences(
             dict.fromkeys(
                 phrase
                 for text in asks
-                if (phrase := _phrase(text)) != ""
-                and (says_one_thing(text) or leaves_out_only_photos(text))
+                for part in (
+                    *(photo_clauses(text)),
+                    *((text,) if says_one_thing(text) or leaves_out_only_photos(text) else ()),
+                )
+                if (phrase := _phrase(part)) != ""
             )
         ),
     )

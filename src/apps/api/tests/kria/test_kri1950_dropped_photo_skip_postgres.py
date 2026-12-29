@@ -62,6 +62,13 @@ Asked in the Gatekeeper re-review of `c072aed59` (2026-12-29), written before th
     photo label quoting the wall half goes silent.
 23. A word that only starts like a photo noun ("photographer", "fotoğrafçı", "pho") is taken
     for the photos, so an unlinked skip of that word is settled while "no photos" stands.
+Asked in the Gatekeeper re-review of `81d13216d` (2026-12-29), written before their fix:
+24. A second skip whose verb is not one `_is_exclusion_ask` knows ("istemiyorum", "olmasın",
+    "kaldır", "sil") shares the "no photos" message, and a photo label quoting that half
+    goes silent.
+25. An ordinary two-part "no photos" ask ("Don't use any photos, only videos", "Hiç fotoğraf
+    kullanma, sadece videolar olsun", "Fotoğraflarımı kullanma, sadece videolar olsun") is
+    no longer settled, so the false "couldn't tell" message comes back.
 """
 
 from __future__ import annotations
@@ -670,3 +677,47 @@ async def test_a_word_that_only_starts_like_a_photo_is_still_said(monkeypatch, l
     photos, message = PHOTOGRAPHER[label]
     chat = _chat(monkeypatch, {**STANDS, "description": photos})
     _assert_said(chat, await _say(chat, message, _extracted(), _row(label, message, link)), label)
+
+
+OTHER_VERB_WALL = {
+    "istemiyorum": "fotoğraf duvarı olan çekimi istemiyorum",
+    "olmasin": "fotoğraf duvarı olan çekim olmasın",
+    "kaldir": "fotoğraf duvarı olan çekimi kaldır",
+    "sil": "fotoğraf duvarı olan çekimi sil",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize("verb", list(OTHER_VERB_WALL))
+@pytest.mark.parametrize("saved", ["photo-half", "both-halves"])
+async def test_a_wall_skip_with_another_verb_is_still_said(monkeypatch, saved, verb, link) -> None:
+    """Failure mode 24: the second skip uses a verb `_is_exclusion_ask` does not know."""
+    half = OTHER_VERB_WALL[verb]
+    message = f"{ASK}, {half}"
+    chat = _chat(monkeypatch)
+    description = ASK if saved == "photo-half" else message
+    row = _row("fotoğraf", half, link)
+    recorded = _extracted({**RECORDED, "description": description})
+    _assert_said(chat, await _say(chat, message, recorded, row), "fotoğraf")
+
+
+ORDINARY_TWO_PART = {
+    "any": ("Don't use any photos, only videos", "Don't use any photos"),
+    "hic": ("Hiç fotoğraf kullanma, sadece videolar olsun", "Hiç fotoğraf kullanma"),
+    "mine": ("Fotoğraflarımı kullanma, sadece videolar olsun", "Fotoğraflarımı kullanma"),
+    "lutfen": ("Lütfen fotoğraf kullanma, sadece videolar olsun", "Lütfen fotoğraf kullanma"),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize("case", list(ORDINARY_TWO_PART))
+async def test_an_ordinary_two_part_photo_ask_is_settled(monkeypatch, case, link) -> None:
+    """Failure mode 25, then the remake after it."""
+    message, half = ORDINARY_TWO_PART[case]
+    chat = _chat(monkeypatch)
+    row = _row("photos", half, link)
+    recorded = _extracted({**RECORDED, "description": message})
+    _assert_planned_without_photos(chat, await _say(chat, message, recorded, row))
+    _assert_planned_without_photos(chat, await _say(chat, REMAKE, _extracted(fresh=True), row))
