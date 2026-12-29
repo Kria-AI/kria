@@ -59,7 +59,8 @@ this crash. It does not prove that Apple's race is gone.
   the app.
 - A read that brought no new frame does not plan the next one. Before, a failing read started new readers without a
   pause until the loss was announced. The next seek or finger movement asks again.
-- After the service is back, only the rebuilt preview is read.
+- After the service is back, only the rebuilt preview is read. A live preview from an older generation is rebuilt, never
+  updated in place (KRI-1771 rebuilds it from the reset handler; this holds for every other way an edit can reach it).
 - The loss is written to the preview diagnostics (`media-services-lost`), so the next report shows it.
 
 ## Ways this can fail (written before the code)
@@ -82,8 +83,18 @@ this crash. It does not prove that Apple's race is gone.
 | 14 | Only the reset is announced, not the loss, and 10 or 11 happens. | `testFramesDecodedBeforeTheLossNeverArriveAfterTheReset` |
 | 15 | A preview whose build began before the loss is installed after the reset and read as if it were new. | `testAPreviewBuiltAcrossALossIsNotRead` |
 
-The tests for 1 to 8 fail with the guards switched off and pass with them (iOS 26.5 simulator, 2026-12-28). Without the guard
-for number 8, a clip that can no longer be read started 41 readers in one second; with it, at most 3.
+Results on an iOS 26.5 simulator:
+
+- 1 to 8 (2026-12-28): the tests fail with the guards switched off and pass with them. Without the guard for number 8, a
+  clip that can no longer be read started 41 readers in one second; with it, at most 3.
+- 10 to 15 (2026-12-29): with a check that only asks whether the service is running, the four tests for these fail and
+  the other five pass. The old reader then delivers all its frames after the reset, and all 30 decoded frames land.
+- Without the rule that an older preview is rebuilt, the tests of 4, 9, 13 and 15 fail: the updated preview is never
+  read ahead again.
+- With the fix all 9 tests pass, five times in a row. 147 more classes that touch the Editor, the preview, playback or
+  the audio session pass too: 2,499 tests, 0 failures, 28 skipped. All of these ran on one build that also holds #2934,
+  #2916 and #2948, which change the same editor file.
+
 Number 9 guards against a regression; it is about behaviour the fix must not change.
 
 ## Not covered
