@@ -3590,23 +3590,21 @@ def _caption_scope(snapshot: dict, requirements: Sequence[BriefRequirement]) -> 
     captioned = "captions" in snapshot or any(
         is_spoken_text_bar(bar) for bar in snapshot.get("text_bars") or []
     )
-    if captioned and (
+    keeps_tools = captioned and (
         not media
         or not snapshot["montage_captions"]
         or any(caption_look_ask(req) is not None for req in requirements)
-    ):
+    )
+    if keeps_tools and not media:
         return snapshot
     choices = {
         key: line
         for key, line in snapshot["montage_captions"].items()
         if not media or line["media_id"] in media
     }
-    return {
-        **snapshot,
-        "allowed_op_families": ["montage_captions"],
-        "montage_captions": choices,
-        "requested_caption_sources": media,
-    }
+    # Whatever else the turn may do, a line it adds comes from the videos named in the message.
+    scoped = {**snapshot, "montage_captions": choices, "requested_caption_sources": media}
+    return scoped if keeps_tools else {**scoped, "allowed_op_families": ["montage_captions"]}
 
 
 async def _plan_editor_revision(
@@ -3702,7 +3700,9 @@ async def _plan_editor_revision(
     requested = (
         _caption_scope(target.snapshot, requirements) if not preview_only else target.snapshot
     )
-    scoped = "requested_caption_sources" in requested
+    scoped = "requested_caption_sources" in requested and requested["allowed_op_families"] == [
+        "montage_captions"
+    ]
     if scoped:
         sources = {line["media_id"] for line in requested["montage_captions"].values()}
         if not sources or not sources.issuperset(requested["requested_caption_sources"]):

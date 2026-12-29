@@ -35,6 +35,8 @@ also while hidden, or text added from a spoken line) and one of these holds:
 - it asks how captions look (a typed `caption_position`, `caption_size`, ...);
 - no clip in the video has a spoken line, so there is nothing to add.
 
+When such a message names a clip, a line it adds may still only come from that clip.
+
 Only typed facts and the edit itself are read, never the words of the message. No prompt or model
 changed.
 
@@ -54,6 +56,8 @@ lines.
 7. No captions and no spoken line: "add captions" is claimed as done.
 8. Captions added from a clip earlier cannot be moved.
 9. A second "add captions" to another clip is no longer held to that clip.
+10. "Add small captions to clip 2" puts the words of another clip on the video (found in the review
+    of the first version of this fix).
 
 ## Checks
 
@@ -61,8 +65,9 @@ lines.
 worker, planner, tool parser, compiler, draft and Save on Postgres. Only the two model answers are
 scripted (how the message is filed, and the edit).
 
-- Without the fix 12 of the 18 cases fail, the incident with the reported sentence.
+- Without the fix 12 of the first 18 cases fail, the incident with the reported sentence.
 - With the fix but without the limit for named clips, the four tests for 5, 6 and 9 fail.
+- With the first version of the fix, both cases for 10 fail. All 20 pass now.
 
 Not covered: the live models were not called, so how they file a new wording is not measured, and
 it has not been checked on a phone. The fix is on the server.

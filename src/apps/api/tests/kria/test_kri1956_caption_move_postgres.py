@@ -21,6 +21,7 @@ What can go wrong, written before the fix. Each is a test below:
  8. Captions added earlier from the clips' spoken lines cannot be moved either.
  9. A second "add captions" to another clip, with captions already on the video, is no longer held
     to that clip.
+10. "Add small captions to clip 2" (a look and a clip) puts the words of another clip on the video.
 
 Real submit, worker, planner, tool parser, compiler, draft and Save checks on real Postgres. Only
 the two model calls are replaced: how the message is filed, and the edit the model answers with
@@ -382,6 +383,42 @@ async def test_adding_captions_to_a_named_clip_changes_nothing_else(song_video, 
     line = await say(video, "Add captions to clip 2")
     assert line.event_type != "draft_applied", line.content
     assert draft(video) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("picked", ["clip-a", "clip-b"])
+async def test_small_captions_for_a_named_clip_stay_on_that_clip(song_video, kria, picked):
+    video = song_video(spoken=SPOKEN)
+    kria.filed = asks("Small captions on clip 2", scope="clip:clip-b", caption_size="small")
+    menu: dict[str, Any] = {}
+
+    def pick(snapshot: dict[str, Any]) -> dict[str, Any]:
+        menu.update(snapshot["montage_captions"])
+        if picked == "clip-b":
+            return caption("clip-b")(snapshot)
+        # A line of another clip, as the full list would name it.
+        with sync_session() as db:
+            job = db.get(Job, video.job_id)
+            item = db.get(PlanItem, job.content_plan_item_id)
+            from app.services.kria_editor_ops import build_editor_snapshot
+
+            full = build_editor_snapshot(
+                job,
+                job.assembly_plan["variants"][0],
+                clip_context={"montage_assignments": item.clip_assignments},
+            )["montage_captions"]
+        return caption("clip-a")({"montage_captions": full})
+
+    kria.ops = [pick]
+    line = await say(video, "Add small captions to clip 2")
+    if picked == "clip-a":
+        assert line.event_type != "draft_applied", line.content
+        assert draft(video) is None
+    else:
+        assert line.event_type == "draft_applied", line.content
+        (row,) = added(video)
+        assert row["text"].startswith("clip-b says")
+    assert {row["media_id"] for row in menu.values()} == {"clip-b"}
 
 
 @pytest.mark.asyncio

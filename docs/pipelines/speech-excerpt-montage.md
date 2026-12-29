@@ -99,6 +99,7 @@ existing text, picture cuts, sound, and duration alone. **Undo** removes the add
 "Captions on" is also how "move the captions" is filed. When the video already has captions, a
 message that names no clip, asks for a look, or comes when no clip has a spoken line keeps every
 editor tool (`_caption_scope`, KRI-1956), so the words of the creator's own song can be moved.
+A named clip still limits which spoken lines may be added.
 
 ## Asking instead of failing
 
