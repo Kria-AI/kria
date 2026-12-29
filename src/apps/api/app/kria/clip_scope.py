@@ -247,11 +247,25 @@ def skipped_words(words: Sequence[str], at: int) -> SkippedWords:
 
 
 def asks_only_for_videos(clause: str) -> bool:
-    """``clause`` says "only videos" and names none ("sadece videolar olsun", KRI-1950)."""
+    """``clause`` says "only videos" and nothing else ("sadece videolar olsun", KRI-1950).
+
+    Behind them only a Turkish verb that asks for them may stand. Anything else may be a second ask,
+    however short it is ("only video except stadium", "sadece video stadyum hariç").
+    """
+    from app.agents.clip_intent_planner import _ends_in_tr_verb  # noqa: PLC0415
+    from app.kria.brief_checks import _GLUED_SUFFIX_RE  # noqa: PLC0415
+    from app.kria.creator_cues import _SFX_WANT_WORDS, _negated_strict  # noqa: PLC0415
 
     before, video, after = loose_text(clause).partition("video")
-    only = _EN_ONLY.match(before) or _TR_ONLY.match(before)
-    return bool(video and only) and len(after.split()) < 3
+    if not video or not (_EN_ONLY.match(before) or _TR_ONLY.match(before)):
+        return False
+    ending, _, behind = after.partition(" ")
+    if ending.removesuffix("s") and not _GLUED_SUFFIX_RE.fullmatch(ending):
+        return False
+    if not behind:
+        return True
+    asks = behind in _SFX_WANT_WORDS or (" " not in behind and _ends_in_tr_verb([behind]))
+    return asks and not _TR_SKIP.match(behind) and not _negated_strict(behind)
 
 
 def length_asks(text: str) -> list[LengthAsk]:

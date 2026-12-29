@@ -475,7 +475,8 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   singular. "Delete the photo wall clip", "skip the clip with the photos" and "fotoğraf duvarı olan
   çekimi sil" do not, whatever the verb is and whatever else the message says. A quote whose photo
   word the code does not know must be the whole ask ("Keine Bilder verwenden", label "photos"). A
-  row with no label is settled only when its quote holds nothing but that or "only videos". Its
+  row with no label is settled only when its quote holds nothing but that or "only videos", with
+  nothing behind it but a verb that asks for them ("only video except stadium" is a second ask). Its
   link to the ask, standing in it, or being the only row proves nothing: one saved ask may hold a
   second skip ("no photos, and leave out the stadium video"), in any language.
   Every other row is asked about or reported. While the ask stands the notice says what is true: the

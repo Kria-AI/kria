@@ -54,6 +54,9 @@ Found by breaking each condition of that rule once, written before their fix or 
     say that the row quotes it.
 45. The planner names the clip in another language than the creator, and Kria says that name back.
     Or it writes the skip twice, and Kria names it twice.
+Asked in Tadic's review of `a15543120` (2026-12-29), written before their fix:
+46. A second ask of one or two words follows "only video" ("only video except stadium", "sadece
+    video stadyum hariç"), and a row with no label or a photo label that quotes it goes silent.
 """
 
 from __future__ import annotations
@@ -508,6 +511,59 @@ async def test_a_row_that_quotes_two_skips_whole_is_said(monkeypatch, message, l
     chat = _chat(monkeypatch)
     recorded = _extracted({**RECORDED, "description": message})
     _assert_said(chat, await _say(chat, message, recorded, _row(label, message)), label or "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
+@pytest.mark.parametrize(
+    ("label", "whole"),
+    [(None, True), (None, False), ("photos", False)],
+    ids=["no-label-whole", "no-label-half", "photos-half"],
+)
+@pytest.mark.parametrize(
+    ("photos", "videos"),
+    [
+        ("No photos", "only video except stadium"),
+        (ASK, "sadece video stadyum hariç"),
+        ("No photos", "only video minus stadium"),
+        ("No photos", "only videos stadium"),
+        ("No photos", "only video-minus-stadium"),
+        (ASK, "sadece videolar stadyumsuz"),
+        (ASK, "sadece video kullanma"),
+    ],
+)
+async def test_a_short_tail_behind_only_video_is_said(
+    monkeypatch, photos, videos, label, whole, link
+) -> None:
+    """Failure mode 46."""
+    message = f"{photos}, {videos}"
+    chat = _chat(monkeypatch)
+    recorded = _extracted({**RECORDED, "description": message})
+    row = _row(label, message if whole else videos, link)
+    _assert_said(chat, await _say(chat, message, recorded, row), label or "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("whole", [True, False], ids=["whole", "half"])
+@pytest.mark.parametrize(
+    ("photos", "videos"),
+    [
+        ("No photos", "only video"),
+        ("No photos", "just use videos"),
+        (ASK, "sadece videoları kullan"),
+        (ASK, "sadece videolar kullanılsın"),
+        ("Fotoğraf istemiyorum", "sadece video istiyorum"),
+    ],
+)
+async def test_only_videos_with_nothing_behind_it_is_silent(
+    monkeypatch, photos, videos, whole
+) -> None:
+    """Failure mode 46, the other way round."""
+    message = f"{photos}, {videos}"
+    chat = _chat(monkeypatch)
+    recorded = _extracted({**RECORDED, "description": message})
+    row = _row(None, message if whole else videos)
+    _assert_planned_without_photos(chat, await _say(chat, message, recorded, row))
 
 
 @pytest.mark.asyncio
