@@ -309,6 +309,10 @@
       "source": "fly-digest:2026-12-19",
       "value": true
     },
+    "creator_words_text_enabled": {
+      "source": "default",
+      "value": false
+    },
     "credit_quality_review_billing_verified": {
       "source": "default",
       "value": false

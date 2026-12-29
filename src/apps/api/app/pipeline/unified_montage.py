@@ -171,6 +171,7 @@ from app.services.story_parts import (
     planner_order,
     scatter,
     story_order,
+    story_parts_order_on,
     theme_of,
 )
 from app.text_fold import loose_words
@@ -708,9 +709,10 @@ class UnifiedMontagePlan:
     visual_ids: list[str] = field(default_factory=list)
     # The parts the order followed (``ordering_basis == "story_parts"``), else empty.
     story_parts: list[StoryPart] = field(default_factory=list)
-    # KRI-1859: the parts the footage was filmed in when another order plays (hers, a carried
-    # ledger order): what a part's own search writes over (``STORY_PART_RESEARCH_ENABLED``),
-    # never the order. Empty with story parts, or with the switch off.
+    # The parts the footage was filmed in when another order plays (hers, a carried ledger
+    # order): what researched text is written over (``STORY_PART_RESEARCH_ENABLED`` or
+    # ``CREATOR_WORDS_TEXT_ENABLED``), never the order. Empty with story parts, or with both
+    # switches off.
     footage_parts: list[StoryPart] = field(default_factory=list)
     # Explicit photo placement is recorded separately from ``visual_ids`` because overlay
     # images never become primary-track cuts. Pins are private worker inputs that bind the
@@ -2033,6 +2035,17 @@ def _story_record(clip: UnifiedClip) -> MediaRecord:
     )
 
 
+def _footage_parts(
+    clips: Sequence[UnifiedClip], visuals: Sequence[UnifiedClip], strategy: Mapping[str, Any]
+) -> list[StoryPart]:
+    parts = story_order(
+        [_story_record(clip) for clip in clips], [_story_record(visual) for visual in visuals]
+    )
+    # Her words for each part (KRI-1816) name it; they never become a clip's label (that
+    # stays the place or landmark it would be: context is not a command).
+    return label_parts(parts or [], creator_labels(strategy.get("choice_answers")))
+
+
 def _carried_visuals(
     ordered: Sequence[UnifiedClip], visuals: Sequence[UnifiedClip], carried: Sequence[str]
 ) -> tuple[list[UnifiedClip], list[UnifiedClip]]:
@@ -2330,11 +2343,7 @@ def plan_unified_montage(
     choice = _ordering_choice(strategy, clip_intents_enabled)
     story_parts: list[StoryPart] = []
     if story_default and basis == "attachment" and not view.order_said and choice is None:
-        records = [_story_record(clip) for clip in clips]
-        story_parts = story_order(records, [_story_record(visual) for visual in visuals]) or []
-        # Her words for each part (KRI-1816) name it; they never become a clip's label (that
-        # stays the place or landmark it would be: context is not a command).
-        story_parts = label_parts(story_parts, creator_labels(strategy.get("choice_answers")))
+        story_parts = _footage_parts(clips, visuals, strategy)
         if story_parts:
             by_ref = {item.ref_id: item for item in (*clips, *visuals)}
             ordered = [by_ref[media_id] for part in story_parts for media_id in part.media_ids]
@@ -2348,15 +2357,14 @@ def plan_unified_montage(
             ordered = [by_ref[media_id] for media_id in listed]
             basis, timed_visuals = "planner_order", list(visuals)
     footage_parts: list[StoryPart] = []
-    if not story_parts and settings.story_part_research_enabled:
-        # KRI-1859 (prod thread b165db1a): her own order plays, so there are no story parts, but
-        # the footage was still filmed in parts. Each keeps its members whatever order they play
-        # in, so a part's own search writes only over the part it is about.
-        records = [_story_record(clip) for clip in clips]
-        footage_parts = label_parts(
-            story_order(records, [_story_record(visual) for visual in visuals]) or [],
-            creator_labels(strategy.get("choice_answers")),
-        )
+    if not story_parts and (
+        settings.story_part_research_enabled
+        or (settings.creator_words_text_enabled and story_parts_order_on())
+    ):
+        # KRI-1859 / KRI-1874 (prod thread b165db1a): her own order plays, so there are no story
+        # parts, but the footage was still filmed in parts. Each keeps its members whatever order
+        # they play in, so research writes only over the part it is about.
+        footage_parts = _footage_parts(clips, visuals, strategy)
     timed_ids = {visual.media_id for visual in timed_visuals}
     spread_visuals = [visual for visual in visuals if visual.media_id not in timed_ids]
     if choice == "group_first":

@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import SwiftUI
 import XCTest
 @testable import Kria
@@ -22,6 +23,8 @@ import XCTest
 /// 8. The old picture is called current while it is still up.
 /// 9. A second edit while the first one's video already plays: the old picture stands still over a moving video.
 /// 10. The loading surface covers a video that is already there, and VoiceOver finds both.
+/// 11. A Save that must rebuild the preview empties the canvas one step before it says the held picture may be shown
+///     (KRI-1939). The screen can be drawn between the two, so one frame is the loading surface.
 ///
 /// These draw the real canvas. A simulator can prove the order of things. How long an iPhone takes between two of them,
 /// and what its glass shows inside one refresh, only an iPhone can.
@@ -326,7 +329,61 @@ import XCTest
         XCTAssertGreaterThan(coveredLooks, 0, "the surface was never seen over a video")
     }
 
+    // MARK: 11
+
+    /// The Save's video lands while a newer text edit is unsaved, and the saved clip is other footage: the preview has to
+    /// be rebuilt, and the saved video may not stand in for it.
+    func testASaveThatMustRebuildHoldsThePictureFromItsFirstFrame() async throws {
+        let (canvas, published) = try await openASavedEdit(savedClip: "other")
+        defer { canvas.close() }
+        let session = canvas.session, old = try XCTUnwrap(session.player)
+        await session.save()
+        session.updateTextContent(id: NativeEditorSessionTests.keepTextID, content: "LISBON TONIGHT")
+        let settled = await until { session.saveState == .previewPending && session.previewShowsCurrentEdit && canvas.picture() == .red }
+        XCTAssertTrue(settled, "setup: the edit is on screen while the Save's video renders")
+
+        let first = canvas.firstFramesOfARebuild()
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        let seen = await canvas.pictures(for: .milliseconds(150)) { session.player !== old && session.previewShowsCurrentEdit }
+        XCTAssertFalse(session.player === old, "the preview was rebuilt")
+        XCTAssertFalse(first.pictures.isEmpty, "the rebuild's first frame was looked at")
+        XCTAssertEqual(Set(first.pictures), [.red], "the first frame of the rebuild")
+        XCTAssertEqual(Set(seen), [.red], "and every one after it")
+        XCTAssertEqual(session.document.textElements.map(\.text), ["LISBON TONIGHT"])
+    }
+
+    /// The editor takes over a version made elsewhere under an unsaved edit. Right before KRI-1939 too: the document
+    /// changes there, which already says that the held picture may be shown. It is here so that it stays so.
+    func testTakingOverANewerVersionHoldsThePictureFromItsFirstFrame() async throws {
+        let (canvas, _) = try await openASavedEdit(savedClip: "other")
+        defer { canvas.close() }
+        let session = canvas.session, old = try XCTUnwrap(session.player)
+        let first = canvas.firstFramesOfARebuild()
+        await session.synchronizePromptRevision()
+        let seen = await canvas.pictures(for: .milliseconds(150)) { session.player !== old && session.previewShowsCurrentEdit }
+        XCTAssertFalse(session.player === old, "the preview was rebuilt")
+        XCTAssertFalse(first.pictures.isEmpty)
+        XCTAssertEqual(Set(first.pictures), [.red])
+        XCTAssertEqual(Set(seen), [.red])
+        XCTAssertTrue(session.hasUnsavedChanges, "the edit is still there, unsaved")
+    }
+
     // MARK: Rig
+
+    private func openASavedEdit(savedClip: String) async throws -> (canvas: Canvas, published: [String: JSONValue]) {
+        Canvas.stills = Stills()
+        let (session, _, published) = try await NativeEditorSessionTests.keepPreviewSession(keep: true, savedClip: savedClip,
+                                                                                           previewFrameRenderer: Canvas.stills.render)
+        let canvas = Canvas(session: session)
+        session.player?.isMuted = true
+        session.seek(to: 0.8)
+        let shown = await until { session.previewShowsCurrentEdit && canvas.picture() == .red }
+        guard shown else {
+            canvas.close()
+            throw NotReady(description: "the preview did not open: \(canvas.picture()), \(session.sourcePreviewState)")
+        }
+        return (canvas, published)
+    }
 
     private struct NotReady: Error, CustomStringConvertible { let description: String }
 
@@ -490,6 +547,26 @@ private enum Picture: String, CustomStringConvertible {
         return seen
     }
 
+    /// What the canvas draws the moment the main thread is free again after the preview starts to rebuild: the first frame
+    /// the screen could show of it. Looking every few milliseconds missed that frame in 2 of 6 runs.
+    func firstFramesOfARebuild() -> FirstFrames { FirstFrames(self) }
+
+    @MainActor final class FirstFrames {
+        private(set) var pictures: [Picture] = []
+        private var watch: AnyCancellable?
+
+        init(_ canvas: Canvas) {
+            watch = canvas.session.$sourcePreviewState.dropFirst().sink { [weak self, weak canvas] state in
+                guard state == .preparing else { return }
+                // Queued before anything the rebuild itself queues, so it runs first.
+                DispatchQueue.main.async {
+                    guard let self, let canvas else { return }
+                    self.pictures.append(canvas.picture(afterScreenUpdates: true))
+                }
+            }
+        }
+    }
+
     /// Every label an assistive client finds on the canvas, in order, each once.
     func spoken() -> [String] {
         var labels: [String] = []
@@ -504,9 +581,9 @@ private enum Picture: String, CustomStringConvertible {
         return labels
     }
 
-    func picture() -> Picture {
+    func picture(afterScreenUpdates: Bool = false) -> Picture {
         let drawn = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: afterScreenUpdates)
         }
         let width = 18, height = 32
         var pixels = [UInt8](repeating: 0, count: width * height * 4)

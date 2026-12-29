@@ -79,6 +79,7 @@ from app.kria.editor_receipts import (
     reply_from_diff,
     reply_from_editor_receipts,
 )
+from app.kria.hand_title import RECORD_KEY as HAND_TITLE_KEY
 from app.kria.intent_review_repair import (
     INTENT_REPAIR_EVENT,
     IntentRepairRefused,
@@ -4914,6 +4915,7 @@ def _complete_draft_turn(
                         if planned.creative_copy_resolution
                         else {}
                     ),
+                    **({HAND_TITLE_KEY: planned.hand_title} if planned.hand_title else {}),
                     **_state_event_fields(state_id, state_trace),
                     **(
                         {"requirement_receipts": requirement_receipts}
@@ -5057,6 +5059,8 @@ def _complete_draft_turn(
                     if planned.creative_copy_resolution
                     else {}
                 ),
+                # KRI-1934: the title she changed by hand, for the next remake.
+                **({HAND_TITLE_KEY: planned.hand_title} if planned.hand_title else {}),
                 "draft_revision": draft.draft_revision,
                 "snapshot_hash": draft.snapshot_hash,
                 **_clip_order_payload(planned.clip_order_entries, turn.id),

@@ -25,6 +25,9 @@ actor EditorOpenSnapshots {
 
     private let root: URL
     private let fileManager = FileManager.default
+    /// When the newest filing or removal of each job's file was asked for. A filing waits for other reads first, so an
+    /// older one can come through after a newer one; it then changes nothing.
+    private var newestAsked: [URL: ContinuousClock.Instant] = [:]
 
     init(root: URL = EditorOpenSnapshots.defaultRoot) {
         self.root = root
@@ -42,13 +45,23 @@ actor EditorOpenSnapshots {
         return snapshot
     }
 
-    func save(_ snapshot: EditorOpenSnapshot, owner: String) {
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+    /// `asked`: when the caller took what it files, before anything it waited for.
+    func save(_ snapshot: EditorOpenSnapshot, owner: String, asked: ContinuousClock.Instant = .now) {
+        guard isNewest(asked, fileURL(owner: owner, name: snapshot.jobID.uuidString)),
+              let data = try? JSONEncoder().encode(snapshot) else { return }
         write(data, owner: owner, name: snapshot.jobID.uuidString)
     }
 
-    func remove(owner: String, jobID: UUID) {
-        try? fileManager.removeItem(at: fileURL(owner: owner, name: jobID.uuidString))
+    func remove(owner: String, jobID: UUID, asked: ContinuousClock.Instant = .now) {
+        let url = fileURL(owner: owner, name: jobID.uuidString)
+        guard isNewest(asked, url) else { return }
+        try? fileManager.removeItem(at: url)
+    }
+
+    private func isNewest(_ asked: ContinuousClock.Instant, _ url: URL) -> Bool {
+        if let newest = newestAsked[url], asked < newest { return false }
+        newestAsked[url] = asked
+        return true
     }
 
     /// The flag is off for this account: its open snapshots go. Its other account snapshots stay.
