@@ -1955,7 +1955,11 @@ def normalize_editor_deletion_request(
     canonical_result = apply_editor_deletions(
         variant,
         deletions=[EditorDeletion(item.kind, item.id) for item in body.deletions],
-        sections={},
+        # The app may send the pictures back untouched beside a deleted text, so what stays of
+        # them is named here even when the Save itself leaves them out.
+        sections={"visual_blocks": baseline_sections["visual_blocks"]}
+        if "text" in result.deleted_kinds
+        else {},
         baseline_sections=baseline_sections,
     )
     values = result.sections
@@ -14246,7 +14250,7 @@ def _prepare_editor_commit(
             or _phone_authored_media_available(job, variant)
             or _phone_subtitled_editor_media_available(job, variant)
         )
-        # A text deletion fills this lane in as well (card links), so what it left
+        # A text deletion can fill this lane in as well (card links), so what it left
         # untouched passes a closed lane exactly like a visual deletion's survivors.
         exact_survivors = not payload._deleted_kinds.isdisjoint(
             {"visual_block", "text"}

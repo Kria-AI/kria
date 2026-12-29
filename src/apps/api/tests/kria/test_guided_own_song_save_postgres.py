@@ -20,15 +20,20 @@ What can go wrong, each a test below:
 11. A deletion that names a clip the video does not hold removes something, or saves the rest.
 12. Every saved clip is deleted but a new one stays (half of a split clip), and the Save is refused
     as if the video were empty.
-13. A reset of another clip's speed in the same Save is lost or refused, because a clip was deleted.
+13. What the same Save resets on another clip (speed, crop, tilt, dim) is lost or refused, because
+    a clip was deleted.
+14. An added picture stays at its old time, or the Save is refused, when a clip and a text go
+    together. The phone re-times the text itself and leaves the pictures it didn't touch out.
 """
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.orm.attributes import flag_modified
@@ -36,11 +41,12 @@ from sqlalchemy.orm.attributes import flag_modified
 from app import storage
 from app.config import settings
 from app.database import sync_session
-from app.models import Job, PlanItem
+from app.models import Job, PlanItem, PlanItemAsset
 from app.routes import generative_jobs as gj
 from app.routes.generative_jobs import TimelineSlotEdit
 from app.services import editor_empty_drafts
 from app.services.device_render import device_status
+from app.services.phone_sources import PHONE_VISUALS_FIELD, PhoneVisualBinding
 from tests.kria import cutaway_chain
 from tests.kria import effect_group_chain as phone
 from tests.routes import test_editor_commit as editor_commit
@@ -400,3 +406,151 @@ def test_13_a_speed_reset_with_the_deletion_stays_reset(world, monkeypatch, say)
     assert answer.status_code == 200, answer.text
     check(world, [reset, third])
     assert opened(world)[0].get("playback_rate", 1.0) == 1.0
+
+
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("tilt", {"rotation_deg": 15.0, "backdrop": {"kind": "blur"}}), ("dim", 0.4)],
+    ids=["tilt", "dim"],
+)
+def test_13_a_tilt_or_dim_reset_with_the_deletion_stays_reset(
+    world, monkeypatch, field, value, say
+):
+    monkeypatch.setattr(settings, "media_tilt_enabled", True)
+    monkeypatch.setattr(settings, "clip_dim_enabled", True)
+    verified = [*settings.phone_render_verified_features, "clipTilt", "clipDim"]
+    monkeypatch.setattr(settings, "phone_render_verified_features", verified)
+    first, second, third = opened(world)
+    answer = send(world, timeline_slots=[first, {**second, field: value}, third])
+    assert answer.status_code == 200, answer.text
+    first, second, third = opened(world)
+    assert second[field] == value
+    answer = send(world, **say([first, {**second, field: None}, third], [0]))
+    assert answer.status_code == 200, answer.text
+    left = [row for row in opened(world) if not row.get("removed")]
+    assert [row.get(field) for row in left] == [None, None]
+
+
+def test_13_a_crop_reset_with_the_deletion_stays_reset(world, monkeypatch):
+    """No phone video takes a crop yet, so this stops before the render: the clips to write."""
+    crop = {"x": 0.1, "y": 0.1, "width": 0.5, "height": 0.5}
+    first, second, third = opened(world)
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id)
+        saved = copy.deepcopy(gj._guided_v2_revision(job, phone.variant(world)))
+        saved["segments"][1]["source_crop"] = crop
+        monkeypatch.setattr(gj, "_guided_v2_revision", lambda *_args, **_options: saved)
+
+        def written(row: dict[str, Any]) -> list[Any]:
+            body = gj.EditorCommitRequest(
+                base_generation=gj.variant_render_baseline(phone.variant(world)),
+                editor_state_version=2,
+                **named_deletion([first, row, third], [0]),
+            )
+            body = gj.normalize_editor_deletion_request(job, montage.VARIANT, body)
+            edit = gj.TimelineEditRequest(
+                slots=body.timeline_slots,
+                revision_number=saved["revision_number"],
+                base_generation=body.base_generation,
+            )
+            after = gj._guided_v2_revision_for_write(job, phone.variant(world), edit)
+            return [segment.get("source_crop") for segment in after["segments"]]
+
+        assert written(second) == [crop, None]
+        assert written({**second, "source_crop": None}) == [None, None]
+
+
+def add_photo(world: Any, start_s: float, end_s: float) -> None:
+    """A photo from Visuals over the video, placed by a Save of its own."""
+    asset_id = uuid4()
+    path = f"users/{world.edit.user_id}/plan/{world.edit.item_id}/pool/{asset_id}.jpg"
+    binding = PhoneVisualBinding(
+        media_id=str(asset_id),
+        gcs_path=path,
+        generation="77",
+        sha256="a" * 64,
+        byte_count=1000,
+        kind="image",
+        width=1080,
+        height=1920,
+    )
+    with sync_session() as db:
+        db.add(
+            PlanItemAsset(
+                id=asset_id,
+                user_id=world.edit.user_id,
+                plan_item_id=world.edit.item_id,
+                gcs_path=path,
+                gcs_generation="77",
+                kind="image",
+                status="ready",
+                media_status="ready",
+            )
+        )
+        job = db.get(Job, world.edit.job_id, with_for_update=True)
+        job.assembly_plan = {
+            **job.assembly_plan,
+            PHONE_VISUALS_FIELD: [binding.model_dump(mode="json")],
+        }
+        db.commit()
+    block = {
+        "id": "photo",
+        "kind": "media",
+        "start_s": start_s,
+        "end_s": end_s,
+        "asset_id": str(asset_id),
+        "src_gcs_path": path,
+        "media_kind": "image",
+        "display_mode": "fullscreen",
+    }
+    title = {
+        "id": "note",
+        "text": "hello",
+        "role": "generative_intro",
+        "start_s": 9.0,
+        "end_s": 10.0,
+    }
+    answer = send(world, visual_blocks=[block], text_elements=[title])
+    assert answer.status_code == 200, answer.text
+
+
+def photo(world: Any) -> list[tuple[float, float]]:
+    """When the photo shows, after checking that the draft, the editor and the video agree."""
+    held = [
+        (round(row["start_s"], 2), round(row["end_s"], 2))
+        for row in phone.sections(world).get("visual_blocks") or []
+    ]
+    shown = [
+        (round(row["start_s"], 2), round(row["end_s"], 2))
+        for row in status(world).get("visual_blocks") or []
+    ]
+    with sync_session() as db:
+        recipe = device_status(db.get(Job, world.edit.job_id), montage.VARIANT).request.recipe
+    drawn = [
+        (round(clip.timeline_start, 2), round(clip.timeline_start + clip.source_duration, 2))
+        for track in recipe.tracks
+        if track.id == "editor-media"
+        for clip in track.clips
+    ]
+    assert held == shown == drawn
+    return held
+
+
+@pytest.mark.parametrize("window", [(5.0, 6.0), (10.0, 11.5)], ids=["middle", "last"])
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+@pytest.mark.parametrize("with_text", [False, True], ids=["clip", "clip_and_text"])
+def test_14_an_added_picture_moves_with_its_clip(world, window, say, with_text):
+    add_photo(world, *window)
+    assert photo(world) == [window]
+    rows = opened(world)
+    lanes = say(rows, [0])
+    if with_text:
+        lanes["text_elements"] = []
+        lanes["deletions"] = [*lanes.get("deletions", []), {"kind": "text", "id": "note"}]
+    answer = send(world, **lanes)
+    assert answer.status_code == 200, answer.text
+    check(world, without(rows, [0]))
+    gone = rows[0]["duration_s"]
+    assert photo(world) == [(round(window[0] - gone, 2), round(window[1] - gone, 2))]
+    assert song_in_the_video(world)[:2] == (0.0, pytest.approx(0.0))
