@@ -2091,7 +2091,7 @@ what each clip shows; its `--red-control` reproduces the live placements on the 
 fit. Stub writers prove what is searched, when, how long it waits and where the facts may go, not
 what a model writes.
 
-### Text that matches the footage (`CREATOR_WORDS_TEXT_ENABLED`, default on)
+### Text that matches the footage (`CREATOR_WORDS_TEXT_ENABLED`, default off)
 
 Prod thread b165db1a (2026-12-19) showed what went wrong:
 - the hook "Champions League in Linz" sat over Salzburg;
@@ -2109,12 +2109,15 @@ played slot judged alone becomes its own row `u<n>`: a photo in no part, or (KRI
 photo seated inside a part. It is on the topic when what it shows has a content word of the topic,
 so the airport does not inherit the stadium's match facts.
 
-**No writer hook over a part the facts are not about** (`off_topic_opening`). When the opening
-plays over such a part, the writer is asked no hook and its caption budget is unchanged. Her
-story answer for that part opens the video when it fits the hook's characters (`creator_hook`);
+**No writer hook over a part the facts are not about** (`off_topic_opening`). When any opening
+clip is off topic (`_window_part` sets the window's `topic_relevant` false), the writer is asked
+no hook and its caption budget is unchanged. Her story answer for that part opens the video when
+every opening clip is in her part and the answer fits the hook's characters (`creator_hook`);
 otherwise the opening stays bare. This reverses "name the occasion" over such an opening: an
 occasion line over the arrival does not describe the footage it sits over, and the facts hold
-nothing about that part (`STORY_PART_RESEARCH_ENABLED` stays off).
+nothing about that part (`STORY_PART_RESEARCH_ENABLED` stays off). A mixed opening, with the
+stadium beside Salzburg or Salzburg beside the stadium, stays bare: a match hook would sit over
+the off-topic clips, and her Salzburg words would sit over the stadium.
 
 **Her story answer as screen text.** Her answer to the story question for a part off the topic
 (`creator_label`) is shown there word for word.
@@ -2145,12 +2148,17 @@ of its words confirmed, in one of these places:
 - the on-screen text of a second slot.
 
 "EUROPE" (two banners), "FENERBAHÇE LONDON" and "DomQuartier Salzburg" pass. "LANDFRASSLER" and
-"işlrımıelırvıeş" are sent back once with the reason, then dropped from the last round
-(`_misread_quote`). A quote of the description itself is still accepted, so footage without
-legible text can still be quoted.
+"işlrımıelırvıeş" are sent back once with the reason, then dropped whenever no correction round
+can follow (`_misread_quote`): the last round, or a first round with fewer than 70 s left. One
+misread quote never fails the whole research. A quote of the description itself is still
+accepted, so footage without legible text can still be quoted.
+
+**Rollout.** `PreparedResearchText` is `extra="forbid"`. A pinned `origin: "creator"` row with
+empty sources and facts is unreadable by the previous release, so the switch stays off until
+every API and worker process runs this schema, then it is enabled with a fly secret.
 
 **Switch off:** no footage parts, no loose rows, no hook rule, no rows of hers and no quote check.
-Prompts and output are byte-identical. **Replay:** `fenerbahce-lask-words` (18 checks; checks 1 to
+Prompts and output are byte-identical. **Replay:** `fenerbahce-lask-words` (20 checks; checks 1 to
 3 are the red controls that reproduce the draft prod showed her).
 
 ### What happened in each part (`story_context` question, KRI-1816)

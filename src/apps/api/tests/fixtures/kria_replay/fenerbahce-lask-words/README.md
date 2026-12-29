@@ -10,7 +10,7 @@ some of these pictures before going to Linz for the game". Twice after the draft
 
 The scorecard is `scripts/kria/score_fenerbahce_lask_words.py`, and
 `tests/kria/test_fenerbahce_lask_words_replay.py` runs it in CI. The failure modes, the answer key
-and the 18 checks are in the scorecard's docstring. There is no model call and no network.
+and the 20 checks are in the scorecard's docstring. There is no model call and no network.
 
 ## What went wrong
 
@@ -59,7 +59,7 @@ which carry the exact times.
 **The writer is a stub.** When it is offered the hook, it writes prod's hook. It then writes prod's
 lines, in order, over the windows it is offered.
 
-## What changes (`CREATOR_WORDS_TEXT_ENABLED`, default on)
+## What changes (`CREATOR_WORDS_TEXT_ENABLED`, default off until every process runs this schema)
 
 - **Parts under her order.** The footage's parts reach research even when her order carried:
   Salzburg, the Linz streets, and the stadium. Undated items are judged one by one, even when

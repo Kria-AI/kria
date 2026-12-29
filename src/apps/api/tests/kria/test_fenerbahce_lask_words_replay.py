@@ -35,6 +35,8 @@ CHECKS = (
     "too_long_is_never_cut",
     "one_part_changes_nothing",
     "never_covers_text_or_speech",
+    "mixed_opening_stays_bare",
+    "misread_without_time_loses_only_its_line",
 )
 
 

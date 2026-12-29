@@ -3610,21 +3610,37 @@ def _bare_row(snapshot: dict, part: dict | None) -> dict | None:
 def off_topic_opening(snapshot: dict, hook_window: dict | None) -> bool:
     """Whether the opening plays over a part the facts are not about (prod thread b165db1a: a
     match hook over the Salzburg arrival). No text from the facts describes it, so the writer is
-    asked no hook there."""
-    return (
-        settings.creator_words_text_enabled
-        and hook_window is not None
-        and _off_topic_row(snapshot, hook_window.get("part")) is not None
+    asked no hook there. ``_window_part`` already sets ``topic_relevant`` false when any opening
+    clip is off topic, so a mixed 3-clip opening is bare too."""
+    if not settings.creator_words_text_enabled or hook_window is None:
+        return False
+    part = hook_window.get("part")
+    if not isinstance(part, dict):
+        return False
+    if "topic_relevant" in part:
+        return not part["topic_relevant"]
+    return _off_topic_row(snapshot, part) is not None
+
+
+def _opening_in_part(snapshot: dict, hook_window: dict, part_id: str) -> bool:
+    """Whether every opening clip belongs to ``part_id``. Her words never sit over a neighbour."""
+    by_slot = _parts_by_slot(snapshot)
+    media_ids = hook_window.get("media_ids") or []
+    return bool(media_ids) and all(
+        (by_slot.get(str(media_id)) or {}).get("part_id") == part_id for media_id in media_ids
     )
 
 
 def creator_hook(snapshot: dict, hook_window: dict | None) -> dict | None:
     """``hook_window`` with her words for the part the opening plays over, when the facts are
-    not about that part and her words fit the hook; None otherwise (the writer hooks)."""
+    not about that part, every opening clip is in it, and her words fit the hook; None otherwise
+    (the writer hooks, or a mixed opening stays bare)."""
     if not settings.creator_words_text_enabled or hook_window is None:
         return None
     row = _bare_row(snapshot, hook_window.get("part"))
     if row is None or len(row["creator_label"]) > hook_window["max_characters"]:
+        return None
+    if not _opening_in_part(snapshot, hook_window, row["part_id"]):
         return None
     return {**hook_window, "text": row["creator_label"], "part_id": row["part_id"]}
 
@@ -3869,15 +3885,20 @@ def run_researched_revision(
             return ops, bare, ResearchReviewInput(context=copy_input, designed=written)
 
         try:
-            if final:
-                # KRI-1857: a line on another part's facts is dropped, never placed, and never
-                # costs her the other lines; so is one whose only proof is a misread sign.
+            # A misread sign is sent back once. When no correction round can follow (the last
+            # round, or fewer than ``_CORRECTION_MIN_S`` remain), that line is dropped and the
+            # others stay: one garbled quote must not fail the whole research.
+            if final or not _time_for_correction(research_ctx):
                 result = _captions_kept(
                     result,
-                    lambda c: (
-                        not _misbound(c, by_window, by_fact)
-                        and not _misread_caption(c, by_window, by_fact, utterance, snapshot)
-                    ),
+                    lambda c: not _misread_caption(c, by_window, by_fact, utterance, snapshot),
+                )
+            if final:
+                # KRI-1857: a line on another part's facts is dropped, never placed, and never
+                # costs her the other lines.
+                result = _captions_kept(
+                    result,
+                    lambda c: not _misbound(c, by_window, by_fact),
                 )
                 if text_design is not None:
                     # KRI-1901: so is one off its footage or in her voice, and such a hook.

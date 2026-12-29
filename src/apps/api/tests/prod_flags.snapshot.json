@@ -311,7 +311,7 @@
     },
     "creator_words_text_enabled": {
       "source": "default",
-      "value": true
+      "value": false
     },
     "credit_quality_review_billing_verified": {
       "source": "default",

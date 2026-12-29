@@ -103,6 +103,10 @@ Checks (VERIFIED / NOT VERIFIED):
     no row of hers after the hook.
 18. never_covers_text_or_speech: her Linz row is placed over a clear window, and skipped over
     a text bar already there (generated or hers) and over spoken words.
+19. mixed_opening_stays_bare: a 3-clip opening that mixes Salzburg with the stadium asks no
+    match hook, and her Salzburg words are not placed over the stadium.
+20. misread_without_time_loses_only_its_line: with fewer than 70 s left, a misread quote drops
+    only its line; the research stays ready.
 """
 
 from __future__ import annotations
@@ -380,6 +384,8 @@ def run() -> dict:
         checks.extend(_fixed_checks(monkeypatch, fixture))
         checks.extend(_quote_checks(monkeypatch, fixture))
         checks.extend(_variant_checks(monkeypatch, fixture))
+        checks.append(_mixed_opening_check(fixture))
+        checks.append(_misread_without_time_check(monkeypatch, fixture))
     summary = {
         verdict: sum(c["verdict"] == verdict for c in checks)
         for verdict in ("VERIFIED", "NOT VERIFIED")
@@ -702,6 +708,107 @@ def _variant_checks(monkeypatch: Any, fixture: dict) -> list[dict]:
     checks.append(_one_part_check(monkeypatch, fixture, plan))
     checks.append(_never_covers_check(monkeypatch, fixture, plan))
     return checks
+
+
+def _slot_id(snapshot: dict, short: str) -> str:
+    for slot in snapshot.get("slots") or []:
+        if name(slot["media_id"]) == short:
+            return str(slot["media_id"])
+    raise KeyError(short)
+
+
+def _mixed_opening_check(fixture: dict) -> dict:
+    """Check 19: a mixed opening asks no match hook and does not place her words over the neighbour."""
+    from app.services.researched_text import (
+        _hook_part,
+        creator_hook,
+        design_opening,
+        off_topic_opening,
+    )
+
+    plan = _plan(fixture, HER_ANSWERS)
+    snapshot = _tagged(fixture, plan, plan.footage_parts)
+    opening = design_opening(snapshot)[0]
+    if opening is None:
+        return _check("mixed_opening_stays_bare", "the answered plan has no opening")
+    salzburg = [_slot_id(snapshot, item) for item in ("a3f081f3", "cc4fee11")]
+    stadium = _slot_id(snapshot, "40374e8e")
+    mixed = [
+        _hook_part(snapshot, {**opening, "media_ids": [*salzburg, stadium]}),
+        _hook_part(snapshot, {**opening, "media_ids": [stadium, stadium, salzburg[0]]}),
+    ]
+    why = None
+    detail = []
+    for hook in mixed:
+        asked = off_topic_opening(snapshot, hook)
+        hers = creator_hook(snapshot, hook)
+        detail.append(
+            {
+                "items": [name(media_id) for media_id in hook["media_ids"]],
+                "topic_relevant": (hook.get("part") or {}).get("topic_relevant"),
+                "off_topic": asked,
+                "hers": None if hers is None else hers.get("text"),
+            }
+        )
+        if not asked:
+            why = "a mixed opening is still asked a match hook"
+            break
+        if hers is not None:
+            why = "her words open a mixed opening"
+            break
+    all_salzburg = _hook_part(snapshot, opening)
+    if why is None and creator_hook(snapshot, all_salzburg) is None:
+        why = "an all-Salzburg opening no longer takes her words"
+    return _check("mixed_opening_stays_bare", why, {"openings": detail})
+
+
+def _misread_without_time_check(monkeypatch: Any, fixture: dict) -> dict:
+    """Check 20: with no time for a correction, a misread quote loses only its line."""
+    import time
+
+    from app.agents._runtime import RunContext
+    from app.services import researched_text
+
+    calls: list = []
+
+    def repeat(_self: Any, copy_input: Any, ctx: Any = None) -> Any:
+        calls.append(copy_input)
+        return researched_text.DesignedCopyOutput.model_validate(fixture["recorded"]["written"])
+
+    monkeypatch.setattr(
+        researched_text.GroundedResearchAgent, "run", lambda *_a, **_k: _evidence(fixture)
+    )
+    monkeypatch.setattr(researched_text.ResearchCopyAgent, "run", repeat)
+    monkeypatch.setattr(researched_text.ResearchReviewAgent, "run", _TRIP._approve)
+    why = None
+    texts: list[str] = []
+    try:
+        output = researched_text.run_researched_revision(
+            researched_text.ResearchRequest(
+                topic=fixture["recorded"]["research_topic"],
+                request_quote=fixture["recorded"]["research_quote"],
+            ),
+            utterance=fixture["creator_request"],
+            snapshot=_recorded_snapshot(fixture),
+            text_design=fixture["recorded"]["text_design"],
+            ctx=RunContext(deadline_monotonic=time.monotonic() + 10),
+        )
+        texts = [op["text"] for op in output.ops if op["op"] == "add_text"]
+    except researched_text.ResearchUnavailable as exc:
+        why = f"research failed instead of dropping the misread line: {exc}"
+    if why is None and len(calls) != 1:
+        why = f"the writer was asked {len(calls)} times, not once"
+    elif why is None and (
+        "Adeniran and Lang equalised." in texts or "LASK kept hopes alive." in texts
+    ):
+        why = "a misread line was placed"
+    elif why is None and "Drew 2–2 with Fenerbahçe." not in texts:
+        why = "a confirmed line was lost with the misread one"
+    return _check(
+        "misread_without_time_loses_only_its_line",
+        why,
+        {"calls": len(calls), "texts": texts},
+    )
 
 
 def _replayed(plan: Any, kept: Any) -> list[dict]:
