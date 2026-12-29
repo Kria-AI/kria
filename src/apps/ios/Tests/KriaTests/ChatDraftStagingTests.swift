@@ -3007,7 +3007,9 @@ extension ChatDraftStagingTests {
         let fixture = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
         let answers = try XCTUnwrap(fixture["saved"]?.objectValue)
         let cases = try XCTUnwrap(fixture["cases"]?.arrayValue).compactMap(\.objectValue)
-        XCTAssertEqual(cases.count, 2)
+        // KRI-1942: a later move, over an older height the unsaved draft already holds.
+        let later = try XCTUnwrap(fixture["later_moves"]?.arrayValue).compactMap(\.objectValue)
+        XCTAssertEqual([cases.count, later.count], [2, 4])
         // A guided video's captions are text rows. A Talking video has cues.
         let rows: [String: [String: JSONValue]] = [
             "guided": ["resolved_archetype": .string("guided_story"),
@@ -3016,7 +3018,7 @@ extension ChatDraftStagingTests {
             "talking": ["resolved_archetype": .string("subtitled"),
                 "caption_cues": .array([.object(["id": .string("line"), "text": .string("Spoken words"), "start_s": .number(0), "end_s": .number(2)])])],
         ]
-        for row in cases {
+        for row in cases + later {
             for (kind, captions) in rows {
                 let name = "\(kind), \(row["name"]?.stringValue ?? "")"
                 let y = try XCTUnwrap(row["shown_y"]?.numberValue), sent = try XCTUnwrap(row["sent"]?.objectValue)
@@ -3033,11 +3035,13 @@ extension ChatDraftStagingTests {
                 await session.load(api: fake, threadID: UUID())
                 XCTAssertEqual(session.captionPosition(id: "line").y, 0.8, accuracy: 0.001, "\(name): as saved")
 
-                fake.draftSnapshot = DraftSnapshot(draftID: "d2", itemID: "item", variantKey: "initial", draftRevision: 2, snapshotHash: "h2", etag: "e2",
-                    baseJobID: Self.jobID, baseGenerationID: "g1",
-                    snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": .string("g1"),
-                        "caption_meta": try XCTUnwrap(row["chat"])])], canUndo: true, createdAt: .now)
-                await session.synchronizePromptRevision()
+                for (step, meta) in [row["unsaved"], row["chat"]].compactMap({ $0?.objectValue }).enumerated() {
+                    fake.draftSnapshot = DraftSnapshot(draftID: "d\(step + 2)", itemID: "item", variantKey: "initial", draftRevision: step + 2,
+                        snapshotHash: "h\(step + 2)", etag: "e\(step + 2)", baseJobID: Self.jobID, baseGenerationID: "g1",
+                        snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": .string("g1"),
+                            "caption_meta": .object(meta)])], canUndo: true, createdAt: .now)
+                    await session.synchronizePromptRevision()
+                }
                 XCTAssertEqual(session.captionPosition(id: "line").y, y, accuracy: 0.001, "\(name): the open Editor moves them")
 
                 await session.save()
@@ -3045,14 +3049,14 @@ extension ChatDraftStagingTests {
 
                 let answer = try XCTUnwrap(row["reopened"]?.objectValue?[kind]?.objectValue)
                 let reopened = video.merging(answer) { $1 }.merging(["render_generation_id": .string("g2")]) { $1 }
-                let later = NativeEditorSession()
-                await later.load(api: EditorCommitSpy(draftSnapshot: DraftSnapshot(draftID: "d3", itemID: "item", variantKey: "initial",
-                    draftRevision: 3, snapshotHash: "h3", etag: "e3", baseJobID: Self.jobID, baseGenerationID: "g2",
+                let again = NativeEditorSession()
+                await again.load(api: EditorCommitSpy(draftSnapshot: DraftSnapshot(draftID: "d9", itemID: "item", variantKey: "initial",
+                    draftRevision: 9, snapshotHash: "h9", etag: "e9", baseJobID: Self.jobID, baseGenerationID: "g2",
                     snapshot: ["kind": .string("editor"), "editor_payload": .object(["base_generation": .string("g2"), "sections": .object([:])])],
                     canUndo: false, createdAt: .now), authoritativeVariant: reopened), threadID: UUID())
-                XCTAssertEqual(later.captionPosition(id: "line").y, y, accuracy: 0.001, "\(name): reopened")
-                XCTAssertEqual(later.document.captionMeta["appearance"], sent["appearance"], "\(name): reopened")
-                XCTAssertFalse(later.hasUnsavedChanges, name)
+                XCTAssertEqual(again.captionPosition(id: "line").y, y, accuracy: 0.001, "\(name): reopened")
+                XCTAssertEqual(again.document.captionMeta["appearance"], sent["appearance"], "\(name): reopened")
+                XCTAssertFalse(again.hasUnsavedChanges, name)
             }
         }
     }
