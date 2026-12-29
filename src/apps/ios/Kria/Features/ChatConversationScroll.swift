@@ -549,7 +549,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             return .pagesUp(left: left - 1)
         case .pagesUp:
             // Past it: a tall row that is measured on the way can push the rows by more than a page. The list has measured
-            // the rows now, so its `scrollTo` no longer has to guess.
+            // more rows now, so its `scrollTo` has less to guess.
             proxy.scrollTo(row.id, anchor: .top)
             return .byIDAgain
         case .byIDAgain, .gone:

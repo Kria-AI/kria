@@ -91,7 +91,8 @@ final class ChatSafetyNetTests: XCTestCase {
         for (rows, drags, tallest, tallNewest) in [(60, 2, nil, false), (60, 3, nil, false), (100, 4, nil, false), (100, 6, nil, false),
                                                    (60, 6, 40, false), (60, 9, 40, true)] as [(Int, Int, Int?, Bool)] {
             let chat = try await show(rows: rows, tallNewest: tallNewest, tallest: tallest)
-            // On iOS 26.2 six swipes end below the tall message, on 26.5 above it.
+            // Until above the tall message. On iOS 26.2 the healthy chat is back near its end after the sixth swipe, on main too:
+            // iOS guesses its height anew (docs/reviews/kri-1846-chat-safety-net.md, Results). Then it takes more swipes.
             func isPastTheTallOne() -> Bool { tallest.map { tall in chat.model.frames.contains { $0.key < tall && (150...600).contains($0.value) } } ?? true }
             var swipes = 0
             repeat {
