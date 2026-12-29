@@ -101,7 +101,7 @@ placed it. Back to the chat and Open again: the scene is there.
   journey: one Save, without the scene. The three that pass guard what must not change. Without the server's check, 5 of its 7 tests
   written by then failed.
 - With the PR's first version, the three tests for 16 to 18 fail: in all eight cases of 16 a video without the scene is saved.
-  With the review fix they pass. On that commit: `UnreadChatEditSaveTests` (20) and `PlacedCardTests` (15) 5 times each, 19 unit
+  With the review fix they pass. On that commit: `UnreadChatEditSaveTests` (20) and `PlacedCardTests` (15) 5 times each, 17 unit
   classes around the Editor's Save (785 tests) and `PlacedSceneOpenUITests` once, 0 failed.
 - With the first review fix only, the three tests for 19 and 21 fail: the other cut is saved without its scene, and the Save names
   a draft (`.read(9)`) that was never shown. The one for 20 passes. It is the same for another cut and for another item. With the
@@ -112,7 +112,10 @@ placed it. Back to the chat and Open again: the scene is there.
   passed, 0 failed; the new test failed without the fix and passed again once the fix was restored.
 - On `a9e8d64fb`, which has the fix for 22, the test for 23 fails: the replacement comes before the attempt counts as begun, and
   the Save goes out over it. With the flag kept from the tap on, `UnreadChatEditSaveTests` (28) and `PlacedCardTests` (15) pass 5
-  times each. Once each: 19 unit classes around the Editor's Save (786 tests) and `PlacedSceneOpenUITests` (2), 0 failed.
+  times each. Once each: 17 unit classes around the Editor's Save (786 tests) and `PlacedSceneOpenUITests` (2), 0 failed.
+- Merged with main `f77bcbd22`, which holds KRI-1939 (#2973) in the same phone file: 37 unit classes around the Editor (1,069 tests)
+  and the UI classes of both changes (`PlacedSceneOpenUITests`, `NativeEditorPlaybackAdmissionUITests`, `OverlayEditVerifyUITests`,
+  `SceneClipUITests`; 18 tests) once each, 0 failed, 0 skipped.
 - 9 and 10 of the server's table fail when the Save checks before it takes its locks: the Save goes through without the clip, and
   the clip does not wait for the Save. With the check where it is they pass, 5 runs of 5.
 - Before the review fix, on main `385158d49` (local iPhone 17 simulator, iOS 26.5): `UnreadChatEditSaveTests` and `PlacedCardTests` 5
