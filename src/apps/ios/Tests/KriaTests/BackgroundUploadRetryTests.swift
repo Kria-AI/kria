@@ -67,7 +67,7 @@ import UIKit
         let server = FlakyServer()
         server.start()
         addTeardownBlock { [key = server.key, root = server.project.root] in
-            for suffix in ["", ".preparing", ".photo-selection"] { UserDefaults.standard.removeObject(forKey: key + suffix) }
+            for suffix in ["", ".preparing", ".photo-selection", ".chat-upload-anchors", ".places-of-clips-sent-again"] { UserDefaults.standard.removeObject(forKey: key + suffix) }
             try? FileManager.default.removeItem(at: root)
         }
         return (server, {
@@ -244,6 +244,86 @@ import UIKit
         await restore.value
         XCTAssertEqual(coordinator.records.map(\.id), [failed.id])
         XCTAssertEqual(coordinator.failures.map(\.id), [failed.id])
+    }
+
+    // MARK: KRI-1941 the place of a clip that was sent again
+
+    /// By Retry, or by itself when Kria is opened again: a failed clip, and one that was uploading or being prepared when
+    /// Kria was closed, also when iOS finished its upload in the meantime.
+    func testAClipSentAgainKeepsItsPlaceInTheChatForGood() async throws {
+        enum Way: CaseIterable { case retry, failed, uploading, uploadedMeanwhile, preparing }
+        let uploads = URLSession(configuration: UploadRetryProtocol.configuration())
+        defer { uploads.invalidateAndCancel() }
+        for way in Way.allCases {
+            let (server, launch) = flakyServer()
+            var first = launch()
+            let id: UUID
+            var uploaded: URLSessionTask?
+            if way == .preparing {
+                let staged = FileManager.default.temporaryDirectory.appending(path: "staged-\(UUID().uuidString).mov")
+                try await writeTestVideo(staged)
+                let entry = PreparingUpload(id: UUID(), projectID: server.projectID, localFilePath: staged.path, filename: "clip.mov", source: .photos,
+                                            purpose: .analysisProxy, role: .clip, itemID: nil, lastHeartbeatAt: Date().addingTimeInterval(-120), launchToken: UUID())
+                UserDefaults.standard.set(try JSONEncoder().encode([entry]), forKey: "\(server.key).preparing")
+                id = entry.id
+            } else {
+                let picked = try await pickVideo(server, in: first)
+                var record = try XCTUnwrap(picked)
+                id = record.id
+                if way == .uploadedMeanwhile {
+                    server.offline = false
+                    uploaded = await withCheckedContinuation { done in
+                        nonisolated(unsafe) var task: URLSessionDataTask!
+                        var request = URLRequest(url: URL(string: "https://uploads.test/put")!)
+                        request.httpMethod = "PUT"
+                        task = uploads.dataTask(with: request) { _, _, _ in done.resume(returning: task) }
+                        task.resume()
+                    }
+                    record.taskIdentifier = try XCTUnwrap(uploaded).taskIdentifier
+                    (record.mediaID, record.gcsPath, record.contentType) = (server.mediaID, "users/u/clip.mp4", "video/mp4")
+                }
+                if way == .uploading || way == .uploadedMeanwhile {
+                    record.uploadFailed = nil
+                    UserDefaults.standard.set(try JSONEncoder().encode([record]), forKey: server.key)
+                    first = launch()
+                }
+            }
+            first.rememberChatUploadAnchor(ChatPendingUpload(id: id, afterSequence: 4, localOrder: 2))
+            XCTAssertTrue(first.placesOfClipsSentAgain.isEmpty, "\(way)")
+
+            server.offline = false
+            let sender = way == .retry ? first : launch()
+            if way == .retry { await sender.retryUpload(recordID: id) } else if let uploaded {
+                sender.urlSession(uploads, task: uploaded, didCompleteWithError: nil)
+            } else {
+                for task in sender.recoverInterruptedPreparations() { await task.value }
+                await sender.restorePendingTasks()
+            }
+            for _ in 0..<400 where !sender.records.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+
+            XCTAssertEqual(server.attaches, 1, "\(way)")
+            for coordinator in [sender, launch()] {
+                let place = coordinator.placesOfClipsSentAgain[id]
+                XCTAssertEqual([place?.afterSequence, place?.localOrder], [4, 2], "\(way)")
+            }
+        }
+    }
+
+    /// Also when a chat is opened, which looks for unfinished uploads, while the clip is still on its way.
+    func testAClipThatNeverFailedKeepsNoPlace() async throws {
+        let (server, launch) = flakyServer()
+        server.offline = false
+        let coordinator = launch()
+        _ = try await pickVideo(server, in: coordinator)
+        let id = try XCTUnwrap(ledger(server, coordinator)?.recordID)
+        coordinator.rememberChatUploadAnchor(ChatPendingUpload(id: id, afterSequence: 4, localOrder: 2))
+        await coordinator.restorePendingTasks()
+        for _ in 0..<400 where !coordinator.records.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+
+        XCTAssertGreaterThanOrEqual(server.attaches, 1)
+        let later = launch()
+        XCTAssertTrue(coordinator.placesOfClipsSentAgain.isEmpty && later.placesOfClipsSentAgain.isEmpty)
+        XCTAssertNil(later.chatUploadAnchor(id))
     }
 
     // MARK: KRI-300 capture-context cleanup
