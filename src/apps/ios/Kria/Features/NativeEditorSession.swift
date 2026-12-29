@@ -3682,8 +3682,12 @@ enum EditorOpenIntent { case warm, open }
     /// What became of one read of the chat's draft. Every way out names one, so an answer nobody used is read again: a
     /// chat edit whose one read was cut short, or arrived mid-save, used to stay hidden until the project was reopened.
     private enum PromptSyncOutcome {
-        /// The answer was used, or there is nothing to read.
+        /// The chat's edit was read, and its answer was used or brings nothing new.
         case settled
+        /// There was nothing to read: no video or chat is loaded, or this session has stopped reading.
+        case notRead
+        /// The chat's edit belongs to another video of this project, which loads on its own (`adoptLatestJob`).
+        case moved
         /// A newer sync, load or account owns the session now and reads for itself.
         case superseded
         /// The saved video changed under the read: read again at once.
@@ -3701,17 +3705,18 @@ enum EditorOpenIntent { case warm, open }
         await synchronizePromptRevision(identity: editorOperationIdentity, owner: api?.mediaLibraryOwner, carriedDraft: carriedDraft)
     }
 
-    private func synchronizePromptRevision(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async {
-        guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return }
+    @discardableResult
+    private func synchronizePromptRevision(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async -> PromptSyncOutcome {
+        guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
         // A load holds the session until its preview is built, and may have read the draft before this edit; remember it.
         if openFlight != nil || isLoadingEditor, isSaving || loadState != .loaded { syncDroppedByOpen = true }
         // A concurrent save/hydration can change the clean baseline while this
         // suspends; retain the initiating account through every baseline retry.
         for attempt in 0..<3 {
             let outcome = await runPromptRevisionSync(identity: identity, owner: owner, carriedDraft: attempt == 0 ? carriedDraft : nil)
-            guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return }
+            guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
             switch outcome {
-            case .settled, .superseded, .failed: return
+            case .settled, .notRead, .moved, .superseded, .failed: return outcome
             case .deferred: break
             case .readAgain:
                 guard !Task.isCancelled else { break }
@@ -3722,12 +3727,53 @@ enum EditorOpenIntent { case warm, open }
         }
         Self.stagingLog.debug("sync deferred: reading again shortly")
         scheduleRefreshRetry(retryAfter: nil)
+        return .deferred
+    }
+
+    /// What asking for a card the chat placed in this video (a made scene, a clip) found.
+    enum PlacedCard: Equatable {
+        case shown(NativeEditorTimelineItem)
+        /// The chat's edit was read and the card is not in it: the creator took it out, or the video moved on without it.
+        case absent
+        /// The chat's edit could not be read, so nobody here knows. Never offer to add the card: it may be placed already.
+        case unread
+    }
+
+    /// How long `placedCard` may keep a creator who tapped Open waiting, whatever holds it up. Internal so tests can shorten it.
+    var placedCardBound: Duration = .seconds(30)
+
+    /// The server places a card in the chat's edit, and the Editor learns of it from a read of its own. A card missing here
+    /// is therefore gone only once that read was used. An open or a Save is waited for, and a read that did not get through
+    /// is tried again, all within `placedCardBound`.
+    func placedCard(_ id: String) async -> PlacedCard {
+        let identity = editorOperationIdentity, owner = api?.mediaLibraryOwner
+        let deadline = ContinuousClock.now + placedCardBound
+        /// The answer, or nil once `done`. Every `shown` passes here: a card of another project, video or account is not hers.
+        func answer(orWaitUntil done: () -> Bool) async -> PlacedCard? {
+            while true {
+                guard !Task.isCancelled, editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .unread }
+                if let item = timelineItems.first(where: { $0.id == id }) { return .shown(item) }
+                if done() { return nil }
+                guard ContinuousClock.now < deadline else { return .unread }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        for delay in [Duration.zero] + refreshRetryDelays.prefix(2) {
+            let start = ContinuousClock.now + delay
+            if let answer = await answer(orWaitUntil: { ContinuousClock.now >= start && !isSaving && openFlight == nil }) { return answer }
+            // Not ended with the wait: a read that lands later still brings the card into the Editor.
+            var outcome: PromptSyncOutcome?
+            Task { outcome = await synchronizePromptRevision(identity: identity, owner: owner) }
+            if let answer = await answer(orWaitUntil: { outcome != nil }) { return answer }
+            if case .settled = outcome { return .absent }
+        }
+        return .unread
     }
 
     private func runPromptRevisionSync(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async -> PromptSyncOutcome {
         guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
         // Nothing loaded to sync: a load reads the draft itself.
-        guard loadState == .loaded, !promptSyncStopped, let api, let threadID else { return .settled }
+        guard loadState == .loaded, !promptSyncStopped, let api, let threadID else { return .notRead }
         guard !isSaving else { return .deferred }
         promptRefreshSequence &+= 1
         let sequence = promptRefreshSequence
@@ -3755,16 +3801,16 @@ enum EditorOpenIntent { case warm, open }
                     // is not seeded) is a normal moment, not an error: keep the
                     // loaded edit and wait for the next event.
                     guard let activeJob = latest.activeJobID.flatMap(UUID.init(uuidString:)),
-                          let activeItem = latest.activePlanItemID else { return .settled }
+                          let activeItem = latest.activePlanItemID else { return .notRead }
                     let variants = latest.job?.variants ?? []
                     let selected = latest.state?["selected_variant_id"]?.stringValue
                         ?? (variants.count == 1 ? variants.first?.variantID : nil)
-                    guard let selected, variants.contains(where: { $0.variantID == selected }) else { return .settled }
+                    guard let selected, variants.contains(where: { $0.variantID == selected }) else { return .notRead }
                     targetJob = activeJob; targetVariant = selected; targetItem = activeItem
                 } else {
                     // An unavailable projection can only reuse the complete
                     // currently loaded target; never mix old and new IDs.
-                    guard let jobID, let variantKey, let itemID else { return .settled }
+                    guard let jobID, let variantKey, let itemID else { return .notRead }
                     targetJob = jobID; targetVariant = variantKey; targetItem = itemID
                 }
                 let current = try await api.editorVariant(jobID: targetJob, variantID: targetVariant)
@@ -3794,7 +3840,7 @@ enum EditorOpenIntent { case warm, open }
             // A different job needs its video reloaded: adoptLatestJob owns that.
             if conversationRuntimeVersion == 2, nextJobID != jobID {
                 await adoptActiveJobFromThread(api: api, threadID: threadID)
-                return .settled
+                return .moved
             }
             if conversationRuntimeVersion == 1, sameTarget, nextDraft.serverSnapshot == legacyPromptSnapshot,
                sequence == promptRefreshSequence, cleanDocument == baseline, !Task.isCancelled {
@@ -3911,7 +3957,7 @@ enum EditorOpenIntent { case warm, open }
                 let before = jobID
                 await adoptActiveJobFromThread(api: api, threadID: threadID)
                 if let lost = lost() { return lost }
-                if jobID != before || newerJobPrompt != nil || refreshSync == .newVersionRendering { return .settled }
+                if jobID != before || newerJobPrompt != nil || refreshSync == .newVersionRendering { return .moved }
             }
             handleRefreshFailure(failure)
             return .failed
