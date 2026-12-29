@@ -2581,6 +2581,25 @@
     "This sound is gone. Pick another one.": "Dieser Sound ist nicht mehr da. Wähle einen anderen.",
     "This version was made for another video shape. Make a new one.": "Diese Version wurde für ein anderes Videoformat erstellt. Erstelle eine neue.",
     "Took the intro out": "Intro entfernt",
-    "Update Kria to add an illustrated intro.": "Aktualisiere Kria, um ein gezeichnetes Intro hinzuzufügen."
+    "Update Kria to add an illustrated intro.": "Aktualisiere Kria, um ein gezeichnetes Intro hinzuzufügen.",
+    "A scene I made isn't in your video now, so the new version starts without it. It's still in your Visuals.": "Eine Szene von mir ist gerade nicht in deinem Video, deshalb startet auch die neue Version ohne sie. Sie ist weiterhin in deinen Visuals.",
+    "I couldn't put it in": "ich konnte sie nicht einsetzen",
+    "I'll keep the scene I made ({names}) over the same words.": "Meine Szene ({names}) bleibt über denselben Worten.",
+    "I'll keep the scenes I made ({names}), each over the same words.": "Meine Szenen ({names}) bleiben jeweils über denselben Worten.",
+    "It's still in your Visuals. Choose a time for it there, or leave it out.": "Sie ist weiterhin in deinen Visuals. Wähle dort einen Zeitpunkt für sie oder lass sie weg.",
+    "Some of the scenes I made for this aren't in this video": "Einige der Szenen, die ich dafür erstellt habe, sind nicht in diesem Video",
+    "The scene I made for this isn't in this video": "Die Szene, die ich dafür erstellt habe, ist nicht in diesem Video",
+    "The scene I made for this stays over the same words": "Die Szene, die ich dafür erstellt habe, bleibt über denselben Worten",
+    "There's no scene for this in your Visuals. You can ask me for it in the finished video": "Dafür gibt es keine Szene in deinen Visuals. Du kannst mich im fertigen Video darum bitten",
+    "They're still in your Visuals. Choose a time for them there, or leave them out.": "Sie sind weiterhin in deinen Visuals. Wähle dort einen Zeitpunkt für sie oder lass sie weg.",
+    "another picture is there now": "dort ist jetzt ein anderes Bild",
+    "the video ends before the scene does": "das Video endet vor der Szene",
+    "the words it was over aren't in this video": "die Worte, über denen sie lag, kommen in diesem Video nicht vor",
+    "this kind of video can't show it": "diese Art von Video kann sie nicht zeigen",
+    "you say its words more than once now, so I couldn't tell where it goes": "du sagst die Worte jetzt mehr als einmal, deshalb konnte ich nicht erkennen, wohin sie gehört",
+    "{names} won't be in the new version, but it stays in your Visuals. You can add it again once the video is ready.": "{names} ist in der neuen Version nicht dabei, bleibt aber in deinen Visuals. Du kannst die Szene wieder hinzufügen, sobald das Video fertig ist.",
+    "{names} won't be in the new version, but they stay in your Visuals. You can add them again once the video is ready.": "{names} sind in der neuen Version nicht dabei, bleiben aber in deinen Visuals. Du kannst sie wieder hinzufügen, sobald das Video fertig ist.",
+    "“{title}” isn't in the video: you deleted it from your Visuals.": "„{title}“ ist nicht im Video: Du hast die Szene aus deinen Visuals gelöscht.",
+    "“{title}” isn't in the video: {why}.": "„{title}“ ist nicht im Video: {why}."
   }
 }
