@@ -51,7 +51,7 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM45 | The keyboard is on a card's field when the rows go | **Accepted:** the words come back, the keyboard is down and the next tap brings it back. A field tapped in the first second or so of the new list can be scrolled back while the reader's row is put in place |
 | FM46 | The answer changes faster than the frames, and what is kept is not the last one: a song wheel turned to 1:20 came back as 1:23 | Kept as it is drawn, not as `onChange` reports it, which skips changes within a frame. `ChatCardDraftUITests/testAPartOfTheSong` found it: it failed in 5 of 7 runs before and in 0 of 6 since. It depends on timing, and a unit test could not turn a wheel that fast |
 | FM47 | Knowing where the rows are disturbs the chat it watches | Read from UIKit only when it is needed (`ChatRowPlaces`). With a geometry callback on each row iOS dropped its own report that rows are on screen ("onScrollVisibility action tried to update multiple times per frame"), and a full chat was logged as blank. `ChatBlankViewportUITests/testTheFirstMessageOfANewMontageChatKeepsItsCardsDrawnAboveTheKeyboard` found it: 13 of 13 runs failed |
-| FM48 | The reader's row has several parts (a message and the "Thought for 3s" under it, a stage's cards), and another part of it is put where the one they were reading was | Each part of a row is marked for itself, and the reader goes back to the same part: `testAReaderGoesBackToTheSamePartOfARow`, `testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen`, and in the real chat `ChatBlankViewportUITests/testAReaderAtTheThoughtsUnderAMessageStaysThere` |
+| FM48 | The reader's row has several parts (a message and the "Thought for 3s" under it, a stage's cards), and another part of it is put where the one they were reading was | Each part of a row is marked for itself, and the reader goes back to the same part: `testAReaderGoesBackToTheSamePartOfARow`, `testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen`, and looked at in the real chat, where it also passes without this: `ChatBlankViewportUITests/testAReaderAtTheThoughtsUnderAMessageStaysThere` |
 
 FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version, FM41 to FM45 from the
 review of #2965: the first version dropped what cards held. FM46 was found by the tests for them. A last
@@ -84,11 +84,13 @@ iPhone 17 simulator, iOS 26.5, with main at `1b6b3317c`:
 
 | | Result |
 |---|---|
-| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests`, `SongRangeQuestionTests` | 108 run, all pass |
+| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests`, `SongRangeQuestionTests` | 109 run, all pass |
 | `ChatBlankViewportUITests` (16), `ChatCardDraftUITests` (13), 2 of `SceneChatUITests` | 31 of 31 pass |
-| The touched cards' own tests: a box around an object, order of moments, facts, part of a song, looks, speech clean-up | CARDS |
-| Red: the parts of a row are not told apart | `testAReaderGoesBackToTheSamePartOfARow` REDA |
-| Red: before what the last whole review asked for | REDB |
+| The touched cards' own tests: a box around an object, order of moments, facts, part of a song, looks, speech clean-up | 29 of 29 pass |
+| Red: the parts of a row are not told apart | `testAReaderGoesBackToTheSamePartOfARow` fails, off by 81 and 101 pt. The screen test `testAReaderAtTheThoughtsUnderAMessageStaysThere` passes also without it, so the unit test is the proof |
+| Red: before what the last whole review asked for | `testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen`, `testASwipeRightAfterTheSwallowedJumpIsNotUndone` and `testTheReasonForARefusalAfterTheNewListIsShown` fail |
+| Red: a chat that rests at its end after a repeated jump is not followed again | `testAJumpToTheNewestMessageFollowsTheEndAgain` fails in 6 of 8 runs; 15 of 15 pass with it |
+| Red: a swipe after the repeated jump is not asked about | `testASwipeRightAfterTheSwallowedJumpIsNotUndone` fails in 4 of 4 runs; 40 of 40 pass with it |
 | Red, before earlier reviews: the new list gives the cards nothing back | 13 of 13 card tests fail |
 | Red, before earlier reviews: the reader's row is not remembered | `testAReaderFurtherUpStaysThere` fails |
 | Red, before earlier reviews: the way back as it was on `4ef9f9aca` | `testAReaderStaysAtTheirMessageWhenAReplyComesIntoTheWhiteChat` and `testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone` fail |
