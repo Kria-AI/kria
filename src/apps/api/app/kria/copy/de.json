@@ -509,6 +509,9 @@
     "I could only find the speaker's face in part of the clip, not enough to fit one vertical crop around it": "Ich konnte das Gesicht der sprechenden Person nur in einem Teil des Clips finden, zu wenig für einen Hochformat-Ausschnitt darum herum",
     "I couldn't add it at the end": "Ich konnte es am Ende nicht hinzufügen",
     "I couldn't apply it": "Ich konnte es nicht anwenden",
+    "I couldn’t read this recap request. Nothing changed. Please try again.": "Ich konnte die Anfrage für den Rückblick nicht lesen. Es wurde nichts geändert. Bitte versuche es erneut.",
+    "I need a clearer request. Try a saved event name, a place and month, or a video between two photos. Nothing changed.": "Nenne den gespeicherten Namen eines Ereignisses, einen Ort und Monat oder bitte um ein Video zwischen zwei Fotos. Es wurde nichts geändert.",
+    "Review the plan on your iPhone. Kria will check Photos before saving a new copy.": "Sieh dir den Plan auf deinem iPhone an. Kria prüft deine Fotos, bevor eine neue Kopie gespeichert wird.",
     "I couldn't apply that change on your iPhone, so I left the video as it was.": "Ich konnte diese Änderung auf deinem iPhone nicht anwenden, deshalb habe ich das Video so gelassen, wie es war.",
     "I couldn't apply that edit, so your video is unchanged.": "Ich konnte diese Änderung nicht anwenden, dein Video ist unverändert.",
     "I couldn't do that exactly on this edit. Tell me what matters most and I'll build around it.": "Ich konnte das in diesem Edit nicht genau so umsetzen. Sag mir, was dir am wichtigsten ist, dann baue ich darum herum.",
@@ -2584,8 +2587,7 @@
     "This version was made for another video shape. Make a new one.": "Diese Version wurde für ein anderes Videoformat erstellt. Erstelle eine neue.",
     "Took the intro out": "Intro entfernt",
     "Update Kria to add an illustrated intro.": "Aktualisiere Kria, um ein gezeichnetes Intro hinzuzufügen.",
-    "I need a clearer request. Try a saved event name, a place and month, or a video between two photos. Nothing changed.": "Nenne den gespeicherten Namen eines Ereignisses, einen Ort und Monat oder bitte um ein Video zwischen zwei Fotos. Es wurde nichts geändert.",
-    "I couldn’t read this recap request. Nothing changed. Please try again.": "Ich konnte die Anfrage für den Rückblick nicht lesen. Es wurde nichts geändert. Bitte versuche es erneut.",
-    "Review the plan on your iPhone. Kria will check Photos before saving a new copy.": "Sieh dir den Plan auf deinem iPhone an. Kria prüft deine Fotos, bevor eine neue Kopie gespeichert wird."
+    "I left all the photos out. If you meant another clip too, tell me which one.": "Ich habe alle Fotos weggelassen. Falls du noch einen anderen Clip gemeint hast, sag mir, welchen.",
+    "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.": "Ich habe alle Fotos weggelassen. Ich war mir nicht sicher, was du mit {names} meinst. Falls das ein anderer Clip ist, sag mir, welcher."
   }
 }

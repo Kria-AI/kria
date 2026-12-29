@@ -43,7 +43,7 @@ from collections.abc import Iterable
 from typing import Literal
 
 import regex
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.clip_understanding import ClipUnderstanding
 
@@ -432,6 +432,36 @@ class ClipIntent(BaseModel):
     @classmethod
     def _part_attribute(cls, v: object) -> str | None:
         return _clean(v, 160) or None
+
+
+class DroppedExclusion(BaseModel):
+    """What a "leave these clips out" row the planner's parser threw out was about (KRI-1950).
+
+    It never leaves a clip out. It only tells whether a saved ask already does what the row says.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    attribute: str = ""
+    source_quote: str | None = None
+    # The quote is the creator's own words, so Kria may say it back.
+    quote_is_theirs: bool = False
+    requirement_id: str | None = None
+
+    @field_validator("attribute", mode="before")
+    @classmethod
+    def _attribute(cls, v: object) -> str:
+        return _clean(v, 160)
+
+    @field_validator("source_quote", mode="before")
+    @classmethod
+    def _source_quote(cls, v: object) -> str | None:
+        return _clean(v, 600) or None
+
+    @field_validator("requirement_id", mode="before")
+    @classmethod
+    def _requirement_id(cls, v: object) -> str | None:
+        return _clean(v, 24) or None
 
 
 class ClipAssignment(BaseModel):

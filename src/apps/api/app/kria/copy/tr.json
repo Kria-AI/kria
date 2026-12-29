@@ -769,6 +769,8 @@
     "I kept your length and used fewer clips, spread evenly through your footage.": "Süreni korudum ve daha az klip kullandım; klipleri çekimlerine eşit aralıklarla dağıttım.",
     "I kept your length: the last seconds play without voice.": "Süreni korudum: son saniyeler sesin olmadan oynuyor.",
     "I kept your length: the photos you timed play at the edit's own pace.": "Süreni korudum: süre verdiğin fotoğraflar düzenlemenin kendi hızında oynuyor.",
+    "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.": "Bütün fotoğrafları çıkardım. {names} derken neyi kastettiğinden emin olamadım; başka bir klipse hangisi olduğunu söyle.",
+    "I left all the photos out. If you meant another clip too, tell me which one.": "Bütün fotoğrafları çıkardım. Başka bir klibi de kastettiysen hangisi olduğunu söyle.",
     "I left out clip {join_unseen}: I can't tell what it shows. Tell me and I'll add it.": "Klip {join_unseen} dışarıda kaldı: ne gösterdiğini anlayamadım. Söylersen ekleyeyim.",
     "I left out clip {numbers} because it is too short to use.": "{clips_tr} kullanılamayacak kadar kısa olduğu için çıkardım.",
     "I left out clip {which}.": "{which}. klibi dışarıda bıraktım.",

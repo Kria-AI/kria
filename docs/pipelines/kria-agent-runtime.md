@@ -464,9 +464,30 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   photo length a change carries over from its older target
   (`select_asks.states_photo_choice`). While the ask is live, the clip planner's own `exclude` for
   the photos is dropped when it matched nothing but photos and is the only one on that ask
-  (`skips_settled_by_videos_only`), so nobody is asked which clips "photo" means. "Use all these
-  clips" does not count the ruled-out photos as left out, and its receipt says they are out. Pin:
-  `tests/kria/test_kri1936_no_photos_remake_postgres.py`.
+  (`skips_settled_by_videos_only`), so nobody is asked which clips "photo" means. One the planner's
+  parser threw out (`exclusion_dropped`) is not reported as left undone either
+  (`dropped_skips_not_settled_by_videos_only`, KRI-1950). A row that matched no clip must say the
+  photos itself for that, in its label AND in its quote (`says_the_photos`). The label is photo
+  words ("photos", "fotoğrafları"), with no other word but the ones around the photos in the quote
+  ("any photos"); a word that only starts like one ("photographer", "fotoğrafçı") or is
+  a piece of one ("pho") is not. In the quote every part with a photo word must leave the photos
+  out: the Turkish verb right behind them, or at most one word before them and nothing after a
+  singular. "Delete the photo wall clip", "skip the clip with the photos" and "fotoğraf duvarı olan
+  çekimi sil" do not, whatever the verb is and whatever else the message says. A quote whose photo
+  word the code does not know must be the whole ask ("Keine Bilder verwenden", label "photos"). A
+  row with no label is settled only when its quote holds nothing but that or "only videos", with
+  nothing behind it but a verb that asks for them ("only video except stadium" is a second ask). Its
+  link to the ask, standing in it, or being the only row proves nothing: one saved ask may hold a
+  second skip ("no photos, and leave out the stadium video"), in any language.
+  Every other row is asked about or reported. While the ask stands the notice says what is true: the
+  photos are out, and which words were not clear ("I left all the photos out. I wasn't sure what you
+  meant by “…”, so if that's another clip, tell me which one."). So a wording the code cannot read
+  costs one true sentence, never a lost skip. Without a live "no photos" ask, and in a guided
+  voiceover, which keeps its media, the KRI-680 notice is unchanged. "Use all these clips" does not
+  count the ruled-out photos as left out, and its receipt says they are out. Pins:
+  `tests/kria/test_kri1936_no_photos_remake_postgres.py`,
+  `tests/kria/test_kri1950_dropped_photo_skip_postgres.py`,
+  `tests/kria/test_kri1950_photo_label_other_clip_postgres.py`.
 - **Cost.** With a render present the flag adds one Main Creator call to
   editor-op turns (the planner extracts requirements before the router runs).
   If that call fails, a plain edit falls back to the legacy copilot-first path
