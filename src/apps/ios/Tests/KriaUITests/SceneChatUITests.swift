@@ -159,7 +159,7 @@ final class SceneChatUITests: XCTestCase {
     /// KRI-1846 (FM32): a scene's text field takes the keyboard when it opens. Drawn again by the chat's safety net it does
     /// not: what is being typed below goes on there.
     func testAListBuiltAgainLeavesTheKeyboardWhereItIs() {
-        let app = launch(["KRIA_CHAT_LOSE_ROWS": "gone"])
+        let app = launch(["KRIA_CHAT_LOSE_ROWS": "gone", "KRIA_PERF_COUNTERS": "1"])
         openIdeas(app)
         app.buttons["scene-idea-0-edit"].tap()
         XCTAssertTrue(field(app).waitForExistence(timeout: 5))
@@ -168,10 +168,8 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
         composer.typeText("Keep")
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                             CFNotificationName("com.kria.app.test.lose-chat-rows" as CFString), nil, nil, true)
-        XCTAssertTrue(field(app).waitForNonExistence(timeout: 5), "precondition: the rows are gone")
-        XCTAssertTrue(field(app).waitForExistence(timeout: 15), "the list is built again, with the open field")
+        loseTheRows(app)
+        XCTAssertTrue(field(app).waitForExistence(timeout: 15), "the new list has the open field")
         Thread.sleep(forTimeInterval: 1.5)
         app.typeText(" going")
         XCTAssertEqual(composer.value as? String, "Keep going", "the words still go into the composer")
@@ -193,10 +191,8 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertFalse(sent.isEmpty, "precondition: the app's requests can be counted")
         shot(app, "kri1846-scene-words-before")
 
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                             CFNotificationName("com.kria.app.test.lose-chat-rows" as CFString), nil, nil, true)
-        XCTAssertTrue(field(app).waitForNonExistence(timeout: 5), "precondition: the rows are gone")
-        XCTAssertTrue(field(app).waitForExistence(timeout: 15), "the list is built again, with the open field")
+        loseTheRows(app)
+        XCTAssertTrue(field(app).waitForExistence(timeout: 15), "the new list has the open field")
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertEqual(field(app).value as? String, words, "the words are still in the scene")
         XCTAssertEqual(writes(app), sent, "nothing was sent")
@@ -208,6 +204,18 @@ final class SceneChatUITests: XCTestCase {
         reveal(app.buttons["scene-make"], in: app)
         app.buttons["scene-make"].tap()
         XCTAssertTrue(titled(app, "The 4-3-3 switch [paid 1] [edited]").waitForExistence(timeout: 40), "her words reached the server, once")
+    }
+
+    /// Takes the chat's rows away and waits for the new list. By the app's own count: the rows are gone for about a second,
+    /// which one slow look at the screen can miss.
+    private func loseTheRows(_ app: XCUIApplication) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName("com.kria.app.test.lose-chat-rows" as CFString), nil, nil, true)
+        let counters = app.staticTexts["perf-counters"]
+        for step in ["chat.rowsLost=1", "chat.listRebuilt=1"] {
+            let counted = expectation(for: NSPredicate(format: "label CONTAINS %@", step), evaluatedWith: counters)
+            XCTAssertEqual(XCTWaiter.wait(for: [counted], timeout: 20), .completed, step)
+        }
     }
 
     /// Requests that change something on the server, from the app's debug counters. A finished video that is drawn again

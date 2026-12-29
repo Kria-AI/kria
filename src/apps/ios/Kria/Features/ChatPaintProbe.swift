@@ -123,7 +123,10 @@ struct ChatPaintProbeAnchor: UIViewRepresentable {
     /// Where the same part of the same row is now; nil when it is not drawn.
     func top(of place: Place) -> CGFloat? { top(of: place.id, place.part) }
 
-    /// The stage's content can be two views under one mark, always drawn together: the upper one counts.
+    /// Where the drawn parts of a row end.
+    func bottom(of id: String) -> CGFloat? { drawn.lazy.filter { $0.id == id }.map(\.bottom).max() }
+
+    /// A finished video with more than one version is several views under the stage's one mark: the upper one counts.
     private func top(of id: String, _ part: String) -> CGFloat? {
         drawn.lazy.filter { $0.id == id && $0.part == part }.map(\.top).min()
     }

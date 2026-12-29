@@ -125,6 +125,26 @@ final class ChatSafetyNetTests: XCTestCase {
         }
     }
 
+    /// FM48: the message above the thoughts is taller than the screen, so asking the list for the row draws only that.
+    func testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen() async throws {
+        let chat = try await show(rows: 60, twoParts: true, tallest: 40)
+        let scroll = try scrollView()
+        chat.model.jump = ChatQuestionJump(messageID: "40", isNewest: false)
+        try await settle()
+        XCTAssertNil(chat.model.thoughtFrames[40], "precondition: at the top of the message the thoughts are not drawn")
+        for _ in 0..<8 where chat.model.thoughtFrames[40] == nil { try await drag(scroll, by: 400) }
+        for _ in 0..<2 {
+            try await drag(scroll, by: try XCTUnwrap(chat.model.thoughtFrames[40], "the thoughts are drawn") - scroll.adjustedContentInset.top - 4)
+        }
+        try await Task.sleep(for: .milliseconds(700))
+        let before = try XCTUnwrap(chat.model.thoughtFrames[40])
+        XCTAssertEqual(before, scroll.adjustedContentInset.top, accuracy: 30, "precondition: the first part on screen")
+        chat.model.thoughtFrames = [:]
+        ChatRowLossFixture.shared.mode = .gone
+        try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
+        XCTAssertEqual(try XCTUnwrap(chat.model.thoughtFrames[40], "the thoughts are drawn"), before, accuracy: 2)
+    }
+
     /// FM33: the white chat's swipe closes the keyboard. With that much more room the reader's row cannot be as high as it
     /// was: the chat rests at its end, and follows it.
     func testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone() async throws {
@@ -148,7 +168,6 @@ final class ChatSafetyNetTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(700))
         ChatRowLossFixture.shared.mode = .gone
         try await drag(try scrollView(), by: -900)
-        XCTAssertEqual(records("chat-list-rebuilt").count, 0, "precondition: not built again yet")
         try await wait("the list is built again") { self.records("chat-list-rebuilt-result").count == 1 }
         XCTAssertEqual(records("chat-list-rebuilt").first?["follows"], "0", "precondition: the swipe led away from the end")
         XCTAssertEqual(try distanceFromEnd(), 0, accuracy: 2)
@@ -170,6 +189,27 @@ final class ChatSafetyNetTests: XCTestCase {
             let row = try XCTUnwrap(chat.model.frames[30], "row 30 is drawn (white: \(isWhite))")
             XCTAssertEqual(row, 100, accuracy: 40, "row 30 is at the top of the chat, below the header (white: \(isWhite))")
         }
+    }
+
+    /// FM33: the swallowed jump is made again, and the reader swipes on before it is put right half a second later.
+    func testASwipeRightAfterTheSwallowedJumpIsNotUndone() async throws {
+        let chat = try await show(rows: 60)
+        try await Task.sleep(for: .milliseconds(700))
+        ChatRowLossFixture.shared.mode = .gone
+        chat.model.jump = ChatQuestionJump(messageID: "30", isNewest: false)
+        try await wait("the list is built again") { self.records("chat-list-rebuilt").count == 1 }
+        try await Task.sleep(for: .milliseconds(150))
+        let scroll = try scrollView()
+        scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+        for _ in 0..<5 {
+            scroll.contentOffset.y -= 80
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        XCTAssertEqual(records("chat-list-rebuilt-result").count, 0, "precondition: in time")
+        let swiped = scroll.contentOffset.y
+        try await wait("it is settled") { self.records("chat-list-rebuilt-result").count == 1 }
+        XCTAssertEqual(scroll.contentOffset.y, swiped, accuracy: 60, "the chat stays where the reader swiped to")
     }
 
     /// FM30.
@@ -244,6 +284,66 @@ final class ChatSafetyNetTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
         drafts.listIsBuiltAgain()
         XCTAssertEqual(drafts.take("question/pick", as: String.self), "blue")
+    }
+
+    /// FM42: whether the reason for a refusal has been seen is kept too. A refusal that comes after the list was built again
+    /// is a new one, and its reason shows; the one that was seen before stays away.
+    func testTheReasonForARefusalAfterTheNewListIsShown() async throws {
+        let model = RefusalModel(), drafts = ChatCardDrafts()
+        try await present(RefusalCard(model: model).environment(\.chatCardDrafts, drafts))
+        let quiet = model.height
+        model.problem = String(repeating: "Pick a part of the song that is long enough. ", count: 8)
+        try await settle()
+        let refused = model.height
+        XCTAssertGreaterThan(refused, quiet + 40, "precondition: the reason makes the card taller")
+        try turnTheFirstWheel(to: 3)
+        try await settle()
+        XCTAssertEqual(model.height, quiet, accuracy: 10, "precondition: turning a wheel hides the reason")
+
+        func drawAnew(_ change: () -> Void) async throws {
+            model.isDrawn = false
+            try await settle()
+            drafts.listIsBuiltAgain()
+            change()
+            model.isDrawn = true
+            try await settle()
+        }
+        try await drawAnew {}
+        XCTAssertEqual(model.height, quiet, accuracy: 10, "the reason was seen")
+        model.problem = nil
+        try await settle()
+        try turnTheFirstWheel(to: 5)
+        try await settle()
+        try await drawAnew { model.problem = String(repeating: "That part starts after your song has ended. ", count: 8) }
+        XCTAssertEqual(model.height, refused, accuracy: 30, "a new refusal says why")
+    }
+
+    private func turnTheFirstWheel(to row: Int) throws {
+        func find(_ view: UIView) -> UIPickerView? { view as? UIPickerView ?? view.subviews.lazy.compactMap(find).first }
+        let wheel = try XCTUnwrap(window?.rootViewController?.view.flatMap { find($0) }, "the card has wheels")
+        wheel.selectRow(row, inComponent: 0, animated: false)
+        wheel.delegate?.pickerView?(wheel, didSelectRow: row, inComponent: 0)
+    }
+
+    @Observable final class RefusalModel {
+        var problem: String?
+        var isDrawn = true
+        @ObservationIgnored var height: CGFloat = 0
+    }
+
+    private struct RefusalCard: View {
+        let model: RefusalModel
+        var body: some View {
+            VStack {
+                if model.isDrawn {
+                    SongRangeQuestionCard(question: SongRangeQuestion(questionID: "question", songDurationS: 90),
+                                          mode: .active(isSending: false, problem: model.problem) { _, _ in })
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.height = $0 }
+                }
+            }
+            .frame(width: 370)
+        }
     }
 
     @Observable final class PickModel { var pick = ""; var maybe: String? }
@@ -419,7 +519,10 @@ final class ChatSafetyNetTests: XCTestCase {
         var bottomRoom: CGFloat
         let tallFrom: Int
         let twoParts: Bool
-        init(rows: Int, tallNewest: Bool, bottomRoom: CGFloat, twoParts: Bool) {
+        /// This row's message is taller than the screen.
+        let tallest: Int?
+        init(rows: Int, tallNewest: Bool, bottomRoom: CGFloat, twoParts: Bool, tallest: Int?) {
+            self.tallest = tallest
             self.rows = rows
             self.twoParts = twoParts
             self.bottomRoom = bottomRoom
@@ -465,7 +568,7 @@ final class ChatSafetyNetTests: XCTestCase {
         private func row(_ id: String) -> some View {
             let index = Int(id) ?? 0
             return Text("Row \(index). " + String(repeating: "The market opens at nine. ",
-                                           count: (1 + index % 5) * (index >= model.tallFrom ? 10 : 1)))
+                                           count: index == model.tallest ? 90 : (1 + index % 5) * (index >= model.tallFrom ? 10 : 1)))
                 .font(.system(size: 17)).foregroundStyle(Color.black)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { model.frames[index] = $0 }
                 .chatRowPlace(id)
@@ -474,8 +577,9 @@ final class ChatSafetyNetTests: XCTestCase {
 
     private struct Shown { let model: ChatModel }
 
-    private func show(rows: Int, tallNewest: Bool = false, bottomRoom: CGFloat = 98, twoParts: Bool = false) async throws -> Shown {
-        let model = ChatModel(rows: rows, tallNewest: tallNewest, bottomRoom: bottomRoom, twoParts: twoParts)
+    private func show(rows: Int, tallNewest: Bool = false, bottomRoom: CGFloat = 98, twoParts: Bool = false,
+                      tallest: Int? = nil) async throws -> Shown {
+        let model = ChatModel(rows: rows, tallNewest: tallNewest, bottomRoom: bottomRoom, twoParts: twoParts, tallest: tallest)
         try await present(Chat(model: model))
         if rows > 0 { XCTAssertGreaterThan(try ink(), 0.01, "precondition: \(rows) rows are drawn") }
         return Shown(model: model)

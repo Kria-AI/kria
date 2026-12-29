@@ -247,8 +247,13 @@ final class ChatCardDraftUITests: XCTestCase {
         XCTAssertEqual(before["chat.listRebuilt"] ?? 0, 0, "precondition: a healthy chat")
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              CFNotificationName("com.kria.app.test.lose-chat-rows" as CFString), nil, nil, true)
-        XCTAssertTrue(card.waitForNonExistence(timeout: 5), "precondition: the card went with the rows")
-        XCTAssertTrue(card.waitForExistence(timeout: 20), "the list is built again, with the card")
+        // By the app's own count: the card is gone for about a second, which one slow look at the screen can miss.
+        for step in ["chat.rowsLost", "chat.listRebuilt"] {
+            let end = Date().addingTimeInterval(20)
+            while (counters(app)[step] ?? 0) == 0, Date() < end { Thread.sleep(forTimeInterval: 0.3) }
+            XCTAssertEqual(counters(app)[step], 1, step)
+        }
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "the new list has the card")
         Thread.sleep(forTimeInterval: 1.5)
         attach(app, "built again")
         let after = counters(app)

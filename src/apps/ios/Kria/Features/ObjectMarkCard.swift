@@ -114,7 +114,8 @@ private struct ObjectMarkActiveCard: View {
         .keepsChatDraft($mediaIndex, "\(question.questionID)/mark-clip")
         .keepsChatDraft($time, "\(question.questionID)/mark-time")
         .keepsChatDraft($rect, "\(question.questionID)/mark-box")
-        .keepsChatDraft($problemSeen, "\(question.questionID)/mark-problem-seen")
+        // Of this refusal: one that comes after the card is drawn anew has not been seen (KRI-1846).
+        .keepsChatDraft($problemSeen, "\(question.questionID)/mark-problem-seen/\(problem ?? "")")
         .onChange(of: problem) { _, _ in problemSeen = false }
         .task(id: mediaID) { await loadDuration() }
         .task(id: frameKey) { await loadFrame() }

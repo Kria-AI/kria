@@ -167,7 +167,8 @@ private struct MomentOrderActiveCard: View {
         .excludesDrawerGesture()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("moment-order-card")
-        .keepsChatDraft($noticeSeen, "\(question.questionID)/moments-notice-seen")
+        // Of this refusal: one that comes after the card is drawn anew has not been seen (KRI-1846).
+        .keepsChatDraft($noticeSeen, "\(question.questionID)/moments-notice-seen/\(phase)")
         .onChange(of: phase) { _, _ in noticeSeen = false }
         .sheet(item: $picking) { target in
             if let url = localURL {
