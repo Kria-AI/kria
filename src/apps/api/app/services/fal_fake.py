@@ -97,6 +97,22 @@ def fake_two_frame_clip(start: bytes, end: bytes, duration_s: int, size: tuple[i
         return path.read_bytes()
 
 
+def fake_edited_clip(source: Path) -> bytes:
+    """The clip it was sent with its colors turned round: as long, and easy to tell apart."""
+    with tempfile.TemporaryDirectory(prefix="fake-fal-") as directory:
+        path = Path(directory) / "clip.mp4"
+        subprocess.run(
+            [
+                *("ffmpeg", "-v", "error", "-i", str(source), "-an", "-vf", "negate"),
+                *("-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p"),
+                *("-movflags", "+faststart", str(path)),
+            ],
+            check=True,
+            timeout=60,
+        )
+        return path.read_bytes()
+
+
 def truncated_clip(clip: bytes) -> bytes:
     return clip[: len(clip) * 6 // 10]
 
@@ -161,6 +177,9 @@ class FakeFal:
         if asked_music:
             return fake_instrumental(int(asked_music[1]))
         two_frames = re.search(r"fake-(\d+)s-(\d+)x(\d+)-[0-9a-f-]{36}", request_id)
+        edited = re.search(r"fake-edit-[0-9a-f-]{36}", request_id)
+        if edited:
+            return (self._kept / f"{edited[0]}.mp4").read_bytes()
         if two_frames:
             return self._two_frame_clip(two_frames[0], int(two_frames[1]), _size(two_frames))
         return fake_clip(int(asked[1]) if asked else 3)
@@ -265,6 +284,12 @@ class FakeFal:
             request_id = f"fake-{payload['duration']}s-{shape}-{uuid.uuid4()}"
             for end, upload in zip(("start", "end"), pair, strict=True):
                 (self._kept / f"{request_id}.{end}").write_bytes(upload.read_bytes())
+        elif model.endswith("/edit-video"):
+            source = self._uploaded(payload.get("video_url"))
+            if source is None or {"duration", "aspect_ratio"} & payload.keys():
+                return httpx.Response(422, json={"detail": "fake fal cannot read this edit"})
+            request_id = f"fake-edit-{uuid.uuid4()}"
+            (self._kept / f"{request_id}.mp4").write_bytes(fake_edited_clip(source))
         else:
             request_id = f"fake-{payload['duration']}s-{uuid.uuid4()}"
         self.request_ids.append(request_id)

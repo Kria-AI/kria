@@ -274,3 +274,22 @@ add. Tests: `tests/services/test_fal_image_video_postgres.py`,
 | 37 | Two saves of one join at once | One wins. The other is `join_changed` and writes nothing. |
 | 38 | The same frames and prompt are wanted again (a loop, another language) | `find_admitted_take` returns the finished take of that creator and post. No quote, reservation or submit. A failed take, one whose Visual was deleted, and another creator's or post's take are never returned. |
 | 39 | A post, persona or account with a saved join is deleted | The join's folder of frames is queued for deletion as a take's is (row 17). |
+
+## Clip-edit jobs: failure modes
+
+Written before the code. `alibaba/happy-wan/edit-video` changes a few seconds of the creator's own
+footage from one instruction. It runs through the same job path, so rows 1 to 24 hold for it too.
+The piece of footage is cut, muted and stored first (`clip_inputs.cut_clip`), and the approval names
+its bytes. Tests: `tests/services/test_fal_clip_edit_postgres.py`.
+
+| # | Failure | Required outcome |
+| --- | --- | --- |
+| 40 | The price leaves out what fal bills | fal bills the source and the output, so the estimate is twice the seconds. Only 2 to 5 whole seconds at 720p are priced; anything else, a missing clip, a clip for another model or a link in the payload is refused (`unpriced`) before any row, read or upload. |
+| 41 | The stored piece is longer than the seconds she approved, so fal bills more | `cut_clip` makes exactly `seconds * 24` frames and refuses footage that is too short. A payload whose seconds are not the clip's is `unpriced`. |
+| 42 | Her voice or other sound leaves Kria | The piece is cut without a sound track and the request says `audio: false`. |
+| 43 | More of the footage leaves Kria than the shot | Only the cut piece, cropped as the video shows it, is uploaded. Never the source file or a link to our storage. |
+| 44 | The piece is another creator's or post's, is gone or was replaced | `clip_not_owned`, `clip_missing`, `clip_changed`. Nothing reserved or uploaded. |
+| 45 | She agreed only to the older notice, which says fal gets a prompt and two still frames | Refused (`generated_media_consent_required`) before any row, reservation or upload. The older notice still covers prompts, frames and music. An app that shows the older notice keeps working, and accepting it there never takes back the newer yes. |
+| 46 | `duration` or `aspect_ratio` reaches fal, which has no such field for this model | They stay in the approved request and are left out of what is sent. |
+| 47 | HDR footage comes back washed out | The piece is converted to SDR bt709 before it is sent. |
+| 48 | An upload fails, or the take is ended while it uploads | As rows 28 to 31. |

@@ -12,6 +12,9 @@ twice: after the post is deleted, a repeated key would pay again.
 
 Image-to-video starts and ends on two stored frames (`frame_inputs`). The approval names their
 pixels. fal gets private uploads of the bytes that were checked, made before the submit.
+
+A change of the creator's own footage starts from one stored piece of it (`clip_inputs`), under the
+notice that says so.
 """
 
 from __future__ import annotations
@@ -56,7 +59,8 @@ from app.services.ai_cost_control import (
     mark_paid_call_started,
     reserve_paid_call,
 )
-from app.services.effect_routing import HAPPY_WAN_I2V, HAPPY_WAN_PRIME_T2V
+from app.services.clip_inputs import ClipInput, ClipRefused, load_clip
+from app.services.effect_routing import HAPPY_WAN_EDIT, HAPPY_WAN_I2V, HAPPY_WAN_PRIME_T2V
 from app.services.fal_transport import (
     FalOutputTooLarge,
     FalSubmission,
@@ -68,6 +72,7 @@ from app.services.generated_media import get_generated_operation, owned_item
 from app.services.generated_media_consent import (
     ConsentedCreator,
     has_accepted_current_notice,
+    require_footage_consent,
     require_generated_media_consent,
 )
 from app.services.generated_scenes import (
@@ -95,19 +100,28 @@ log = structlog.get_logger()
 USD_PER_SECOND = {
     HAPPY_WAN_PRIME_T2V: {"720p": Decimal("0.14")},
     HAPPY_WAN_I2V: {"720p": Decimal("0.10")},
+    # $0.10 for each second of the source and each second of the output, read 2026-12-29.
+    HAPPY_WAN_EDIT: {"720p": Decimal("0.20")},
 }
 CURRENT_PRICE_VERSION = {
     HAPPY_WAN_PRIME_T2V: "fal-list-2026-12-18.v1",
     HAPPY_WAN_I2V: "fal-list-2026-12-25.v1",
+    HAPPY_WAN_EDIT: "fal-list-2026-12-29.v1",
 }
 # The phone's copy, by the shape asked for.
 _CANVASES = {"9:16": PORTRAIT, "16:9": LANDSCAPE}
-_ASPECT_RATIOS = {HAPPY_WAN_I2V: ("9:16", "16:9")}  # any other model: 9:16 only
+_ASPECT_RATIOS = {  # any other model: 9:16 only
+    HAPPY_WAN_I2V: ("9:16", "16:9"),
+    HAPPY_WAN_EDIT: ("9:16", "16:9"),
+}
 # The lengths the tested two-frame prompts use. Text-to-video is limited by its price alone.
 _TWO_FRAME_SECONDS = (2, 3)
+_EDIT_SECONDS = range(2, 6)
 FRAME_ASPECT_TOLERANCE = 0.08
 # Every request states all of these, so no price depends on a default fal may change.
 PAYLOAD_FIELDS = frozenset({"prompt", "duration", "resolution", "aspect_ratio", "audio"})
+# Approved and kept, never sent: this model takes both from the clip it changes.
+_NOT_SENT = {HAPPY_WAN_EDIT: frozenset({"duration", "aspect_ratio"})}
 
 TRANSITIONS: dict[str, frozenset[str]] = {
     "pending": frozenset({"submitting", "failed"}),
@@ -169,7 +183,7 @@ _GIVE_UP_AFTER = timedelta(hours=24)
 # A row that has not moved for this long may have lost its worker. Asking again is harmless.
 _IDLE = timedelta(minutes=3)
 _SUBMIT_LOST = timedelta(minutes=5)
-# Two uploads and their links together stay far below `_SUBMIT_LOST`.
+# Two uploads (or one piece of footage) and their links together stay far below `_SUBMIT_LOST`.
 _FRAME_UPLOAD_S = 20.0
 _WRITE_PAUSES_S = (0.2, 1, 3)
 # Longer than `fal_transport.ANSWER_DEADLINE_S` and the retries that write the answer down.
@@ -217,11 +231,15 @@ class VideoQuote:
 
 
 def quote_video_job(
-    model: str, payload: dict[str, Any], frames: FrameInputs | None = None
+    model: str,
+    payload: dict[str, Any],
+    frames: FrameInputs | None = None,
+    source: ClipInput | None = None,
 ) -> VideoQuote:
     """The price and the digest a creator's tap approves. Refuses what has no known price.
 
-    Image-to-video needs ``frames``. ``payload`` never holds a link to them.
+    Image-to-video needs ``frames``, a change of footage its ``source``. ``payload`` never holds a
+    link to either.
     """
     rate = USD_PER_SECOND.get(model, {}).get(str(payload.get("resolution")))
     seconds, prompt = payload.get("duration"), payload.get("prompt")
@@ -236,6 +254,8 @@ def quote_video_job(
         or not prompt.strip()
         or (frames is not None) != (model == HAPPY_WAN_I2V)
         or (frames is not None and seconds not in _TWO_FRAME_SECONDS)
+        or (source is not None) != (model == HAPPY_WAN_EDIT)
+        or (source is not None and (seconds not in _EDIT_SECONDS or seconds != source.seconds))
     ):
         raise VideoJobRefused("unpriced", "This is not a request we have a price for")
     asked = {"model": model, "payload": payload}
@@ -248,6 +268,8 @@ def quote_video_job(
             ):
                 raise VideoJobRefused("frame_aspect", "A frame does not have the clip's shape")
         asked["frames"] = frames.identity()
+    if source is not None:
+        asked["source"] = source.identity()
     price_version = CURRENT_PRICE_VERSION[model]
     estimate = rate * seconds
     if estimate > Decimal(str(settings.ai_fal_max_request_usd)):
@@ -310,21 +332,22 @@ def submit_video_job(
     ctx: RunContext,
     metadata: dict[str, Any] | None = None,
     frames: FrameInputs | None = None,
+    source: ClipInput | None = None,
     client: httpx.Client | None = None,
 ) -> GeneratedMediaOperation:
     """Send one approved take to fal, or return the take this key already names. ``metadata`` is
-    the caller's own note on the row. With ``frames`` it can take over a minute: they are uploaded
-    first.
+    the caller's own note on the row. With ``frames`` or a ``source`` it can take over a minute:
+    they are uploaded first.
 
     Never repeat a ``take_key``, not even after its post was deleted. A request refused before the
     ledger raises and adds no row. After that the outcome is on the row, unless the edit was
     deleted meanwhile (``operation_removed``).
     """
-    pictures = None
-    if frames is not None and find_take(db, owner_id=owner_id, take_key=take_key) is None:
-        _check_approval(quote_video_job(model, payload, frames), approved_digest)
+    needs_files, files = frames is not None or source is not None, None
+    if needs_files and find_take(db, owner_id=owner_id, take_key=take_key) is None:
+        _check_approval(quote_video_job(model, payload, frames, source), approved_digest)
         db.commit()  # reading storage holds no connection
-        pictures = _load_frames(owner_id, item_id, frames)
+        files = _load_files(owner_id, item_id, frames, source)
     # `app.db_locks`: the user before the post. ``key_share`` lets foreign-key checks through.
     user = db.get(User, owner_id, with_for_update={"key_share": True}, populate_existing=True)
     if db.get(PlanItem, item_id, with_for_update={"key_share": True}) is None:
@@ -340,11 +363,12 @@ def submit_video_job(
         if (existing.plan_item_id, existing.approved_digest) != (item_id, approved_digest):
             raise VideoJobRefused("take_conflict", "This take was approved for another request")
         return existing
-    quote = quote_video_job(model, payload, frames)
+    quote = quote_video_job(model, payload, frames, source)
     _check_approval(quote, approved_digest)
-    if frames is not None and pictures is None:  # deleted since we looked
+    if needs_files and files is None:  # deleted since we looked
         raise VideoJobRefused("operation_removed", "The edit this take was for is gone")
-    creator = require_generated_media_consent(user)
+    # Row 45: only the newer notice says that a piece of footage is sent.
+    creator = (require_generated_media_consent if source is None else require_footage_consent)(user)
     if not has_room_sync(db, item_id):
         raise VisualsFull()
     operation = GeneratedMediaOperation(
@@ -357,6 +381,7 @@ def submit_video_job(
             "payload": payload,
             "input_digest": quote.input_digest,
             **({"frames": frames.as_json()} if frames is not None else {}),
+            **({"source": source.as_json()} if source is not None else {}),
         },
         capability="video",
         state="pending",
@@ -388,10 +413,10 @@ def submit_video_job(
     except TerminalError as exc:
         return _end_unsent(db, operation_id, exc)
     links: dict[str, str] = {}
-    if pictures is not None:
+    if files is not None:
         db.commit()  # `operation.id` opened a transaction, and an upload is slow
         try:
-            links = _upload_frames(creator, pictures, client)
+            links = _upload_files(creator, files, client)
         except Exception as exc:  # noqa: BLE001 - whatever failed, nothing was submitted
             log.warning(
                 "fal_video_upload_failed",
@@ -411,9 +436,11 @@ def submit_video_job(
     except TerminalError as exc:
         return _end_unsent(db, operation_id, exc)
 
+    unsent = _NOT_SENT.get(model, frozenset())
+    request = {key: value for key, value in payload.items() if key not in unsent} | links
     submission, refused = None, False
     try:
-        submission = fal_transport.submit(creator, model, {**payload, **links}, client=client)
+        submission = fal_transport.submit(creator, model, request, client=client)
     except Exception as exc:  # noqa: BLE001 - whatever failed, fal may hold a paid job
         refused = isinstance(exc, FalTransportError) and not exc.request_may_have_been_accepted
         log.warning(
@@ -442,27 +469,46 @@ def _check_approval(quote: VideoQuote, approved_digest: str) -> None:
         raise VideoJobRefused("digest_mismatch", "The approval does not match this request")
 
 
-def _load_frames(
-    owner_id: uuid.UUID, item_id: uuid.UUID, frames: FrameInputs
-) -> tuple[bytes, bytes]:
+class _File(NamedTuple):
+    name: str
+    mime: str
+    content: bytes
+
+
+def _load_files(
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    frames: FrameInputs | None,
+    source: ClipInput | None,
+) -> dict[str, _File]:
+    """The checked bytes by the field of the request that gets their link."""
+    files: dict[str, _File] = {}
     try:
-        return load_frame(owner_id, item_id, frames.start), load_frame(
-            owner_id, item_id, frames.end
-        )
-    except FrameRefused as exc:
+        if frames is not None:
+            for field, frame in (
+                ("start_image_url", frames.start),
+                ("end_image_url", frames.end),
+            ):
+                files[field] = _File("frame.png", "image/png", load_frame(owner_id, item_id, frame))
+        if source is not None:
+            files["video_url"] = _File(
+                "clip.mp4", "video/mp4", load_clip(owner_id, item_id, source)
+            )
+    except (FrameRefused, ClipRefused) as exc:
         raise VideoJobRefused(exc.code, str(exc)) from exc
+    return files
 
 
-def _upload_frames(
-    creator: ConsentedCreator, pictures: tuple[bytes, bytes], client: httpx.Client | None
+def _upload_files(
+    creator: ConsentedCreator, files: dict[str, _File], client: httpx.Client | None
 ) -> dict[str, str]:
-    """How fal is given the pictures. If its partner cannot read a private upload, base64 data
+    """How fal is given the files. If its partner cannot read a private upload, base64 data
     links replace them here."""
     return {
         field: fal_transport.upload_input(
-            creator, "frame.png", "image/png", picture, deadline_s=_FRAME_UPLOAD_S, client=client
+            creator, *file, deadline_s=_FRAME_UPLOAD_S, client=client
         ).file_url
-        for field, picture in zip(("start_image_url", "end_image_url"), pictures, strict=True)
+        for field, file in files.items()
     }
 
 

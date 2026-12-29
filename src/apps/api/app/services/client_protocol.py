@@ -51,6 +51,8 @@ GENERATED_CUTAWAYS_FEATURE = "generatedCutaways"
 PUNCHLINE_FEATURE = "punchlineClips"
 # KRI-1817: a build that reads and writes `effect_groups`. Any other build's Save keeps them.
 EFFECT_GROUPS_FEATURE = "effectGroups"
+# A build whose generated-media notice says that a piece of footage may be sent.
+CLIP_EDITS_FEATURE = "clipEdits"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
