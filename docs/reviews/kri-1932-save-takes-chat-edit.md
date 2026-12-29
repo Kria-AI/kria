@@ -36,7 +36,7 @@ Server, on Postgres through the phone's own requests (`tests/kria/test_save_unre
 | --- | --- | --- |
 | 1, 2 | the Editor opened before the clip was placed, or never read a draft | 409, nothing stored, draft untouched |
 | 3 | the chat took an edit back and the Editor still shows it | 409 |
-| 5 | the Save after the read | the clip once, with the creator's title |
+| 5 | the Save after the read | the clip once, with the creator's title. It is the card the chat placed, same id and time, in the saved video, when the project is opened again and in the recipe the phone exports |
 | 6 | the creator took the clip out after reading it | saved without it |
 | 7 | the chat changed nothing; the draft is of an earlier video; the draft is the last Save's own | saved |
 | 8 | a build that does not send the field | saved as before |
