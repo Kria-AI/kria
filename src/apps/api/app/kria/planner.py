@@ -3592,7 +3592,8 @@ def _caption_scope(snapshot: dict, requirements: Sequence[BriefRequirement]) -> 
 
     KRI-1956: "captions on" is also how "move the captions" is filed. A message that can be about
     captions already on the video (her song's words, lines added earlier) keeps every tool: it
-    names no clip, asks for a look, or no clip has a spoken line to add.
+    names no clip, asks for a look on a clip that has a spoken line, or no clip has a spoken
+    line to add. A named clip with no line still gets the missing-line question, look or not.
     """
     from app.kria.caption_look_ask import caption_look_ask
     from app.kria.route_capabilities._lines import asks_captions_on
@@ -3608,10 +3609,13 @@ def _caption_scope(snapshot: dict, requirements: Sequence[BriefRequirement]) -> 
     captioned = "captions" in snapshot or any(
         is_spoken_text_bar(bar) for bar in snapshot.get("text_bars") or []
     )
+    named_has_line = not media or set(media) <= {
+        line["media_id"] for line in snapshot["montage_captions"].values()
+    }
     keeps_tools = captioned and (
         not media
         or not snapshot["montage_captions"]
-        or any(caption_look_ask(req) is not None for req in requirements)
+        or (named_has_line and any(caption_look_ask(req) is not None for req in requirements))
     )
     if keeps_tools and not media:
         return snapshot

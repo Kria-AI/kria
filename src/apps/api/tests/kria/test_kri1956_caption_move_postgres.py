@@ -15,13 +15,17 @@ What can go wrong, written before the fix. Each is a test below:
  4. The reply says the captions moved while the draft holds the old height.
  5. "Add captions to clip 2" stops being held to clip 2: another clip gets text, or the message
     may change something other than captions.
- 6. A clip named in the message has no complete spoken line: Kria must still say so.
+ 6. A clip named in the message has no complete spoken line: Kria must still say so,
+    also when the request carries a typed look.
  7. A Montage with no captions and no spoken lines: "add captions" must still get the question,
     never a claim that it is done.
  8. Captions added earlier from the clips' spoken lines cannot be moved either.
  9. A second "add captions" to another clip, with captions already on the video, is no longer held
     to that clip.
 10. "Add small captions to clip 2" (a look and a clip) puts the words of another clip on the video.
+11. "Add small captions to clip 2" when clip 2 has no complete line: the model restyles the song's
+    captions and the turn is staged as done, instead of the missing-line question.
+12. "Make the captions on clip 2 small" must still restyle when that clip has a spoken line.
 
 Real submit, worker, planner, tool parser, compiler, draft and Save checks on real Postgres. Only
 the two model calls are replaced: how the message is filed, and the edit the model answers with
@@ -428,6 +432,34 @@ async def test_a_named_clip_without_a_spoken_line_is_said(song_video, kria):
     line = await say(video, "Add captions to clip 2")
     assert QUESTION in line.content
     assert kria.shown == [] and draft(video) is None
+
+
+@pytest.mark.asyncio
+async def test_small_captions_for_a_named_clip_without_a_spoken_line_are_said(song_video, kria):
+    """A typed look must not skip the missing-line question for a named silent clip.
+
+    Song captions are on the video, clip-a speaks, clip-b does not. The model would
+    otherwise restyle the song's captions and the turn would be staged as done.
+    """
+    video = song_video(spoken={"clip-a": SPOKEN["clip-a"]})
+    kria.filed = asks("Small captions on clip 2", scope="clip:clip-b", caption_size="small")
+    kria.ops = [MOVE]
+    line = await say(video, "Add small captions to clip 2")
+    assert QUESTION in line.content
+    assert kria.shown == [] and draft(video) is None
+
+
+@pytest.mark.asyncio
+async def test_restyling_captions_on_a_named_clip_that_speaks_still_works(song_video, kria):
+    video = song_video(spoken=SPOKEN)
+    kria.filed = asks(
+        "Make the captions on clip 2 small", scope="clip:clip-b", caption_size="small"
+    )
+    kria.ops = [{"op": "set_caption_meta", "patch": {"size_px": 42}}]
+    line = await say(video, "Make the captions on clip 2 small")
+    assert QUESTION not in line.content
+    assert line.event_type == "draft_applied", line.content
+    assert draft(video)["caption_meta"]["size_px"] == 42
 
 
 @pytest.mark.asyncio
