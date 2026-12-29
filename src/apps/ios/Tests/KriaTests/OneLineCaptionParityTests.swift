@@ -21,6 +21,8 @@ import KriaMediaEngine
 ///  (d) a landscape or square canvas, or a dragged box, is fitted with the portrait centre box;
 ///  (f) the captions of one sentence are drawn at another size than the saved video's (KRI-1955: one size per sentence, set by
 ///      its longest word), in Sentence or in Word by Word; `sentence_layers` is what the server saves for this build.
+///  (g) captions of one font in two scripts are drawn in another face than the saved video's, and so at another size;
+///  (h) in Word by Word a word starts at another time than in the saved video, or shares the screen with another word.
 ///  (e) an edit opened from its render is not recognised as Talking, so its cues are not split at all (KRI-1844).
 @MainActor final class OneLineCaptionParityTests: XCTestCase {
     func testThePreviewShowsTheSavedVideosOneRowPieces() throws {
@@ -101,13 +103,25 @@ import KriaMediaEngine
             XCTAssertEqual(preview.map { $0.runs.map(\.text).joined(separator: " ") }, saved.map { $0["text"] as? String ?? "" }, "\(name): pieces")
             for (layer, row) in zip(preview, saved) {
                 // Highlighted rows hold one run per word in the preview; every other layer has the saved video's runs.
-                XCTAssertEqual(Set(layer.runs.map(\.fontSize)), Set(try XCTUnwrap(row["sizes_px"] as? [Double])), "\(name) \(layer.id): sizes")
-            }
-            if wordByWord { continue }
-            for (layer, row) in zip(preview, saved) {
                 let label = "\(name) \(layer.id)"
-                XCTAssertEqual(Set(layer.runs.map(\.baselineY)).count, 1, "\(label): one row")
-                XCTAssertEqual(row["rows"] as? Int, 1, "\(label): one row in the saved video")
+                XCTAssertEqual(Set(layer.runs.map(\.fontSize)), Set(try XCTUnwrap(row["sizes_px"] as? [Double])), "\(label): sizes")
+                XCTAssertEqual(Set(layer.runs.map(\.fontAssetID)).sorted(), row["fonts"] as? [String], "\(label): face")
+                if wordByWord {
+                    // One word at a time: each run is one whole word, alone on its row while it is said.
+                    let words = try XCTUnwrap(row["words"] as? [[String: Any]], label)
+                    let karaoke = try XCTUnwrap(layer.karaoke, label)
+                    XCTAssertEqual(karaoke.singleWord, true, "\(label): one word at a time")
+                    XCTAssertEqual(karaoke.activeOnly, true, "\(label): only the spoken word")
+                    XCTAssertEqual(layer.runs.map(\.text), words.map { $0["text"] as? String }, "\(label): words")
+                    XCTAssertFalse(layer.runs.contains { $0.text.contains(where: \.isWhitespace) }, "\(label): one row per word")
+                    XCTAssertEqual(karaoke.starts.count, words.count, "\(label): word times")
+                    for (start, word) in zip(karaoke.starts, words) {
+                        XCTAssertEqual(layer.start + start, try XCTUnwrap(word["start_s"] as? Double), accuracy: 0.002, "\(label): \(word)")
+                    }
+                } else {
+                    XCTAssertEqual(Set(layer.runs.map(\.baselineY)).count, 1, "\(label): one row")
+                    XCTAssertEqual(row["rows"] as? Int, 1, "\(label): one row in the saved video")
+                }
                 XCTAssertEqual(layer.start, try XCTUnwrap(row["start_s"] as? Double), accuracy: 0.001, "\(label): start")
                 XCTAssertEqual(layer.end, try XCTUnwrap(row["end_s"] as? Double), accuracy: 0.001, "\(label): end")
             }

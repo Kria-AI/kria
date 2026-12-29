@@ -1103,7 +1103,9 @@ def _translation_layer(
     y_set = own.get("position_y_frac", translation.position_y_frac)
     line_look = replace(
         look,
-        font_family=translation.font or spoken_overlay["font_family"],
+        # The font asked for, not the face the spoken line needed: this line has letters of its own.
+        font_family=translation.font
+        or (cue["font_family"] if cue.get("font_family") is not None else look.font_family),
         text_size_px=size,
         text_color=translation.color,
         outline_px=stroke,
@@ -2379,6 +2381,36 @@ def _one_row_size(cue: dict, look: PhoneCaptionLook, *, canvas: Any) -> tuple[fl
 
 # KRI-1955: on a cue, the size its sentence is drawn at.
 _SENTENCE_SIZE = "_sentence_size"
+# KRI-1955: on a cue, the face its font is drawn in when a caption of that font needs another one.
+_CAPTION_FACE = "_caption_face"
+
+
+def _with_caption_faces(cues: list[dict], look: PhoneCaptionLook) -> list[dict]:
+    """``cues`` with one face per font asked for: the one that draws every caption in that font.
+
+    `font_coverage.glyph_safe_overlays`' rule, which the iPhone preview follows
+    (`NativeEditorRenderCompiler.captionLayers`). Picked cue by cue, a line in another script was
+    measured in another face than its neighbours, so a sentence was saved at another size than it
+    was previewed at. When no face draws them all, or this app build may not be sent the one that
+    does, each cue still gets its own.
+    """
+    from app.pipeline.font_coverage import glyph_safe_family
+    from app.pipeline.portable_text_layout import phone_script_face_allowed
+
+    asked = [
+        cue["font_family"] if cue.get("font_family") is not None else look.font_family
+        for cue in cues
+    ]
+    texts: dict[str, list[str]] = {}
+    for family, cue in zip(asked, cues, strict=True):
+        texts.setdefault(family, []).append(cue["text"])
+    faces = {family: glyph_safe_family(family, " ".join(parts)) for family, parts in texts.items()}
+    return [
+        {**cue, _CAPTION_FACE: faces[family]}
+        if faces[family] != family and phone_script_face_allowed(faces[family])
+        else cue
+        for family, cue in zip(asked, cues, strict=True)
+    ]
 
 
 def _with_sentence_sizes(
@@ -2392,6 +2424,7 @@ def _with_sentence_sizes(
     """
     lines = [{**cue, "text": text} for cue in cues if (text := str(cue.get("text") or "").strip())]
     lines.sort(key=lambda cue: max(0.0, _finite(cue.get("start_s"), 0.0)))
+    lines = _with_caption_faces(lines, look)
     pairs = [needed_size(cue, look, canvas=canvas) for cue in lines]
     sizes = sentence_sizes(
         [cue["text"] for cue in lines], [pair[0] for pair in pairs], [pair[1] for pair in pairs]
@@ -2684,6 +2717,8 @@ def _base_overlay(cue: dict, look: PhoneCaptionLook) -> dict[str, Any]:
         "position_x_frac": look.position_x_frac,
         "position_y_frac": look.position_y_frac,
     }
+    if cue.get(_CAPTION_FACE) is not None:
+        overlay["font_family"] = cue[_CAPTION_FACE]
     if look.animation_phases is not None:
         overlay["animation_phases"] = look.animation_phases.model_dump()
     if look.text_anchor is not None:
@@ -2743,8 +2778,9 @@ def _prepare_cues(
         for key in ("font_family", "text_color", "size_px", "stroke_width", "shadow_enabled"):
             if cue.get(key) is not None:
                 entry[key] = cue[key]
-        if cue.get(_SENTENCE_SIZE) is not None:
-            entry[_SENTENCE_SIZE] = cue[_SENTENCE_SIZE]
+        for key in (_SENTENCE_SIZE, _CAPTION_FACE):
+            if cue.get(key) is not None:
+                entry[key] = cue[key]
         phases = _phases_or_none(cue.get("animation_phases"))
         if phases is not None:
             entry["animation_phases"] = phases

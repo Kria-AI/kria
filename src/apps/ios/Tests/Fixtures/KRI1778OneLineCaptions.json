@@ -1277,6 +1277,9 @@
           "end_s": 1.0,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1288,6 +1291,9 @@
           "end_s": 1.5,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1299,6 +1305,9 @@
           "end_s": 2.0,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1310,6 +1319,9 @@
           "end_s": 3.8,
           "sizes_px": [
             69.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1321,6 +1333,9 @@
           "end_s": 4.2,
           "sizes_px": [
             69.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1332,6 +1347,9 @@
           "end_s": 5.0,
           "sizes_px": [
             69.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1343,6 +1361,9 @@
           "end_s": 6.2,
           "sizes_px": [
             69.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1354,6 +1375,9 @@
           "end_s": 7.0,
           "sizes_px": [
             69.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1365,6 +1389,9 @@
           "end_s": 7.4,
           "sizes_px": [
             69.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1376,6 +1403,9 @@
           "end_s": 9.5,
           "sizes_px": [
             69.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1387,6 +1417,9 @@
           "end_s": 10.5,
           "sizes_px": [
             69.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1398,6 +1431,9 @@
           "end_s": 11.5,
           "sizes_px": [
             69.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1409,6 +1445,9 @@
           "end_s": 12.0,
           "sizes_px": [
             69.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1420,6 +1459,9 @@
           "end_s": 14.5,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1431,6 +1473,9 @@
           "end_s": 15.0,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         }
       ]
@@ -1789,6 +1834,9 @@
           "end_s": 0.5,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1800,6 +1848,9 @@
           "end_s": 1.5,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1811,6 +1862,9 @@
           "end_s": 2.0,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1822,6 +1876,9 @@
           "end_s": 3.8,
           "sizes_px": [
             97.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1833,6 +1890,9 @@
           "end_s": 4.2,
           "sizes_px": [
             97.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1844,6 +1904,9 @@
           "end_s": 5.0,
           "sizes_px": [
             97.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1855,6 +1918,9 @@
           "end_s": 6.2,
           "sizes_px": [
             97.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1866,6 +1932,9 @@
           "end_s": 7.0,
           "sizes_px": [
             97.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1877,6 +1946,9 @@
           "end_s": 7.4,
           "sizes_px": [
             97.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1888,6 +1960,9 @@
           "end_s": 9.5,
           "sizes_px": [
             97.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1899,6 +1974,9 @@
           "end_s": 10.5,
           "sizes_px": [
             97.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1910,6 +1988,9 @@
           "end_s": 11.5,
           "sizes_px": [
             97.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1921,6 +2002,9 @@
           "end_s": 12.0,
           "sizes_px": [
             97.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1932,6 +2016,9 @@
           "end_s": 14.5,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -1943,6 +2030,9 @@
           "end_s": 15.0,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         }
       ]
@@ -2421,6 +2511,9 @@
           "end_s": 0.5,
           "sizes_px": [
             66.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2432,6 +2525,9 @@
           "end_s": 1.0,
           "sizes_px": [
             66.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2443,6 +2539,9 @@
           "end_s": 1.5,
           "sizes_px": [
             66.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2454,6 +2553,9 @@
           "end_s": 2.0,
           "sizes_px": [
             66.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2465,6 +2567,9 @@
           "end_s": 3.8,
           "sizes_px": [
             40.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2476,6 +2581,9 @@
           "end_s": 4.6,
           "sizes_px": [
             40.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2487,6 +2595,9 @@
           "end_s": 5.4,
           "sizes_px": [
             40.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2498,6 +2609,9 @@
           "end_s": 7.0,
           "sizes_px": [
             40.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2509,6 +2623,9 @@
           "end_s": 7.4,
           "sizes_px": [
             40.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2520,6 +2637,9 @@
           "end_s": 9.5,
           "sizes_px": [
             40.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2531,6 +2651,9 @@
           "end_s": 11.0,
           "sizes_px": [
             40.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2542,6 +2665,9 @@
           "end_s": 12.0,
           "sizes_px": [
             40.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2553,6 +2679,9 @@
           "end_s": 14.0,
           "sizes_px": [
             116.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2564,6 +2693,9 @@
           "end_s": 14.5,
           "sizes_px": [
             116.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -2575,6 +2707,9 @@
           "end_s": 15.0,
           "sizes_px": [
             116.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         }
       ]
@@ -2997,6 +3132,9 @@
           "end_s": 0.5,
           "sizes_px": [
             94.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3008,6 +3146,9 @@
           "end_s": 1.0,
           "sizes_px": [
             94.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3019,6 +3160,9 @@
           "end_s": 1.5,
           "sizes_px": [
             94.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3030,6 +3174,9 @@
           "end_s": 2.0,
           "sizes_px": [
             94.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3041,6 +3188,9 @@
           "end_s": 3.8,
           "sizes_px": [
             59.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3052,6 +3202,9 @@
           "end_s": 4.6,
           "sizes_px": [
             59.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3063,6 +3216,9 @@
           "end_s": 5.4,
           "sizes_px": [
             59.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3074,6 +3230,9 @@
           "end_s": 6.6,
           "sizes_px": [
             59.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3085,6 +3244,9 @@
           "end_s": 7.4,
           "sizes_px": [
             59.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3096,6 +3258,9 @@
           "end_s": 9.5,
           "sizes_px": [
             59.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3107,6 +3272,9 @@
           "end_s": 11.0,
           "sizes_px": [
             59.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3118,6 +3286,9 @@
           "end_s": 12.0,
           "sizes_px": [
             59.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3129,6 +3300,9 @@
           "end_s": 14.0,
           "sizes_px": [
             160.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3140,6 +3314,9 @@
           "end_s": 14.5,
           "sizes_px": [
             160.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -3151,6 +3328,9 @@
           "end_s": 15.0,
           "sizes_px": [
             160.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         }
       ]
@@ -3429,6 +3609,9 @@
           "end_s": 1.5,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -3440,6 +3623,9 @@
           "end_s": 2.0,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -3451,6 +3637,9 @@
           "end_s": 3.8,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -3462,6 +3651,9 @@
           "end_s": 4.6,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -3473,6 +3665,9 @@
           "end_s": 6.2,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -3484,6 +3679,9 @@
           "end_s": 7.4,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -3495,6 +3693,9 @@
           "end_s": 10.5,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -3506,6 +3707,9 @@
           "end_s": 12.0,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -3517,6 +3721,9 @@
           "end_s": 15.0,
           "sizes_px": [
             120.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         }
       ]
@@ -3923,6 +4130,9 @@
           "end_s": 0.5,
           "sizes_px": [
             88.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -3934,6 +4144,9 @@
           "end_s": 1.0,
           "sizes_px": [
             88.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -3945,6 +4158,9 @@
           "end_s": 1.5,
           "sizes_px": [
             88.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -3956,6 +4172,9 @@
           "end_s": 2.0,
           "sizes_px": [
             88.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -3967,6 +4186,9 @@
           "end_s": 3.8,
           "sizes_px": [
             55.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -3978,6 +4200,9 @@
           "end_s": 4.2,
           "sizes_px": [
             55.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -3989,6 +4214,9 @@
           "end_s": 5.0,
           "sizes_px": [
             55.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -4000,6 +4228,9 @@
           "end_s": 6.2,
           "sizes_px": [
             55.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -4011,6 +4242,9 @@
           "end_s": 7.0,
           "sizes_px": [
             55.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -4022,6 +4256,9 @@
           "end_s": 7.4,
           "sizes_px": [
             55.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -4033,6 +4270,9 @@
           "end_s": 9.5,
           "sizes_px": [
             55.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -4044,6 +4284,9 @@
           "end_s": 11.0,
           "sizes_px": [
             55.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -4055,6 +4298,9 @@
           "end_s": 12.0,
           "sizes_px": [
             55.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -4066,6 +4312,9 @@
           "end_s": 14.5,
           "sizes_px": [
             96.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         },
         {
@@ -4077,6 +4326,9 @@
           "end_s": 15.0,
           "sizes_px": [
             96.0
+          ],
+          "fonts": [
+            "font-Montserrat-Bold.ttf"
           ]
         }
       ]
@@ -4475,6 +4727,9 @@
           "end_s": 0.5,
           "sizes_px": [
             60.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4486,6 +4741,9 @@
           "end_s": 1.0,
           "sizes_px": [
             60.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4497,6 +4755,9 @@
           "end_s": 1.5,
           "sizes_px": [
             60.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4508,6 +4769,9 @@
           "end_s": 2.0,
           "sizes_px": [
             60.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4519,6 +4783,9 @@
           "end_s": 3.8,
           "sizes_px": [
             38.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4530,6 +4797,9 @@
           "end_s": 4.2,
           "sizes_px": [
             38.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4541,6 +4811,9 @@
           "end_s": 5.0,
           "sizes_px": [
             38.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4552,6 +4825,9 @@
           "end_s": 6.2,
           "sizes_px": [
             38.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4563,6 +4839,9 @@
           "end_s": 7.0,
           "sizes_px": [
             38.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4574,6 +4853,9 @@
           "end_s": 7.4,
           "sizes_px": [
             38.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4585,6 +4867,9 @@
           "end_s": 9.5,
           "sizes_px": [
             38.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4596,6 +4881,9 @@
           "end_s": 11.0,
           "sizes_px": [
             38.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4607,6 +4895,9 @@
           "end_s": 12.0,
           "sizes_px": [
             38.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4618,6 +4909,9 @@
           "end_s": 14.0,
           "sizes_px": [
             96.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4629,6 +4923,9 @@
           "end_s": 14.5,
           "sizes_px": [
             96.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         },
         {
@@ -4640,6 +4937,9 @@
           "end_s": 15.0,
           "sizes_px": [
             96.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
           ]
         }
       ]
@@ -4726,6 +5026,9 @@
           "end_s": 1.079,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -4737,6 +5040,9 @@
           "end_s": 1.419,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         }
       ]
@@ -4915,6 +5221,9 @@
           "end_s": 2.0,
           "sizes_px": [
             84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -4926,6 +5235,9 @@
           "end_s": 3.2,
           "sizes_px": [
             84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -4937,6 +5249,9 @@
           "end_s": 3.8,
           "sizes_px": [
             84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -4948,6 +5263,9 @@
           "end_s": 4.5,
           "sizes_px": [
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -4959,6 +5277,9 @@
           "end_s": 5.0,
           "sizes_px": [
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -4970,6 +5291,9 @@
           "end_s": 5.5,
           "sizes_px": [
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -4981,6 +5305,9 @@
           "end_s": 6.8,
           "sizes_px": [
             188.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -4992,6 +5319,9 @@
           "end_s": 7.3271,
           "sizes_px": [
             24.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5003,6 +5333,9 @@
           "end_s": 7.6,
           "sizes_px": [
             24.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5014,6 +5347,9 @@
           "end_s": 8.4,
           "sizes_px": [
             188.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5025,6 +5361,9 @@
           "end_s": 9.5,
           "sizes_px": [
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5036,6 +5375,9 @@
           "end_s": 10.0,
           "sizes_px": [
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5047,6 +5389,9 @@
           "end_s": 11.5,
           "sizes_px": [
             75.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5058,6 +5403,9 @@
           "end_s": 12.7,
           "sizes_px": [
             75.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5069,6 +5417,9 @@
           "end_s": 13.4,
           "sizes_px": [
             75.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         }
       ]
@@ -5252,6 +5603,9 @@
           "end_s": 2.0,
           "sizes_px": [
             84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5263,6 +5617,9 @@
           "end_s": 4.5,
           "sizes_px": [
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5274,6 +5631,9 @@
           "end_s": 5.0,
           "sizes_px": [
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5285,6 +5645,9 @@
           "end_s": 5.5,
           "sizes_px": [
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5296,6 +5659,9 @@
           "end_s": 6.8,
           "sizes_px": [
             188.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5307,6 +5673,9 @@
           "end_s": 7.3271,
           "sizes_px": [
             24.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5318,6 +5687,9 @@
           "end_s": 7.6,
           "sizes_px": [
             24.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5329,6 +5701,9 @@
           "end_s": 8.4,
           "sizes_px": [
             188.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5340,6 +5715,9 @@
           "end_s": 9.5,
           "sizes_px": [
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5351,6 +5729,9 @@
           "end_s": 10.0,
           "sizes_px": [
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         },
         {
@@ -5362,6 +5743,9 @@
           "end_s": 11.5,
           "sizes_px": [
             75.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
           ]
         }
       ]
@@ -5477,17 +5861,720 @@
           ]
         },
         {
-          "text": "Oldu mu?",
+          "text": "Τι έγινε;",
           "start_s": 9.0,
           "end_s": 10.0,
           "words": [
             {
-              "text": "Oldu",
+              "text": "Τι",
               "start_s": 9.0,
               "end_s": 9.4
             },
             {
-              "text": "mu?",
+              "text": "έγινε;",
+              "start_s": 9.5,
+              "end_s": 9.9
+            }
+          ]
+        },
+        {
+          "text": "Evet; ama",
+          "start_s": 10.5,
+          "end_s": 11.5,
+          "words": [
+            {
+              "text": "Evet;",
+              "start_s": 10.5,
+              "end_s": 10.9
+            },
+            {
+              "text": "ama",
+              "start_s": 11.0,
+              "end_s": 11.4
+            }
+          ]
+        },
+        {
+          "text": "inanılmazmışçasına güzeldi.",
+          "start_s": 12.0,
+          "end_s": 13.4,
+          "words": [
+            {
+              "text": "inanılmazmışçasına",
+              "start_s": 12.0,
+              "end_s": 12.56
+            },
+            {
+              "text": "güzeldi.",
+              "start_s": 12.7,
+              "end_s": 13.26
+            }
+          ]
+        }
+      ],
+      "sentence_layers": [
+        {
+          "id": "caption-0",
+          "text": "O sezon çok var",
+          "rows": 1,
+          "size_px": 84.0,
+          "start_s": 0.0,
+          "end_s": 2.0,
+          "sizes_px": [
+            84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-1",
+          "text": "ama sürekli",
+          "rows": 1,
+          "size_px": 84.0,
+          "start_s": 2.0,
+          "end_s": 3.2,
+          "sizes_px": [
+            84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-2",
+          "text": "sakatlanıyordum.",
+          "rows": 1,
+          "size_px": 84.0,
+          "start_s": 3.2,
+          "end_s": 3.8,
+          "sizes_px": [
+            84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-3",
+          "text": "Sonra ne",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 4.0,
+          "end_s": 5.0,
+          "sizes_px": [
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-4",
+          "text": "oldu?",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 5.0,
+          "end_s": 5.5,
+          "sizes_px": [
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-5",
+          "text": "Bak",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 6.0,
+          "end_s": 6.8,
+          "sizes_px": [
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-6",
+          "text": "https://example.com/an-unusually-long-unbreakable-token-",
+          "rows": 1,
+          "size_px": 24.0,
+          "start_s": 6.8,
+          "end_s": 7.3271,
+          "sizes_px": [
+            24.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-7",
+          "text": "for-captions",
+          "rows": 1,
+          "size_px": 24.0,
+          "start_s": 7.3271,
+          "end_s": 7.6,
+          "sizes_px": [
+            24.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-8",
+          "text": "burada!",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 7.6,
+          "end_s": 8.4,
+          "sizes_px": [
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-9",
+          "text": "Τι έγινε;",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 9.0,
+          "end_s": 10.0,
+          "sizes_px": [
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-10",
+          "text": "Evet; ama",
+          "rows": 1,
+          "size_px": 75.0,
+          "start_s": 10.5,
+          "end_s": 11.5,
+          "sizes_px": [
+            75.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-11",
+          "text": "inanılmazmışçasına",
+          "rows": 1,
+          "size_px": 75.0,
+          "start_s": 12.0,
+          "end_s": 12.7,
+          "sizes_px": [
+            75.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-12",
+          "text": "güzeldi.",
+          "rows": 1,
+          "size_px": 75.0,
+          "start_s": 12.7,
+          "end_s": 13.4,
+          "sizes_px": [
+            75.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sentence-anybody-160-mixed-script",
+      "orientation": "portrait",
+      "canvas": {
+        "width": 1080,
+        "height": 1920
+      },
+      "font_family": "Anybody",
+      "size_px": 160,
+      "caption_style": "sentence",
+      "caption_editor_style": {
+        "alignment": "center",
+        "position_x_frac": 0.5,
+        "position_y_frac": 0.55,
+        "max_width_frac": 0.68
+      },
+      "cues": [
+        {
+          "text": "O sezon Москва var",
+          "start_s": 0.0,
+          "end_s": 2.0,
+          "words": [
+            {
+              "text": "O",
+              "start_s": 0.0,
+              "end_s": 0.4
+            },
+            {
+              "text": "sezon",
+              "start_s": 0.5,
+              "end_s": 0.9
+            },
+            {
+              "text": "Москва",
+              "start_s": 1.0,
+              "end_s": 1.4
+            },
+            {
+              "text": "var",
+              "start_s": 1.5,
+              "end_s": 1.9
+            }
+          ]
+        },
+        {
+          "text": "ama sürekli sakatlanıyordum.",
+          "start_s": 2.0,
+          "end_s": 3.8,
+          "words": [
+            {
+              "text": "ama",
+              "start_s": 2.0,
+              "end_s": 2.48
+            },
+            {
+              "text": "sürekli",
+              "start_s": 2.6,
+              "end_s": 3.08
+            },
+            {
+              "text": "sakatlanıyordum.",
+              "start_s": 3.2,
+              "end_s": 3.6799999999999997
+            }
+          ]
+        },
+        {
+          "text": "Sonra ne oldu?",
+          "start_s": 4.0,
+          "end_s": 5.5,
+          "words": [
+            {
+              "text": "Sonra",
+              "start_s": 4.0,
+              "end_s": 4.4
+            },
+            {
+              "text": "ne",
+              "start_s": 4.5,
+              "end_s": 4.9
+            },
+            {
+              "text": "oldu?",
+              "start_s": 5.0,
+              "end_s": 5.4
+            }
+          ]
+        },
+        {
+          "text": "Bak https://example.com/an-unusually-long-unbreakable-token-for-captions burada!",
+          "start_s": 6.0,
+          "end_s": 8.4,
+          "words": [
+            {
+              "text": "Bak",
+              "start_s": 6.0,
+              "end_s": 6.640000000000001
+            },
+            {
+              "text": "https://example.com/an-unusually-long-unbreakable-token-for-captions",
+              "start_s": 6.8,
+              "end_s": 7.44
+            },
+            {
+              "text": "burada!",
+              "start_s": 7.6,
+              "end_s": 8.24
+            }
+          ]
+        },
+        {
+          "text": "Τι έγινε;",
+          "start_s": 9.0,
+          "end_s": 10.0,
+          "words": [
+            {
+              "text": "Τι",
+              "start_s": 9.0,
+              "end_s": 9.4
+            },
+            {
+              "text": "έγινε;",
+              "start_s": 9.5,
+              "end_s": 9.9
+            }
+          ]
+        },
+        {
+          "text": "Evet; ama",
+          "start_s": 10.5,
+          "end_s": 11.5,
+          "words": [
+            {
+              "text": "Evet;",
+              "start_s": 10.5,
+              "end_s": 10.9
+            },
+            {
+              "text": "ama",
+              "start_s": 11.0,
+              "end_s": 11.4
+            }
+          ]
+        },
+        {
+          "text": "inanılmazmışçasına güzeldi.",
+          "start_s": 12.0,
+          "end_s": 13.4,
+          "words": [
+            {
+              "text": "inanılmazmışçasına",
+              "start_s": 12.0,
+              "end_s": 12.56
+            },
+            {
+              "text": "güzeldi.",
+              "start_s": 12.7,
+              "end_s": 13.26
+            }
+          ]
+        }
+      ],
+      "sentence_layers": [
+        {
+          "id": "caption-0",
+          "text": "O sezon Москва",
+          "rows": 1,
+          "size_px": 84.0,
+          "start_s": 0.0,
+          "end_s": 1.5,
+          "sizes_px": [
+            84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-1",
+          "text": "var",
+          "rows": 1,
+          "size_px": 84.0,
+          "start_s": 1.5,
+          "end_s": 2.0,
+          "sizes_px": [
+            84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-2",
+          "text": "ama sürekli",
+          "rows": 1,
+          "size_px": 84.0,
+          "start_s": 2.0,
+          "end_s": 3.2,
+          "sizes_px": [
+            84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-3",
+          "text": "sakatlanıyordum.",
+          "rows": 1,
+          "size_px": 84.0,
+          "start_s": 3.2,
+          "end_s": 3.8,
+          "sizes_px": [
+            84.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-4",
+          "text": "Sonra ne",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 4.0,
+          "end_s": 5.0,
+          "sizes_px": [
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-5",
+          "text": "oldu?",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 5.0,
+          "end_s": 5.5,
+          "sizes_px": [
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-6",
+          "text": "Bak",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 6.0,
+          "end_s": 6.8,
+          "sizes_px": [
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-7",
+          "text": "https://example.com/an-unusually-long-unbreakable-token-",
+          "rows": 1,
+          "size_px": 24.0,
+          "start_s": 6.8,
+          "end_s": 7.3271,
+          "sizes_px": [
+            24.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-8",
+          "text": "for-captions",
+          "rows": 1,
+          "size_px": 24.0,
+          "start_s": 7.3271,
+          "end_s": 7.6,
+          "sizes_px": [
+            24.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-9",
+          "text": "burada!",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 7.6,
+          "end_s": 8.4,
+          "sizes_px": [
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-10",
+          "text": "Τι έγινε;",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 9.0,
+          "end_s": 10.0,
+          "sizes_px": [
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-11",
+          "text": "Evet; ama",
+          "rows": 1,
+          "size_px": 75.0,
+          "start_s": 10.5,
+          "end_s": 11.5,
+          "sizes_px": [
+            75.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-12",
+          "text": "inanılmazmışçasına",
+          "rows": 1,
+          "size_px": 75.0,
+          "start_s": 12.0,
+          "end_s": 12.7,
+          "sizes_px": [
+            75.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        },
+        {
+          "id": "caption-13",
+          "text": "güzeldi.",
+          "rows": 1,
+          "size_px": 75.0,
+          "start_s": 12.7,
+          "end_s": 13.4,
+          "sizes_px": [
+            75.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sentence-anybody-160-no-common-face",
+      "orientation": "portrait",
+      "canvas": {
+        "width": 1080,
+        "height": 1920
+      },
+      "font_family": "Anybody",
+      "size_px": 160,
+      "caption_style": "sentence",
+      "caption_editor_style": {
+        "alignment": "center",
+        "position_x_frac": 0.5,
+        "position_y_frac": 0.55,
+        "max_width_frac": 0.68
+      },
+      "cues": [
+        {
+          "text": "O sezon çok var",
+          "start_s": 0.0,
+          "end_s": 2.0,
+          "words": [
+            {
+              "text": "O",
+              "start_s": 0.0,
+              "end_s": 0.4
+            },
+            {
+              "text": "sezon",
+              "start_s": 0.5,
+              "end_s": 0.9
+            },
+            {
+              "text": "çok",
+              "start_s": 1.0,
+              "end_s": 1.4
+            },
+            {
+              "text": "var",
+              "start_s": 1.5,
+              "end_s": 1.9
+            }
+          ]
+        },
+        {
+          "text": "ama sürekli sakatlanıyordum.",
+          "start_s": 2.0,
+          "end_s": 3.8,
+          "words": [
+            {
+              "text": "ama",
+              "start_s": 2.0,
+              "end_s": 2.48
+            },
+            {
+              "text": "sürekli",
+              "start_s": 2.6,
+              "end_s": 3.08
+            },
+            {
+              "text": "sakatlanıyordum.",
+              "start_s": 3.2,
+              "end_s": 3.6799999999999997
+            }
+          ]
+        },
+        {
+          "text": "정말 좋아요!",
+          "start_s": 4.0,
+          "end_s": 5.0,
+          "words": [
+            {
+              "text": "정말",
+              "start_s": 4.0,
+              "end_s": 4.4
+            },
+            {
+              "text": "좋아요!",
+              "start_s": 4.5,
+              "end_s": 4.9
+            }
+          ]
+        },
+        {
+          "text": "Bak https://example.com/an-unusually-long-unbreakable-token-for-captions burada!",
+          "start_s": 6.0,
+          "end_s": 8.4,
+          "words": [
+            {
+              "text": "Bak",
+              "start_s": 6.0,
+              "end_s": 6.640000000000001
+            },
+            {
+              "text": "https://example.com/an-unusually-long-unbreakable-token-for-captions",
+              "start_s": 6.8,
+              "end_s": 7.44
+            },
+            {
+              "text": "burada!",
+              "start_s": 7.6,
+              "end_s": 8.24
+            }
+          ]
+        },
+        {
+          "text": "ماذا حدث؟",
+          "start_s": 9.0,
+          "end_s": 10.0,
+          "words": [
+            {
+              "text": "ماذا",
+              "start_s": 9.0,
+              "end_s": 9.4
+            },
+            {
+              "text": "حدث؟",
               "start_s": 9.5,
               "end_s": 9.9
             }
@@ -5538,6 +6625,9 @@
           "end_s": 2.0,
           "sizes_px": [
             58.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -5549,6 +6639,9 @@
           "end_s": 3.2,
           "sizes_px": [
             58.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
@@ -5560,43 +6653,41 @@
           "end_s": 3.8,
           "sizes_px": [
             58.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
           "id": "caption-3",
-          "text": "Sonra",
+          "text": "정말",
           "rows": 1,
           "size_px": 160.0,
           "start_s": 4.0,
           "end_s": 4.5,
           "sizes_px": [
             160.0
+          ],
+          "fonts": [
+            "font-NotoSansKR-Bold.ttf"
           ]
         },
         {
           "id": "caption-4",
-          "text": "ne",
+          "text": "좋아요!",
           "rows": 1,
           "size_px": 160.0,
           "start_s": 4.5,
           "end_s": 5.0,
           "sizes_px": [
             160.0
+          ],
+          "fonts": [
+            "font-NotoSansKR-Bold.ttf"
           ]
         },
         {
           "id": "caption-5",
-          "text": "oldu?",
-          "rows": 1,
-          "size_px": 160.0,
-          "start_s": 5.0,
-          "end_s": 5.5,
-          "sizes_px": [
-            160.0
-          ]
-        },
-        {
-          "id": "caption-6",
           "text": "Bak",
           "rows": 1,
           "size_px": 130.0,
@@ -5604,10 +6695,13 @@
           "end_s": 6.8,
           "sizes_px": [
             130.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
-          "id": "caption-7",
+          "id": "caption-6",
           "text": "https://example.com/an-unusually-long-u",
           "rows": 1,
           "size_px": 24.0,
@@ -5615,10 +6709,13 @@
           "end_s": 7.1671,
           "sizes_px": [
             24.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
-          "id": "caption-8",
+          "id": "caption-7",
           "text": "nbreakable-token-for-captions",
           "rows": 1,
           "size_px": 24.0,
@@ -5626,10 +6723,13 @@
           "end_s": 7.6,
           "sizes_px": [
             24.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
-          "id": "caption-9",
+          "id": "caption-8",
           "text": "burada!",
           "rows": 1,
           "size_px": 130.0,
@@ -5637,32 +6737,41 @@
           "end_s": 8.4,
           "sizes_px": [
             130.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
-          "id": "caption-10",
-          "text": "Oldu",
+          "id": "caption-9",
+          "text": "ماذا",
           "rows": 1,
           "size_px": 160.0,
           "start_s": 9.0,
           "end_s": 9.5,
           "sizes_px": [
             160.0
+          ],
+          "fonts": [
+            "font-NotoSansArabic-Bold.ttf"
           ]
         },
         {
-          "id": "caption-11",
-          "text": "mu?",
+          "id": "caption-10",
+          "text": "حدث؟",
           "rows": 1,
           "size_px": 160.0,
           "start_s": 9.5,
           "end_s": 10.0,
           "sizes_px": [
             160.0
+          ],
+          "fonts": [
+            "font-NotoSansArabic-Bold.ttf"
           ]
         },
         {
-          "id": "caption-12",
+          "id": "caption-11",
           "text": "Evet; ama",
           "rows": 1,
           "size_px": 52.0,
@@ -5670,10 +6779,13 @@
           "end_s": 11.5,
           "sizes_px": [
             52.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
-          "id": "caption-13",
+          "id": "caption-12",
           "text": "inanılmazmışçasına",
           "rows": 1,
           "size_px": 52.0,
@@ -5681,10 +6793,13 @@
           "end_s": 12.7,
           "sizes_px": [
             52.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         },
         {
-          "id": "caption-14",
+          "id": "caption-13",
           "text": "güzeldi.",
           "rows": 1,
           "size_px": 52.0,
@@ -5692,6 +6807,9 @@
           "end_s": 13.4,
           "sizes_px": [
             52.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
           ]
         }
       ]
@@ -5868,6 +6986,9 @@
           "end_s": 2.0,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5879,6 +7000,9 @@
           "end_s": 3.2,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5890,6 +7014,9 @@
           "end_s": 3.8,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5901,6 +7028,9 @@
           "end_s": 5.5,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5912,6 +7042,9 @@
           "end_s": 6.8,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5923,6 +7056,9 @@
           "end_s": 7.3271,
           "sizes_px": [
             24.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5934,6 +7070,9 @@
           "end_s": 7.6,
           "sizes_px": [
             24.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5945,6 +7084,9 @@
           "end_s": 8.4,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5956,6 +7098,9 @@
           "end_s": 10.0,
           "sizes_px": [
             78.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5967,6 +7112,9 @@
           "end_s": 11.5,
           "sizes_px": [
             75.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5978,6 +7126,9 @@
           "end_s": 12.7,
           "sizes_px": [
             75.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         },
         {
@@ -5989,6 +7140,9 @@
           "end_s": 13.4,
           "sizes_px": [
             75.0
+          ],
+          "fonts": [
+            "font-Inter-Bold.ttf"
           ]
         }
       ]
@@ -6169,6 +7323,27 @@
             85.0,
             85.0,
             85.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "O",
+              "start_s": 0.0
+            },
+            {
+              "text": "sezon",
+              "start_s": 0.5
+            },
+            {
+              "text": "çok",
+              "start_s": 1.0
+            },
+            {
+              "text": "var",
+              "start_s": 1.5
+            }
           ]
         },
         {
@@ -6182,6 +7357,23 @@
             85.0,
             85.0,
             85.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "ama",
+              "start_s": 2.0
+            },
+            {
+              "text": "sürekli",
+              "start_s": 2.6
+            },
+            {
+              "text": "sakatlanıyordum.",
+              "start_s": 3.2
+            }
           ]
         },
         {
@@ -6195,6 +7387,23 @@
             240.0,
             240.0,
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Sonra",
+              "start_s": 4.0
+            },
+            {
+              "text": "ne",
+              "start_s": 4.5
+            },
+            {
+              "text": "oldu?",
+              "start_s": 5.0
+            }
           ]
         },
         {
@@ -6208,6 +7417,23 @@
             190.0,
             24.0,
             190.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Bak",
+              "start_s": 6.0
+            },
+            {
+              "text": "https://example.com/an-unusually-long-unbreakable-token-for-captions",
+              "start_s": 6.8
+            },
+            {
+              "text": "burada!",
+              "start_s": 7.6
+            }
           ]
         },
         {
@@ -6220,6 +7446,19 @@
           "sizes_px": [
             240.0,
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Τι",
+              "start_s": 9.0
+            },
+            {
+              "text": "έγινε;",
+              "start_s": 9.5
+            }
           ]
         },
         {
@@ -6232,6 +7471,19 @@
           "sizes_px": [
             76.0,
             76.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Evet;",
+              "start_s": 10.5
+            },
+            {
+              "text": "ama",
+              "start_s": 11.0
+            }
           ]
         },
         {
@@ -6244,6 +7496,19 @@
           "sizes_px": [
             76.0,
             76.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "inanılmazmışçasına",
+              "start_s": 12.0
+            },
+            {
+              "text": "güzeldi.",
+              "start_s": 12.7
+            }
           ]
         }
       ]
@@ -6431,6 +7696,27 @@
             85.0,
             85.0,
             85.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "O",
+              "start_s": 0.0
+            },
+            {
+              "text": "sezon",
+              "start_s": 0.5
+            },
+            {
+              "text": "çok",
+              "start_s": 1.0
+            },
+            {
+              "text": "var",
+              "start_s": 1.5
+            }
           ]
         },
         {
@@ -6444,6 +7730,23 @@
             240.0,
             240.0,
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Sonra",
+              "start_s": 4.0
+            },
+            {
+              "text": "ne",
+              "start_s": 4.5
+            },
+            {
+              "text": "oldu?",
+              "start_s": 5.0
+            }
           ]
         },
         {
@@ -6457,6 +7760,23 @@
             190.0,
             24.0,
             190.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Bak",
+              "start_s": 6.0
+            },
+            {
+              "text": "https://example.com/an-unusually-long-unbreakable-token-for-captions",
+              "start_s": 6.8
+            },
+            {
+              "text": "burada!",
+              "start_s": 7.6
+            }
           ]
         },
         {
@@ -6469,6 +7789,19 @@
           "sizes_px": [
             240.0,
             240.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Τι",
+              "start_s": 9.0
+            },
+            {
+              "text": "έγινε;",
+              "start_s": 9.5
+            }
           ]
         },
         {
@@ -6481,6 +7814,19 @@
           "sizes_px": [
             76.0,
             76.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Evet;",
+              "start_s": 10.5
+            },
+            {
+              "text": "ama",
+              "start_s": 11.0
+            }
           ]
         }
       ]
@@ -6597,17 +7943,744 @@
           ]
         },
         {
-          "text": "Oldu mu?",
+          "text": "Τι έγινε;",
           "start_s": 9.0,
           "end_s": 10.0,
           "words": [
             {
-              "text": "Oldu",
+              "text": "Τι",
               "start_s": 9.0,
               "end_s": 9.4
             },
             {
-              "text": "mu?",
+              "text": "έγινε;",
+              "start_s": 9.5,
+              "end_s": 9.9
+            }
+          ]
+        },
+        {
+          "text": "Evet; ama",
+          "start_s": 10.5,
+          "end_s": 11.5,
+          "words": [
+            {
+              "text": "Evet;",
+              "start_s": 10.5,
+              "end_s": 10.9
+            },
+            {
+              "text": "ama",
+              "start_s": 11.0,
+              "end_s": 11.4
+            }
+          ]
+        },
+        {
+          "text": "inanılmazmışçasına güzeldi.",
+          "start_s": 12.0,
+          "end_s": 13.4,
+          "words": [
+            {
+              "text": "inanılmazmışçasına",
+              "start_s": 12.0,
+              "end_s": 12.56
+            },
+            {
+              "text": "güzeldi.",
+              "start_s": 12.7,
+              "end_s": 13.26
+            }
+          ]
+        }
+      ],
+      "sentence_layers": [
+        {
+          "id": "caption-0",
+          "text": "O sezon çok var",
+          "rows": 1,
+          "size_px": 85.0,
+          "start_s": 0.0,
+          "end_s": 1.9,
+          "sizes_px": [
+            85.0,
+            85.0,
+            85.0,
+            85.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "O",
+              "start_s": 0.0
+            },
+            {
+              "text": "sezon",
+              "start_s": 0.5
+            },
+            {
+              "text": "çok",
+              "start_s": 1.0
+            },
+            {
+              "text": "var",
+              "start_s": 1.5
+            }
+          ]
+        },
+        {
+          "id": "caption-1",
+          "text": "ama sürekli sakatlanıyordum.",
+          "rows": 1,
+          "size_px": 85.0,
+          "start_s": 2.0,
+          "end_s": 3.68,
+          "sizes_px": [
+            85.0,
+            85.0,
+            85.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "ama",
+              "start_s": 2.0
+            },
+            {
+              "text": "sürekli",
+              "start_s": 2.6
+            },
+            {
+              "text": "sakatlanıyordum.",
+              "start_s": 3.2
+            }
+          ]
+        },
+        {
+          "id": "caption-2",
+          "text": "Sonra ne oldu?",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 4.0,
+          "end_s": 5.4,
+          "sizes_px": [
+            160.0,
+            160.0,
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Sonra",
+              "start_s": 4.0
+            },
+            {
+              "text": "ne",
+              "start_s": 4.5
+            },
+            {
+              "text": "oldu?",
+              "start_s": 5.0
+            }
+          ]
+        },
+        {
+          "id": "caption-3",
+          "text": "Bak https://example.com/an-unusually-long-unbreakable-token-for-captions burada!",
+          "rows": 2,
+          "size_px": 160.0,
+          "start_s": 6.0,
+          "end_s": 8.24,
+          "sizes_px": [
+            160.0,
+            24.0,
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Bak",
+              "start_s": 6.0
+            },
+            {
+              "text": "https://example.com/an-unusually-long-unbreakable-token-for-captions",
+              "start_s": 6.8
+            },
+            {
+              "text": "burada!",
+              "start_s": 7.6
+            }
+          ]
+        },
+        {
+          "id": "caption-4",
+          "text": "Τι έγινε;",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 9.0,
+          "end_s": 9.9,
+          "sizes_px": [
+            160.0,
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Τι",
+              "start_s": 9.0
+            },
+            {
+              "text": "έγινε;",
+              "start_s": 9.5
+            }
+          ]
+        },
+        {
+          "id": "caption-5",
+          "text": "Evet; ama",
+          "rows": 1,
+          "size_px": 76.0,
+          "start_s": 10.5,
+          "end_s": 11.4,
+          "sizes_px": [
+            76.0,
+            76.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Evet;",
+              "start_s": 10.5
+            },
+            {
+              "text": "ama",
+              "start_s": 11.0
+            }
+          ]
+        },
+        {
+          "id": "caption-6",
+          "text": "inanılmazmışçasına güzeldi.",
+          "rows": 1,
+          "size_px": 76.0,
+          "start_s": 12.0,
+          "end_s": 13.26,
+          "sizes_px": [
+            76.0,
+            76.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "inanılmazmışçasına",
+              "start_s": 12.0
+            },
+            {
+              "text": "güzeldi.",
+              "start_s": 12.7
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "words-anybody-160-mixed-script",
+      "orientation": "portrait",
+      "canvas": {
+        "width": 1080,
+        "height": 1920
+      },
+      "font_family": "Anybody",
+      "size_px": 160,
+      "caption_style": "word",
+      "caption_editor_style": {
+        "alignment": "center",
+        "position_x_frac": 0.5,
+        "position_y_frac": 0.55,
+        "max_width_frac": 0.68,
+        "highlight_spoken_word": true
+      },
+      "cues": [
+        {
+          "text": "O sezon Москва var",
+          "start_s": 0.0,
+          "end_s": 2.0,
+          "words": [
+            {
+              "text": "O",
+              "start_s": 0.0,
+              "end_s": 0.4
+            },
+            {
+              "text": "sezon",
+              "start_s": 0.5,
+              "end_s": 0.9
+            },
+            {
+              "text": "Москва",
+              "start_s": 1.0,
+              "end_s": 1.4
+            },
+            {
+              "text": "var",
+              "start_s": 1.5,
+              "end_s": 1.9
+            }
+          ]
+        },
+        {
+          "text": "ama sürekli sakatlanıyordum.",
+          "start_s": 2.0,
+          "end_s": 3.8,
+          "words": [
+            {
+              "text": "ama",
+              "start_s": 2.0,
+              "end_s": 2.48
+            },
+            {
+              "text": "sürekli",
+              "start_s": 2.6,
+              "end_s": 3.08
+            },
+            {
+              "text": "sakatlanıyordum.",
+              "start_s": 3.2,
+              "end_s": 3.6799999999999997
+            }
+          ]
+        },
+        {
+          "text": "Sonra ne oldu?",
+          "start_s": 4.0,
+          "end_s": 5.5,
+          "words": [
+            {
+              "text": "Sonra",
+              "start_s": 4.0,
+              "end_s": 4.4
+            },
+            {
+              "text": "ne",
+              "start_s": 4.5,
+              "end_s": 4.9
+            },
+            {
+              "text": "oldu?",
+              "start_s": 5.0,
+              "end_s": 5.4
+            }
+          ]
+        },
+        {
+          "text": "Bak https://example.com/an-unusually-long-unbreakable-token-for-captions burada!",
+          "start_s": 6.0,
+          "end_s": 8.4,
+          "words": [
+            {
+              "text": "Bak",
+              "start_s": 6.0,
+              "end_s": 6.640000000000001
+            },
+            {
+              "text": "https://example.com/an-unusually-long-unbreakable-token-for-captions",
+              "start_s": 6.8,
+              "end_s": 7.44
+            },
+            {
+              "text": "burada!",
+              "start_s": 7.6,
+              "end_s": 8.24
+            }
+          ]
+        },
+        {
+          "text": "Τι έγινε;",
+          "start_s": 9.0,
+          "end_s": 10.0,
+          "words": [
+            {
+              "text": "Τι",
+              "start_s": 9.0,
+              "end_s": 9.4
+            },
+            {
+              "text": "έγινε;",
+              "start_s": 9.5,
+              "end_s": 9.9
+            }
+          ]
+        },
+        {
+          "text": "Evet; ama",
+          "start_s": 10.5,
+          "end_s": 11.5,
+          "words": [
+            {
+              "text": "Evet;",
+              "start_s": 10.5,
+              "end_s": 10.9
+            },
+            {
+              "text": "ama",
+              "start_s": 11.0,
+              "end_s": 11.4
+            }
+          ]
+        },
+        {
+          "text": "inanılmazmışçasına güzeldi.",
+          "start_s": 12.0,
+          "end_s": 13.4,
+          "words": [
+            {
+              "text": "inanılmazmışçasına",
+              "start_s": 12.0,
+              "end_s": 12.56
+            },
+            {
+              "text": "güzeldi.",
+              "start_s": 12.7,
+              "end_s": 13.26
+            }
+          ]
+        }
+      ],
+      "sentence_layers": [
+        {
+          "id": "caption-0",
+          "text": "O sezon Москва var",
+          "rows": 1,
+          "size_px": 85.0,
+          "start_s": 0.0,
+          "end_s": 1.9,
+          "sizes_px": [
+            85.0,
+            85.0,
+            85.0,
+            85.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "O",
+              "start_s": 0.0
+            },
+            {
+              "text": "sezon",
+              "start_s": 0.5
+            },
+            {
+              "text": "Москва",
+              "start_s": 1.0
+            },
+            {
+              "text": "var",
+              "start_s": 1.5
+            }
+          ]
+        },
+        {
+          "id": "caption-1",
+          "text": "ama sürekli sakatlanıyordum.",
+          "rows": 1,
+          "size_px": 85.0,
+          "start_s": 2.0,
+          "end_s": 3.68,
+          "sizes_px": [
+            85.0,
+            85.0,
+            85.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "ama",
+              "start_s": 2.0
+            },
+            {
+              "text": "sürekli",
+              "start_s": 2.6
+            },
+            {
+              "text": "sakatlanıyordum.",
+              "start_s": 3.2
+            }
+          ]
+        },
+        {
+          "id": "caption-2",
+          "text": "Sonra ne oldu?",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 4.0,
+          "end_s": 5.4,
+          "sizes_px": [
+            160.0,
+            160.0,
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Sonra",
+              "start_s": 4.0
+            },
+            {
+              "text": "ne",
+              "start_s": 4.5
+            },
+            {
+              "text": "oldu?",
+              "start_s": 5.0
+            }
+          ]
+        },
+        {
+          "id": "caption-3",
+          "text": "Bak https://example.com/an-unusually-long-unbreakable-token-for-captions burada!",
+          "rows": 2,
+          "size_px": 160.0,
+          "start_s": 6.0,
+          "end_s": 8.24,
+          "sizes_px": [
+            160.0,
+            24.0,
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Bak",
+              "start_s": 6.0
+            },
+            {
+              "text": "https://example.com/an-unusually-long-unbreakable-token-for-captions",
+              "start_s": 6.8
+            },
+            {
+              "text": "burada!",
+              "start_s": 7.6
+            }
+          ]
+        },
+        {
+          "id": "caption-4",
+          "text": "Τι έγινε;",
+          "rows": 1,
+          "size_px": 160.0,
+          "start_s": 9.0,
+          "end_s": 9.9,
+          "sizes_px": [
+            160.0,
+            160.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Τι",
+              "start_s": 9.0
+            },
+            {
+              "text": "έγινε;",
+              "start_s": 9.5
+            }
+          ]
+        },
+        {
+          "id": "caption-5",
+          "text": "Evet; ama",
+          "rows": 1,
+          "size_px": 76.0,
+          "start_s": 10.5,
+          "end_s": 11.4,
+          "sizes_px": [
+            76.0,
+            76.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Evet;",
+              "start_s": 10.5
+            },
+            {
+              "text": "ama",
+              "start_s": 11.0
+            }
+          ]
+        },
+        {
+          "id": "caption-6",
+          "text": "inanılmazmışçasına güzeldi.",
+          "rows": 1,
+          "size_px": 76.0,
+          "start_s": 12.0,
+          "end_s": 13.26,
+          "sizes_px": [
+            76.0,
+            76.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "inanılmazmışçasına",
+              "start_s": 12.0
+            },
+            {
+              "text": "güzeldi.",
+              "start_s": 12.7
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "words-anybody-160-no-common-face",
+      "orientation": "portrait",
+      "canvas": {
+        "width": 1080,
+        "height": 1920
+      },
+      "font_family": "Anybody",
+      "size_px": 160,
+      "caption_style": "word",
+      "caption_editor_style": {
+        "alignment": "center",
+        "position_x_frac": 0.5,
+        "position_y_frac": 0.55,
+        "max_width_frac": 0.68,
+        "highlight_spoken_word": true
+      },
+      "cues": [
+        {
+          "text": "O sezon çok var",
+          "start_s": 0.0,
+          "end_s": 2.0,
+          "words": [
+            {
+              "text": "O",
+              "start_s": 0.0,
+              "end_s": 0.4
+            },
+            {
+              "text": "sezon",
+              "start_s": 0.5,
+              "end_s": 0.9
+            },
+            {
+              "text": "çok",
+              "start_s": 1.0,
+              "end_s": 1.4
+            },
+            {
+              "text": "var",
+              "start_s": 1.5,
+              "end_s": 1.9
+            }
+          ]
+        },
+        {
+          "text": "ama sürekli sakatlanıyordum.",
+          "start_s": 2.0,
+          "end_s": 3.8,
+          "words": [
+            {
+              "text": "ama",
+              "start_s": 2.0,
+              "end_s": 2.48
+            },
+            {
+              "text": "sürekli",
+              "start_s": 2.6,
+              "end_s": 3.08
+            },
+            {
+              "text": "sakatlanıyordum.",
+              "start_s": 3.2,
+              "end_s": 3.6799999999999997
+            }
+          ]
+        },
+        {
+          "text": "정말 좋아요!",
+          "start_s": 4.0,
+          "end_s": 5.0,
+          "words": [
+            {
+              "text": "정말",
+              "start_s": 4.0,
+              "end_s": 4.4
+            },
+            {
+              "text": "좋아요!",
+              "start_s": 4.5,
+              "end_s": 4.9
+            }
+          ]
+        },
+        {
+          "text": "Bak https://example.com/an-unusually-long-unbreakable-token-for-captions burada!",
+          "start_s": 6.0,
+          "end_s": 8.4,
+          "words": [
+            {
+              "text": "Bak",
+              "start_s": 6.0,
+              "end_s": 6.640000000000001
+            },
+            {
+              "text": "https://example.com/an-unusually-long-unbreakable-token-for-captions",
+              "start_s": 6.8,
+              "end_s": 7.44
+            },
+            {
+              "text": "burada!",
+              "start_s": 7.6,
+              "end_s": 8.24
+            }
+          ]
+        },
+        {
+          "text": "ماذا حدث؟",
+          "start_s": 9.0,
+          "end_s": 10.0,
+          "words": [
+            {
+              "text": "ماذا",
+              "start_s": 9.0,
+              "end_s": 9.4
+            },
+            {
+              "text": "حدث؟",
               "start_s": 9.5,
               "end_s": 9.9
             }
@@ -6661,6 +8734,27 @@
             58.0,
             58.0,
             58.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
+          ],
+          "words": [
+            {
+              "text": "O",
+              "start_s": 0.0
+            },
+            {
+              "text": "sezon",
+              "start_s": 0.5
+            },
+            {
+              "text": "çok",
+              "start_s": 1.0
+            },
+            {
+              "text": "var",
+              "start_s": 1.5
+            }
           ]
         },
         {
@@ -6674,19 +8768,48 @@
             58.0,
             58.0,
             58.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
+          ],
+          "words": [
+            {
+              "text": "ama",
+              "start_s": 2.0
+            },
+            {
+              "text": "sürekli",
+              "start_s": 2.6
+            },
+            {
+              "text": "sakatlanıyordum.",
+              "start_s": 3.2
+            }
           ]
         },
         {
           "id": "caption-2",
-          "text": "Sonra ne oldu?",
+          "text": "정말 좋아요!",
           "rows": 1,
           "size_px": 160.0,
           "start_s": 4.0,
-          "end_s": 5.4,
+          "end_s": 4.9,
           "sizes_px": [
             160.0,
-            160.0,
             160.0
+          ],
+          "fonts": [
+            "font-NotoSansKR-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "정말",
+              "start_s": 4.0
+            },
+            {
+              "text": "좋아요!",
+              "start_s": 4.5
+            }
           ]
         },
         {
@@ -6700,11 +8823,28 @@
             132.0,
             24.0,
             132.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Bak",
+              "start_s": 6.0
+            },
+            {
+              "text": "https://example.com/an-unusually-long-unbreakable-token-for-captions",
+              "start_s": 6.8
+            },
+            {
+              "text": "burada!",
+              "start_s": 7.6
+            }
           ]
         },
         {
           "id": "caption-4",
-          "text": "Oldu mu?",
+          "text": "ماذا حدث؟",
           "rows": 1,
           "size_px": 160.0,
           "start_s": 9.0,
@@ -6712,6 +8852,19 @@
           "sizes_px": [
             160.0,
             160.0
+          ],
+          "fonts": [
+            "font-NotoSansArabic-Bold.ttf"
+          ],
+          "words": [
+            {
+              "text": "ماذا",
+              "start_s": 9.0
+            },
+            {
+              "text": "حدث؟",
+              "start_s": 9.5
+            }
           ]
         },
         {
@@ -6724,6 +8877,19 @@
           "sizes_px": [
             53.0,
             53.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
+          ],
+          "words": [
+            {
+              "text": "Evet;",
+              "start_s": 10.5
+            },
+            {
+              "text": "ama",
+              "start_s": 11.0
+            }
           ]
         },
         {
@@ -6736,6 +8902,19 @@
           "sizes_px": [
             53.0,
             53.0
+          ],
+          "fonts": [
+            "font-Anybody-ExpandedExtraBold.ttf"
+          ],
+          "words": [
+            {
+              "text": "inanılmazmışçasına",
+              "start_s": 12.0
+            },
+            {
+              "text": "güzeldi.",
+              "start_s": 12.7
+            }
           ]
         }
       ]

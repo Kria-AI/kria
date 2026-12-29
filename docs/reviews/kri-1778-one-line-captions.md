@@ -46,10 +46,16 @@ word fits. Every other build keeps the rule above, unchanged.
   end of the video), on both sides; otherwise sizes would change on Save.
 - Lines share only with lines of the same chosen size, so a line sized by hand neither gives nor takes.
 - A word too wide even at 24 px (a link) is still split there and does not pull its sentence down.
-- Word by Word on a Talking video follows the same rule. Narrated/Voiceover captions are unchanged.
+- Word by Word on a Talking video follows the same rule.
 - Grouping and box are as above, at the shared size; a caption background is scaled for that size.
-- Known limit: when only some captions of a font need a fallback face (another script), the preview
-  measures all of them in that face and the server only those, as before this change.
+- One face per font: when a caption needs letters the chosen font lacks (another script), every
+  caption in that font is measured and drawn in the face that covers them all, in the preview and in
+  the saved video (`_with_caption_faces`, `NativeEditorRenderCompiler.captionLayers`). When no face
+  covers them all (Hangul and Arabic in one edit), each line falls back on its own, on both sides.
+- Word by Word: the parity test also compares each word's start and the layer's end, and that every
+  word is one whole run shown alone.
+- Out of scope: Narrated and Voiceover captions. They keep their multi-row layout, with sizes and
+  fallback faces picked line by line in the saved video, for every app build.
 - Shared cases: `sentence_documents`, `sentence_layers` and `sentence_ends` in
   `KRI1778OneLineCaptions.json`.
 

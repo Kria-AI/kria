@@ -57,6 +57,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -299,6 +300,9 @@ def _old_build() -> tuple[int, tuple[str, ...]]:
 #   S8 a line that is not drawn (hidden, past the end of the video, cut to nothing) counts on one
 #      side only, so sizes jump on Save (found in review);
 #   S9 a caption box keeps the padding of the size asked for;
+#   S10 captions of one font in two scripts are measured in two faces on one side only, so a
+#      sentence changes size (and face) on Save; or no face draws both and only one side falls back;
+#   S11 the words of Word by Word are shown at other times than previewed, or several at once;
 #   S7 the preview and the saved video pick different sizes, or an older build's captions change.
 _SENTENCE_CUES: list[dict[str, Any]] = [
     _timed_cue("O sezon çok var", 0.0, 0.5),
@@ -347,10 +351,6 @@ def _sentence_cases() -> list[dict[str, Any]]:
         if word_by_word:
             style["highlight_spoken_word"] = True
         cues = [dict(cue) for cue in _SENTENCE_CUES]
-        if family == "Anybody":
-            # Without Greek: the preview draws a whole font family in the face that covers all of
-            # its captions, the server each caption in its own.
-            cues[4] = _timed_cue("Oldu mu?", 9.0, 0.5)
         cases.append(
             {
                 "name": name,
@@ -363,6 +363,16 @@ def _sentence_cases() -> list[dict[str, Any]]:
                 "cues": cues,
             }
         )
+        if family == "Anybody":
+            # S10: a Cyrillic word inside the first sentence (one face draws every caption), then
+            # Hangul and Arabic, which no single face draws.
+            mixed = [dict(cue) for cue in cues]
+            mixed[0] = _timed_cue("O sezon Москва var", 0.0, 0.5)
+            cases.append({**cases[-1], "name": f"{name}-mixed-script", "cues": mixed})
+            apart = [dict(cue) for cue in cues]
+            apart[2] = _timed_cue("정말 좋아요!", 4.0, 0.5)
+            apart[4] = _timed_cue("ماذا حدث؟", 9.0, 0.5)
+            cases.append({**cases[-1], "name": f"{name}-no-common-face", "cues": apart})
         if size == 240:
             # S8: the line with the longest word, which also ends its sentence, is hidden, and the
             # last line starts after the video ends.
@@ -379,6 +389,7 @@ def _compiled_layers(
 ) -> list[Any]:
     """The caption layers saved for ``case``, for the app build ``build`` (default: one that
     previews one-row pieces; ``None`` protocol: no build)."""
+    from app.config import settings
     from app.pipeline.phone_captions import (
         caption_look_from_variant,
         caption_preview_build,
@@ -391,7 +402,12 @@ def _compiled_layers(
         look = replace(look, single_word=True)
     if case.get("box"):
         look = replace(look, box_color="#111111")
-    with caption_preview_build(protocol, features):
+    # Hangul and Arabic need the script faces every build since protocol 35 ships.
+    verified = [*settings.phone_render_verified_features, "scriptFonts"]
+    with (
+        mock.patch.object(settings, "phone_render_verified_features", verified),
+        caption_preview_build(protocol, features),
+    ):
         return compile_caption_layers(
             case["cues"],
             canvas_width=case["canvas"]["width"],
@@ -412,6 +428,21 @@ def _layer_summary(layer: Any) -> dict[str, Any]:
         "start_s": round(layer.start, 4),
         "end_s": round(layer.end, 4),
     }
+
+
+def _sentence_layer(layer: Any) -> dict[str, Any]:
+    """What the preview must show too: one-row pieces, or one word at a time (`words`)."""
+    summary = {
+        **_layer_summary(layer),
+        "sizes_px": [run.font_size for run in layer.runs],
+        "fonts": sorted({run.font_asset_id for run in layer.runs}),
+    }
+    if layer.karaoke is not None and layer.karaoke.single_word:
+        summary["words"] = [
+            {"text": run.text, "start_s": round(layer.start + start, 4)}
+            for run, start in zip(layer.runs, layer.karaoke.starts, strict=True)
+        ]
+    return summary
 
 
 def build_fixture() -> dict[str, Any]:
@@ -437,8 +468,7 @@ def build_fixture() -> dict[str, Any]:
                 _layer_summary(layer) for layer in _compiled_layers(case, _old_build())
             ],
             "sentence_layers": [
-                {**_layer_summary(layer), "sizes_px": [run.font_size for run in layer.runs]}
-                for layer in _compiled_layers(case, _sentence_build())
+                _sentence_layer(layer) for layer in _compiled_layers(case, _sentence_build())
             ],
         }
         for case in _document_cases()
@@ -447,8 +477,7 @@ def build_fixture() -> dict[str, Any]:
         {
             **case,
             "sentence_layers": [
-                {**_layer_summary(layer), "sizes_px": [run.font_size for run in layer.runs]}
-                for layer in _compiled_layers(case, _sentence_build())
+                _sentence_layer(layer) for layer in _compiled_layers(case, _sentence_build())
             ],
         }
         for case in _sentence_cases()
@@ -629,6 +658,45 @@ def _sizes_by_sentence(case: dict[str, Any], layers: list[Any]) -> list[dict[str
     return out
 
 
+def test_captions_of_one_font_are_saved_in_one_face() -> None:
+    """S10: a Cyrillic word changes the face of every caption, not only of its own line. A build
+    from before this rule keeps its face per line (the negative control)."""
+    cases = {case["name"]: case for case in _sentence_cases()}
+    for prefix in ("sentence", "words"):
+        case = cases[f"{prefix}-anybody-160-mixed-script"]
+
+        def faces(build: tuple[int, tuple[str, ...]], case: dict[str, Any] = case) -> set[str]:
+            return {run.font_asset_id for x in _compiled_layers(case, build) for run in x.runs}
+
+        assert len(faces(_sentence_build())) == 1
+        assert len(faces(_new_build())) > 1
+        apart = cases[f"{prefix}-anybody-160-no-common-face"]
+        assert len(faces(_sentence_build(), apart)) > 1
+
+
+@pytest.mark.parametrize("case", _sentence_cases(), ids=lambda case: case["name"])
+def test_word_by_word_shows_one_whole_word_at_its_time(case: dict[str, Any]) -> None:
+    """S11: every spoken word once, whole, on its own row, from the moment it is said."""
+    if case["caption_style"] != "word":
+        pytest.skip("shown in rows, see test_a_sentence_is_drawn_at_one_size")
+    end = case.get("duration_s", math.inf)
+    spoken = [
+        (word["text"], word["start_s"])
+        for cue in case["cues"]
+        if not cue.get("hidden_spans") and cue["start_s"] < end
+        for word in cue["words"]
+    ]
+    layers = _compiled_layers(case, _sentence_build())
+    assert all(layer.karaoke.single_word and layer.karaoke.active_only for layer in layers)
+    shown = [
+        (word["text"], word["start_s"]) for x in layers for word in _sentence_layer(x)["words"]
+    ]
+    assert [text for text, _ in shown] == [text for text, _ in spoken]
+    assert [at for _, at in shown] == pytest.approx([at for _, at in spoken], abs=0.002)
+    for layer, following in zip(layers, layers[1:], strict=False):
+        assert layer.end <= following.start + 1e-6, "two lines at once"
+
+
 def _sentence_defects(case: dict[str, Any], layers: list[Any]) -> list[str]:
     """S1, S2, S5, S6: sentences drawn at several sizes, and anything outside the frame."""
     from app.pipeline import text_overlay_skia as cloud
@@ -642,14 +710,22 @@ def _sentence_defects(case: dict[str, Any], layers: list[Any]) -> list[str]:
             defects.append(f"sentence {number} changes size: {words}")
         if min(words.values()) <= 24:
             defects.append(f"sentence {number} pulled down to the floor")
-    typeface = cloud._resolve_typeface_for_overlay(
-        {"font_family": case["font_family"], "text": "var"}
-    ).typeface
+    everything = " ".join(cue["text"] for cue in case["cues"])
+
+    def drawn_face(run: Any) -> Any:
+        for text in (run.text, everything):
+            found = cloud._resolve_typeface_for_overlay(
+                {"font_family": case["font_family"], "text": text}
+            )
+            if run.font_asset_id == f"font-{Path(found.file).name}":
+                return found.typeface
+        raise AssertionError(f"{run.text!r} is drawn in {run.font_asset_id}")
+
     for layer in layers:
         if case["caption_style"] == "sentence" and len({r.baseline_y for r in layer.runs}) != 1:
             defects.append("two rows")
         for run in layer.runs:
-            drawn = cloud._measure_line(_caption_font(typeface, run.font_size), run.text)
+            drawn = cloud._measure_line(_caption_font(drawn_face(run), run.font_size), run.text)
             if run.text != _TOKEN and not (-0.5 <= run.x and run.x + drawn <= 1080.5):
                 defects.append(f"outside the frame: {run.text!r}")
     return defects

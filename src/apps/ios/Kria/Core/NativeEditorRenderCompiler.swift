@@ -1129,6 +1129,8 @@ enum CaptionGuides {
             let captionFaces = cueTexts.reduce(into: [String: String]()) { faces, entry in
                 faces[entry.key] = glyphFallback.family(entry.key, for: entry.value.joined(separator: " "))
             }
+            // Fonts whose captions no single face draws: each cue then falls back on its own, as in the saved video.
+            let splitFamilies = Set(cueTexts.filter { !glyphFallback.draws(captionFaces[$0.key] ?? $0.key, $0.value.joined(separator: " ")) }.keys)
             let defaultFace = captionFaces[family] ?? family
             let font = try resolveFont(captionFont[defaultFace] ?? defaultFace)
             let fontID = try registerFont(font)
@@ -1208,7 +1210,7 @@ enum CaptionGuides {
                 let own = appearance["line_overrides"]?.objectValue?[cue.id]?.objectValue ?? [:]
                 var captionStyle = defaultCaptionStyle
                 let requested = cue.raw["font_family"]?.stringValue ?? family
-                let cueFamily = captionFaces[requested] ?? requested
+                let cueFamily = splitFamilies.contains(requested) ? glyphFallback.family(requested, for: cue.text) : captionFaces[requested] ?? requested
                 let font = try resolveFont(captionFont[cueFamily] ?? cueFamily)
                 captionStyle.fontVariations = fontInstances[cueFamily] ?? [:]
                 if let size = cue.raw["size_px"]?.numberValue { captionStyle.size = size }
