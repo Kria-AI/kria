@@ -22,6 +22,7 @@ AUTHORED_TIMELINE_MODE = "authored"
 USER_SONG_CLIP_EDIT_UNSUPPORTED = (
     "Removing clips from a video with your own song isn't supported yet."
 )
+USER_SONG_NEEDS_A_CLIP = "A video with your own song needs at least one clip."
 
 
 def is_authored_timeline(variant: dict) -> bool:
