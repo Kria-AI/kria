@@ -2584,5 +2584,22 @@
     "Update Kria to add an illustrated intro.": "Aktualisiere Kria, um ein gezeichnetes Intro hinzuzufügen.",
     "Kria draws the picture without words and can't sort your words out right now. Describe only what you want to see. You can change the title afterwards.": "Kria zeichnet das Bild ohne Text und kann deine Wörter gerade nicht zuordnen. Beschreibe nur, was du sehen möchtest. Den Titel kannst du danach ändern.",
     "The video changed since this idea was written. Ask for new ideas.": "Das Video hat sich geändert, seit diese Idee entstanden ist. Lass dir neue Ideen geben."
-  }
+  },
+  "Another picture already plays over that clip. Move it or take it out first.": "Über diesem Clip läuft schon ein anderes Bild. Verschiebe es oder nimm es zuerst heraus.",
+  "Changed a clip with AI": "Einen Clip mit KI verändert",
+  "I can make a new clip for that. The price is on the card, and nothing is made until you tap Make it.": "Ich kann dafür einen neuen Clip erstellen. Der Preis steht auf der Karte, und es wird nichts erstellt, bis du auf Erstellen tippst.",
+  "I can make that change on the clip. The price is on the card, and nothing is made until you tap Make it.": "Ich kann den Clip so verändern. Der Preis steht auf der Karte, und es wird nichts erstellt, bis du auf Erstellen tippst.",
+  "It covers the first {seconds} seconds of the clip.": "Es bedeckt die ersten {seconds} Sekunden des Clips.",
+  "Kria can change video clips, not photos yet. I can make a new clip there instead.": "Kria kann bisher Videoclips verändern, aber noch keine Fotos. Ich kann dort stattdessen einen neuen Clip erstellen.",
+  "Kria can't change this clip. Speed changes, tilt, cards and clips Kria made don't work with this yet.": "Kria kann diesen Clip nicht verändern. Mit geändertem Tempo, Neigung, Karten und von Kria erstellten Clips geht das noch nicht.",
+  "Kria can't make this right now. Try again later.": "Kria kann das gerade nicht erstellen. Versuch es später noch einmal.",
+  "Kria is still working on this video. Try again in a moment.": "Kria arbeitet noch an diesem Video. Versuch es gleich noch einmal.",
+  "New clips only work in vertical videos for now.": "Neue Clips gehen vorerst nur in Hochkant-Videos.",
+  "That clip is no longer in your video, or it shows something else now. Ask again.": "Dieser Clip ist nicht mehr in deinem Video oder zeigt jetzt etwas anderes. Frag noch einmal.",
+  "The clip or the price has changed. Check it and tap again.": "Der Clip oder der Preis hat sich geändert. Prüf es und tippe noch einmal.",
+  "This clip could not be made. You can try again.": "Dieser Clip konnte nicht erstellt werden. Du kannst es noch einmal versuchen.",
+  "This request is no longer here. Ask again in the chat.": "Diese Anfrage gibt es nicht mehr. Frag im Chat noch einmal.",
+  "Took the AI clip out": "Den KI-Clip herausgenommen",
+  "Update Kria to continue.": "Aktualisiere Kria, um fortzufahren.",
+  "Your Visuals are full. Delete some, then try again.": "Dein Bildmaterial ist voll. Lösche etwas und versuch es dann noch einmal."
 }
