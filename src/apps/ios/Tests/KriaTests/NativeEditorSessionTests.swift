@@ -4417,10 +4417,11 @@ final class NativeEditorSessionTests: XCTestCase {
     // 4. The kept preview's photo and sound stay filed under the version before the Save, so the next open has to fetch
     //    them again, and with no connection opens without a preview.
     // 5. A rebuild that is needed begins with a frame that has no picture: `NativeEditorPreviewSwapPictureTests`, 11.
+    // (6. A newer version made elsewhere is taken over and its rebuild begins with no picture: the same class.)
     // Added after the review of #2973, written before their fix. While the kept version is being filed on the phone:
-    // 6. a second Save's video arrives. The first one's filing then ends last and puts its older version back: the Editor
+    // 7. a second Save's video arrives. The first one's filing then ends last and puts its older version back: the Editor
     //    takes the newest preview for another version's, and the next open starts with the older one;
-    // 7. another project is opened in the same session. The filing then writes this project's version into that one, and
+    // 8. another project is opened in the same session. The filing then writes this project's version into that one, and
     //    looks for this project's photo among that one's.
 
     private func saveAndTakeItsVideo(_ session: NativeEditorSession, _ fake: EditorCommitSpy, _ published: [String: JSONValue],
@@ -4491,7 +4492,7 @@ final class NativeEditorSessionTests: XCTestCase {
         return (session, fake, published)
     }
 
-    /// 6
+    /// 7
     func testASecondSaveIsNotUndoneByTheFilingOfTheFirst() async throws {
         for newPhoto in [false, true] {
             let threadID = UUID(), jobID = UUID(), name = newPhoto ? "other.png" : "photo.png"
@@ -4542,7 +4543,7 @@ final class NativeEditorSessionTests: XCTestCase {
         }
     }
 
-    /// 7
+    /// 8
     func testOpeningAnotherProjectWhileASaveIsFiledKeepsTheTwoApart() async throws {
         let threadID = UUID(), jobID = UUID(), otherThread = UUID(), otherJob = UUID()
         let snapshots = EditorOpenSnapshots(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
