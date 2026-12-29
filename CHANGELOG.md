@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.144.0] - 2026-12-29
+
+### Changed
+- fix(ios): Open on a placed scene shows that scene, never a second one (KRI-1930) (#2961) <!-- release-pr: 2961 -->
+
 ## [0.92.143.0] - 2026-12-28
 
 ### Changed
