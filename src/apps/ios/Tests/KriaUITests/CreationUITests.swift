@@ -920,6 +920,46 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Kria can't see your photos."].exists)
     }
 
+    /// Add more photos must reload the limited grid after the allowed set changes, without closing the sheet.
+    /// Failure mode: the grid reloads at tap time, so a photo allowed afterwards never appears.
+    func testLimitedPhotosAddMoreReloadsTheGridWithoutClosingTheSheet() {
+        let app = XCUIApplication()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launchArguments = ["-ui-testing-chat", "-ui-testing-photo-library-limited",
+                               "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos",
+                               "-ui-testing-limited-library-adds"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_SAVED_UPLOADS"] = "1"
+        app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "3"
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("montage")
+        let seeAll = app.buttons["choose-videos"]
+        XCTAssertTrue(seeAll.waitForExistence(timeout: 5))
+        func allowFullAccess(_ alert: XCUIElement) -> Bool {
+            guard alert.buttons.count == 3 else { return false }
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
+        let monitor = addUIInterruptionMonitor(withDescription: "Photos access", handler: allowFullAccess)
+        defer { removeUIInterruptionMonitor(monitor) }
+        seeAll.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
+        XCTAssertTrue(app.buttons["gallery-add-more-photos"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["gallery-tile-0"].waitForExistence(timeout: 8))
+        let grid = app.descendants(matching: .any)["gallery-grid"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        let before = Int(grid.value as? String ?? "") ?? 0
+        XCTAssertGreaterThan(before, 0)
+        app.buttons["gallery-add-more-photos"].tap()
+        let grew = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in (Int(grid.value as? String ?? "") ?? 0) > before }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [grew], timeout: 12), .completed,
+                       "a newly allowed item appears in the same grid")
+        XCTAssertTrue(app.buttons["gallery-cancel"].exists, "the limited sheet stays open")
+        XCTAssertTrue(app.buttons["gallery-add-more-photos"].exists)
+    }
+
     /// Slides "Review files that need retrying" opens the manage list, not the photo picker.
     func testSlidesReviewFilesOpensManageList() {
         let app = XCUIApplication()

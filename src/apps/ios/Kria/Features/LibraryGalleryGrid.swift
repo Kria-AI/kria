@@ -53,6 +53,7 @@ struct LibraryGalleryGrid: View {
                     }
                 }
                 .accessibilityIdentifier("gallery-grid")
+                .accessibilityValue("\(assets.count)")
             } else if assets != nil {
                 ContentUnavailableView(emptyTitle, systemImage: "photo.on.rectangle")
                     .frame(maxHeight: .infinity)

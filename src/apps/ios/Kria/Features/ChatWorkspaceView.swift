@@ -887,6 +887,22 @@ private struct CreationWorkspaceView: View {
         )
     }
 
+    /// Failure IDs whose chat-strip tile is already showing Retry. A record that offers Retry but is not
+    /// on the strip still needs the banner button.
+    private var stripTileRetryIDs: Set<UUID> {
+        var ids = Set<UUID>()
+        for row in timelineRows where row.isFile {
+            guard let item = mediaStripItem(row), item.retry != nil, case .failed = item.phase else { continue }
+            if case .pendingUpload(let recordID) = row.entry.content {
+                ids.insert(recordID)
+            } else if case .photo = row.entry.content, row.entry.id.hasPrefix("upload-"),
+                      let recordID = UUID(uuidString: String(row.entry.id.dropFirst("upload-".count))) {
+                ids.insert(recordID)
+            }
+        }
+        return ids
+    }
+
     private var activeUploadIDs: Set<UUID> {
         var ids = Set(BackgroundUploadCoordinator.inProgressRecords(uploadRecords).filter { $0.projectID == project.id }.map(\.id))
         ids.formUnion(uploadInFlight.filter { $0.value.projectID == project.id }.keys)
@@ -3369,7 +3385,7 @@ private struct CreationWorkspaceView: View {
                     failures: uploadFailures.filter { $0.projectID == project.id },
                     dismissFailure: { model.uploads.dismissFailure(id: $0) },
                     retryFailure: { id in Task { await model.uploads.retryUpload(recordID: id) } },
-                    tileRetryIDs: Set(uploadRecords.filter { $0.projectID == project.id && $0.offersRetry }.map(\.id)),
+                    tileRetryIDs: stripTileRetryIDs,
                     // Only a project this iPhone renders can be made of Visuals
                     // alone, and only from the Visuals the server's rule counts.
                     visualCount: selectedFormat == .slides

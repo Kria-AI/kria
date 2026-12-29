@@ -936,6 +936,7 @@ struct LibraryPhotosPickerSheet: View {
     @State private var usesApplePicker = ProcessInfo.processInfo.arguments.contains("-ui-testing-apple-photo-picker")
     @State private var showsSystemFallback = false
     @State private var galleryReload = 0
+    @State private var limitedLibraryObserver = LimitedLibraryReloadObserver()
     @State private var segment = GallerySegment.photos
     /// What was ticked when the sheet opened: the baseline Cancel returns to and the primary counts against.
     @State private var opening: [PhotosPickerItem]?
@@ -1050,7 +1051,11 @@ struct LibraryPhotosPickerSheet: View {
         .background(KriaColor.paper)
         .photosPicker(isPresented: $showsSystemFallback, selection: $selection, maxSelectionCount: limit,
                       selectionBehavior: .continuousAndOrdered, matching: filter, photoLibrary: .shared())
-        .onAppear { if opening == nil { opening = selection } }
+        .onAppear {
+            if opening == nil { opening = selection }
+            if photosAccess == .limited { startLimitedLibraryObserver() }
+        }
+        .onDisappear { stopLimitedLibraryObserver() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             galleryReload += 1
         }
@@ -1092,9 +1097,44 @@ struct LibraryPhotosPickerSheet: View {
     }
 
     private func presentLimitedLibraryPicker() {
+        #if DEBUG
+        // UI tests cannot drive the system limited-library picker. Seed one more allowed video
+        // after the tap, the same moment the real picker would close, and let the library
+        // observer reload the grid. Reloading at tap time would miss this later item.
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-limited-library-adds") {
+            Task {
+                await Self.seedOneMoreUITestVideo()
+                galleryReload += 1
+            }
+            return
+        }
+        #endif
         guard let controller = Self.topViewController() else { return }
-        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: controller)
-        galleryReload += 1
+        // The picker returns as soon as it is presented. Reload only after it closes, so newly
+        // allowed items land in the same grid without dismissing the sheet.
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: controller) { _ in
+            Task { @MainActor in galleryReload += 1 }
+        }
+    }
+
+    #if DEBUG
+    /// UI tests only: add one video after the limited grid is already showing.
+    private nonisolated static func seedOneMoreUITestVideo() async {
+        guard let url = KriaBranding.outroURL() else { return }
+        try? await PHPhotoLibrary.shared().performChanges {
+            _ = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url)
+        }
+    }
+    #endif
+
+    private func startLimitedLibraryObserver() {
+        limitedLibraryObserver.onChange = { galleryReload += 1 }
+        limitedLibraryObserver.start()
+    }
+
+    private func stopLimitedLibraryObserver() {
+        limitedLibraryObserver.stop()
+        limitedLibraryObserver.onChange = nil
     }
 
     private func openAppSettings() {
@@ -1107,6 +1147,28 @@ struct LibraryPhotosPickerSheet: View {
             .compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first else { return nil }
         while let presented = controller.presentedViewController { controller = presented }
         return controller
+    }
+}
+
+/// Reloads the limited-access grid after Photos finishes changing the allowed set.
+private final class LimitedLibraryReloadObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sendable {
+    var onChange: (@MainActor () -> Void)?
+    private var started = false
+
+    func start() {
+        guard !started else { return }
+        started = true
+        PHPhotoLibrary.shared().register(self)
+    }
+
+    func stop() {
+        guard started else { return }
+        started = false
+        PHPhotoLibrary.shared().unregisterChangeObserver(self)
+    }
+
+    nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
+        Task { @MainActor in self.onChange?() }
     }
 }
 

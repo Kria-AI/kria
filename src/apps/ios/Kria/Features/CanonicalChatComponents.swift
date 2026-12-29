@@ -781,7 +781,7 @@ struct FootageStage: View {
     var dismissFailure: (UUID) -> Void = { _ in }
     /// Retries the upload behind a failure that can be retried (`cause.isRetryable`).
     var retryFailure: (UUID) -> Void = { _ in }
-    /// Failure IDs already shown as a chat-strip tile Retry. The storage notice stays off for those.
+    /// Failure IDs whose chat-strip tile is already showing Retry. The banner keeps its copy and drops its button for those.
     var tileRetryIDs: Set<UUID> = []
     /// Ready photos and videos in the PlanItemAsset Visuals pool.
     var visualCount = 0
@@ -885,14 +885,14 @@ struct FootageStage: View {
                 // One notice, not one per file (KRI-211): a file that couldn't be sent never holds up the rest.
                 // Strip tiles retry a failed upload record. Intake failures with no record still need this Retry.
                 if failures.allSatisfy({ $0.cause == .outOfSpace }) {
-                    if failures.contains(where: { !tileRetryIDs.contains($0.id) }) {
-                        storageFullNotice
-                    }
+                    storageFullNotice
                 } else {
+                    let bannerRetries = failures.filter { $0.cause.isRetryable && !tileRetryIDs.contains($0.id) }
                     KriaNoticeCard(
                         tone: .failure, title: UploadFailureBanner.message(for: failures), message: UploadFailureBanner.detail(for: failures),
-                        action: UploadFailureBanner.canRetry(failures)
-                            ? KriaNoticeAction(title: String(localized: "Retry")) { for failure in failures where failure.cause.isRetryable { retryFailure(failure.id) } } : nil,
+                        action: bannerRetries.isEmpty
+                            ? nil
+                            : KriaNoticeAction(title: String(localized: "Retry")) { for failure in bannerRetries { retryFailure(failure.id) } },
                         link: KriaNoticeAction(title: String(localized: "Dismiss")) { failures.forEach { dismissFailure($0.id) } })
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("footage-upload-failures")
