@@ -197,7 +197,11 @@ from app.schemas.slide_post import (
 from app.schemas.slide_post_generation import SlidePostGenerationReceiptOut
 from app.services import cut_effects, effect_groups
 from app.services.ai_usage_headers import paid_call_headers
-from app.services.authored_editor import USER_SONG_CLIP_EDIT_UNSUPPORTED, is_authored_timeline
+from app.services.authored_editor import (
+    USER_SONG_CLIP_EDIT_UNSUPPORTED,
+    USER_SONG_NEEDS_A_CLIP,
+    is_authored_timeline,
+)
 from app.services.client_protocol import EFFECT_GROUPS_FEATURE, current_client_features
 from app.services.content_plan_persona import (
     PLAN_PERSONA_OWNERSHIP_CONFLICT_DETAIL,
@@ -8219,26 +8223,47 @@ async def _groups_after_save(
         raise HTTPException(422, detail={"code": exc.code}) from exc
 
 
-def _is_lipsync_song_trim(job: Job, variant: dict, deletions: list) -> bool:
-    """A guided lip-sync edit with her own song whose clip deletions trim the song (KRI-1921).
-
-    The phone's song trim drops the cuts outside the chosen range, so the dropped rows are the
-    first and/or last rows of the saved order and at least one row is kept. Those stay guided:
-    the cuts that are left keep their takes, and the song start follows them. Any other clip
-    deletion with her own song still needs the authored compiler, which can't carry the song.
-    """
-    if variant.get("resolved_archetype") != "guided_story" or is_authored_timeline(variant):
-        return False
-    song = user_song_for_variant(job, variant, song_filename=None)
-    if not song or song.get("mode") != "lipsync":
-        return False
-    dropped = {str(deletion.id) for deletion in deletions if deletion.kind == "clip"}
-    order = [
+def _active_clip_ids(job: Job, variant: dict) -> list[str]:
+    return [
         str(row.get("slot_id"))
         for row in editor_deletion_timeline(job, variant)
         if isinstance(row, dict) and not row.get("removed") and row.get("slot_id")
     ]
-    if not dropped or not dropped <= set(order) or dropped == set(order):
+
+
+def _named_clips(body: EditorCommitRequest) -> set[str]:
+    return {str(deletion.id) for deletion in body.deletions if deletion.kind == "clip"}
+
+
+def _a_clip_stays(job: Job, variant: dict, body: EditorCommitRequest) -> bool:
+    """Whether a clip is left after the Save's deletions, a new one included."""
+    if body.timeline_slots is None:
+        left = _active_clip_ids(job, variant)
+    else:
+        left = [row.slot_id for row in body.timeline_slots if not row.removed]
+    return bool(set(left) - _named_clips(body))
+
+
+def _own_song_deletion_stays_guided(job: Job, variant: dict, body: EditorCommitRequest) -> bool:
+    """A guided edit with her own song whose clip deletions leave the song in place.
+
+    Behind a Montage the song is one bed under the whole video: any clip may go, the rest close
+    up and the song keeps its start and level (KRI-1933). In a lip-sync edit each cut is tied to
+    its moment of the song, so only a song trim fits (KRI-1921): the dropped rows are the first
+    and/or last of the saved order. Any other deletion with her own song needs the authored
+    compiler, which can't carry the song. At least one clip always stays.
+    """
+    if variant.get("resolved_archetype") != "guided_story" or is_authored_timeline(variant):
+        return False
+    song = user_song_for_variant(job, variant, song_filename=None)
+    dropped = _named_clips(body)
+    if not song or not dropped:
+        return False
+    if song.get("mode") != "lipsync":
+        # An unknown id is answered as stale where the deletions are applied.
+        return _a_clip_stays(job, variant, body)
+    order = _active_clip_ids(job, variant)
+    if not dropped < set(order):
         return False
     kept = [index for index, slot_id in enumerate(order) if slot_id not in dropped]
     return kept == list(range(kept[0], kept[-1] + 1))
@@ -8337,11 +8362,11 @@ async def _editor_commit_item(
     # KRI-290: a phone Voiceover cut is creator-owned in place -- deleting a
     # clip is an ordinary timeline edit of it, so the variant keeps its
     # archetype (captions, voiceover, mix) instead of turning authored.
-    # KRI-1921: a lip-sync song trim drops the cuts outside the song range and
-    # stays guided; the song start follows the remaining takes there (KRI-561).
+    # KRI-1933: so does a deletion that her own song can stay under; the authored
+    # timeline could not carry the song.
     guided_clip_deletion = phone_voiceover_cut_editable(
         locked_job, locked_variant
-    ) or _is_lipsync_song_trim(locked_job, locked_variant, initial_deletions)
+    ) or _own_song_deletion_stays_guided(locked_job, locked_variant, body)
     authored_clip_deletion = (
         any(deletion.kind == "clip" for deletion in initial_deletions) and not guided_clip_deletion
     )
@@ -8368,7 +8393,11 @@ async def _editor_commit_item(
         # silent and drift off the lyrics), so refuse instead of dropping it.
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=USER_SONG_CLIP_EDIT_UNSUPPORTED,
+            detail=(
+                USER_SONG_CLIP_EDIT_UNSUPPORTED
+                if _a_clip_stays(locked_job, locked_variant, body)
+                else USER_SONG_NEEDS_A_CLIP
+            ),
         )
     if is_empty_editor_variant(locked_variant) or (
         body.editor_state_version == 2

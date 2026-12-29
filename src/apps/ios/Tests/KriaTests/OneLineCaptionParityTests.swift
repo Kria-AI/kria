@@ -19,12 +19,16 @@ import KriaMediaEngine
 ///  (b) a piece is drawn on two rows, or below the chosen size although it fits;
 ///  (c) a piece starts or ends at another time than the saved video's, so captions jump on Save;
 ///  (d) a landscape or square canvas, or a dragged box, is fitted with the portrait centre box;
+///  (f) the captions of one sentence are drawn at another size than the saved video's (KRI-1955: one size per sentence, set by
+///      its longest word), in Sentence or in Word by Word; `sentence_layers` is what the server saves for this build.
+///  (g) captions of one font in two scripts are drawn in another face than the saved video's, and so at another size;
+///  (h) in Word by Word a word starts at another time than in the saved video, or shares the screen with another word.
 ///  (e) an edit opened from its render is not recognised as Talking, so its cues are not split at all (KRI-1844).
 @MainActor final class OneLineCaptionParityTests: XCTestCase {
     func testThePreviewShowsTheSavedVideosOneRowPieces() throws {
         try assertThePreviewShowsTheSavedVideosPieces { document, cues in
             let meta: [String: JSONValue] = [
-                "style": .string("sentence"), "font": .string(try XCTUnwrap(document["font_family"] as? String)),
+                "style": .string(document["caption_style"] as? String ?? "sentence"), "font": .string(try XCTUnwrap(document["font_family"] as? String)),
                 "size_px": .number(try XCTUnwrap(document["size_px"] as? Double)),
                 "appearance": .object(try Self.json([String: JSONValue].self, document["caption_editor_style"])),
             ]
@@ -39,7 +43,7 @@ import KriaMediaEngine
             let variant: [String: JSONValue] = [
                 "variant_id": .string("original_text"), "render_generation_id": .string("g1"), "render_status": .string("ready"),
                 "render_destination": .string("device"), "resolved_archetype": .string("subtitled"),
-                "voiceover_caption_style": .string("sentence"),
+                "voiceover_caption_style": .string(document["caption_style"] as? String ?? "sentence"),
                 "voiceover_caption_font": .string(try XCTUnwrap(document["font_family"] as? String)),
                 "caption_size_px": .number(try XCTUnwrap(document["size_px"] as? Double)),
                 "caption_editor_style": try Self.json(JSONValue.self, document["caption_editor_style"]),
@@ -65,20 +69,22 @@ import KriaMediaEngine
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Fixtures/KRI1778OneLineCaptions.json")
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        let documents = try XCTUnwrap(object["documents"] as? [[String: Any]])
-        XCTAssertGreaterThanOrEqual(documents.count, 8)
+        let documents = try XCTUnwrap(object["documents"] as? [[String: Any]]) + XCTUnwrap(object["sentence_documents"] as? [[String: Any]])
+        XCTAssertGreaterThanOrEqual(documents.count, 13)
         let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
         for document in documents {
             let name = try XCTUnwrap(document["name"] as? String)
             let canvas = try Self.json([String: Int].self, document["canvas"])
-            let size = try XCTUnwrap(document["size_px"] as? Double)
+            let wordByWord = document["caption_style"] as? String == "word"
             let cues = try XCTUnwrap(document["cues"] as? [[String: Any]]).enumerated().map { index, cue in
                 var raw: [String: JSONValue] = [:]
                 if let words = cue["words"] { raw["words"] = try Self.json(JSONValue.self, words) }
+                if let hidden = cue["hidden_spans"] { raw["hidden_spans"] = try Self.json(JSONValue.self, hidden) }
                 return EditorCaptionCue(id: "cue-\(index)", startS: try XCTUnwrap(cue["start_s"] as? Double),
                                         endS: try XCTUnwrap(cue["end_s"] as? Double), text: try XCTUnwrap(cue["text"] as? String), raw: raw)
             }
-            let duration = (cues.map(\.endS).max() ?? 0) + 1
+            // `duration_s`: a video that ends before its last caption line does.
+            let duration = try document["duration_s"].map { try XCTUnwrap($0 as? Double) } ?? (cues.map(\.endS).max() ?? 0) + 1
             var editorDocument = try make(document, cues)
             editorDocument.clips = [.init(id: "slot", clipIndex: 0, inS: 0, durationS: duration)]
             XCTAssertEqual(NativeEditorRenderCompiler.canvas(for: editorDocument),
@@ -93,18 +99,31 @@ import KriaMediaEngine
             }
             let preview = try compiler.compile(document: editorDocument, clips: [clip], items: items, sources: [0: source], deviceCaptions: true)
                 .recipe.textLayers.filter { $0.id.hasPrefix("caption-") }.sorted { $0.start < $1.start }
-            let saved = try XCTUnwrap(document["layers"] as? [[String: Any]])
+            let saved = try XCTUnwrap(document["sentence_layers"] as? [[String: Any]])
             XCTAssertEqual(preview.map { $0.runs.map(\.text).joined(separator: " ") }, saved.map { $0["text"] as? String ?? "" }, "\(name): pieces")
-            XCTAssertEqual(preview.map { $0.runs.first?.fontSize ?? 0 }, saved.map { $0["size_px"] as? Double ?? 0 }, "\(name): sizes")
             for (layer, row) in zip(preview, saved) {
+                // Highlighted rows hold one run per word in the preview; every other layer has the saved video's runs.
                 let label = "\(name) \(layer.id)"
-                XCTAssertEqual(Set(layer.runs.map(\.baselineY)).count, 1, "\(label): one row")
-                XCTAssertEqual(row["rows"] as? Int, 1, "\(label): one row in the saved video")
+                XCTAssertEqual(Set(layer.runs.map(\.fontSize)), Set(try XCTUnwrap(row["sizes_px"] as? [Double])), "\(label): sizes")
+                XCTAssertEqual(Set(layer.runs.map(\.fontAssetID)).sorted(), row["fonts"] as? [String], "\(label): face")
+                if wordByWord {
+                    // One word at a time: each run is one whole word, alone on its row while it is said.
+                    let words = try XCTUnwrap(row["words"] as? [[String: Any]], label)
+                    let karaoke = try XCTUnwrap(layer.karaoke, label)
+                    XCTAssertEqual(karaoke.singleWord, true, "\(label): one word at a time")
+                    XCTAssertEqual(karaoke.activeOnly, true, "\(label): only the spoken word")
+                    XCTAssertEqual(layer.runs.map(\.text), words.map { $0["text"] as? String }, "\(label): words")
+                    XCTAssertFalse(layer.runs.contains { $0.text.contains(where: \.isWhitespace) }, "\(label): one row per word")
+                    XCTAssertEqual(karaoke.starts.count, words.count, "\(label): word times")
+                    for (start, word) in zip(karaoke.starts, words) {
+                        XCTAssertEqual(layer.start + start, try XCTUnwrap(word["start_s"] as? Double), accuracy: 0.002, "\(label): \(word)")
+                    }
+                } else {
+                    XCTAssertEqual(Set(layer.runs.map(\.baselineY)).count, 1, "\(label): one row")
+                    XCTAssertEqual(row["rows"] as? Int, 1, "\(label): one row in the saved video")
+                }
                 XCTAssertEqual(layer.start, try XCTUnwrap(row["start_s"] as? Double), accuracy: 0.001, "\(label): start")
                 XCTAssertEqual(layer.end, try XCTUnwrap(row["end_s"] as? Double), accuracy: 0.001, "\(label): end")
-                if layer.runs.map(\.text).joined(separator: " ").contains(" ") {
-                    XCTAssertEqual(layer.runs.first?.fontSize, size, "\(label): a piece of several words keeps the chosen size")
-                }
             }
         }
     }
