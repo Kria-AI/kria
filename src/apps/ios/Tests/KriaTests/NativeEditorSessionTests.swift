@@ -4170,12 +4170,13 @@ final class NativeEditorSessionTests: XCTestCase {
     /// `photo`: the edit also shows a photo from Visuals, stored under this name; the Save's video shows `savedPhoto`.
     /// With none there, the photo is deleted before the Save.
     /// `sound`: the edit also plays a sound effect. `unreadableCard`: it also has a card whose file cannot be fetched (a
-    /// non-https link fails with no network).
+    /// non-https link fails with no network). `snapshots`: opened the way a tap opens it, for an account that keeps what an
+    /// open read on this phone, there.
     static func keepPreviewSession(keep: Bool, savedClip: String = "source", cards: [String] = [], photo: String? = nil, savedPhoto: String? = nil,
                                    sound: Bool = false, unreadableCard: Bool = false,
+                                   threadID: UUID = UUID(), jobID: UUID = UUID(), snapshots: EditorOpenSnapshots? = nil,
                                    previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render)
         async throws -> (session: NativeEditorSession, fake: EditorCommitSpy, published: [String: JSONValue]) {
-        let threadID = UUID(), jobID = UUID()
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
         var clips: [String: NativeTimelineSource] = [:]
         for (mediaID, name) in [("source", "montage"), ("other", "istanbul")] {
@@ -4205,19 +4206,9 @@ final class NativeEditorSessionTests: XCTestCase {
             visuals.append(CreationVisual(generatedScene: true, id: "scene-\(index)", kind: "video", status: "ready", sourceFilename: nil,
                 displayURL: remote, previewURL: nil, retryable: nil, sourceGeneration: "7", gcsPath: path, sourceURL: remote, durationS: 6))
         }
-        func photoURL(_ name: String) -> URL { URL(string: "https://storage.example/pool/\(name)")! }
         // Each photo is on this phone only for the version that first showed it.
         for (name, generation, color) in [(photo, "generation-1", UIColor.orange), (savedPhoto == photo ? nil : savedPhoto, "generation-2", .cyan)] {
-            guard let name else { continue }
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
-            try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 90, height: 160)).image { context in
-                color.setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 90, height: 160))
-            }.pngData()).write(to: file)
-            var image = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: photoURL(name),
-                response: URLResponse(url: photoURL(name), mimeType: "image/png", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
-            image.naturalSize = MediaSize(width: 90, height: 160)
-            try cache.store(image, for: .scoped("media:\(generation):\(name)"))
+            if let name { try await storeKeepPreviewPhoto(name, generation: generation, color: color, in: cache) }
         }
         let soundURL = try XCTUnwrap(URL(string: "https://storage.example/sound-effects/pop.wav"))
         if sound {
@@ -4233,11 +4224,7 @@ final class NativeEditorSessionTests: XCTestCase {
         }
         func cardAssets(_ mediaID: String, photo: String?) -> [NativeEditorAsset] {
             var assets = visuals.first?.sourceURL.map { [NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: mediaID, sourceURL: $0, preserveAlpha: nil)] } ?? []
-            if let photo {
-                // Signed anew for every read, as the server does.
-                let signed = photoURL(photo).appending(queryItems: [URLQueryItem(name: "X-Goog-Signature", value: UUID().uuidString)])
-                assets.append(NativeEditorAsset(id: "photo:photo", kind: "visual_block", mediaID: photo, sourceURL: signed, preserveAlpha: nil))
-            }
+            if let photo { assets.append(keepPreviewPhotoAsset(photo)) }
             if sound { assets.append(NativeEditorAsset(id: "pop", kind: "sound_effect", mediaID: "pop", sourceURL: soundURL, preserveAlpha: nil)) }
             if unreadableCard {
                 assets.append(NativeEditorAsset(id: "broken-card", kind: "media_overlay", mediaID: "broken-media",
@@ -4292,7 +4279,14 @@ final class NativeEditorSessionTests: XCTestCase {
             nativeAssets: cardAssets("card-media", photo: photo))
         if !visuals.isEmpty { fake.visualPool = visuals }
         let session = NativeEditorSession(previewFrameRenderer: previewFrameRenderer)
-        await session.load(api: fake, threadID: threadID)
+        if let snapshots {
+            fake.mediaLibraryOwner = "creator"
+            fake.cachedCreationCapabilities?.editorDiskFirstOpen = true
+            session.openSnapshots = snapshots
+            await openAsATapDoes(session, fake, threadID: threadID, jobID: jobID)
+        } else {
+            await session.load(api: fake, threadID: threadID)
+        }
         XCTAssertEqual(session.sourcePreviewState, .ready, "setup: the live preview is built")
 
         let deletesPhoto = photo != nil && savedPhoto == nil
@@ -4314,6 +4308,34 @@ final class NativeEditorSessionTests: XCTestCase {
         fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips[savedClip])], baseGeneration: "generation-2",
             nativeAssets: cardAssets("saved-media", photo: savedPhoto))
         return (session, fake, published)
+    }
+
+    private static func openAsATapDoes(_ session: NativeEditorSession, _ fake: EditorCommitSpy, threadID: UUID, jobID: UUID) async {
+        _ = await session.loadForEditorOpen(project: ProjectSummary(id: threadID, title: "Project", status: .ready, updatedAt: .now, posterURL: nil,
+            outputVariantID: "variant", runtimeVersion: 2, activeJobID: jobID, activePlanItemID: "item"),
+            libraryJobID: nil, api: fake, expectedLifetime: session.editorLifetimeID)
+    }
+
+    private static func keepPreviewPhotoURL(_ name: String) -> URL { URL(string: "https://storage.example/pool/\(name)")! }
+
+    /// Signed anew for every read, as the server does.
+    private static func keepPreviewPhotoAsset(_ name: String) -> NativeEditorAsset {
+        let signed = keepPreviewPhotoURL(name).appending(queryItems: [URLQueryItem(name: "X-Goog-Signature", value: UUID().uuidString)])
+        return NativeEditorAsset(id: "photo:photo", kind: "visual_block", mediaID: name, sourceURL: signed, preserveAlpha: nil)
+    }
+
+    /// The photo is on this phone for that version, as if the Editor had downloaded it.
+    private static func storeKeepPreviewPhoto(_ name: String, generation: String, color: UIColor, in cache: NativePreviewAssetCache) async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 90, height: 160)).image { context in
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 90, height: 160))
+        }.pngData()).write(to: file)
+        let url = keepPreviewPhotoURL(name)
+        var image = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: url,
+            response: URLResponse(url: url, mimeType: "image/png", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
+        image.naturalSize = MediaSize(width: 90, height: 160)
+        try cache.store(image, for: .scoped("media:\(generation):\(name)"))
     }
 
     /// 1, 2: the text-only Save leaves the player, its playback and the preview state alone, and builds nothing.
@@ -4395,6 +4417,11 @@ final class NativeEditorSessionTests: XCTestCase {
     // 4. The kept preview's photo and sound stay filed under the version before the Save, so the next open has to fetch
     //    them again, and with no connection opens without a preview.
     // 5. A rebuild that is needed begins with a frame that has no picture: `NativeEditorPreviewSwapPictureTests`, 11.
+    // Added after the review of #2973, written before their fix. While the kept version is being filed on the phone:
+    // 6. a second Save's video arrives. The first one's filing then ends last and puts its older version back: the Editor
+    //    takes the newest preview for another version's, and the next open starts with the older one;
+    // 7. another project is opened in the same session. The filing then writes this project's version into that one, and
+    //    looks for this project's photo among that one's.
 
     private func saveAndTakeItsVideo(_ session: NativeEditorSession, _ fake: EditorCommitSpy, _ published: [String: JSONValue],
                                  line: UInt = #line) async throws -> (builds: Int, samePlayer: Bool) {
@@ -4446,6 +4473,110 @@ final class NativeEditorSessionTests: XCTestCase {
             XCTAssertEqual(save.builds, test.builds, test.name)
             XCTAssertEqual(session.document.visualBlocks.count, test.savedPhoto == nil ? 0 : 1, test.name)
         }
+    }
+
+    /// The first Save's video has arrived and its version is being filed on the phone, held there until
+    /// `fake.resumeLastKnownCapabilities()`.
+    private func saveHeldWhileItIsFiled(_ snapshots: EditorOpenSnapshots, threadID: UUID, jobID: UUID) async throws
+        -> (session: NativeEditorSession, fake: EditorCommitSpy, published: [String: JSONValue]) {
+        let (session, fake, published) = try await Self.keepPreviewSession(keep: true, photo: "photo.png", savedPhoto: "photo.png",
+                                                                           threadID: threadID, jobID: jobID, snapshots: snapshots)
+        let opened = await snapshots.load(owner: "creator", jobID: jobID)
+        XCTAssertEqual(opened?.sourcePool.baseGeneration, "generation-1", "setup: this account keeps what an open read")
+        await session.save()
+        fake.suspendNextLastKnownCapabilities = true
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        let held = await waitUntil(timeout: .seconds(10)) { fake.lastKnownCapabilitiesIsSuspended }
+        XCTAssertTrue(held, "setup: the first Save's version is being filed")
+        return (session, fake, published)
+    }
+
+    /// 6
+    func testASecondSaveIsNotUndoneByTheFilingOfTheFirst() async throws {
+        for newPhoto in [false, true] {
+            let threadID = UUID(), jobID = UUID(), name = newPhoto ? "other.png" : "photo.png"
+            let what = newPhoto ? "the second Save shows another photo" : "the same photo"
+            let snapshots = EditorOpenSnapshots(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+            let phone = NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(threadID), jobID: jobID)
+            let (session, fake, published) = try await saveHeldWhileItIsFiled(snapshots, threadID: threadID, jobID: jobID)
+            let player = try XCTUnwrap(session.player), builds = session.sourcePreviewBuildCountForTesting
+
+            session.updateTextContent(id: Self.keepTextID, content: "LISBON LATER")
+            fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-3",
+                sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+                revisionNumber: 3, revisionHash: "h3", expectedDuration: nil)
+            await session.save()
+            var later = published
+            later["render_generation_id"] = .string("generation-3")
+            later["text_elements"] = .array(session.document.textElements.map { .object($0.raw.merging(["text": .string("LISBON LATER")]) { $1 }) })
+            if newPhoto {
+                try await Self.storeKeepPreviewPhoto(name, generation: "generation-3", color: .cyan, in: phone)
+                var block = try XCTUnwrap(published["visual_blocks"]?.arrayValue?.first?.objectValue)
+                block["src_gcs_path"] = .string("pool/\(name)")
+                later["visual_blocks"] = .array([.object(block)])
+            }
+            fake.authoritativeVariant = later
+            let pool = try XCTUnwrap(fake.sourcePoolResult)
+            fake.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "generation-3", nativeAssets: [Self.keepPreviewPhotoAsset(name)])
+            XCTAssertTrue(session.applyPreviewVariant(later, generation: "generation-3"), what)
+            var newest: EditorOpenSnapshot?
+            for _ in 0..<500 where newest?.sourcePool.baseGeneration != "generation-3" {
+                try await Task.sleep(for: .milliseconds(20))
+                newest = await snapshots.load(owner: "creator", jobID: jobID)
+            }
+            XCTAssertEqual(newest?.sourcePool.baseGeneration, "generation-3", "setup: the second Save's version is filed. \(what)")
+
+            fake.resumeLastKnownCapabilities()
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(session.sourcePreviewGenerationForTesting, "generation-3", what)
+            XCTAssertEqual(session.sourcePreviewState, .ready, what)
+            XCTAssertEqual(session.sourcePreviewBuildCountForTesting - builds, newPhoto ? 1 : 0, what)
+            XCTAssertEqual(session.player === player, !newPhoto, what)
+            XCTAssertEqual(session.document.textElements.map(\.text), ["LISBON LATER"], what)
+            let shown = try XCTUnwrap(phone.load("media:generation-3:\(name)"), "the photo is on this phone for the newest version. \(what)")
+            let files = session.displayedSourcePreviewRecipe?.assets.compactMap(\.fingerprint?.hex) ?? []
+            XCTAssertTrue(files.contains(shown.fingerprint?.hex ?? "none"), "the preview shows the newest photo. \(what): \(files)")
+            newest = await snapshots.load(owner: "creator", jobID: jobID)
+            XCTAssertEqual(newest?.sourcePool.baseGeneration, "generation-3", "the next open starts with the newest version. \(what)")
+            XCTAssertEqual(newest?.sourcePool.nativeAssets.map(\.mediaID), [name], what)
+        }
+    }
+
+    /// 7
+    func testOpeningAnotherProjectWhileASaveIsFiledKeepsTheTwoApart() async throws {
+        let threadID = UUID(), jobID = UUID(), otherThread = UUID(), otherJob = UUID()
+        let snapshots = EditorOpenSnapshots(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+        func phone(_ job: UUID) -> NativePreviewAssetCache { NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(threadID), jobID: job) }
+        let (_, other, _) = try await Self.keepPreviewSession(keep: true, photo: "theirs.png", savedPhoto: "theirs.png",
+                                                              threadID: otherThread, jobID: otherJob, snapshots: snapshots)
+        other.authoritativeVariant?["render_generation_id"] = .string("their-generation")
+        let pool = try XCTUnwrap(other.sourcePoolResult)
+        other.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "their-generation", nativeAssets: pool.nativeAssets)
+        await snapshots.remove(owner: "creator", jobID: otherJob)
+        try await Self.storeKeepPreviewPhoto("theirs.png", generation: "their-generation", color: .green, in: phone(otherJob))
+
+        let (session, fake, _) = try await saveHeldWhileItIsFiled(snapshots, threadID: threadID, jobID: jobID)
+        await Self.openAsATapDoes(session, other, threadID: otherThread, jobID: otherJob)
+        XCTAssertEqual(session.sourcePreviewState, .ready, "setup: the other project is open")
+        let player = session.player, builds = session.sourcePreviewBuildCountForTesting
+        fake.resumeLastKnownCapabilities()
+        try await Task.sleep(for: .milliseconds(300))
+
+        XCTAssertEqual(session.sourcePreviewGenerationForTesting, "their-generation", "the other project's preview is still its own")
+        XCTAssertTrue(session.player === player)
+        XCTAssertEqual(session.sourcePreviewBuildCountForTesting, builds)
+        let theirs = try XCTUnwrap(phone(otherJob).load("media:their-generation:theirs.png"))
+        let files = session.displayedSourcePreviewRecipe?.assets.compactMap(\.fingerprint?.hex) ?? []
+        XCTAssertTrue(files.contains(theirs.fingerprint?.hex ?? "none"), "it shows its own photo: \(files)")
+        XCTAssertNotNil(phone(jobID).load("media:generation-2:photo.png"), "the saved version has its photo")
+        for generation in ["generation-2", "their-generation"] {
+            XCTAssertNil(phone(otherJob).load("media:\(generation):photo.png"), "none of it is among the other project's files")
+        }
+        let mine = await snapshots.load(owner: "creator", jobID: jobID), opened = await snapshots.load(owner: "creator", jobID: otherJob)
+        XCTAssertEqual(mine?.sourcePool.baseGeneration, "generation-2")
+        XCTAssertEqual(mine?.sourcePool.nativeAssets.map(\.mediaID), ["photo.png"])
+        XCTAssertEqual(opened?.sourcePool.baseGeneration, "their-generation")
+        XCTAssertEqual(opened?.sourcePool.nativeAssets.map(\.mediaID), ["theirs.png"])
     }
 
     // MARK: KRI-1849 — a Save that rebuilds the preview holds its last frame
@@ -12779,7 +12910,18 @@ final class EditorCommitSpy: KriaAPIClient {
     func resumeCachedCapabilities() { cachedCapabilitiesContinuation?.resume(); cachedCapabilitiesContinuation = nil }
     /// The account's saved capabilities (`AccountSnapshots`), answered when this launch has not read any yet.
     var savedCreationCapabilities: CreationCapabilities?
-    func lastKnownCreationCapabilities() async -> CreationCapabilities? { cachedCreationCapabilities ?? savedCreationCapabilities }
+    var suspendNextLastKnownCapabilities = false
+    private(set) var lastKnownCapabilitiesIsSuspended = false
+    private var lastKnownCapabilitiesContinuation: CheckedContinuation<Void, Never>?
+    func resumeLastKnownCapabilities() { lastKnownCapabilitiesContinuation?.resume(); lastKnownCapabilitiesContinuation = nil }
+    func lastKnownCreationCapabilities() async -> CreationCapabilities? {
+        if suspendNextLastKnownCapabilities {
+            suspendNextLastKnownCapabilities = false
+            await withCheckedContinuation { lastKnownCapabilitiesContinuation = $0; lastKnownCapabilitiesIsSuspended = true }
+            lastKnownCapabilitiesIsSuspended = false
+        }
+        return cachedCreationCapabilities ?? savedCreationCapabilities
+    }
     func recentCreationCapabilities(maxAge: TimeInterval) async -> CreationCapabilities? {
         if suspendNextCachedCapabilities {
             suspendNextCachedCapabilities = false

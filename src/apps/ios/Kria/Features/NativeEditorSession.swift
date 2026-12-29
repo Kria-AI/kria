@@ -814,6 +814,9 @@ enum EditorOpenIntent { case warm, open }
         // A recipe read for another generation (a Save's pool, the recipe from before it) is not this snapshot's.
         if let deviceRender, deviceRender.publishedGeneration != generation { return }
         let capabilities = await api.lastKnownCreationCapabilities() ?? carried
+        // A newer version of this edit was taken over during that wait, and it keeps its own. Another project's edit is
+        // kept apart from this one, so this one is still worth keeping.
+        guard self.jobID != jobID || variantBaseline(previewVariant) == generation else { return }
         await openSnapshots.save(EditorOpenSnapshot(jobID: jobID, threadID: threadID, planItemID: itemID, variantID: variantKey,
             runtimeVersion: runtimeVersion, variant: variant, sourcePool: pool, capabilities: capabilities,
             deviceRender: deviceRender), owner: owner)
@@ -1377,6 +1380,7 @@ enum EditorOpenIntent { case warm, open }
     var previewPreparationID: Int? { sourcePreviewState == .preparing ? sourcePreviewSequence : nil }
     #if DEBUG
     private(set) var sourcePreviewBuildCountForTesting = 0
+    var sourcePreviewGenerationForTesting: String? { sourcePreviewGeneration }
     #endif
     /// The last `sourcePreviewSequence` a `rebuildSourcePreview` attempt
     /// actually settled (success or failure) — never a superseded/cancelled
@@ -5862,13 +5866,18 @@ enum EditorOpenIntent { case warm, open }
             guard let self, !Task.isCancelled, self.editorOperationIdentity == identity,
                   self.document.revision.baseGeneration == generation, self.sourcePreviewGeneration != generation else { return }
             if let saved, saved.baseGeneration == generation, self.saveRebaseKeepsPreview(saved: saved) {
+                // All of the session's own state changes before the first wait: during a wait a newer Save or another
+                // project may take the session over, and this version is then no longer the one it shows.
+                let built = self.sourcePreviewGeneration
                 self.installSourcePool(saved, cards: savedCards)
                 self.originalsRecoveryPool = saved
-                await self.rememberOpenSnapshot(pool: saved)
-                let built = self.sourcePreviewGeneration
                 self.sourcePreviewGeneration = generation
                 self.serverBaseline = (self.cleanDocument, self.cleanDocument)
+                // Asked for in the same step, so it is about this project's files, and a newer Save's filing, which goes on
+                // from this version, comes after it.
                 if let built { await self.sourceResolver?.fileAssets(saved.nativeAssets, of: built, alsoUnder: generation) }
+                guard !Task.isCancelled, self.editorOperationIdentity == identity, self.sourcePreviewGeneration == generation else { return }
+                await self.rememberOpenSnapshot(pool: saved)
                 return
             }
             self.retainAdmittedPreview()
