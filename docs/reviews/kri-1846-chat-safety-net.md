@@ -82,13 +82,15 @@ server). `ChatRowLossFixture` takes the rows away; it exists in debug builds onl
 
 ## Results
 
-iPhone 17 simulator, iOS 26.5. The passes are on `5c0b33dee`, the reds on earlier heads of this change:
+iPhone 17 simulator, iOS 26.5. The passes are on `5c0b33dee` where nothing else is said, the reds on earlier heads of this change:
 
 | | Result |
 |---|---|
 | `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests`, `SongRangeQuestionTests` | 110 run, all pass. `VisualAskTests` of main's new picture-change card: 11 of 11 |
 | `ChatBlankViewportUITests` (16), `ChatCardDraftUITests` (13), 2 of `SceneChatUITests` | 31 of 31 pass |
 | The touched cards' own tests: a box around an object, order of moments, facts, part of a song, looks, speech clean-up | 29 of 29 pass, and 3 of 3 of the picture-change card (it keeps no unsent input of its own) |
+| On the code merged with #2696 (`ac702dd83`), whose new scene field takes the keyboard itself: `ChatSafetyNetTests`, `ChatBlankViewportTests`, main's `SceneTextFontTests` and `SceneTextLimitTests`; `ChatCardDraftUITests` (13) and 7 of `SceneChatUITests` | 53 of 53 and 20 of 20 pass |
+| Red on that code: the new scene field does not ask whether the safety net drew it again (FM32) | `testAListBuiltAgainLeavesTheKeyboardWhereItIs` fails: "Keep" stays in the composer, " going" does not reach it |
 | Red: the way back as it was on `9787fc40f` (FM49) | `testAReaderAnywhereInALongChatIsBroughtBack` fails for 2 of its places: the reader is left at the chat's end |
 | Red: the parts of a row are not told apart | `testAReaderGoesBackToTheSamePartOfARow` fails, off by 81 and 101 pt. The screen test `testAReaderAtTheThoughtsUnderAMessageStaysThere` passes also without it, so the unit test is the proof |
 | Red: before what the last whole review asked for | `testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen`, `testASwipeRightAfterTheSwallowedJumpIsNotUndone` and `testTheReasonForARefusalAfterTheNewListIsShown` fail |
