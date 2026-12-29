@@ -953,12 +953,16 @@ def load_durations():
     return durations
 
 
-def weights(tests, durations=None):
-    """Recorded seconds per test; tests without a recorded duration weigh the median."""
+def weights(tests, durations=None, *, conservative=False):
+    """Use the median for planning and the hosted time bound for dedicated PR legs."""
     if durations is None:
         durations = load_durations()
     known = sorted(float(value) for value in durations.values())
-    default = known[len(known) // 2] if known else 30.0
+    if known:
+        index = int(0.95 * (len(known) - 1)) if conservative else len(known) // 2
+        default = known[index]
+    else:
+        default = 30.0
     return {test: float(durations.get(test, default)) for test in tests}
 
 
@@ -990,7 +994,10 @@ def shard_tests(tests, spec, durations=None, overhead=UNIT_OVERHEAD_SECONDS):
     evenly. An empty part is an error: it would verify vacuously.
     """
     index, count = parse_shard(spec)
-    weight = weights(tests, durations)
+    # Allocate unmeasured tests at the same 95th percentile the job bound
+    # assumes. Otherwise a leg with more new tests can run out of time even
+    # when the median estimates are equal. Keep the shard count unchanged.
+    weight = weights(tests, durations, conservative=not overhead and count > 1)
     loads, members = [0.0] * count, [[] for _ in range(count)]
     # `overhead` is the unit suite shard 1 also runs. Small focused selections
     # keep their old partition: it would otherwise consume their UI budget.
