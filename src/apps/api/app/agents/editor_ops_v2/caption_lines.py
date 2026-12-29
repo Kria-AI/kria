@@ -175,6 +175,8 @@ def guard_caption_move(state: Any, *, asked: float) -> float:
         **(working if isinstance(working, dict) else {}),
     }
     current = _first_number(
+        # This message's own look height is never older than its lane-wide one (KRI-1942).
+        working.get("position_y_frac") if isinstance(working, dict) else None,
         state.caption_patch.get("y_frac"),
         effective.get("position_y_frac"),
         look.position_y_frac,
@@ -337,13 +339,17 @@ def _coerce(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None
 
 
 def _op_patch_caption_line(state: Any, op: dict[str, Any]) -> None:
-    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+    from app.services.kria_editor_ops import (  # noqa: PLC0415
+        STAGED_CAPTION_LOOK_KEY,
+        KriaEditorOpError,
+    )
 
     values = {key: op[key] for key in BOUNDS if key in op}
     if STEP_KEY not in op and not values:
         raise KriaEditorOpError("Set a caption size or place")
-    # The Save merges `appearance` key by key over the stored style, so only touched keys go.
-    working = state.caption_patch.get("appearance")
+    # The Save merges `appearance` key by key over the stored style, so only touched keys go:
+    # this message's and the unsaved draft's, which this look replaces whole (KRI-1942).
+    working = state.caption_patch.get("appearance") or state.variant.get(STAGED_CAPTION_LOOK_KEY)
     appearance = copy.deepcopy(working) if isinstance(working, dict) else {}
     effective = {**current_appearance(state.variant), **appearance}
     overrides = {
@@ -353,6 +359,9 @@ def _op_patch_caption_line(state: Any, op: dict[str, Any]) -> None:
     }
     own_y = overrides.get(str(op.get("cue_id")), {}).get("position_y_frac")
     shared_y = effective.get("position_y_frac")
+    if not appearance.get("position_y_frac") and state.caption_patch.get("y_frac") is not None:
+        # A lane-wide move earlier in this message is newer than a saved look's height.
+        shared_y = state.caption_patch["y_frac"]
     before_y = float(
         own_y
         if _is_number(own_y) and not op.get("all")

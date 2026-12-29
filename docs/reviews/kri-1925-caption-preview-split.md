@@ -91,7 +91,7 @@ win.
     `prepare_editor_commit` is answered as `reopened`; the captions are drawn at 0.6 and 0.5, for a guided video in the
     render's text rows and for a Talking video in the phone recipe.
   - `test_an_explicit_look_height_beats_the_lane_wide_one`: a Save whose two heights differ (0.6 lane-wide, 0.5 explicit) is
-    drawn at 0.5. The iPhone never sends this: it puts the look's height in `y_frac` too before it saves.
+    drawn at 0.5. The iPhone sends this after the creator places every caption by hand.
 
 The server tests were tried against broken code, each time restored after:
 
