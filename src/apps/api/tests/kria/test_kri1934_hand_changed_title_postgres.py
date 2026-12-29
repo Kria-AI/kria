@@ -51,6 +51,8 @@ H25 A later request that only mentions the title, or asks to keep it, remake, re
     deletion, "no title" brings the deleted title back.
 H26 On a Talking video, deleting the last line of a two-line title is missed, because
     Talking keeps no drawn copy and the remaining words look like a shortened title.
+H27 An extractor that repeats the old title literal on an unrelated request is taken
+    for a request to restore those words, so a remake or a title add plans them again.
 
 The only fakes are the models (the brief extractor, the copilot's JSON through its real parser, the
 Main Creator's answer through its real one) and the render. `_by_hand` runs the Save's own
@@ -902,7 +904,6 @@ async def test_a_later_restore_request_wins_without_quoting_the_old_words(
                 "operation": "add",
                 "kind": "text",
                 "scope": "title",
-                "literal": WAS,
                 "description": message,
             }
         ],
@@ -982,6 +983,42 @@ async def test_an_unrelated_request_keeps_the_title_she_changed_by_hand(
     """H25: naming the title, or asking to remake, is not a request for the old words."""
     project.save(_retitled(project.rows(), NOW))
     reply = await project.remake(message, title=WAS)
+    assert project.planned_title == NOW, reply.content
+    assert WAS not in reply.content, reply.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "updates",
+    [
+        [
+            {
+                "operation": "change",
+                "target_requirement_id": "r1",
+                "literal": WAS,
+                "description": "Make the title blue again",
+            }
+        ],
+        [
+            {
+                "operation": "add",
+                "kind": "text",
+                "scope": "title",
+                "literal": WAS,
+                "description": "Make the title blue again",
+            }
+        ],
+    ],
+    ids=["rebuild_change_repeats_old_literal", "add_repeats_old_literal"],
+)
+async def test_a_repeated_old_literal_on_an_unrelated_request_keeps_her_title(
+    project: Project, updates: list[dict[str, Any]]
+) -> None:
+    """H27: a leftover old literal is the earlier requirement, not a request to restore it."""
+    project.save(_retitled(project.rows(), NOW))
+    reply = await project.remake(
+        "Make the title blue again", title=WAS, fresh=False, updates=updates
+    )
     assert project.planned_title == NOW, reply.content
     assert WAS not in reply.content, reply.content
 

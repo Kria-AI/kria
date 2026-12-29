@@ -92,7 +92,8 @@ class HandTitle:
 
     def settled(self, text: str | None, *, said: str) -> str | None:
         """The title a plan that wrote ``text`` gets. Words she says in this message always win.
-        A later request whose brief update changes the title is newer and wins too."""
+        A later request whose brief update asks for other title words, or for a title again
+        without restating the words her change replaced, is newer and wins too."""
         if not text or _says(said, text) or not self.replaces(text):
             return text
         if _title_changed_this_turn(text, self):
@@ -120,8 +121,8 @@ class HandTitle:
 
 # The title of the turn being planned; ``None`` whenever nothing was ever changed by hand.
 turn_title: ContextVar[HandTitle | None] = ContextVar("kria_hand_title", default=None)
-# This turn's brief updates, before her words are written back into them, and whether the
-# extractor typed the turn as a rebuild. The message text is not read for a title change.
+# This turn's brief updates, before her words are written back into them. The message text
+# is not read for a title change.
 turn_title_updates: ContextVar[tuple[BriefUpdate, ...]] = ContextVar(
     "kria_hand_title_updates", default=()
 )
@@ -151,18 +152,31 @@ def _is_title_update(update: BriefUpdate) -> bool:
     )
 
 
+def _repeats_replaced_words(literal: str | None, title: HandTitle) -> bool:
+    """The update only restates words her change replaced. That is the earlier requirement,
+    not a request to restore them: ``literal`` is only text the creator wrote out."""
+    if not literal:
+        return False
+    if title.now and _key(literal) == _key(title.now):
+        return False
+    return title.replaces(literal)
+
+
 def _title_changed_this_turn(text: str, title: HandTitle) -> bool:
-    """This turn's brief update asks for these title words, or for a title again."""
-    rebuild = turn_title_rebuild.get()
+    """This turn's brief update asks for these title words, or for a title again.
+
+    A restore that does not quote the old words is a title add whose literal is empty.
+    An add or change that merely repeats those old words is not that request.
+    """
     for update in turn_title_updates.get():
-        if not _is_title_update(update):
+        if not _is_title_update(update) or _repeats_replaced_words(update.literal, title):
             continue
         if update.operation == "add":
-            if title.now is None:
+            if title.now is None or not update.literal:
                 return True
-            if update.literal and _key(update.literal) == _key(text):
+            if _key(update.literal) == _key(text):
                 return True
-        elif rebuild and update.literal and _key(update.literal) == _key(text):
+        elif update.literal and _key(update.literal) == _key(text):
             return True
     return False
 
