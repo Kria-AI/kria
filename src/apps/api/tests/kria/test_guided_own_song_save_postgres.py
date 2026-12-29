@@ -10,16 +10,33 @@ What can go wrong, each a test below:
  3. The next Save, made from what the editor reopened, fails or loses the edit before it.
  4. A Save that leaves the clips alone pins a draft without them.
  5. Her song is lost from the video.
- 6. A deleted clip, which this kind of edit refuses, crashes the Save or changes what was saved.
+ 6. Deleting every clip crashes the Save or changes what was saved. It is refused.
  7. The other edit a Save keeps guided, one with a narration, pins a draft without its clips.
+ 8. A removed clip is refused, or treated differently depending on how the Save says it (KRI-1933):
+    the Delete button names a deletion, a chat edit only marks the row removed, an Undo leaves the
+    row out.
+ 9. Her song moves, changes level or outlives the shorter video when a clip goes.
+10. A removed clip comes back with the next Save.
+11. A deletion that names a clip the video does not hold removes something, or saves the rest.
+12. Every saved clip is deleted but a new one stays (half of a split clip), and the Save is refused
+    as if the video were empty.
+13. What the same Save resets on another clip (speed, crop, tilt, dim) is lost or refused, because
+    a clip was deleted.
+14. An added picture stays at its old time, or the Save is refused, when a clip and a text go
+    together. The phone re-times the text itself and leaves the pictures it didn't touch out.
+15. The same, when the deleted text is linked to a picture that stays, or another picture is
+    deleted: the server then has to fill the pictures in. Or a text still linked to the picture
+    gets the Save refused, because the picture is looked for at its old time.
 """
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.orm.attributes import flag_modified
@@ -27,11 +44,13 @@ from sqlalchemy.orm.attributes import flag_modified
 from app import storage
 from app.config import settings
 from app.database import sync_session
-from app.models import Job, PlanItem
+from app.models import Job, PlanItem, PlanItemAsset
 from app.routes import generative_jobs as gj
 from app.routes.generative_jobs import TimelineSlotEdit
+from app.schemas.guided_edit_revision import normalize_guided_editor_revision
 from app.services import editor_empty_drafts
 from app.services.device_render import device_status
+from app.services.phone_sources import PHONE_VISUALS_FIELD, PhoneVisualBinding
 from tests.kria import cutaway_chain
 from tests.kria import effect_group_chain as phone
 from tests.routes import test_editor_commit as editor_commit
@@ -58,9 +77,10 @@ def own_song_world(
     song_start: float = 0.0,
     durations: tuple[float, ...] = DURATIONS,
     broll: tuple[int, ...] = (),
+    **cuts: Any,
 ) -> Iterator[Any]:
     """A Montage with her own song, saved from the phone; ``song_mode="lipsync"`` pins each clip
-    as a take filmed to the song."""
+    as a take filmed to the song. ``cuts`` goes to the plan builder (``montage._montage``)."""
     built = cutaway_chain.start(monkeypatch, keep=None)
     for name in (
         "phone_rendering_enabled",
@@ -95,6 +115,7 @@ def own_song_world(
         song_start=song_start,
         song_mode=song_mode,
         broll=broll,
+        **cuts,
     )
     with sync_session() as db:
         job = db.get(Job, built.edit.job_id)
@@ -238,18 +259,46 @@ def test_4_a_save_that_leaves_the_clips_alone_keeps_them(world):
     check(world, rows)
 
 
-def test_6_a_deleted_clip_is_refused_and_nothing_changes(world):
-    """The phone names the clip and sends its tombstone; the song cannot follow it yet."""
+def named_deletion(rows: list[dict[str, Any]], drop: list[int]) -> dict[str, Any]:
+    """The Delete button: a tombstone and a deletion for each clip the server knew."""
+    return {
+        **marked_removed(rows, drop),
+        "deletions": [{"kind": "clip", "id": rows[i]["slot_id"]} for i in drop],
+    }
+
+
+def marked_removed(rows: list[dict[str, Any]], drop: list[int]) -> dict[str, Any]:
+    """What the phone sends for a clip a chat edit removed: its tombstone, and no deletion."""
+    gone = [{**rows[i], "removed": True} for i in drop]
+    return {"timeline_slots": [*without(rows, drop), *gone]}
+
+
+def left_out(rows: list[dict[str, Any]], drop: list[int]) -> dict[str, Any]:
+    return {"timeline_slots": without(rows, drop)}
+
+
+def without(rows: list[dict[str, Any]], drop: list[int]) -> list[dict[str, Any]]:
+    return [row for i, row in enumerate(rows) if i not in drop]
+
+
+def song_in_the_video(world: Any) -> tuple[float, float, float, float]:
+    """Where her song starts in the video and in the file, how long it plays, how loud."""
+    with sync_session() as db:
+        recipe = device_status(db.get(Job, world.edit.job_id), montage.VARIANT).request.recipe
+    [song] = [track for track in recipe.tracks if track.kind == "audio"]
+    [clip] = song.clips
+    return clip.timeline_start, clip.source_start, clip.source_duration, clip.volume
+
+
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+def test_6_deleting_every_clip_is_refused_and_nothing_changes(world, say):
     rows = reordered(opened(world))
     assert send(world, timeline_slots=rows).status_code == 200
     before = (phone.variant(world), phone.read(world))
-    gone, *left = opened(world)
-    answer = send(
-        world,
-        timeline_slots=[*left, {**gone, "removed": True}],
-        deletions=[{"kind": "clip", "id": gone["slot_id"]}],
-    )
-    assert answer.status_code == 422 and "your own song" in answer.json()["detail"]
+    answer = send(world, **say(opened(world), [0, 1, 2]))
+    assert answer.status_code == 422, answer.text
+    if say is named_deletion:
+        assert "needs at least one clip" in answer.json()["detail"]
     assert (phone.variant(world), phone.read(world)) == before
     check(world, rows)
 
@@ -296,3 +345,336 @@ async def test_7_a_narrated_guided_edit_pins_its_clips_too(monkeypatch):
     )
     [pinned] = stored
     assert (named(pinned), picture(pinned)) == (named(rows), picture(rows))
+
+
+@pytest.mark.parametrize("drop", [[0], [1], [2], [0, 2]], ids=["first", "middle", "last", "two"])
+@pytest.mark.parametrize("say", [named_deletion, marked_removed, left_out])
+def test_8_9_a_removed_clip_goes_and_her_song_stays(world, say, drop):
+    rows = opened(world)
+    song, (at, start, _, volume) = status(world)["user_song"], song_in_the_video(world)
+    answer = send(world, **say(rows, drop))
+    assert answer.status_code == 200, answer.text
+    kept = without(rows, drop)
+    check(world, kept)
+    length = sum(duration for _, _, duration in picture(kept))
+    assert song_in_the_video(world) == (at, start, pytest.approx(length, abs=0.002), volume)
+    end = pytest.approx(song["window_start_s"] + length, abs=0.002)
+    assert status(world)["user_song"] == {**song, "window_end_s": end}
+
+
+def test_10_the_next_save_builds_on_the_deletion(world):
+    rows = opened(world)
+    assert send(world, **named_deletion(rows, [1])).status_code == 200
+    assert send(world, text_elements=[]).status_code == 200
+    check(world, without(rows, [1]))
+    swapped = opened(world)[::-1]
+    assert send(world, timeline_slots=swapped).status_code == 200
+    answer = send(world, **named_deletion(opened(world), [0]))
+    assert answer.status_code == 200, answer.text
+    check(world, swapped[1:])
+
+
+def test_11_a_deletion_of_a_clip_the_video_does_not_hold_is_refused(world):
+    rows = opened(world)
+    before = (phone.variant(world), phone.read(world))
+    save = named_deletion(rows, [0])
+    save["deletions"].append({"kind": "clip", "id": "cut-unknown"})
+    answer = send(world, **save)
+    assert (answer.status_code, answer.json()["detail"]) == (409, "deletion_target_stale")
+    assert (phone.variant(world), phone.read(world)) == before
+
+
+def test_12_the_new_half_of_the_only_clip_can_stay(world):
+    assert send(world, **left_out(opened(world), [1, 2])).status_code == 200
+    rows = split(opened(world))
+    answer = send(world, **named_deletion(rows, [0]))
+    assert answer.status_code == 200, answer.text
+    check(world, rows[1:])
+
+
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+def test_13_a_speed_reset_with_the_deletion_stays_reset(world, monkeypatch, say):
+    """The phone resets a speed with an explicit null; leaving the key out keeps the saved one."""
+    verified = [*settings.phone_render_verified_features, "variableSpeed"]
+    monkeypatch.setattr(settings, "phone_render_verified_features", verified)
+    first, second, third = opened(world)
+    length = second["duration_s"]
+    end = second["in_s"] + length
+    fast = {**second, "playback_rate": 2.0, "source_end_s": end, "duration_s": length / 2}
+    answer = send(world, timeline_slots=[first, fast, third])
+    assert answer.status_code == 200, answer.text
+    first, second, third = opened(world)
+    assert second["playback_rate"] == 2.0
+    reset = {**second, "playback_rate": None, "source_end_s": end, "duration_s": length}
+    answer = send(world, **say([first, reset, third], [0]))
+    assert answer.status_code == 200, answer.text
+    check(world, [reset, third])
+    assert opened(world)[0].get("playback_rate", 1.0) == 1.0
+
+
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("tilt", {"rotation_deg": 15.0, "backdrop": {"kind": "blur"}}), ("dim", 0.4)],
+    ids=["tilt", "dim"],
+)
+def test_13_a_tilt_or_dim_reset_with_the_deletion_stays_reset(
+    world, monkeypatch, field, value, say
+):
+    monkeypatch.setattr(settings, "media_tilt_enabled", True)
+    monkeypatch.setattr(settings, "clip_dim_enabled", True)
+    verified = [*settings.phone_render_verified_features, "clipTilt", "clipDim"]
+    monkeypatch.setattr(settings, "phone_render_verified_features", verified)
+    first, second, third = opened(world)
+    answer = send(world, timeline_slots=[first, {**second, field: value}, third])
+    assert answer.status_code == 200, answer.text
+    first, second, third = opened(world)
+    assert second[field] == value
+    answer = send(world, **say([first, {**second, field: None}, third], [0]))
+    assert answer.status_code == 200, answer.text
+    left = [row for row in opened(world) if not row.get("removed")]
+    assert [row.get(field) for row in left] == [None, None]
+
+
+def test_13_a_crop_reset_with_the_deletion_stays_reset(world, monkeypatch):
+    """No phone video takes a crop yet, so this stops before the render: the clips to write."""
+    crop = {"x": 0.1, "y": 0.1, "width": 0.5, "height": 0.5}
+    first, second, third = opened(world)
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id)
+        saved = copy.deepcopy(gj._guided_v2_revision(job, phone.variant(world)))
+        saved["segments"][1]["source_crop"] = crop
+        monkeypatch.setattr(gj, "_guided_v2_revision", lambda *_args, **_options: saved)
+
+        def written(row: dict[str, Any]) -> list[Any]:
+            body = gj.EditorCommitRequest(
+                base_generation=gj.variant_render_baseline(phone.variant(world)),
+                editor_state_version=2,
+                **named_deletion([first, row, third], [0]),
+            )
+            body = gj.normalize_editor_deletion_request(job, montage.VARIANT, body)
+            edit = gj.TimelineEditRequest(
+                slots=body.timeline_slots,
+                revision_number=saved["revision_number"],
+                base_generation=body.base_generation,
+            )
+            after = gj._guided_v2_revision_for_write(job, phone.variant(world), edit)
+            return [segment.get("source_crop") for segment in after["segments"]]
+
+        assert written(second) == [crop, None]
+        assert written({**second, "source_crop": None}) == [None, None]
+
+
+def song_place(world: Any) -> tuple[float, float, float]:
+    """Where her song starts, in the video and in the file, and how loud it is."""
+    start, source_start, _length, level = song_in_the_video(world)
+    return start, source_start, level
+
+
+def add_photo(
+    world: Any, start_s: float, end_s: float, *, texts: Any = None, others: Any = ()
+) -> None:
+    """A photo from Visuals over the video, placed by a Save of its own."""
+    asset_id = uuid4()
+    path = f"users/{world.edit.user_id}/plan/{world.edit.item_id}/pool/{asset_id}.jpg"
+    binding = PhoneVisualBinding(
+        media_id=str(asset_id),
+        gcs_path=path,
+        generation="77",
+        sha256="a" * 64,
+        byte_count=1000,
+        kind="image",
+        width=1080,
+        height=1920,
+    )
+    with sync_session() as db:
+        db.add(
+            PlanItemAsset(
+                id=asset_id,
+                user_id=world.edit.user_id,
+                plan_item_id=world.edit.item_id,
+                gcs_path=path,
+                gcs_generation="77",
+                kind="image",
+                status="ready",
+                media_status="ready",
+            )
+        )
+        job = db.get(Job, world.edit.job_id, with_for_update=True)
+        job.assembly_plan = {
+            **job.assembly_plan,
+            PHONE_VISUALS_FIELD: [binding.model_dump(mode="json")],
+        }
+        db.commit()
+    block = {
+        "id": "photo",
+        "kind": "media",
+        "start_s": start_s,
+        "end_s": end_s,
+        "asset_id": str(asset_id),
+        "src_gcs_path": path,
+        "media_kind": "image",
+        "display_mode": "fullscreen",
+    }
+    title = {
+        "id": "note",
+        "text": "hello",
+        "role": "generative_intro",
+        "start_s": 9.0,
+        "end_s": 10.0,
+    }
+    more = [{**block, **other} for other in others]
+    answer = send(world, visual_blocks=[block, *more], text_elements=texts or [title])
+    assert answer.status_code == 200, answer.text
+
+
+def photo(world: Any) -> list[tuple[float, float]]:
+    """When the photo shows, after checking that the draft, the editor and the video agree."""
+    held = [
+        (round(row["start_s"], 2), round(row["end_s"], 2))
+        for row in phone.sections(world).get("visual_blocks") or []
+    ]
+    shown = [
+        (round(row["start_s"], 2), round(row["end_s"], 2))
+        for row in status(world).get("visual_blocks") or []
+    ]
+    with sync_session() as db:
+        recipe = device_status(db.get(Job, world.edit.job_id), montage.VARIANT).request.recipe
+    drawn = [
+        (round(clip.timeline_start, 2), round(clip.timeline_start + clip.source_duration, 2))
+        for track in recipe.tracks
+        if track.id == "editor-media"
+        for clip in track.clips
+    ]
+    assert held == shown == drawn
+    return held
+
+
+@pytest.mark.parametrize("window", [(5.0, 6.0), (10.0, 11.5)], ids=["middle", "last"])
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+@pytest.mark.parametrize("with_text", [False, True], ids=["clip", "clip_and_text"])
+def test_14_an_added_picture_moves_with_its_clip(world, window, say, with_text):
+    add_photo(world, *window)
+    assert photo(world) == [window]
+    rows, song = opened(world), song_place(world)
+    lanes = say(rows, [0])
+    if with_text:
+        lanes["text_elements"] = []
+        lanes["deletions"] = [*lanes.get("deletions", []), {"kind": "text", "id": "note"}]
+    answer = send(world, **lanes)
+    assert answer.status_code == 200, answer.text
+    check(world, without(rows, [0]))
+    gone = rows[0]["duration_s"]
+    assert photo(world) == [(round(window[0] - gone, 2), round(window[1] - gone, 2))]
+    assert song_place(world) == song
+
+
+def lists_its_texts(world: Any, *text_ids: str) -> None:
+    """An older edit, whose picture also names its texts."""
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id, with_for_update=True)
+        [variant] = job.assembly_plan["variants"]
+        for holder in (variant, variant["guided_edit_revision"]):
+            for block in holder["visual_blocks"]:
+                block["text_element_ids"] = list(text_ids)
+        variant["guided_edit_revision"] = normalize_guided_editor_revision(
+            {**variant["guided_edit_revision"], "state_hash": ""}
+        )
+        flag_modified(job, "assembly_plan")
+        db.commit()
+        [held] = {
+            tuple(block["text_element_ids"])
+            for block in gj._guided_v2_revision(job, variant)["visual_blocks"]
+        }
+        assert held == text_ids
+
+
+def looks(world: Any) -> list[dict[str, Any]]:
+    """The pictures without their time and their list of texts."""
+    moves = {"start_s", "end_s", "segment_id", "text_element_ids"}
+    return [
+        {key: value for key, value in row.items() if key not in moves}
+        for row in phone.variant(world)["visual_blocks"]
+    ]
+
+
+def linked_text(text_id: str, start_s: float, end_s: float) -> dict[str, Any]:
+    return {
+        "id": text_id,
+        "text": text_id,
+        "role": "generative_intro",
+        "start_s": start_s,
+        "end_s": end_s,
+        "visual_block_id": "photo",
+    }
+
+
+@pytest.mark.parametrize("window", [(5.0, 6.0), (10.0, 11.5)], ids=["middle", "last"])
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+@pytest.mark.parametrize("listed", [False, True], ids=["text_links", "both_link"])
+@pytest.mark.parametrize("delete_text", [False, True], ids=["clip", "clip_and_linked_text"])
+def test_15_a_picture_with_linked_texts_moves_with_its_clip(
+    world, window, say, listed, delete_text
+):
+    start, end = window
+    texts = [linked_text("goes", start, end), linked_text("stays", start + 0.2, end - 0.2)]
+    add_photo(world, *window, texts=texts)
+    if listed:
+        lists_its_texts(world, "goes", "stays")
+    before, rows, song = looks(world), opened(world), song_place(world)
+    gone = rows[0]["duration_s"]
+    lanes = say(rows, [0])
+    kept = [
+        {**row, "start_s": row["start_s"] - gone, "end_s": row["end_s"] - gone}
+        for row in texts[1 if delete_text else 0 :]
+    ]
+    lanes["text_elements"] = kept
+    if delete_text:
+        lanes["deletions"] = [*lanes.get("deletions", []), {"kind": "text", "id": "goes"}]
+    answer = send(world, **lanes)
+    assert answer.status_code == 200, answer.text
+    check(world, without(rows, [0]))
+    assert photo(world) == [(round(start - gone, 2), round(end - gone, 2))]
+    assert looks(world) == before
+    for texts_held in (
+        phone.sections(world)["text_elements"],
+        phone.variant(world)["text_elements"],
+    ):
+        shown = {row["id"]: row for row in texts_held if row["id"] in ("goes", "stays")}
+        assert set(shown) == {row["id"] for row in kept}
+        assert {row["visual_block_id"] for row in shown.values()} == {"photo"}
+        assert shown["stays"]["start_s"] == pytest.approx(start + 0.2 - gone, abs=0.05)
+    if delete_text:
+        assert "goes" not in str(phone.variant(world)["visual_blocks"])
+    assert song_place(world) == song
+
+
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+def test_15_the_other_picture_moves_when_one_is_deleted(world, say):
+    add_photo(world, 5.0, 6.0, others=[{"id": "last", "start_s": 10.0, "end_s": 11.5}])
+    rows, song = opened(world), song_place(world)
+    lanes = say(rows, [0])
+    lanes["deletions"] = [*lanes.get("deletions", []), {"kind": "visual_block", "id": "photo"}]
+    answer = send(world, **lanes)
+    assert answer.status_code == 200, answer.text
+    gone = rows[0]["duration_s"]
+    assert photo(world) == [(round(10.0 - gone, 2), round(11.5 - gone, 2))]
+    assert song_place(world) == song
+
+
+@pytest.mark.parametrize("say", [named_deletion, marked_removed])
+def test_15_a_picture_on_the_deleted_clip_goes_with_it(world, say):
+    """As it does when only the clip is deleted."""
+    others = [{"id": "last", "start_s": 10.0, "end_s": 11.5}]
+    texts = [linked_text("goes", 1.0, 2.0)]
+    add_photo(world, 1.0, 2.0, others=others, texts=texts)
+    lists_its_texts(world, "goes")
+    rows, song = opened(world), song_place(world)
+    lanes = say(rows, [0])
+    lanes["text_elements"] = []
+    lanes["deletions"] = [*lanes.get("deletions", []), {"kind": "text", "id": "goes"}]
+    answer = send(world, **lanes)
+    assert answer.status_code == 200, answer.text
+    gone = rows[0]["duration_s"]
+    assert photo(world) == [(round(10.0 - gone, 2), round(11.5 - gone, 2))]
+    assert song_place(world) == song

@@ -602,6 +602,8 @@ private struct CreationWorkspaceView: View {
     /// KRI-306: the creator's pending video-shape pick for the approval / plan on screen.
     @State private var renderShapePick = RenderShapePickerState()
     @State private var approvalNotice: String?
+    /// KRI-1862: "I don’t want this plan" closed the create card; Undo brings it back.
+    @State private var hiddenPlan: HiddenPlanLine?
     @State private var selectedFormat: CreationFormat?
     @State private var availableFormats: [CreationFormat] = []
     @State private var capabilities: CreationCapabilities?
@@ -930,6 +932,7 @@ private struct CreationWorkspaceView: View {
         let stage = stageAnchor
         let hidesWaiting = steerNowEnabled
         let uploads = activeUploadIDs.compactMap { uploadAnchors[$0] }
+        let sentAgain = model.uploads.placesOfClipsSentAgain
         let photos = chatPhotoEntries
         let pickedOrder = montagePickedOrder
         // A pending message that carries a song answer also changes how its card reads: always rebuild for those.
@@ -948,6 +951,7 @@ private struct CreationWorkspaceView: View {
         hasher.combine(cutawayItemID)
         hasher.combine(hidesWaiting)
         for upload in uploads { hasher.combine(upload.id); hasher.combine(upload.afterSequence); hasher.combine(upload.localOrder) }
+        hasher.combine(sentAgain.count)
         for photo in photos { hasher.combine(photo.rowID); hasher.combine(photo.assetID); hasher.combine(photo.afterSequence); hasher.combine(photo.localOrder) }
         hasher.combine(pickedOrder)
         for requestID in completedThoughtSummaries.keys.sorted() {
@@ -965,7 +969,7 @@ private struct CreationWorkspaceView: View {
         Perf.event("timeline.build")
         let built = ChatTimeline.build(
             events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, sent: sentMessages,
-            stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, photos: photos, thoughtSummaries: completedThoughtSummaries,
+            stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, sentAgain: sentAgain, photos: photos, thoughtSummaries: completedThoughtSummaries,
             showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets, cutawayItemID: cutawayItemID
         )
         derived.timelineKey = cacheable ? key : nil
@@ -1902,6 +1906,9 @@ private struct CreationWorkspaceView: View {
             if streamingThoughtSummaries.isEmpty && !hasCompletedThoughtForActiveRequest { ThinkingRow().id("thinking") }
         }
         if let approvalNotice { Text(approvalNotice).font(KriaFont.body(13)) }
+        if let hiddenPlan, approval == nil {
+            HiddenPlanRow(line: hiddenPlan, isBusy: isActing, undo: undoPlanHide).id("plan-hidden")
+        }
         if let failure {
             RecoveryCard(failure: failure) {
                 Task {
@@ -2854,7 +2861,24 @@ private struct CreationWorkspaceView: View {
                 if let text = model.sendDispatcher.takeProblem(projectID: project.id) { failure = ChatFailure(text) }
             }
         }
+        .onReceive(model.sendDispatcher.$refusedAnswers) { refused in
+            guard refused[project.id] != nil else { return }
+            Task { @MainActor in
+                if let answer = model.sendDispatcher.takeRefusedAnswer(projectID: project.id) { showRefusedAnswer(answer) }
+            }
+        }
         .onChange(of: renderShapeScope) { _, scope in renderShapePick.reset(scope: scope) }
+        // KRI-1862: once a create card is back (Undo, or any newer card), the "Plan hidden" line goes.
+        .onChange(of: approval?.approvalID) { _, id in
+            guard id != nil else { return }
+            hiddenPlan = nil
+            // Undo's answer was lost but the server had applied it, and a refresh brought the card: "couldn't" is no longer true.
+            if failure?.message.hasPrefix(HiddenPlanLine.undoFailed) == true { failure = nil }
+        }
+        // The capabilities can arrive after the first refresh of a reopened chat.
+        .onChange(of: capabilities?.planHideUndoEnabled) { _, enabled in
+            if enabled == true, approval == nil { refreshHiddenPlan() }
+        }
         .task {
             Perf.begin("chat.open", id: project.id.uuidString)
             Perf.begin("chat.toPixels", id: project.id.uuidString)
@@ -2965,7 +2989,7 @@ private struct CreationWorkspaceView: View {
         // the way and still has its record (Retry). Neither may block Send.
         // KRI-1840: `full` = a file the phone had no room for (Retry).
         // KRI-1916: `unresumable` = with `KRIA_CHAT_PARTIAL_UPLOADS`, the last of three failed uploads cannot be resumed.
-        // KRI-1935: `states` = no fixture failure, only the list of picked files below.
+        // KRI-1935: `states` = no fixture failure, only the lists below: the picked files, and the server's footage (KRI-1941).
         .task(id: project.id) {
             switch ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] {
             case "1":
@@ -2985,15 +3009,10 @@ private struct CreationWorkspaceView: View {
         }
         .overlay(alignment: .topLeading) {
             if ["unresumable", "states"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"]) {
-                Text(verbatim: "Upload states")
-                    .font(.system(size: 1))
-                    .frame(width: 1, height: 1)
-                    .clipped()
-                    .opacity(0.01)
-                    .allowsHitTesting(false)
-                    .accessibilityLabel(Text(verbatim: "Upload states"))
-                    .accessibilityValue(Text(verbatim: model.uploads.uploadStatesForTesting(projectID: project.id)))
-                    .accessibilityIdentifier("chat-upload-states-fixture")
+                VStack(spacing: 0) {
+                    fixtureReadout("chat-upload-states-fixture", model.uploads.uploadStatesForTesting(projectID: project.id))
+                    fixtureReadout("chat-server-footage-fixture", CreationAttachedMedia.parse(threadState).map(\.id).joined(separator: "\n"))
+                }
             }
         }
         #endif
@@ -3969,6 +3988,8 @@ private struct CreationWorkspaceView: View {
             pendingMessages.append(optimistic)
         }
         if !keepsDraft { prompt = "" }
+        // KRI-1862: a new message asks past the hidden plan; its Undo goes.
+        hiddenPlan = nil
         answeringQuestion = nil
         scrollRequest += 1
         // Edits staged from a chat draft already live in the server's draft head;
@@ -4209,6 +4230,7 @@ private struct CreationWorkspaceView: View {
         submissionAnchor = optimistic
         pendingMessages.append(optimistic)
         prompt = ""
+        hiddenPlan = nil
         answeringQuestion = nil
         failure = nil
         scrollRequest += 1
@@ -4825,6 +4847,21 @@ private struct CreationWorkspaceView: View {
         model.sendDispatcher.sweep(.poll, projectID: project.id)
     }
 
+    /// A card answer the server refused on a re-send says why on its card, as the same refusal does on Send.
+    private func showRefusedAnswer(_ answer: ChatSendDispatcher.RefusedAnswer) {
+        let error = answer.error
+        // The server answered, so "Kria couldn't confirm your message… Tap Retry message" goes now, not on the next poll.
+        clearChatRefreshRecoveryMessage(&failure)
+        switch answer.cardLine {
+        case .closeSongRange(let questionID): closedSongRangeQuestions.insert(questionID)
+        case .songRangeProblem(let questionID): songRangeProblem = SongRangeProblem(questionID: questionID, error: error)
+        case .momentOrder(let questionID):
+            momentOrderProblem = MomentOrderProblem(questionID: questionID, error: error, language: ClipAnswerLanguage(threadState: threadState))
+        case .protectedRegion(let questionID): protectedRegionProblem = ProtectedRegionProblem(questionID: questionID, error: error)
+        case nil: break
+        }
+    }
+
     /// Retry hands the stored message to the dispatcher, which posts it again with its own id; a tap that cannot
     /// settle it now says why (KRI-1841 D5).
     private func retryUnconfirmedMessage() async {
@@ -4901,6 +4938,18 @@ private struct CreationWorkspaceView: View {
 
     /// The newest `approval_requested` in `events` that no later event closed, with its approval id.
     #if DEBUG
+    /// What a UI test reads and nobody sees.
+    private func fixtureReadout(_ id: String, _ value: String) -> some View {
+        Text(verbatim: id)
+            .font(.system(size: 1))
+            .frame(width: 1, height: 1)
+            .clipped()
+            .opacity(0.01)
+            .allowsHitTesting(false)
+            .accessibilityValue(Text(verbatim: value))
+            .accessibilityIdentifier(id)
+    }
+
     /// Requests for the reads a delta with events used to be followed by (projection, approval, draft head), so the
     /// C3 bench can count what one event-bearing delta costs beyond itself.
     private static func deltaFollowReadCount() -> Int {
@@ -4929,6 +4978,7 @@ private struct CreationWorkspaceView: View {
         guard let pending = Self.pendingApprovalRequest(in: events) else {
             approval = nil
             approvalNotice = nil
+            refreshHiddenPlan()
             return
         }
         let (lastRequest, identifier) = (pending.event, pending.id)
@@ -4941,6 +4991,8 @@ private struct CreationWorkspaceView: View {
                 $0.sequence > lastRequest.sequence && terminalTypes.contains($0.eventType)
             })
             if requestStillCurrent { applyApproval(fetched) }
+            // The card that came back can have run out of time before this phone saw it: no line for the older one either.
+            if approval == nil { refreshHiddenPlan() }
         }
     }
 
@@ -4962,6 +5014,46 @@ private struct CreationWorkspaceView: View {
             get: { renderShapePick.choice(for: offer, scope: scope) },
             set: { renderShapePick.select($0, scope: scope) }
         ))
+    }
+
+    /// KRI-1862: a chat reopened (or the app relaunched) after "I don’t want this plan" still offers Undo, and a line the
+    /// creator has asked past goes.
+    private func refreshHiddenPlan() {
+        hiddenPlan = HiddenPlanLine.refreshed(hiddenPlan, events: events, undoEnabled: capabilities?.planHideUndoEnabled == true,
+                                              isSending: sendReceipt != nil)
+    }
+
+    /// KRI-1862: Undo "I don’t want this plan". The server brings the same card back (no model call); when it cannot,
+    /// the line says so in one sentence and offers no Undo.
+    private func undoPlanHide() {
+        guard let line = hiddenPlan, line.note == nil, !line.isUndoing, !isActing else { return }
+        hiddenPlan?.isUndoing = true
+        // A refresh can bring the card, and a message can go out, before Undo is answered. Its failure then says nothing.
+        func stillWaiting() -> Bool { approval == nil && hiddenPlan?.approvalID == line.approvalID && hiddenPlan?.isUndoing == true }
+        Task {
+            do {
+                try await model.api.undoPlanHide(threadID: project.id, approvalID: line.approvalID)
+            } catch let error as APIError where error == .conflict {
+                logCreationAction("plan-undo", "returned:unavailable", "code:\(error.conflictCode ?? "none");")
+                if stillWaiting() { hiddenPlan = HiddenPlanLine(approvalID: line.approvalID, note: HiddenPlanLine.unavailableNote) }
+                await refreshNow()
+                return
+            } catch {
+                logCreationAction("plan-undo", "returned:request-failed", "error:\(creationActionFailure(error));")
+                guard stillWaiting() else { return }
+                hiddenPlan?.isUndoing = false
+                failure = ChatFailure(HiddenPlanLine.undoFailed, error: error)
+                return
+            }
+            failure = await acceptedMutationRefreshError(
+                String(localized: "Kria recorded that decision, but the conversation couldn’t refresh."),
+                refresh: { try await refreshDelta() }
+            )
+            let cardBack = approval != nil
+            if cardBack { hiddenPlan = nil } else { hiddenPlan?.isUndoing = false }
+            scrollRequest += 1
+            logCreationAction("plan-undo", cardBack ? "returned:card-back" : "returned:accepted", "")
+        }
     }
 
     private func decide(_ decision: String, cleanupChoice: String? = nil, analysisID: String? = nil) {
@@ -5069,6 +5161,11 @@ private struct CreationWorkspaceView: View {
                 return
             }
             self.approval = nil
+            // A message that waited behind the card is what Kria works on now: the plan is already asked past.
+            if decision == "deny", approval.retryOfExecutionID == nil, capabilities?.planHideUndoEnabled == true,
+               sendReceipt == nil, !SteerNowPolicy.messageWaited(behind: approval.turnID, in: events) {
+                hiddenPlan = HiddenPlanLine(approvalID: identifier)
+            }
             thinkingAnchor = decision == "approve" ? afterSequence : nil
             thinkingTurnID = decision == "approve" ? approval.turnID : nil
             thinkingSettlesOnJobStatus = decision == "approve"

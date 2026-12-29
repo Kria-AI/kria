@@ -363,6 +363,8 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func removeWaitingMessage(threadID: UUID, turnID: String, revision: Int) async throws -> TurnCancelled
     func approval(threadID: UUID, approvalID: UUID) async throws -> ApprovalSnapshot
     func retryApprovedRender(threadID: UUID, executionID: UUID, expectedRevision: Int) async throws -> RenderRetryAccepted
+    /// KRI-1862: Undo "I don’t want this plan". The same create card comes back; no model call.
+    func undoPlanHide(threadID: UUID, approvalID: UUID) async throws
     /// `speechCleanupAware` must always be sent `true` from this client build --
     /// it tells the server this decision understands the `speech_cleanup_*` 409
     /// codes and the `speech_cleanup` thread projection, so gating the decision
@@ -465,6 +467,7 @@ extension KriaAPIClient {
         try await decideApproval(threadID: threadID, approvalID: approvalID, decision: decision, expectedThreadRevision: expectedThreadRevision, expectedDraftRevision: expectedDraftRevision, fingerprint: fingerprint, speechCleanupAware: speechCleanupAware, speechCleanupAnalysisID: speechCleanupAnalysisID, speechCleanupChoice: speechCleanupChoice, outputOrientation: outputOrientation, landscapeFit: landscapeFit, automaticRepairAttempts: automaticRepairAttempts)
     }
     func retryApprovedRender(threadID: UUID, executionID: UUID, expectedRevision: Int) async throws -> RenderRetryAccepted { throw APIError.unsupported }
+    func undoPlanHide(threadID: UUID, approvalID: UUID) async throws { throw APIError.unsupported }
     /// Substitutes that only know the whole library: everything as the first page, nothing after it.
     func libraryPage(cursor: String?, limit: Int) async throws -> LibraryPage {
         LibraryPage(projects: cursor == nil ? try await library() : [], nextCursor: nil)
@@ -1574,7 +1577,8 @@ enum KriaClientProtocolContract {
     /// 78 (KRI-1822): makes, chooses and undoes clips over her words in the chat and the editor (a build that also names
     /// `generatedCutaways`).
     /// 80 (KRI-1828): draws the colours of one clip (`grade`, the `clipGrade` capability).
-    static let version = 80
+    /// 81 (KRI-1955): draws every caption of a Talking sentence at one size (a build that also names `captionSentenceSize`).
+    static let version = 81
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1583,6 +1587,8 @@ enum KriaClientProtocolContract {
     /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
     /// may place a scene as its own part of the video.
     /// `captionPieces` (KRI-1778): this editor previews Talking captions in one-row pieces, so the server saves them so too.
+    /// `captionSentenceSize` (KRI-1955): this editor draws every caption of a Talking sentence at one size, set by its longest
+    /// word, so the server saves them so too.
     /// `storyContext` (KRI-1816) is the chat card that answers a question row by row, not a renderer.
     /// `generatedCutaways` (KRI-1822) is the "Make clip" card and the editor's list of versions, not a renderer.
     /// `punchlineClips` (KRI-1826) is the chat's joke idea to approve and the clip's cue sound in the editor.
@@ -1591,7 +1597,7 @@ enum KriaClientProtocolContract {
     /// `effectGroups` (KRI-1817): this editor keeps the generated moments it reads and sends them back with every Save.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
                                      "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces",
-                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups", "punchlineClips"]
+                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups", "punchlineClips", "captionSentenceSize"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -2160,6 +2166,9 @@ struct KriaAPI: KriaAPIClient {
         try await request(path: "creation-threads/\(threadID.uuidString)/turns/\(turnID)/cancel-render", method: "POST", bodyData: try JSONEncoder().encode(CancelRenderRequest(expectedThreadRevision: revision)), decode: TurnCancelled.self)
     }
     func approval(threadID: UUID, approvalID: UUID) async throws -> ApprovalSnapshot { try await request(path: "creation-threads/\(threadID.uuidString)/approvals/\(approvalID.uuidString)", method: "GET", bodyData: nil, decode: ApprovalSnapshot.self) }
+    func undoPlanHide(threadID: UUID, approvalID: UUID) async throws {
+        _ = try await request(path: "creation-threads/\(threadID.uuidString)/hidden-plans/\(approvalID.uuidString)/undo", method: "POST", bodyData: Data("{}".utf8), decode: ApprovalResponse.self)
+    }
     func retryApprovedRender(threadID: UUID, executionID: UUID, expectedRevision: Int) async throws -> RenderRetryAccepted {
         try await request(path: "creation-threads/\(threadID.uuidString)/render-retries", method: "POST",
             bodyData: JSONSerialization.data(withJSONObject: ["execution_id": executionID.uuidString,

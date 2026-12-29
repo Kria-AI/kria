@@ -164,10 +164,11 @@ struct ChatTimelineEntry: Identifiable {
 /// event that showed it, and keeps that place: its content may change, its position never does. The server's
 /// sequence is that place for most rows; the exceptions are rows that were hidden and then shown (a message that
 /// waited behind a running turn, an ask held behind another) and rows the app drew before the server had them (a
-/// sent message's bubble).
+/// sent message's bubble, a clip that was sent again).
 enum ChatTimeline {
     /// `sent`: messages the server acknowledged after their bubble was drawn; each keeps the bubble's row and place.
     /// `hidesWaitingMessages`: Steer now, where a message waiting behind a running turn lives in the bar.
+    /// `sentAgain`: clips that were sent again. Once added, each keeps the place its unfinished tile had (KRI-1941).
     static func build(
         events: [ThreadEvent],
         pending: [ChatPendingMessage],
@@ -175,6 +176,7 @@ enum ChatTimeline {
         stage: ChatTimelineStageAnchor?,
         hidesWaitingMessages: Bool = false,
         uploads: [ChatPendingUpload] = [],
+        sentAgain: [UUID: ChatPendingUpload] = [:],
         photos: [ChatPhotoEntry] = [],
         thoughtSummaries: [String: [KriaThoughtSummary]] = [:],
         showsOverlaySets: Bool = false,
@@ -200,8 +202,10 @@ enum ChatTimeline {
             if event.eventType == "media_added" {
                 // A file the creator took out again is not part of the project any more, so its receipt goes too.
                 guard let event = event.droppingRemovedMedia(removals) else { continue }
-                let id = uploadRecordID(event).map { "upload-\($0.uuidString)" } ?? event.id
-                place(ChatTimelineEntry(id: id, sequence: event.sequence, position: 0, content: .media(event)))
+                let uploadID = uploadRecordID(event), kept = uploadID.flatMap { sentAgain[$0] }
+                let entry = ChatTimelineEntry(id: uploadID.map { "upload-\($0.uuidString)" } ?? event.id,
+                                              sequence: event.sequence, position: 0, content: .media(event))
+                placed.append((entry, kept?.afterSequence ?? event.sequence, kept.map { 2 + $0.localOrder } ?? 0))
                 continue
             }
             guard !waiting.contains(event.id), !fillingReviews.contains(event.id) else { continue }

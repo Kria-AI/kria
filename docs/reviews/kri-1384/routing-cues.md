@@ -40,7 +40,7 @@ Accepted when:
 | F6 | Brief flag off and on disagree | Both run in the replay and the tests |
 | F7 | The extraction-failure path serves something unsafe | Serves only in-place text ops, one sentence, nothing unmet |
 | F8 | A failed-render correction with a cue word re-plans, or a rebuild verdict gets the "can't correct" refusal | Two new cases in `test_failed_draft_correction_postgres.py` |
-| F9 | "redo" after "undo that" is taken as a rebuild | The offer word counts only right after our offer (`test_the_word_without_an_offer_is_the_copilots_to_read`) |
+| F9 | "redo" after "undo that" is taken as a rebuild | The word is the model's to read right after an undo (`test_the_word_right_after_an_undo_is_the_copilots_to_read`) |
 | F10 | An unopenable draft re-plans, or loops without a way out | `test_an_unopenable_draft_never_replans_and_offers_the_way_out` |
 
 ## The rule now
@@ -49,7 +49,7 @@ Accepted when:
 | --- | --- |
 | Brief flag on, extract first | The extractor's `request_scope` (`edit`, `rebuild`, `clarify`). Unchanged. |
 | Brief flag off, editor target opens | The copilot: ops, a question, or a refusal that carries the fresh-version offer. |
-| The previous reply offered a fresh version and the creator replies with its word | The creator. `_accepts_redo_offer` matches the whole message against the word our own offer quotes, in English, Turkish or German, and only when the latest reply carried that offer. It re-plans and skips the copilot and the extractor. |
+| The creator sends the word our fresh-version offer quotes, as the whole message | The creator. `_accepts_redo_offer` matches the message against our own offer's word, in English, Turkish or German. It re-plans and skips the copilot and the extractor. Since KRI-1864 no offer has to come first when the chat has a video; right after an undo the model reads the word instead. |
 | Editor target cannot be opened | Never a re-plan. Render in flight, stale editor state and unknown render outcome keep their replies. Every other miss, and the failed-correction refusal, now ends with the fresh-version offer. |
 | Extraction failed | The copilot's own result. It is served when the message is one sentence, every op is an in-place text op, and the copilot names no unmet part. |
 | Failed render | A correction when the render left a variant or an editor draft (KRI-1103 rule, now for every ask). The extractor's `rebuild` verdict re-plans instead of the refusal. |

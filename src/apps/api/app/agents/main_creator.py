@@ -1682,6 +1682,16 @@ not a font request: do not set `font_family` or `text_color` from it, and do not
 that the title uses one font or that the look, or part of it, cannot be made."""
 
 
+# KRI-1864: only on the turn whose whole message is the phrase Kria teaches for a fresh version.
+# Bare, the model read it as a question about what to redo.
+FRESH_VERSION_SECTION = """FRESH VERSION
+The CURRENT USER MESSAGE is the phrase Kria teaches creators for making the whole video again.
+It is a complete request: make a new version from everything they already asked for in this chat,
+the changes they made along the way included. Do not ask what to redo, and do not answer that
+something is already done. Propose the strategy. Ask a question only when the new version cannot
+be planned without an answer this chat does not hold."""
+
+
 _VIDEO_LANGUAGE_SECTION = """VIDEO LANGUAGE
 The people on this video speak {name} ({code}). Write the wording you propose for the video, its
 opening and closing titles (`proposed_text`), in {name}, whatever language the creator writes to
@@ -1759,6 +1769,9 @@ class MainCreatorInput(BaseModel):
     no_photos_stands: bool = Field(default=False, exclude_if=lambda v: not v)
     # KRI-1912: this message is a tap on a title look. False => as `changes_request`.
     picked_intro_look: bool = Field(default=False, exclude_if=lambda v: not v)
+    # KRI-1864: this message is Kria's own phrase for a fresh version. False => as
+    # `changes_request`.
+    fresh_version: bool = Field(default=False, exclude_if=lambda v: not v)
     # The runtime asks for this source distinction only when its uploaded-clip resolver can run.
     montage_external_visuals: bool = Field(default=False, exclude_if=lambda v: not v)
     # Prod thread b44103a6: without it the model called a creator's match date from last week
@@ -2102,6 +2115,8 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
             prompt = f"{prompt.rstrip(chr(10))}\n\n{NO_PHOTOS_STANDS_SECTION}\n"
         if input.picked_intro_look:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{PICKED_INTRO_LOOK_SECTION}\n"
+        if input.fresh_version:
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{FRESH_VERSION_SECTION}\n"
         if (
             input.montage_external_visuals
             and settings.clip_intents_enabled
