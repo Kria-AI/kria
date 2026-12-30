@@ -159,6 +159,8 @@ struct AIConsentView: View {
                 .frame(maxWidth: 560, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
+            // The page scrolls at every text size, so its text must not show behind the clock.
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 0).background(KriaColor.paper) }
             .background(KriaColor.paper)
             .sheet(isPresented: $showsAccount) { NavigationStack { AccountView() } }
         }
