@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.13.0] - 2026-12-30
+
+### Changed
+- feat(ios): one AI permission in onboarding, no separate sheet for AI clips (#2992) <!-- release-pr: 2992 -->
+
 ## [0.93.12.0] - 2026-12-30
 
 ### Changed
