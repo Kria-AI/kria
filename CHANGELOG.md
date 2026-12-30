@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.8.0] - 2026-12-30
+
+### Changed
+- feat: Kria suggests several ideas over the whole video, and quick shots can be changed (KRI-1830) (#2995) <!-- release-pr: 2995 -->
+
 ## [0.93.7.0] - 2026-12-30
 
 ### Changed
