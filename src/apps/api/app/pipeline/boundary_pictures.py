@@ -18,6 +18,7 @@ from typing import Any
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
+from pillow_heif import register_heif_opener
 
 from app.services.reference_frames import (
     _HDR_TO_SDR,
@@ -70,6 +71,7 @@ def read_frames(path: Path, seconds: Iterable[float]) -> list[np.ndarray]:
 
 
 def read_photo(path: Path) -> np.ndarray:
+    register_heif_opener()  # most iPhone photos are HEIC, and PIL alone cannot open them
     with Image.open(path) as image:
         return np.asarray(ImageOps.exif_transpose(image).convert("RGB"))
 

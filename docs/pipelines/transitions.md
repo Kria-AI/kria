@@ -20,7 +20,10 @@ tested on drawn pictures and have **not** been compared with a phone's own frame
 - A camera pulse on one of the two frames is refused (`picture_moving`): it moves the clips and not a
   clip laid over them.
 - A clip uploaded from the phone is on the server only as its analysis copy, 640 px at most, so its
-  picture is enlarged. A clip from Visuals is read from its own file.
+  picture is enlarged. A clip from Visuals is read from its own file, HEIC photos included.
+- A file that is gone is told as `source_missing`, one that does not open as `source_unreadable`. Both are
+  logged as `transition.clip_unavailable` with the clip. A look at the whole video leaves out the cuts
+  beside that clip and keeps the others.
 
 They are kept as one `effect_joins` row for each effect. Deleting the post deletes the row, and its
 trigger queues the files.

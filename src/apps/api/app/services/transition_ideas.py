@@ -63,7 +63,7 @@ from app.services.bounded_media_review import MediaReviewRequest, invoke_bounded
 from app.services.cut_effects import Compiled, CutEffectRefused, _Edit
 from app.services.effect_routing import HAPPY_WAN_I2V
 from app.services.fal_video_jobs import USD_PER_SECOND, find_take
-from app.services.transition_words import TransitionRefused, words
+from app.services.transition_words import ClipUnavailable, TransitionRefused, words
 
 log = structlog.get_logger(__name__)
 
@@ -355,7 +355,7 @@ def _look(
     db.rollback()
     with tempfile.TemporaryDirectory(prefix="transition-") as folder:
         studio = transitions._Studio(files, Path(folder), language)
-        shots, frames = _worth_a_look(studio, shots)
+        shots, frames = _worth_a_look(studio, shots)  # raises only when no cut is left
     pictures = [_side_by_side(*pair) for pair in frames]
     reply = _ask(
         shots,
@@ -427,6 +427,23 @@ def _keep(db: Session, thread_id: uuid.UUID, looks: list[dict], *, paid: int) ->
 
 
 def _worth_a_look(
+    studio: transitions._Studio, shots: list[_Shot]
+) -> tuple[list[_Shot], list[tuple[Any, Any]]]:
+    """`_best_pictures` without the cuts beside a clip that cannot be read."""
+    while True:
+        try:
+            return _best_pictures(studio, shots)
+        except ClipUnavailable as exc:
+            shots = [
+                shot
+                for shot in shots
+                if exc.media_id not in (shot.cut.before.media_id, shot.cut.after.media_id)
+            ]
+            if not shots:
+                raise
+
+
+def _best_pictures(
     studio: transitions._Studio, shots: list[_Shot]
 ) -> tuple[list[_Shot], list[tuple[Any, Any]]]:
     """The cuts sent, in the order of the video. More than fit in one look are sorted by what
@@ -505,15 +522,20 @@ def ideas(
     failed = None
     if unseen or another or wish:
         thread_id, before = edit.open.thread.id, _kept(edit.open.thread).get("number", 0)
-        failed = _look(
-            db,
-            owner_id,
-            item_id,
-            edit,
-            shots if another or wish else unseen,
-            wish=wish,
-            earlier=[] if wish else _told(seen),
-        )
+        try:
+            failed = _look(
+                db,
+                owner_id,
+                item_id,
+                edit,
+                shots if another or wish else unseen,
+                wish=wish,
+                earlier=[] if wish else _told(seen),
+            )
+        except ClipUnavailable as exc:
+            if where is not None or wish:
+                raise
+            failed = exc.code  # the ideas the other cuts already have still show
         if wish and not _wrote(db, thread_id, before):
             own = _new(0, words("own_idea", language), _shortened(wish), wish)
             best = _record(item_id, shots[0], language, connects=True, why="", ideas=[own])
