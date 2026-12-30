@@ -69,7 +69,7 @@ for a video. Same gate as the asks.
 | I3 | Opening the page again pays again | The same video is looked at once, also when nothing was worth an idea | `test_i3_*` |
 | I4 | An idea is offered for a clip that is gone, changed or has another picture over it | It is not shown, and asking for it is refused | `test_i4_*` |
 | I5 | One file that does not open takes every idea with it | That shot is left out | `test_i5_*` |
-| I10 | Preparing the pictures uses up the live server's one shared processor, and the app gives up | Photos are read from their small stored preview and clips by seeking. The original is opened only without a preview | `test_i10_*` |
+| I10 | Preparing the pictures uses up the live server's one shared processor, and the app gives up | Photos are read from their small stored preview and clips by seeking. The original is opened only without a preview, and a preview that was written again since still counts | `test_i10_*` |
 | I11 | A text scene or a clip Kria made gets an idea | Left out | `test_i11_*` |
 | I6 | A bad reply reaches the creator: an unknown shot, a change Kria cannot make there, lettering, two ideas for a shot | The row is dropped. A reply with nothing left is no answer | `test_i6_*` |
 | I7 | A typed wish is refused or rewritten, or needs the model | It comes first. Without the model her own words are the request | `test_i7_*` |
