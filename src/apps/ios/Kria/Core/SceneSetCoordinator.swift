@@ -237,12 +237,14 @@ enum SceneWordsState: Equatable, Sendable {
 
     func beginPromptEdit(card: String) {
         guard let made = madeScene(card: card), canChange(card: card) else { return }
+        refusals[card] = nil
+        // A text size change can hide an open edit. Opening it again must keep the unsaved words.
+        if promptEdits[card] != nil { return }
         if let change = made.scene.change, change.kind == .prompt, change.state == .failed, !change.prompt.isEmpty {
             promptEdits[card] = change.prompt
         } else {
             promptEdits[card] = made.scene.prompt
         }
-        refusals[card] = nil
     }
 
     func setPrompt(card: String, _ text: String) {

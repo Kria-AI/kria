@@ -122,8 +122,20 @@ private struct SceneIdeasCard: View {
     @ObservedObject var coordinator: SceneSetCoordinator
     let revealEditor: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var draft: ScenePickDraft { coordinator.draft(for: current) }
+
+    /// KRI-1812: at the accessibility text sizes the open prompt is edited in `ScenePromptSheet` and the card keeps its
+    /// picker. The sheet follows the draft's editor, so a card drawn again shows it again, and a text size change while
+    /// it is open moves the prompt between the sheet and the card with its words kept. A swipe down is Cancel.
+    private var editsInSheet: Binding<Bool> {
+        Binding(get: { typeSize.isAccessibilitySize && draft.editor != nil },
+                set: { shown in
+                    guard !shown, typeSize.isAccessibilitySize, draft.editor != nil else { return }
+                    coordinator.changeDraft(current) { $0.cancelEdit() }
+                })
+    }
     private var ideas: [SceneSet.Scene] { current.scenes.filter { $0.state == .idea } }
     private var isSending: Bool { if case .submitting = phase { true } else { false } }
     private var failure: String? { if case .failed(let text) = phase { text } else { nil } }
@@ -138,14 +150,17 @@ private struct SceneIdeasCard: View {
 
     var body: some View {
         Group {
-            if let editor = draft.editor {
+            if let editor = draft.editor, !typeSize.isAccessibilitySize {
                 SceneEditorCard(current: current, editor: editor, coordinator: coordinator)
             } else {
                 picker
             }
         }
         .sensoryFeedback(.selection, trigger: draft.count)
-        .onChange(of: draft.editor?.target) { _, target in if target != nil { revealEditor() } }
+        .onChange(of: draft.editor?.target) { _, target in if target != nil, !typeSize.isAccessibilitySize { revealEditor() } }
+        .sheet(isPresented: editsInSheet) {
+            if let editor = draft.editor { SceneEditorCard(current: current, editor: editor, coordinator: coordinator, inSheet: true) }
+        }
     }
 
     private var picker: some View {
@@ -316,34 +331,31 @@ private struct SceneChoiceRow: View {
 /// does not fit before it lands (`SceneTextField`), so fast typing or a paste never leaves it longer than the draft
 /// keeps (KRI-1729). `kept` is the draft's text it opens on.
 private struct ScenePromptField: View {
-    private static let counterFrom = 400
-
     let kept: String
     /// `scene-editor` for a pick, `scene-change` for a made scene.
     let identifier: String
+    /// In `ScenePromptSheet` the field takes the room above the keyboard and scrolls inside itself, so the line being
+    /// typed stays in view; in the chat it grows from three to eight lines.
+    let fillsSheet: Bool
     let changed: (String) -> Void
     @State private var text: String
+    /// Reported by the UIKit field for the sheet's outline: `@FocusState` does not follow a `UIViewRepresentable`.
+    @State private var focused = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(kept: String, identifier: String, changed: @escaping (String) -> Void) {
+    init(kept: String, identifier: String, fillsSheet: Bool = false, changed: @escaping (String) -> Void) {
         self.kept = kept
         self.identifier = identifier
+        self.fillsSheet = fillsSheet
         self.changed = changed
         _text = State(initialValue: kept)
     }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            // At the accessibility text sizes the keyboard leaves the chat a strip about 190 pt tall: a field that raised
-            // it on opening was scrolled into view and pushed Save and Cancel under the composer. There a tap types (KRI-1780).
-            SceneTextField(placeholder: String(localized: "What should the scene show?"), text: $text,
-                           limit: ScenePickDraft.maxPromptLength, lines: 3...8, identifier: "\(identifier)-field",
-                           focusesOnAppear: !typeSize.isAccessibilitySize)
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            if length >= Self.counterFrom {
-                Text(verbatim: "\(length)/\(ScenePickDraft.maxPromptLength)")
+            if fillsSheet { sheetField } else { inlineField }
+            if let count = ScenePickDraft.promptCount(text) {
+                Text(verbatim: count)
                     .kriaType(.caption).monospacedDigit()
                     .foregroundStyle(length >= ScenePickDraft.maxPromptLength ? KriaColor.failureText : KriaColor.mutedInk)
                     .accessibilityLabel(Text("\(length) of \(ScenePickDraft.maxPromptLength) characters"))
@@ -353,14 +365,83 @@ private struct ScenePromptField: View {
         .onChange(of: text) { _, value in changed(value) }
     }
 
+    /// At the accessibility text sizes the keyboard leaves the chat a strip about 190 pt tall: a field that raised it on
+    /// opening was scrolled into view and pushed Save and Cancel under the composer. There a tap types (KRI-1780).
+    private var inlineField: some View {
+        SceneTextField(placeholder: placeholder, text: $text, limit: ScenePickDraft.maxPromptLength, lines: 3...8,
+                       identifier: "\(identifier)-field", focusesOnAppear: !typeSize.isAccessibilitySize)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    /// The sheet has the room and its Save and Cancel sit on top, so this field takes the keyboard at once. It fills the
+    /// sheet above the keyboard and scrolls inside itself with its caret in view, outlined like the Edit words fields.
+    private var sheetField: some View {
+        SceneTextField(placeholder: placeholder, text: $text, limit: ScenePickDraft.maxPromptLength, lines: 3...8,
+                       identifier: "\(identifier)-field", focusesOnAppear: true, focused: $focused, fills: true)
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(focused ? KriaColor.border : KriaColor.line, lineWidth: focused ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
+    }
+
+    private var placeholder: String { String(localized: "What should the scene show?") }
     private var length: Int { ScenePickDraft.length(text) }
 }
 
-/// The prompt of one idea, one own prompt, or a new own prompt, edited inside the card.
+/// KRI-1812: at the accessibility text sizes a scene's prompt is edited here, not in the chat. A field of up to eight
+/// lines (about 407 pt) does not fit the strip the keyboard leaves the chat (about 164 pt), and the chat follows the
+/// card's end, not the caret, so the line being typed sank under the composer. As in `SceneWordsSheet`, Cancel and Save
+/// sit on top, out of the keyboard's way. Large only: at these sizes the medium height leaves the field almost no room
+/// above the keyboard, as `KriaSourceWindowEditor` found.
+private struct ScenePromptSheet<Field: View>: View {
+    let title: String
+    let helper: String?
+    /// `scene-editor` or `scene-change`: Save and Cancel keep the card's identifiers.
+    let identifier: String
+    let canSave: Bool
+    let save: () -> Void
+    let cancel: () -> Void
+    @ViewBuilder let field: Field
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                if let helper {
+                    Text(helper).kriaType(.label).foregroundStyle(KriaColor.mutedInk).lineLimit(2)
+                }
+                field
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(KriaColor.paper)
+            .navigationTitle(Text(verbatim: title))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: cancel).accessibilityIdentifier("\(identifier)-cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save).disabled(!canSave).accessibilityIdentifier("\(identifier)-save")
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .accessibilityIdentifier("\(identifier)-sheet")
+    }
+}
+
+/// The prompt of one idea, one own prompt, or a new own prompt, edited inside the card, or in `ScenePromptSheet` at the
+/// accessibility text sizes.
 private struct SceneEditorCard: View {
     let current: SceneSet
     let editor: ScenePickDraft.Editor
     @ObservedObject var coordinator: SceneSetCoordinator
+    var inSheet = false
 
     private var scene: SceneSet.Scene? {
         if case .idea(let id) = editor.target { current.scenes.first { $0.id == id } } else { nil }
@@ -375,27 +456,42 @@ private struct SceneEditorCard: View {
     }
 
     var body: some View {
-        KriaQuestionCard(title: title, helper: scene.flatMap(SceneCardText.quoteLine)) {
-            ScenePromptField(kept: editor.text, identifier: "scene-editor") { text in coordinator.changeDraft(current) { $0.setText(text) } }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { cancel; save }
-                VStack(spacing: 8) { save; cancel }
+        if inSheet {
+            ScenePromptSheet(title: title, helper: scene.flatMap(SceneCardText.quoteLine), identifier: "scene-editor",
+                             canSave: canSave, save: saveEdit, cancel: cancelEdit) { field(fillsSheet: true) }
+        } else {
+            KriaQuestionCard(title: title, helper: scene.flatMap(SceneCardText.quoteLine)) {
+                field(fillsSheet: false)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { cancel; save }
+                    VStack(spacing: 8) { save; cancel }
+                }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("scene-editor-card")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("scene-editor-card")
     }
 
+    private func field(fillsSheet: Bool) -> some View {
+        ScenePromptField(kept: editor.text, identifier: "scene-editor", fillsSheet: fillsSheet) { text in
+            coordinator.changeDraft(current) { $0.setText(text) }
+        }
+    }
+
+    private var canSave: Bool { coordinator.draft(for: current).canSave }
+    private func saveEdit() { coordinator.changeDraft(current) { $0.save(in: current) } }
+    private func cancelEdit() { coordinator.changeDraft(current) { $0.cancelEdit() } }
+
     private var cancel: some View {
-        Button("Cancel") { coordinator.changeDraft(current) { $0.cancelEdit() } }
+        Button("Cancel", action: cancelEdit)
             .buttonStyle(KriaButtonStyle(role: .secondary, onFill: true))
             .accessibilityIdentifier("scene-editor-cancel")
     }
 
     private var save: some View {
-        Button("Save") { coordinator.changeDraft(current) { $0.save(in: current) } }
+        Button("Save", action: saveEdit)
             .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
-            .disabled(!coordinator.draft(for: current).canSave)
+            .disabled(!canSave)
             .accessibilityIdentifier("scene-editor-save")
     }
 }
@@ -404,6 +500,15 @@ private struct SceneStatusCard: View {
     let current: SceneSet
     @ObservedObject var coordinator: SceneSetCoordinator
     let open: (SceneSet.Scene) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// KRI-1812: the chat's Edit prompt opened at an accessibility text size edits in `ScenePromptSheet`. The editor's
+    /// panel opens the same prompt for its own inline field, so the sheet is this card's state, not the coordinator's:
+    /// the chat under the editor never presents it. The sheet is tied to the tapped card, not to whichever prompt
+    /// happens to be open: a text size change can hide one scene's inline edit while another scene's pencil is tapped.
+    /// It stays open across a text size change, as the card behind it switches.
+    @State private var sheetCard: String?
+    /// `sheet(item:)` clears the item before `onDismiss`, so Cancel on a swipe still names the card the sheet showed.
+    @State private var sheetDismissCard: String?
 
     private var picked: [SceneSet.Scene] { current.picked }
     private var title: String {
@@ -412,60 +517,121 @@ private struct SceneStatusCard: View {
         return current.madeCount > 0 ? String(localized: "Scenes added") : String(localized: "Your scenes")
     }
 
-    /// A made scene of this set whose prompt is open: the card becomes its editor, as the ideas card does.
+    /// A made scene of this set whose prompt is open: the card becomes its editor, as the ideas card does, below the
+    /// accessibility text sizes.
     private var editing: SceneSet.Scene? {
         picked.first { scene in scene.cardID.map { coordinator.promptEdits[$0] != nil } ?? false }
     }
 
     var body: some View {
-        if let editing, let card = editing.cardID {
-            SceneChangePromptCard(scene: editing, card: card, coordinator: coordinator)
-        } else {
-            KriaQuestionCard(title: title, helper: current.isMaking ? String(localized: "\(current.madeCount) of \(picked.count) ready") : nil) {
-                VStack(spacing: 8) {
-                    ForEach(Array(picked.enumerated()), id: \.element.id) { index, scene in
-                        SceneProgressRow(setID: current.id, scene: scene, index: index, canUndo: coordinator.canUndo(current),
-                                         coordinator: coordinator, open: open)
+        Group {
+            // Keep the rows while the sheet is up, including after a drop back to the default size, so the inline
+            // editor does not mount behind the sheet and take the keyboard.
+            if sheetCard == nil, let editing, let card = editing.cardID, !typeSize.isAccessibilitySize {
+                SceneChangePromptCard(scene: editing, card: card, coordinator: coordinator)
+            } else {
+                KriaQuestionCard(title: title, helper: current.isMaking ? String(localized: "\(current.madeCount) of \(picked.count) ready") : nil) {
+                    VStack(spacing: 8) {
+                        ForEach(Array(picked.enumerated()), id: \.element.id) { index, scene in
+                            SceneProgressRow(setID: current.id, scene: scene, index: index, canUndo: coordinator.canUndo(current),
+                                             coordinator: coordinator, open: open, editPrompt: editPrompt)
+                        }
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("scene-status-card")
+                .onChange(of: current.madeCount) { _, ready in
+                    KriaAnnouncements.post(String(localized: "\(ready) of \(picked.count) ready"), repeatsAfter: 0)
+                }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("scene-status-card")
-            .onChange(of: current.madeCount) { _, ready in
-                KriaAnnouncements.post(String(localized: "\(ready) of \(picked.count) ready"), repeatsAfter: 0)
+        }
+        // Save closes it once a change was sent; Cancel and a swipe down close the prompt.
+        .onChange(of: coordinator.promptEdits) { _, edits in
+            if let card = sheetCard, edits[card] == nil { sheetCard = nil }
+        }
+        .sheet(item: sheetItem, onDismiss: {
+            if let card = sheetDismissCard { coordinator.cancelPromptEdit(card: card) }
+            sheetDismissCard = nil
+        }) { item in
+            if let scene = current.scene(card: item.id) {
+                SceneChangePromptCard(scene: scene, card: item.id, coordinator: coordinator, inSheet: true)
+                    .id(item.id)
             }
+        }
+    }
+
+    private var sheetItem: Binding<ScenePromptSheetCard?> {
+        Binding(get: { sheetCard.map(ScenePromptSheetCard.init(id:)) },
+                set: { item in
+                    if let item {
+                        sheetCard = item.id
+                        sheetDismissCard = item.id
+                    } else {
+                        // Save can clear `sheetCard` before the sheet finishes dismissing.
+                        if sheetDismissCard == nil { sheetDismissCard = sheetCard }
+                        sheetCard = nil
+                    }
+                })
+    }
+
+    private func editPrompt(card: String) {
+        coordinator.beginPromptEdit(card: card)
+        if typeSize.isAccessibilitySize, coordinator.promptEdits[card] != nil {
+            sheetDismissCard = card
+            sheetCard = card
         }
     }
 }
 
-/// A made scene's prompt, edited inside the card. Save makes a new version of the scene in the same card.
+/// The made-scene card whose prompt the accessibility sheet is editing.
+private struct ScenePromptSheetCard: Identifiable {
+    let id: String
+}
+
+/// A made scene's prompt, edited inside the card, or in `ScenePromptSheet` when the chat opens it at the accessibility
+/// text sizes. Save makes a new version of the scene in the same card.
 private struct SceneChangePromptCard: View {
     let scene: SceneSet.Scene
     let card: String
     @ObservedObject var coordinator: SceneSetCoordinator
+    var inSheet = false
 
     var body: some View {
-        KriaQuestionCard(title: scene.title, helper: SceneCardText.quoteLine(scene)) {
-            ScenePromptField(kept: coordinator.promptEdits[card] ?? scene.prompt, identifier: "scene-change") { text in
-                coordinator.setPrompt(card: card, text)
+        if inSheet {
+            ScenePromptSheet(title: scene.title, helper: SceneCardText.quoteLine(scene), identifier: "scene-change",
+                             canSave: coordinator.canSavePrompt(card: card), save: saveEdit, cancel: cancelEdit) {
+                field(fillsSheet: true)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { cancel; save }
-                VStack(spacing: 8) { save; cancel }
+        } else {
+            KriaQuestionCard(title: scene.title, helper: SceneCardText.quoteLine(scene)) {
+                field(fillsSheet: false)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { cancel; save }
+                    VStack(spacing: 8) { save; cancel }
+                }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("scene-change-editor")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("scene-change-editor")
     }
 
+    private func field(fillsSheet: Bool) -> some View {
+        ScenePromptField(kept: coordinator.promptEdits[card] ?? scene.prompt, identifier: "scene-change", fillsSheet: fillsSheet) { text in
+            coordinator.setPrompt(card: card, text)
+        }
+    }
+
+    private func saveEdit() { coordinator.savePrompt(card: card) }
+    private func cancelEdit() { coordinator.cancelPromptEdit(card: card) }
+
     private var cancel: some View {
-        Button("Cancel") { coordinator.cancelPromptEdit(card: card) }
+        Button("Cancel", action: cancelEdit)
             .buttonStyle(KriaButtonStyle(role: .secondary, onFill: true))
             .accessibilityIdentifier("scene-change-cancel")
     }
 
     private var save: some View {
-        Button("Save") { coordinator.savePrompt(card: card) }
+        Button("Save", action: saveEdit)
             .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
             .disabled(!coordinator.canSavePrompt(card: card))
             .accessibilityIdentifier("scene-change-save")
@@ -479,10 +645,11 @@ private struct SceneChangeMenu: View {
     let identifier: String
     @ObservedObject var coordinator: SceneSetCoordinator
     @Binding var showsWords: Bool
+    let editPrompt: () -> Void
 
     var body: some View {
         Menu {
-            Button { coordinator.beginPromptEdit(card: card) } label: { Label("Edit prompt", systemImage: "pencil") }
+            Button(action: editPrompt) { Label("Edit prompt", systemImage: "pencil") }
             Button { showsWords = true } label: { Label("Edit words", systemImage: "textformat") }
         } label: {
             Image(systemName: "pencil").font(.system(size: 15, weight: .semibold)).foregroundStyle(KriaColor.ink)
@@ -539,6 +706,7 @@ private struct SceneProgressRow: View {
     let canUndo: Bool
     @ObservedObject var coordinator: SceneSetCoordinator
     let open: (SceneSet.Scene) -> Void
+    let editPrompt: (String) -> Void
     @State private var showsWords = false
 
     private var isRetrying: Bool { coordinator.isRetrying(set: setID, scene: scene.id) }
@@ -645,7 +813,7 @@ private struct SceneProgressRow: View {
             HStack(spacing: 8) {
                 if let card {
                     SceneChangeMenu(title: scene.title, card: card, identifier: "scene-change-\(index)", coordinator: coordinator,
-                                    showsWords: $showsWords)
+                                    showsWords: $showsWords, editPrompt: { editPrompt(card) })
                 }
                 Button("Open") { open(scene) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
@@ -865,7 +1033,8 @@ struct SceneCardChanges: View {
 ///
 /// It grows from `lines.lowerBound` to `lines.upperBound` lines and then scrolls, in `type` with Dynamic Type, and
 /// `placeholder` is its prompt and, unless `label` names one, its VoiceOver label. `focused` follows the keyboard, for a field
-/// that draws its own focus.
+/// that draws its own focus. A field that `fills` takes the height it is offered instead and scrolls inside it, keeping the
+/// caret in view as the keyboard comes and goes (`ScenePromptSheet`, KRI-1812).
 private struct SceneTextField: View {
     let placeholder: String
     var label: String? = nil
@@ -877,10 +1046,11 @@ private struct SceneTextField: View {
     var type: KriaType = .button
     var tint: Color = KriaColor.sky
     var focused: Binding<Bool> = .constant(false)
+    var fills = false
 
     var body: some View {
         SceneTextView(label: label ?? placeholder, text: $text, limit: limit, lines: lines, identifier: identifier,
-                      focusesOnAppear: focusesOnAppear, type: type, tint: tint, focused: focused)
+                      focusesOnAppear: focusesOnAppear, type: type, tint: tint, focused: focused, fills: fills)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty, !placeholder.isEmpty {
                     Text(placeholder).kriaType(type).foregroundStyle(KriaColor.mutedInk)
@@ -919,6 +1089,7 @@ private struct SceneTextView: UIViewRepresentable {
     let type: KriaType
     let tint: Color
     @Binding var focused: Bool
+    let fills: Bool
 
     private var font: UIFont { SceneFieldFont.font(type) }
 
@@ -932,7 +1103,8 @@ private struct SceneTextView: UIViewRepresentable {
         view.backgroundColor = .clear
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
-        view.isScrollEnabled = false
+        view.isScrollEnabled = fills
+        view.keepsCaretInView = fills
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.text = text
         view.focusesOnAppear = focusesOnAppear
@@ -953,6 +1125,10 @@ private struct SceneTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: FocusingTextView, context: Context) -> CGSize? {
         let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? (view.bounds.width > 0 ? view.bounds.width : 320)
         let line = (view.font ?? font).lineHeight
+        if fills {
+            let height = proposal.height.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? ceil(line * CGFloat(lines.upperBound))
+            return CGSize(width: width, height: height)
+        }
         let content = ceil(view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
         let highest = ceil(line * CGFloat(lines.upperBound))
         view.isScrollEnabled = content > highest
@@ -1001,6 +1177,16 @@ private struct SceneTextView: UIViewRepresentable {
 /// Takes the keyboard once, when it first appears in a window, with the caret after its text.
 private final class FocusingTextView: UITextView {
     var focusesOnAppear = false
+    /// For a field that fills a sheet: when the keyboard shortens it, it scrolls the caret's line back into view.
+    var keepsCaretInView = false
+    private var laidOutHeight: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard keepsCaretInView, bounds.height != laidOutHeight else { return }
+        laidOutHeight = bounds.height
+        if isFirstResponder { scrollRangeToVisible(selectedRange) }
+    }
 
     /// UIKit puts a text view's activation point on the top edge of its first character. XCUITest taps there, and in the
     /// editor's Edit words sheet that tap missed the one-line word field, so the keyboard never came up. The middle of the

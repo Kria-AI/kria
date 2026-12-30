@@ -19,7 +19,9 @@ import XCTest
 /// - Undo after a change taking the scene out instead of bringing the earlier scene back, or Undo with no change to
 ///   take back calling the change route; Undo while a change is in flight;
 /// - a words field holding more than its word's limit, a character cut in half, or Save sending unchanged words;
-/// - the open editor not reading the draft a change or an undo wrote.
+/// - the open editor not reading the draft a change or an undo wrote;
+/// - Edit prompt on a prompt that is already open rewriting it with the scene's original words (KRI-1812: a text size
+///   change can hide the open edit, and tapping Edit prompt again must keep the unsaved words).
 @MainActor
 final class SceneChangeTests: XCTestCase {
     private func payload(_ rows: [[String: Any]], phase: String = "done") -> [String: JSONValue] {
@@ -182,6 +184,16 @@ final class SceneChangeTests: XCTestCase {
         await coordinator.waitForIdle()
         XCTAssertEqual(client.changes.last?.body, SceneChangeBody(operationID: "op-read", request: .words([.init(key: "nodes.1.items.0", text: "Back three")])),
                        "only the changed word, fenced on the scene the words came from")
+    }
+
+    func testOpeningAnAlreadyOpenPromptKeepsTheUnsavedWords() {
+        let coordinator = coordinator(FakeChangeClient())
+        coordinator.reconcile([set([row("a", "ready")])])
+        coordinator.beginPromptEdit(card: "card-a")
+        coordinator.setPrompt(card: "card-a", "A stadium map")
+        coordinator.beginPromptEdit(card: "card-a")
+        XCTAssertEqual(coordinator.promptEdits["card-a"], "A stadium map",
+                       "Edit prompt on a prompt that is already open keeps the unsaved words")
     }
 
     func testAPromptSavedWhileAnotherSceneOfTheSetChangesStaysOpenAndSendsNothing() async {
