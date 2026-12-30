@@ -186,8 +186,11 @@ import XCTest
         XCTAssertFalse(session.isPlaying, "The pause is kept")
         let livePlayer = try XCTUnwrap(session.player)
         XCTAssertFalse(livePlayer === finishedPlayer, "The live preview replaced the finished video")
-        XCTAssertNil(finishedPlayer.currentItem, "The finished video's player is detached, so it cannot keep playing")
+        XCTAssertEqual(finishedPlayer.rate, 0, "The finished video is stopped, so it cannot be heard under the live preview")
         try await waitForReadyItem(of: session)
+        // Its frame stays on the canvas until the live preview has a picture (KRI-1927).
+        let detached = await until { finishedPlayer.currentItem == nil }
+        XCTAssertTrue(detached, "Its player is detached once the live preview's picture is there")
         session.togglePlayback()
         XCTAssertTrue(session.isPlaying, "Play starts the live preview")
         session.pausePlayback()

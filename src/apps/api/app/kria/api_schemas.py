@@ -199,7 +199,22 @@ class RequestOutcomeContext(_StrictBody):
         return self
 
 
+class RecapContext(_StrictBody):
+    """An opaque, device-local document reference. No Photos identifiers."""
+
+    year: int = Field(ge=1900, le=9999, strict=True)
+    draft: uuid.UUID | None = None
+    revision: int | None = Field(default=None, gt=0, le=253402300799999, strict=True)
+
+    @model_validator(mode="after")
+    def _paired(self) -> RecapContext:
+        if (self.draft is None) != (self.revision is None):
+            raise ValueError("A recap draft requires its saved revision")
+        return self
+
+
 class SubmitTurnBody(_StrictBody):
+    recap: RecapContext | None = None
     message: str = Field(min_length=1, max_length=4000)
     client_event_id: str = Field(min_length=1, max_length=160)
     expected_thread_revision: int = Field(ge=0)
@@ -237,6 +252,12 @@ class SubmitTurnBody(_StrictBody):
 
     @model_validator(mode="after")
     def _manual_edits_well_formed(self) -> SubmitTurnBody:
+        if self.recap is not None and any(
+            getattr(self, name) is not None
+            for name in type(self).model_fields
+            if name not in {"recap", "message", "expected_thread_revision", "client_event_id"}
+        ):
+            raise ValueError("A recap is a separate local editing target")
         for edit in self.manual_edits or []:
             if edit.kind == "rewrite_text" and (not edit.target_id or not edit.text):
                 raise ValueError("rewrite_text needs target_id and text")
@@ -357,6 +378,16 @@ class ApprovalDecisionOut(BaseModel):
     # Approval only records explicit consent. A future exact-state executor
     # consumes it and dispatches through the existing Job dispatcher.
     render_dispatched: Literal[False] = False
+
+
+class PlanHideUndoOut(BaseModel):
+    """KRI-1862: the create card "I don't want this plan" closed, brought back by Undo."""
+
+    approval_id: str
+    turn_id: str
+    thread_revision: int
+    #: A second tap answered with the card the first one brought back.
+    replayed: bool = False
 
 
 class ApprovalSnapshotOut(BaseModel):

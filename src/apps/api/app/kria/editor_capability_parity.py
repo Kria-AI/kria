@@ -374,10 +374,16 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("add_split_blank", "set_split_blank_color"),
         fields=("offset_s", "duration_s", "color", "grow_section"),
     ),
+    "recap_presentations": _g(
+        "agent_unsupported",
+        "setYearReel setRecapCascade setRecapCards",
+        reason="The recap chat plan selects moments and can center a video. It cannot change "
+        "the opening reel or an individual section's presentation in the local editor.",
+    ),
     "split_screen_queries": _g(
         "not_an_edit",
         "canExtendSplitToWholeVideo canAddToSplitPanel canMakeSplitFullScreen splitClipsRemoved "
-        "canFillSplitPanelWithBlank occupiedSplitEnd",
+        "canFillSplitPanelWithBlank occupiedSplitEnd isYearOpening",
         reason="Read-only checks the Split panel uses to decide what to offer.",
     ),
     # ---------------------------------------------------------------- audio
@@ -616,14 +622,14 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "beginPreviewPresentation endPreviewPresentation previewFrameWasShown "
         "retainAdmittedPreview prepareCaptionDisplays clearCaptionDisplays "
         "adoptLatestJob adoptActiveJobFromThread switchToLatestJob keepEditingCurrentJob "
-        "synchronizePromptRevision storeMomentLanes storeForIntro showFixtureMoment "
+        "synchronizePromptRevision placedCard storeMomentLanes storeForIntro showFixtureMoment "
         "resumeRefreshSync refreshDeviceRender retryRender "
         "retryDeviceRender retryPreview resumeFailedPreview retryPreviewRefresh rebaseCleanDraft "
         "applyPreviewVariant exportEditorState exportEditorStateSyncingDraft "
         "exportDisplayedSourcePreview exportSavedRecipe prepareVideoDownloadRoute handingOff "
         "videoDownloadRoute videoDownloadRouteAfterReload showDeviceOutput useDeviceRendering "
         "useMediaUploads deviceRenderPresentationChanged installFinishedRenderPlayer "
-        "handleMediaServicesReset handlePlayerItemFailure prepareSourcePreview "
+        "handleMediaServicesReset handlePlayerItemFailure prepareSourcePreview prepareRecapPreview "
         "prepareFixtureSourcePreview prepareGamedayFixture addGamedayFixtureClip "
         "saveGamedayFixture stageSceneSegmentFixtureDrafts stageSceneSegmentBeforeFixtureDraft "
         "replaceDocumentForTesting "
@@ -665,8 +671,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "captionAnimationPhases captionParkTime captionTimelineRange captionTimelineRanges "
         "cameraEffectEasing clipSlotClearValue drawing drawingCapMessage pasteUnavailableMessage "
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "
-        "textElement textAnchor captionPosition captionStyleSize captionStill clipTilt "
-        "tiltBlockedReason tiltBackdropIsMissing clipDim dimBlockedReason "
+        "textElement textAnchor drawnTitleBlock captionPosition captionStyleSize captionStill "
+        "clipTilt tiltBlockedReason tiltBackdropIsMissing clipDim dimBlockedReason "
         "canRotateVisual canStyleVisual visualStyleNeedsOnTop speakerBackgroundFocus "
         "canEditSpeakerFrame "
         "speakerEditingFrame speakerFrame speakerFrameRect speakerSelection speakerViewport "

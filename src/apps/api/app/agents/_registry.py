@@ -65,6 +65,17 @@ _REGISTRATIONS: tuple[tuple[str, str, str], ...] = (
         "app.agents.scene_frame_check",
         "SceneFrameCheckAgent",
     ),
+    # KRI-1830: looks at both sides of a cut and writes the move between them. Same bounded image
+    # transport; see app/services/transition_ideas.py.
+    (
+        "nova.compose.transition_ideas",
+        "app.agents.transition_ideas",
+        "TransitionIdeasAgent",
+    ),
+    # KRI-1828: finds the object the illustrated opening starts on. app/services/intro_ideas.py.
+    ("nova.compose.intro_ideas", "app.agents.intro_ideas", "IntroIdeasAgent"),
+    # Ideas for changing any shot of a Montage. app/services/visual_ideas.py.
+    ("nova.compose.visual_ideas", "app.agents.visual_ideas", "VisualIdeasAgent"),
     # KRI-1593: ranks the clips nobody placed into a story order; `services/story_order.py`
     # decides what may move and whether the ranking is used.
     ("nova.kria.story_sequencer", "app.agents.story_sequencer", "StorySequencerAgent"),

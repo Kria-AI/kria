@@ -73,6 +73,7 @@ from app.agents.brief_extractor import (
     BriefExtractorAgent,
 )
 from app.agents.content_plan_generator import ContentPlanGeneratorAgent
+from app.agents.intro_ideas import INTRO_IDEAS_PROMPT_SOURCES
 from app.agents.main_creator import (
     MAIN_CREATOR_PROMPT_SOURCES,
     MAIN_CREATOR_PROMPT_VERSION,
@@ -87,6 +88,8 @@ from app.agents.scene_frame_check import (
     SCENE_FRAME_CHECK_PROMPT_SOURCES,
     SceneFrameCheckAgent,
 )
+from app.agents.transition_ideas import TRANSITION_IDEAS_PROMPT_SOURCES
+from app.agents.visual_ideas import VISUAL_IDEAS_PROMPT_SOURCES
 from app.services.creation_text_composition import (
     CREATION_TEXT_COMPOSER_PROMPT_EXTRA,
     CREATION_TEXT_COMPOSER_PROMPT_SOURCES,
@@ -117,6 +120,9 @@ LOADS_PROMPT_FILES = {
     "app/agents/audio_template.py": AUDIO_TEMPLATE_PROMPT_SOURCES,
     "app/agents/scene_designer.py": SCENE_DESIGNER_PROMPT_SOURCES,
     "app/agents/scene_frame_check.py": SCENE_FRAME_CHECK_PROMPT_SOURCES,
+    "app/agents/transition_ideas.py": TRANSITION_IDEAS_PROMPT_SOURCES,
+    "app/agents/intro_ideas.py": INTRO_IDEAS_PROMPT_SOURCES,
+    "app/agents/visual_ideas.py": VISUAL_IDEAS_PROMPT_SOURCES,
 }
 ALL_SOURCES = [
     *LOADS_PROMPT_FILES.values(),

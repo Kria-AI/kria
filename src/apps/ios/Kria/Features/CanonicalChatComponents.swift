@@ -108,6 +108,7 @@ struct WorkspaceHeader: View {
 struct ProjectsDrawer: View {
     let close: () -> Void
     let openGallery: () -> Void
+    var openRecaps: (() -> Void)? = nil
     var openAccount: () -> Void = {}
     var openCollections: (() -> Void)? = nil
     @EnvironmentObject private var model: AppModel
@@ -128,6 +129,16 @@ struct ProjectsDrawer: View {
                 }.frame(minHeight: 48).padding(.horizontal, 8).contentShape(Rectangle())
             }
             .buttonStyle(DrawerRowPressStyle())
+            if let openRecaps {
+                Button(action: openRecaps) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "calendar").font(.system(size: 18)).frame(width: 22, height: 22)
+                        Text("Year recap").kriaType(.body)
+                        Spacer()
+                    }.frame(minHeight: 48).padding(.horizontal, 8).contentShape(Rectangle())
+                }
+                .buttonStyle(DrawerRowPressStyle()).accessibilityIdentifier("year-recap-open")
+            }
             if let openCollections {
                 Button(action: openCollections) {
                     HStack(spacing: 12) {
@@ -220,6 +231,8 @@ struct ProjectDrawerRow: View {
 struct ChatMessageRow: View {
     let message: ChatTranscriptMessage
     var onSelectOption: ((String) -> Void)? = nil
+    /// False while the chat is still what this phone kept (KRI-1846): the options are drawn, but not tappable.
+    var optionsAreOpen = true
     var responseStartedAt: Date? = nil
     /// KRI-207: names for the receipt chips, keyed by requirement id (the brief, once loaded).
     var requirements: [String: CreativeBriefRequirement] = [:]
@@ -338,6 +351,7 @@ struct ChatMessageRow: View {
                         recommendedOption: message.recommendedOption,
                         select: onSelectOption
                     )
+                    .disabled(!optionsAreOpen)
                 }
                 if !message.replyOptions.isEmpty, let replyOptionsMode {
                     ReplyOptionRows(options: message.replyOptions, mode: replyOptionsMode)
@@ -505,10 +519,20 @@ struct FormatStage: View {
     let formats: [CreationFormat]
     let isBusy: Bool
     let select: (CreationFormat) -> Void
+    var openRecaps: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
-    @State private var leadingFormat: CreationFormat?
+    // Recaps create local editor drafts, so there's no server upload format to submit.
+    private enum Choice: Hashable {
+        case format(CreationFormat), recap
+    }
+    private var choices: [Choice] {
+        var options = formats.map(Choice.format)
+        if openRecaps != nil { options.insert(.recap, at: min(2, options.count)) }
+        return options
+    }
+    @State private var leadingFormat: Choice?
     @State private var visible = true
     @State private var rowWidth: CGFloat = 361
 
@@ -542,8 +566,8 @@ struct FormatStage: View {
         }
         .padding(.top, 8)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
-        .onAppear { if leadingFormat == nil { leadingFormat = formats.first } }
-        .onChange(of: formats) { _, values in
+        .onAppear { if leadingFormat == nil { leadingFormat = choices.first } }
+        .onChange(of: choices) { _, values in
             if let leadingFormat, !values.contains(leadingFormat) { self.leadingFormat = values.first }
         }
     }
@@ -552,17 +576,20 @@ struct FormatStage: View {
         let image = tileImage
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: FormatTileMetrics.gap) {
-                ForEach(formats) { format in
+                ForEach(choices, id: \.self) { choice in
                     Group {
-                        if format == .slides {
+                        switch choice {
+                        case .recap:
+                            RecapFormatCard(image: image, wrapsFreely: usesLegacyScroller, select: { openRecaps?() })
+                        case .format(let format) where format == .slides:
                             SlidePostFormatCard(image: image, wrapsFreely: usesLegacyScroller, isBusy: isBusy,
-                                                active: leadingFormat == format && autoplay) { select(format) }
-                        } else {
+                                                active: leadingFormat == choice && autoplay) { select(format) }
+                        case .format(let format):
                             FormatVideoCard(format: format, image: image, wrapsFreely: usesLegacyScroller, isBusy: isBusy,
-                                            active: leadingFormat == format, allowed: autoplay) { select(format) }
+                                            active: leadingFormat == choice, allowed: autoplay) { select(format) }
                         }
                     }
-                    .id(format)
+                    .id(choice)
                 }
             }
             .scrollTargetLayout()
@@ -584,6 +611,36 @@ private struct FormatCarouselSnap: ViewModifier {
         content
             .contentMargins(.trailing, trailingInset, for: .scrollContent)
             .scrollTargetBehavior(.viewAligned)
+    }
+}
+
+private struct RecapFormatCard: View {
+    let image: CGSize
+    let wrapsFreely: Bool
+    let select: () -> Void
+
+    var body: some View {
+        Button(action: select) {
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(spacing: 2) {
+                    ForEach(["featured-lisbon", "trulli-street", "featured-sunset"], id: \.self) { name in
+                        BundledPosterImage(name: name).scaledToFill()
+                            .frame(width: image.width, height: (image.height - 4) / 3).clipped()
+                    }
+                }
+                .background(.white)
+                .overlay {
+                    Text(verbatim: String(Calendar(identifier: .gregorian).component(.year, from: Date())))
+                        .font(.system(size: image.width * 0.36, weight: .medium, design: .serif).italic())
+                        .foregroundStyle(.white).shadow(color: .black.opacity(0.55), radius: 5, y: 1)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: FormatTileMetrics.radius, style: .continuous))
+                FormatTileLabel(String(localized: "Year recap"), wrapsFreely: wrapsFreely)
+            }.frame(width: image.width, alignment: .leading)
+        }
+        .buttonStyle(KriaControlPressStyle())
+        .accessibilityLabel("Year recap")
+        .accessibilityIdentifier("format-year-recap")
     }
 }
 
@@ -1037,6 +1094,7 @@ struct DirectionStage: View {
                 SpeechCleanupPreselectedChoice(
                     stats: stats,
                     isDisabled: isBusy,
+                    draftKey: "\(approval.id)/\(resolution.analysisID ?? "")",
                     create: { clean in decide("approve", clean ? "clean" : "keep_original", resolution.analysisID) }
                 )
             } else {
@@ -1618,6 +1676,8 @@ struct ChatComposer: View {
     private var dictationIsBusy: Bool {
         dictation.map { $0.phase == .finalizing || $0.phase == .requestingPermission } ?? false
     }
+    private static let namesSendBlockForUITests = ProcessInfo.processInfo.arguments.contains("-ui-testing-chat")
+
     private var canSend: Bool {
         (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || canSendWithoutText) && !isSending && !blocksSubmission
             && !ChatSubmission.isBareCorrectionStub(text) && !dictationIsBusy
@@ -1726,6 +1786,8 @@ struct ChatComposer: View {
                     .disabled(!canSend)
                     .accessibilityLabel(isSending ? String(localized: "Sending message") : (canSendWithoutText && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Send clips") : String(localized: "Send message")))
                     .accessibilityIdentifier("chat-send-message")
+                    // UI tests only: which term holds Send off, so a failing run names it (KRI-1841 follow-up).
+                    .accessibilityValue(Self.namesSendBlockForUITests ? (disabledSendLine ?? "") : "")
             }
         }
         .padding(4)
@@ -1889,5 +1951,82 @@ struct BundledPosterImage: View {
                         .foregroundStyle(KriaColor.zinc)
                 }
         }
+    }
+}
+
+
+/// KRI-1862: what stands in the create card's place after "I don’t want this plan".
+struct HiddenPlanLine: Equatable {
+    let approvalID: UUID
+    /// Set when the plan can no longer come back: the line says so and offers no Undo.
+    var note: String? = nil
+    var isUndoing = false
+
+    static var unavailableNote: String { String(localized: "This plan can’t come back now. Ask Kria for a new one.") }
+    static var undoFailed: String { String(localized: "Kria couldn’t bring the plan back. Try again.") }
+
+    private static let cardEvents: Set<String> = ["approval_requested", "approval_approved", "approval_denied", "approval_cancelled", "approval_expired"]
+
+    /// The create card a reopened (or relaunched) chat can still bring back, read from the thread's own events: its
+    /// deny is the newest card event, the creator has not asked past it, and it was not a retry card. The server
+    /// checks again under its locks (`runtime.undo_plan_hide`) and says so when the plan cannot come back.
+    static func reopenable(in events: [ThreadEvent]) -> UUID? {
+        guard let denied = events.last(where: { cardEvents.contains($0.eventType) }), denied.eventType == "approval_denied",
+              let id = denied.payload?["approval_id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+              !events.contains(where: { $0.sequence > denied.sequence && $0.role == "user" }),
+              let request = events.last(where: {
+                  $0.eventType == "approval_requested" && $0.sequence < denied.sequence
+                      && $0.payload?["approval_id"]?.stringValue.flatMap(UUID.init(uuidString:)) == id
+              }),
+              request.payload?["retry_of_execution_id"] == nil,
+              !SteerNowPolicy.messageWaited(behind: request.payload?["turn_id"]?.stringValue, in: events)
+        else { return nil }
+        return id
+    }
+
+    /// The line after a refresh. It goes once the creator has asked past the plan: `isSending` is a message with no
+    /// answer yet; one the server has, from this phone or another, came after the deny or waited behind the card. A line
+    /// that says why Undo did nothing stays until the next message or card.
+    static func refreshed(_ line: HiddenPlanLine?, events: [ThreadEvent], undoEnabled: Bool, isSending: Bool) -> HiddenPlanLine? {
+        guard !isSending else { return nil }
+        if let line {
+            // The line shows as soon as the deny is answered, a moment before the deny reaches the phone.
+            guard let denied = events.last(where: {
+                $0.eventType == "approval_denied" && $0.payload?["approval_id"]?.stringValue.flatMap(UUID.init(uuidString:)) == line.approvalID
+            }) else { return line }
+            let newerCard = events.contains { $0.sequence > denied.sequence && cardEvents.contains($0.eventType) }
+            if line.note != nil, !newerCard { return line }
+        }
+        // A line on screen outlives a failed read of the capabilities; only a new one needs them.
+        guard undoEnabled || line != nil, let hidden = reopenable(in: events) else { return nil }
+        return line?.approvalID == hidden ? line : HiddenPlanLine(approvalID: hidden)
+    }
+}
+
+/// "Plan hidden" with Undo, one line where the create card was (KRI-1862).
+struct HiddenPlanRow: View {
+    let line: HiddenPlanLine
+    /// A decision is still on its way: Undo waits for it instead of ignoring the tap.
+    var isBusy = false
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(line.note ?? String(localized: "Plan hidden", comment: "After the creator closed Kria's plan card"))
+                .kriaType(.label).foregroundStyle(KriaColor.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if line.note == nil {
+                Button(String(localized: "Undo"), action: undo)
+                    .buttonStyle(.plain)
+                    .kriaType(.label)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                    .disabled(line.isUndoing || isBusy)
+                    .accessibilityIdentifier("plan-hidden-undo")
+            }
+        }
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("plan-hidden")
     }
 }

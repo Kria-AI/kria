@@ -475,6 +475,7 @@ private struct NativeSelectedTextInspector: View {
                 Toggle("Shadow", isOn: $shadow)
                     .onChange(of: shadow) { _, value in session.setTextShadow(id: selection.id, enabled: value) }
                     .accessibilityIdentifier("native-editor-selected-text-shadow")
+                NativeBackgroundFadeControl(session:session,id:selection.id).id(selection.id)
                 NativeEditorSlider(session: session, value: $stroke, in: 0...12, step: 1) { Text("Stroke") }
                     .onChange(of: stroke) { _, value in session.setTextStroke(id: selection.id, width: value) }
                 Toggle("Behind subject", isOn: $behindSubject)
@@ -751,6 +752,11 @@ private struct NativeSelectedEffectInspector: View {
                     .onChange(of: end) { _, value in changeTiming(end: value) }
                     .accessibilityIdentifier("native-editor-selected-\(selection.kind.rawValue)-end")
                 LabeledContent("Range", value: "\(nativeTimecode(timing.0)) – \(nativeTimecode(timing.1))")
+                if selection.kind == .mediaOverlay, session.mediaOverlayTimingMessageID == selection.id,
+                   let message = session.mediaOverlayTimingMessage {
+                    Text(message).font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
+                        .accessibilityIdentifier("native-editor-selected-mediaOverlay-timing-message")
+                }
             }
             .disabled(!canEditTiming)
         }

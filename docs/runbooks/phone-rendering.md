@@ -3854,7 +3854,11 @@ lip-sync take's pinned offset are untouched (audio only; `_pinned_song_bed` stil
 song volume). Removing the song drops the level (camera returns at its normal level).
 Capabilities `original_audio` and `clips.audio` are open only when the variant renders on
 the PHONE (`render_destination == "device"`): a cloud render ignores both, so a Save with
-either is `422 original_audio_phone_only`. The iOS preview compiles the same mix
+either is `422 original_audio_phone_only`. A clip's volume and fades (`source_audio_volume`
+0-2, `audio_fade_in`, `audio_fade_out` on the same rows) take the same path under the same
+names, down to the recipe clip's `volume` and fades; a mute wins over the volume and keeps it.
+Unlike `muted`, a row that omits one resets it: the phone's Undo sends the row as it was
+before the edit, without the key. The iOS preview compiles the same mix
 (`NativeEditorRenderCompiler`: camera plays with the song only when `mix.original_level > 0`),
 and the saved level returns to the editor as `variant.original_audio_level`.
 Rolling deploy: API before worker (the worker reads the new plan fields; an older worker

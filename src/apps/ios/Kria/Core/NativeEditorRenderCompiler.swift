@@ -414,6 +414,14 @@ enum CaptionGuides {
                 video[video.count - 1].transform.positionX = transform.positionX
                 video[video.count - 1].transform.positionY = transform.positionY
             }
+            // Turning off the strip leaves a single centered photo between
+            // the year halves. Keep the underlying crop and editor scale intact.
+            if authoredSlot?.raw["recap_role"] == .string("opening"),
+               let sectionID = authoredSlot?.splitSectionID,
+               let section = document.splitScreenSections.first(where:{ $0.id == sectionID }),
+               section.presentation == nil {
+                video[video.count-1].transform.scale *= 340.0/1080
+            }
             video[video.count - 1].audioFadeIn = authoredSlot?.raw["audio_fade_in"]?.numberValue
             video[video.count - 1].audioFadeOut = authoredSlot?.raw["audio_fade_out"]?.numberValue
             // KRI-1136: the creator's tilt turns the clip about the canvas centre AFTER the letterbox scale, so a
@@ -714,7 +722,8 @@ enum CaptionGuides {
                 positionY: (y * height).rounded(.toNearestOrEven) - height / 2)
             let window = item.end - item.start
             let sourceStart = source.asset.duration == nil ? 0 : ((overlay.raw["clip_trim_start_s"] ?? overlay.raw["source_start_s"])?.numberValue ?? 0)
-            let sourceEnd = source.asset.duration.map { min($0, overlay.raw["clip_trim_end_s"]?.numberValue ?? $0) }
+            // A phone timed card's Trim writes `source_end_s` (KRI-1769): the render plays only the trimmed range.
+            let sourceEnd = source.asset.duration.map { min($0, (overlay.raw["clip_trim_end_s"] ?? overlay.raw["source_end_s"])?.numberValue ?? $0) }
             let playbackRate = overlay.raw["playback_rate"]?.numberValue ?? 1
             guard playbackRate.isFinite, EditorLimits.playbackRate.contains(playbackRate) else { throw RecipeError.invalidTimeline }
             let moving = min(window * playbackRate, sourceEnd.map { $0 - sourceStart } ?? window * playbackRate)
@@ -874,7 +883,7 @@ enum CaptionGuides {
                 legacyEffect: [.typewriter, .streamIn, .smoothType, .inkReveal].contains(PortableTextLayer.Effect(rawValue: legacy) ?? .none) ? PortableTextLayer.Effect(rawValue: legacy)! : .none,
                 motion: explicitPhases ? nil : try Self.normalizedMotion(effect: legacy, raw: raw["motion"]))
             layout.behindSubject = behindSubject
-            let scrim = try textScrim(raw["scrim"], canvas: canvas)
+            let scrim = try textScrim(raw["scrim"], canvas: canvas, anchor:element.anchor.y)
             let srgbBlend: Bool? = scrim != nil || raw["shadow_blur"]?.numberValue != nil ? true : nil
             layout.scrim = PortableTextLayer.scrimSupported(effect: layout.effect) ? scrim : nil
             layout.srgbBlend = srgbBlend
@@ -1073,9 +1082,11 @@ enum CaptionGuides {
                                   speechDuckGain: speechWindows.isEmpty ? nil : Self.speechDuckGain),
             assetManifest: RenderAssetManifest(assets: references.values.sorted { $0.id < $1.id }), textLayers: text, cameraPulses: cameraPulses, motionScenes: motionProgram, visualFills: visualFills, speakerBackground: speakerBackground)
         recipe.splitScreenSections = document.splitScreenSections.compactMap { section in
-            guard let index = document.clips.firstIndex(where: { $0.splitSectionID == section.id }),
-                  let window = splitProjection.clipWindows.first(where: { $0.sourceIndex == index }) else { return nil }
-            let start = window.start - document.clips[index].splitOffsetS
+            // Subtracting a delayed first panel’s offset can round the section
+            // start past its zero-offset neighbour and invalidate the recipe.
+            let members = splitProjection.clipWindows.filter { document.clips[$0.sourceIndex].splitSectionID == section.id }
+            guard let window = members.min(by: { $0.start < $1.start }) else { return nil }
+            let start = window.start - document.clips[window.sourceIndex].splitOffsetS
             let blanks = document.clips.compactMap { slot -> SplitScreenBlank? in
                 guard !slot.removed, slot.isBlank, slot.splitSectionID == section.id, let panel = slot.splitPanelIndex,
                       let id = slot.id, let color = slot.blankColor, let length = slot.durationS else { return nil }
@@ -1128,6 +1139,8 @@ enum CaptionGuides {
             let captionFaces = cueTexts.reduce(into: [String: String]()) { faces, entry in
                 faces[entry.key] = glyphFallback.family(entry.key, for: entry.value.joined(separator: " "))
             }
+            // Fonts whose captions no single face draws: each cue then falls back on its own, as in the saved video.
+            let splitFamilies = Set(cueTexts.filter { !glyphFallback.draws(captionFaces[$0.key] ?? $0.key, $0.value.joined(separator: " ")) }.keys)
             let defaultFace = captionFaces[family] ?? family
             let font = try resolveFont(captionFont[defaultFace] ?? defaultFace)
             let fontID = try registerFont(font)
@@ -1202,15 +1215,13 @@ enum CaptionGuides {
                     faces[entry.key] = glyphFallback.family(entry.key, for: entry.value.joined(separator: " "))
                 }
             }
-            let byID = Dictionary(items.filter { $0.kind == .captionCue }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            for cue in document.captionCues where !cue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                try Task.checkCancellation()
+            /// The look and font of one cue: the all-captions look with the cue's own fields, then its line overrides.
+            func styled(_ cue: EditorCaptionCue) throws -> (style: AuthoredTextLayout.Style, font: URL) {
                 let own = appearance["line_overrides"]?.objectValue?[cue.id]?.objectValue ?? [:]
                 var captionStyle = defaultCaptionStyle
                 let requested = cue.raw["font_family"]?.stringValue ?? family
-                let cueFamily = captionFaces[requested] ?? requested
+                let cueFamily = splitFamilies.contains(requested) ? glyphFallback.family(requested, for: cue.text) : captionFaces[requested] ?? requested
                 let font = try resolveFont(captionFont[cueFamily] ?? cueFamily)
-                captionStyle.fontAssetID = try registerFont(font)
                 captionStyle.fontVariations = fontInstances[cueFamily] ?? [:]
                 if let size = cue.raw["size_px"]?.numberValue { captionStyle.size = size }
                 if let color = cue.raw["text_color"] { captionStyle.color = try ink(color, fallback: "#FFFFFF") }
@@ -1221,6 +1232,43 @@ enum CaptionGuides {
                 if let size = own["size_px"]?.numberValue { captionStyle.size = size }
                 if let x = own["position_x_frac"]?.numberValue { captionStyle.xFraction = x }
                 if let y = own["position_y_frac"]?.numberValue { captionStyle.yFraction = y; captionStyle.bottomAligned = false }
+                return (captionStyle, font)
+            }
+            let oneWordAtATime = wordStyle && explicitHighlight != nil
+            let showsParts = (document.editFormat == "subtitled" || mixedRhythm) && !oneWordAtATime
+            let sharesSentenceSize = showsParts || (oneWordAtATime && document.editFormat == "subtitled")
+            let captionLines = renderedCues.map(\.text)
+            let captionSentences = sharesSentenceSize ? CaptionLineFit.sentences(in: captionLines) : []
+            let captionIndex = Dictionary(renderedCues.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var neededSizes: [Int: (requested: Double, needed: Double)] = [:]
+            var sharedSizes: [Int: [Double: Double]] = [:]
+            /// KRI-1955: the one size a sentence's captions are drawn at, set by its longest word
+            /// (`phone_captions._with_sentence_sizes`, over every line, drawn or not). A line the creator sized on its own shares
+            /// only with lines of the same size.
+            func sentenceSize(_ cue: EditorCaptionCue, requested: Double) throws -> Double {
+                guard sharesSentenceSize, let index = captionIndex[cue.id] else { return requested }
+                let sentence = captionSentences[index]
+                if let known = sharedSizes[sentence.lowerBound]?[requested] { return known }
+                var size = requested
+                for line in sentence {
+                    if neededSizes[line] == nil {
+                        let look = try styled(renderedCues[line])
+                        neededSizes[line] = (look.style.size, try showsParts
+                            ? Self.oneRowSize(captionLines[line], style: look.style, font: look.font, canvas: canvas)
+                            : AuthoredTextLayout.sharedWordSize(captionLines[line], style: look.style, fontURL: look.font, canvas: canvas))
+                    }
+                    if let entry = neededSizes[line], entry.requested == requested { size = min(size, entry.needed) }
+                }
+                sharedSizes[sentence.lowerBound, default: [:]][requested] = size
+                return size
+            }
+            let byID = Dictionary(items.filter { $0.kind == .captionCue }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for cue in document.captionCues where !cue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try Task.checkCancellation()
+                let look = try styled(cue)
+                let font = look.font
+                var captionStyle = look.style
+                captionStyle.fontAssetID = try registerFont(font)
                 guard let item = byID[cue.id],
                       item.start.isFinite, item.end.isFinite else {
                     throw RecipeError.invalidTimeline
@@ -1238,9 +1286,12 @@ enum CaptionGuides {
                 let spanCut = captionSpans.count != 1 || captionSpans.first.map { $0.0 != item.start || $0.1 != fullCueEnd } ?? true
                 let cueWordFloor = previousWordEnd
                 let spokenLayerStart = text.count
-                let parts = (document.editFormat != "subtitled" && !mixedRhythm) || (wordStyle && explicitHighlight != nil)
-                    ? [CaptionPart(cue: cue, start: item.start, end: fullCueEnd, style: captionStyle)]
-                    : try Self.captionParts(cue, start: item.start, end: fullCueEnd, style: captionStyle, font: font, canvas: canvas)
+                let sharedSize = try sentenceSize(cue, requested: captionStyle.size)
+                var wholeStyle = captionStyle
+                wholeStyle.size = sharedSize
+                let parts = !showsParts
+                    ? [CaptionPart(cue: cue, start: item.start, end: fullCueEnd, style: wholeStyle)]
+                    : try Self.captionParts(cue, start: item.start, end: fullCueEnd, style: captionStyle, size: sharedSize, font: font, canvas: canvas)
                 for (spanIndex, captionSpan) in captionSpans.enumerated() {
                     // Each visible part times its words from the same floor (the previous line's last word); the
                     // part's own start then holds back the words before it.
@@ -2004,16 +2055,9 @@ enum CaptionGuides {
         let style: AuthoredTextLayout.Style
     }
 
-    /// KRI-1778: a Talking caption cue shown one row at a time, exactly as the phone recipe compiler shows it in the
-    /// saved video (`phone_captions._fit_single_line_cues`): `CaptionLineFit.pieces` at the creator's size, in the
-    /// caption box kept inside the frame (`AuthoredTextFit.safeWidth`, the room from the anchor to the frame edge) and
-    /// clear of the Kria mark. Ordinary pieces keep the chosen size; only a word too wide on its own is drawn smaller.
-    /// A piece starts when its first word is spoken (a piece of one split word, at its share of that word's time);
-    /// without word times, or with times out of order, the cue's time is shared out by word.
-    nonisolated private static func captionParts(_ cue: EditorCaptionCue, start: Double, end: Double,
-                                     style: AuthoredTextLayout.Style, font: URL, canvas: Canvas) throws -> [CaptionPart] {
-        let words = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return [] }
+    /// The caption box of a cue shown one row at a time (`phone_captions._one_row_box`): `style` anchored clear of the Kria
+    /// mark and inside the frame, and the text width that fits inside its outline.
+    nonisolated private static func oneRowBox(_ style: AuthoredTextLayout.Style, canvas: Canvas) -> (style: AuthoredTextLayout.Style, limit: Double) {
         var fitted = style
         let width = Double(canvas.width), height = Double(canvas.height)
         let mark = watermarkKeepout(canvas: canvas)
@@ -2040,7 +2084,29 @@ enum CaptionGuides {
         // The layout box never narrows below the engine's 0.2 floor (the server's `resolve_max_width_frac`); every
         // piece already measures within `limit`, so the wider box never wraps it.
         fitted.widthFraction = max(0.2, (limit + 2 * stroke) / width)
-        let pieces = try CaptionLineFit.pieces(words: words, size: fitted.size, limit: limit) { text, size in
+        return (fitted, limit)
+    }
+
+    /// KRI-1955: the largest size, up to the chosen one, at which every word of `text` fits that box.
+    nonisolated private static func oneRowSize(_ text: String, style: AuthoredTextLayout.Style, font: URL, canvas: Canvas) throws -> Double {
+        let (fitted, limit) = oneRowBox(style, canvas: canvas)
+        return try CaptionLineFit.sharedSize(words: text.split(whereSeparator: \.isWhitespace).map(String.init), size: style.size, limit: limit) {
+            try AuthoredTextLayout.lineWidth($0, style: fitted, fontURL: font, size: $1)
+        }
+    }
+
+    /// KRI-1778: a Talking caption cue shown one row at a time, exactly as the phone recipe compiler shows it in the
+    /// saved video (`phone_captions._fit_single_line_cues`): `CaptionLineFit.pieces` at the sentence's `size`, in the
+    /// caption box kept inside the frame (`AuthoredTextFit.safeWidth`, the room from the anchor to the frame edge) and
+    /// clear of the Kria mark. Ordinary pieces keep the chosen size; only a word too wide on its own is drawn smaller.
+    /// A piece starts when its first word is spoken (a piece of one split word, at its share of that word's time);
+    /// without word times, or with times out of order, the cue's time is shared out by word.
+    nonisolated private static func captionParts(_ cue: EditorCaptionCue, start: Double, end: Double,
+                                     style: AuthoredTextLayout.Style, size: Double, font: URL, canvas: Canvas) throws -> [CaptionPart] {
+        let words = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return [] }
+        let (fitted, limit) = oneRowBox(style, canvas: canvas)
+        let pieces = try CaptionLineFit.pieces(words: words, size: size, limit: limit) { text, size in
             try AuthoredTextLayout.lineWidth(text, style: fitted, fontURL: font, size: size)
         }
         let values: [JSONValue]
@@ -2193,13 +2259,27 @@ enum CaptionGuides {
     /// `portable_text_layout._stamp_design_paint` and `text_overlay.scrim_stops`: transparent at the top, the peak
     /// opacity at `scrimRampFraction` of the span, flat to the canvas bottom.
     static let scrimRampFraction = 0.6
-    private func textScrim(_ value: JSONValue?, canvas: KriaMediaEngine.Canvas) throws -> TextScrim? {
+    private func textScrim(_ value: JSONValue?, canvas: KriaMediaEngine.Canvas, anchor: Double) throws -> TextScrim? {
         guard let spec = value?.objectValue, let topFrac = spec["top_frac"]?.numberValue,
               let opacity = spec["opacity"]?.numberValue, topFrac.isFinite, opacity.isFinite,
               (0...0.95).contains(topFrac), opacity > 0, opacity <= 1 else { return nil }
         let top = topFrac * Double(canvas.height)
         let clear = try ink(spec["color"], fallback: "#000000", alpha: 0)
         let peak = try ink(spec["color"], fallback: "#000000", alpha: opacity)
+        // Local montage titles can occupy the sky or a middle panel.
+        // Keep the shading local to their anchor when dragged in the editor.
+        if spec["follow_title"] == .bool(true), anchor.isFinite {
+            let height = Double(canvas.height)
+            let center = min(0.92, max(0.08, anchor))
+            let radius = 0.163
+            let lo = max(0, center - radius), hi = min(1, center + radius)
+            return TextScrim(top: lo * height, height: (hi-lo) * height, stops: [
+                TextGradientStop(position:0, color:lo == 0 ? peak : clear),
+                TextGradientStop(position:(center-lo-0.038)/(hi-lo), color:peak),
+                TextGradientStop(position:(center-lo+0.038)/(hi-lo), color:peak),
+                TextGradientStop(position:1, color:hi == 1 ? peak : clear)
+            ])
+        }
         return TextScrim(top: top, height: Double(canvas.height) - top, stops: [
             TextGradientStop(position: 0, color: clear),
             TextGradientStop(position: Self.scrimRampFraction, color: peak),

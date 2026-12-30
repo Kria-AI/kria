@@ -41,9 +41,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.cutaway_prompt import prompt_for, write_prompt
 from app.agents.editor_ops_v2.cutaway_chat import MAX_QUOTE_CHARS
+from app.kria import visual_chat
 from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS, KriaTurnPlan
 from app.kria.reply_language import say
 from app.kria.text_trim import trim_at_word
+from app.kria.visual_chat import AskVisual
 from app.models import (
     CreationThread,
     CreationThreadEvent,
@@ -162,12 +164,12 @@ class OfferCutaway(BaseModel):
     idea: str = ""
 
 
-_ACTIONS = TypeAdapter(list[OfferCutaway])
+_ACTIONS = TypeAdapter(list[AskVisual | OfferCutaway])
 
 
 @dataclass(frozen=True)
 class CutawayTurn:
-    actions: tuple[OfferCutaway, ...]
+    actions: tuple[OfferCutaway | AskVisual, ...]
     sentences: tuple[str, ...]
     # The passages answered with her own footage only: ``{quote, item_id, from_s, to_s}``, seconds
     # on the recording. Stored on the turn's plan, so asking again is known after a reload.
@@ -258,6 +260,7 @@ def visible_events(rows: list[Any]) -> list[Any]:
     from app.config import settings  # noqa: PLC0415
     from app.services.client_protocol import current_client_protocol  # noqa: PLC0415
 
+    rows = visual_chat.visible_events(rows)
     hidden = {EVENT_TYPE, IDEA_EVENT_TYPE}
     if settings.generated_cutaways_enabled and build_ok(current_client_protocol()):
         hidden = set() if jokes_ok() else {IDEA_EVENT_TYPE}
@@ -592,6 +595,16 @@ async def check(
         await db.rollback()
         return CutawayTurn((), ())
     owner_id = thread.creator_id
+    visuals, told = [], []
+    wanted = [ask for ask in asks if ask.get("op") == "request_visual"]
+    if wanted and isinstance(snapshot.get("visual_asks"), dict):
+        await db.rollback()
+        visuals, told = await visual_chat.check(
+            turn_id=str(turn_id), owner_id=owner_id, item_id=item_id, asks=wanted, snapshot=snapshot
+        )
+    if not isinstance(snapshot.get("cutaways"), dict):
+        await db.rollback()
+        return CutawayTurn(tuple(visuals), tuple(told))
     item = await db.get(PlanItem, item_id)
     rows = await db.scalars(
         select(PlanItemAsset).where(
@@ -613,10 +626,8 @@ async def check(
     ]
     answered = await _answered_with_footage(db, thread_id, uuid.UUID(str(turn_id)))
     await db.rollback()
-    if not isinstance(snapshot.get("cutaways"), dict):
-        return CutawayTurn((), ())
-    actions: list[OfferCutaway] = []
-    sentences: list[str] = []
+    actions: list[OfferCutaway | AskVisual] = [*visuals]
+    sentences: list[str] = [*told]
     own_footage: list[dict[str, Any]] = []
     seen_quotes: set[tuple[str, str, float | None]] = set()
     for index, ask in enumerate(asks):
@@ -706,7 +717,7 @@ async def check(
 
 
 def started(
-    action: OfferCutaway, offers: dict[str, Any], started_ids: list[Any] | None = None
+    action: OfferCutaway | AskVisual, offers: dict[str, Any], started_ids: list[Any] | None = None
 ) -> bool:
     if isinstance(started_ids, list) and str(action.offer_id) in {
         str(item) for item in started_ids
@@ -859,11 +870,20 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
     await db.rollback()
     outcomes = []
     with reply_language_for(language or None):
-        written_in = await asyncio.to_thread(_video_language, owner_id, item_id)
-        for action in _ACTIONS.validate_python(payload):
+        actions = _ACTIONS.validate_python(payload)
+        written_in = ""
+        if not all(isinstance(action, AskVisual) for action in actions):
+            written_in = await asyncio.to_thread(_video_language, owner_id, item_id)
+        for action in actions:
             thread = await db.get(CreationThread, thread_id, populate_existing=True)
             if thread is None or item_id is None:
                 outcomes.append("gone")
+                continue
+            if isinstance(action, AskVisual):
+                on = visual_chat.visual_asks.enabled_for(owner_id)
+                outcomes.append(
+                    await visual_chat.start(db, thread_id, owner_id, action) if on else "off"
+                )
                 continue
             if not available(owner_id):
                 outcomes.append("off")

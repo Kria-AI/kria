@@ -660,10 +660,11 @@ _FEATURE_CAPABILITIES = {
     "intent_review": "intent_review",
     _SUGGESTER_FEATURE: "suggestions",
     "scene_frame_check": "scene_frame_check",
+    "transition_ideas": "transition_ideas",
 }
 # Ledger feature names (``AgentSpec.name``) of the chat planners. Their OpenAI/Anthropic calls
 # spend the `planning` capability; on Gemini they keep the environment cap only.
-_PLANNING_FEATURES = frozenset({"nova.creator.main", "nova.edit.copilot"})
+_PLANNING_FEATURES = frozenset({"nova.creator.main", "nova.edit.copilot", "nova.chat.recap"})
 _CAPABILITIES = frozenset(
     {
         "image",
@@ -673,12 +674,20 @@ _CAPABILITIES = frozenset(
         "suggestions",
         "planning",
         "scene_frame_check",
+        "transition_ideas",
         "video",
         "music",
     }
 )
 _OPENAI_ONLY_CAPABILITIES = frozenset(
-    {"image", "narration", "intent_review", "suggestions", "scene_frame_check"}
+    {
+        "image",
+        "narration",
+        "intent_review",
+        "suggestions",
+        "scene_frame_check",
+        "transition_ideas",
+    }
 )
 # Capabilities whose reservations are enforced even while AI_COST_CONTROL_ENABLED is off, so a
 # missing ledger never becomes unmetered spend.

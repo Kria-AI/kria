@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
@@ -67,6 +68,15 @@ def encode(frames: Sequence[np.ndarray], fps: int, *, crf: int = 14) -> bytes:
 def footage(kind: str, size: tuple[int, int] = PORTRAIT, speed: float = 0.4) -> bytes:
     """A clip of 10 s at 30 fps, like the analysis copy the phone uploads."""
     return encode([scene(kind, size, n * speed) for n in range(300)], 30)
+
+
+def heic(kind: str, size: tuple[int, int] = PORTRAIT) -> bytes:
+    """A photo as an iPhone stores it."""
+    import pillow_heif
+
+    out = io.BytesIO()
+    pillow_heif.from_pillow(Image.fromarray(scene(kind, size))).save(out, quality=90)
+    return out.getvalue()
 
 
 def blend(a: np.ndarray, b: np.ndarray, share: float) -> np.ndarray:

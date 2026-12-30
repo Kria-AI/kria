@@ -322,6 +322,10 @@ struct NativeEditorView: View {
                     secondary: NativeEditorNoticeAction(title: String(localized: "Keep mine"), identifier: "native-editor-keep-editing") {
                         session.keepEditingCurrentJob()
                     })
+            } else if let message = session.mediaOverlayTimingMessage, session.convergeNotice == nil {
+                // KRI-1769: answers the drag the creator just made and leaves by itself, so a waiting moment comes after it.
+                // "Some of your edits were replaced" also leaves by itself and matters more: it keeps its place.
+                NativeEditorNoticeCard(message: message)
             } else if let waiting = moments.waiting, panel != .moment(waiting) {
                 NativeEditorNoticeCard(
                     title: String(localized: "A new version of a moment is ready"),
@@ -337,6 +341,7 @@ struct NativeEditorView: View {
 
     private var topNoticeKey: String {
         if let newer = session.newerJobPrompt { return "newer:\(newer.id)" }
+        if let message = session.mediaOverlayTimingMessage, session.convergeNotice == nil { return "refresh:\(message)" }
         if let waiting = moments.waiting, panel != .moment(waiting) { return "moment:\(waiting)" }
         return (session.convergeNotice ?? session.latestJobRefreshMessage).map { "refresh:\($0)" } ?? "none"
     }
@@ -893,7 +898,8 @@ struct NativeEditorView: View {
         case .visuals:
             NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets,
                               cutaways: cutaways ?? ownCutaways,
-                              openIntro: intro.isOffered ? { changePanel(to: .intro) } : nil) { changePanel(to: nil) }
+                              openIntro: intro.isOffered ? { changePanel(to: .intro) } : nil,
+                              cutEffects: cutEffects, loadCutEffects: loadCutEffects) { changePanel(to: nil) }
                 .task(id: session.visualItemID) { await loadOwnCutaways() }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
@@ -1317,6 +1323,7 @@ struct NativeEditorView: View {
     }
 
     private func loadEditor() async {
+        if session.isLocalRecap { await session.prepareRecapPreview(); return }
         session.isClipCard = { [weak clips = cutaways ?? ownCutaways] card in
             guard let clips else { return false }
             return clips.isClip(card: card)

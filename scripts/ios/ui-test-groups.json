@@ -12,6 +12,7 @@
     "CameraRollStoriesUITests": "creation",
     "ChatAppendOnlyUITests": "creation",
     "ChatBlankViewportUITests": "creation",
+    "ChatCardDraftUITests": "creation",
     "ClipOrderUITests": "creation",
     "CreationUITests": "creation",
     "CutEffectUITests": "creation",
@@ -53,6 +54,7 @@
     "OverlayEditVerifySpeakerUITests": "editor",
     "OverlayEditVerifyUITests": "editor",
     "OverlayGenerationUITests": "editor",
+    "PlacedSceneOpenUITests": "creation",
     "PlanFeedReplyUITests": "creation",
     "ProductionSignInUITests": "creation",
     "ProjectsUITests": "projects",
@@ -77,8 +79,10 @@
     "TalkBakeUITests": "creation",
     "TalkRerecordUITests": "creation",
     "TeleprompterUITests": "creation",
+    "VisualAskUITests": "creation",
     "VoiceoverScriptCardUITests": "creation",
-    "WhatsNewUITests": "projects"
+    "WhatsNewUITests": "projects",
+    "YearRecapUITests": "creation"
   },
   "also": {
     "CreationUITests/testChangedEditorPreviewRetainsOldPictureAndBlocksExportThenSupportsManualUndo": "editor",
@@ -123,6 +127,7 @@
     "CutawayUITests/testP12P13AnotherIdeaForTheSameWordsWaitsForHerYesBesideTheFirst": "editor",
     "CutawayUITests/testP18TheLargestTextInGermanKeepsEveryActionOnTheJokesPageNamed": "editor",
     "CutawayUITests/testTheCouldNotLoadNoteInGermanPutsRetryUnderItsSentence": "editor",
+    "PlacedSceneOpenUITests/testOpenShowsThePlacedSceneAndSaveKeepsItOnce": "editor",
     "SceneChatUITests/testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne": "editor",
     "SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes": "editor",
     "SceneClipUITests/testACreatorAsksForASceneMovesItAndCannotCutIt": "editor",
@@ -141,22 +146,11 @@
     "SlidePostUITests/testTappingAnotherTextWhilePanelIsOpenSwitchesToItsEditField": "editor",
     "SlidePostUITests/testTappingTextOnACreatedPostOpensEditTextWithKeyboard": "editor",
     "SlidePostUITests/testTiltZoomShowsOnlyWithItsCapabilityAndSurvivesSaveAndReset": "editor",
-    "SlidePostUITests/testTypedLongLineWrapsInsideTheFrameAndShrinksToFewerRows": "editor"
+    "SlidePostUITests/testTypedLongLineWrapsInsideTheFrameAndShrinksToFewerRows": "editor",
+    "YearRecapUITests/testDrawerToNativeRecapEditor": "editor",
+    "YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat": "editor"
   },
-  "overrides": {
-    "AccountPrivacyUITests/testATypeFollowsAllTextUntilItIsChangedByHand": "creation",
-    "AccountPrivacyUITests/testEachTextRoleExplainsItselfAndKeepsThePreview": "creation",
-    "AccountPrivacyUITests/testEnlargedPreviewShowsTheSelectedTypeAndClosesWithDone": "creation",
-    "AccountPrivacyUITests/testExcludedFontSurvivesPickerReturnSaveAndReopen": "creation",
-    "AccountPrivacyUITests/testFinishedEditLearningConsentAcceptAndDisableKeepsApprovedPreference": "creation",
-    "AccountPrivacyUITests/testFinishedEditLearningDismissAndResetHistory": "creation",
-    "AccountPrivacyUITests/testOneSavePersistsEveryEditedTextTypeAcrossReopen": "creation",
-    "AccountPrivacyUITests/testSavedCustomColorShowsSelectedAndAutoClearsIt": "creation",
-    "AccountPrivacyUITests/testTextPreferenceDraftSurvivesRoleSwitch": "creation",
-    "AccountPrivacyUITests/testTextPreferencesSaveOffEffectsAndReopen": "creation",
-    "AccountPrivacyUITests/testTextPreferencesStaleWriteKeepsEditsAndOffersReload": "creation",
-    "AccountPrivacyUITests/testUnsavedTextTypesAreMarkedAndLeavingAsksBeforeDiscarding": "creation"
-  },
+  "overrides": {},
   "smoke": [
     "KriaUITests/CreationUITests/testLaunchEntersChatFirstWorkspace",
     "KriaUITests/CreationUITests/testCreationWithAttachedFootageReachesConfirmationAndReadyForBothRuntimes",
@@ -166,6 +160,8 @@
   ],
   "sources": {
     "src/apps/ios/Kria/Core/CreationFlow.swift": "creation",
+    "src/apps/ios/Kria/DesignSystem/ScrollEdgeFade.swift": "creation",
+    "src/apps/ios/Kria/Features/FeaturedEditPreview.swift": "creation",
     "src/apps/ios/Kria/Core/SuggestionChips.swift": "creation",
     "src/apps/ios/Kria/Features/CreationAttachments.swift": "creation",
     "src/apps/ios/Kria/Features/CreationConfirmationStage.swift": "creation",
@@ -256,7 +252,7 @@
     "src/apps/ios/Kria/Features/LiveBackgroundCompositing.swift": "creation",
     "src/apps/ios/Kria/Features/LiveBackgroundPreview.swift": "creation",
     "src/apps/ios/Kria/Features/TeleprompterReviewFixture.swift": "creation",
-    "src/apps/ios/Kria/Features/TextPreferencesView.swift": "creation",
+    "src/apps/ios/Kria/Features/TextPreferencesView.swift": "projects",
     "src/apps/ios/Kria/Core/MediaLibrary.swift": "creation",
     "src/apps/ios/Kria/Core/SavedMediaReuse.swift": "creation",
     "src/apps/ios/Kria/Features/SavedUploadsView.swift": "creation",

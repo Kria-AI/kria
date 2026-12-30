@@ -2,6 +2,27 @@
   "schema_version": 1,
   "journeys": [
     {
+      "id": "kri-1952-year-recap",
+      "needs_native": true,
+      "xctests": [
+        "KriaTests/YearRecapJourneyTests/testServerProposalIsScopedAndNeverForwardsGalleryData",
+        "KriaTests/YearRecapJourneyTests/testMixedPortraitGridKeepsEachPrintAtTheSameWidth",
+        "KriaTests/YearRecapJourneyTests/testTitleBandsUseTheActualPanelGeometry"
+      ],
+      "paths": [
+        "src/apps/api/app/kria/recap_chat.py",
+        "src/apps/api/app/kria/recap_events.py",
+        "src/apps/ios/Kria/Core/RecapBuilder.swift",
+        "src/apps/ios/Kria/Core/RecapCalendar.swift",
+        "src/apps/ios/Kria/Core/RecapPeople.swift",
+        "src/apps/ios/Kria/Core/RecapRevision.swift",
+        "src/apps/ios/Kria/Core/RecapStore.swift",
+        "src/apps/ios/Kria/Core/RecapStory.swift",
+        "src/apps/ios/Kria/Features/YearRecapView.swift",
+        "src/apps/ios/Tests/KriaTests/YearRecapJourneyTests.swift"
+      ]
+    },
+    {
       "id": "kri-1651-montage-photo-timeline",
       "needs_native": true,
       "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/kria/test_photo_per_photo_placement.py tests/kria/test_photo_placement_question.py tests/kria/test_photo_ask_request_following_replay.py tests/services/test_photo_placement_op.py tests/tasks/test_photo_placement_answer_dispatch.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
@@ -1439,6 +1460,15 @@
       "paths": [
         "src/apps/api/app/kria/title_colour.py",
         "src/apps/api/tests/kria/test_kri1929_last_title_colour_postgres.py"
+      ]
+    },
+    {
+      "id": "kri-1934-hand-changed-title",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_kri1934_hand_changed_title_postgres.py tests/tasks/test_kria_pinned_kinds.py",
+      "paths": [
+        "src/apps/api/app/kria/hand_title.py",
+        "src/apps/api/tests/kria/test_kri1934_hand_changed_title_postgres.py"
       ]
     },
     {
@@ -5023,7 +5053,7 @@
     {
       "id": "kri-1816-story-parts-order",
       "needs_native": false,
-      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_fenerbahce_lask_part_research_replay.py tests/kria/test_fenerbahce_lask_part_fit_replay.py tests/kria/test_fenerbahce_lask_research_replay.py tests/kria/test_fenerbahce_lask_mixed_capture_replay.py tests/kria/test_clip_order_shown_pin_postgres.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py tests/services/test_event_window.py tests/kria/test_part_search_mixed_windows.py",
+      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_fenerbahce_lask_part_research_replay.py tests/kria/test_fenerbahce_lask_part_fit_replay.py tests/kria/test_fenerbahce_lask_research_replay.py tests/kria/test_fenerbahce_lask_mixed_capture_replay.py tests/kria/test_clip_order_shown_pin_postgres.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py tests/services/test_event_window.py tests/kria/test_part_search_mixed_windows.py tests/kria/test_fenerbahce_lask_words_replay.py",
       "paths": [
         "scripts/kria/score_fenerbahce_lask_trip.py",
         "scripts/kria/score_fenerbahce_lask_undated.py",
@@ -5052,7 +5082,10 @@
         "src/apps/api/tests/kria/test_story_answer_not_a_request_postgres.py",
         "src/apps/api/tests/kria/test_part_search_mixed_windows.py",
         "src/apps/api/app/services/event_window.py",
-        "src/apps/api/tests/services/test_event_window.py"
+        "src/apps/api/tests/services/test_event_window.py",
+        "scripts/kria/score_fenerbahce_lask_words.py",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-words/",
+        "src/apps/api/tests/kria/test_fenerbahce_lask_words_replay.py"
       ]
     },
     {
@@ -5063,6 +5096,31 @@
         "src/apps/api/app/services/effect_routing.py",
         "src/apps/api/tests/services/test_effect_routing.py",
         "src/apps/api/tests/fixtures/effect_routing/"
+      ]
+    },
+    {
+      "id": "visual-asks-chat",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/kria/test_visual_ideas_postgres.py tests/evals/test_visual_ideas_evals.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
+      "paths": [
+        "src/apps/api/app/agents/visual_ideas.py",
+        "src/apps/api/app/kria/visual_chat.py",
+        "src/apps/api/app/services/visual_ideas.py",
+        "src/apps/api/prompts/visual_ideas.txt",
+        "src/apps/api/tests/evals/test_visual_ideas_evals.py",
+        "src/apps/api/tests/kria/test_visual_ideas_postgres.py",
+        "src/apps/api/app/routes/visual_asks.py",
+        "src/apps/api/app/services/visual_asks.py",
+        "src/apps/api/app/services/clip_inputs.py",
+        "src/apps/api/prompts/edit_copilot_ops/visual_ask.txt",
+        "src/apps/api/tests/kria/test_visual_asks_postgres.py",
+        "src/apps/api/tests/services/test_fal_clip_edit_postgres.py",
+        "src/apps/ios/Kria/Core/VisualAsk.swift",
+        "src/apps/ios/Kria/Features/VisualAskCard.swift",
+        "src/apps/ios/Kria/Features/VisualAskUITestFixture.swift",
+        "src/apps/ios/Tests/KriaTests/VisualAskTests.swift",
+        "src/apps/ios/Tests/KriaUITests/VisualAskUITests.swift",
+        "docs/pipelines/visual-asks.md"
       ]
     },
     {
@@ -5163,13 +5221,13 @@
     {
       "id": "kri-1828-illustrated-intro",
       "needs_native": true,
-      "api_tests": "tests/kria/test_illustrated_intro_postgres.py tests/kria/test_illustrated_intro_iphone.py tests/pipeline/test_generated_clip_conform.py",
+      "api_tests": "tests/kria/test_illustrated_intro_postgres.py tests/kria/test_intro_ideas_postgres.py tests/evals/test_intro_ideas_evals.py tests/kria/test_illustrated_intro_iphone.py tests/pipeline/test_generated_clip_conform.py",
       "xctests": [
         "KriaTests/IllustratedIntroTests/testP1EachRequestSendsWhatTheServerWasRecordedWith",
-        "KriaTests/IllustratedIntroTests/testP2NothingIsOrderedWithoutThePriceOfThisRequest",
+        "KriaTests/IllustratedIntroTests/testP2LookingOrdersNothing",
         "KriaTests/IllustratedIntroTests/testP3ARefusedConsentOrdersNothing",
-        "KriaTests/IllustratedIntroTests/testP4AClipSheHasIsUsedForFree",
-        "KriaTests/IllustratedIntroTests/testP5AnUnansweredOrderIsRepeatedAndARefusedPriceIsGone",
+        "KriaTests/IllustratedIntroTests/testP4AClipThatIsThereIsReadyAtOnce",
+        "KriaTests/IllustratedIntroTests/testP5AnUnansweredTapIsRepeatedAndARefusedIdeaIsGone",
         "KriaTests/IllustratedIntroTests/testP6P7TheClipAndTheWordsWaitForHer",
         "KriaTests/IllustratedIntroTests/testP7AFailedClipIsNeverPlaced",
         "KriaTests/IllustratedIntroTests/testP8AnEditThatCannotBeStoredStopsTheChange",
@@ -5178,12 +5236,17 @@
         "KriaTests/IllustratedIntroTests/testTheFirstPictureIsCutAsTheServerCutsIt",
         "KriaTests/IllustratedIntroTests/testP9TheColorsBelongToTheRowTheServerColored",
         "KriaTests/IllustratedIntroTests/testP9OnlyTheIntroIsColoredInTheExportedVideo",
-        "KriaUITests/IllustratedIntroUITests/testP2P7P10AnIntroIsPricedMadeAddedAndSwitched",
+        "KriaUITests/IllustratedIntroUITests/testP2P7P10AnIntroIsPickedMadeAddedAndSwitched",
         "KriaUITests/IllustratedIntroUITests/testP11TheLargestTurkishTextKeepsEveryActionReachable"
       ],
       "paths": [
         "src/apps/api/app/routes/illustrated_intro.py",
         "src/apps/api/app/services/illustrated_intro.py",
+        "src/apps/api/app/services/intro_ideas.py",
+        "src/apps/api/app/agents/intro_ideas.py",
+        "src/apps/api/prompts/intro_ideas.txt",
+        "src/apps/api/tests/evals/test_intro_ideas_evals.py",
+        "src/apps/api/tests/kria/test_intro_ideas_postgres.py",
         "src/apps/api/tests/kria/test_illustrated_intro_postgres.py",
         "src/apps/api/tests/kria/test_illustrated_intro_iphone.py",
         "src/apps/api/tests/pipeline/test_generated_clip_conform.py",
@@ -5230,15 +5293,20 @@
     {
       "id": "kri-1830-transitions",
       "needs_native": false,
-      "api_tests": "tests/kria/test_transitions_postgres.py tests/pipeline/test_transition_frames.py",
+      "api_tests": "tests/kria/test_transitions_postgres.py tests/kria/test_transition_ideas_postgres.py tests/pipeline/test_transition_frames.py tests/evals/test_transition_ideas_evals.py",
       "paths": [
+        "src/apps/api/app/agents/transition_ideas.py",
         "src/apps/api/app/pipeline/boundary_pictures.py",
         "src/apps/api/app/pipeline/transition_frames.py",
         "src/apps/api/app/routes/transitions.py",
         "src/apps/api/app/services/transition_checks.py",
+        "src/apps/api/app/services/transition_ideas.py",
         "src/apps/api/app/services/transition_words.py",
         "src/apps/api/app/services/transitions.py",
         "src/apps/api/tests/fixtures/transition_clips.py",
+        "src/apps/api/prompts/transition_ideas.txt",
+        "src/apps/api/tests/evals/test_transition_ideas_evals.py",
+        "src/apps/api/tests/kria/test_transition_ideas_postgres.py",
         "src/apps/api/tests/kria/test_transitions_postgres.py",
         "src/apps/api/tests/pipeline/test_transition_frames.py"
       ]
@@ -5264,7 +5332,8 @@
       "xctests": [
         "KriaUITests/CutEffectUITests/testT1T3T7ATransitionIsMadeComparedUsedAndRemoved",
         "KriaUITests/CutEffectUITests/testT14TheLoopIsPlayedAcrossItsJoin",
-        "KriaUITests/CutEffectUITests/testT6T16ARefusedVersionLeavesTheCutInGermanAtTheLargestText"
+        "KriaUITests/CutEffectUITests/testT6T16ARefusedVersionLeavesTheCutInGermanAtTheLargestText",
+        "KriaUITests/CutEffectUITests/testT18OneTypedPromptIsEnough"
       ],
       "paths": [
         "src/apps/ios/Kria/Core/CutEffect.swift",
@@ -5287,6 +5356,15 @@
         "src/apps/api/app/services/editor_empty_drafts.py",
         "src/apps/api/tests/kria/test_guided_own_song_save_postgres.py",
         "src/apps/api/tests/kria/test_kri1921_lipsync_trim_save_postgres.py"
+      ]
+    },
+    {
+      "id": "guided-own-song-clip-sound",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_guided_own_song_clip_sound_postgres.py",
+      "paths": [
+        "src/apps/api/app/services/guided_timeline.py",
+        "src/apps/api/tests/kria/test_guided_own_song_clip_sound_postgres.py"
       ]
     }
   ]

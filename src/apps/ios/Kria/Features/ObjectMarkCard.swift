@@ -111,8 +111,12 @@ private struct ObjectMarkActiveCard: View {
         .excludesDrawerGesture()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("object-mark-card")
+        .keepsChatDraft($mediaIndex, "\(question.questionID)/mark-clip")
+        .keepsChatDraft($time, "\(question.questionID)/mark-time")
+        .keepsChatDraft($rect, "\(question.questionID)/mark-box")
+        // Of this refusal: one that comes after the card is drawn anew has not been seen (KRI-1846).
+        .keepsChatDraft($problemSeen, "\(question.questionID)/mark-problem-seen/\(problem ?? "")")
         .onChange(of: problem) { _, _ in problemSeen = false }
-        .onChange(of: rect) { _, _ in problemSeen = true }
         .task(id: mediaID) { await loadDuration() }
         .task(id: frameKey) { await loadFrame() }
     }
@@ -204,6 +208,7 @@ private struct ObjectMarkActiveCard: View {
                     .onChanged { value in
                         let start = dragStart ?? rect
                         dragStart = start
+                        problemSeen = true
                         rect = KriaCropGeometry.moved(start, dx: value.translation.width / max(drawn.width, 1),
                                                       dy: value.translation.height / max(drawn.height, 1))
                     }
@@ -234,6 +239,7 @@ private struct ObjectMarkActiveCard: View {
                     .onChanged { value in
                         let start = resizeStart ?? rect
                         resizeStart = start
+                        problemSeen = true
                         rect = KriaCropGeometry.resized(start, corner: corner,
                                                         dx: value.translation.width / max(drawn.width, 1),
                                                         dy: value.translation.height / max(drawn.height, 1))

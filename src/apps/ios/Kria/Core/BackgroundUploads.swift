@@ -49,6 +49,9 @@ struct UploadRecoveryRecord: Codable, Identifiable, Sendable, Equatable {
     /// Re-record: the attached clip this upload replaces. Persisted so an app kill mid-upload resumes the swap through
     /// the replace route, never as a second attached clip.
     var replacesMediaID: String? = nil
+    /// KRI-1935: the original of a clip that never got a place on the server, because there was no connection. Retry links
+    /// it to the media ID it then gets; nil from there on, and for every upload that was reserved at once.
+    var unlinkedOriginal: MediaAsset? = nil
     var role: CreationMediaRole { mediaRole ?? .clip }
 
     /// The upload or attach failed, and Retry can do something about it. Read from the record, never from `failures`:
@@ -128,9 +131,11 @@ struct UploadRecoveryPolicy: Sendable {
 /// - `.interrupted` — set transiently by `recoverInterruptedPreparations()` on
 ///   an entry it has decided to resume (see below), so a crash mid-resume is
 ///   still discoverable as belonging to a previous, now-gone process.
-/// - `.retryLater` — a resume attempt ran and hit a TRANSIENT failure (offline,
-///   a 5xx/429-shaped `APIError.requestFailed`/`.offline`, or any `URLError`) —
-///   see `BackgroundUploadCoordinator.isTransientResumeFailure`. The staged file
+/// - `.retryLater` — a resume attempt ran and hit a TRANSIENT failure (a
+///   5xx/429-shaped `APIError.requestFailed`) — see
+///   `BackgroundUploadCoordinator.isTransientResumeFailure`. Without a connection
+///   only a re-recorded take or an editor source ends here; any other clip becomes
+///   an upload that waits for Retry (`keepUnsent`, KRI-1935). The staged file
 ///   is kept and the entry's `launchToken` is rerolled so a later
 ///   `recoverInterruptedPreparations()` call (same launch or a future one) sees
 ///   it as orphaned again and retries, subject to the `resumeBackoffInterval`
@@ -269,6 +274,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Where an upload that is not attached yet sits in its chat, by upload id (KRI-1924). After a relaunch the chat
     /// sees these uploads before its transcript, too early to tell where they belong.
     private var chatUploadAnchors: [UUID: ChatPendingUpload] = [:]
+    /// KRI-1941: where the clips sit that were sent again: after a failure, or because Kria was closed before they were
+    /// done. They stay with their batch once they are added, for good. Any other clip is drawn where the server added it.
+    private(set) var placesOfClipsSentAgain: [UUID: ChatPendingUpload] = [:]
+    /// Uploads an earlier launch left unfinished.
+    private var leftoverUploadIDs: Set<UUID> = []
     /// Hands a thread the server just returned for a project-level change (the song's filming range, KRI-580) to
     /// the chat, exactly as an attach does: the workspace applies it through its stale-revision guard.
     func publishUpdatedThread(_ thread: CreationThread, projectID: UUID) {
@@ -387,11 +397,14 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         // Before KRI-1924 a photo could be saved above the chat's first message. Without a place it gets a new one.
         montagePhotoAnchors = montagePhotoAnchors.mapValues { $0.filter { $0.value.afterSequence >= 0 } }
         let live = liveUploadIDs()
+        leftoverUploadIDs = live
         pruneOrphanedClaims(live: live)
         // Places of uploads that are gone are left out, and off the disk with the next one saved.
         chatUploadAnchors = (UserDefaults.standard.data(forKey: chatUploadAnchorsKey)
             .flatMap { try? JSONDecoder().decode([UUID: ChatPendingUpload].self, from: $0) } ?? [:])
             .filter { live.contains($0.key) }
+        placesOfClipsSentAgain = UserDefaults.standard.data(forKey: placesOfClipsSentAgainKey)
+            .flatMap { try? JSONDecoder().decode([UUID: ChatPendingUpload].self, from: $0) } ?? [:]
         let configuration = sessionConfiguration ?? URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         configuration.isDiscretionary = false
         configuration.sessionSendsLaunchEvents = true
@@ -499,9 +512,14 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Unlike before, this does not clear `lastError` on entry: with uploads overlapping, a later
     /// clip's `enqueue` would erase an earlier clip's failure before anyone saw it. Callers that
     /// want a clean slate call `clearLastError()` once per batch.
+    ///
+    /// `keepsWhenOffline` (KRI-1935): with no connection the prepared file is kept as a failed upload with Retry, and this
+    /// returns true. For files only this has: a caller whose own screen keeps the file (a camera take, a recording, an
+    /// editor source) needs the false.
     @discardableResult
-    func enqueue(fileURL: URL, projectID: UUID, source: UploadSource, consentGiven: Bool, purpose: UploadPurpose, role: CreationMediaRole = .clip, itemID: String? = nil, limit: CreationMediaLimit? = nil, editorSourceTarget: EditorSourceRegistrationTarget? = nil, recordID: UUID = UUID(), failureKey: String? = nil, replacesMediaID: String? = nil, settlesAt: ContinuousClock.Instant? = nil, drawnPreview: (@Sendable () async -> Data?)? = nil, rerun: (@MainActor () async -> Void)? = nil) async -> Bool {
+    func enqueue(fileURL: URL, projectID: UUID, source: UploadSource, consentGiven: Bool, purpose: UploadPurpose, role: CreationMediaRole = .clip, itemID: String? = nil, limit: CreationMediaLimit? = nil, editorSourceTarget: EditorSourceRegistrationTarget? = nil, recordID: UUID = UUID(), failureKey: String? = nil, replacesMediaID: String? = nil, settlesAt: ContinuousClock.Instant? = nil, drawnPreview: (@Sendable () async -> Data?)? = nil, keepsWhenOffline: Bool = false, rerun: (@MainActor () async -> Void)? = nil) async -> Bool {
         var recoveryCopy: URL?
+        var unsent: UploadRecoveryRecord?
         var accepted = false
         var staged = false
         var preparedToDiscard: (URL, MediaAsset?)?
@@ -602,6 +620,13 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // upload that has to be cancelled or detached, not merely abandoned.
             if let settlesAt { try await pickSettle(settlesAt) }
             try Task.checkCancellation()
+            if keepsWhenOffline {
+                unsent = UploadRecoveryRecord(
+                    id: recordID, projectID: projectID, localFilePath: localURL.path, filename: fileURL.lastPathComponent,
+                    source: source, purpose: purpose, uploadContract: prepared.2, clientUploadID: clientUploadID,
+                    taskIdentifier: -1, retryCount: 0, mediaRole: role, itemID: itemID, unlinkedOriginal: prepared.1
+                )
+            }
             // A busy server (429/503) is waited out, and an admission slot still held is handed back while
             // waiting so other clips keep preparing instead of queueing behind a sleeping one.
             var handedBack = false
@@ -617,11 +642,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 }
             }
             preparedToDiscard = nil   // the upload owns these files from here on
-            if let original = prepared.1 {
-                try SourceAssetStore(project: Self.projectDirectory(projectID)).bind(mediaID: reservation.mediaID, original: original)
-                Self.prepareTimelinePoster(projectID: projectID, original: original)
-                Self.prepareScrubCopy(projectID: projectID, original: original)
-            }
+            if let original = prepared.1 { try Self.link(original, to: reservation.mediaID, projectID: projectID) }
             // The staging entry (if any) is superseded by the real task record
             // `startTask` persists below under the same `recordID` — clear it and
             // its now-redundant staged copy first so nothing double-tracks this attempt.
@@ -648,6 +669,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // An un-chosen clip is not a failure: surfacing "Swift.CancellationError error 1" would
             // tell the user something broke when they did exactly what they meant to.
             if error is CancellationError || Task.isCancelled { return false }
+            if let unsent, Self.isConnectionFailure(error) {
+                keepUnsent(unsent, error: error)
+                accepted = true
+                return true
+            }
             // The server stayed busy past every retry: the file is fine, so this is a retryable upload
             // failure, not an unreadable file.
             let busy = TransientRetryPolicy.isServerBusy(error)
@@ -670,7 +696,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             if cause.isRetryable, failureKey == nil {
                 if sourceRemains {
                     intakeRetries[recordID] = { [weak self] in
-                        await self?.enqueue(fileURL: fileURL, projectID: projectID, source: source, consentGiven: consentGiven, purpose: purpose, role: role, itemID: itemID, limit: limit, editorSourceTarget: editorSourceTarget, recordID: recordID, replacesMediaID: replacesMediaID, rerun: rerun)
+                        await self?.enqueue(fileURL: fileURL, projectID: projectID, source: source, consentGiven: consentGiven, purpose: purpose, role: role, itemID: itemID, limit: limit, editorSourceTarget: editorSourceTarget, recordID: recordID, replacesMediaID: replacesMediaID, keepsWhenOffline: keepsWhenOffline, rerun: rerun)
                     }
                 } else if let rerun {
                     intakeRetries[recordID] = rerun
@@ -678,6 +704,32 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             }
             return false
         }
+    }
+
+    /// No answer because of the connection: nothing is wrong with the file, and the server has refused nothing.
+    private static func isConnectionFailure(_ error: Error) -> Bool {
+        if case APIError.offline = error { return true }
+        return (error as? URLError).map { $0.code != .cancelled } ?? false
+    }
+
+    /// KRI-1935: a file that is ready to send, but whose upload could not be reserved without a connection, waits for Retry
+    /// like an upload that failed on the way. It keeps its place in the chat and its tick in the picker, and outlives Kria.
+    private func keepUnsent(_ record: UploadRecoveryRecord, error: Error) {
+        var record = record
+        record.uploadFailed = true
+        record.durationS = inFlight[record.id]?.durationS
+        Self.clearPreparingUpload(id: record.id, key: defaultsKey, deleteLocalFile: true)
+        records.append(record)
+        let message = CreationUploadError.message(for: error, role: record.role)
+        lastError = message
+        reportFailure(id: record.id, projectID: record.projectID, role: record.role, filename: record.filename, message: message, cause: .uploadFailed)
+    }
+
+    /// The phone's copy of a clip, from here on found by the clip's media ID.
+    private static func link(_ original: MediaAsset, to mediaID: String, projectID: UUID) throws {
+        try SourceAssetStore(project: projectDirectory(projectID)).bind(mediaID: mediaID, original: original)
+        prepareTimelinePoster(projectID: projectID, original: original)
+        prepareScrubCopy(projectID: projectID, original: original)
     }
 
     /// Runs `operation`, waiting out HTTP 429/503 per `transientRetryPolicy` (honoring `Retry-After`).
@@ -914,7 +966,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 if request.role == .clip || request.role == .visual, let capture = await ClipCaptureReader.read(assetIdentifier: request.assetIdentifier, fileURL: url) {
                     ClipCaptureStore.shared.set(capture, for: recordID)
                 }
-                let accepted = await self.enqueue(fileURL: url, projectID: request.projectID, source: .photos, consentGiven: true, purpose: request.purpose, role: request.role, itemID: request.itemID, limit: request.limit, recordID: recordID, failureKey: key, settlesAt: settlesAt)
+                let accepted = await self.enqueue(fileURL: url, projectID: request.projectID, source: .photos, consentGiven: true, purpose: request.purpose, role: request.role, itemID: request.itemID, limit: request.limit, recordID: recordID, failureKey: key, settlesAt: settlesAt, keepsWhenOffline: true)
                 loaded = nil   // `enqueue` owns the file from here (it renames or links it)
                 if !accepted {
                     self.releaseSelection(recordID: recordID, projectID: request.projectID)
@@ -968,7 +1020,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             recordHandOverFailure(id: recordID, projectID: projectID, role: role, error: failure, rerun: rerun)
             return
         }
-        _ = await enqueue(fileURL: url, projectID: projectID, source: .photos, consentGiven: true, purpose: purpose, role: role, itemID: itemID, limit: limit, recordID: recordID, rerun: rerun)
+        _ = await enqueue(fileURL: url, projectID: projectID, source: .photos, consentGiven: true, purpose: purpose, role: role, itemID: itemID, limit: limit, recordID: recordID, keepsWhenOffline: true, rerun: rerun)
     }
 
     /// The user un-chose an asset. What that means depends on how far it got:
@@ -1213,6 +1265,16 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         chatUploadAnchors[anchor.id] = anchor
         if let data = try? JSONEncoder().encode(chatUploadAnchors) {
             UserDefaults.standard.set(data, forKey: chatUploadAnchorsKey)
+        }
+    }
+
+    private var placesOfClipsSentAgainKey: String { "\(defaultsKey).places-of-clips-sent-again" }
+
+    private func keepPlaceInChat(_ id: UUID) {
+        guard placesOfClipsSentAgain[id] == nil, let place = chatUploadAnchors[id] else { return }
+        placesOfClipsSentAgain[id] = place
+        if let data = try? JSONEncoder().encode(placesOfClipsSentAgain) {
+            UserDefaults.standard.set(data, forKey: placesOfClipsSentAgainKey)
         }
     }
 
@@ -1524,6 +1586,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         // transient failure will re-run `prepare()` from `stagedURL` again next
         // attempt, a definitive one drops everything), it just shouldn't leak.
         var recoveryCopy: URL?
+        var unsent: UploadRecoveryRecord?
         var preparedToDiscard: (URL, MediaAsset?)?
         // A resumed upload was chosen in a previous launch; give it its thumbnail back straight away. A drawn one keeps the
         // picture it already has, or its placeholder: its drawing did not survive the relaunch, and its frame is never shown.
@@ -1549,16 +1612,20 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             guard entry.role.accepts(contentType) else { throw CreationUploadError.unsupportedType }
             let clientUploadID = "ios-\(recordID.uuidString)"
             try Task.checkCancellation()
+            // An editor source and a re-recorded take have their own way back.
+            if entry.editorSourceTarget == nil, entry.replacesMediaID == nil {
+                unsent = UploadRecoveryRecord(
+                    id: recordID, projectID: entry.projectID, localFilePath: localURL.path, filename: entry.filename,
+                    source: entry.source, purpose: entry.purpose, uploadContract: prepared.2, clientUploadID: clientUploadID,
+                    taskIdentifier: -1, retryCount: 0, mediaRole: entry.role, itemID: entry.itemID, unlinkedOriginal: prepared.1
+                )
+            }
             let (reservation, visualReservationID) = try await reserve(
                 projectID: entry.projectID, itemID: entry.itemID, role: entry.role, clientUploadID: clientUploadID,
                 filename: entry.filename, contentType: contentType, size: Int64(size), contract: prepared.2, replacesMediaID: entry.replacesMediaID
             )
             preparedToDiscard = nil   // the upload owns these files from here on
-            if let original = prepared.1 {
-                try SourceAssetStore(project: Self.projectDirectory(entry.projectID)).bind(mediaID: reservation.mediaID, original: original)
-                Self.prepareTimelinePoster(projectID: entry.projectID, original: original)
-                Self.prepareScrubCopy(projectID: entry.projectID, original: original)
-            }
+            if let original = prepared.1 { try Self.link(original, to: reservation.mediaID, projectID: entry.projectID) }
             Self.clearPreparingUpload(id: recordID, key: defaultsKey, deleteLocalFile: true)
             try startTask(
                 recordID: recordID,
@@ -1574,6 +1641,10 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             )
             if entry.editorSourceTarget != nil && !containsEditorPlacement(recordID) { await cancel(recordID: recordID) }
         } catch {
+            if let unsent, Self.isConnectionFailure(error), !Task.isCancelled {
+                keepUnsent(unsent, error: error)
+                return
+            }
             if let recoveryCopy { try? FileManager.default.removeItem(at: recoveryCopy) }
             if let preparedToDiscard { Self.discardPrepared(preparedToDiscard.0, asset: preparedToDiscard.1, project: entry.projectID) }
             // The user un-chose it while it was being resumed. Not a failure: drop the staged upload
@@ -1707,6 +1778,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // Never reserved (the server was busy): re-run the intake instead of resuming an upload.
             if failures.contains(where: { $0.id == recordID }), let rerun = intakeRetries.removeValue(forKey: recordID) {
                 failures.removeAll { $0.id == recordID }
+                keepPlaceInChat(recordID)
                 await rerun()
             }
             return
@@ -1856,6 +1928,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         let active = await backgroundSession.allTasks
         guard !active.contains(where: { $0.taskIdentifier == record.taskIdentifier }),
               !cancellingRecords.contains(record.id), records.contains(where: { $0.id == record.id }) else { return }
+        if record.uploadFailed == true { keepPlaceInChat(record.id) }
         lastError = nil
         let localURL = URL(fileURLWithPath: record.localFilePath)
         guard FileManager.default.fileExists(atPath: localURL.path) else {
@@ -1878,7 +1951,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             if let reservationID = record.reservationID {
                 try? await api.cancelUpload(reservationID: reservationID)
             }
-            guard !cancellingRecords.contains(record.id), records.contains(where: { $0.id == record.id }) else { return }
+            guard !cancellingRecords.contains(record.id), let index = records.firstIndex(where: { $0.id == record.id }) else { return }
+            if let original = record.unlinkedOriginal {
+                try Self.link(original, to: reservation.mediaID, projectID: record.projectID)
+                records[index].unlinkedOriginal = nil
+            }
             remove(record.id, deleteLocalFile: false)
             try startTask(
                 recordID: record.id,
@@ -1905,6 +1982,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     private func attach(_ record: UploadRecoveryRecord) async {
         do { try Self.validateProjectUploadPurpose(record.purpose, contract: record.uploadContract) }
         catch { lastError = error.localizedDescription; return }
+        if record.uploadFailed == true || leftoverUploadIDs.contains(record.id) { keepPlaceInChat(record.id) }
 
         let projectID = record.projectID
         let predecessor = attachmentTasks[projectID]?.task
@@ -1976,27 +2054,12 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // it; no creation-thread attachment is part of this path.
                     return
                 }
-                // A montage photo is footage the render needs: Send waits for it like for a video, so the render
-                // never starts while the server is still analysing it.
-                if montageFootageOrder[record.projectID.uuidString]?.contains(record.id.uuidString) == true { setReadyHold(record.id, true) }
-                bindMontageFootageOrder(record: record, to: visual.id)
-                attachedThreads[record.projectID] = try await api.project(threadID: record.projectID)
-                bindSelection(recordID: record.id, projectID: record.projectID, mediaID: reservationID)
-                let holding = readyHolds.contains(record.id.uuidString) && visual.status != "ready" && visual.status != "failed"
-                // While held, the chat keeps drawing the local preview; the server's own takes over once it exists.
-                if !holding { CreationMediaPreview.discard(recordID: record.id) }
-                ClipCaptureStore.shared.remove(record.id)
-                if holding {
-                    awaitReadyVisual(record, itemID: itemID, visualID: visual.id)
-                } else {
-                    setReadyHold(record.id, false)
-                    remove(record.id, deleteLocalFile: true)
-                }
+                finishRegistration(record, itemID: itemID, visual: visual, answer: try await api.project(threadID: record.projectID))
             } catch {
                 lastError = error.localizedDescription
                 if record.editorSourceTarget != nil {
                     failEditorPlacement(record.id, error: String(localized: "This import couldn’t be prepared. Try again."))
-                } else {
+                } else if isStillAttaching(record.id) {   // not taken out or settled (`settleRegistered`) during the call
                     // KRI-194: this was `lastError`-only, so an attach failure for one visual
                     // could sit hidden behind another clip's still-showing failure line.
                     reportFailure(id: record.id, projectID: record.projectID, role: record.role, filename: record.filename, message: CreationUploadError.message(for: error, role: record.role), cause: .uploadFailed)
@@ -2080,21 +2143,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                         )
                     }
                 }
-                // Publish the authoritative media_count before removing the
-                // pending record so clip capacity never briefly reopens.
-                if record.role == .clip {
-                    // Reuse the thumbnail made when the clip was chosen; only generate one here if that
-                    // never happened (or failed), so a clip can't end up attached without a thumbnail.
-                    await finalizePreview(of: record, mediaID: mediaID)
-                }
-                await retainLibraryOriginal(in: attachedThread, record: record, mediaID: mediaID, ownerAtStart: libraryOwnerAtStart)
-                bindMontageFootageOrder(record: record, to: mediaID)
-                attachedThreads[record.projectID] = attachedThread
-                // Hand the asset's identity from the (about to be deleted) record to the ledger, so
-                // the clip still shows as chosen the next time the picker opens.
-                bindSelection(recordID: record.id, projectID: record.projectID, mediaID: mediaID)
-                ClipCaptureStore.shared.remove(record.id)
-                remove(record.id, deleteLocalFile: true)
+                await finishAttachment(record, mediaID: mediaID, answer: attachedThread, libraryOwnerAtStart: libraryOwnerAtStart)
                 return
             } catch {
                 // Cancelled while this attempt waited (the check above threw, or the record went during the call): whoever
@@ -2108,6 +2157,71 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         // KRI-194: this was `lastError`-only, so an attach failure for one clip could sit
         // hidden behind another clip's still-showing failure line.
         reportFailure(id: record.id, projectID: record.projectID, role: record.role, filename: record.filename, message: message, cause: .uploadFailed)
+    }
+
+    /// The clip is attached: the project's copy takes over from the upload. `answer` is the project as the attach returned
+    /// it, nil when that answer never arrived (`settleAttached`).
+    private func finishAttachment(_ record: UploadRecoveryRecord, mediaID: String, answer: CreationThread?, libraryOwnerAtStart: String?) async {
+        // Publish the authoritative media_count before removing the
+        // pending record so clip capacity never briefly reopens.
+        if record.role == .clip {
+            // Reuse the thumbnail made when the clip was chosen; only generate one here if that
+            // never happened (or failed), so a clip can't end up attached without a thumbnail.
+            await finalizePreview(of: record, mediaID: mediaID)
+        }
+        if let answer { await retainLibraryOriginal(in: answer, record: record, mediaID: mediaID, ownerAtStart: libraryOwnerAtStart) }
+        bindMontageFootageOrder(record: record, to: mediaID)
+        if let answer { attachedThreads[record.projectID] = answer }
+        // Hand the asset's identity from the (about to be deleted) record to the ledger, so
+        // the clip still shows as chosen the next time the picker opens.
+        bindSelection(recordID: record.id, projectID: record.projectID, mediaID: mediaID)
+        ClipCaptureStore.shared.remove(record.id)
+        remove(record.id, deleteLocalFile: true)
+    }
+
+    /// The same for a visual that is registered with its plan item.
+    private func finishRegistration(_ record: UploadRecoveryRecord, itemID: String, visual: CreationVisual, answer: CreationThread?) {
+        // A montage photo is footage the render needs: Send waits for it like for a video, so the render
+        // never starts while the server is still analysing it.
+        if montageFootageOrder[record.projectID.uuidString]?.contains(record.id.uuidString) == true { setReadyHold(record.id, true) }
+        bindMontageFootageOrder(record: record, to: visual.id)
+        if let answer { attachedThreads[record.projectID] = answer }
+        if let reservationID = record.visualReservationID { bindSelection(recordID: record.id, projectID: record.projectID, mediaID: reservationID) }
+        let holding = readyHolds.contains(record.id.uuidString) && visual.status != "ready" && visual.status != "failed"
+        // While held, the chat keeps drawing the local preview; the server's own takes over once it exists.
+        if !holding { CreationMediaPreview.discard(recordID: record.id) }
+        ClipCaptureStore.shared.remove(record.id)
+        if holding {
+            awaitReadyVisual(record, itemID: itemID, visualID: visual.id)
+        } else {
+            setReadyHold(record.id, false)
+            remove(record.id, deleteLocalFile: true)
+        }
+    }
+
+    /// KRI-1935: the chat reads that these uploads were added, but the phone never got the answer and calls them failed.
+    /// They are finished as that answer would have done, without sending anything. An attach that is still running
+    /// (`uploadFailed` is not set) finishes by itself.
+    func settleAttached(_ recordIDs: Set<UUID>) async {
+        for id in recordIDs {
+            guard let record = records.first(where: { $0.id == id }), record.uploadFailed == true, record.uploadCompleted == true,
+                  record.role != .visual, record.replacesMediaID == nil, record.editorSourceTarget == nil,
+                  let mediaID = record.mediaID, !cancellingRecords.contains(id) else { continue }
+            failures.removeAll { $0.id == id }
+            clearUploadFailed(id)
+            await finishAttachment(record, mediaID: mediaID, answer: nil, libraryOwnerAtStart: nil)
+        }
+    }
+
+    /// KRI-1935: the same for visuals the plan item's own list has.
+    func settleRegistered(_ visuals: [CreationVisual], itemID: String) {
+        for record in records where record.role == .visual && record.uploadFailed == true && record.uploadCompleted == true
+            && record.itemID == itemID && record.editorSourceTarget == nil && !cancellingRecords.contains(record.id) {
+            guard let visual = visuals.first(where: { $0.id == record.visualReservationID }) else { continue }
+            failures.removeAll { $0.id == record.id }
+            clearUploadFailed(record.id)
+            finishRegistration(record, itemID: itemID, visual: visual, answer: nil)
+        }
     }
 
     /// Hands the row's thumbnail to the attached clip. A drawn picture still being made is waited for first (KRI-1764: it
@@ -2361,6 +2475,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         failures.removeAll { $0.id == id }
         persist()
         if deleteLocalFile { try? FileManager.default.removeItem(atPath: record.localFilePath) }
+        // Nothing else knows about the files of a clip that never got a media ID.
+        if let original = record.unlinkedOriginal {
+            let proxy = Self.projectDirectory(record.projectID).proxies.appendingPathComponent("\(original.id).mp4")
+            Self.discardPrepared(proxy, asset: original, project: record.projectID)
+        }
     }
 
     private func persist() {

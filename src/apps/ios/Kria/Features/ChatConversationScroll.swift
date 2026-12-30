@@ -86,6 +86,15 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     /// KRI-1846: whether the transcript shows no row, and the timer that reports it.
     @State private var blankWatch = ChatBlankViewportWatch()
     @State private var visibleRows = ChatVisibleRows()
+    @State private var paintProbe = ChatPaintProbe()
+    @State private var rowPlaces = ChatRowPlaces()
+    /// KRI-1846: the scroll view and its list were made anew because they painted no row. Once for each time the chat is
+    /// opened.
+    @State private var isRebuilt = false
+    /// What the cards hold and has not been sent: a list made anew gives it back to them.
+    @State private var cardDrafts = ChatCardDrafts()
+    /// Until the new list has settled: its rows are not new to the creator (`chatRowsReturn`).
+    @State private var rowsReturn = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -101,9 +110,12 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 .padding(.top, 20)
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity)
+                .background { if drawsLatest { ChatPaintProbeAnchor(probe: paintProbe).accessibilityHidden(true) } }
         }
         .scrollPosition($scrollPosition)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .onAppear { Perf.event("chat.scrollViewMade") }
+        .id(isRebuilt)
         .opacity(isLoaded ? 1 : 0)
         .task(id: isLoaded) {
             watchBlank { $0.isLoaded = isLoaded }
@@ -111,6 +123,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             heightFollows.refill()
             blankWatch.trigger = .load
             scrollToEnd(reason: "chat.end.load")
+            checkPaintSoon()
         }
         .scrollDismissesKeyboard(.interactively)
         .simultaneousGesture(TapGesture().onEnded(dismissKeyboard))
@@ -129,8 +142,10 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 followsLatest = true
             }
         }
-        .onScrollPhaseChange { _, phase in
+        .onScrollPhaseChange { oldPhase, phase in
             let scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+            // Not `.tracking`: a finger that only taps moves nothing.
+            if phase == .interacting, oldPhase != .interacting { blankWatch.readerMoves += 1 }
             userIsScrolling = scrolling
             watchBlank { $0.userIsScrolling = scrolling }
             if phase == .idle {
@@ -138,6 +153,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 heightFollows.refill()
                 // An overshoot that landed while the scroll view was moving was skipped below; settle it now.
                 returnToEnd(scrollEnd.overshot)
+                checkPaintSoon()
             }
         }
         .onScrollGeometryChange(for: BottomLayout.self) { geometry in
@@ -194,8 +210,10 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             // height changes. Re-anchor once per update, including a simultaneous local send.
             heightFollows.refill()
             blankWatch.trigger = old.request != new.request ? .request : .update
+            checkPaintSoon()
             if old.request != new.request {
                 followsLatest = true
+                blankWatch.readerWentToEnd()
                 scrollToEnd(reason: "chat.end.request")
             } else if followsLatest && !userIsScrolling {
                 scrollToEnd(reason: "chat.end.update")
@@ -203,17 +221,15 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         }
         .onChange(of: questionJump) { _, jump in
             guard let jump else { return }
-            followsLatest = false
             blankWatch.trigger = .questionJump
-            // A row the lazy stack has not drawn is placed by its guess of the rows above. Bring the question's row
-            // in (through the newest rows' block when it is one of them), then, once it is drawn, put it at the top.
-            proxy.scrollTo(jump.isNewest ? newestRowsID : jump.messageID, anchor: .top)
-            Task { @MainActor in
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { proxy.scrollTo(jump.messageID, anchor: .top) }
-            }
+            blankWatch.unseenJump = jump
+            blankWatch.readerMoves += 1
+            checkPaintSoon()
+            go(to: jump, proxy)
         }
         .onScrollGeometryChange(for: ChatBlankViewportWatch.Layout.self) { geometry in
-            .init(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
+            .init(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
+                  topInset: geometry.contentInsets.top, bottomInset: geometry.contentInsets.bottom)
         } action: { old, layout in
             blankWatch.layout = layout
             #if DEBUG
@@ -227,7 +243,11 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         // KRI-1846: a row counts as on screen with any part of it drawn there (the newest rows' block can be several
         // screens tall). Only the transcripts with the newest rows' block are watched.
         .environment(\.chatVisibleRows, visibleRows)
+        .environment(\.chatRowPlaces, rowPlaces)
+        .environment(\.chatRowsReturn, rowsReturn)
+        .environment(\.chatCardDrafts, cardDrafts)
         .onAppear {
+            blankWatch.start()
             visibleRows.watch { count in
                 #if DEBUG
                 PerfCounters.shared.set("chat.visibleRows", count)
@@ -239,9 +259,14 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             watchBlank { $0.rowCount = count }
         }
         .onChange(of: isCovered, initial: true) { old, new in
-            if old, !new { blankWatch.trigger = .editorReturn }
+            if old, !new {
+                blankWatch.trigger = .editorReturn
+                checkPaintSoon()
+            }
             watchBlank { $0.isCovered = new }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in checkPaintSoon() }
+        .onChange(of: isRebuilt) { blankWatch.settling = Task { @MainActor in await settleRebuiltList(proxy) } }
         .onDisappear {
             // The rows go just after their transcript (the editor's chat sheet closing): counted out one by one, they
             // would report a chat nobody sees any more as blank.
@@ -260,6 +285,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 if !followsLatest {
                     Button {
                         followsLatest = true
+                        blankWatch.readerWentToEnd()
                         // KRI-1886: glide to the measured end. An animated bottom edge overshoots and keeps going
                         // after the correction lands mid-glide, and then the position is no longer the edge, so it
                         // rests past the end (#2844 repeat probe, jump 1).
@@ -297,6 +323,18 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     }
 
     @ViewBuilder private var transcript: some View {
+        #if DEBUG
+        if drawsLatest, ChatRowLossFixture.shared.losesRows(isRebuilt: isRebuilt) {
+            ChatLostRows(height: max(400, blankWatch.state.contentHeight - 48), mode: ChatRowLossFixture.shared.mode)
+        } else {
+            rows
+        }
+        #else
+        rows
+        #endif
+    }
+
+    @ViewBuilder private var rows: some View {
         if drawsLatest {
             LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
                 leading()
@@ -349,16 +387,185 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     /// would run another layout of the very transcript it watches.
     private func watchBlank(_ change: (inout ChatBlankViewportWatch.State) -> Void) {
         guard drawsLatest, let arm = blankWatch.update(change) else { return }
-        blankWatch.startTimer(arm: arm) { reportBlankViewport() }
+        blankWatch.startTimer(arm: arm) { reportBlankViewport() } paints: { lookAtPaint() } rebuild: { rebuildList() }
     }
 
     /// The chat shows no row, or only faint ones: count it for UI tests and the bench, and leave one line a phone's diagnostics carry.
     private func reportBlankViewport() {
         Perf.event("chat.blankViewport")
-        let fields = blankWatch.fields(surface: surface, followsLatest: followsLatest, budgetLeft: heightFollows.left)
+        log("chat.blankViewport", record: "chat-blank-viewport")
+    }
+
+    private func log(_ name: String, record: String) {
+        var fields = blankWatch.fields(surface: surface, followsLatest: followsLatest, budgetLeft: heightFollows.left)
+        // Between two rows of a swipe, or under the editor, the probe's answer says nothing about the list.
+        fields["painted"] = blankWatch.state.userIsScrolling || blankWatch.state.isCovered ? "unknown" : paintProbe.word
         let line = fields.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
-        chatLayoutLog.error("chat.blankViewport \(line, privacy: .public)")
-        NativePreviewDiagnostics.record("chat-blank-viewport", fields: fields)
+        chatLayoutLog.error("\(name, privacy: .public) \(line, privacy: .public)")
+        NativePreviewDiagnostics.record(record, fields: fields)
+    }
+
+    // MARK: The safety net (KRI-1846)
+    //
+    // Failure modes: docs/reviews/kri-1846-chat-safety-net.md.
+    //
+    // The new scroll view is the usual one, as when the chat is opened again. A layout with the newest rows outside the
+    // lazy stack would draw them whatever that stack does, but in a long chat it lost the end after a send and moved
+    // under the reader's swipes (`testTappingCreateInALongMixedChatKeepsTheRowsDrawn`).
+
+    /// Asks UIKit shortly after a moment the white chat of TestFlight 2277 stayed white through, in case SwiftUI counts
+    /// rows that are not painted.
+    private func checkPaintSoon() {
+        guard drawsLatest else { return }
+        blankWatch.checkPaintSoon {
+            guard blankWatch.state.isLoaded, blankWatch.state.rowCount > 0 else { return true }
+            guard let paints = lookAtPaint() else { return false }
+            // The first "painted" of this run of the app is what makes a later "nothing" believable.
+            if !paints, ChatPaintProbe.hasSeenPaint, blankWatch.state.visibleRows > 0 { watchBlank { $0.paintsNothing = true } }
+            return true
+        }
+    }
+
+    /// Whether the chat is painted. nil when nobody can see it right now, or when it is moving.
+    private func lookAtPaint() -> Bool? {
+        guard !blankWatch.state.userIsScrolling, !blankWatch.state.isCovered else { return nil }
+        let paints = paintProbe.paintsSomething()
+        if paints == true {
+            blankWatch.reader = .init(followsLatest: followsLatest, firstRow: rowPlaces.first)
+            blankWatch.unseenJump = nil
+            watchBlank { $0.paintsNothing = false }
+        }
+        return paints
+    }
+
+    /// The chat has rows and has painted none of them for more than a second: builds its list again.
+    private func rebuildList() {
+        Perf.event("chat.listRebuilt")
+        log("chat.listRebuilt", record: "chat-list-rebuilt")
+        heightFollows.refill()
+        rowsReturn = true
+        visibleRows.forgetAll()
+        rowPlaces.forgetAll()
+        cardDrafts.listIsBuiltAgain()
+        isRebuilt = true
+        watchBlank { $0.paintsNothing = false }
+    }
+
+    /// Puts the reader back where the chat was last painted, once the new list is laid out, and leaves a line that says
+    /// whether it helped. Where the white chat was swiped to, or a jump it swallowed, says nothing about the reader.
+    private func settleRebuiltList(_ proxy: ScrollViewProxy) async {
+        await Task.yield()
+        if !userIsScrolling {
+            followsLatest = blankWatch.reader.followsLatest || blankWatch.reader.firstRow == nil
+            if let jump = blankWatch.unseenJump {
+                // At once: nothing is on screen to scroll from, and an animation that still runs when the reader swipes
+                // carries the chat back.
+                go(to: jump, animated: false, proxy)
+                // The new stack has measured none of its rows, so it can place the question by a wrong guess and rest
+                // there.
+                await bringBack(.init(id: jump.messageID, part: "", top: 0), proxy)
+            } else if !followsLatest, let row = blankWatch.reader.firstRow {
+                await bringBack(row, proxy)
+            } else {
+                scrollToEnd(reason: "chat.end.rebuilt")
+            }
+        }
+        try? await Task.sleep(for: .seconds(1))
+        rowsReturn = false
+        guard !Task.isCancelled else { return }
+        log("chat.listRebuiltResult", record: "chat-list-rebuilt-result")
+    }
+
+    /// Puts `row` back at the height it was, or as near as the chat's end allows. Not by the offset: the new lazy stack has
+    /// measured few rows, and what it guesses for the others moved the same offset by a thousand points. It looks before
+    /// each step whether the row is there: the first layout of the new scroll view knows no insets, and rows drawn on the
+    /// way move the others.
+    private func bringBack(_ row: ChatRowPlaces.Place, _ proxy: ScrollViewProxy) async {
+        let moves = blankWatch.readerMoves
+        var looksInPlace = 0
+        var looksLeft = 12
+        var unreportedOffset: CGFloat?
+        var search = RowSearch.byID
+        while looksInPlace < 3, looksLeft > 0 {
+            try? await Task.sleep(for: search.wait)
+#if DEBUG
+            ChatRowLossFixture.shared.onLook?()
+#endif
+            guard !Task.isCancelled, blankWatch.readerMoves == moves else { return }
+            // A finger is down: a tap, or a swipe that is about to begin. On when it lifts, not left on some page on the way.
+            if userIsScrolling { continue }
+            // On the way up a page is no look (`RowSearch.pagesUp` counts them).
+            if !search.isPaging { looksLeft -= 1 }
+            // The chat has moved and SwiftUI has not said so yet. It can be a swipe that began in this very frame, and
+            // putting the row right now would take the chat from under the finger. By the next look SwiftUI has said whose
+            // move it was. An offset it still does not know by then is no swipe's, and the row is put right from there.
+            let offset = paintProbe.offset ?? blankWatch.layout.offset
+            if abs(offset - blankWatch.layout.offset) > 0.5, offset != unreportedOffset { unreportedOffset = offset; continue }
+            let position = offset + blankWatch.layout.topInset
+            // On the way the chat can come close to its end, which would make it follow.
+            followsLatest = false
+            guard let top = rowPlaces.top(of: row) else {
+                looksInPlace = 0
+                search = drawRow(row, search, from: position, proxy)
+                if search == .gone { break }
+                continue
+            }
+            search = .found
+            // With more room than before (the keyboard went) the old height can lie past the end.
+            let goal = min(max(0, position + top - row.top), scrollEnd.measured?.y ?? .greatestFiniteMagnitude)
+            if abs(goal - position) <= 0.5 {
+                looksInPlace += 1
+            } else {
+                looksInPlace = 0
+                scrollToEnd(to: CGPoint(x: 0, y: goal), reason: "chat.end.rebuiltReader")
+            }
+        }
+        // As after a swipe that ends here.
+        followsLatest = nearBottom
+    }
+
+    /// How a row the new list has not drawn is looked for. `scrollTo` is quick, but in a list that has measured so few rows
+    /// iOS puts some of them at the chat's end instead: row 24 of 60 and row 39 of 100, each time, with rows 12 and 38 fine
+    /// (iOS 26.5). So when it did not bring the row, the chat goes up from its end, page by page, until the row comes by.
+    private enum RowSearch: Equatable {
+        case byID, underTheRow, fromTheEnd, end, pagesUp(left: Int), byIDAgain, found, gone
+
+        var isPaging: Bool { if case .pagesUp = self { true } else { false } }
+        /// A page is drawn with the next frames. The other steps move the chat further, or are a last look at a row in place.
+        var wait: Duration { .milliseconds(isPaging ? 50 : 150) }
+    }
+
+    /// The next step towards a row that is not drawn. Returns what to try after it.
+    private func drawRow(_ row: ChatRowPlaces.Place, _ search: RowSearch, from position: CGFloat, _ proxy: ScrollViewProxy) -> RowSearch {
+        switch search {
+        case .byID:
+            proxy.scrollTo(row.id, anchor: .top)
+            return .underTheRow
+        case .underTheRow:
+            // The row begins with a message taller than the screen, and the part the reader was at comes after it.
+            guard let bottom = rowPlaces.bottom(of: row.id) else { return drawRow(row, .fromTheEnd, from: position, proxy) }
+            scrollToEnd(to: CGPoint(x: 0, y: max(0, position + bottom - row.top)), reason: "chat.end.rebuiltReader")
+            return .fromTheEnd
+        case .fromTheEnd, .found:
+            // One of the newest rows is there already: their block is drawn whole, at the end.
+            scrollToEnd(reason: "chat.end.rebuiltReader")
+            return .end
+        case .end:
+            return drawRow(row, .pagesUp(left: 200), from: position, proxy)
+        case .pagesUp(let left) where left > 0 && position > 0.5:
+            let page = max(100, blankWatch.layout.viewport * 0.8)
+            scrollToEnd(to: CGPoint(x: 0, y: max(0, position - page)), reason: "chat.end.rebuiltPage")
+            return .pagesUp(left: left - 1)
+        case .pagesUp:
+            // Past it: a tall row that is measured on the way can push the rows by more than a page. The list has measured
+            // more rows now, so its `scrollTo` has less to guess.
+            proxy.scrollTo(row.id, anchor: .top)
+            return .byIDAgain
+        case .byIDAgain, .gone:
+            // Not in the chat any more, or not to be found: the end, as when a chat is opened.
+            scrollToEnd(reason: "chat.end.rebuiltReader")
+            return .gone
+        }
     }
 
     /// Streaming auto-follow stays instant (it must not fight the reader); only the
@@ -379,6 +586,16 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) { move() }
+    }
+
+    private func go(to jump: ChatQuestionJump, animated: Bool = true, _ proxy: ScrollViewProxy) {
+        followsLatest = false
+        // A row the lazy stack has not drawn is placed by its guess of the rows above. Bring the question's row
+        // in (through the newest rows' block when it is one of them), then, once it is drawn, put it at the top.
+        proxy.scrollTo(jump.isNewest ? newestRowsID : jump.messageID, anchor: .top)
+        Task { @MainActor in
+            withAnimation(animated && !reduceMotion ? .smooth(duration: 0.35) : nil) { proxy.scrollTo(jump.messageID, anchor: .top) }
+        }
     }
 
     /// Makes the clamped end the position while the chat follows the end (or the position is still the bottom edge
@@ -436,6 +653,13 @@ extension ChatConversationScroll where Leading == EmptyView, Latest == EmptyView
     /// The rows still count, so a transcript that comes back is watched from what is on screen then.
     func stopWatching() { changed = nil }
 
+    /// The list is made anew: a row the old one never let go of must not count for the new one.
+    func forgetAll() {
+        guard !rows.isEmpty else { return }
+        rows = []
+        changed?(0)
+    }
+
     func set(_ row: UUID, visible: Bool) {
         guard visible ? rows.insert(row).inserted : rows.remove(row) != nil else { return }
         changed?(rows.count)
@@ -444,6 +668,8 @@ extension ChatConversationScroll where Leading == EmptyView, Latest == EmptyView
 
 extension EnvironmentValues {
     @Entry var chatVisibleRows: ChatVisibleRows?
+    /// The rows appear because the chat's list was built again, not because they are new: none may take the keyboard.
+    @Entry var chatRowsReturn = false
 }
 
 extension View {
@@ -546,9 +772,10 @@ enum ChatLayoutTrigger: String {
     case editorReturn = "editor-return"
 }
 
-/// KRI-1846: decides when the transcript is blank: loaded, with content, no row on screen for 300 ms, while the reader
-/// is not swiping it and the editor does not hide it. Rows that are on screen but lie under the paper behind the composer
-/// count as blank too: they are drawn at 14% strength (TestFlight 2273), and a count of rows on screen calls that fine.
+/// KRI-1846: decides when the transcript is blank: it has rows, and for 300 ms none can be read, while the reader is not
+/// swiping it and nothing covers it. A row cannot be read when it is off screen, when the whole chat is still hidden
+/// (`isLoaded` false: its rows are laid out, so they count as on screen), or when it lies under the paper behind the
+/// composer (drawn at 14% strength, TestFlight 2273).
 /// Each blank stretch (until a readable row is on screen again) is reported once.
 ///
 /// A class outside SwiftUI's state, like `HeightFollowBudget`: it is fed from scroll callbacks that fire every frame of
@@ -558,6 +785,18 @@ final class ChatBlankViewportWatch {
     static let threshold: Duration = .milliseconds(300)
     /// The paper may reach this far (pt) over the rows, about one line, before the chat counts as hidden.
     static let coverTolerance: CGFloat = 24
+    /// While the chat looks blank UIKit is asked this often what is painted, and the list is built again after this many
+    /// times nothing in a row: 1.3 s after its last row went. A list that is only slow catches up first, and one look is
+    /// not enough, because it can come right after a main thread that was busy until then.
+    static let paintLookInterval: Duration = .milliseconds(500)
+    static let emptyLooksBeforeRebuild = 3
+    /// How long the chat is left to settle before UIKit is asked what it paints.
+    static let paintCheckDelay: Duration = .milliseconds(500)
+    /// While UIKit cannot tell (a sheet is open, the chat moves) it is asked again this often, for two minutes.
+    static let paintCheckRetry: Duration = .seconds(1)
+    static let paintCheckRetries = 120
+    /// A chat that stays blank with its new list is only looked at to see when that ends.
+    static let paintLookIntervalAfterRebuild: Duration = .seconds(2)
 
     struct State: Equatable {
         var isLoaded = false
@@ -569,11 +808,20 @@ final class ChatBlankViewportWatch {
         var isCovered = false
         /// How far (pt) the paper behind the composer reaches over the rows. 0 when it is where it belongs.
         var coveredHeight: CGFloat = 0
+        /// UIKit found nothing painted where SwiftUI counts a row (`ChatPaintProbe`).
+        var paintsNothing = false
+    }
+
+    struct Reader: Equatable {
+        var followsLatest = true
+        /// The first row on screen, and where.
+        var firstRow: ChatRowPlaces.Place?
     }
 
     struct Layout: Equatable {
         var offset: CGFloat = 0
         var viewport: CGFloat = 0
+        var topInset: CGFloat = 0
         var bottomInset: CGFloat = 0
     }
 
@@ -582,42 +830,111 @@ final class ChatBlankViewportWatch {
     private(set) var arm = 0
     /// The running timer, held here rather than in SwiftUI state so starting it redraws nothing.
     private var timer: Task<Void, Never>?
+    private var paintCheck: Task<Void, Never>?
+    /// This blank stretch has its timer.
+    private var isArmed = false
+    /// The chat left the screen. What its rows and its paper still say on their way out starts nothing.
+    private var isStopped = false
     private var reportedThisStretch = false
+    /// One new list for each time the chat is opened, whether it helps or not.
+    private(set) var hasRebuilt = false
+    /// Where the reader was when the chat was last seen painted.
+    var reader = Reader()
+    /// A jump to a question that has not been followed by a painted chat yet.
+    var unseenJump: ChatQuestionJump?
+    /// How often the reader moved the chat: a swipe, "View question", "Latest" or a send. Tells the way back that it is late.
+    var readerMoves = 0
+    /// Settles the new list, and says a second after that whether it helped. A chat that was closed by then says nothing.
+    var settling: Task<Void, Never>?
     var layout = Layout()
     var trigger = ChatLayoutTrigger.none
 
     var looksBlank: Bool {
-        state.isLoaded && state.rowCount > 0 && state.contentHeight > 0 && !showsARow && !state.userIsScrolling && !state.isCovered
+        state.rowCount > 0 && state.contentHeight > 0 && !showsARow && !state.userIsScrolling && !state.isCovered
     }
 
-    /// A row is on screen and nothing pale lies over the transcript.
-    private var showsARow: Bool { state.visibleRows > 0 && state.coveredHeight <= Self.coverTolerance }
+    /// The chat is shown, a row is on screen and nothing pale lies over the transcript.
+    private var showsARow: Bool { state.isLoaded && drawsARow && state.coveredHeight <= Self.coverTolerance }
+
+    private var drawsARow: Bool { state.visibleRows > 0 && !state.paintsNothing }
+
+    /// It is the list that shows nothing. A chat that is still hidden, or lies under the paper, is no better off with a
+    /// new one.
+    var listShowsNothing: Bool { state.isLoaded && !drawsARow }
 
     /// Applies a change. Returns the new arm when this change made the transcript start to look blank, nil otherwise.
     func update(_ change: (inout State) -> Void) -> Int? {
-        let wasBlank = looksBlank
         change(&state)
         // A row on screen ends the stretch; a swipe or the editor covering it does not.
         if showsARow { reportedThisStretch = false }
-        guard looksBlank, !wasBlank else { return nil }
+        guard looksBlank else {
+            isArmed = false
+            return nil
+        }
+        guard !isArmed, !isStopped else { return nil }
+        isArmed = true
         arm &+= 1
         return arm
     }
 
-    /// Starts the timer for `arm` (replacing any earlier one); `report` runs if the stretch lasts the threshold.
-    @MainActor func startTimer(arm: Int, report: @escaping @MainActor () -> Void) {
+    /// Starts the timer for `arm` (replacing any earlier one); `report` runs if the stretch lasts the threshold. If it goes
+    /// on, `paints` is asked what the creator sees (nil: cannot tell, ask again) and `rebuild` runs, once.
+    @MainActor func startTimer(arm: Int, report: @escaping @MainActor () -> Void,
+                               paints: @escaping @MainActor () -> Bool? = { nil }, rebuild: @escaping @MainActor () -> Void = {}) {
         timer?.cancel()
         timer = Task { @MainActor [weak self] in
             let start = ContinuousClock.now
             try? await Task.sleep(for: Self.threshold)
-            guard let self, !Task.isCancelled, self.shouldReport(arm: arm, elapsed: ContinuousClock.now - start) else { return }
-            report()
+            guard let self, !Task.isCancelled else { return }
+            // Asked before the report: one unlucky look at a chat that is painted by now is no blank chat.
+            _ = paints()
+            if self.shouldReport(arm: arm, elapsed: ContinuousClock.now - start) { report() }
+            var emptyLooks = 0
+            while !Task.isCancelled, arm == self.arm, self.looksBlank {
+                emptyLooks = self.listShowsNothing && paints() == false ? emptyLooks + 1 : 0
+                if emptyLooks == Self.emptyLooksBeforeRebuild, !self.hasRebuilt {
+                    self.hasRebuilt = true
+                    rebuild()
+                }
+                try? await Task.sleep(for: self.hasRebuilt ? Self.paintLookIntervalAfterRebuild : Self.paintLookInterval)
+            }
         }
     }
+
+    /// Runs `check` once the chat has been left alone for a moment, and again while it cannot tell (false); a later call
+    /// replaces an earlier one.
+    @MainActor func checkPaintSoon(_ check: @escaping @MainActor () -> Bool) {
+        paintCheck?.cancel()
+        paintCheck = Task { @MainActor in
+            try? await Task.sleep(for: Self.paintCheckDelay)
+            for _ in 0..<Self.paintCheckRetries {
+                if Task.isCancelled || check() { return }
+                try? await Task.sleep(for: Self.paintCheckRetry)
+            }
+        }
+    }
+
+    /// A send or "Latest": whatever the chat was last seen showing, its end is wanted now.
+    func readerWentToEnd() {
+        readerMoves += 1
+        reader = Reader()
+        unseenJump = nil
+    }
+
+    /// The chat is on screen (again): the next change that finds it blank starts a timer.
+    func start() { isStopped = false }
 
     func stop() {
         timer?.cancel()
         timer = nil
+        paintCheck?.cancel()
+        paintCheck = nil
+        settling?.cancel()
+        settling = nil
+        isArmed = false
+        isStopped = true
+        // What was timed until now is not what comes back.
+        arm &+= 1
     }
 
     /// The timer started with `arm` ran for `elapsed`. True once per blank stretch, when it is still blank.
@@ -633,6 +950,6 @@ final class ChatBlankViewportWatch {
         return ["surface": surface.rawValue, "trigger": trigger.rawValue, "height": points(state.contentHeight),
                 "offset": points(layout.offset), "viewport": points(layout.viewport), "inset": points(layout.bottomInset),
                 "follows": followsLatest ? "1" : "0", "budget": String(budgetLeft), "rows": String(state.rowCount),
-                "visible": String(state.visibleRows), "covered": points(state.coveredHeight)]
+                "visible": String(state.visibleRows), "covered": points(state.coveredHeight), "hidden": state.isLoaded ? "0" : "1"]
     }
 }

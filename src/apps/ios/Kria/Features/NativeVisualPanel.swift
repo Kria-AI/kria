@@ -18,6 +18,9 @@ struct NativeVisualPanel: View {
     @ObservedObject var cutaways: CutawayCoordinator
     /// KRI-1828: nil where no illustrated intro can be made and none is there.
     var openIntro: (() -> Void)? = nil
+    /// KRI-1830, KRI-1831: nil outside the editor.
+    var cutEffects: CutEffectCoordinator? = nil
+    var loadCutEffects: () async -> Void = {}
     var chatRequest: [String: JSONValue]? = nil
     @State private var sceneSheet: VisualSceneSheet.Target?
     private var canCreateScene: Bool {
@@ -40,6 +43,7 @@ struct NativeVisualPanel: View {
     @State private var adding = false
     @State private var showsTools = false
     @State private var placing = false
+    @State private var findingCard = false
     @State private var manualAssetID: String?
     @State private var hintFingerprint: String?
     @State private var placementError: String?
@@ -47,6 +51,7 @@ struct NativeVisualPanel: View {
     @State private var newPicture: GeneratedMediaDraft?
     @State private var showsGenerator = false
     @State private var showsJokes = false
+    @State private var showsCutIdeas = false
     @State private var showsImporter = false
     private enum AnimationScope: String { case one, all }
     @StateObject private var animationClock = NativeTextAnimationPreviewClock()
@@ -140,12 +145,13 @@ struct NativeVisualPanel: View {
             return String(localized: "Edit \(label(selected).lowercased())")
         }
         if showsJokes { return String(localized: "Joke clips") }
+        if showsCutIdeas { return String(localized: "Transition ideas") }
         return nil
     }
     private var hasLibraryContent: Bool { !session.visualLibrary.isEmpty || !placedItems.isEmpty }
     private var addAction: (() -> Void)? {
         if selected != nil { return nil }
-        guard !showsGenerator, !showsJokes, panelDrafts.visualCategory == .media, hasLibraryContent else { return nil }
+        guard !showsGenerator, !showsJokes, !showsCutIdeas, panelDrafts.visualCategory == .media, hasLibraryContent else { return nil }
         return { showsTools = false; adding.toggle() }
     }
 
@@ -158,6 +164,7 @@ struct NativeVisualPanel: View {
         editingText = false
         showsGenerator = false
         showsJokes = false
+        showsCutIdeas = false
         showsTools = false
         adding = false
         panelDrafts.visualCategory = .media
@@ -171,12 +178,12 @@ struct NativeVisualPanel: View {
     private var lanePanel: some View {
         NativeEditorLanePanel(title: "Visuals", tabs: editorTabs, tab: $tab, onDone: {
             editingText = false; session.endTransaction(); onDone()
-        }, heading: editorHeading ?? String(localized: "Visuals"), onBack: selected == nil && !showsJokes ? nil : { openLibrary() }, onAdd: addAction,
+        }, heading: editorHeading ?? String(localized: "Visuals"), onBack: selected == nil && !showsJokes && !showsCutIdeas ? nil : { openLibrary() }, onAdd: addAction,
             onDelete: removeAction, addLabel: String(localized: "Add visuals"),
             addID: "visuals-add-sources",
             showsHeader: !showsGenerator || selected != nil) {
             VStack(spacing: 12) {
-                if session.isAddingVisual && !placing { KriaWorkStatus(title: String(localized: "Opening visual…")).frame(minHeight: 44) }
+                if findingCard || (session.isAddingVisual && !placing) { KriaWorkStatus(title: String(localized: "Opening visual…")).frame(minHeight: 44) }
                 ForEach(session.pendingEditorImports.filter { $0.lane == .visual }) { pending in
                     HStack(spacing: 8) {
                         if pending.status == "failed" { Image(systemName: "exclamationmark.circle").foregroundStyle(KriaColor.failureText) }
@@ -206,8 +213,11 @@ struct NativeVisualPanel: View {
                         })
                     } else if showsJokes {
                         JokeList(session: session, clips: cutaways, open: openJokeClip)
+                    } else if showsCutIdeas, let cutEffects {
+                        CutEffectLibrary(session: session, effects: cutEffects, load: loadCutEffects)
                     } else {
                         if offersJokes { jokesRow }
+                        if offersCutIdeas { cutIdeasRow }
                         browse
                     }
                 } else if sceneSegmentSelected {
@@ -262,9 +272,11 @@ struct NativeVisualPanel: View {
             .task(id: cutaways.isLoaded) {
                 if cutaways.isLoaded, session.isTalkingEdit { await cutaways.loadJokes() }
             }
+            // Whether the page is offered is the server's answer.
+            .task { if cutEffects?.isConfigured == false { await loadCutEffects() } }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if selected == nil, !showsGenerator, !showsJokes, panelDrafts.visualCategory == .media, !inVideo, !picks.isEmpty {
+            if selected == nil, !showsGenerator, !showsJokes, !showsCutIdeas, panelDrafts.visualCategory == .media, !inVideo, !picks.isEmpty {
                 placementBar
             }
         }
@@ -539,17 +551,39 @@ struct NativeVisualPanel: View {
         }
     }
 
+    private var offersCutIdeas: Bool {
+        panelDrafts.visualCategory == .media && session.canHaveCutEffects && (cutEffects?.transitions != nil || cutEffects?.loop != nil)
+    }
+
+    private var cutIdeasRow: some View {
+        NativeEditorDestinationRow(title: String(localized: "Transition ideas"), identifier: "visuals-transition-ideas") {
+            showsTools = false
+            adding = false
+            showsCutIdeas = true
+        }
+    }
+
     private func openJokeClip(_ card: String) {
         if let item = session.timelineItems.first(where: { $0.id == card }) { session.select(item) }
         else { session.visualError = String(localized: "This visual is unavailable.") }
     }
 
     private func openChatClip(_ card: String) async {
-        await session.synchronizePromptRevision()
+        let found = await placedCard(card)
         guard !Task.isCancelled else { return }
-        if let item = session.timelineItems.first(where: { $0.id == card }) { session.select(item) }
-        else { session.visualError = String(localized: "This visual is unavailable.") }
+        switch found {
+        case .shown(let item): session.select(item)
+        case .absent: session.visualError = String(localized: "This visual is unavailable.")
+        case .unread: session.visualError = String(localized: "Couldn’t open this visual. Try again.")
+        }
         session.clipToOpen = nil
+    }
+
+    private func placedCard(_ id: String) async -> NativeEditorSession.PlacedCard {
+        session.visualError = nil
+        findingCard = true
+        defer { findingCard = false }
+        return await session.placedCard(id)
     }
 
     /// Opening the editor starts its own read of the draft, which overtakes the one above and leaves it empty-handed: look
@@ -570,16 +604,23 @@ struct NativeVisualPanel: View {
     private func openChatScene(_ scene: SceneSet.Scene) async {
         guard let scope = session.overlayPlanScope, let itemID = session.visualItemID else { return }
         defer { if session.sceneToOpen == scene && !Task.isCancelled { session.sceneToOpen = nil } }
-        await session.synchronizePromptRevision()
-        guard !Task.isCancelled, session.overlayPlanScope == scope else { return }
-        if let placement = scene.placementID,
-           let item = session.timelineItems.first(where: { $0.id == placement }) {
-            session.select(item)
-            return
-        }
         if scene.mode == .clip {
+            await session.synchronizePromptRevision()
+            guard !Task.isCancelled, session.overlayPlanScope == scope else { return }
             await openSceneClip(scene, scope: scope)
             return
+        }
+        if let placement = scene.placementID {
+            let found = await placedCard(placement)
+            guard !Task.isCancelled, session.overlayPlanScope == scope else { return }
+            switch found {
+            case .shown(let item): session.select(item); return
+            case .unread: session.visualError = String(localized: "Couldn’t open this visual. Try again."); return
+            case .absent: break  // It was taken out of the video, so it can be added again.
+            }
+        } else {
+            await session.synchronizePromptRevision()
+            guard !Task.isCancelled, session.overlayPlanScope == scope else { return }
         }
         guard let operation = scene.operationID, let api = session.overlayGenerationAPI else {
             session.visualError = String(localized: "This visual is unavailable.")

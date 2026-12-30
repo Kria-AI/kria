@@ -83,6 +83,7 @@ struct SongOrderCard: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("song-order-card")
+            .keepsChatDraft($state, "\(question.questionID)/song-order")
         }
     }
 

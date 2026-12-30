@@ -1,0 +1,1 @@
+GeoNames cities15000, https://www.geonames.org/ (CC BY 4.0 https://creativecommons.org/licenses/by/4.0/). Filtered and reduced to names, countries, positions and population for local nearest-place matching.

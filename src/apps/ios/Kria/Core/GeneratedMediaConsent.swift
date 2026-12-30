@@ -5,7 +5,7 @@ import Foundation
 enum GeneratedMediaConsentCopy {
     /// Changes with the sheet's wording. Consent is recorded only against the text this build shows, never
     /// against a version the server reports.
-    static let version = "2026-12-16"
+    static let version = "2026-12-29"
 }
 
 struct GeneratedMediaConsentState: Decodable, Equatable, Sendable {

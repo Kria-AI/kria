@@ -15,8 +15,12 @@ import SwiftUI
 /// | `KRIA_FIXTURE_FULL_PROJECTION_MS`| extra delay on `GET /creation-threads/<id>?projection=full` (server lock/repair)|
 /// | `KRIA_CHAT_SEED_THREADS`         | the account already has this many chats (newest first, paged by `limit/cursor`) |
 /// | `KRIA_CHAT_LONG_HISTORY`         | `1` = 24 messages (legacy), any other integer = that many, in every chat        |
-/// | `KRIA_CHAT_MIXED_HISTORY`        | a new chat is a Montage chat of mixed row heights: `100` = about 100 events, `first` = clips, no message (KRI-1846) |
+/// | `KRIA_CHAT_MIXED_HISTORY`        | a new chat is a Montage chat of mixed row heights: `100` = about 100 events, `first` = clips, no message; `ask` = a short Talking chat ending on an open question (KRI-1846) |
 /// | `KRIA_CHAT_MIXED_EARLY_ASK`      | `1` = that long chat holds an open question twelve replies above its end (KRI-1894) |
+/// | `KRIA_CHAT_MIXED_THOUGHTS`       | `1` = under each request of that long chat, "Thought for 3s" (KRI-1846)         |
+/// | `KRIA_CHAT_MIXED_PLAIN_ASK`      | `1` = the question `ask` ends on is the older kind, with plain options under its text (KRI-1846) |
+/// | `KRIA_CHAT_READS_STALL`          | reads of a reopened chat (KRI-1846): `reopened` = never answered, `after-first` = only its first full read is, `first-drops` = all but that one are |
+/// | `KRIA_CHAT_SAVED_COPY`           | the transcript saved on the phone (KRI-1846): `none` = there is none, `late` = it is read only after the server answered |
 /// | `KRIA_FIXTURE_EXPIRED_TOKEN`     | the stored session is expired: first request 401s until `auth/mobile/refresh`   |
 /// | `KRIA_GALLERY_ITEMS`             | the library holds this many finished videos, paged 60 at a time                  |
 /// | `KRIA_FIXTURE_UPLOAD_TICKS`      | `1` = an upload reports progress ten times a second                             |
@@ -78,20 +82,25 @@ enum PerfFixture {
 
     /// `KRIA_CHAT_MIXED_HISTORY` (KRI-1846): a new chat opens as a Montage chat of mixed row heights (see
     /// `ChatUITestTransport.mixedHistory`). An integer is about that many events; `first` is a new chat with clips
-    /// added and no message yet.
+    /// added and no message yet; `ask` is a short Talking chat that ends on an open question.
     enum MixedHistory: Equatable {
         case long(Int)
         case firstMessage
+        case openQuestion
     }
 
     static var mixedHistory: MixedHistory? {
         guard let raw = env["KRIA_CHAT_MIXED_HISTORY"] else { return nil }
         if raw == "first" { return .firstMessage }
+        if raw == "ask" { return .openQuestion }
         return Int(raw).flatMap { $0 > 0 ? .long($0) : nil }
     }
 
     /// `KRIA_CHAT_MIXED_EARLY_ASK=1` (KRI-1894): the long mixed chat ends on a question still open, twelve replies back.
     static var mixedHistoryAsksEarly: Bool { env["KRIA_CHAT_MIXED_EARLY_ASK"] == "1" }
+
+    /// `KRIA_CHAT_MIXED_THOUGHTS=1` (KRI-1846): each request of the long mixed chat has finished thoughts under it.
+    static var mixedHistoryThinks: Bool { env["KRIA_CHAT_MIXED_THOUGHTS"] == "1" }
 
     // MARK: Latency
 
@@ -337,6 +346,10 @@ enum PerfFixture {
                     "content": "", "payload": ["media": media, "media_count": media.count], "created_at": timestamp(hoursAgo: index),
                 ])
             }
+        }
+        if includeEvents, let scene = PlacedSceneFixture.event(sequence: events.count, createdAt: timestamp(hoursAgo: index)) {
+            events.append(scene)
+            revision += 1
         }
         var thread: [String: Any] = [
             "id": id, "title": "Chat \(index + 1)", "status": "active", "revision": revision, "runtime_version": runtime,
@@ -586,6 +599,9 @@ extension PerfFixture {
             where key.hasPrefix("generated-card.") || key.hasPrefix("generated-overlays.") {
                 UserDefaults.standard.removeObject(forKey: key)
             }
+            // The chat the last run had open: the app reopens it, so this launch would start in that run's chat instead
+            // of the account's newest one (KRI-1841: a test that ends in Chat 2 then failed every run after its first).
+            UserDefaults.standard.removeObject(forKey: AppModel.lastProjectDefaultsKey)
             // A turn the last run left waiting would keep this launch "thinking" (cards and Add media stay shut) until
             // a reply with its id arrives, which a fresh fixture server never sends. Opt in: other tests relaunch on it.
             if ProcessInfo.processInfo.arguments.contains("-reset-chat-drafts") {

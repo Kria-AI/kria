@@ -551,7 +551,8 @@ struct SongTimelineSurface: View {
         let velocity = NativeEditorInteraction.edgeAutoScrollVelocity(
             x: current.fingerX, viewport: frame.minX...frame.maxX, edgeZone: 56, maxSpeed: frame.width * 1.2)
         guard velocity != 0 else { return }
-        let step = NativeEditorInteraction.edgeAutoScrollStep(velocity: velocity, elapsed: elapsed, pixelsPerSecond: clock.pixelsPerSecond)
+        let step = NativeEditorInteraction.edgeAutoScrollStep(
+            velocity: velocity, elapsed: elapsed, pixelsPerSecond: clock.pixelsPerSecond, viewportWidth: frame.width)
         clock.seek(to: clock.currentTime + step)
         tickSnapFeedback()
     }

@@ -1076,6 +1076,13 @@ An explicit ask for NO title, in any language ("no title", "kein Titel", "başl�
 {"kind": "text", "scope": "title", "literal": null, "description": "<their words>", "facts":
 {"title": "off"}}: never a wish for a title the creator did not word. Only that ask sets it.
 
+When the creator asks to put back an earlier opening title, or to have a title again after it
+was removed ("put the original title back", "eski başlığa dön", "add the title again"), record a
+`text` requirement with `scope`: "title", `literal` null unless they wrote the words out, and
+facts {"restore_earlier_title": true}. Do not set that fact for a colour, size, font, animation,
+or other look change, and do not copy earlier title words into `literal` unless the creator
+wrote them out.
+
 Words shown on screen a piece at a time are NOT captions. When the creator quotes words, or
 says show / display / title / write, and asks for them one word (or phrase) at a time ("show
 each word one by one and say “…”", "yazıyı kelime kelime göster", "split it into pieces, word
@@ -1663,6 +1670,16 @@ this message contradicts it or asks for that very thing. Record what the message
 usual."""
 
 
+# KRI-1936: only while a typed "no photos" ask is live. The server keeps that one through a fresh
+# start (`brief.start_fresh_updates`), which the `starts_fresh` paragraph says it withdraws.
+NO_PHOTOS_STANDS_SECTION = """NO PHOTOS STANDS
+The contract holds a live "no photos" requirement (`only_media_kind`). It is the one requirement
+`starts_fresh` does not withdraw: it limits what the video is made of, so it stands until the
+creator lifts it. When the CURRENT USER MESSAGE lifts it ("forget the no-photos thing", "you can
+use my photos again", "fotoğraf kullanabilirsin"), `remove` it as described above, also when
+`starts_fresh` is true. Otherwise leave it as it is."""
+
+
 # KRI-1912: only on the turn that taps a title look. The tap reaches the model as the bare label
 # ("Serif + script"), which it read as a font request it could only half keep.
 PICKED_INTRO_LOOK_SECTION = """PICKED TITLE LOOK
@@ -1670,6 +1687,16 @@ The CURRENT USER MESSAGE is the label of an opening title look the creator just 
 The server draws that look exactly as the card showed it, two fonts together included. It is
 not a font request: do not set `font_family` or `text_color` from it, and do not say in any text
 that the title uses one font or that the look, or part of it, cannot be made."""
+
+
+# KRI-1864: only on the turn whose whole message is the phrase Kria teaches for a fresh version.
+# Bare, the model read it as a question about what to redo.
+FRESH_VERSION_SECTION = """FRESH VERSION
+The CURRENT USER MESSAGE is the phrase Kria teaches creators for making the whole video again.
+It is a complete request: make a new version from everything they already asked for in this chat,
+the changes they made along the way included. Do not ask what to redo, and do not answer that
+something is already done. Propose the strategy. Ask a question only when the new version cannot
+be planned without an answer this chat does not hold."""
 
 
 _VIDEO_LANGUAGE_SECTION = """VIDEO LANGUAGE
@@ -1745,8 +1772,13 @@ class MainCreatorInput(BaseModel):
     # KRI-1360: this message answers the creator's "Change my request" tap. False => the prompt
     # is byte-identical and the field is left out of input dumps.
     changes_request: bool = Field(default=False, exclude_if=lambda v: not v)
+    # KRI-1936: a typed "no photos" ask is live. False => as `changes_request`.
+    no_photos_stands: bool = Field(default=False, exclude_if=lambda v: not v)
     # KRI-1912: this message is a tap on a title look. False => as `changes_request`.
     picked_intro_look: bool = Field(default=False, exclude_if=lambda v: not v)
+    # KRI-1864: this message is Kria's own phrase for a fresh version. False => as
+    # `changes_request`.
+    fresh_version: bool = Field(default=False, exclude_if=lambda v: not v)
     # The runtime asks for this source distinction only when its uploaded-clip resolver can run.
     montage_external_visuals: bool = Field(default=False, exclude_if=lambda v: not v)
     # Prod thread b44103a6: without it the model called a creator's match date from last week
@@ -2086,8 +2118,12 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
             prompt = f"{prompt.rstrip(chr(10))}\n\nSERVER CHECK\n{input.server_note}\n"
         if input.changes_request and input.brief_enabled:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{CHANGED_REQUEST_SECTION}\n"
+        if input.no_photos_stands and input.brief_enabled:
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{NO_PHOTOS_STANDS_SECTION}\n"
         if input.picked_intro_look:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{PICKED_INTRO_LOOK_SECTION}\n"
+        if input.fresh_version:
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{FRESH_VERSION_SECTION}\n"
         if (
             input.montage_external_visuals
             and settings.clip_intents_enabled

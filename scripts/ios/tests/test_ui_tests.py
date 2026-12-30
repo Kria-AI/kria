@@ -278,7 +278,7 @@ class UISelectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ui.expected_tests("smoke,editor")
         data = json.loads(ui.MANIFEST.read_text())
-        data["overrides"][next(iter(data["overrides"]))] = "nope"
+        data["overrides"][min(ui.discovered()).removeprefix("KriaUITests/")] = "nope"
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "manifest.json"
             path.write_text(json.dumps(data))
@@ -310,9 +310,15 @@ class UISelectionTests(unittest.TestCase):
         real = json.loads(ui.MANIFEST.read_text())
         smoke = real["smoke"][0]
         smoke_class, smoke_method = smoke.removeprefix("KriaUITests/").split("/")
+        # The registry may have no exception today, so the test brings its own.
         override = next(
-            name for name in real["overrides"] if name.split("/")[0] != smoke_class
+            name
+            for name in sorted(
+                test.removeprefix("KriaUITests/") for test in ui.discovered()
+            )
+            if name.split("/")[0] != smoke_class
         )
+        real["overrides"][override] = "projects"
         override_class, override_method = override.split("/")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -563,10 +569,19 @@ class UISelectionTests(unittest.TestCase):
 
     def test_shard_count_splits_long_selections_only(self):
         # The recorded durations size today's selections: the smoke tripwire
-        # and the short feature groups keep one leg, an editor PR splits, and
-        # main's full suite uses every leg the workflow defines.
+        # keeps one leg, an editor PR splits, and main's full suite uses every
+        # leg the workflow defines. `projects` (25 min) splits only at the
+        # target of a manual run; a PR keeps it on the unit leg's Mac.
         self.assertEqual(ui.shard_count("smoke"), 1)
-        self.assertEqual(ui.shard_count("smoke,projects"), 1)
+        self.assertEqual(ui.shard_count("smoke,projects"), 2)
+        self.assertEqual(
+            ui.shard_count(
+                "smoke,projects",
+                target=ui.PR_SHARD_TARGET_SECONDS,
+                max_shards=ui.PR_MAX_SHARDS,
+            ),
+            1,
+        )
         self.assertGreater(ui.shard_count("smoke,editor"), 1)
         self.assertEqual(ui.shard_count("full"), ui.MAX_SHARDS)
         # One leg per SHARD_TARGET_SECONDS of recorded time, clamped.
@@ -719,6 +734,64 @@ class ShardOverheadTests(unittest.TestCase):
             for i in range(1, shards + 1)
         ]
         self.assertLessEqual(max(loads), ui.PR_SHARD_TARGET_SECONDS)
+
+    def pr_legs(self, value, durations=None):
+        target, most = ui.PR_SHARD_TARGET_SECONDS, ui.PR_MAX_SHARDS
+        return ui.shard_count(value, ui.ROOT, durations, target, most)
+
+    def job_seconds(self):
+        workflow = (ui.ROOT / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("\n  journey-native:\n", 1)[1]
+        return int(re.search(r"^    timeout-minutes: (\d+)$", job, re.M)[1]) * 60
+
+    def check_pr_legs(self, tests, legs, durations):
+        """The legs a PR gets run every test once, and the slowest fits its job."""
+        parts = [
+            ui.shard_tests(tests, f"{i}/{legs}", durations, overhead=0)
+            for i in range(1, legs + 1)
+        ]
+        self.assertEqual(set().union(*parts), tests)
+        self.assertEqual(sum(map(len, parts)), len(tests))
+        # The plan gives a test without a recorded time the median. Assume here
+        # that it is as slow as the slowest twentieth.
+        known = sorted(map(float, durations.values()))
+        slow = known[int(0.95 * (len(known) - 1))]
+        fullest = max(sum(durations.get(test, slow) for test in part) for part in parts)
+        # One leg means the unit leg's Mac: build and unit tests come first.
+        seen = ui.PR_UNIT_LEGS_SEEN if legs == 1 else ui.PR_UI_LEGS_SEEN
+        worst = max(fixed + pace * fullest for fixed, pace in seen)
+        self.assertLessEqual(worst, self.job_seconds())
+
+    def test_pr_ui_legs_finish_inside_their_job(self):
+        # The test above plans with MAX_SHARDS parts; a PR gets at most
+        # PR_MAX_SHARDS Macs, and one that hits the job's timeout reports nothing.
+        durations = ui.load_durations()
+        for value in ("smoke", *ui.FOCUSED):
+            legs = self.pr_legs(value)
+            with self.subTest(value=value, legs=legs):
+                self.check_pr_legs(ui.expected_tests(value), legs, durations)
+
+    def test_pr_selection_leaves_the_unit_leg_before_it_gets_long(self):
+        # No group is 15 to 190 min long today, so made-up ones stand in. Up to
+        # UNIT_LEG_SECONDS the UI tests follow the build and the unit tests on
+        # one Mac; a longer selection gets Macs of its own.
+        tests = {f"test{i}" for i in range(60)}
+        limit = ui.UNIT_LEG_SECONDS
+        with patch.object(ui, "expected_tests", return_value=tests):
+            for seconds, legs in (
+                (limit, 1),
+                (limit + 60, 2),
+                (40 * 60, 2),
+                (ui.PR_SHARD_TARGET_SECONDS, 2),
+                (ui.PR_SHARD_TARGET_SECONDS + 60, 2),
+                (2 * ui.PR_SHARD_TARGET_SECONDS + 60, 3),
+                (9 * ui.PR_SHARD_TARGET_SECONDS, ui.PR_MAX_SHARDS),
+            ):
+                durations = dict.fromkeys(tests, seconds / len(tests))
+                with self.subTest(seconds=seconds):
+                    self.assertEqual(self.pr_legs("any", durations), legs)
+                    if seconds <= 2 * ui.PR_SHARD_TARGET_SECONDS + 60:
+                        self.check_pr_legs(tests, legs, durations)
 
 
 class ResultCoverageTests(unittest.TestCase):

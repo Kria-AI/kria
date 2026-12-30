@@ -33,8 +33,9 @@ Failure list (written before the code; each row is a test below):
   M8  a Turkish own prompt: the design is asked in Turkish with her Turkish words; nothing reads a
       word list.
   M9  a build below ``scene_clips_min_client_protocol``, one that does not name ``sceneClips``,
-      or the scene switch off: a Montage is not offered scenes and no make designs. The editor's
-      capability map says ``scene_clips`` only while the open route would take the edit.
+      an account outside ``scene_clips_user_ids`` (KRI-1851), or the scene switch off: a Montage
+      is not offered scenes and no make designs. The editor's capability map says ``scene_clips``
+      only while the open route would take the edit.
   M10 a lip-sync song montage, a montage with a voice over it and a montage the unified montage
       did not plan are not hosts.
   M11 the design input holds no clip analysis: a sentinel in her clips' records and in the
@@ -119,13 +120,22 @@ def _montage(
     song_start: float | None = None,
     song_mode: str = "background",
     broll: tuple[int, ...] = (),
+    source_starts: tuple[float, ...] | None = None,
+    freeze_holds: dict[int, float] | None = None,
+    clip_lengths: tuple[float, ...] | None = None,
+    clip_of: tuple[int, ...] | None = None,
+    photos: tuple[int, ...] = (),
     contract: bool = False,
 ) -> dict[str, Any]:
     """The edit as the unified montage leaves it: a ``fast_montage`` approval of silent clips,
     the guided plan, the receipt and the pinned phone recipe (her song as the bed when
     ``song_start`` is set; her bound render contract, which pins the clip order and the
     length, with ``contract``). ``song_mode="lipsync"`` pins every clip as a take filmed to
-    the song where it plays, except the clips at ``broll``."""
+    the song where it plays, except the clips at ``broll``. Every clip is 10 s long and plays
+    from 1 s in, unless ``clip_lengths`` and ``source_starts`` say otherwise; ``freeze_holds``
+    is how long a cut holds its last frame. ``clip_of`` names the clip each cut plays when one
+    clip plays more than once (``clip_lengths`` and ``broll`` then go by clip, the rest by cut).
+    The clips at ``photos`` are HEIC photos from Visuals."""
     from app.kria.device_render import make_device_request
     from app.kria.media_sources import OriginalMediaDescriptor
     from app.pipeline.guided_story import GuidedStoryExecutionPlan, compile_execution_plan
@@ -139,31 +149,48 @@ def _montage(
     )
     from app.schemas.user_song import UserSongPlan, UserSongTake
     from app.services.device_render import pin_device_request
-    from app.services.phone_sources import PHONE_SOURCES_FIELD, PhoneSourceBinding
+    from app.services.phone_sources import (
+        PHONE_SOURCES_FIELD,
+        PHONE_VISUALS_FIELD,
+        PhoneSourceBinding,
+        PhoneVisualBinding,
+    )
     from tests.pipeline.user_song_helpers import song_bed
 
+    source_starts = source_starts or (1.0,) * len(durations)
+    clip_of = clip_of or tuple(range(len(durations)))
+    clips = max(clip_of) + 1
+    clip_lengths = clip_lengths or (10,) * clips
+    freeze_holds = freeze_holds or {}
     refs = [
         MediaRef(
-            lane="clip",
-            media_id=f"clip-{i}",
-            gcs_path=f"generative-jobs/{world.job_id}/sources/analysis-proxy-clip-{i}.mp4",
+            lane="asset" if i in photos else "clip",
+            media_id=str(uuid.uuid5(world.item_id, f"photo-{i}")) if i in photos else f"clip-{i}",
+            gcs_path=(
+                f"users/{world.user_id}/plan/{world.item_id}/pool/photo-{i}.heic"
+                if i in photos
+                else f"generative-jobs/{world.job_id}/sources/analysis-proxy-clip-{i}.mp4"
+            ),
             generation="123",
-            kind="video",
-            duration_s=10,
+            kind="image" if i in photos else "video",
+            duration_s=None if i in photos else clip_lengths[i],
             analysis={"description": SENTINEL},
         )
-        for i in range(len(durations))
+        for i in range(clips)
     ]
     cuts = [
         FastMontageCut(
             cut_id=f"cut-{i}",
             media_id=ref.media_id,
-            source_start_s=1.0,
-            source_end_s=1.0 + duration,
+            source_start_s=source_starts[i],
+            source_end_s=round(source_starts[i] + duration - freeze_holds.get(i, 0.0), 6),
             output_duration_s=duration,
+            freeze_hold_s=freeze_holds.get(i),
             role="hook" if i == 0 else "build",
         )
-        for i, (ref, duration) in enumerate(zip(refs, durations, strict=True))
+        for i, (ref, duration) in enumerate(
+            zip((refs[clip] for clip in clip_of), durations, strict=True)
+        )
     ]
     total = round(sum(durations), 3)
     extra: dict[str, Any] = {}
@@ -172,12 +199,14 @@ def _montage(
     if song_start is not None:
         takes = {}
         if song_mode == "lipsync":
-            # Each clip plays from 1 s into its take: song time = take time + delta.
+            # Song time = take time + delta.
             starts = [sum(durations[:i]) for i in range(len(durations))]
             takes = {
-                ref.media_id: UserSongTake(delta_s=round(song_start + start - 1.0, 6))
-                for i, (ref, start) in enumerate(zip(refs, starts, strict=True))
-                if i not in broll
+                ref.media_id: UserSongTake(delta_s=round(song_start + start - source_starts[i], 6))
+                for i, (ref, start) in reversed(
+                    list(enumerate(zip((refs[clip] for clip in clip_of), starts, strict=True)))
+                )
+                if clip_of[i] not in broll
             }
         extra["user_song"] = UserSongPlan(
             mode=song_mode,
@@ -196,7 +225,7 @@ def _montage(
         direction="fast_montage",
         duration_s=total,
         title="Match day",
-        video_reuse_policy="once",
+        video_reuse_policy="once" if clips == len(durations) else "distinct_windows",
         media=refs,
         fast_cuts=cuts,
         story_beats=[
@@ -227,13 +256,25 @@ def _montage(
             original=OriginalMediaDescriptor(
                 sha256=hashlib.sha256(m.media_id.encode()).hexdigest(),
                 byte_count=1000,
-                duration_s=10,
+                duration_s=clip_length,
                 width=1080,
                 height=1920,
                 has_audio=False,
             ),
         )
+        for m, clip_length in zip(refs, clip_lengths, strict=True)
+        if m.kind == "video"
+    )
+    visuals = tuple(
+        PhoneVisualBinding(
+            media_id=m.media_id,
+            gcs_path=m.gcs_path,
+            generation=m.generation,
+            sha256=hashlib.sha256(m.media_id.encode()).hexdigest(),
+            byte_count=1000,
+        )
         for m in refs
+        if m.kind == "image"
     )
     variant = {
         "variant_id": VARIANT,
@@ -257,6 +298,11 @@ def _montage(
             "guided_story_execution_plan": plan,
             "unified_montage": receipt,
             PHONE_SOURCES_FIELD: [b.model_dump(mode="json") for b in bindings],
+            **(
+                {PHONE_VISUALS_FIELD: [v.model_dump(mode="json") for v in visuals]}
+                if photos
+                else {}
+            ),
             "variants": [variant],
         },
     )
@@ -275,7 +321,7 @@ def _montage(
             variant_id=VARIANT,
             revision=1,
             recipe=compile_phone_guided_plan(
-                GuidedStoryExecutionPlan.model_validate(plan), bindings, song=bed
+                GuidedStoryExecutionPlan.model_validate(plan), bindings, visuals, song=bed
             ),
         ),
         base_generation=chain.GENERATION,
@@ -335,6 +381,7 @@ def world(monkeypatch):  # noqa: ANN001, ANN201
         ),
     )
     monkeypatch.setattr(settings, "scene_clips_min_client_protocol", chain.PROTOCOL)
+    monkeypatch.setattr(settings, "scene_clips_user_ids", [str(built.user_id)])
     set_client_protocol(chain.PROTOCOL)
     set_client_features([SCENE_SETS_FEATURE, SCENE_CLIPS_FEATURE])
     for prompt in PROMPTS:
@@ -867,7 +914,7 @@ async def test_m8_a_turkish_prompt_is_designed_in_turkish_from_her_words(world):
 # ── M9 ────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("closed", ["old_build", "no_token", "scenes_off"])
+@pytest.mark.parametrize("closed", ["old_build", "no_token", "not_invited", "scenes_off"])
 async def test_m9_an_old_build_or_the_switch_off_is_not_offered_scenes(world, monkeypatch, closed):
     set_id, picked = await _picked(world, PROMPTS[0])
     assert _offers_clips(world)
@@ -875,6 +922,8 @@ async def test_m9_an_old_build_or_the_switch_off_is_not_offered_scenes(world, mo
         monkeypatch.setattr(settings, "scene_clips_min_client_protocol", chain.PROTOCOL + 1)
     elif closed == "no_token":
         set_client_features([SCENE_SETS_FEATURE])
+    elif closed == "not_invited":
+        monkeypatch.setattr(settings, "scene_clips_user_ids", [str(uuid.uuid4())])
     else:
         monkeypatch.setattr(settings, "phone_subtitled_video_overlays_enabled", False)
     assert not _offers_clips(world)
