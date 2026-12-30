@@ -268,6 +268,7 @@ class _Studio:
             if self.looking and file.preview:
                 try:
                     storage.download_to_file(file.preview, str(local))
+                    boundary_pictures.read_photo(local)
                     return local
                 except Exception as exc:  # noqa: BLE001 - the photo itself still does
                     # One short line: a traceback for each photo took seconds of the processor.

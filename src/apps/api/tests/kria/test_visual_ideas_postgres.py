@@ -333,8 +333,9 @@ def test_i10_looking_reads_small_copies_and_never_decodes_a_whole_clip(world, mo
     assert np.abs(world.looker.tiles()[1].astype(int) - lamp).mean() < 8
 
 
-def test_i10_a_photo_whose_small_copy_is_gone_is_opened_itself(world, monkeypatch):
-    original, paths = with_preview(world, monkeypatch, None)
+@pytest.mark.parametrize("copy", [None, b"half a jpeg"], ids=["gone", "damaged"])
+def test_i10_a_photo_whose_small_copy_is_no_use_is_opened_itself(world, monkeypatch, copy):
+    original, paths = with_preview(world, monkeypatch, copy)
     ok(look(world))
     assert original in paths and len(world.looker.tiles()) == 3
 
