@@ -1,0 +1,45 @@
+{
+  "agent": "nova.compose.visual_ideas",
+  "prompt_version": "vi-bfc716efbeeb",
+  "input": {
+    "language": "en",
+    "shots": [
+      {
+        "shot_id": "1",
+        "seconds": 2.0,
+        "photo": false,
+        "can": [
+          "change_clip",
+          "new_clip"
+        ]
+      },
+      {
+        "shot_id": "2",
+        "seconds": 1.5,
+        "photo": true,
+        "can": [
+          "change_clip"
+        ]
+      },
+      {
+        "shot_id": "3",
+        "seconds": 3.0,
+        "photo": false,
+        "can": [
+          "new_clip"
+        ]
+      }
+    ],
+    "about": [
+      "Two days in Lisbon"
+    ],
+    "wish": "",
+    "earlier": []
+  },
+  "raw_text": "{\"schema_version\": 1, \"ideas\": [{\"shot_id\": \"9\", \"kind\": \"change_clip\", \"title\": \"Unknown\", \"line\": \"It is on no shot.\", \"why\": \"No.\", \"prompt\": \"In Video 1, a humpback whale rises slowly beside the small wooden boat on the left, taller than the mast. Water runs off its dark skin and small waves rock the boat. Natural overcast light, true scale, a soft reflection on the water.\"}]}",
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "HAND-WRITTEN answer, not recorded model output. No idea is for a shot that was sent."
+  },
+  "prompt_sha": "1d84bc9c064a5005"
+}

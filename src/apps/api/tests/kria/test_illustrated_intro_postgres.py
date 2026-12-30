@@ -106,14 +106,17 @@ def _world(monkeypatch, footage: bytes, shape: str):  # noqa: ANN001, ANN202
     monkeypatch.setattr(phone, "VARIANT", montage.VARIANT)
     phone.allow_editing(monkeypatch)
     phone.switch_on(built, monkeypatch)
-    built.features = SHOWS_IT
+    built.features, built.photos, built.proxy = SHOWS_IT, {}, None
     store = phone.bucket(monkeypatch)
     download = storage.download_generation_to_file
 
     def fetch(path: str, local: str, *, generation: str, **options: Any) -> None:
         if "analysis-proxy" in path:
             assert generation == "123"
-            Path(local).write_bytes(footage)
+            Path(local).write_bytes(built.proxy or footage)
+            return
+        if path in built.photos:
+            Path(local).write_bytes(built.photos[path])
             return
         download(path, local, generation=generation, **options)
 
@@ -139,7 +142,7 @@ def pin(world: Any, durations: tuple[float, ...] = (4.0, 4.0, 4.0), **options: A
     with sync_session() as db:
         guided = db.get(Job, world.edit.job_id).assembly_plan["guided_edit"]
         db.get(PlanItem, world.edit.item_id).clip_assignments = [
-            {"media_id": row["media_id"], "gcs_path": row["gcs_path"], "kind": "video"}
+            {"media_id": row["media_id"], "gcs_path": row["gcs_path"], "kind": row["kind"]}
             for row in guided["media_identities"]
         ]
         db.commit()

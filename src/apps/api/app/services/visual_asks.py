@@ -17,6 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
+from google.api_core.exceptions import NotFound
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -25,7 +26,15 @@ from app.agents._runtime import RunContext
 from app.config import settings
 from app.kria.reply_language import say
 from app.models import GeneratedMediaOperation
-from app.services import clip_inputs, cutaways, reference_frames, scene_clips, scene_placement
+from app.pipeline import boundary_pictures
+from app.services import (
+    clip_inputs,
+    cutaways,
+    reference_frames,
+    scene_clips,
+    scene_placement,
+    transitions,
+)
 from app.services import effect_group_takes as takes
 from app.services import illustrated_intro as intro
 from app.services.client_protocol import CLIP_EDITS_FEATURE, current_client_features
@@ -38,7 +47,7 @@ from app.services.fal_video_jobs import (
     submit_video_job,
 )
 from app.services.generated_scenes import scene_clips_available
-from app.services.reference_frames import ReferenceFrameError
+from app.services.reference_frames import Framing, ReferenceFrameError
 from app.services.scene_placement import BUSY, Editable
 from app.services.visual_pool_capacity import VisualsFull
 
@@ -90,16 +99,19 @@ def message(code: str) -> str:
             en="Another picture already plays over that clip. Move it or take it out first.",
             tr="O klibin üzerinde zaten başka bir görsel var. Önce onu taşı ya da çıkar.",
         ),
-        "ask_photo": lambda: say(
-            en="Kria can change video clips, not photos yet. I can make a new clip there instead.",
-            tr="Kria şimdilik fotoğrafları değil, video kliplerini değiştirebiliyor. İstersen "
-            "oraya yeni bir klip yapabilirim.",
-        ),
         "ask_clip_unusable": lambda: say(
             en="Kria can't change this clip. Speed changes, tilt, cards and clips Kria made don't "
             "work with this yet.",
             tr="Kria bu klibi değiştiremiyor. Hızı değişmiş, eğilmiş, kart olan ya da Kria'nın "
             "yaptığı kliplerle bu henüz çalışmıyor.",
+        ),
+        "ask_no_words": lambda: say(
+            en="Describe only the picture. Add titles and captions in the editor.",
+            tr="Yalnızca görüntüyü anlat. Başlık ve altyazıları düzenleyicide ekle.",
+        ),
+        "idea_gone": lambda: say(
+            en="This shot changed since the idea was written. Ask for new ideas.",
+            tr="Bu fikir yazıldığından beri çekim değişti. Yeni fikirler iste.",
         ),
         "ask_shape": lambda: say(
             en="New clips only work in vertical videos for now.",
@@ -175,10 +187,8 @@ def seat(edit: Editable, shown: dict[str, Any], slot_id: str, kind: Kind) -> Sea
     if kind == "new_clip" and canvas != "portrait":
         raise AskRefused("ask_shape")
     if kind == "change_clip":
-        if row.get("media_kind") == "image":
-            raise AskRefused("ask_photo")
         if (
-            row.get("media_kind") not in (None, "video")
+            row.get("media_kind") not in (None, "video", "image")
             or str(row.get("media_id")) in scene_clips.scene_sources(shown)
             or abs(float(row.get("playback_rate") or 1.0) - 1.0) > 1e-6
             or row.get("freeze_hold_s")
@@ -370,12 +380,14 @@ def make(
     if _price(place, kind) > estimate_usd:
         raise AskRefused("ask_changed")
     seconds, ratio = _seconds(place, kind), _RATIO[place.canvas]
-    files = intro._proxies(edit, {place.media_id}) if kind == "change_clip" else {}
+    file = transitions._file(db, edit.item, edit.job.assembly_plan or {}, place.media_id)
+    if kind == "change_clip" and file is None:
+        raise AskRefused("ask_clip_unusable")
     ctx = RunContext(creator_id=str(owner_id), plan_item_id=str(item_id), job_id=str(edit.job.id))
     db.rollback()  # reading footage holds no lock and no connection
     source, trim_s = None, 0.0
     if kind == "change_clip":
-        source, trim_s = _piece(owner_id, item_id, files[place.media_id], place, seconds)
+        source, trim_s = _piece(owner_id, item_id, file, place, seconds)
     payload = {
         **{"prompt": ask["prompt"], "duration": seconds, "resolution": "720p"},
         **{"aspect_ratio": ratio, "audio": False},
@@ -410,16 +422,24 @@ def make(
 
 
 def _piece(
-    owner_id: uuid.UUID, item_id: uuid.UUID, binding: Any, place: Seat, seconds: int
+    owner_id: uuid.UUID, item_id: uuid.UUID, file: Any, place: Seat, seconds: int
 ) -> tuple[clip_inputs.ClipInput, float]:
     """The footage under the clip, and how far into it the clip starts. A clip near the end of its
-    file starts a little earlier in the piece, so that the piece has its whole seconds."""
+    file starts a little earlier in the piece, so that the piece has its whole seconds. A photo
+    stands still for the whole piece."""
+    folder = f"users/{owner_id}/plan/{item_id}/pool/pieces/"
+    ratio = _RATIO[place.canvas]
     with tempfile.TemporaryDirectory(prefix="visual-ask-") as directory:
-        local = Path(directory) / "footage.mp4"
-        storage.download_generation_to_file(
-            binding.proxy_path, str(local), generation=binding.generation
-        )
+        local, target = Path(directory) / "footage", Path(directory) / "piece.mp4"
         try:
+            storage.download_generation_to_file(file.path, str(local), generation=file.generation)
+            if file.photo:
+                size = boundary_pictures.photo_size(local)
+                crop = intro._within(place.crop, size, place.canvas)
+                still = clip_inputs.still_clip(
+                    local, target, seconds=seconds, canvas=ratio, crop=crop
+                )
+                return clip_inputs.store_clip(folder, still, seconds=seconds), 0.0
             probed = reference_frames._probe(local)
             size = reference_frames._upright_size(
                 probed["width"], probed["height"], probed["rotation"]
@@ -428,17 +448,31 @@ def _piece(
             start_s = min(place.in_s, last_start)
             piece = clip_inputs.cut_clip(
                 local,
-                Path(directory) / "piece.mp4",
+                target,
                 start_s=start_s,
                 seconds=seconds,
-                canvas=_RATIO[place.canvas],
-                crop=intro._within(place.crop, size, place.canvas),
+                canvas=ratio,
+                crop=_shown_part(place, size, file.proxy_of),
             )
-            folder = f"users/{owner_id}/plan/{item_id}/pool/pieces/"
             kept = clip_inputs.store_clip(folder, piece, seconds=seconds)
-        except (clip_inputs.ClipRefused, ReferenceFrameError):
+        except (clip_inputs.ClipRefused, ReferenceFrameError, OSError, NotFound):
             raise AskRefused("ask_clip_unusable") from None
     return kept, round(place.in_s - start_s, 6)
+
+
+def _shown_part(place: Seat, size: tuple[int, int], original: tuple[int, int] | None) -> Framing:
+    """What the video shows of the file. A phone's copy has black bars around a clip that is
+    neither 16:9 nor 9:16, and her crop is of the clip without them."""
+    left, top, width, height = (0, 0, *size)
+    if original and all(original):
+        left, top, width, height = boundary_pictures.inside_proxy(size, original)
+    inner = intro._within(place.crop, (width, height), place.canvas)
+    return Framing(
+        x=(left + inner.x * width) / size[0],
+        y=(top + inner.y * height) / size[1],
+        width=inner.width * width / size[0],
+        height=inner.height * height / size[1],
+    )
 
 
 def _state(take: GeneratedMediaOperation) -> Literal["making", "ready", "failed"]:
