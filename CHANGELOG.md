@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.6.0] - 2026-12-30
+
+### Fixed
+- fix(ios): build the chat's list again when it draws no rows (KRI-1846) (#2965) <!-- release-pr: 2965 -->
+
 ## [0.93.5.0] - 2026-12-30
 
 ### Changed
