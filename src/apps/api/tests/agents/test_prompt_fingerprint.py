@@ -89,6 +89,7 @@ from app.agents.scene_frame_check import (
     SceneFrameCheckAgent,
 )
 from app.agents.transition_ideas import TRANSITION_IDEAS_PROMPT_SOURCES
+from app.agents.visual_check import VISUAL_CHECK_PROMPT_SOURCES
 from app.agents.visual_ideas import VISUAL_IDEAS_PROMPT_SOURCES
 from app.services.creation_text_composition import (
     CREATION_TEXT_COMPOSER_PROMPT_EXTRA,
@@ -123,6 +124,7 @@ LOADS_PROMPT_FILES = {
     "app/agents/transition_ideas.py": TRANSITION_IDEAS_PROMPT_SOURCES,
     "app/agents/intro_ideas.py": INTRO_IDEAS_PROMPT_SOURCES,
     "app/agents/visual_ideas.py": VISUAL_IDEAS_PROMPT_SOURCES,
+    "app/agents/visual_check.py": VISUAL_CHECK_PROMPT_SOURCES,
 }
 ALL_SOURCES = [
     *LOADS_PROMPT_FILES.values(),

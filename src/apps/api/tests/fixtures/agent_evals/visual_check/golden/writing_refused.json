@@ -1,0 +1,30 @@
+{
+  "agent": "nova.compose.visual_check",
+  "prompt_version": "vc-004f1b2a5053",
+  "input": {
+    "kind": "change_clip",
+    "request": "A canary overhead",
+    "prompt": "In Video 1, shape the existing smoke in the upper half of the stadium into one enormous, recognisable canary with wings spread beneath the roof, built entirely from dense, softly lit smoke rather than solid feathers. Keep the camera movement, the framing, the timing and everything else in Video 1 as it is, and the people with their faces, bodies and clothes. One continuous shot, no added text or logos.",
+    "seconds": 1.2
+  },
+  "raw_text": "{\"schema_version\": 1, \"faults\": [\"wrong\"], \"seen\": \"The bird is solid.\", \"again\": \"In Video 1, a huge scarf hangs beneath the stadium roof with a big title that names the club, and it sways slowly in the light of the floodlights.\"}",
+  "output": {
+    "schema_version": 1,
+    "faults": [
+      "wrong"
+    ],
+    "seen": "The bird is solid.",
+    "again": ""
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "HAND-WRITTEN answer, not recorded model output. The new request asks for writing.",
+    "expect": {
+      "faults": [
+        "wrong"
+      ],
+      "again": false
+    }
+  },
+  "prompt_sha": "a06f59ff387adf4a"
+}

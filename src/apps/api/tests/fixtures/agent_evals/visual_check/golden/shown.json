@@ -1,0 +1,26 @@
+{
+  "agent": "nova.compose.visual_check",
+  "prompt_version": "vc-004f1b2a5053",
+  "input": {
+    "kind": "change_clip",
+    "request": "A flag of paint",
+    "prompt": "In Video 1, transform only the large flag into broad ribbons of thick oil paint. Keep the camera movement, the framing, the timing and everything else in Video 1 as it is, and the people with their faces, bodies and clothes. One continuous shot, no added text or logos.",
+    "seconds": 1.1
+  },
+  "raw_text": "{\"schema_version\": 1, \"faults\": [], \"seen\": \"The flag is thick oil paint and the rest is filmed.\", \"again\": \"In Video 1, make the flag a little calmer, with softer ridges of paint and a slower wave across the cloth.\"}",
+  "output": {
+    "schema_version": 1,
+    "faults": [],
+    "seen": "The flag is thick oil paint and the rest is filmed.",
+    "again": ""
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "HAND-WRITTEN answer, not recorded model output. A clip that can be shown needs no new request.",
+    "expect": {
+      "faults": [],
+      "again": false
+    }
+  },
+  "prompt_sha": "5f8a218bd4c4fe05"
+}

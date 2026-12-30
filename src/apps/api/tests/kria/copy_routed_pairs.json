@@ -5468,6 +5468,11 @@
   ],
   [
    "app/services/visual_asks.py",
+   "This clip didn't come out well. You can still use it, or ask for it again in the chat.",
+   "Bu klip iyi çıkmadı. Yine de kullanabilir ya da sohbette yeniden isteyebilirsin."
+  ],
+  [
+   "app/services/visual_asks.py",
    "Describe only the picture. Add titles and captions in the editor.",
    "Yalnızca görüntüyü anlat. Başlık ve altyazıları düzenleyicide ekle."
   ],
