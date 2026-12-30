@@ -790,6 +790,7 @@ final class CreationChatFixture: @unchecked Sendable {
             var formatRows: [(String, String, Int)] = [("montage", "montage", montageMaxClips), ("narrated", "narrated_planned", 10), ("talking_to_camera", "subtitled", talkingMaxClips), ("slides", "slides", 20)]
             if offersLipsync { formatRows.append(("lipsync", "montage", 10)) }
             var capabilities: [String: Any] = ["formats": formatRows.map { ["id": $0.0, "edit_format": $0.1, "max_clips": $0.2] as [String: Any] }, "runtime_versions": runtime == 2 ? [1, 2] : [1], "visuals_enabled": true]
+            if ProcessInfo.processInfo.environment["KRIA_RECAP_CHAT_REPLAY"] == "1" { capabilities["recap_chat"] = true }
             if offersLipsync { capabilities["media"] = ["song": ["max": 1, "max_file_bytes": 52_428_800, "content_types": ["audio/mpeg", "audio/mp4"]]] }
             if ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_BLOCKS"] == "1" { capabilities["live_plan_review_enabled"] = true }
             if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1" { capabilities["media_library"] = true }
@@ -1608,6 +1609,17 @@ final class CreationChatFixture: @unchecked Sendable {
             }
         } else if parts.last == "messages" || parts.last == "turns" {
             let turnID = body["client_event_id"] as? String ?? id
+            if parts.last == "turns", ProcessInfo.processInfo.environment["KRIA_RECAP_CHAT_REPLAY"] == "1",
+               let context = body["recap"] as? [String:Any], Set(context.keys).isSubset(of: ["year", "draft", "revision"]),
+               let text = body["message"] as? String,
+               text == (context["draft"] == nil ? "Make a recap with the video between two photos." : "Put the video between two photos.") {
+                append("user_message", role:"user", text:text, payload:["recap":context,"turn_id":turnID],clientEventID:turnID)
+                let plan: [String:Any] = ["context":context,"middle":true,"changes":[]]
+                append("assistant_response",text:"Review the plan on your iPhone.",payload:["turn_id":turnID,
+                    "turn_value":"review","recap_plan":plan,"schema_version":2])
+                thread["events"] = events; thread["revision"] = revision; threads[id] = thread
+                return response(["turn_id":turnID,"thread_revision":revision,"status":"completed"],status:202)
+            }
             // CA-6: the pick of sourced facts, answered like `submit_research_selection`: stale cards are a 409, a repeat or
             // an all-kept answer writes nothing, a narrowing writes the user event, the cancelled approval, the narrowed
             // draft and its new approval in that order.

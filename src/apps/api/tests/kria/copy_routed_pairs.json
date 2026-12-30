@@ -3132,6 +3132,21 @@
    "Kaynaklı bilgiler olmadan devam etmeyi seçtin."
   ],
   [
+   "app/kria/recap_chat.py",
+   "I couldn’t read this recap request. Nothing changed. Please try again.",
+   "Özet isteğini okuyamadım. Değişiklik yapılmadı. Tekrar dene."
+  ],
+  [
+   "app/kria/recap_chat.py",
+   "I need a clearer request. Try a saved event name, a place and month, or a video between two photos. Nothing changed.",
+   "Kayıtlı etkinlik adını, yer ve ayı veya iki fotoğraf arasına video istediğini yaz. Değişiklik yapılmadı."
+  ],
+  [
+   "app/kria/recap_chat.py",
+   "Review the plan on your iPhone. Kria will check Photos before saving a new copy.",
+   "Planı iPhone’unda incele. Kria yeni bir kopya kaydetmeden önce Fotoğraflar’ı kontrol edecek."
+  ],
+  [
    "app/kria/research_selection.py",
    "Continuing without the sourced facts.",
    "Kaynaklı bilgiler olmadan devam ediyorum."

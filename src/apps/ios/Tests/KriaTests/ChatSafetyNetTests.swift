@@ -86,10 +86,10 @@ final class ChatSafetyNetTests: XCTestCase {
     }
 
     /// FM49: iOS does not find every row of a list this new: it goes to the chat's end for some, wherever they are. So several
-    /// places in a longer chat, and one from which the way leads past a message of several screens.
+    /// places in a longer chat, one near its top, and one from which the way leads past a message of several screens.
     func testAReaderAnywhereInALongChatIsBroughtBack() async throws {
-        for (rows, drags, tallest, tallNewest) in [(60, 2, nil, false), (60, 3, nil, false), (100, 4, nil, false), (100, 6, nil, false),
-                                                   (60, 6, 40, false), (60, 9, 40, true)] as [(Int, Int, Int?, Bool)] {
+        for (rows, drags, tallest, tallNewest) in [(60, 2, nil, false), (60, 3, nil, false), (60, 8, nil, false), (100, 4, nil, false),
+                                                   (100, 6, nil, false), (60, 6, 40, false), (60, 9, 40, true)] as [(Int, Int, Int?, Bool)] {
             let chat = try await show(rows: rows, tallNewest: tallNewest, tallest: tallest)
             // Until above the tall message. On iOS 26.2 the healthy chat is back near its end after the sixth swipe, on main too:
             // iOS guesses its height anew (docs/reviews/kri-1846-chat-safety-net.md, Results). Then it takes more swipes.
@@ -97,6 +97,8 @@ final class ChatSafetyNetTests: XCTestCase {
             var swipes = 0
             repeat {
                 try await drag(try scrollView(), by: -900)
+                // The top is no place to be brought back to: a list that always went there would pass.
+                if try isAtTheTop(scrollView()) { try await drag(try scrollView(), by: 300) }
                 swipes += 1
                 if swipes >= drags { try await noteDrawnRows(chat) }
             } while swipes < drags || (!isPastTheTallOne() && swipes < 20)
@@ -681,16 +683,22 @@ final class ChatSafetyNetTests: XCTestCase {
         return try XCTUnwrap(window?.rootViewController?.view.flatMap { find($0) })
     }
 
-    /// A swipe as SwiftUI sees one: the drag begins and ends through the scroll view's delegate.
+    /// A swipe as SwiftUI sees one: the drag begins and ends through the scroll view's delegate. It stops at the chat's top, where
+    /// a real one bounces back to: on iOS 27.2, where the healthy chat does not jump back, six swipes went past the top and left
+    /// the reader in the empty room over it, where nobody can rest.
     private func drag(_ scroll: UIScrollView, by distance: CGFloat) async throws {
         scroll.delegate?.scrollViewWillBeginDragging?(scroll)
         for _ in 0..<20 {
-            scroll.contentOffset.y += distance / 20
+            scroll.contentOffset.y = max(top(of: scroll), scroll.contentOffset.y + distance / 20)
             try await Task.sleep(for: .milliseconds(20))
         }
         scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
         try await settle()
     }
+
+    private func top(of scroll: UIScrollView) -> CGFloat { -scroll.adjustedContentInset.top }
+
+    private func isAtTheTop(_ scroll: UIScrollView) -> Bool { scroll.contentOffset.y <= top(of: scroll) + 0.5 }
 
     /// Leaves only the rows drawn now in `frames` and `thoughtFrames`: a short drag makes each of them say where it is. A row
     /// that leaves the list says nothing, so what was noted until now can be about rows that are long gone: on iOS 26.2 these

@@ -4282,6 +4282,50 @@
           "title": "ProtectedRegionIn",
           "type": "object"
         },
+        "RecapContext": {
+          "additionalProperties": false,
+          "description": "An opaque, device-local document reference. No Photos identifiers.",
+          "properties": {
+            "draft": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Draft"
+            },
+            "revision": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 253402300799999,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Revision"
+            },
+            "year": {
+              "maximum": 9999,
+              "minimum": 1900,
+              "title": "Year",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "year"
+          ],
+          "title": "RecapContext",
+          "type": "object"
+        },
         "RequestOutcomeContext": {
           "additionalProperties": false,
           "properties": {
@@ -5300,6 +5344,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/ProtectedRegionIn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "recap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecapContext"
             },
             {
               "type": "null"

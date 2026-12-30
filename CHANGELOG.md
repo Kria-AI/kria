@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.1.0] - 2026-12-30
+
+### Changed
+- ci(ios): refresh measured UI test times from hosted runs (KRI-1812) (#2986) <!-- release-pr: 2986 -->
+
+## [0.93.0.0] - 2026-12-30
+
+### Added
+- feat(ios): create editable Year Recaps and group isolated photos (KRI-1952) (#2958) <!-- release-pr: 2958 -->
+
 ## [0.92.164.0] - 2026-12-29
 
 ### Changed

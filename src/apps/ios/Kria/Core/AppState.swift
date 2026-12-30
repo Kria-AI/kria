@@ -61,6 +61,7 @@ enum ProfileFetchState: Equatable, Sendable {
         guard let identity = localStorageIdentity else { return }
         try? DeviceRenderIntentPersistence.store.removeAccount(owner: identity)
         try? TeleprompterStore.removeAccount(accountID: identity)
+        try? RecapStore(owner: identity).removeAccount()
         try? MediaLibraryOriginals(owner: identity).removeAccount()
         Task { await TranscriptCache.shared.removeAccount(owner: identity) }
         Task { await AccountSnapshots.shared.removeAccount(owner: identity) }
@@ -260,6 +261,21 @@ enum WorkspaceDestination: Equatable, Sendable {
 @MainActor final class AppModel: ObservableObject {
     @Published var projects: [ProjectSummary] = []
     @Published var libraryProjects: [ProjectSummary] = []
+    @Published var recapTarget: (thread: UUID, target: LocalRecapTarget)?
+
+    func bindRecap(_ target: LocalRecapTarget?, thread: UUID) throws {
+        guard let owner = localOwner(), owner == projectsOwner, selectedProject?.id == thread else {
+            throw RecapRequest.Problem.chat
+        }
+        try RecapStore(owner:owner).bindChat(thread,to:target)
+        recapTarget = target.map { (thread,$0) }
+    }
+
+    func restoreRecapTarget(_ thread: UUID) {
+        guard let owner = localOwner(), owner == projectsOwner, selectedProject?.id == thread else { return }
+        let target = try? RecapStore(owner:owner).chatTarget(thread)
+        recapTarget = target.map { (thread,$0) }
+    }
     @Published var selectedProject: ProjectSummary?
     /// What the workspace shows beside the drawer. Nil until the creator picks something other than the
     /// default: the selected project's chat.
@@ -482,6 +498,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         projectsNextCursor = nil
         projectsState = .idle
         selectedProject = nil
+        recapTarget = nil
         destination = nil
         createdThreads = [:]
         chatsCreatedThisLaunch = []

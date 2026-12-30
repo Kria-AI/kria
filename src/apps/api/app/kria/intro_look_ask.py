@@ -123,6 +123,7 @@ def _route_plain_row(offer: Any, strategy: Mapping[str, Any]) -> dict[str, Any]:
     policy = {
         **(offer.policy or {}),
         "selection_calls": 2,
+        "_initial_creation": True,
         "_environment_sampled": True,
         "_face_boxes": [],
         "_background_frames": [],

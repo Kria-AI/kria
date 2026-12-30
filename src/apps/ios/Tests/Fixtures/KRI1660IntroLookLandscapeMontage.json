@@ -1102,15 +1102,15 @@
        "start": 0.0,
        "end": 3.0,
        "anchor_x": 115.19999999999999,
-       "anchor_y": 710.9964,
+       "anchor_y": 707.0004,
        "rotation_degrees": 0.0,
        "runs": [
         {
          "text": "the biggest design trend right now",
-         "font_asset_id": "font-AlteHaasGrotesk-Bold.ttf",
+         "font_asset_id": "font-Geist-SemiBold.ttf",
          "font_size": 76.0,
          "x": 115.19999999999999,
-         "baseline_y": 740.0968638671875,
+         "baseline_y": 734.38077109375,
          "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
@@ -1133,7 +1133,7 @@
       }
      ],
      "fonts": {
-      "font-AlteHaasGrotesk-Bold.ttf": "AlteHaasGrotesk-Bold.ttf"
+      "font-Geist-SemiBold.ttf": "Geist-SemiBold.ttf"
      },
      "output_orientation": "landscape"
     }
@@ -1146,7 +1146,7 @@
    "serif_italic": "{\"canvas\":\"landscape\",\"language\":null}",
    "grotesk_pen": "{\"canvas\":\"landscape\",\"language\":null}",
    "script_serif": "{\"canvas\":\"landscape\",\"language\":null}",
-   "plain": "{\"asked\":{},\"canvas\":\"landscape\",\"language\":null,\"params\":{\"phone_text_style_version\":1},\"row\":{\"alignment\":\"left\",\"color\":\"#FFF8F0\",\"effect\":\"static\",\"font_family\":\"Alte Haas Grotesk\",\"glow_strength\":0,\"highlight_color\":\"#D9FF70\",\"max_width_frac\":0.68,\"position\":\"custom\",\"shadow_enabled\":false,\"shadow_style\":\"standard\",\"size_px\":76,\"stroke_width\":0,\"x_frac\":0.06,\"y_frac\":0.65833}}"
+   "plain": "{\"asked\":{},\"canvas\":\"landscape\",\"language\":null,\"params\":{\"phone_text_style_version\":1},\"row\":{\"alignment\":\"left\",\"color\":\"#FFF8F0\",\"effect\":\"static\",\"font_family\":\"Geist\",\"glow_strength\":0,\"highlight_color\":\"#D9FF70\",\"max_width_frac\":0.68,\"position\":\"custom\",\"shadow_enabled\":false,\"shadow_style\":\"standard\",\"size_px\":76,\"stroke_width\":0,\"x_frac\":0.06,\"y_frac\":0.65463}}"
   }
  },
  "text": "Your video opens with your title. Which look should it have?\n1. Serif + italic\n2. Bold + marker\n3. Serif + script\n4. Just the title\nTap an option, or tell me in your own words.",
@@ -1485,8 +1485,8 @@
     "role": "generative_intro",
     "position": "custom",
     "x_frac": 0.06,
-    "y_frac": 0.65833,
-    "font_family": "Alte Haas Grotesk",
+    "y_frac": 0.65463,
+    "font_family": "Geist",
     "size_px": 76,
     "color": "#FFF8F0",
     "highlight_color": "#D9FF70",

@@ -2096,6 +2096,8 @@ class Settings(BaseSettings):
     scene_clips_user_ids: list[str] = []
     # The suggestion agent (OpenAI Responses, strict json_schema). A model outside
     # `agents/model_registry.py` is refused at call time, not here.
+    kria_recap_chat_enabled: bool = False
+    kria_recap_event_search_enabled: bool = False
     kria_suggester_model: str = "gpt-6.1-sol"
     # Per-run spend ceiling, and the credit sub-budget (0 = no spend allowed) for the
     # `suggestions` capability in ai_cost_control.py. A budget stop falls back to template cards.
