@@ -1222,6 +1222,71 @@ final class CreationUITests: XCTestCase {
         }
     }
 
+    /// KRI-1973, as reported in a Montage: four clips, a message and two more clips, all without a connection. The clips are
+    /// sent again while the message still waits (held here by its own lost connection, so that it cannot go before the relaunch), and Kria is closed and opened again.
+    /// Failure modes: the waiting message comes back above both batches or below them, so the clips are one strip of six;
+    /// once it has gone, the later clips are above it after the next reopening; the message or a clip is sent or drawn
+    /// twice; the server's footage, which the video is made from, takes over the order of the chat.
+    func testClipsSentAgainStayOnTheirSideOfAMessageThatStillWaitsAfterReopening() {
+        continueAfterFailure = false
+        let app = launchTalkingChatWithFailingUploads(videos: 6, format: "montage", keptAcrossLaunches: UUID().uuidString, fixture: [
+            "KRIA_CHAT_PARTIAL_UPLOADS": "0,1,2,3,4,5", "KRIA_CHAT_FIXTURE_UPLOAD_FAILURE": "states",
+            "KRIA_CHAT_SEND_FAILURE": "offline", "KRIA_CHAT_OFFLINE": "launch",
+        ])
+        var strips = [UploadStrip.Tiles]()
+        func waitForStrips(_ expected: [[Int]], _ step: String) {
+            XCTAssertTrue(eventually(timeout: 90) {
+                strips = UploadStrip.strips(of: app)
+                return strips.map { [$0.attached.count, $0.retryable.count] } == expected
+            }, "\(step): \(strips)")
+        }
+        addVideos(0..<4, in: app)
+        waitForStrips([[0, 4]], "the first batch failed")
+        replaceSubmissionText("Cut the pauses", in: app.textFields["Message Kria"], app: app)
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 30), app.debugDescription)
+        addVideos(4..<6, afresh: true, in: app)
+        waitForStrips([[0, 4], [0, 2]], "the second batch failed")
+        let clips = UploadStrip.clips(of: app)
+
+        // Every clip is sent again, the later batch first, so the server's order is not the chat's. The message still waits.
+        let footage = clips.reversed().flatMap { $0 }
+        for tapped in footage {
+            app.buttons["media-strip-retry-\(tapped)"].tap()
+            XCTAssertTrue(eventually(timeout: 90) { UploadStrip.strips(of: app).contains { $0.attached.contains(UploadStrip.attachedName(of: tapped)) } }, tapped)
+        }
+        waitForStrips([[4, 0], [2, 0]], "every clip sent again")
+        let before = app.settledChatOrder()
+        log("sent again, before closing", before.joined(separator: "\n"), in: app)
+        XCTAssertEqual(before, ["Kria: What are we making?", "You: Let’s make a montage", "4 clips · 4 videos",
+                                "You: Cut the pauses", "2 clips · 2 videos"])
+        XCTAssertEqual(UploadStrip.clips(of: app), clips)
+        XCTAssertEqual(UploadStrip.serverFootage(of: app), footage, "each clip once, in the order it was sent")
+
+        // The chat is saved for reading offline one second after it last changed.
+        Thread.sleep(forTimeInterval: 2)
+        continueAfterFailure = true
+        func reopen(_ step: String, offline: Bool, then replies: [String] = []) {
+            app.reopen(offline: offline)
+            if !replies.isEmpty { XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].firstMatch.waitForExistence(timeout: 30), app.debugDescription) }
+            let after = app.settledChatOrder()
+            log(step, after.joined(separator: "\n"), in: app)
+            XCTAssertEqual(after, before + replies, step)
+            XCTAssertEqual(UploadStrip.clips(of: app), clips, step)
+            // Without a connection the chat has nothing from the server.
+            if !offline { XCTAssertEqual(UploadStrip.serverFootage(of: app), footage, step) }
+        }
+        reopen("reopened without a connection, the message waits", offline: true)
+        reopen("reopened, the message still waits", offline: false)
+        // The message goes. Its place must hold now that the server lists it after all six clips.
+        app.launchEnvironment["KRIA_CHAT_SEND_FAILURE"] = nil
+        app.launchEnvironment["KRIA_CHAT_OFFLINE"] = nil
+        reopen("reopened, the message goes", offline: false, then: ["Kria: Got it. suggestion[none/none]"])
+        Thread.sleep(forTimeInterval: 2)
+        reopen("reopened after the message went, without a connection", offline: true, then: ["Kria: Got it. suggestion[none/none]"])
+        reopen("reopened after the message went", offline: false, then: ["Kria: Got it. suggestion[none/none]"])
+    }
+
     /// KRI-1935: the connection goes while clips are still being prepared. They stay where they are with Retry, also
     /// after Kria was closed, and go on by themselves once Kria is opened again with a connection.
     /// Failure modes: the clips leave the strip, and the notice says they won't be sent; Retry attaches one twice or
@@ -1436,7 +1501,7 @@ final class CreationUITests: XCTestCase {
     /// hand. The third one to fail loses its server ID, so it cannot be resumed. With `keptAcrossLaunches` the phone and
     /// the fake server under that name keep the chat for `XCUIApplication.reopen`, and a message gets a short reply.
     /// `fixture` changes what the fake server does (KRI-1935).
-    private func launchTalkingChatWithFailingUploads(videos: Int, keptAcrossLaunches server: String? = nil,
+    private func launchTalkingChatWithFailingUploads(videos: Int, format: String = "talking_to_camera", keptAcrossLaunches server: String? = nil,
                                                      fixture: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .photos)
@@ -1457,13 +1522,13 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment.merge(fixture) { $1 }
         app.launch()
         createFreshChat(in: app)
-        app.chooseFormat("talking_to_camera")
+        app.chooseFormat(format)
         return app
     }
 
     /// Starts a batch from the composer's + and picks these gallery tiles. Earlier picks stay ticked, so the gallery
-    /// counts on from them.
-    private func addVideos(_ picks: Range<Int>, in app: XCUIApplication) {
+    /// counts on from them. A Montage's gallery starts at none each time (`afresh`).
+    private func addVideos(_ picks: Range<Int>, afresh: Bool = false, in app: XCUIApplication) {
         let monitor = addUIInterruptionMonitor(withDescription: "Photos access") { alert in
             guard alert.buttons.count == 3 else { return false }
             alert.buttons.element(boundBy: 1).tap()
@@ -1482,7 +1547,7 @@ final class CreationUITests: XCTestCase {
             XCTAssertTrue(tile.waitForExistence(timeout: 20))
             if !tile.isHittable { app.swipeUp() }
             tile.tap()
-            let expected = "\(index + 1) of"
+            let expected = "\(index + 1 - (afresh ? picks.lowerBound : 0)) of"
             if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), tile.value as? String == "Not selected" {
                 tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             }

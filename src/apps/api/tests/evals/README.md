@@ -60,6 +60,7 @@ pytest tests/evals/test_narrated_storyboard_evals.py -v --with-judge
 | `nova.compose.transition_ideas` | ✓ (the server's reply check) | — | three hand-written golden replies and four hostile ones; `meta.kept` pins which ideas survive. Replies are not recorded output, so replay proves the contract and the words that reach the video model, not that a model sees a good bridge (KRI-1830) | — |
 | `nova.compose.intro_ideas` | ✓ (the server's reply check) | — | two hand-written golden replies and two hostile ones; `meta.kept` pins which ideas survive. Not recorded output (KRI-1828) | — |
 | `nova.compose.visual_ideas` | ✓ (the server's reply check) | — | two hand-written golden replies and two hostile ones; `meta.kept` pins which ideas survive. Not recorded output | — |
+| `nova.compose.visual_check` | ✓ (the server's reply check) | — | five hand-written golden replies and one hostile one; `meta.expect` pins the faults and whether the new request is used. Not recorded output, so replay does not prove that a model sees a bad clip | — |
 
 ## Layer-2 text-overlay pipeline eval
 

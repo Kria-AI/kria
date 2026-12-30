@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.14.0] - 2026-12-30
+
+### Fixed
+- fix(ios): clips stay on their side of a waiting message after a relaunch (KRI-1973) (#2999) <!-- release-pr: 2999 -->
+
+## [0.93.13.0] - 2026-12-30
+
+### Changed
+- feat(ios): one AI permission in onboarding, no separate sheet for AI clips (#2992) <!-- release-pr: 2992 -->
+
+## [0.93.12.0] - 2026-12-30
+
+### Changed
+- feat(visual asks): Kria checks a finished clip before the creator sees it, and makes a bad one once more (KRI-1830) (#2996) <!-- release-pr: 2996 -->
+
 ## [0.93.11.0] - 2026-12-30
 
 ### Changed

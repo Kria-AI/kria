@@ -2786,4 +2786,6 @@ struct MontagePhotoAnchor: Codable, Equatable, Sendable {
     var rowID: String
     var afterSequence: Int
     var localOrder: Int
+    /// As `ChatPendingUpload.afterMessage`.
+    var afterMessage: String? = nil
 }

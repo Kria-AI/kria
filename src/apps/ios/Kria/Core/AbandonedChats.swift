@@ -188,6 +188,9 @@ struct ChatSendReceipt: Codable, Equatable, Sendable {
     let clientEventID: String
     var expectedRevision: Int
     let afterSequence: Int
+    /// With `afterSequence`, the place of the message's bubble in the chat, so clips chosen before and after it stay on
+    /// their side of it after a relaunch (KRI-1973). Nil in a receipt saved by an older version.
+    var localOrder: Int? = nil
     let draft: String
     let runtimeVersion: Int
 }

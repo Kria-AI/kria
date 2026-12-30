@@ -77,6 +77,31 @@ for a video. Same gate as the asks.
 | I8 | A closed switch or another creator reads ideas, or the chat's public state shows the prompts | Refused, and hidden | `test_i8_*` |
 | I9 | Asking for the same idea twice makes two asks | One ask, with the idea's id | `test_i9_*` |
 
+## Kria looks before she does
+
+The worker looks at every finished clip (`services/visual_checks.py`, `agents/visual_check.py`): three
+moments, her footage beside the clip, judged against what was asked. A clip with a fault is made once
+more with better words, and until then the ask is still `making`. Of two finished ones she gets the one
+with fewer faults. One that still has a fault is `ready` with `ask_not_good`: Kria does not place it, she
+can. The second one is ordered without a tap (Emir, 30 December), inside the same budgets. A look costs
+about two cents and is paid like the ideas. `VISUAL_CHECKS_ENABLED=false` shows every clip as fal made it.
+
+The first try stays in her Visuals, like every generated clip.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| C1 | A bad clip is in the video before anybody looked | The note is written in the commit that makes the clip ready. A bad one is made again and never placed by itself | `test_c1_*` |
+| C2 | Nobody can look: no budget, no answer, a broken reply, the switch is off | The clip is placed as before, and nothing is bought | `test_c2_*` |
+| C3 | It goes on buying | One more, never a third | `test_c3_*` |
+| C4 | The second one cannot be ordered, or fails | She gets the first one, with the reason | `test_c4_*` |
+| C5 | The message for the second one is lost, and the card waits for ever | Reading the ask sends it again after 2 minutes. After 10 she gets the first one | `test_c5_*` |
+| C6 | The message comes twice | One second clip | `test_c6_*` |
+| C7 | Kria judges other seconds or another crop than the video shows, or by its own taste | It sees the seconds the clip covers, beside the piece that was sent, and her words | `test_c7_*` |
+| C8 | She changed or replaced the clip meanwhile | Nothing is bought | `test_c8_*` |
+| C9 | The better words ask for writing, or are cut short | The first words are used again | `test_c9_*` |
+| C10 | A reply that is off its form counts as an answer | Refused, as C2 | `test_visual_check_evals.py` |
+| C11 | The better words lose "no added text or logos" (a real reply did, 30 December) | The code adds them when they are missing | `test_visual_check_evals.py`, `test_c1_*` |
+
 ### On the iPhone
 
 `Core/VisualAsk.swift` (routes, chat events, coordinator) and `Features/VisualAskCard.swift`. The
