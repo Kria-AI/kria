@@ -386,7 +386,7 @@ enum EditorOpenIntent { case warm, open }
     @Published private(set) var loadState: NativeEditorLoadState = .loaded
     @Published var player: AVPlayer? {
         // The finished video's player comes back later: it must not still be muted from a seek it was replaced in.
-        didSet { if oldValue !== player { muteUntilSeekLands() } }
+        didSet { if oldValue !== player { muteUntilSeekLands(isNew: true) } }
     }
     struct TextInteractionFrame {
         /// The authored text this still was cut for; nil for a caption cue (see `caption`).
@@ -7177,9 +7177,13 @@ enum EditorOpenIntent { case warm, open }
     private var playbackSeekFailed = false
     private var playedFrameDrawn = false { didSet { muteUntilSeekLands() } }
     private var playsFromBeforeTheSeek: Bool { playbackHandoffInFlight && !playbackSeekLanded && !playedFrameDrawn }
-    private func muteUntilSeekLands() {
+    /// Not asked of the player: for some milliseconds its `isMuted` can still say what it was told before.
+    private var toldToMute = false
+    private func muteUntilSeekLands(isNew: Bool = false) {
         let mutes = playsFromBeforeTheSeek
-        if let player, player.isMuted != mutes { player.isMuted = mutes }
+        guard isNew || mutes != toldToMute else { return }
+        toldToMute = mutes
+        player?.isMuted = mutes
     }
     private var playbackSeekNumber = 0
     /// A swapped-in video another edit has overtaken drew on its layer before its seek landed.

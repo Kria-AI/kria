@@ -1687,23 +1687,26 @@ final class NativeEditorSessionTests: XCTestCase {
 
     /// A background or lip-sync creator-song edit on a device recipe whose song file is 4s long and whose
     /// bed plays 1s...3s of it; `caps` are the nested `user_song.{volume,window,remove}` editable flags.
-    private func userSongSession(mode: String, caps: [String: Bool], songDuration: Double = 200, videoDuration: Double = 2,
+    /// `song`: its sound, played from its start, the clip it plays over, for how long, and the editor's stills. Without it: two
+    /// silent seconds, over a clip this phone does not have.
+    func userSongSession(mode: String, caps: [String: Bool], songDuration: Double = 200, videoDuration: Double = 2,
                                  originalAudio: Bool = false, savedOriginalLevel: Double? = nil,
                                  pool: NativeEditorSourcePool? = nil, chatSong: JSONValue? = nil,
-                                 talking: Bool = false,
+                                 talking: Bool = false, song tones: (file: Data, clip: URL, length: Double, stills: NativePreviewFrameRenderer)? = nil,
                                  editVariant: ((inout [String: JSONValue]) -> Void)? = nil) async throws -> (NativeEditorSession, EditorCommitSpy, URL) {
         let threadID = UUID(), jobID = UUID()
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
-        addTeardownBlock { try? FileManager.default.removeItem(at: wav) }
-        try Self.silentWAV(seconds: 4).write(to: wav)
+        defer { try? FileManager.default.removeItem(at: wav) }
+        try (tones?.file ?? Self.silentWAV(seconds: 4)).write(to: wav)
+        let songStart: Double = tones == nil ? 1 : 0, songLength = tones?.length ?? 2
         let fingerprint = try SHA256Fingerprinter().fingerprint(file: wav)
         let song = RenderAssetReference(id: "song-item", fingerprint: try RenderFingerprint(fingerprint),
                                         source: .song(planItemID: "item", generation: "3"))
         var recipe = deviceRenderRequest(jobID: jobID, revision: 1, digest: "a").recipe
-        recipe.assets.append(MediaAsset(id: song.id, relativePath: song.id, fingerprint: fingerprint, duration: 4))
+        recipe.assets.append(MediaAsset(id: song.id, relativePath: song.id, fingerprint: fingerprint, duration: songStart + max(3, songLength)))
         // A Talking edit's song is a music-role track under the voice, with no music bed id (KRI-1578).
         recipe.tracks.append(TimelineTrack(id: talking ? "music" : "song", kind: .audio, clips: [
-            TimelineClip(id: "song-bed", sourceAssetID: song.id, sourceStart: 1, sourceDuration: 2, volume: 1)], role: talking ? .music : nil))
+            TimelineClip(id: "song-bed", sourceAssetID: song.id, sourceStart: songStart, sourceDuration: songLength, volume: 1)], role: talking ? .music : nil))
         recipe.audio = talking ? AudioMixRecipe(originalVolume: 1) : AudioMixRecipe(musicAssetID: song.id, originalVolume: 0)
         recipe.assetManifest = RenderAssetManifest(assets: [song])
         let request = DeviceRenderRequest(identity: DeviceRenderIdentity(jobID: jobID, variantID: "variant", recipeRevision: 1,
@@ -1717,10 +1720,14 @@ final class NativeEditorSessionTests: XCTestCase {
         authoritative["music_playback_mode"] = .string("reference_only")
         authoritative["source_audio_preserved"] = .bool(talking)
         authoritative["user_song"] = .object(["title": .string("Midnight Drive"), "mode": .string(mode),
-            "duration_s": .number(songDuration), "window_start_s": .number(1), "window_end_s": .number(3)])
+            "duration_s": .number(songDuration), "window_start_s": .number(songStart), "window_end_s": .number(songStart + songLength)])
         if let savedOriginalLevel {
             authoritative["resolved_archetype"] = .string("guided_story")
             authoritative["original_audio_level"] = .number(savedOriginalLevel)
+        }
+        if tones != nil {
+            authoritative["user_timeline"] = .object(["slots": .array([.object(["slot_id": .string("slot"), "clip_index": .number(0), "in_s": .number(0),
+                "duration_s": .number(videoDuration), "source_duration_s": .number(videoDuration + 0.5), "removed": .bool(false)])])])
         }
         editVariant?(&authoritative)
         authoritative["editor_capabilities"] = .object([
@@ -1740,8 +1747,16 @@ final class NativeEditorSessionTests: XCTestCase {
             authoritativeVariant: authoritative
         )
         fake.sourcePoolResult = pool ?? NativeEditorSourcePool(clips: [], baseGeneration: "generation-1")
+        if let tones {
+            let clip = try await AssetImportCoordinator(project: project).importAsset(from: tones.clip), print = try XCTUnwrap(clip.fingerprint)
+            try SourceAssetStore(project: project).bind(mediaID: "take", original: clip)
+            let original = OriginalMediaDescriptor(sha256: print.hex, byteCount: print.byteCount, durationS: videoDuration + 0.5,
+                width: 90, height: 160, orientationDegrees: 0, hasAudio: true)
+            fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: NativeTimelineSource(
+                mediaID: "take", sourceURL: nil, original: original, localRequired: true))], baseGeneration: "generation-1")
+        }
         fake.deviceRenderResponse = DeviceRenderStatusResponse(phase: "published", request: request, publishedGeneration: "generation-1")
-        let session = NativeEditorSession()
+        let session = NativeEditorSession(previewFrameRenderer: tones?.stills ?? NativePreviewImageRequest.render)
         await session.load(api: fake, threadID: threadID)
         return (session, fake, try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")))
     }

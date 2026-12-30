@@ -37,6 +37,7 @@ import XCTest
 /// 17. The seek is lost twice or fails, or no frame ever comes. The limit uncovers the wrong second or black, or the picture
 ///     stays for good over a player that says it plays.
 /// 18. Until its seek lands the player plays from where it stood. The picture hides that, but it can be heard.
+/// 19. Muted against that, it stays muted: `isMuted` can still say what the player was told before.
 ///
 /// These draw the real canvas. A simulator can prove the order of things. How long an iPhone takes between two of them,
 /// and what its glass shows inside one refresh, only an iPhone can.
@@ -628,8 +629,7 @@ import XCTest
         var seen = await canvas.pictures { session.player !== old }
         session.togglePlayback()
         compositor.draws(after: .seconds(4))
-        // Not much longer: it goes on into the second clip, which starts blue.
-        seen += await canvas.pictures(for: .milliseconds(50), within: .seconds(20)) { canvas.picture() == .green }
+        seen += await canvas.pictures(for: .milliseconds(150), within: .seconds(20)) { canvas.picture() == .green }
         XCTAssertGreaterThan(compositor.held, 0, "a frame was asked for and came late")
         XCTAssertTrue(session.previewShowsCurrentEdit)
         XCTAssertEqual(seen.last, .green)
@@ -716,7 +716,7 @@ import XCTest
     // MARK: 11, 14: an HDR clip this phone has not shown before
 
     /// Everything the short tests above leave out: the saved clip is still HDR when the Save's video lands, so the rebuild
-    /// waits for its conversion, and then the first frame is late as well.
+    /// waits for its conversion, and then the first frame is late as well. Only a clip that is HDR gets a converted copy.
     func testASaveOfAnHDRClipNotConvertedYetKeepsThePictureUntilItsFrame() async throws {
         let (canvas, copy, old) = try await saveAnHDRClipNotConvertedYet()
         defer { canvas.close() }
@@ -725,6 +725,7 @@ import XCTest
         let compositor = try LateCompositor()
         defer { compositor.end() }
 
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path), "still HDR when the wait for it starts")
         var seen = await canvas.pictures(within: .seconds(90)) { session.player !== old }
         XCTAssertFalse(session.player === old, "the preview was rebuilt")
         XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path), "from the copy made just now")
@@ -747,12 +748,20 @@ import XCTest
         defer { compositor.end(); seeks.end() }
 
         session.togglePlayback()
+        // A slow Mac converts longer than the old video lasts. It goes back in time, as if it were a longer one.
+        let lasts = Task {
+            while !Task.isCancelled, session.player === old {
+                if old.currentTime().seconds > 1.6 { await old.seek(to: CMTime(seconds: 0.8, preferredTimescale: 600)) }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        defer { lasts.cancel() }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path), "still HDR when the wait for it starts")
         var seen = await canvas.pictures(within: .seconds(90)) { session.player !== old }
         XCTAssertFalse(session.player === old, "the preview was rebuilt")
         XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path), "from the copy made just now")
         XCTAssertFalse(seen.contains(.black), "the old video plays on: \(seen)")
-        // The old video can run out before a slow Mac has converted the clip.
-        XCTAssertTrue(session.isPlaying || session.currentTime > session.playbackDuration - 0.1, "the tap is kept: \(session.currentTime)")
+        XCTAssertTrue(session.isPlaying, "the tap is kept")
         let second = session.currentTime
         seen = await canvas.pictures(for: .milliseconds(1700)) { true }
         XCTAssertEqual(seen.count, 1, "its last picture stays: \(seen)")
@@ -1050,11 +1059,11 @@ import XCTest
         trimTheLastClip(session)
         let swapped = await until { session.player !== old }
         XCTAssertTrue(swapped)
-        try await Task.sleep(for: .milliseconds(100))
         canvas.stills.failAll()
         let stalled = await until { session.previewStalled }
         XCTAssertTrue(stalled, "setup")
 
+        canvas.stills.hold(next: .yellow)
         session.seek(to: 2)
         try await Task.sleep(for: .milliseconds(300))
         canvas.stills.release()
@@ -1109,11 +1118,12 @@ import XCTest
         var heard = await until { ears.heard.contains(.high) }
         XCTAssertTrue(heard)
         XCTAssertEqual(ears.heard, [.high])
+        XCTAssertEqual(try XCTUnwrap(ears.unmutedAt), 4, accuracy: 0.15, "its first sound is not cut")
 
         session.pausePlayback()
         ears.forget()
         session.togglePlayback()
-        XCTAssertEqual(session.player?.isMuted, false, "an ordinary resume is heard at once")
+        XCTAssertFalse(ears.muted, "an ordinary resume is heard at once")
         heard = await until { ears.heard.contains(.high) }
         XCTAssertTrue(heard)
         XCTAssertEqual(ears.heard, [.high])
@@ -1144,7 +1154,8 @@ import XCTest
         session.togglePlayback()
         let heard = await until { ears.heard.contains(.high) }
         XCTAssertTrue(heard)
-        XCTAssertEqual(try XCTUnwrap(ears.heardFrom), 4, accuracy: 0.5, "next to nothing of it is lost")
+        XCTAssertEqual(try XCTUnwrap(ears.unmutedAt), 4, accuracy: 0.15, "its first sound is not cut")
+        XCTAssertEqual(try XCTUnwrap(ears.heardFrom), 4, accuracy: 0.5)
         XCTAssertEqual(ears.heard, [.high])
     }
 
@@ -1183,11 +1194,27 @@ import XCTest
         trimTheLastClip(session)
         let wrong = await until { session.player !== old && ears.played.contains(.low) }
         XCTAssertTrue(wrong, "setup: the new one plays from its start")
+        let second = session.currentTime
         seeks.release()
         let heard = await until { ears.heard.contains(.high) }
         XCTAssertTrue(heard)
         XCTAssertEqual(ears.heard, [.high])
+        XCTAssertEqual(try XCTUnwrap(ears.unmutedAt), second, accuracy: 0.15, "its first sound is not cut")
         XCTAssertTrue(session.isPlaying)
+    }
+
+    func testAPlayerThatReportsItsMuteLateCanStillBeHeardAfterTheSeek() async throws {
+        let (canvas, ears) = try await openCanvasWithSound(pausedAt: 4)
+        defer { canvas.close() }
+        let session = canvas.session
+        let reports = try LateMuteReports()
+        defer { reports.end() }
+
+        session.togglePlayback()
+        XCTAssertTrue(ears.muted, "setup: it was told to be silent")
+        let heard = await until { ears.heard.contains(.high) }
+        XCTAssertTrue(heard)
+        XCTAssertEqual(ears.heard, [.high])
     }
 
     /// The level is the creator's and is not touched: what they turned down stays down.
@@ -1204,13 +1231,121 @@ import XCTest
         let wrong = await until { ears.played.contains(.low) }
         XCTAssertTrue(wrong, "setup: it plays from where it stood")
         seeks.release()
-        let played = await until { session.player?.isMuted == false && ears.played.contains(.high) }
+        let played = await until { !ears.muted && ears.played.contains(.high) }
         XCTAssertTrue(played)
         XCTAssertEqual(ears.heard, [])
         XCTAssertEqual(session.player?.volume, 0)
     }
 
+    /// Where the creator's levels are: a song heard alone has the player's own, and with the clip's sound both are in the mix.
+    /// Muted: the song is at 0, over a clip whose sound is off.
+    private enum Level: CaseIterable {
+        case song, mix, muted
+        var ofTheSong: Double { self == .muted ? 0 : 0.4 }
+        /// How many of the two, the song and the clip, can be heard.
+        var heard: Int { self == .mix ? 2 : self == .song ? 1 : 0 }
+    }
+
+    /// Paused while Play's seek is on its way, which lands meanwhile, and played again.
+    func testTheCreatorsLevelIsTheSameAfterAPauseBeforeTheSeekLands() async throws {
+        for level in Level.allCases {
+            let (canvas, ears) = try await openCanvasTurnedDown(level)
+            defer { canvas.close() }
+            let session = canvas.session
+            let seeks = try SlowSeeks(by: .milliseconds(0))
+            defer { seeks.end() }
+
+            seeks.holds = true
+            session.togglePlayback()
+            let wrong = await until { ears.played.contains(.low) }
+            XCTAssertTrue(wrong, "setup: it plays from where it stood, \(level)")
+            session.pausePlayback()
+            seeks.release()
+            let sounds = await until { !ears.muted }
+            XCTAssertTrue(sounds, "\(level)")
+            session.togglePlayback()
+            await expectTheCreators(level, session, ears)
+        }
+    }
+
+    /// Both edits come while the video plays, the second before the seek of the first one's video has landed.
+    func testTheCreatorsLevelIsTheSameAfterASecondEditTakesOver() async throws {
+        for level in Level.allCases {
+            let (canvas, ears) = try await openCanvasTurnedDown(level)
+            defer { canvas.close() }
+            let session = canvas.session, clip = session.timelineClips[0].id
+            session.togglePlayback()
+            await expectTheCreators(level, session, ears, "setup")
+            let seeks = try SlowSeeks(by: .milliseconds(0))
+            defer { seeks.end() }
+
+            seeks.holds = true
+            for (length, edit) in [(6.8, "the first edit"), (6.6, "the second edit")] {
+                let old = session.player
+                session.setClipTiming(clipID: clip, durationS: length)
+                let wrong = await until { session.player !== old && ears.played.contains(.low) }
+                XCTAssertTrue(wrong, "setup: \(edit)'s video plays from its start, \(level)")
+            }
+            seeks.release()
+            await expectTheCreators(level, session, ears)
+        }
+    }
+
+    func testTheCreatorsLevelIsTheSameAfterRetry() async throws {
+        for level in Level.allCases {
+            let (canvas, ears) = try await openCanvasTurnedDown(level)
+            defer { canvas.close() }
+            let session = canvas.session, lost = session.player
+            let seeks = try SlowSeeks(by: .milliseconds(0), fails: .max)
+            defer { seeks.end() }
+
+            session.togglePlayback()
+            let stalled = await until { session.previewStalled }
+            XCTAssertTrue(stalled, "setup, \(level)")
+            XCTAssertEqual(ears.heard, [], "\(level)")
+            seeks.fails = 0
+            await session.retryPreview()
+            let new = await until { session.player !== lost && session.previewShowsCurrentEdit }
+            XCTAssertTrue(new, "Retry makes a new video, \(level)")
+            session.togglePlayback()
+            await expectTheCreators(level, session, ears)
+        }
+    }
+
     // MARK: Rig
+
+    /// It plays from the right second, and as loud as the creator set it.
+    private func expectTheCreators(_ level: Level, _ session: NativeEditorSession, _ ears: Ears, _ when: String = "", line: UInt = #line) async {
+        let when = "\(level) \(when)", plays = await until { ears.playsAll(.high) && !ears.muted }
+        XCTAssertTrue(plays, when, line: line)
+        XCTAssertFalse(ears.heard.contains(.low), "the wrong second is not heard, \(when)", line: line)
+        // Some more of it, now that nothing but the creator's own level can keep it quiet.
+        ears.forget()
+        let goesOn = await until { ears.playsAll(.high) }
+        XCTAssertTrue(goesOn, when, line: line)
+        XCTAssertFalse(ears.heard.contains(.low), when, line: line)
+        XCTAssertEqual(ears.levels.count, level.heard, when, line: line)
+        for heard in ears.levels { XCTAssertEqual(heard, 0.4, accuracy: 0.04, when, line: line) }
+        XCTAssertEqual(session.player?.volume, session.liveSongVolumeActive ? Float(level.ofTheSong) : 1, when, line: line)
+        XCTAssertFalse(ears.muted, when, line: line)
+    }
+
+    /// A creator's song over their clip, each at 0.4 of its level where it can be heard.
+    private func openCanvasTurnedDown(_ level: Level) async throws -> (Canvas, Ears) {
+        Canvas.stills = Stills()
+        let (session, _, _) = try await NativeEditorSessionTests().userSongSession(
+            mode: "background", caps: ["volume": true], videoDuration: 7, originalAudio: true, savedOriginalLevel: level == .mix ? 0.4 : 0,
+            song: (file: Data(contentsOf: Self.tones()), clip: Self.takeWithSound(), length: 7, stills: Canvas.stills.render))
+        let canvas = Canvas(session: session)
+        session.setUserSongVolume(level.ofTheSong)
+        session.seek(to: 4)
+        let shown = await until { session.previewShowsCurrentEdit && canvas.picture() == .red }
+        guard shown, session.liveSongVolumeActive == (level != .mix) else {
+            canvas.close()
+            throw NotReady(description: "\(level): \(canvas.picture()), \(session.sourcePreviewState), \(session.liveSongVolumeActive)")
+        }
+        return (canvas, Ears(session))
+    }
 
     /// The Save's video has just landed over a newer text edit, and its clip has to be converted first.
     private func saveAnHDRClipNotConvertedYet() async throws -> (canvas: Canvas, copy: URL, old: AVPlayer) {
@@ -1251,12 +1386,11 @@ import XCTest
     private struct NotReady: Error, CustomStringConvertible { let description: String }
 
     private func openCanvasWithSound(pausedAt second: TimeInterval) async throws -> (Canvas, Ears) {
-        let canvas = try await openCanvas(pausedAt: second, take: Self.takeWithSound())
-        canvas.session.player?.isMuted = false
+        let canvas = try await openCanvas(pausedAt: second, take: Self.takeWithSound(), muted: false)
         return (canvas, Ears(canvas.session))
     }
 
-    private func openCanvas(pausedAt second: TimeInterval?, take: URL? = nil) async throws -> Canvas {
+    private func openCanvas(pausedAt second: TimeInterval?, take: URL? = nil, muted: Bool = true) async throws -> Canvas {
         Canvas.stills = Stills()
         let canvas = Canvas(session: NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
                                                          operations: LocalEditorOperations(), previewFrameRenderer: Canvas.stills.render))
@@ -1264,7 +1398,7 @@ import XCTest
         canvas.session.setClipTiming(clipID: canvas.session.timelineClips[0].id, durationS: 7)
         let clip = if let take { take } else { try await Self.take() }
         await canvas.session.prepareFixtureSourcePreview(url: clip)
-        canvas.session.player?.isMuted = true
+        if muted { canvas.session.player?.isMuted = true }
         if let second { canvas.session.seek(to: second) }
         let shown = await until { canvas.session.previewShowsCurrentEdit && canvas.picture() == .red }
         guard shown else {
@@ -1298,20 +1432,7 @@ import XCTest
     private static func takeWithSound() async throws -> URL {
         if let takeWithSoundFile { return takeWithSoundFile }
         let picture = AVURLAsset(url: try await take()), folder = FileManager.default.temporaryDirectory
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
-        let tones = folder.appendingPathComponent("swap-tones-\(UUID().uuidString).caf")
-        do {
-            let file = try AVAudioFile(forWriting: tones, settings: format.settings)
-            let samples = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 330_750))
-            samples.frameLength = samples.frameCapacity
-            let channel = try XCTUnwrap(samples.floatChannelData)[0]
-            for index in 0..<Int(samples.frameLength) {
-                let second = Double(index) / 44_100
-                channel[index] = Float(0.003 * sin(2 * .pi * (second < 2.5 ? Ears.lowHertz : Ears.highHertz) * second))
-            }
-            try file.write(from: samples)
-        }
-        let both = AVMutableComposition(), sound = AVURLAsset(url: tones)
+        let both = AVMutableComposition(), sound = AVURLAsset(url: try tones())
         for (asset, type) in [(picture, AVMediaType.video), (sound, .audio)] {
             let track = try Self.unwrapped(await asset.loadTracks(withMediaType: type).first)
             let range = CMTimeRange(start: .zero, duration: try await picture.load(.duration))
@@ -1321,6 +1442,21 @@ import XCTest
         let export = try XCTUnwrap(AVAssetExportSession(asset: both, presetName: AVAssetExportPresetPassthrough))
         try await export.export(to: url, as: .mov)
         takeWithSoundFile = url
+        return url
+    }
+    private static func tones() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("swap-tones-\(UUID().uuidString).wav")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let samples = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 330_750))
+        samples.frameLength = samples.frameCapacity
+        let channel = try XCTUnwrap(samples.floatChannelData)[0]
+        for index in 0..<Int(samples.frameLength) {
+            let second = Double(index) / 44_100
+            channel[index] = Ears.full * Float(sin(2 * .pi * (second < 2.5 ? Ears.lowHertz : Ears.highHertz) * second))
+        }
+        try file.write(from: samples)
+        file.close()
         return url
     }
     private static func unwrapped<Value>(_ value: Value?) throws -> Value { try XCTUnwrap(value) }
@@ -1374,22 +1510,26 @@ private enum Picture: String, CustomStringConvertible {
 @MainActor private final class Stills {
     private struct Failure: Error {}
     private var color = UIColor.red
-    private var holds = false
+    private var holds = false, fails = false
     private var waiting: [(time: CMTime, continuation: CheckedContinuation<NativePreviewFrame, Error>)] = []
 
-    func hold(next color: UIColor) { self.color = color; holds = true }
+    func hold(next color: UIColor) { self.color = color; holds = true; fails = false }
     func release() {
         holds = false
+        fails = false
         for request in waiting { request.continuation.resume(returning: picture(at: request.time)) }
         waiting = []
     }
+    /// The next ones too: on a slow Mac a swap is there before the still it asks for.
     func failAll() {
+        fails = true
         for request in waiting { request.continuation.resume(throwing: Failure()) }
         waiting = []
     }
     func render(_ generator: AVAssetImageGenerator, _ time: CMTime) async throws -> NativePreviewFrame {
         // A drag's frames are drawn at 640 on the long side; no test here drags.
         guard max(generator.maximumSize.width, generator.maximumSize.height) > 640 else { throw Failure() }
+        guard !fails else { throw Failure() }
         guard holds else { return picture(at: time) }
         return try await withCheckedThrowingContinuation { waiting.append((time, $0)) }
     }
@@ -1451,14 +1591,17 @@ private enum Picture: String, CustomStringConvertible {
 /// Which tones of `takeWithSound` the editor's player plays, and which of them can be heard.
 @MainActor private final class Ears {
     enum Tone { case low, high }
-    nonisolated static let lowHertz = 300.0, highHertz = 3000.0
+    nonisolated static let lowHertz = 300.0, highHertz = 3000.0, full: Float = 0.003
 
     private nonisolated final class Tap: @unchecked Sendable {
         private let lock = NSLock()
-        private var tones: [(tone: Tone, heard: Bool, second: Double)] = []
+        private var tones: [(tone: Tone, heard: Bool, second: Double, loudness: Float)] = []
         weak var player: AVPlayer?
+        var orders: MuteOrders?
+        /// The level the editor's mix gives this track.
+        var level: AVAudioMixInputParameters?
         var rate = 44_100.0
-        var all: [(tone: Tone, heard: Bool, second: Double)] { lock.withLock { tones } }
+        var all: [(tone: Tone, heard: Bool, second: Double, loudness: Float)] { lock.withLock { tones } }
         func forget() { lock.withLock { tones = [] } }
         /// Not in `Ears`: its closures run on the player's own threads, and would belong to the main one there.
         func processor() -> MTAudioProcessingTap? {
@@ -1476,7 +1619,7 @@ private enum Picture: String, CustomStringConvertible {
                         .take(UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: framesOut.pointee), from: range.start.seconds)
                 })
             var processor: MTAudioProcessingTap?
-            MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &processor)
+            MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PreEffects, &processor)
             return processor
         }
         func take(_ samples: UnsafeBufferPointer<Float>, from second: Double) {
@@ -1486,16 +1629,33 @@ private enum Picture: String, CustomStringConvertible {
             // At the border of the two it is neither.
             let tone: Tone? = abs(hertz - Ears.lowHertz) < 150 ? .low : abs(hertz - Ears.highHertz) < 300 ? .high : nil
             guard let tone, let player else { return }
-            let heard = !player.isMuted && player.volume > 0
-            lock.withLock { tones.append((tone, heard, second)) }
+            // A clip fades in from nothing: the end of its first samples is what can be heard of them.
+            let level = max(gain(at: second), gain(at: second + Double(samples.count) / rate))
+            let loudness = loudest / Ears.full * player.volume * level, heard = orders?.muted == false && loudness > 0
+            lock.withLock { tones.append((tone, heard, second, loudness)) }
+        }
+        func gain(at second: Double) -> Float {
+            var start: Float = 1, end: Float = 1, range = CMTimeRange.invalid
+            _ = level?.getVolumeRamp(for: CMTime(seconds: second, preferredTimescale: 60_000), startVolume: &start, endVolume: &end, timeRange: &range)
+            return start
         }
     }
     private var taps: [Tap] = []
+    private var orders: MuteOrders?
     private var watch: AnyCancellable?
     var played: Set<Tone> { Set(taps.flatMap(\.all).map(\.tone)) }
     var heard: Set<Tone> { Set(taps.flatMap(\.all).filter(\.heard).map(\.tone)) }
 
     var heardFrom: Double? { taps.flatMap(\.all).first(where: \.heard)?.second }
+    /// Every track the edit's own mix lets through at `second` plays it: they do not start at the same moment.
+    func playsAll(_ tone: Tone, at second: Double = 4) -> Bool {
+        taps.filter { $0.gain(at: second) > 0 }.allSatisfy { $0.all.contains { $0.tone == tone } }
+    }
+    /// How loud each track was that could be heard; 1 is its file's own level.
+    var levels: [Double] { taps.compactMap { $0.all.last(where: \.heard).map { Double($0.loudness) } } }
+    var muted: Bool { orders?.muted ?? false }
+    /// Where the player was when it was told to be heard again.
+    var unmutedAt: Double? { orders?.unmutedAt }
 
     init(_ session: NativeEditorSession) {
         watch = session.$player.sink { [weak self] player in MainActor.assumeIsolated { self?.listen(to: player) } }
@@ -1506,17 +1666,64 @@ private enum Picture: String, CustomStringConvertible {
         // Only the player that is there now is listened to.
         taps = []
         guard let player, let item = player.currentItem, let edit = item.asset as? AVComposition else { return }
-        let mix = AVMutableAudioMix()
+        orders = MuteOrders.of(player)
+        let mix = AVMutableAudioMix(), levels = item.audioMix?.inputParameters ?? []
         mix.inputParameters = edit.tracks(withMediaType: .audio).map { track in
             let tap = Tap()
             tap.player = player
+            tap.orders = orders
             taps.append(tap)
-            let input = AVMutableAudioMixInputParameters(track: track)
+            tap.level = levels.first { $0.trackID == track.trackID }
+            let input = tap.level?.mutableCopy() as? AVMutableAudioMixInputParameters ?? AVMutableAudioMixInputParameters(track: track)
             input.audioTapProcessor = tap.processor()
             return input
         }
         item.audioMix = mix
     }
+}
+
+/// What an `AVPlayer` was told by `isMuted`. It carries that out in turn with `play()`, but for some milliseconds its own
+/// `isMuted` can still say what it was told before.
+private nonisolated final class MuteOrders: @unchecked Sendable {
+    private let lock = NSLock()
+    private var told: (muted: Bool, unmutedAt: Double?)
+    var muted: Bool { lock.withLock { told.muted } }
+    var unmutedAt: Double? { lock.withLock { told.unmutedAt } }
+    private init(_ muted: Bool) { told = (muted, nil) }
+
+    nonisolated(unsafe) private static var key = 0
+    private static let listens: Void = {
+        typealias Set = @convention(c) (AnyObject, Selector, Bool) -> Void
+        let set = #selector(setter: AVPlayer.isMuted), method = class_getInstanceMethod(AVPlayer.self, set)!
+        let real = unsafeBitCast(method_getImplementation(method), to: Set.self)
+        let noted: @convention(block) (AVPlayer, Bool) -> Void = { player, muted in
+            real(player, set, muted)
+            guard let orders = objc_getAssociatedObject(player, &key) as? MuteOrders else { return }
+            let second = player.currentTime().seconds
+            orders.lock.withLock { orders.told = (muted, muted ? orders.told.unmutedAt : second) }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(noted))
+    }()
+    static func of(_ player: AVPlayer) -> MuteOrders {
+        _ = listens
+        if let orders = objc_getAssociatedObject(player, &key) as? MuteOrders { return orders }
+        let orders = MuteOrders(player.isMuted)
+        objc_setAssociatedObject(player, &key, orders, .OBJC_ASSOCIATION_RETAIN)
+        return orders
+    }
+}
+
+/// `isMuted` says "no" all the time, as it can for some milliseconds after it was told "yes".
+@MainActor private final class LateMuteReports {
+    private let method: Method, real: IMP
+
+    init() throws {
+        method = try XCTUnwrap(class_getInstanceMethod(AVPlayer.self, #selector(getter: AVPlayer.isMuted)))
+        real = method_getImplementation(method)
+        let no: @convention(block) (AnyObject) -> Bool = { _ in false }
+        method_setImplementation(method, imp_implementationWithBlock(no))
+    }
+    func end() { method_setImplementation(method, real) }
 }
 
 /// The first `play()`s an `AVPlayer` is given do nothing, as when it refuses a tap (KRI-1771).

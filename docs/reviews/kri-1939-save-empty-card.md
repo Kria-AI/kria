@@ -213,22 +213,50 @@ picture hides the wrong second.
 | 18, an edit while playing | `testASwappedVideoIsNotHeardFromItsStart` | 0 of 3: the low tone is heard |
 | 18, an ordinary Play is heard from its second on | `testAnOrdinaryPlayIsHeardFromItsSecond` | guards the fix |
 | 18, a video the creator turned down stays silent | `testAVideoTurnedDownStaysSilentAfterALateSeek` | guards the fix |
+| 18, the creator's own level: Play paused before its seek lands, then played again | `testTheCreatorsLevelIsTheSameAfterAPauseBeforeTheSeekLands` | 0 of 3: the low tone is heard |
+| 18, the same when a second edit takes over | `testTheCreatorsLevelIsTheSameAfterASecondEditTakesOver` | 0 of 3: the low tone is heard |
+| 18, the same after Retry | `testTheCreatorsLevelIsTheSameAfterRetry` | no Retry there |
+| 19, muted against 18 and never unmuted: the player's `isMuted` can still say what it was told before | `testAPlayerThatReportsItsMuteLateCanStillBeHeardAfterTheSeek` | not muted there |
 
 The sound tests use a clip with a low tone before second 2.5 and a high one after it. They listen to what the player plays and
-check whether it can be heard. The seek waits until the wrong tone has been played, so a slow Mac cannot make them pass.
+check whether it can be heard, and how loud. The seek waits until the wrong tone has been played, so a slow Mac cannot make them
+pass.
+
+**The first sound is not cut.** The late seek, an ordinary Play and an edit while playing check where the player is when it is
+unmuted: within 0.15 s of the second it was sent to. In local traces it was at 4.000 for second 4 (six rounds each of the late
+seek and of Play) and at 4.1733 for 4.1734 (the edit).
+
+**The creator's level.** Each of the three tests runs with a song at 0.4 heard alone (the player's own `volume`), with a song and
+the clip's sound both at 0.4 (in the mix), and with both muted by the creator. Afterwards exactly the tracks that should be heard
+are, at 0.4 ± 0.04. With the mute done through `volume` instead of `isMuted`, all three fail.
+
+**19** was found while checking this. `AVPlayer` answers an order to mute some milliseconds late: a trace shows `isMuted` going
+true, false, true again for one order. The session asked the player before it unmuted it. In such a moment it took it for unmuted
+already, and the video would have stayed silent. Now it goes by what it told the player last. This was in this change only, never
+in a released version.
+
 `testRetryOnAPreviewWhoseVideoNeverCameTakesATap` taps the real "Retry preview" in the app: at first it lay under the canvas's
 gestures and could not be tapped.
 
 Thirty rounds of twelve of these tests on a GitHub Mac with `af8df364e` (run 52658083032; its 75 minutes ended in the
-eleventh) showed one more fault, and three tests that asked too much of a slow Mac:
+eleventh), and the pull request's own run of that version, showed one more fault in the app and four tests whose setup did not
+hold on a slow Mac. Six others passed 30 of 30, among them the two that failed on main, and the eleventh all 27 it got to.
 
-| What | Hosted | Cause | Now |
+**In the app:** mode 13, a second edit takes over, showed the video's second 0 after all in 19 of 30. The compositor draws about
+0.2 s ahead of the screen. Near the start of the video that is already the second to come, over a picture of second 0. Until the
+seek has landed the player's clock now has to be there too. `testAFrameDrawnAheadOfALateSeekDoesNotUncoverSecondZero`: 0 of 3
+without, 10 of 10 with it.
+
+**In the tests' setup only.** Every assertion they had is still there. The shorter clip is still a cold HDR one: both tests check
+that there is no converted copy when the wait starts and that there is one when the new video comes, and the editor makes such a
+copy only of a clip that is HDR. In the late-frame test `Set(seen).isSubset(of: [.red, .green])` still fails on any blue:
+
+| Test | Failed | Cause | Setup now |
 |---|---|---|---|
-| 13, a second edit takes over: the video's second 0 shows after all | 11 of 30 | The compositor draws about 0.2 s ahead of the screen. Near the start of the video that is already the second to come, over a picture of second 0 | Until the seek has landed the player's clock has to be there too. `testAFrameDrawnAheadOfALateSeekDoesNotUncoverSecondZero`: 0 of 3 without, 10 of 10 with it |
-| 15 and 16, the clip that is converted during the test | 25 and 23 of 30 | The conversion of the 6 s clip took longer than the test's 90 s, or than the old video lasts | The tests use its first 2 s. The conversion still runs inside them |
-| 14, the late frame of a swap | 24 of 30 | The video had played on into the second clip, which starts blue | The test stops looking once the frame is there |
-
-Six others passed 30 of 30, among them the two that failed on main, and the eleventh all 27 it got to. The twelfth did not run.
+| `testASaveOfAnHDRClipNotConvertedYetKeepsThePictureUntilItsFrame` | 5 of 30 | The conversion of the 6 s clip took longer than the test's 90 s | The clip's first 2 s, still converted during the test |
+| `testPlayWhileAnHDRClipIsConvertedKeepsThePictureUntilTheVideoPlaysFromIt` | 7 of 30 | The same conversion outlasted the old video, which then stood at its end | The same, and the old video goes back in time until the new one is there |
+| `testAPlayingSwapWhoseFirstFrameIsLateKeepsThePictureUntilIt` | 6 of 30 | The first frame came 5 s late, and the video had played on into the second clip, which starts blue | 4 s late |
+| `testAPictureThatCannotBeDrawnUncoversALateVideoOnceItIsThere` | the pull request's own run | The test makes the waiting still fail, but it had not been asked for yet and then waited for good | A still that is asked for a moment later fails too |
 
 The fix:
 
@@ -281,10 +309,16 @@ Local iPhone 17 simulator (iOS 26.5), 2026-12-30, on main `e916065ce`:
 | Run | Result |
 |---|---|
 | The two tests that failed on main, on its code `011143e27`, 20 times each | 40 of 40: they do not fail here by themselves |
-| `NativeEditorPreviewSwapPictureTests`, five times | 260 of 260 |
+| `NativeEditorPreviewSwapPictureTests`, five times | 280 of 280 |
 | The Save test on a fresh install, before and after its setup change | the 1.2 s conversion is inside the timed part, then before it |
-| 17 unit test classes around the change | 855 of 855 |
-| `NativeEditorPlaybackAdmissionUITests`, `NativeMontagePreviewPlaybackUITests`, `NativeSceneSegmentUITests`, `NativeCaptionVisualUITests`, `OverlayEditVerifyUITests`, `SceneClipUITests` | 35 of 35 |
+| 16 unit test classes around the change | 859 of 859 |
+| `NativeEditorPlaybackAdmissionUITests`, `NativeMontagePreviewPlaybackUITests`, `NativeSceneSegmentUITests`, `NativeCaptionVisualUITests`, `OverlayEditVerifyUITests`, `SceneClipUITests` | 34 of 35, see below |
+
+The one that failed is `SceneClipUITests.testTheEditorsUndoTakesTheSceneOutAndTheNextSaveLeavesItOut`: the tap on Undo did nothing.
+The Mac was busy with another project's build, and tests that have nothing to do with this change took up to twice as long. In the
+app's log the main thread stood still for 120 ms under the finger, so the finger went up after UIKit had closed the touch. Of the
+139 touches in the log this is the only tap where that happened. On the same build the test then passed 4 of 4, and it passed in
+the five rounds before.
 
 The repeat of the final version on a GitHub Mac: the result is in the pull request.
 
