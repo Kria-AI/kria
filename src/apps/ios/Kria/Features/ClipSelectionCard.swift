@@ -38,6 +38,7 @@ struct ClipSelectionCard: View {
 
     var body: some View {
         content
+            .keepsChatDraft($state, "\(question.questionID)/clips")
             // On the wrapper (not the active card) so Done can flip the card to its answered summary while the
             // sheet is still dismissing.
             .sheet(isPresented: $showsPicker) {

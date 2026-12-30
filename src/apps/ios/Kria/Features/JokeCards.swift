@@ -55,6 +55,9 @@ struct JokeIdeaSection: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .keepsChatDraft($isChanging, "\(id)/joke")
+        .keepsChatDraft($object, "\(id)/joke-object")
+        .keepsChatDraft($action, "\(id)/joke-action")
         .task(id: clips.isSettled) { if clips.isSettled { await clips.loadJoke(id) } }
     }
 

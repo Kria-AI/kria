@@ -1094,6 +1094,7 @@ struct DirectionStage: View {
                 SpeechCleanupPreselectedChoice(
                     stats: stats,
                     isDisabled: isBusy,
+                    draftKey: "\(approval.id)/\(resolution.analysisID ?? "")",
                     create: { clean in decide("approve", clean ? "clean" : "keep_original", resolution.analysisID) }
                 )
             } else {
