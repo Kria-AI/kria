@@ -41,6 +41,8 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/proof"
+          # The trace of a healthy chat that is swiped up past a tall message, with main's list next to this branch's. It asserts nothing.
+          cp .github/probe-kri-1846/*.swift src/apps/ios/Tests/KriaTests/
           bash scripts/ios/generate-project.sh
           (cd src/apps/ios && xcodebuild -project Kria.xcodeproj -scheme Kria -skipPackagePluginValidation \
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO \
@@ -78,8 +80,11 @@ jobs:
               KriaUITests/SceneChatUITests/testAListBuiltAgainLeavesTheKeyboardWhereItIs \
               KriaUITests/SceneChatUITests/testWordsInAnOpenSceneSurviveTheNewList
             check card-drafts KriaUITests/ChatCardDraftUITests
+            check trace KriaTests/ChatTallSwipeProbeTests
+            echo '```'; grep "^PROBE" "$OUT/trace.log" | grep -v "^PROBE   " | cut -c1-330; echo '```'
           } > "$RUNNER_TEMP/summary.md" 2>&1
-          cat "$RUNNER_TEMP/summary.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 .github/probe-kri-1846/report.py "iOS 27.2, each test" "$OUT"/net-unit.log "$OUT"/net-ui.log "$OUT"/card-drafts.log > "$OUT/tests.md" || failed=1
+          cat "$OUT/tests.md" "$RUNNER_TEMP/summary.md" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$failed"
 
       - name: Upload logs and frames
@@ -89,6 +94,7 @@ jobs:
           name: kri-1846-ios27-safety-net
           path: |
             ${{ runner.temp }}/proof/*.log
+            ${{ runner.temp }}/proof/tests.md
             ${{ runner.temp }}/proof/frames-*
           retention-days: 14
           if-no-files-found: warn

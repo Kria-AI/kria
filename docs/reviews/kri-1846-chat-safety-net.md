@@ -52,12 +52,14 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM46 | The answer changes faster than the frames, and what is kept is not the last one: a song wheel turned to 1:20 came back as 1:23 | Kept as it is drawn, not as `onChange` reports it, which skips changes within a frame. `ChatCardDraftUITests/testAPartOfTheSong` found it: it failed in 5 of 7 runs before and in 0 of 6 since. It depends on timing, and a unit test could not turn a wheel that fast |
 | FM47 | Knowing where the rows are disturbs the chat it watches | Read from UIKit only when it is needed (`ChatRowPlaces`). With a geometry callback on each row iOS dropped its own report that rows are on screen ("onScrollVisibility action tried to update multiple times per frame"), and a full chat was logged as blank. `ChatBlankViewportUITests/testTheFirstMessageOfANewMontageChatKeepsItsCardsDrawnAboveTheKeyboard` found it: 13 of 13 runs failed |
 | FM48 | The reader's row has several parts (a message and the "Thought for 3s" under it, a stage's cards), and another part of it is put where the one they were reading was | Each part of a row is marked for itself, and the reader goes back to the same part: `testAReaderGoesBackToTheSamePartOfARow`, `testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen`, and looked at in the real chat, where it also passes without this: `ChatBlankViewportUITests/testAReaderAtTheThoughtsUnderAMessageStaysThere` |
+| FM49 | iOS does not find the reader's row in the new list: `scrollTo` goes to the chat's end instead, the row is never drawn, and the reader stays at the end | It is no question of distance: rows 24 of 60 and 39 of 100 were missed each time, rows 12 and 38 not (iOS 26.5), and none of the chat's own rules for its end was involved. After one `scrollTo` that did not bring the row, the chat goes up from its end page by page until the row is drawn: `testAReaderAnywhereInALongChatIsBroughtBack`. It takes 50 ms a page, about three seconds in a chat of 33,700 pt and at least ten for all 200 pages; what the reader does meanwhile wins. At the top it asks iOS once more, for a row that heights measured on the way pushed past the page (read, not tested), and then rests at the end. A question the white chat swallowed goes the same way; the one tested was found without it too. "View question" in a chat that was not built again uses iOS's `scrollTo` alone, as on main |
 
 FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version, FM41 to FM45 from the
 review of #2965: the first version dropped what cards held. FM46 was found by the tests for them. A last
 review of the reader's way back found the keyboard, the reply that comes meanwhile and the refusal's reason; FM47 was
 found by the existing tests after the fix for it. FM48 comes from a review of the whole change, and a second one of the
-result found the thoughts under a tall message, the swipe after a jump and the refusal that comes late.
+result found the thoughts under a tall message, the swipe after a jump and the refusal that comes late. FM49 was found while
+looking into the iPhone job of `9787fc40f` (see Results).
 
 **Known limits.** A card in the paper's own color, or a row that reaches a little into the room, counts as painted
 although the creator sees white. A chat with one row drawn and the rest missing is not noticed. Rows that vanish behind a sheet while SwiftUI still counts
@@ -80,13 +82,16 @@ server). `ChatRowLossFixture` takes the rows away; it exists in debug builds onl
 
 ## Results
 
-iPhone 17 simulator, iOS 26.5. The passes are on the code merged with main at `eba83e424`, the reds on earlier heads of this change:
+iPhone 17 simulator, iOS 26.5. The passes are on `5c0b33dee` where nothing else is said, the reds on earlier heads of this change:
 
 | | Result |
 |---|---|
-| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests`, `SongRangeQuestionTests` | 109 run, all pass. `VisualAskTests` of main's new picture-change card: 11 of 11 |
+| `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests`, `SongRangeQuestionTests` | 110 run, all pass. `VisualAskTests` of main's new picture-change card: 11 of 11 |
 | `ChatBlankViewportUITests` (16), `ChatCardDraftUITests` (13), 2 of `SceneChatUITests` | 31 of 31 pass |
 | The touched cards' own tests: a box around an object, order of moments, facts, part of a song, looks, speech clean-up | 29 of 29 pass, and 3 of 3 of the picture-change card (it keeps no unsent input of its own) |
+| On the code merged with #2696 (`ac702dd83`), whose new scene field takes the keyboard itself: `ChatSafetyNetTests`, `ChatBlankViewportTests`, main's `SceneTextFontTests` and `SceneTextLimitTests`; `ChatCardDraftUITests` (13) and 7 of `SceneChatUITests` | 53 of 53 and 20 of 20 pass |
+| Red on that code: the new scene field does not ask whether the safety net drew it again (FM32) | `testAListBuiltAgainLeavesTheKeyboardWhereItIs` fails: "Keep" stays in the composer, " going" does not reach it |
+| Red: the way back as it was on `9787fc40f` (FM49) | `testAReaderAnywhereInALongChatIsBroughtBack` fails for 2 of its places: the reader is left at the chat's end |
 | Red: the parts of a row are not told apart | `testAReaderGoesBackToTheSamePartOfARow` fails, off by 81 and 101 pt. The screen test `testAReaderAtTheThoughtsUnderAMessageStaysThere` passes also without it, so the unit test is the proof |
 | Red: before what the last whole review asked for | `testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen`, `testASwipeRightAfterTheSwallowedJumpIsNotUndone` and `testTheReasonForARefusalAfterTheNewListIsShown` fail |
 | Red: a chat that rests at its end after a repeated jump is not followed again | `testAJumpToTheNewestMessageFollowsTheEndAgain` fails in 6 of 8 runs; 15 of 15 pass with it |
@@ -99,10 +104,48 @@ iPhone 17 simulator, iOS 26.5. The passes are on the code merged with main at `e
 | Red, first version: built again, without what its review asked for | 7 unit tests and 1 screen test fail, each for its own reason |
 
 `testAJumpTheOldListSwallowedIsMadeAgain` first failed in 3 of 10 runs: the new stack placed the question by a wrong guess.
-The jump is corrected half a second later now, and 10 of 10 runs pass.
+The jump is corrected as soon as the question is drawn now.
 
 On iOS 26.2 (CI) the reader first came back about a thousand points off: the same offset is not the same row in a stack that
 has measured few rows. They come back to their row now.
+
+**The three reader tests that failed on `9787fc40f` (iOS 26.2, run 52586435369).** Two different things, told apart by two runs
+on the same iOS that printed what the tests had noted (52607587798 on `146d8b7a6`, 52613174230 on `5c0b33dee`):
+
+- *The tests' own setup.* They note where each row is drawn, but a row that leaves the lazy stack never says so. So they
+  followed rows no longer on screen: the ones a new chat draws first on iOS 26.2 (3 to 24 of 60 with tall newest rows), or the
+  ones swiped past. They now empty the notes and ask only the rows drawn at that moment. No assertion is loosened, and "is where
+  it was" is now also asked of UIKit. Red: the tests as they were (that CI run). Now all of `ChatSafetyNetTests` pass 2 of 2 on
+  iOS 26.2.
+- *A gap in the app* (FM49), found on iOS 26.5 while looking into it, and not what failed in CI: rows the new list does not
+  find. Red: `testAReaderAnywhereInALongChatIsBroughtBack` on the app of `9787fc40f` ends at the chat's end for 2 of its places.
+  Now it passes on iOS 26.5 and 2 of 2 on iOS 26.2.
+
+**Found on the way, not from this change: on iOS 26.2 a healthy chat can jump while someone swipes up past a tall old
+message.** In a chat of 60 rows with one message of about 1,100 pt at row 40, the reader has swiped to row 1 when iOS guesses
+the chat's height anew, 12,593 to 6,961 pt. The offset stays, so they see the newest rows again. The same swipes on this
+change's list and on main's as of `eba83e424`, side by side in one run, give the same 146 lines of trace, twice, and none of the
+chat's own scroll calls is in them. It is the gap `kri-1780-chat-snap-back.md` names: a tall row more than 8 rows back is still
+lazy. The way up of FM49 can meet it too; it then pages on from there, within its 200 pages.
+
+**Room for the new screen tests in CI.** This change adds 18 screen tests to the creation group, and #2696 added two. Together
+the slowest of a PR's three Macs would have needed 9,054 s in the worst case, and its job ends at 9,000 s
+(`test_pr_ui_legs_finish_inside_their_job`). No test was dropped and no limit was raised:
+
+- 12 tests of the Account screen's text settings ran with creation as the only exceptions in `ui-test-groups.json`. They now
+  run with `projects`, like the rest of `AccountPrivacyUITests` and the screens that open them. `TextPreferencesView.swift`
+  moved with them. No creation test opens that view and it uses no type of a creation file, and before this a change to the
+  Account screen did not run its own 12 tests.
+- Four tests got the time measured on GitHub's Macs. One is slower than assumed (120 s), three are faster.
+
+| Group on a PR | Tests | Macs | Worst case, of 9,000 s |
+|---|---|---|---|
+| `smoke,creation` | 505 to 493 | 3 | 9,054 to 8,838 s |
+| `smoke,projects` | 33 to 45 | the unit leg's | 6,382 to 7,243 s |
+| `smoke,editor` | 317, the same | 3 | 6,371 s |
+
+All 783 screen tests are still in a group. Creation has room for about six minutes more of recorded time, so it is still the
+group to watch (KRI-1943).
 
 Not run on iOS 27 or on a real iPhone at the time of writing. The pull request says what was added later.
 
@@ -114,6 +157,6 @@ is moving):
 
 - `chat.listRebuilt` / `chat-list-rebuilt`: the list was built again.
 - `chat.listRebuiltResult` / `chat-list-rebuilt-result`: whether the new one is painted, a second after the reader was put
-  back. That is one to three seconds after the first line.
+  back. That is one to three seconds after the first line, and later by as long as FM49's way up takes.
 
 So the next white chat on a phone says whether SwiftUI knew about it, and whether a new list was enough.
