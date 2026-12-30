@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.2.0] - 2026-12-30
+
+### Changed
+- fix(transitions): transition ideas work beside iPhone photos (#2987) <!-- release-pr: 2987 -->
+
 ## [0.93.1.0] - 2026-12-30
 
 ### Changed
