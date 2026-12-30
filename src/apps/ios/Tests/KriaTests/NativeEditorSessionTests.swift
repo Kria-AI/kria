@@ -3408,6 +3408,67 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertTrue(missingTrack.fallbackOffersRetry, "a fresh status read may identify the speaker")
     }
 
+    /// KRI-1975: the connection drops while a clip is placed, and the creator places it again. Before, the second tap
+    /// started a new try beside the failed one, and Retry on the failed row then put the same clip in a second time.
+    func testAClipPlacedAgainAfterALostConnectionIsInTheVideoOnce() async throws {
+        let (session, fake, uploads) = try await Self.phoneVoiceoverSession(mediaOpen: true)
+        defer { _ = uploads }
+        let clip = try XCTUnwrap(fake.visualPool?.first { $0.kind == "video" })
+        fake.registerEditorSourceErrors = [URLError(.networkConnectionLost)]
+
+        await session.addLibraryVisual(clip)
+        XCTAssertTrue(session.document.visualBlocks.isEmpty)
+        XCTAssertNotNil(session.visualError)
+        XCTAssertEqual(session.pendingEditorImports.map(\.status), ["failed"])
+
+        await session.addLibraryVisual(clip)
+        // Whatever is still listed as failed can be retried by the creator, so it is.
+        for stale in session.pendingEditorImports { await session.retryPendingEditorImport(stale) }
+        for _ in 0..<200 where !session.pendingEditorImports.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+
+        XCTAssertEqual(session.document.visualBlocks.map { $0.raw["asset_id"]?.stringValue }, [Self.voiceoverVideoID])
+        XCTAssertNil(session.visualError, "The clip is in the video, so nothing says it couldn't be added")
+        XCTAssertTrue(session.pendingEditorImports.isEmpty)
+        XCTAssertEqual(Set(fake.registeredImportIDs).count, 1, "The second tap carried on the same try")
+
+        // Placing the same clip again on purpose is a new try and a second copy.
+        session.currentTime = 0.5
+        await session.addLibraryVisual(clip)
+        XCTAssertEqual(session.document.visualBlocks.map { $0.raw["asset_id"]?.stringValue }, [Self.voiceoverVideoID, Self.voiceoverVideoID])
+        XCTAssertEqual(Set(fake.registeredImportIDs).count, 2)
+        XCTAssertEqual(Set(session.document.visualBlocks.compactMap { $0.raw["editor_source_placement_id"]?.stringValue }).count, 2)
+    }
+
+    /// KRI-1975, the other order: Retry on the failed row is still on its way when the creator taps Place for that clip.
+    func testPlacingAClipWhileItsRetryIsOnTheWayAddsItOnce() async throws {
+        let (session, fake, uploads) = try await Self.phoneVoiceoverSession(mediaOpen: true)
+        defer { _ = uploads }
+        let clip = try XCTUnwrap(fake.visualPool?.first { $0.kind == "video" })
+        let ready = try XCTUnwrap(fake.registerEditorSourceResponses[clip.id])
+        fake.registerEditorSourceErrors = [URLError(.networkConnectionLost)]
+        await session.addLibraryVisual(clip)
+        let failed = try XCTUnwrap(session.pendingEditorImports.first)
+        XCTAssertEqual(failed.status, "failed")
+
+        // The server is still preparing the file, so the retry waits.
+        let preparing = EditorSourceRegistrationResponse(importID: ready.importID, status: "preparing", sourceID: ready.sourceID,
+            sourceIndex: nil, source: nil, error: nil, reasonCode: nil, retryable: true)
+        fake.registerEditorSourceResponses[clip.id] = preparing
+        fake.editorSourceResponse = preparing
+        await session.retryPendingEditorImport(failed)
+        XCTAssertEqual(session.pendingEditorImports.map(\.status), ["preparing"])
+        let registrations = fake.registeredImportIDs.count
+
+        await session.addLibraryVisual(clip)
+        XCTAssertEqual(fake.registeredImportIDs.count, registrations, "The tap starts nothing beside the retry")
+        XCTAssertEqual(session.pendingEditorImports.count, 1)
+
+        fake.editorSourceResponse = ready
+        for _ in 0..<200 where !session.pendingEditorImports.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(session.document.visualBlocks.map { $0.raw["asset_id"]?.stringValue }, [Self.voiceoverVideoID])
+        XCTAssertNil(session.visualError)
+    }
+
     /// KRI-287: Visuals → "Add photo or video" on a phone Voiceover edit. The
     /// server opens `phone_editor_media` + `visual_blocks` with the revision the
     /// app registers against; each import is admitted, placed at the playhead,
@@ -13115,9 +13176,14 @@ final class EditorCommitSpy: KriaAPIClient {
     var registerEditorSourceResponses: [String: EditorSourceRegistrationResponse] = [:]
     var registeredSourceIDs: [String] = []
     var registeredRevisionNumbers: [Int] = []
+    var registeredImportIDs: [UUID] = []
+    /// Thrown by the next registrations, one each, after the request was counted: the connection dropped on the way.
+    var registerEditorSourceErrors: [Error] = []
     func registerEditorSource(_ target: EditorSourceRegistrationTarget, sourceID: String) async throws -> EditorSourceRegistrationResponse {
         registeredSourceIDs.append(sourceID)
         registeredRevisionNumbers.append(target.guidedRevisionNumber)
+        registeredImportIDs.append(target.clientImportID)
+        if !registerEditorSourceErrors.isEmpty { throw registerEditorSourceErrors.removeFirst() }
         guard let response = registerEditorSourceResponses[sourceID] else { throw APIError.unsupported }
         return response
     }

@@ -9280,6 +9280,8 @@ enum EditorOpenIntent { case warm, open }
             block.raw["editor_source_placement_id"] = .string(placementID)
             authoredVisualSources["visual:" + block.id + ":" + block.id] = source
             transactDocument(section: .visualBlocks) { $0.visualBlocks.append(block) }
+            // Whatever an earlier try said, the clip is in the video now.
+            visualError = nil
             select(.init(kind: .visualBlock, id: block.id))
         }
         mediaUploads?.acknowledgeEditorPlacement(placement.id)
@@ -10090,13 +10092,18 @@ enum EditorOpenIntent { case warm, open }
             visualError = String(localized: "This visual isn’t available for this edit on this iPhone.")
             return
         }
+        // A try that has not landed yet is still this clip's one place in the video: a failed one that Retry can finish,
+        // or one on its way. Placing the clip again carries that try on, so the two never both land (KRI-1975).
+        let unfinished = pendingEditorImports.first { $0.lane == .visual && $0.visual?.id == asset.id && ($0.retryable || $0.status != "failed") }
+        if let unfinished, pendingPlacementIDs.contains(unfinished.id) { return }
         isAddingVisual = true
         defer { isAddingVisual = false }
         var importID: UUID?
         do {
-            let placement = PendingEditorSourcePlacement(id: UUID(), target: target, lane: .visual, visual: asset, localDurationS: nil)
+            let placement = unfinished ?? PendingEditorSourcePlacement(id: UUID(), target: target, lane: .visual, visual: asset, localDurationS: nil)
+            let target = placement.target
             importID = placement.id
-            mediaUploads?.beginEditorPlacement(placement)
+            if unfinished == nil { mediaUploads?.beginEditorPlacement(placement) } else { mediaUploads?.restartEditorPlacement(placement.id) }
             pendingPlacementIDs.insert(placement.id)
             defer { pendingPlacementIDs.remove(placement.id) }
             var response = try await api.registerEditorSource(target, sourceID: asset.id)
