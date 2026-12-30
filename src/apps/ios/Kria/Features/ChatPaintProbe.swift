@@ -29,6 +29,9 @@ import UIKit
         return paints
     }
 
+    /// The chat's offset as UIKit has it now. SwiftUI says it a frame later.
+    var offset: CGFloat? { anchor.flatMap(Self.scrollView)?.contentOffset.y }
+
     /// The answer for the log. `unproven`: nothing found, by a probe that has never found anything.
     var word: String {
         switch paintsSomething() {

@@ -54,13 +54,15 @@ Numbers continue `kri-1846-hidden-chat.md` (FM12 to FM25).
 | FM48 | The reader's row has several parts (a message and the "Thought for 3s" under it, a stage's cards), and another part of it is put where the one they were reading was | Each part of a row is marked for itself, and the reader goes back to the same part: `testAReaderGoesBackToTheSamePartOfARow`, `testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen`, and looked at in the real chat, where it also passes without this: `ChatBlankViewportUITests/testAReaderAtTheThoughtsUnderAMessageStaysThere` |
 | FM49 | iOS does not find the reader's row in the new list: `scrollTo` goes to the chat's end instead, the row is never drawn, and the reader stays at the end | It is no question of distance: rows 24 of 60 and 39 of 100 were missed each time, rows 12 and 38 not (iOS 26.5), and none of the chat's own rules for its end was involved. After one `scrollTo` that did not bring the row, the chat goes up from its end page by page until the row is drawn: `testAReaderAnywhereInALongChatIsBroughtBack`. It takes 50 ms a page, about three seconds in a chat of 33,700 pt and at least ten for all 200 pages; what the reader does meanwhile wins. At the top it asks iOS once more, for a row that heights measured on the way pushed past the page (read, not tested), and then rests at the end. A question the white chat swallowed goes the same way; the one tested was found without it too. "View question" in a chat that was not built again uses iOS's `scrollTo` alone, as on main |
 | FM50 | A chat that is meant to be empty counts as white: a new chat about a year recap (KRI-1952) does not draw its live stage card, and that card is its only row. The log then says "white", and the one new list a chat gets is used up before its rows ever go missing | Such a card is not counted (`rowsToShow`): `ChatBlankViewportUITests/testANewRecapChatIsEmptyNotWhite`, which then takes the rows of that chat away and sees them come back |
+| FM51 | The reader starts to swipe in the very frame in which the new list looks whether their row is in place. SwiftUI says both the finger and the new offset a frame later, so the look takes the reader's own swipe for a row out of place and scrolls the chat back under the finger | The look asks UIKit where the chat is. If SwiftUI does not know that offset yet, it waits for the next look, which knows whose move it was: `testASwipeRightAfterTheSwallowedJumpIsNotUndone`, whose finger comes down on those looks. A chat that moved by itself is still put right after the wait: `testAChatNobodyTouchesIsPutRightAlsoWhenItMovesByItself` |
 
 FM40 and parts of FM27, FM32, FM33 and FM37 come from the independent review of the first version, FM41 to FM45 from the
 review of #2965: the first version dropped what cards held. FM46 was found by the tests for them. A last
 review of the reader's way back found the keyboard, the reply that comes meanwhile and the refusal's reason; FM47 was
 found by the existing tests after the fix for it. FM48 comes from a review of the whole change, and a second one of the
 result found the thoughts under a tall message, the swipe after a jump and the refusal that comes late. FM49 was found while
-looking into the iPhone job of `9787fc40f` (see Results). FM50 came with the merge of #2958.
+looking into the iPhone job of `9787fc40f` (see Results). FM50 came with the merge of #2958,
+FM51 while looking into a test that failed on iOS 27.2.
 
 **Known limits.** A card in the paper's own color, or a row that reaches a little into the room, counts as painted
 although the creator sees white. A chat with one row drawn and the rest missing is not noticed. Rows that vanish behind a sheet while SwiftUI still counts
@@ -97,13 +99,16 @@ iPhone 17 simulator, iOS 26.5. The passes are on `5c0b33dee` where nothing else 
 | On the code merged with #2958, whose recap chat hides its stage card: `ChatSafetyNetTests`, `ChatBlankViewportTests`, `ChatWorkspaceTests`, main's `YearRecapJourneyTests` | 92 of 92 pass (6 of main's skip themselves without its own QA simulator) |
 | On that code: `ChatBlankViewportUITests` (17), `ChatCardDraftUITests` (13), 2 of `SceneChatUITests` | 32 of 32 pass |
 | On that code, on an iPhone 14 (iOS 26.5): `ChatSafetyNetTests`, `ChatBlankViewportTests`; the two screen tests changed last | 41 of 41 and 2 of 2 pass |
-| Red on that code: the recap chat's hidden card counts as a row (FM50) | `testANewRecapChatIsEmptyNotWhite` fails: an empty chat is reported as blank and built again |
-| Red on that code: the new scene field does not ask whether the safety net drew it again (FM32) | `testAListBuiltAgainLeavesTheKeyboardWhereItIs` fails: "Keep" stays in the composer, " going" does not reach it |
+| **With the swipe fix (FM51)**: `ChatSafetyNetTests` (26), `ChatBlankViewportTests`, on the iPhone 17 and the iPhone 14 simulator | 42 of 42 pass on each. After the last change to the swipe test: it and the test without a touch 3 of 3 on the iPhone 14 |
+| Red on the code before it: the recap chat's hidden card counts as a row (FM50) | `testANewRecapChatIsEmptyNotWhite` fails: an empty chat is reported as blank and built again |
+| Red on the code merged with #2696: the new scene field does not ask whether the safety net drew it again (FM32) | `testAListBuiltAgainLeavesTheKeyboardWhereItIs` fails: "Keep" stays in the composer, " going" does not reach it |
 | Red: the way back as it was on `9787fc40f` (FM49) | `testAReaderAnywhereInALongChatIsBroughtBack` fails for 2 of its places: the reader is left at the chat's end |
 | Red: the parts of a row are not told apart | `testAReaderGoesBackToTheSamePartOfARow` fails, off by 81 and 101 pt. The screen test `testAReaderAtTheThoughtsUnderAMessageStaysThere` passes also without it, so the unit test is the proof |
 | Red: before what the last whole review asked for | `testAReaderGoesBackToTheThoughtsUnderAMessageTallerThanTheScreen`, `testASwipeRightAfterTheSwallowedJumpIsNotUndone` and `testTheReasonForARefusalAfterTheNewListIsShown` fail |
 | Red: a chat that rests at its end after a repeated jump is not followed again | `testAJumpToTheNewestMessageFollowsTheEndAgain` fails in 6 of 8 runs; 15 of 15 pass with it |
-| Red: a swipe after the repeated jump is not asked about | `testASwipeRightAfterTheSwallowedJumpIsNotUndone` fails in 4 of 4 runs; 40 of 40 pass with it |
+| Red: a swipe after the repeated jump is not asked about | `testASwipeRightAfterTheSwallowedJumpIsNotUndone`, as it was then, fails in 4 of 4 runs; 40 of 40 pass with it |
+| Red: the look asks only SwiftUI where the chat is (FM51) | The same test as it is now fails for both looks the finger comes down on: the chat scrolls itself back under it, and the swipe ends 160 pt short |
+| Red: a move SwiftUI has not told of ends the way back instead of waiting (FM51) | `testAChatNobodyTouchesIsPutRightAlsoWhenItMovesByItself` fails: the message stays out of place |
 | Red, before earlier reviews: the new list gives the cards nothing back | 13 of 13 card tests fail |
 | Red, before earlier reviews: the reader's row is not remembered | `testAReaderFurtherUpStaysThere` fails |
 | Red, before earlier reviews: the way back as it was on `4ef9f9aca` | `testAReaderStaysAtTheirMessageWhenAReplyComesIntoTheWhiteChat` and `testAReaderNearTheEndFollowsItOnceTheKeyboardIsGone` fail |
@@ -172,7 +177,37 @@ three. Together the slowest of a PR's three Macs would need 9,237 s in the worst
 All 787 screen tests are still in a group. Creation has room for about two minutes more of recorded time, so it is still the
 group to watch (KRI-1943).
 
-The two corrected tests and the merged code were not run on iOS 27.2 yet, and nothing on a real iPhone, at the time of writing. The pull request says what was added later.
+**The one test that failed in the next run on iOS 27.2** (run 52706100594 on `8b43e8a36`: 73 run, 72 passed, both tests above
+among them). `testASwipeRightAfterTheSwallowedJumpIsNotUndone` came to rest at 220 pt instead of above 350. The jump, the
+finger, the app's looks, its corrections and the resting place were traced in 51 such swipes on an iPhone 14, once with iOS
+27.2 (run 52722539101, measuring only) and once with iOS 26.5. They show two different things:
+
+- *The 220 is the test's own.* The test waited 150 ms after the rebuild and swiped, whether the message was in place by then or
+  not. On iOS 27.2 it was not in 5 of the 51: the jump had been asked for, but the chat still stood at -315, 215 pt over its
+  top, or was just being laid out. (Left alone, the app's first look puts that right.)
+  iOS puts a chat that is swiped there at its top, -100, and the four steps left make 220. None of the app's own scroll calls
+  is in those traces after the finger, and the chat rests where the finger left it. What the reader does wins there too, but
+  they are at the chat's top then and not at the message.
+- *A fault in the app* (FM51), found in the same traces and on both versions. When a look falls into the millisecond in which
+  the finger comes down, it sees the message 80 pt too high, which is the first step of the swipe, and scrolls the chat back
+  under the finger. On iOS 26.5 it did so in 6 of the 51 swipes, on iOS 27.2 in 2, and the swipe ended in the wrong place, mostly
+  160 pt short. The old test could not see it: it asks for more than 350 pt, and 403 is.
+
+The test has no fixed wait and no way to skip now. The app tells it (debug builds only) when it is about to look. Of the looks
+that find the message in place, the finger comes down with the second, with the third, which is the last, or 70 ms after the
+second. The swipe and what is asked
+after it are the same. New is that the chat rests within 2 pt of where the finger left it and has not scrolled itself since the
+finger came down. Where the finger should have taken it is not asked: iOS 27.2 took back the first step of 30 of the 51 swipes
+by itself. The way back without any touch is asked for by the tests of FM33 and FM49, as before, and now also in a chat that
+moves by itself in the frame of three looks in a row.
+
+How often a real finger meets such a look is not measured. It has to start moving within the same frame, while the app still
+looks: about half a second after a white chat was built again, longer if the way up of FM49 is needed.
+
+Not changed, no harm seen: `go(to:)` makes a jump in two steps, up to about 50 ms apart in the traces, and does not ask in
+between whether a swipe has begun.
+
+Nothing was run on a real iPhone at the time of writing. The pull request says what was run on iOS 27.2 after this.
 
 ## What it logs
 

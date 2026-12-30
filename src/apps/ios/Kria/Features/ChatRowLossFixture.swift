@@ -20,6 +20,8 @@ import SwiftUI
 
     /// The rows are gone now.
     var mode: Mode?
+    /// Runs right before the rebuilt list looks whether the reader's row is in place: a test's finger comes down with it.
+    @ObservationIgnored var onLook: (@MainActor () -> Void)?
 
     private init() {
         guard let wanted = ProcessInfo.processInfo.environment["KRIA_CHAT_LOSE_ROWS"], Mode(rawValue: wanted) != nil else { return }
