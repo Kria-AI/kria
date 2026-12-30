@@ -1,0 +1,45 @@
+{
+  "agent": "nova.compose.visual_ideas",
+  "prompt_version": "vi-bfc716efbeeb",
+  "input": {
+    "language": "en",
+    "shots": [
+      {
+        "shot_id": "1",
+        "seconds": 2.0,
+        "photo": false,
+        "can": [
+          "change_clip",
+          "new_clip"
+        ]
+      },
+      {
+        "shot_id": "2",
+        "seconds": 1.5,
+        "photo": true,
+        "can": [
+          "change_clip"
+        ]
+      },
+      {
+        "shot_id": "3",
+        "seconds": 3.0,
+        "photo": false,
+        "can": [
+          "new_clip"
+        ]
+      }
+    ],
+    "about": [
+      "Two days in Lisbon"
+    ],
+    "wish": "",
+    "earlier": []
+  },
+  "raw_text": "{\"schema_version\": 1, \"ideas\": [{\"shot_id\": \"1\", \"kind\": \"change_clip\", \"title\": \"A whale by",
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "HAND-WRITTEN answer, not recorded model output. The answer stops in the middle."
+  },
+  "prompt_sha": "1d84bc9c064a5005"
+}

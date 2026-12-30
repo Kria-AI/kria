@@ -354,7 +354,7 @@ def _look(
     )
     db.rollback()
     with tempfile.TemporaryDirectory(prefix="transition-") as folder:
-        studio = transitions._Studio(files, Path(folder), language)
+        studio = transitions._Studio(files, Path(folder), language, looking=True)
         shots, frames = _worth_a_look(studio, shots)  # raises only when no cut is left
     pictures = [_side_by_side(*pair) for pair in frames]
     reply = _ask(
@@ -447,23 +447,27 @@ def _best_pictures(
     studio: transitions._Studio, shots: list[_Shot]
 ) -> tuple[list[_Shot], list[tuple[Any, Any]]]:
     """The cuts sent, in the order of the video. More than fit in one look are sorted by what
-    their pixels share."""
+    their pixels share. Every file is read once: opening a photo takes most of the time."""
+    places = [(anchor, 0.0) for shot in shots for anchor in (shot.cut.before, shot.cut.after)]
     if len(shots) > MAX_PAIRS:
         near = transitions._NEIGHBOUR_S
-        wanted = []
-        for shot in shots:
-            before, after = shot.cut.before, shot.cut.after
-            wanted += [(before, 0.0), (after, 0.0), (before, -near), (after, near)]
-        small = studio.draw(wanted, transitions._RANKED_SHORT_SIDE)
+        beside = [
+            (anchor, shift)
+            for shot in shots
+            for anchor, shift in ((shot.cut.before, -near), (shot.cut.after, near))
+        ]
+        frames = studio.draw(places + beside, _HALF_SHORT_SIDE)
+        drawn, moved = frames[: len(places)], frames[len(places) :]
         scores = [
-            transition_frames.connection(*small[n * 4 : n * 4 + 4]) for n in range(len(shots))
+            transition_frames.connection(*drawn[n * 2 : n * 2 + 2], *moved[n * 2 : n * 2 + 2])
+            for n in range(len(shots))
         ]
         best = sorted(
             range(len(shots)), key=lambda n: (scores[n].connects, scores[n].score), reverse=True
         )
-        shots = [shots[n] for n in sorted(best[:MAX_PAIRS])]
-    wanted = [(anchor, 0.0) for shot in shots for anchor in (shot.cut.before, shot.cut.after)]
-    drawn = studio.draw(wanted, _HALF_SHORT_SIDE)
+        sent = sorted(best[:MAX_PAIRS])
+        return [shots[n] for n in sent], [(drawn[n * 2], drawn[n * 2 + 1]) for n in sent]
+    drawn = studio.draw(places, _HALF_SHORT_SIDE)
     return shots, list(zip(drawn[::2], drawn[1::2], strict=True))
 
 

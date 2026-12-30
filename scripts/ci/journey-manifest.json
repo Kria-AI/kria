@@ -5117,9 +5117,14 @@
     {
       "id": "visual-asks-chat",
       "needs_native": false,
-      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
+      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/kria/test_visual_ideas_postgres.py tests/evals/test_visual_ideas_evals.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
       "paths": [
+        "src/apps/api/app/agents/visual_ideas.py",
         "src/apps/api/app/kria/visual_chat.py",
+        "src/apps/api/app/services/visual_ideas.py",
+        "src/apps/api/prompts/visual_ideas.txt",
+        "src/apps/api/tests/evals/test_visual_ideas_evals.py",
+        "src/apps/api/tests/kria/test_visual_ideas_postgres.py",
         "src/apps/api/app/routes/visual_asks.py",
         "src/apps/api/app/services/visual_asks.py",
         "src/apps/api/app/services/clip_inputs.py",

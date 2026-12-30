@@ -8834,6 +8834,14 @@ enum EditorOpenIntent { case warm, open }
         textBlockRect(id: id).map(NativeTextBlockGeometry.placements(of:)) ?? []
     }
 
+    /// The block the edit draws for a title now, in canvas fractions and before it is turned. Nil for text drawn by another
+    /// layout than a plain title's: handwriting, which is not fitted to its room, and captions.
+    func drawnTitleBlock(id: String) -> CGRect? {
+        guard let element = textElement(id: id), !element.isCaption,
+              element.raw["effect"]?.stringValue != "handwriting" || element.raw["animation_phases"]?.objectValue != nil else { return nil }
+        return sourceCompiler?.textBlockRect(for: element, in: document) ?? textBlockRect(id: id)
+    }
+
     private func textBlockRect(id: String) -> CGRect? {
         guard let element = textElement(id: id) else { return nil }
         if textMeasurer == nil, let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) {

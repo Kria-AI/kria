@@ -124,7 +124,7 @@ from app.routes.plan_items import (
 from app.schemas.creation_formats import CREATION_FORMATS
 from app.schemas.edit_proposal import SNAPSHOT_FALLBACK_TITLE, EditProposal, parse_edit_proposal
 from app.schemas.slide_post import parse_slide_post, sticker_asset_ids
-from app.services import cutaways, intro_ideas, transition_ideas
+from app.services import cutaways, intro_ideas, transition_ideas, visual_asks, visual_ideas
 from app.services.creation_thread_titles import (
     matches_conversation_revision,
     prepare_message_title,
@@ -3894,6 +3894,8 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop(cutaways.IDEAS_STATE_KEY, None)
     public_state.pop(transition_ideas.STATE_KEY, None)
     public_state.pop(intro_ideas.STATE_KEY, None)
+    public_state.pop(visual_asks.STATE_KEY, None)
+    public_state.pop(visual_ideas.STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -5023,6 +5025,8 @@ async def list_threads(
                         cutaways.IDEAS_STATE_KEY,
                         transition_ideas.STATE_KEY,
                         intro_ideas.STATE_KEY,
+                        visual_asks.STATE_KEY,
+                        visual_ideas.STATE_KEY,
                     }
                 },
                 content_plan_id=str(row.content_plan_id) if row.content_plan_id else None,
