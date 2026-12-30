@@ -1,0 +1,94 @@
+# One-off trace for KRI-1846: why the swipe right after a swallowed jump ended at 220 on iOS 27.2 (run 52706100594). Lives only on the throwaway branch
+# probe/kri-1846-ios27-trace and is deleted with it. PR CI and the local simulators run iOS 26, and the net reads how
+# UIKit draws the chat's rows. The app is stamped as built with the iOS 26.2 SDK (what TestFlight ships).
+# Every chat, clip and photo in it is made up by the test fixtures; no user data is read, logged or uploaded.
+name: KRI-1846 iOS 27.2 swipe trace (one-off)
+
+on:
+  push:
+    branches: [probe/kri-1846-ios27-trace]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-kri-1846-ios27-trace
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Select Xcode 27.2 and make the simulator
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
+          UDID="$(xcrun simctl create 'KRI-1846' 'iPhone 14' $RUNTIME || xcrun simctl create 'KRI-1846' 'iPhone 17' $RUNTIME)"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl list devices | grep "$UDID"
+          xcrun simctl boot "$UDID"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/proof"
+          # The head's own two files with print lines added (and two tests that only print). No behaviour is changed.
+          cp .github/probe-kri-1846/trace/ChatConversationScroll.swift src/apps/ios/Kria/Features/
+          cp .github/probe-kri-1846/trace/ChatSafetyNetTests.swift src/apps/ios/Tests/KriaTests/
+          git diff --stat
+          bash scripts/ios/generate-project.sh
+          (cd src/apps/ios && xcodebuild -project Kria.xcodeproj -scheme Kria -skipPackagePluginValidation \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO \
+            -destination "platform=iOS Simulator,id=$UDID" build-for-testing) > "$RUNNER_TEMP/proof/build.log" 2>&1 \
+            || { grep -E "error:" "$RUNNER_TEMP/proof/build.log" | head -40; tail -40 "$RUNNER_TEMP/proof/build.log"; exit 1; }
+          tail -3 "$RUNNER_TEMP/proof/build.log"
+
+      - name: Run the safety net's tests
+        run: |
+          set -uo pipefail
+          OUT="$RUNNER_TEMP/proof"
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Kria.app"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun vtool -set-build-version iossim 18.0 26.2 -replace -output "$RUNNER_TEMP/kria-stamped" "$APP/Kria"
+          cp "$RUNNER_TEMP/kria-stamped" "$APP/Kria"; chmod +x "$APP/Kria"; codesign -s - -f "$APP/Kria"
+          xcrun vtool -show-build "$APP/Kria" | grep -E "sdk|minos"
+          failed=0
+          check() { # label, test filters...
+            local label="$1" status=0; shift
+            local only=(); for t in "$@"; do only+=("-only-testing:$t"); done
+            (cd src/apps/ios && TEST_RUNNER_KRIA_PERF_COUNTERS=1 xcodebuild -project Kria.xcodeproj -scheme Kria \
+              -skipPackagePluginValidation -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO \
+              -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO -testLanguage en -testRegion US \
+              "${only[@]}" -resultBundlePath "$OUT/$label.xcresult" test-without-building) > "$OUT/$label.log" 2>&1 || status=$?
+            echo "## $label (exit $status)"; echo '```'
+            grep -E "Test Case .*(passed|failed)|error:|one look at|Executed [0-9]+ test" "$OUT/$label.log" | cut -c1-500 | head -90
+            echo '```'
+            xcrun xcresulttool export attachments --path "$OUT/$label.xcresult" --output-path "$OUT/frames-$label" >/dev/null 2>&1 || true
+            [ "$status" -eq 0 ] || failed=1
+          }
+          {
+            check same-timing KriaTests/ChatSafetyNetTests/testDIAGSameTimingManyTimes
+            check many-moments KriaTests/ChatSafetyNetTests/testDIAGManyMoments
+            echo '```'; cat "$OUT/same-timing.log" "$OUT/many-moments.log" | grep -E "^(DIAG|TRACE)" | cut -c1-260; echo '```'
+          } > "$RUNNER_TEMP/summary.md" 2>&1
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/summary.md"
+          exit "$failed"
+
+      - name: Upload logs and frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kri-1846-ios27-trace
+          path: |
+            ${{ runner.temp }}/proof/*.log
+          retention-days: 14
+          if-no-files-found: warn
