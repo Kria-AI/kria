@@ -1,7 +1,7 @@
 """Kria's own ideas for the pictures of a Montage, through the routes the phone calls.
 
 The model that looks and the one that makes clips are fake; the rest is real. The failures are rows
-I1 to I9 of docs/pipelines/visual-asks.md, written before the code.
+I1 to I11 of docs/pipelines/visual-asks.md, written before the code.
 """
 
 from __future__ import annotations
@@ -16,12 +16,14 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from app import storage
 from app.agents import _openai_vision as vision
 from app.agents._runtime import TransientError
 from app.config import settings
 from app.database import sync_session
-from app.models import CreationThread
-from app.services import visual_ideas
+from app.models import CreationThread, PlanItemAsset
+from app.pipeline import boundary_pictures
+from app.services import scene_clips, visual_ideas
 from tests.fixtures import transition_clips as drawn
 from tests.kria.test_illustrated_intro_postgres import (  # noqa: F401 - fixtures
     footage,
@@ -277,3 +279,74 @@ def test_i9_picking_an_idea_twice_is_one_ask(world):
     assert ok(pick(world, whale)) == ok(pick(world, whale))
     assert len(state(world)["visual_asks"]) == 1
     assert [idea["asked"] for idea in ok(look(world))["ideas"]] == [True, False]
+
+
+def with_preview(world: Any, preview: bytes | None) -> str:
+    """A photo with the small JPEG the upload made of it. The path of the photo itself."""
+    photo = with_photo(world, drawn.heic("lamp"))
+    with sync_session() as db:
+        asset = db.get(PlanItemAsset, uuid.UUID(photo))
+        asset.preview_gcs_path = f"{asset.gcs_path}.preview.jpg"
+        asset.preview_gcs_generation = "123"
+        db.commit()
+        if preview:
+            world.photos[asset.preview_gcs_path] = preview
+        return asset.gcs_path
+
+
+def fetched(monkeypatch) -> list[str]:  # noqa: ANN001
+    paths: list[str] = []
+    fetch = storage.download_generation_to_file
+    monkeypatch.setattr(
+        storage,
+        "download_generation_to_file",
+        lambda path, *args, **kw: paths.append(path) or fetch(path, *args, **kw),
+    )
+    return paths
+
+
+def small(kind: str) -> bytes:
+    out = io.BytesIO()
+    Image.fromarray(drawn.scene(kind, (270, 480))).save(out, format="JPEG", quality=85)
+    return out.getvalue()
+
+
+def test_i10_looking_reads_small_copies_and_never_decodes_a_whole_clip(world, monkeypatch):
+    """LASK vlog, 30 December: a second look a few minutes later took 100 seconds."""
+    original = with_preview(world, small("lamp"))
+    paths = fetched(monkeypatch)
+
+    def whole(*_a: Any, **_kw: Any) -> None:
+        raise AssertionError("a look decoded a whole clip")
+
+    monkeypatch.setattr(boundary_pictures, "_probe", whole)
+    ok(look(world))
+    assert original not in paths and f"{original}.preview.jpg" in paths
+    lamp = np.asarray(Image.fromarray(drawn.scene("lamp", drawn.PORTRAIT)).resize((432, 768)))
+    assert np.abs(world.looker.tiles()[1].astype(int) - lamp).mean() < 8
+
+
+def test_i10_a_photo_whose_small_copy_is_gone_is_opened_itself(world, monkeypatch):
+    original = with_preview(world, None)
+    paths = fetched(monkeypatch)
+    ok(look(world))
+    assert original in paths and len(world.looker.tiles()) == 3
+
+
+def test_i10_a_quick_read_shows_the_same_frames(tmp_path, footage):  # noqa: F811
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(footage)
+    seconds = [9.9, 1.0, 1.1, 4.0, 9.97, 0.0]
+    quick = boundary_pictures.glance(clip, seconds)
+    exact = boundary_pictures.read_frames(clip, seconds)
+    for one, other in zip(quick, exact, strict=True):
+        assert one.shape == other.shape
+        assert abs(float(one.mean()) - float(other.mean())) < 1.5  # two frames of the footage
+    assert boundary_pictures.glance(clip, [10.2])[0].shape == exact[0].shape
+
+
+def test_i11_a_scene_kria_made_gets_no_idea(world, monkeypatch):
+    monkeypatch.setattr(scene_clips, "scene_sources", lambda _variant: {"clip-0": 4.0})
+    world.looker.answer = []
+    ok(look(world))
+    assert len(world.looker.shots()) == 2

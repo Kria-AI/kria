@@ -53,7 +53,7 @@ from app.kria.text_trim import trim_at_word
 from app.models import CreationThread
 from app.pipeline import boundary_pictures
 from app.services import illustrated_intro as intro
-from app.services import transitions, visual_asks
+from app.services import scene_clips, transitions, visual_asks
 from app.services.bounded_media_review import MediaReviewRequest, invoke_bounded_media_review
 from app.services.intro_ideas import _about
 from app.services.scene_placement import Editable
@@ -121,8 +121,11 @@ def _video(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> _Video:
     edit = visual_asks._open(db, owner_id, item_id, lock=False)
     base = visual_asks._opened(db, edit)
     plan = edit.job.assembly_plan or {}
+    made = scene_clips.scene_sources(base.projected)  # scenes and clips Kria made
     shots = []
     for row in _variant_slots(base.projected, edit.job):
+        if str(row.get("media_id")) in made:
+            continue
         slot_id, can, place = str(row.get("slot_id")), [], None
         for kind in ("change_clip", "new_clip"):
             try:
@@ -227,7 +230,7 @@ def _seen(video: _Video, shots: list[_Shot]) -> tuple[list[_Shot], list[Any]]:
     files = {shot.seat.media_id: shot.file for shot in shots}
     opened, drawn = [], []
     with tempfile.TemporaryDirectory(prefix="visual-ideas-") as folder:
-        studio = transitions._Studio(files, Path(folder), video.language)
+        studio = transitions._Studio(files, Path(folder), video.language, looking=True)
         studio.fetch(files)
         for shot in shots:
             try:

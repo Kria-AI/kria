@@ -166,6 +166,8 @@ class _File:
     photo: bool
     proxy_of: tuple[int, int] | None = None
     """The upright size of the clip on her phone, when this is only its small analysis copy."""
+    preview: tuple[str, str] | None = None
+    """A photo's small upright JPEG and its generation. Good for looking, not for a paid frame."""
 
 
 def _files(db: Session, edit: _Edit, anchors: Iterable[Anchor]) -> dict[str, _File]:
@@ -202,14 +204,30 @@ def _file(db: Session, item: PlanItem, plan: Mapping[str, Any], media_id: str) -
             if row.get("media_id") == media_id:
                 visual = PhoneVisualBinding.model_validate(row)
                 photo = visual.kind == "image"
-                return _File(visual.gcs_path, visual.generation, visual.sha256, photo)
+                asset = db.get(PlanItemAsset, uuid.UUID(media_id)) if photo else None
+                small = _preview(asset, visual.gcs_path, visual.generation)
+                return _File(
+                    visual.gcs_path, visual.generation, visual.sha256, photo, preview=small
+                )
         asset = db.get(PlanItemAsset, uuid.UUID(media_id))
     except (ValueError, ValidationError, KeyError):
         return None
     if asset is None or asset.plan_item_id != item.id or not asset.content_hash:
         return None
     generation = str(asset.gcs_generation) if asset.gcs_generation else None
-    return _File(asset.gcs_path, generation, asset.content_hash, asset.kind == "image")
+    photo = asset.kind == "image"
+    small = _preview(asset, asset.gcs_path, generation) if photo else None
+    return _File(asset.gcs_path, generation, asset.content_hash, photo, preview=small)
+
+
+def _preview(
+    asset: PlanItemAsset | None, path: str, generation: str | None
+) -> tuple[str, str] | None:
+    """What `pool_asset_preview` made of these very bytes."""
+    if asset is None or (asset.gcs_path, str(asset.gcs_generation)) != (path, generation):
+        return None
+    made = asset.preview_gcs_path, asset.preview_gcs_generation
+    return made if all(made) else None
 
 
 def _footage(bound: PhoneSourceBinding) -> _File:
@@ -224,10 +242,21 @@ def _footage(bound: PhoneSourceBinding) -> _File:
 
 
 class _Studio:
-    """Draws frames of the edit. It holds no database connection: a download can be slow."""
+    """Draws frames of the edit. It holds no database connection: a download can be slow.
 
-    def __init__(self, files: dict[str, _File], folder: Path, language: str | None) -> None:
+    ``looking``: only a model sees the pictures, so small copies and quick reads do. The live
+    server has one shared processor, which is slowed down after a few seconds of full work."""
+
+    def __init__(
+        self,
+        files: dict[str, _File],
+        folder: Path,
+        language: str | None,
+        *,
+        looking: bool = False,
+    ) -> None:
         self.files, self.folder, self.language = files, folder, language
+        self.looking = looking
         self._local: dict[str, Path | Exception] = {}
 
     def fetch(self, media_ids: Iterable[str]) -> None:
@@ -237,6 +266,13 @@ class _Studio:
 
         def one(media_id: str, local: Path) -> Path | Exception:
             file = self.files[media_id]
+            if self.looking and file.preview:
+                path, generation = file.preview
+                try:
+                    storage.download_generation_to_file(path, str(local), generation=generation)
+                    return local
+                except Exception:  # noqa: BLE001 - the photo itself still does
+                    log.warning("transition.preview_unavailable", media_id=media_id, exc_info=True)
             try:
                 storage.download_generation_to_file(
                     file.path, str(local), generation=file.generation
@@ -273,7 +309,8 @@ class _Studio:
                 raise local
             if file.photo:
                 return [boundary_pictures.read_photo(local)] * len(seconds)
-            frames = boundary_pictures.read_frames(local, seconds)
+            take = boundary_pictures.glance if self.looking else boundary_pictures.read_frames
+            frames = take(local, seconds)
         except (FileNotFoundError, NotFound) as exc:
             raise self._unavailable("source_missing", media_id, exc) from None
         except (

@@ -354,7 +354,7 @@ def _look(
     )
     db.rollback()
     with tempfile.TemporaryDirectory(prefix="transition-") as folder:
-        studio = transitions._Studio(files, Path(folder), language)
+        studio = transitions._Studio(files, Path(folder), language, looking=True)
         shots, frames = _worth_a_look(studio, shots)  # raises only when no cut is left
     pictures = [_side_by_side(*pair) for pair in frames]
     reply = _ask(

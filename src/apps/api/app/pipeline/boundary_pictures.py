@@ -9,6 +9,7 @@ not rebuilt here exactly is refused, because a take made from another picture ju
 
 from __future__ import annotations
 
+import json
 import math
 import subprocess
 from collections.abc import Iterable, Mapping
@@ -30,6 +31,7 @@ from app.services.reference_frames import (
 )
 
 _TIMEOUT_S = 90
+_TOGETHER_S = 0.5  # frames this near come from one read
 SHORT_SIDE = 720  # what the provider returns
 
 
@@ -68,6 +70,64 @@ def read_frames(path: Path, seconds: Iterable[float]) -> list[np.ndarray]:
         raise ReferenceFrameError("the frames could not be decoded")
     frames = np.frombuffer(made.stdout, np.uint8).reshape(len(indexes), height, width, 3)
     return [frames[indexes.index(index)] for index in wanted]
+
+
+def glance(path: Path, seconds: Iterable[float]) -> list[np.ndarray]:
+    """`read_frames` for looking only: it seeks instead of decoding the whole file, so a picture
+    can be one frame off. Never use it for a frame that is paid for."""
+    wanted = list(seconds)
+    rate, hdr = _stream(path)
+    shots: list[list[float]] = []
+    for at in sorted(set(wanted)):
+        if shots and at - shots[-1][0] <= _TOGETHER_S:
+            shots[-1].append(at)
+        else:
+            shots.append([at])
+    found: dict[float, np.ndarray] = {}
+    for shot in shots:
+        frames = _from(path, shot[0], round((shot[-1] - shot[0]) * rate) + 1, hdr)
+        for at in shot:
+            found[at] = frames[min(round((at - shot[0]) * rate), len(frames) - 1)]
+    return [found[at] for at in wanted]
+
+
+def _stream(path: Path) -> tuple[float, bool]:
+    """Frames a second, and whether the picture is HDR."""
+    command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json"]
+    command += ["-show_entries", "stream=avg_frame_rate,color_transfer", str(path)]
+    made = subprocess.run(command, capture_output=True, timeout=_TIMEOUT_S, check=False)
+    streams = json.loads(made.stdout or b"{}").get("streams") if made.returncode == 0 else None
+    if not streams:
+        raise ReferenceFrameError("the source has no video stream")
+    over, _, under = str(streams[0].get("avg_frame_rate") or "").partition("/")
+    rate = float(over) / float(under) if over.isdigit() and under.strip("0").isdigit() else 0.0
+    return rate or 30.0, str(streams[0].get("color_transfer")).lower() in _HDR_TRANSFERS
+
+
+def _from(path: Path, start_s: float, count: int, hdr: bool) -> list[np.ndarray]:
+    """``count`` upright frames from ``start_s``, or the last ones when the file ends there."""
+    for back_s in (0.0, 0.5):
+        command = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start_s - back_s):.4f}"]
+        command += ["-i", str(path), "-map", "0:v:0", "-frames:v", str(count if not back_s else 60)]
+        command += ["-vf", f"{_HDR_TO_SDR},format=rgb24" if hdr else "format=rgb24"]
+        command += ["-fps_mode", "passthrough", "-f", "image2pipe", "-c:v", "ppm", "pipe:1"]
+        made = subprocess.run(command, capture_output=True, timeout=_TIMEOUT_S, check=False)
+        if made.returncode != 0:
+            break
+        if frames := _ppm(made.stdout):
+            return frames if not back_s else frames[-1:]
+    raise ReferenceFrameError("the frames could not be decoded")
+
+
+def _ppm(content: bytes) -> list[np.ndarray]:
+    found, at = [], 0
+    while at < len(content):
+        _, size, _, _ = content[at : at + 40].split(b"\n", 3)
+        width, height = map(int, size.split())
+        start = content.index(b"\n255\n", at) + 5
+        at = start + width * height * 3
+        found.append(np.frombuffer(content[start:at], np.uint8).reshape(height, width, 3))
+    return found
 
 
 def photo_size(path: Path) -> tuple[int, int]:
