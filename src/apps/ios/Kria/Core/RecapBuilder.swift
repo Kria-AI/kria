@@ -1102,8 +1102,28 @@ enum RecapBuilder {
     private struct Light {
         var top = 0.0, bottom = 0.0, topNoise = 0.0, bottomNoise = 0.0
     }
-    private static func light(_ item: Moment) -> Light {
-        guard let frame = image(item.asset, edge:224) else { return Light() }
+    // The layout pass needs geometry and occasional small previews. Keep
+    // PhotoKit lookup lazy and separate from arranging panels and titles.
+    struct LayoutShot {
+        let aspect: Double
+        let video: Bool
+        let signals: RecapPortrait
+        let thumbnail: (CGFloat) -> UIImage?
+        var wide: Bool { aspect > 1 }
+    }
+
+    struct LayoutScene {
+        let month: Int
+        let quick: Bool
+        let items: [LayoutShot]
+        var title: String?
+        var sport = false
+        var intro = false
+        var layout: String?
+    }
+
+    private static func light(_ item: LayoutShot) -> Light {
+        guard let frame = item.thumbnail(224) else { return Light() }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let rect = CGRect(x:0,y:0,width:32,height:48)
@@ -1128,11 +1148,11 @@ enum RecapBuilder {
     }
 
     /// Use a fixed crop. Framing is chosen once and never animates on a still.
-    private static func crop(_ item: Moment, ratio: Double) -> JSONValue {
-        let aspect = Double(item.asset.pixelWidth)/Double(max(1,item.asset.pixelHeight))
+    private static func crop(_ item: LayoutShot, ratio: Double) -> JSONValue {
+        let aspect = item.aspect
         let width = min(1,ratio/aspect), height = min(1,aspect/ratio)
         var x = (1-width)/2, y = (1-height)*0.37
-        if (width < 0.96 || height < 0.96), let original = image(item.asset,edge:288) {
+        if (width < 0.96 || height < 0.96), let original = item.thumbnail(288) {
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
             let scale = min(1, 320/max(original.size.width,original.size.height))
@@ -1217,6 +1237,20 @@ enum RecapBuilder {
     }
 
     static func timeline(year: Int, scenes: [Scene], media: [Int: MediaAsset], peaks: [Int: Double], middle: Bool = false) -> EditorDocument {
+        let layout = scenes.map { scene in
+            let shots = scene.items.map { item in
+                LayoutShot(aspect: item.aspect, video: item.video, signals: item.signals) { [asset = item.asset] edge in
+                    image(asset, edge: edge)
+                }
+            }
+            return LayoutScene(month: scene.month, quick: scene.quick, items: shots, title: scene.title,
+                               sport: scene.sport, intro: scene.intro, layout: scene.layout)
+        }
+        return layoutTimeline(year: year, scenes: layout, media: media, peaks: peaks, middle: middle)
+    }
+
+    static func layoutTimeline(year: Int, scenes: [LayoutScene], media: [Int: MediaAsset],
+                               peaks: [Int: Double], middle: Bool = false) -> EditorDocument {
         var doc = EditorDocument()
         var cursor = 0.0, index = 0
         var seen = Set<Int>()
@@ -1272,11 +1306,11 @@ enum RecapBuilder {
         }
         // The compositor starts from cover. Scale back to contain, using the
         // actual panel geometry, for both movie frames and still images.
-        func fit(_ cut: inout EditorTimelineSlot, item: Moment, ratio: Double, scale: Double = 1) {
+        func fit(_ cut: inout EditorTimelineSlot, item: LayoutShot, ratio: Double, scale: Double = 1) {
             let contain = min(item.aspect / ratio, ratio / item.aspect)
             cut.raw["media_transform"] = .object(["scale":.number(scale * contain)])
         }
-        func solo(_ i: Int, duration: Double, item: Moment) -> EditorTimelineSlot {
+        func solo(_ i: Int, duration: Double, item: LayoutShot) -> EditorTimelineSlot {
             var cut = slot(i,duration)
             if !item.video {
                 let id = UUID().uuidString
@@ -1298,13 +1332,13 @@ enum RecapBuilder {
         // Every scene keeps one time budget and title, even when several
         // exposures share the screen or the material needs individual cuts.
         struct Beat {
-            let scene: Scene
+            let scene: LayoutScene
             let ids: [Int]
             let base: Int
             let frames: Int
             var prints: SplitScreenPresentation? = nil
         }
-        func beats(_ scene: Scene, ids: [Int], base: Int) -> [Beat] {
+        func beats(_ scene: LayoutScene, ids: [Int], base: Int) -> [Beat] {
             let whole = Beat(scene:scene, ids:ids, base:base, frames:budget)
             guard !scene.quick, ids.count <= 4 else { return [whole] }
             guard ids.count > 1 else { return [whole] }

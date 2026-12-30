@@ -2,6 +2,7 @@ import AVFoundation
 import Photos
 #if targetEnvironment(simulator)
 import XCTest
+import UIKit
 import KriaMediaEngine
 @testable import Kria
 
@@ -270,26 +271,29 @@ final class YearRecapJourneyTests: XCTestCase {
     }
 
     func testTitleBandsUseTheActualPanelGeometry() throws {
-        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Kria Recap QA",
-              PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
-            throw XCTSkip("Requires the dedicated seeded recap simulator")
+        // Exercise both orientations on every simulator, without granting Photos access.
+        func still(_ width: Int, _ height: Int) -> RecapBuilder.LayoutShot {
+            let size = CGSize(width: width, height: height)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                UIColor.systemBlue.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+            return .init(aspect: Double(width) / Double(height), video: false, signals: .init()) { _ in image }
         }
-        let assets = PHAsset.fetchAssets(with: .image, options: nil)
-        let shots = (0..<assets.count).map { i in
-            RecapBuilder.Moment(asset:assets.object(at:i),date:Date(),score:1,hash:UInt64(i))
-        }
-        let wide = try XCTUnwrap(shots.first(where: { $0.wide }))
-        let portrait = try XCTUnwrap(shots.first(where: { !$0.wide }))
+        let wide = still(320, 180)
+        let portrait = still(180, 320)
         for still in [portrait,wide] {
-            let doc = RecapBuilder.timeline(year:2026, scenes:[.init(month:4, quick:false, items:[still], title:"Matinée")],
+            let doc = RecapBuilder.layoutTimeline(year:2026, scenes:[.init(month:4, quick:false, items:[still], title:"Matinée")],
                 media:[0:MediaAsset(id:"still",relativePath:"test.jpg")], peaks:[:])
             XCTAssertEqual(doc.splitScreenSections.first?.presentation, .singlePrint)
             XCTAssertNil(doc.clips.first?.raw["source_crop"])
         }
         for group in [[wide, portrait, portrait], [portrait, portrait, wide], [wide, wide, wide], [wide,wide]] {
-            let scene = RecapBuilder.Scene(month:5,quick:false,items:group,title:"Spring Commencement")
+            let scene = RecapBuilder.LayoutScene(month:5,quick:false,items:group,title:"Spring Commencement")
             let media = Dictionary(uniqueKeysWithValues: group.indices.map { ($0, MediaAsset(id:String($0),relativePath:"test.jpg")) })
-            let doc = RecapBuilder.timeline(year:2026, scenes:[scene], media:media, peaks:[:])
+            let doc = RecapBuilder.layoutTimeline(year:2026, scenes:[scene], media:media, peaks:[:])
             let section = try XCTUnwrap(doc.splitScreenSections.first)
             let title = try XCTUnwrap(doc.textElements.last)
             let y = try XCTUnwrap(title.raw["y_frac"]?.numberValue)
