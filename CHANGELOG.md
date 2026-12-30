@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.11.0] - 2026-12-30
+
+### Changed
+- chore(research): consolidate December weekly TikTok artifact refreshes (KRI-1366) (#2950) <!-- release-pr: 2950 -->
+
 ## [0.93.10.0] - 2026-12-30
 
 ### Changed
