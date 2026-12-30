@@ -832,6 +832,10 @@ class Settings(BaseSettings):
     # Apply: fly secret + restart api and worker.
     visual_asks_enabled: bool = False
     visual_asks_user_ids: list[str] = []
+    # Kria looks at every finished picture change before the creator sees it, and makes a bad one
+    # once more, which fal charges again (`services/visual_checks.py`). Off = shown as fal made it.
+    # The look is paid from AI_OPENAI_TRANSITION_IDEAS_BUDGET_USD; at 0 nobody looks.
+    visual_checks_enabled: bool = True
     # KRI-1817: a generated moment is saved as a group of separately editable layers
     # (`services/effect_groups.py`, docs/pipelines/video-groups.md). Per-account JSON list of ids,
     # ["*"] admits every account. Off = no group is made or changed; groups already in an edit stay

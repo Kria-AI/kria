@@ -52,7 +52,7 @@ from app.models import (
 from app.pipeline.canvas import LANDSCAPE, PORTRAIT
 from app.pipeline.generated_clip import UnusableClip, check_provider_clip, make_phone_copy
 from app.pipeline.scene_doc import SCENE_FPS
-from app.services import fal_transport, transition_checks
+from app.services import fal_transport, transition_checks, visual_checks
 from app.services.ai_cost_control import (
     PaidCallRequest,
     close_paid_call,
@@ -921,7 +921,10 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
     canvas = _CANVASES[operation.request_metadata["payload"]["aspect_ratio"]]
     make_phone_copy(original, copy, canvas, **({"frames": frames} if frames else {}))
     video = inspect_full_screen_video(copy, canvas)
-    looked_at = transition_checks.inspection(operation, original, copy)
+    looked_at = {
+        **transition_checks.inspection(operation, original, copy),
+        **visual_checks.look(operation, copy),
+    }
     copy_path = scene_video_path(owner_id, item_id, operation.id, video.sha256)
     original_path = f"{_folder(operation)}original-{operation.original_sha256}.mp4"
     store_verified_video(original, original_path, sha256=operation.original_sha256)
@@ -944,6 +947,8 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
         transition(operation, "ready")
         asset_id = operation.asset_id
         db.commit()
+        if visual_checks.remake_is_due(operation):
+            visual_checks.enqueue_remake(operation)
     enqueue_poster(asset_id)
     return True
 
