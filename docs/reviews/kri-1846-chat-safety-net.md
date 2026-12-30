@@ -151,23 +151,23 @@ change's list and 8 on main's, the rows moved by the length of the swipe (899 to
 chat's height anew in some of them.
 
 **Room for the new screen tests in CI.** This change adds 19 screen tests to the creation group, #2696 added two and #2958
-three. Together the slowest of a PR's three Macs would need 9,171 s in the worst case, and its job ends at 9,000 s
+three. Together the slowest of a PR's three Macs would need 9,237 s in the worst case, and its job ends at 9,000 s
 (`test_pr_ui_legs_finish_inside_their_job`). No test was dropped and no limit was raised:
 
 - 12 tests of the Account screen's text settings ran with creation as the only exceptions in `ui-test-groups.json`. They now
   run with `projects`, like the rest of `AccountPrivacyUITests` and the screens that open them. `TextPreferencesView.swift`
   moved with them. No creation test opens that view and it uses no type of a creation file, and before this a change to the
   Account screen did not run its own 12 tests.
-- Four tests got the time measured on GitHub's Macs. One is slower than assumed (120 s), three are faster. 24 of this change's
-  own tests got theirs from run 52669432889, 79 s more together than first estimated.
+- 24 of this change's own tests got the time measured on GitHub's Mac (run 52669432889), 79 s more together than first
+  estimated. The times of main's tests are main's own, measured anew in #2986.
 
-| Group on a PR, with #2696 and #2958 | Tests | Macs | Worst case, of 9,000 s |
+| Group on a PR, with #2696, #2958 and #2986 | Tests | Macs | Worst case, of 9,000 s |
 |---|---|---|---|
-| `smoke,creation` | 509 to 497 | 3 | 9,171 to 8,895 s |
-| `smoke,projects` | 33 to 45 | the unit leg's | 6,382 to 7,243 s |
-| `smoke,editor` | 319, the same | 3 | 6,426 s |
+| `smoke,creation` | 509 to 497 | 3 | 9,237 to 8,951 s |
+| `smoke,projects` | 33 to 45 | the unit leg's | 6,403 to 7,294 s |
+| `smoke,editor` | 319, the same | 3 | 6,527 s |
 
-All 787 screen tests are still in a group. Creation has room for about four minutes more of recorded time, so it is still the
+All 787 screen tests are still in a group. Creation has room for about two minutes more of recorded time, so it is still the
 group to watch (KRI-1943).
 
 Not run on a real iPhone at the time of writing. The pull request says what was added later.
