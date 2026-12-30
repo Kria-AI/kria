@@ -1,0 +1,23 @@
+{
+  "agent": "nova.compose.intro_ideas",
+  "prompt_version": "ii-d6bbf3dbc19a",
+  "input": {
+    "language": "en",
+    "pictures": [
+      "p0",
+      "p1",
+      "p2"
+    ],
+    "about": [
+      "Two days in Lisbon"
+    ],
+    "wish": "",
+    "earlier": []
+  },
+  "raw_text": "{\"schema_version\": 1, \"ideas\": [{\"picture_id\": \"p1\", \"name\": \"Gelato into ink street\", \"line\": \"The gelato melts into a drawn street.\", \"prompt\": \"The camera dives into the pink gelato in the held cup, live action in bright daylight. Its melting swirl covers t",
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "HAND-WRITTEN answer, not recorded model output. The answer stops in the middle."
+  },
+  "prompt_sha": "185fc6b6b54d575c"
+}

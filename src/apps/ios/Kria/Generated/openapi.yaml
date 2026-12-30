@@ -2135,6 +2135,11 @@
             "title": "Protected Region Marks",
             "type": "boolean"
           },
+          "recap_chat": {
+            "default": false,
+            "title": "Recap Chat",
+            "type": "boolean"
+          },
           "request_outcome_context": {
             "default": false,
             "title": "Request Outcome Context",
@@ -11075,6 +11080,137 @@
         "title": "QuestionnaireBody",
         "type": "object"
       },
+      "RecapContext": {
+        "additionalProperties": false,
+        "description": "An opaque, device-local document reference. No Photos identifiers.",
+        "properties": {
+          "draft": {
+            "default": null,
+            "format": "uuid",
+            "nullable": true,
+            "title": "Draft",
+            "type": "string"
+          },
+          "revision": {
+            "default": null,
+            "exclusiveMinimum": true,
+            "maximum": 253402300799999,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "year": {
+            "maximum": 9999,
+            "minimum": 1900,
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year"
+        ],
+        "title": "RecapContext",
+        "type": "object"
+      },
+      "RecapEventMatch": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "stadium",
+              "football",
+              "baseball",
+              "Live music",
+              "road race",
+              "Street festival",
+              "Market",
+              "Concert"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "link": {
+            "default": null,
+            "nullable": true,
+            "title": "Link",
+            "type": "string"
+          },
+          "place": {
+            "maxLength": 150,
+            "minLength": 3,
+            "title": "Place",
+            "type": "string"
+          },
+          "site": {
+            "default": null,
+            "nullable": true,
+            "title": "Site",
+            "type": "string"
+          },
+          "time": {
+            "default": null,
+            "nullable": true,
+            "title": "Time",
+            "type": "string"
+          },
+          "title": {
+            "default": null,
+            "nullable": true,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "day",
+          "kind"
+        ],
+        "title": "RecapEventMatch",
+        "type": "object"
+      },
+      "RecapEventQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "stadium",
+              "football",
+              "baseball",
+              "Live music",
+              "road race",
+              "Street festival",
+              "Market",
+              "Concert"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "place": {
+            "maxLength": 150,
+            "minLength": 3,
+            "title": "Place",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "day",
+          "kind"
+        ],
+        "title": "RecapEventQuery",
+        "type": "object"
+      },
       "RecipeSplitBlank": {
         "additionalProperties": false,
         "description": "A flat-colour block drawn in one panel for one window (protocol 51, `splitBlankPanel`).",
@@ -14616,6 +14752,11 @@
             "default": null,
             "nullable": true
           },
+          "recap": {
+            "$ref": "#/components/schemas/RecapContext",
+            "default": null,
+            "nullable": true
+          },
           "research_selection": {
             "$ref": "#/components/schemas/ResearchSelectionIn",
             "default": null,
@@ -17887,6 +18028,67 @@
           },
           "422": {
             "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "mobileBearer": []
+          }
+        ]
+      }
+    },
+    "/creation-threads/recap-events": {
+      "post": {
+        "operationId": "researchRecapEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecapEventQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecapEventMatch"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "409": {
+            "description": "Revision or identity conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KriaProblemOut"
+                }
+              }
+            },
+            "description": "Web creation is retired"
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KriaProblemOut"
+                }
+              }
+            },
+            "description": "Native client update required"
           }
         },
         "security": [

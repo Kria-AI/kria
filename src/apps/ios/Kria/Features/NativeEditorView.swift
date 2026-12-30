@@ -898,7 +898,8 @@ struct NativeEditorView: View {
         case .visuals:
             NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets,
                               cutaways: cutaways ?? ownCutaways,
-                              openIntro: intro.isOffered ? { changePanel(to: .intro) } : nil) { changePanel(to: nil) }
+                              openIntro: intro.isOffered ? { changePanel(to: .intro) } : nil,
+                              cutEffects: cutEffects, loadCutEffects: loadCutEffects) { changePanel(to: nil) }
                 .task(id: session.visualItemID) { await loadOwnCutaways() }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
@@ -1322,6 +1323,7 @@ struct NativeEditorView: View {
     }
 
     private func loadEditor() async {
+        if session.isLocalRecap { await session.prepareRecapPreview(); return }
         session.isClipCard = { [weak clips = cutaways ?? ownCutaways] card in
             guard let clips else { return false }
             return clips.isClip(card: card)

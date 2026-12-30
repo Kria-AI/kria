@@ -799,12 +799,13 @@ enum EditorOpenIntent { case warm, open }
     /// Keeps what this open read, so the next open of the job plays with no request first. Only a variant and pool of
     /// one generation are kept: a pool read ahead of its variant (a Save still catching up) leaves the older snapshot.
     private func rememberOpenSnapshot(pool: NativeEditorSourcePool) async {
+        let asked = ContinuousClock.now
         guard let api, let owner = api.mediaLibraryOwner, let jobID, let variantKey, let itemID,
               let generation = pool.baseGeneration, !generation.isEmpty, variantBaseline(previewVariant) == generation else { return }
         // `loadForEditorOpen` already asked, and kept the account's folder in step; with the flag off nothing waits here.
         guard diskFirstOpenAnswer else { return }
         guard !previewDependsOnMoreThanItsClips(pool: sourcePool ?? pool) else {
-            await openSnapshots.remove(owner: owner, jobID: jobID)
+            await openSnapshots.remove(owner: owner, jobID: jobID, asked: asked)
             return
         }
         let threadID = threadID, runtimeVersion = conversationRuntimeVersion, variant = previewVariant, carried = diskOpenCapabilities
@@ -814,9 +815,13 @@ enum EditorOpenIntent { case warm, open }
         // A recipe read for another generation (a Save's pool, the recipe from before it) is not this snapshot's.
         if let deviceRender, deviceRender.publishedGeneration != generation { return }
         let capabilities = await api.lastKnownCreationCapabilities() ?? carried
+        // A newer version of this edit was taken over during that wait, and it keeps its own. Another project's edit is
+        // kept apart from this one, so this one is still worth keeping, unless a newer version of it was filed by then:
+        // `asked` tells.
+        guard self.jobID != jobID || variantBaseline(previewVariant) == generation else { return }
         await openSnapshots.save(EditorOpenSnapshot(jobID: jobID, threadID: threadID, planItemID: itemID, variantID: variantKey,
             runtimeVersion: runtimeVersion, variant: variant, sourcePool: pool, capabilities: capabilities,
-            deviceRender: deviceRender), owner: owner)
+            deviceRender: deviceRender), owner: owner, asked: asked)
     }
 
     /// KRI-1680: `work` waits for the open's first frame, so nothing is sent between the creator's tap and the picture.
@@ -1377,6 +1382,7 @@ enum EditorOpenIntent { case warm, open }
     var previewPreparationID: Int? { sourcePreviewState == .preparing ? sourcePreviewSequence : nil }
     #if DEBUG
     private(set) var sourcePreviewBuildCountForTesting = 0
+    var sourcePreviewGenerationForTesting: String? { sourcePreviewGeneration }
     #endif
     /// The last `sourcePreviewSequence` a `rebuildSourcePreview` attempt
     /// actually settled (success or failure) — never a superseded/cancelled
@@ -1714,6 +1720,46 @@ enum EditorOpenIntent { case warm, open }
     private(set) var undoHistoryVersion = 0
     private var redoStack: [EditorDocument] = []
     private var saveHistory: EditorSaveHistory<EditorDocument>?
+    private var recapStore: RecapStore?
+    private var recapDraft: RecapDraft?
+    var isLocalRecap: Bool { recapDraft != nil }
+
+    convenience init(recap: RecapDraft, store: RecapStore, sources: [Int: ResolvedEditorSource]) {
+        // Long mixed-media recaps can crash in AVAssetReader.startReading
+        // when a speculative scrub read overlaps export. Keep exact-frame
+        // seeks and the interactive image generators, without read-ahead.
+        self.init(draft: EditorDraft(projectID: recap.id, clips: [], text: [],
+            captions: CaptionStyle(enabled: false, style: "sentence"), music: nil, revision: 0),
+            readsScrubFramesInOrder: false)
+        recapStore = store
+        recapDraft = recap
+        var value = EditorDocument(snapshot: recap.snapshot)
+        for key in ["timeline", "text_elements", "split_screen", "clips.source_crop", "clips.playback_rate",
+                    "clips.audio", "original_audio", "drawings.add", "drawings.edit", "drawings.delete",
+                    "orientation", "landscape_fit"] {
+            value.capabilities[key] = EditorCapability(editable: true)
+        }
+        document = value
+        cleanDocument = value
+        resolvedSources = sources
+        rendersOnDevice = true
+        refreshDuration()
+    }
+
+    func prepareRecapPreview() async {
+        guard isLocalRecap, !hasSourcePreview else { return }
+        sourcePreviewSequence += 1
+        let ticket = beginPreviewWork()
+        sourcePreviewState = .preparing
+        do {
+            sourceCompiler = try Self.previewCompiler()
+            await rebuildSourcePreview(sequence: sourcePreviewSequence)
+        } catch {
+            abandonPreviewWork(ticket)
+            failSourcePreview(error)
+        }
+    }
+
     private var cleanDocument: EditorDocument
     /// What the live preview was last built from: the server document as it arrived (`raw`) and the clean
     /// document after source hydration (`hydrated`). Hydration rewrites `cleanDocument`, so a reopen can only
@@ -2577,7 +2623,7 @@ enum EditorOpenIntent { case warm, open }
         case .idle, .preparing:
             displayedVideoIsCurrent = false
         }
-        return videoDownloadTarget != nil && displayedVideoIsCurrent
+        return (isLocalRecap || videoDownloadTarget != nil) && displayedVideoIsCurrent
             && !hasUnsavedChanges && !isSaving && pendingPreviewGeneration == nil
     }
 
@@ -2703,6 +2749,10 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func videoDownloadRoute(deviceLocalFile: URL?) throws -> NativeEditorVideoDownloadRoute {
+        if isLocalRecap {
+            guard canDownloadCurrentVideo else { throw NativeEditorVideoDownloadError.unavailable }
+            return .sourcePreview
+        }
         guard !isShowingPreviousPreview else { throw NativeEditorVideoDownloadError.unavailable }
         if !exportBranding.watermark {
             guard rendersOnDevice, !hasUnsavedChanges, !isSaving, chatStagedDocument == nil,
@@ -5871,9 +5921,10 @@ enum EditorOpenIntent { case warm, open }
     /// KRI-1678: whether a Save's rebase may keep the preview that is playing. `saved` is the source pool read after
     /// the Save; nil asks only whether keeping is possible at all. Keeping needs the live preview on screen, an edit whose
     /// preview the rebuild would not re-hydrate from the variant (base video, talking, narrated timing) or re-read
-    /// generation-owned audio for (narration, the creator's song), and clips that are the same content.
+    /// generation-owned audio for (narration, the creator's song), and media that is the same content. A card that could
+    /// not be read is tried again by the rebuild only.
     private func saveRebaseKeepsPreview(saved: NativeEditorSourcePool?) -> Bool {
-        guard keepsPreviewOnSave, sourcePreviewState == .ready, let preview = sourcePreview,
+        guard keepsPreviewOnSave, sourcePreviewState == .ready, previewSkippedMediaCount == 0, let preview = sourcePreview,
               player?.currentItem === preview.preview.playerItem, resolvedSources != nil, sourceCompiler != nil,
               let built = sourcePool, !previewDependsOnMoreThanItsClips(pool: built) else { return false }
         return saved.map(built.playsSameContent(as:)) ?? true
@@ -5891,7 +5942,7 @@ enum EditorOpenIntent { case warm, open }
             || resolvedAudio["narration"] != nil || resolvedAudio[NativeEditorRenderCompiler.songSourceKey] != nil
     }
 
-    /// KRI-1678: re-reads the source pool after a Save without stopping the preview. Same clips: the preview stays and
+    /// KRI-1678: re-reads the source pool after a Save without stopping the preview. Same media: the preview stays and
     /// only takes the new generation's pool. Anything else rebuilds once, the current picture held until the new one is
     /// ready.
     private func keepPreviewThroughSaveRebase(generation: String) {
@@ -5904,11 +5955,18 @@ enum EditorOpenIntent { case warm, open }
             guard let self, !Task.isCancelled, self.editorOperationIdentity == identity,
                   self.document.revision.baseGeneration == generation, self.sourcePreviewGeneration != generation else { return }
             if let saved, saved.baseGeneration == generation, self.saveRebaseKeepsPreview(saved: saved) {
+                // All of the session's own state changes before the first wait: during a wait a newer Save or another
+                // project may take the session over, and this version is then no longer the one it shows.
+                let built = self.sourcePreviewGeneration
                 self.installSourcePool(saved, cards: savedCards)
                 self.originalsRecoveryPool = saved
-                await self.rememberOpenSnapshot(pool: saved)
                 self.sourcePreviewGeneration = generation
                 self.serverBaseline = (self.cleanDocument, self.cleanDocument)
+                // Asked for in the same step, so it is about this project's files, and a newer Save's filing, which goes on
+                // from this version, comes after it.
+                if let built { await self.sourceResolver?.fileAssets(saved.nativeAssets, of: built, alsoUnder: generation) }
+                guard !Task.isCancelled, self.editorOperationIdentity == identity, self.sourcePreviewGeneration == generation else { return }
+                await self.rememberOpenSnapshot(pool: saved)
                 return
             }
             self.retainAdmittedPreview()
@@ -5955,10 +6013,11 @@ enum EditorOpenIntent { case warm, open }
         player?.pause()
         isPlaying = false
         sourcePreviewState = .preparing
-        // The held frame says "Updating preview" from this moment, not from when the rebuild task first runs. The work
-        // begun here is also what the preparation bound watches if that rebuild never starts, so the frame then offers
-        // Retry instead of updating forever (KRI-1230).
-        if afterSave, retainedPreview != nil { _ = beginPreviewWork() }
+        // The held frame says "Updating preview" from this moment, not from when the rebuild task first runs: until then
+        // it is not shown, and a frame drawn in between is the empty loading surface (KRI-1939). The work begun here is
+        // also what the preparation bound watches if that rebuild never starts, so the frame then offers Retry instead
+        // of updating forever (KRI-1230).
+        if retainedPreview != nil { _ = beginPreviewWork() }
         // prepareSourcePreview owns cancellation of the rebuild task; do not
         // install this task there or it would cancel itself on entry.
         let identity = editorOperationIdentity
@@ -9002,11 +9061,13 @@ enum EditorOpenIntent { case warm, open }
         Self.object(Self.object(previewVariant["editor_capabilities"])?["phone_editor_media"] ?? .null) ?? [:]
     }
     private var canRegisterPhoneSources: Bool {
-        rendersOnDevice && phoneEditorMedia["enabled"] == .bool(true)
+        if isLocalRecap { return true }
+        return rendersOnDevice && phoneEditorMedia["enabled"] == .bool(true)
             && phoneEditorMedia["source_registration"] == .bool(true)
             && !document.revision.baseGeneration.isEmpty && guidedRevisionNumber != nil
     }
     private func phoneAllowsVisualKind(_ kind: String) -> Bool {
+        if isLocalRecap { return kind == "image" || kind == "video" }
         guard let allowed = phoneEditorMedia["visual_kinds"]?.arrayValue?.compactMap(\.stringValue) else { return false }
         return allowed.contains(kind)
     }
@@ -9034,7 +9095,7 @@ enum EditorOpenIntent { case warm, open }
         return rendersOnDevice && !canRegisterPhoneSources ? String(localized: "Adding media isn’t available for this edit on this iPhone.") : nil
     }
 
-    var remainingTimelineClipCapacity: Int { max(0, Self.maxTimelineClips - draft.clips.count) }
+    var remainingTimelineClipCapacity: Int { max(0, (isLocalRecap ? 150 : Self.maxTimelineClips) - draft.clips.count) }
     var canAddTimelinePhotos: Bool { !rendersOnDevice || phoneAllowsVisualKind("image") }
 
     var canAddTimelineMedia: Bool {
@@ -9312,8 +9373,63 @@ enum EditorOpenIntent { case warm, open }
     /// Device renders retain a local footage original and send only its
     /// analysis proxy through the existing project reservation.  Completion is
     /// admitted to this variant, never attached to its creation thread.
+    private func importRecapMedia(_ url: URL, replacing id: String?,
+                                   panel: (sectionID: String, panel: Int, offset: Double)?) async throws {
+        guard let store = recapStore, let project = recapDraft?.id else { throw RecapFailure.save }
+        let folder = store.folder(project)
+        let asset = try await RecapStore.importFile(url, into: folder)
+        let file = folder.appending(path: asset.relativePath)
+        var retained = false
+        defer { if !retained { try? FileManager.default.removeItem(at: file) } }
+        try Task.checkCancellation()
+        guard var recap = recapDraft, recap.id == project, canAddTimelineMedia else { throw RecapFailure.save }
+        let index = (recap.media.keys.max() ?? -1) + 1
+        var slot = RecapBuilder.makeSlot(asset: asset, index: index, length: min(5, asset.duration ?? 2), peak: 0)
+        if let id {
+            guard let old = document.clips.first(where: { $0.id == id }) else { throw RecapFailure.save }
+            slot.id = id
+            if old.raw["recap_role"] == .string("opening") {
+                slot.raw["recap_role"] = .string("opening")
+            }
+            slot.durationS = min(old.durationS ?? 2, asset.duration ?? .infinity)
+            if let section = old.splitSectionID, let lane = old.splitPanelIndex {
+                slot.setSplitMembership(sectionID: section, panelIndex: lane, offset: old.splitOffsetS)
+            }
+        } else if let panel {
+            guard let section = document.splitScreenSections.first(where: { $0.id == panel.sectionID }),
+                  section.durationS > panel.offset else { throw RecapFailure.save }
+            slot.durationS = min(slot.durationS ?? 2, section.durationS - panel.offset)
+        }
+        resolvedSources?[index] = ResolvedEditorSource(clipIndex: index, mediaID: asset.id, asset: asset, url: file)
+        guard transactDocument(sections: [.timeline], { value in
+            if let id, let target = value.clips.firstIndex(where: { $0.id == id }) {
+                value.clips[target] = slot
+            } else if let panel {
+                Self.insertSplitMember(slot, into: &value, sectionID: panel.sectionID, panel: panel.panel, offset: panel.offset)
+            } else {
+                value.clips.append(slot)
+            }
+        }) else {
+            resolvedSources?.removeValue(forKey: index)
+            throw RecapFailure.save
+        }
+        retained = true
+        recap.media[index] = asset
+        recapDraft = recap
+        if let id = slot.id { select(.init(kind: .clip, id: id)) }
+    }
+
     func addDeviceTimelineMedia(fileURL: URL, source: UploadSource, alreadyPreparing: Bool = false, replacingSlotID: String? = nil,
                                 splitPanel: (sectionID: String, panel: Int, offset: Double)? = nil) async {
+        if isLocalRecap {
+            guard canAddTimelineMedia, !isAddingClip || alreadyPreparing else { return }
+            if !alreadyPreparing { isAddingClip = true }
+            defer { if !alreadyPreparing { isAddingClip = false } }
+            addClipError = nil
+            do { try await importRecapMedia(fileURL, replacing: replacingSlotID, panel: splitPanel) }
+            catch { addClipError = error.localizedDescription }
+            return
+        }
         guard canAddTimelineMedia, let uploads = mediaUploads else {
             addClipError = String(localized: "Adding media isn’t available for this edit right now.")
             return
@@ -12574,6 +12690,21 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func save() async {
+        if let store = recapStore, var recap = recapDraft {
+            guard !isAddingClip else { return }
+            recap.snapshot = document.encodeSnapshot()
+            recap.updated = Date()
+            do {
+                try store.write(recap)
+                recapDraft = recap
+                cleanDocument = document
+                explicitlyDirtySections.removeAll()
+                changedSections.removeAll()
+                refreshDirtyState()
+                saveState = .saved
+            } catch { saveState = .failed(RecapFailure.save.localizedDescription) }
+            return
+        }
         await save(retrying: [])
     }
 
@@ -15849,6 +15980,22 @@ extension NativeEditorSession {
         return true
     }
 
+    func isYearOpening(_ section: EditorSplitScreenSection) -> Bool {
+        guard isLocalRecap, section.panelCount == 3, !section.collapseEmptyPanels,
+              section.presentation == nil || section.presentation == .yearReel else { return false }
+        let shots = document.clips.filter { !$0.removed && $0.splitSectionID == section.id }
+        return shots.contains { $0.raw["recap_role"] == .string("opening") } &&
+            shots.allSatisfy { !$0.isBlank && $0.splitPanelIndex == 1 }
+    }
+
+    func setYearReel(sectionID: String, enabled: Bool) {
+        guard canEditSplitScreen, let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
+              isYearOpening(document.splitScreenSections[index]) else { return }
+        transactDocument(sections: [.timeline], rebasesSplitLanes:false, rebasesGuidedLabels:false) { value in
+            value.splitScreenSections[index].presentation = enabled ? .yearReel : nil
+        }
+    }
+
     func setMontageRevealPanel(sectionID: String, panel: Int) {
         guard canEditSplitScreen, let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
               document.splitScreenSections[index].presentation == .contactSheetReveal, (0...2).contains(panel) else { return }
@@ -15867,10 +16014,32 @@ extension NativeEditorSession {
         }
     }
 
+    func setRecapCascade(sectionID: String, enabled: Bool) {
+        guard isLocalRecap, canEditSplitScreen,
+              let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
+              let style = document.splitScreenSections[index].presentation,
+              style == .photoCascade || style == .singlePrint else { return }
+        transactDocument(sections:[.timeline], rebasesSplitLanes:false, rebasesGuidedLabels:false) { value in
+            value.splitScreenSections[index].presentation = enabled ? .photoCascade : .singlePrint
+        }
+    }
+
+    func setRecapCards(sectionID: String, overlapping: Bool) {
+        guard isLocalRecap, canEditSplitScreen,
+              let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
+              let style = document.splitScreenSections[index].presentation,
+              style == .cardDeck || style == .photoGrid else { return }
+        transactDocument(sections:[.timeline], rebasesSplitLanes:false, rebasesGuidedLabels:false) { value in
+            value.splitScreenSections[index].presentation = overlapping ? .cardDeck : .photoGrid
+        }
+    }
+
     func shiftMontagePostcard(sectionID: String, panel: Int, x: Double, y: Double) {
         guard canEditSplitScreen, let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
-              document.splitScreenSections[index].presentation == .postcards, (0...2).contains(panel) else { return }
-        var offsets = document.splitScreenSections[index].panelOffsets ?? Array(repeating: SplitScreenPanelOffset(x: 0, y: 0), count: 3)
+              let style = document.splitScreenSections[index].presentation,
+              style == .postcards || style == .cardDeck,
+              document.splitScreenSections[index].panelWeights.indices.contains(panel) else { return }
+        var offsets = document.splitScreenSections[index].panelOffsets ?? Array(repeating: SplitScreenPanelOffset(x: 0, y: 0), count: document.splitScreenSections[index].panelCount)
         let offset = offsets[panel]
         offsets[panel] = SplitScreenPanelOffset(x: max(-0.25, min(0.25, offset.x + x)),
                                                y: max(-0.25, min(0.25, offset.y + y)))
@@ -16155,6 +16324,9 @@ extension NativeEditorSession {
                 else if panel == b { value.clips[i].raw["split_panel_index"] = .number(Double(a)) }
             }
             if let index = value.splitScreenSections.firstIndex(where: { $0.id == sectionID }) {
+                if section.presentation == .cardDeck || section.presentation == .photoGrid {
+                    value.splitScreenSections[index].panelWeights.swapAt(a,b)
+                }
                 let reveal = value.splitScreenSections[index].revealPanel
                 if reveal == a { value.splitScreenSections[index].revealPanel = b }
                 else if reveal == b { value.splitScreenSections[index].revealPanel = a }

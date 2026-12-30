@@ -86,6 +86,7 @@ from app.routes import (
     tiktok,
     transitions,
     uploads,
+    visual_asks,
     waitlist,
 )
 from app.services import scene_set_backend
@@ -472,6 +473,7 @@ app.include_router(loops.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(transitions.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(effect_groups.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(illustrated_intro.router, prefix="/plan-items", tags=["generated-media"])
+app.include_router(visual_asks.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(instrumentals.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(overlay_generation.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(

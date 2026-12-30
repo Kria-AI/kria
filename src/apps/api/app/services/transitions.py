@@ -16,7 +16,7 @@ import hashlib
 import io
 import json
 import math
-import re
+import subprocess
 import tempfile
 import uuid
 from collections.abc import Iterable, Mapping
@@ -25,6 +25,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
+import structlog
 from google.api_core.exceptions import NotFound
 from PIL import Image
 from pydantic import ValidationError
@@ -33,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from app import storage
 from app.agents._runtime import RunContext
+from app.agents.transition_ideas import LETTERING
 from app.kria.recipes_v2 import EditRecipeV2
 from app.models import EffectJoin, GeneratedMediaOperation, PlanItem, PlanItemAsset
 from app.pipeline import boundary_pictures, transition_frames
@@ -67,8 +69,10 @@ from app.services.reference_frames import (
 from app.services.saved_joins import JoinRefused, SavedJoin, load_join, save_join, submit_join_take
 from app.services.scene_placement import BUSY
 from app.services.transition_checks import FIELD, INSPECTION, failed_check
-from app.services.transition_words import TransitionRefused, words
+from app.services.transition_words import ClipUnavailable, TransitionRefused, words
 from app.services.visual_pool_capacity import VISUALS_FULL, VisualsFull, has_room_sync
+
+log = structlog.get_logger(__name__)
 
 # The tested requests of this family. GENERATED_EFFECTS_ENABLED_IDS without them stops new orders.
 EFFECT_IDS = ("05", "06", "07", "03", "02")
@@ -79,12 +83,6 @@ _BALANCES = (0.5, 0.25, 0.75)
 _SHOWN_OPTIONS = 5
 _RANKED_SHORT_SIDE = 180
 _NEIGHBOUR_S = 0.1
-_LETTERING = re.compile(
-    r"\b(titles?|subtitles?|captions?|lettering|typograph\w*|logos?|watermarks?|slogans?|text"
-    r"|başlı[kğ]\w*|altyazı\w*|yazı(?:sı|yı|lar\w*)?|metin|logo\w*"
-    r"|titel\w*|untertitel\w*|schrift\w*|beschriftung\w*)\b",
-    re.IGNORECASE,
-)
 
 
 def buying_closed(effect_ids: tuple[str, ...] = EFFECT_IDS) -> bool:
@@ -117,7 +115,7 @@ class Idea:
 
 def plain_parts(parts: Iterable[str], language: str | None) -> list[str]:
     parts = [" ".join(part.split()).rstrip(" .") for part in parts]
-    if any(_LETTERING.search(part) for part in parts):
+    if any(LETTERING.search(part) for part in parts):
         raise TransitionRefused("idea_asks_for_words", language)
     return parts
 
@@ -258,13 +256,31 @@ class _Studio:
             if file.photo:
                 return [boundary_pictures.read_photo(local)] * len(seconds)
             frames = boundary_pictures.read_frames(local, seconds)
-        except (FileNotFoundError, NotFound, ReferenceFrameError, OSError):
-            raise TransitionRefused("source_missing", self.language) from None
+        except (FileNotFoundError, NotFound) as exc:
+            raise self._unavailable("source_missing", media_id, exc) from None
+        except (
+            ReferenceFrameError,
+            OSError,
+            Image.DecompressionBombError,
+            subprocess.TimeoutExpired,
+        ) as exc:
+            raise self._unavailable("source_unreadable", media_id, exc) from None
         if file.proxy_of and all(file.proxy_of):
             frames = [
                 boundary_pictures.without_proxy_bars(frame, file.proxy_of) for frame in frames
             ]
         return frames
+
+    def _unavailable(self, code: str, media_id: str, exc: Exception) -> ClipUnavailable:
+        photo = self.files[media_id].photo
+        log.warning(
+            "transition.clip_unavailable",
+            code=code,
+            media_id=media_id,
+            photo=photo,
+            error=type(exc).__name__,
+        )
+        return ClipUnavailable(code, self.language, media_id)
 
 
 def boundary_pictures_supported(anchor: Anchor, language: str | None) -> None:

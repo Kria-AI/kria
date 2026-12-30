@@ -23,6 +23,7 @@ from tests.kria import effect_group_chain as phone
 from tests.kria import test_loops_postgres as loop_tests
 from tests.kria import test_transitions_postgres as cut_tests
 from tests.kria.test_cut_effects_postgres import world as cut_world  # noqa: F401
+from tests.kria.test_transition_ideas_postgres import world as idea_world  # noqa: F401
 from tests.kria.test_transitions_postgres import world as transition_world  # noqa: F401
 from tests.services.scene_harness import require_test_database
 
@@ -88,43 +89,51 @@ def nobody_reads_words(monkeypatch):
     monkeypatch.setattr(transition_frames, "_new_words", lambda *_: unread)
 
 
-def test_a_transition_as_the_app_orders_it(transition_world):  # noqa: F811
-    world = transition_world
-    ask, cut, idea = Recorder(world), cut_tests.pair(world), cut_tests.IDEA
-    ask("options", "POST", "/transitions/options", cut)
-    group_id = ask("add", "POST", "/transitions", {**cut, "duration_s": 2, "balance": 0.5})[
-        "group_id"
-    ]
+TAP = "5b0a4f0e-6b43-4d3a-9d15-9d0f0b6f1830"
+
+
+def make(ask: Recorder, idea: dict[str, Any], *, price: str | None = None, name: str = "make"):  # noqa: ANN201
+    body = {"tap": TAP, "estimate_usd": price or idea["estimate_usd"]}
+    return ask(name, "POST", f"/transitions/ideas/{idea['id']}/make", body)
+
+
+def test_a_transition_as_the_app_orders_it(idea_world):  # noqa: F811
+    world = idea_world
+    ask, cut = Recorder(world), cut_tests.pair(world)
+    about = {"wish": "", "another": False}
+    ask("ideas of the video", "POST", "/transitions/ideas", about)
+    [idea] = ask("ideas", "POST", "/transitions/ideas", {**about, "cut": cut})["ideas"]
+    ask("ideas for words", "POST", "/transitions/ideas", {**about, "cut": cut, "wish": "A title"})
+    make(ask, idea, price="0.01", name="make refused")
+    group_id = make(ask, idea)["group_id"]
     one = f"/transitions/{group_id}"
-    digest = ask("quote", "POST", f"{one}/quote", {"idea": idea})["digest"]
-    other = {**idea, "opening": "warm fog"}
-    ask("make refused", "POST", f"{one}/takes", {"idea": other, "digest": digest})
-    ask("make", "POST", f"{one}/takes", {"idea": idea, "digest": digest})
+    ask("list making", "GET", "/transitions")
     world.work()
     phone.posters(world)
     [effect] = ask("list", "GET", "/transitions")["transitions"]
     [take] = effect["takes"]
     ask("choose", "POST", f"{one}/takes/{take['take_id']}/choose")
-    ask("quote again", "POST", f"{one}/quote", {"idea": idea})
     ask("change", "POST", one, {"bypassed": True})
     ask("remove", "DELETE", one)
     ask("list empty", "GET", "/transitions")
     agrees("transition", ask.steps)
 
 
-def test_a_loop_as_the_app_orders_it(transition_world):  # noqa: F811
-    world = transition_world
+def test_a_loop_as_the_app_orders_it(idea_world):  # noqa: F811
+    world = idea_world
     world.kinds = ("sun", "fence", "lamp")
-    ask, idea = Recorder(world), loop_tests.IDEA
-    ask("options", "POST", "/loop/options")
-    ask("add", "POST", "/loop", {"duration_s": 2})
+    loop_tests.ok(world, "POST", "", {"duration_s": 2})
     world.fake.media = clips.smooth(*loop_tests.boundary(world))
-    digest = ask("quote", "POST", "/loop/quote", {"idea": idea})["digest"]
-    ask("make", "POST", "/loop/takes", {"idea": idea, "digest": digest})
+    loop_tests.ok(world, "DELETE")
+    ask = Recorder(world)
+    about = {"wish": "", "another": False, "loop": True}
+    [idea] = ask("ideas", "POST", "/transitions/ideas", about)["ideas"]
+    make(ask, idea)
     world.work()
     phone.posters(world)
     [take] = ask("read", "GET", "/loop")["loop"]["takes"]
     ask("choose", "POST", f"/loop/takes/{take['take_id']}/choose")
     ask("change", "POST", "/loop/change", {"sound": "fade"})
+    ask("move", "POST", "/loop", {"duration_s": 2})
     ask("remove", "DELETE", "/loop")
     agrees("loop", ask.steps)

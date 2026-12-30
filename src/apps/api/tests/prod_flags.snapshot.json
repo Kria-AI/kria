@@ -309,6 +309,10 @@
       "source": "fly-digest:2026-12-19",
       "value": true
     },
+    "creator_words_text_enabled": {
+      "source": "default",
+      "value": false
+    },
     "credit_quality_review_billing_verified": {
       "source": "default",
       "value": false
@@ -784,6 +788,14 @@
     "kria_question_batch_min_client_protocol": {
       "source": "default",
       "value": 14
+    },
+    "kria_recap_chat_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "kria_recap_event_search_enabled": {
+      "source": "default",
+      "value": false
     },
     "kria_reply_language_enabled": {
       "source": "default",
@@ -2014,6 +2026,14 @@
     "user_style_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
+    },
+    "visual_asks_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "visual_asks_user_ids": {
+      "source": "default",
+      "value": []
     },
     "visual_block_autoplan_enabled": {
       "source": "legacy-fly-digest-2026-10-08",

@@ -71,6 +71,7 @@ from app.kria.media_sources import (
     lenient_capture_field,
 )
 from app.kria.plan_contract import CONTRACT_VERSION
+from app.kria.recap_events import RecapEventMatch, RecapEventQuery, research_event
 from app.kria.reply_language import (
     creator_stored_language,
     detect_chat_language,
@@ -123,7 +124,7 @@ from app.routes.plan_items import (
 from app.schemas.creation_formats import CREATION_FORMATS
 from app.schemas.edit_proposal import SNAPSHOT_FALLBACK_TITLE, EditProposal, parse_edit_proposal
 from app.schemas.slide_post import parse_slide_post, sticker_asset_ids
-from app.services import cutaways
+from app.services import cutaways, intro_ideas, transition_ideas
 from app.services.creation_thread_titles import (
     matches_conversation_revision,
     prepare_message_title,
@@ -506,6 +507,7 @@ class CreationCapabilitiesOut(BaseModel):
     # CA-5: a research preview may carry `selection_id` and per-fact `fact_id`, and the app may
     # send `research_selection` on a turn. Only builds at `research_selection_min_client_protocol`
     # get the ids. False = KRIA_RESEARCH_SELECTION_ENABLED is off or the kill switch (999) is on.
+    recap_chat: bool = False
     research_selections: bool = False
     overlay_sets: bool = False
     # KRI-1709: scene ideas are proposed, picked and made in the chat (`scene_set` events).
@@ -3890,6 +3892,8 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop(scene_set.STATE_KEY, None)
     public_state.pop(cutaway_chat.STATE_KEY, None)
     public_state.pop(cutaways.IDEAS_STATE_KEY, None)
+    public_state.pop(transition_ideas.STATE_KEY, None)
+    public_state.pop(intro_ideas.STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -4492,6 +4496,18 @@ async def set_speaker_background(
     return await _response(db, thread)
 
 
+@router.post("/recap-events", response_model=RecapEventMatch)
+@limiter.limit("6/minute")
+async def recap_events(
+    request: Request,
+    user: CurrentUser,
+    body: RecapEventQuery,
+) -> RecapEventMatch:
+    if not settings.kria_recap_event_search_enabled:
+        raise HTTPException(status_code=404)
+    return await asyncio.to_thread(research_event, body, str(user.id))
+
+
 @router.get("/capabilities", response_model=CreationCapabilitiesOut)
 async def capabilities(
     user: CurrentUser,
@@ -4685,6 +4701,12 @@ async def capabilities(
         "clip_order_cards": bool(
             settings.kria_clip_order_ledger_enabled
             and settings.clip_order_card_min_client_protocol < 999
+        ),
+        "recap_chat": bool(
+            settings.kria_recap_chat_enabled
+            and native_client
+            and settings.kria_runtime_v2_enabled
+            and settings.kria_runtime_v2_phone_for(user.id)
         ),
         "research_selections": bool(
             settings.kria_research_selection_enabled
@@ -4999,6 +5021,8 @@ async def list_threads(
                         # They hold the clip prompts.
                         cutaway_chat.STATE_KEY,
                         cutaways.IDEAS_STATE_KEY,
+                        transition_ideas.STATE_KEY,
+                        intro_ideas.STATE_KEY,
                     }
                 },
                 content_plan_id=str(row.content_plan_id) if row.content_plan_id else None,

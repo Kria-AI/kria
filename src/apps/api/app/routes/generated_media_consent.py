@@ -17,8 +17,9 @@ from app.database import get_db
 from app.models import User
 from app.services.generated_media_consent import (
     CONSENT_VERSION_MISMATCH_CODE,
-    GENERATED_MEDIA_CONSENT_VERSION,
-    has_accepted_current_notice,
+    FOOTAGE_CONSENT_VERSION,
+    accepted_notice,
+    notice_shown,
 )
 
 router = APIRouter()
@@ -36,11 +37,13 @@ class GeneratedMediaConsentState(BaseModel):
 
 
 def _state(user: User) -> GeneratedMediaConsentState:
-    at = user.generated_media_consent_at
+    at, shown = user.generated_media_consent_at, notice_shown()
+    accepted = accepted_notice(user, shown)
     return GeneratedMediaConsentState(
-        accepted=has_accepted_current_notice(user),
-        version=GENERATED_MEDIA_CONSENT_VERSION,
-        accepted_version=user.generated_media_consent_version,
+        accepted=accepted,
+        version=shown,
+        # An app knows only its own notice, so a newer one she accepted reads as that.
+        accepted_version=shown if accepted else user.generated_media_consent_version,
         accepted_at=at.isoformat() if at else None,
     )
 
@@ -56,23 +59,23 @@ async def accept_generated_media_consent(
     user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> GeneratedMediaConsentState:
-    if body.version != GENERATED_MEDIA_CONSENT_VERSION:
+    shown = notice_shown()
+    if body.version != shown:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": CONSENT_VERSION_MISMATCH_CODE},
         )
-    if not has_accepted_current_notice(user):
+    if not accepted_notice(user, shown):
         # A repeat accept keeps the original timestamp, so the audit trail shows first acceptance.
         await db.execute(
             update(User)
             .where(
                 User.id == user.id,
-                User.generated_media_consent_version.is_distinct_from(
-                    GENERATED_MEDIA_CONSENT_VERSION
-                ),
+                # Another request may have accepted the newer notice meanwhile.
+                User.generated_media_consent_version.is_distinct_from(FOOTAGE_CONSENT_VERSION),
             )
             .values(
-                generated_media_consent_version=GENERATED_MEDIA_CONSENT_VERSION,
+                generated_media_consent_version=shown,
                 generated_media_consent_at=datetime.now(UTC),
             )
         )

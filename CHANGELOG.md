@@ -2,6 +2,56 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.2.0] - 2026-12-30
+
+### Changed
+- fix(transitions): transition ideas work beside iPhone photos (#2987) <!-- release-pr: 2987 -->
+
+## [0.93.1.0] - 2026-12-30
+
+### Changed
+- ci(ios): refresh measured UI test times from hosted runs (KRI-1812) (#2986) <!-- release-pr: 2986 -->
+
+## [0.93.0.0] - 2026-12-30
+
+### Added
+- feat(ios): create editable Year Recaps and group isolated photos (KRI-1952) (#2958) <!-- release-pr: 2958 -->
+
+## [0.92.164.0] - 2026-12-29
+
+### Changed
+- fix(ios): scene prompt field never holds more than 500 characters (KRI-1729) (#2696) <!-- release-pr: 2696 -->
+
+## [0.92.163.0] - 2026-12-29
+
+### Changed
+- feat: ask Kria's chat for any picture change made with fal, and ideas instead of forms (KRI-1830, KRI-1831, KRI-1828) (#2957) <!-- release-pr: 2957 -->
+
+## [0.92.162.0] - 2026-12-29
+
+### Changed
+- test(kria): pin a restore that survives the next remake, and "bigger" as a look change (KRI-1934) (#2983) <!-- release-pr: 2983 -->
+
+## [0.92.161.0] - 2026-12-29
+
+### Changed
+- fix(kria): don't say a "no photos" ask was left undone (KRI-1950) (#2968) <!-- release-pr: 2968 -->
+
+## [0.92.160.0] - 2026-12-29
+
+### Changed
+- fix(kria): a title changed by hand in the editor stays the title (KRI-1934) (#2976) <!-- release-pr: 2976 -->
+
+## [0.92.159.0] - 2026-12-29
+
+### Changed
+- fix(ios): a Save keeps the preview of an edit with a photo, and never shows an empty card (KRI-1939) (#2973) <!-- release-pr: 2973 -->
+
+## [0.92.158.0] - 2026-12-29
+
+### Changed
+- fix(kria): no match text over the parts the facts are not about, no misread sign as proof (KRI-1874) (#2801) <!-- release-pr: 2801 -->
+
 ## [0.92.157.0] - 2026-12-29
 
 ### Changed

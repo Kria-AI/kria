@@ -36,6 +36,13 @@ struct NativeEditorAsset: Codable, Sendable {
     let sourceURL: URL
     let preserveAlpha: Bool?
     enum CodingKeys: String, CodingKey { case id, kind, mediaID = "media_id", sourceURL = "source_url", preserveAlpha = "preserve_alpha" }
+
+    /// Both show the same stored file. The server writes a picture, card, scene or sound once, under a path of its own,
+    /// so the same path is the same bytes; only the signature in the URL is new on every read.
+    func isSameFile(as other: NativeEditorAsset) -> Bool {
+        id == other.id && kind == other.kind && mediaID == other.mediaID && (preserveAlpha == true) == (other.preserveAlpha == true)
+            && sourceURL.host == other.sourceURL.host && sourceURL.path == other.sourceURL.path
+    }
 }
 
 struct NativeEditorSourcePool: Codable, Sendable {
@@ -104,8 +111,9 @@ struct NativeEditorSourcePool: Codable, Sendable {
         nativeAssets = try c.decodeIfPresent([NativeEditorAsset].self, forKey: .nativeAssets) ?? []
     }
 
-    /// Both pools name the same bytes for every clip. A clip with no identity, or any asset (assets carry no
-    /// identity), cannot be shown to be unchanged, so it counts as changed.
+    /// Both pools name the same bytes for every clip, and `other` names no picture, card, scene or sound this pool does
+    /// not have (KRI-1939; one it dropped needs nothing new). A clip with no identity cannot be shown to be unchanged,
+    /// so it counts as changed.
     func playsSameContent(as other: NativeEditorSourcePool) -> Bool {
         func identities(_ pool: NativeEditorSourcePool) -> [Int: ResourceIdentity]? {
             var byIndex: [Int: ResourceIdentity] = [:]
@@ -115,8 +123,8 @@ struct NativeEditorSourcePool: Codable, Sendable {
             }
             return byIndex
         }
-        guard nativeAssets.isEmpty, other.nativeAssets.isEmpty, let mine = identities(self) else { return false }
-        return mine == identities(other)
+        guard let mine = identities(self), mine == identities(other) else { return false }
+        return other.nativeAssets.allSatisfy { asset in nativeAssets.contains { $0.isSameFile(as: asset) } }
     }
 }
 
@@ -1002,6 +1010,16 @@ actor NativeEditorSourceResolver {
         let resolved = ResolvedEditorSource(clipIndex: -1, mediaID: id, asset: asset, url: url)
         rememberDownload(resolved, key: key)
         return resolved
+    }
+
+    /// After a Save that kept the preview (KRI-1939): the saved version finds the files it shares with the one before it,
+    /// though nothing was read for it.
+    func fileAssets(_ assets: [NativeEditorAsset], of old: String, alsoUnder new: String) {
+        for asset in assets {
+            let kind = asset.kind == "sound_effect" ? "audio" : "media"
+            guard let value = cachedDownload(key: .scoped("\(kind):\(old):\(asset.mediaID)"), id: asset.mediaID) else { continue }
+            rememberDownload(value, key: .scoped("\(kind):\(new):\(asset.mediaID)"))
+        }
     }
 
     func resolveMedia(id: String, url sourceURL: URL, generation: String) async throws -> ResolvedEditorSource {
