@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.5.0] - 2026-12-30
+
+### Changed
+- fix: looking at a video for ideas no longer uses up the live server (KRI-1830) (#2993) <!-- release-pr: 2993 -->
+
 ## [0.93.4.0] - 2026-12-30
 
 ### Changed
