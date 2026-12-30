@@ -1391,6 +1391,9 @@ struct NativeVideoPreview: View {
                 NativeSplitPreviewOverlay(session: session, pick: $splitPanelPick)
             }
 
+            // Above the canvas too, which would take the tap meant for its Retry (KRI-211).
+            if session.previewStalled, !session.isShowingPreviousPreview { NativePreviewStalledNotice(session: session) }
+
             ZStack {
                 if session.showsEditApplied {
                     Label("Edit applied", systemImage: "checkmark.circle.fill")
@@ -1417,7 +1420,7 @@ struct NativeVideoPreview: View {
                     .transition(.opacity)
             }
 
-            if session.sourcePreviewState == .ready, session.previewSkippedMediaCount > 0 {
+            if session.sourcePreviewState == .ready, session.previewSkippedMediaCount > 0, !session.previewStalled {
                 // Non-blocking: the preview works; these cards stay in the edit but aren't drawn here.
                 let count = session.previewSkippedMediaCount
                 let message = Text(String(localized: "\(count) photos or videos couldn’t load for this preview. They’re still in your edit."))
@@ -1611,6 +1614,28 @@ final class NativeEditorPreviewDragClock {
     var lastChange = Date.distantPast
 }
 
+/// Over the picture that stays when its video did not come (`previewStalled`).
+private struct NativePreviewStalledNotice: View {
+    let session: NativeEditorSession
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text("Preview unavailable").font(KriaFont.body(12))
+                .accessibilityIdentifier("native-editor-preview-stalled")
+            Button("Retry preview") { Task { await session.retryPreview() } }
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("native-editor-preview-stalled-retry")
+        }
+        .foregroundStyle(.white)
+        .padding(8)
+        .frame(maxWidth: .infinity)
+        .background(.black, in: RoundedRectangle(cornerRadius: 8))
+        .padding(8)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// KRI-170: the fullscreen watch surface. A second `AVPlayerLayer` on the
 /// session's player, mounted over the (still mounted) in-layout preview so
 /// neither entering nor leaving ever tears a layer down. The box grows out of
@@ -1630,6 +1655,7 @@ struct NativeEditorFullscreenPreview: View {
 
     var body: some View {
         let previous = session.previousPreviewPresentation
+        let problem = previous?.status.message ?? (session.previewStalled ? String(localized: "Preview unavailable") : nil)
         ZStack {
             Color.black
             if let player = previous?.player ?? session.player {
@@ -1647,8 +1673,8 @@ struct NativeEditorFullscreenPreview: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let previous {
-                Text(previous.status.message)
+            if let problem {
+                Text(problem)
                     .font(KriaFont.body(12)).foregroundStyle(.white)
                     .multilineTextAlignment(.center).padding(12)
                     .background(.black.opacity(0.8))
@@ -1667,7 +1693,7 @@ struct NativeEditorFullscreenPreview: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Video preview, fullscreen")
-        .accessibilityValue(previous?.status.message ?? "")
+        .accessibilityValue(problem ?? "")
         .accessibilityIdentifier("native-editor-preview-fullscreen")
     }
 }

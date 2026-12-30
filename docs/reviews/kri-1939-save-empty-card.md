@@ -166,7 +166,7 @@ v0.76.10.0. #2948 and #2973 did not add it.
 | 14. The new video plays, but its first frame takes longer than 1.5 s: the old picture goes and nothing is under it | `testAPlayingSwapWhoseFirstFrameIsLateKeepsThePictureUntilIt` | 0 of 3: `[red, red, black, green]` |
 
 The tests of 12 and 13 make every seek 300 ms slower (120 ms where edits follow each other), the one of 14 makes the first frame
-late: 2.5 s then, 5 s now. 14 was not in the report. The repeated hosted run showed it several times.
+late: 2.5 s then, 4 s now. 14 was not in the report. The repeated hosted run showed it several times.
 
 The first version of the fix (`ad2ab5a3b`) still had limits in time: the picture went 1.5 s after a Play tap whose seek was not
 reported, and at most 7.5 s after a swap. The review asked for none that can uncover black, and for a test with an HDR clip that
@@ -189,20 +189,69 @@ is not converted yet. That, and a second reading of the change, found these:
 
 The two HDR tests delete the converted copy first and check that it is made during the test.
 
+The review of that version asked for two more things: what happens when the frame never comes, and what can be heard while the
+picture hides the wrong second.
+
+| Mode | Test | With the version before (`af8df364e`), three times each |
+|---|---|---|
+| 17, the seek is lost each time | `testASeekThatNeverComesKeepsThePictureAndSaysSo` | 0 of 3: `[red, green, blue, green, light]`, it plays the wrong second |
+| 17, the player gives the seek up | `testASeekThatFailsIsSentAgainAndThenSaysSo` | 0 of 3: `[red, blue, green]`, plays from second 0 |
+| 17, Play tapped before the picture of its second is drawn | `testASeekThatNeverComesLeavesThePictureOfTheTappedSecond` | 0 of 3: no message, the playhead ends at the video's end |
+| 17, the same with another second's picture still up | `testASeekThatNeverComesReplacesThePictureOfAnotherSecond` | 0 of 3: that picture stays |
+| 17, the seek lands and no frame comes | `testAFrameThatNeverComesKeepsThePictureAndSaysSo` | 0 of 3: the picture stays for good, without a word |
+| 17, the same for an edit while playing | `testASwapWhoseFrameNeverComesKeepsAPictureAndSaysSoUntilTheNextEdit` | 0 of 3: the same |
+| 17, the same for an edit while paused, with no still either | `testAPausedSwapThatDrawsNothingKeepsThePictureAndSaysSo` | 0 of 3: the same |
+| 17, Retry | `testRetryAfterASeekThatNeverCameBringsThePreviewBack` | 0 of 3: `[red, other, light, black, red]` |
+| 17, the video runs out while the seek is on its way | `testAVideoThatRunsOutBeforeItsSeekLandsStillPlaysFromTheTap` | 0 of 3: jumps to the end |
+| 17, the finished video, which has no compositor to ask | `testAFinishedVideoWhoseSeekIsLostStopsAndPlaysAtTheNextTap` | 0 of 3: plays from where it stood |
+| 17, a second edit takes over from the lost seek | `testASecondEditTakesOverFromASeekThatNeverComes` | guards the fix |
+| 17, the video ends before a seek report that never comes | `testAVideoThatEndsBeforeAMissingSeekReportIsOver` | guards the fix |
+| 17, a scrub after the paused edit that drew nothing | `testAScrubAfterAPausedSwapThatDrewNothingTakesTheMessageAway` | guards the fix |
+| 18, the seek is late | `testALateSeekIsNotHeardFromTheWrongSecond` | 0 of 3: the low tone is heard |
+| 18, the seek lands and is never reported | `testASeekThePlayerNeverReportsIsHeardOnceItsSecondIsDrawn` | 0 of 3: the same |
+| 18, the seek never comes | `testASeekThatNeverComesIsNotHeard` | 0 of 3: both tones are heard |
+| 18, an edit while playing | `testASwappedVideoIsNotHeardFromItsStart` | 0 of 3: the low tone is heard |
+| 18, an ordinary Play is heard from its second on | `testAnOrdinaryPlayIsHeardFromItsSecond` | guards the fix |
+| 18, a video the creator turned down stays silent | `testAVideoTurnedDownStaysSilentAfterALateSeek` | guards the fix |
+
+The sound tests use a clip with a low tone before second 2.5 and a high one after it. They listen to what the player plays and
+check whether it can be heard. The seek waits until the wrong tone has been played, so a slow Mac cannot make them pass.
+`testRetryOnAPreviewWhoseVideoNeverCameTakesATap` taps the real "Retry preview" in the app: at first it lay under the canvas's
+gestures and could not be tapped.
+
+Thirty rounds of twelve of these tests on a GitHub Mac with `af8df364e` (run 52658083032; its 75 minutes ended in the
+eleventh) showed one more fault, and three tests that asked too much of a slow Mac:
+
+| What | Hosted | Cause | Now |
+|---|---|---|---|
+| 13, a second edit takes over: the video's second 0 shows after all | 11 of 30 | The compositor draws about 0.2 s ahead of the screen. Near the start of the video that is already the second to come, over a picture of second 0 | Until the seek has landed the player's clock has to be there too. `testAFrameDrawnAheadOfALateSeekDoesNotUncoverSecondZero`: 0 of 3 without, 10 of 10 with it |
+| 15 and 16, the clip that is converted during the test | 25 and 23 of 30 | The conversion of the 6 s clip took longer than the test's 90 s, or than the old video lasts | The tests use its first 2 s. The conversion still runs inside them |
+| 14, the late frame of a swap | 24 of 30 | The video had played on into the second clip, which starts blue | The test stops looking once the frame is there |
+
+Six others passed 30 of 30, among them the two that failed on main, and the eleventh all 27 it got to. The twelfth did not run.
+
 The fix:
 
 - A picture goes when the video under it has drawn a frame of the right second and its layer has a picture, or when the video
   fails. No limit in time runs before that. While the video plays, the session looks every 10 ms at what it has drawn last.
-- A frame from before the seek does not count: the player shows and plays where it stood until then.
+- A frame from before the seek does not count: the player shows and plays where it stood until then. While the seek is on its
+  way the player's clock has to be at that second as well, because frames are drawn ahead of the one on the screen.
 - Only what is missing after that frame has a limit of 1.5 s: a report of the seek or of the layer that never comes. By then the
-  video itself is there. A video that cannot say what it draws, such as the finished one, keeps this limit alone.
-- A seek that has neither landed nor drawn after 1.5 s is sent once more.
+  video itself is there. A video that cannot say what it draws, such as the finished one, counts as there when its clock is at
+  the right second.
+- A seek that has neither landed nor drawn after 1.5 s, or that the player gives up, is sent once more.
+- Lost or given up again, or still no frame after 10 s: the player stops, the picture stays, and the canvas says "Preview
+  unavailable" with "Retry preview". If the picture up is of another second, the right one is drawn. Retry makes a new video:
+  the old player could lose the next seek too. Another Play tap, a scrub or an edit tries again as well. A paused video that
+  comes late after all takes the message away. Time in the background does not count, nor does a finished video's loading.
+- From Play until the seek has landed the player is muted. Its volume, which is the song's level, is not touched.
+- A video that runs out while the seek is on its way has not ended: it plays from the tapped second once the seek is there.
 - A kept preview whose new video has drawn nothing 1.5 s after it is ready says that it takes longer and offers Retry.
 - A paused video whose still cannot be drawn is sent to its second first. It used to stand at second 0.
 - The old video stays on the layer it plays on, before and after the swap.
 
-One thing looks different: when edits follow each other faster than the phone can seek, the old picture now stays, with
-"Preparing preview…", where the video's first second used to flash.
+Two things look different. The message above is new on this canvas; its words are not. And when edits follow each other faster
+than the phone can seek, the old picture now stays, with "Preparing preview…", where the video's first second used to flash.
 
 ### The Save test ran out of time: its setup, not the app
 
@@ -227,17 +276,17 @@ It now looks exactly at the swap. With `accessibilityHidden` taken out of the ca
 
 ### Runs
 
-Local iPhone 17 simulator (iOS 26.5), 2026-12-30, on main `eba83e424`:
+Local iPhone 17 simulator (iOS 26.5), 2026-12-30, on main `e916065ce`:
 
 | Run | Result |
 |---|---|
 | The two tests that failed on main, on its code `011143e27`, 20 times each | 40 of 40: they do not fail here by themselves |
-| `NativeEditorPreviewSwapPictureTests`, five times | 160 of 160 |
+| `NativeEditorPreviewSwapPictureTests`, five times | 260 of 260 |
 | The Save test on a fresh install, before and after its setup change | the 1.2 s conversion is inside the timed part, then before it |
-| 17 unit test classes around the change | 835 of 835 |
-| `NativeEditorPlaybackAdmissionUITests`, `NativeMontagePreviewPlaybackUITests`, `NativeSceneSegmentUITests`, `NativeCaptionVisualUITests`, `OverlayEditVerifyUITests`, `SceneClipUITests` | 34 of 34 |
+| 17 unit test classes around the change | 855 of 855 |
+| `NativeEditorPlaybackAdmissionUITests`, `NativeMontagePreviewPlaybackUITests`, `NativeSceneSegmentUITests`, `NativeCaptionVisualUITests`, `OverlayEditVerifyUITests`, `SceneClipUITests` | 35 of 35 |
 
-These tests with the fix, 30 times each on a GitHub Mac: the result is in the pull request.
+The repeat of the final version on a GitHub Mac: the result is in the pull request.
 
 ### iPhone check, together with the one above
 

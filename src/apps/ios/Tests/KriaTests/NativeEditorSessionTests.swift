@@ -4187,7 +4187,14 @@ final class NativeEditorSessionTests: XCTestCase {
         for (mediaID, name) in [("source", "montage"), ("other", "istanbul")] {
             let bundled = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "mp4"))
             let input = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
-            try FileManager.default.copyItem(at: bundled, to: input)
+            if mediaID == savedClip, !converted {
+                // Its conversion is part of the test, and a GitHub Mac needed over 90 s for the whole clip.
+                let export = try XCTUnwrap(AVAssetExportSession(asset: AVURLAsset(url: bundled), presetName: AVAssetExportPresetPassthrough))
+                export.timeRange = CMTimeRange(start: .zero, duration: CMTime(value: 2, timescale: 1))
+                try await export.export(to: input, as: .mp4)
+            } else {
+                try FileManager.default.copyItem(at: bundled, to: input)
+            }
             defer { try? FileManager.default.removeItem(at: input) }
             let asset = try await AssetImportCoordinator(project: project).importAsset(from: input)
             try SourceAssetStore(project: project).bind(mediaID: mediaID, original: asset)
