@@ -176,6 +176,9 @@ struct ChatSendReceipt: Codable, Equatable, Sendable {
     var phase: Phase = .preparing
     /// `held` / `blocked`: the uploads (record ids) this message waits for, fixed when Send was tapped.
     var awaitedUploadIDs: [UUID]? = nil
+    /// `blocked`: the awaited uploads that failed and have not been seen on their way again (KRI-1974). Nil in a receipt
+    /// an older version blocked.
+    var blockedUploadIDs: [UUID]? = nil
     var requestBody: Data?
     var turnID: String?
     var responseContext: ChatSendResponseContext?
