@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.3.0] - 2026-12-30
+
+### Fixed
+- fix(ios): start a second pinch from the title as the edit draws it (KRI-1954) (#2988) <!-- release-pr: 2988 -->
+
 ## [0.93.2.0] - 2026-12-30
 
 ### Changed
