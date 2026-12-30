@@ -532,11 +532,13 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
             let pending = uploads.pendingUploadIDs(projectID: projectID)
             // The clips this message is blocked by: each stays listed until it is seen on its way again. One whose
             // failure only went away (the picker clears them, a relaunch forgets a clip that never reached the
-            // server) was not sent again, and that message stays for the creator to decide.
+            // server) was not sent again, and that message stays for the creator to decide. Once blocked, that is
+            // every failed clip of the chat, also one added after Send: the message does not go by itself while a
+            // clip the creator put next to it is failed.
             let failedNow = awaited.intersection(failed)
             var blockedBy = receipt.blockedUploadIDs.map(Set.init)
             if blockedBy != nil || !failedNow.isEmpty {
-                blockedBy = (blockedBy ?? []).union(failedNow).filter {
+                blockedBy = (blockedBy ?? []).union(failed).filter {
                     failed.contains($0) || !(pending.contains($0) || uploads.containsIntake(recordID: $0))
                 }
             }

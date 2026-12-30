@@ -210,6 +210,61 @@ import XCTest
         XCTAssertEqual(api.posts.count, 1, "exactly one send")
     }
 
+    /// KRI-1974, the other order: the four clips the message was sent with are sent again and become ready while the
+    /// two added after it are still failed. The message does not go without those two; it goes once when they are in.
+    func testBlockedMessageWaitsForLaterClipsThatAreStillFailedWhenTheFirstOnesAreReady() async throws {
+        let (dispatcher, drafts, uploads, api) = Self.make()
+        let first = (0..<4).map { _ in UUID() }, later = (0..<2).map { _ in UUID() }
+        uploads.pending = Set(first)
+        _ = try dispatcher.hold(Self.receipt(id: "kri-1974-first-four"), projectID: Self.chat)
+        uploads.pending = []
+        uploads.failed = Set(first + later)
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked)
+
+        // The first four are sent again and become ready. The later two are still failed.
+        for clip in first {
+            uploads.failed.remove(clip)
+            uploads.pending.insert(clip)
+            uploads.changed()
+            await dispatcher.settle()
+        }
+        for clip in first {
+            uploads.pending.remove(clip)
+            uploads.changed()
+            await dispatcher.settle()
+        }
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked, "two clips are still failed")
+        XCTAssertEqual(api.posts.count, 0, "not sent without the two later clips")
+
+        // One later clip sent again is not enough.
+        uploads.failed.remove(later[0])
+        uploads.pending.insert(later[0])
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked)
+        uploads.failed.remove(later[1])
+        uploads.pending.insert(later[1])
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .held)
+        XCTAssertEqual(api.posts.count, 0, "the later clips are still uploading")
+
+        for clip in later {
+            XCTAssertEqual(api.posts.count, 0)
+            uploads.pending.remove(clip)
+            uploads.changed()
+            await dispatcher.settle()
+        }
+        XCTAssertEqual(api.posts.map(\.clientEventID), ["kri-1974-first-four"])
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .accepted)
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 1, "exactly one send")
+        XCTAssertEqual(uploads.retried, [], "the dispatcher sends no clip again by itself")
+    }
+
     /// KRI-1974, the limit: a failure that only went away is not a clip sent again. Opening the picker clears the
     /// failure lines, and a relaunch forgets a clip that never reached the server. The message is not sent without
     /// such a clip behind the creator's back, also when the other failed clip is sent again.
