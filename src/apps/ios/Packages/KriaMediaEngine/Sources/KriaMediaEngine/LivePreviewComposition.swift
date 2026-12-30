@@ -265,11 +265,18 @@ public struct LivePreviewExportSnapshot: Sendable {
         compositor.playbackFrameReceipt.arm(revision: playbackRevision, callback: callback)
     }
 
+    /// False when it can say neither what it draws nor what it has drawn.
+    public var reportsPlaybackFrames: Bool { preview.playerItem.customVideoCompositor is RecipeVideoCompositor }
+    /// The second of the last frame this composition's own player drew as it is now. Nil: not one yet, there is only black.
+    public var lastDrawnSecond: Double? {
+        (preview.playerItem.customVideoCompositor as? RecipeVideoCompositor)?.playbackFrameReceipt.lastSecond(of: playbackRevision)
+    }
+
     /// What this composition is built from, and the parts of it an in-place update reuses (`PreviewUpdatePlan`).
     var source: PreviewSource { PreviewSource(recipe: recipe, assetURLs: assetURLs, branding: branding) }
     var built: BuiltPreview {
         BuiltPreview(composition: preview.playerItem.videoComposition,
-                     observesPlaybackFrames: preview.playerItem.customVideoCompositor is RecipeVideoCompositor)
+                     observesPlaybackFrames: reportsPlaybackFrames)
     }
 
     /// Carries out the plan for `next`: a swap of the compositor instructions, or no change at all when it takes the
