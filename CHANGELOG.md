@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.14.0] - 2026-12-30
+
+### Fixed
+- fix(ios): clips stay on their side of a waiting message after a relaunch (KRI-1973) (#2999) <!-- release-pr: 2999 -->
+
 ## [0.93.13.0] - 2026-12-30
 
 ### Changed
