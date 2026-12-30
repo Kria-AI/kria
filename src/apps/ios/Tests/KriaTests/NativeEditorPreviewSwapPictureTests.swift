@@ -133,7 +133,7 @@ import XCTest
         trimTheLastClip(session)
         let seen = await canvas.pictures(for: .milliseconds(150)) { session.player !== old && session.previewShowsCurrentEdit }
         XCTAssertTrue(session.previewShowsCurrentEdit)
-        XCTAssertFalse(seen.contains(.black), "\(seen)")
+        XCTAssertFalse(seen.contains(.black) || seen.contains(.blue), "\(seen)")
         XCTAssertNil(old.currentItem)
         XCTAssertTrue(session.isPlaying)
     }
@@ -272,6 +272,29 @@ import XCTest
         XCTAssertNil(old.currentItem)
     }
 
+    /// The still cannot be drawn and the video has not drawn itself yet: uncovering it then shows black.
+    func testAPictureThatCannotBeDrawnUncoversALateVideoOnceItIsThere() async throws {
+        let canvas = try await openCanvas(pausedAt: 1)
+        defer { canvas.close() }
+        let session = canvas.session, old = try XCTUnwrap(session.player)
+        canvas.stills.hold(next: .yellow)
+        let compositor = try LateCompositor()
+        defer { compositor.end() }
+        trimTheLastClip(session)
+        var seen = await canvas.pictures { session.player !== old }
+        canvas.stills.failAll()
+        seen += await canvas.pictures(for: .milliseconds(1000)) { true }
+        XCTAssertEqual(Set(seen), [.red], "\(seen)")
+        compositor.draws(after: .milliseconds(0))
+        seen = await canvas.pictures(for: .milliseconds(150)) { !session.isPreparingCurrentPreview }
+        XCTAssertGreaterThan(compositor.held, 0)
+        XCTAssertFalse(session.isPreparingCurrentPreview)
+        XCTAssertFalse(session.previewShowsCurrentEdit)
+        XCTAssertEqual(seen.last, .green)
+        XCTAssertFalse(seen.contains(.black), "\(seen)")
+        XCTAssertNil(old.currentItem)
+    }
+
     func testClosingTheEditorDuringTheHoldLetsTheOldVideoGo() async throws {
         let canvas = try await openCanvas(pausedAt: nil)
         defer { canvas.close() }
@@ -300,7 +323,11 @@ import XCTest
         trimTheLastClip(session)
         let swapped = await until { session.player !== old }
         XCTAssertTrue(swapped)
-        let letGo = await until { old.currentItem == nil }
+        // It draws, as it would on a canvas: before that there is only black to uncover.
+        session.player?.isMuted = true
+        session.player?.currentItem?.add(AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]))
+        let letGo = await until(tries: 200) { old.currentItem == nil }
         XCTAssertTrue(letGo, "the old picture never stays over a playing video for good")
         session.pausePlayback()
     }
@@ -448,41 +475,121 @@ import XCTest
         let canvas = try await openCanvas(pausedAt: 1)
         defer { canvas.close() }
         let session = canvas.session
-        let seeks = try SlowSeeks(by: .milliseconds(300))
+        let seeks = try SlowSeeks(by: .milliseconds(2500))
         defer { seeks.end() }
 
         session.togglePlayback()
         var seen = await canvas.pictures(for: .milliseconds(100)) { true }
+        XCTAssertEqual(seeks.landed, 0, "setup: paused before the video is there")
         session.pausePlayback()
         seen += await canvas.pictures(for: .milliseconds(200)) { seeks.landed > 0 }
         XCTAssertGreaterThan(seeks.landed, 0)
-        XCTAssertFalse(seen.contains(.blue) || seen.contains(.black), "\(seen)")
+        XCTAssertEqual(Set(seen), [.red], "\(seen)")
         XCTAssertFalse(session.isPlaying)
         XCTAssertEqual(session.currentTime, 1, accuracy: 0.05)
     }
 
-    /// AVPlayer can leave a seek's completion out. Then the picture may not stay over a video that plays.
-    func testASeekThatNeverLandsUncoversTheVideoWithinTheBound() async throws {
+    /// The player ignores the tap and is told to play once more, here only after its seek.
+    func testATapThePlayerRefusesKeepsThePictureUntilTheVideoIsThere() async throws {
         let canvas = try await openCanvas(pausedAt: 1)
         defer { canvas.close() }
         let session = canvas.session
-        let seeks = try SlowSeeks(by: .seconds(60))
+        let compositor = try LateCompositor(), seeks = try SlowSeeks(by: .milliseconds(500)), taps = try RefusedPlays(1)
+        defer { compositor.end(); seeks.end(); taps.end() }
+
+        session.togglePlayback()
+        XCTAssertEqual(session.player?.rate, 0, "setup: refused")
+        var seen = await canvas.pictures(for: .milliseconds(600)) { seeks.landed > 0 }
+        XCTAssertGreaterThan(seeks.landed, 0)
+        XCTAssertEqual(seen, [.red], "the seek is there, the frame is not")
+        compositor.draws(after: .milliseconds(0))
+        seen = await canvas.pictures(for: .milliseconds(150)) { canvas.picture() == .green }
+        XCTAssertEqual(seen.last, .green)
+        XCTAssertTrue(Set(seen).isSubset(of: [.red, .green]), "\(seen)")
+        XCTAssertTrue(session.isPlaying)
+        XCTAssertNotEqual(session.player?.rate, 0)
+    }
+
+    /// However long it takes: a video that is not there yet has only its second 0 to show.
+    func testASeekThatTakesLongKeepsThePictureUntilItLands() async throws {
+        // Later than the video gets by itself in that time.
+        let canvas = try await openCanvas(pausedAt: 5)
+        defer { canvas.close() }
+        let session = canvas.session
+        let seeks = try SlowSeeks(by: .milliseconds(3500))
+        defer { seeks.end() }
+
+        session.togglePlayback()
+        var early = false
+        let seen = await canvas.pictures(for: .milliseconds(150)) {
+            if seeks.landed == 0, canvas.picture() != .red { early = true }
+            return seeks.landed > 0 && canvas.picture() == .green
+        }
+        XCTAssertGreaterThan(seeks.landed, 0)
+        XCTAssertFalse(early, "uncovered before it was there")
+        XCTAssertEqual(seen, [.red, .green])
+        XCTAssertTrue(session.isPlaying)
+    }
+
+    /// The seek is there, the frame is not.
+    func testPlayOnADrawnPictureKeepsItUntilALateFrame() async throws {
+        let canvas = try await openCanvas(pausedAt: 1)
+        defer { canvas.close() }
+        let session = canvas.session
+        let compositor = try LateCompositor()
+        defer { compositor.end() }
+
+        session.togglePlayback()
+        compositor.draws(after: .milliseconds(2500))
+        let seen = await canvas.pictures(for: .milliseconds(150)) { canvas.picture() == .green }
+        XCTAssertGreaterThan(compositor.held, 0)
+        XCTAssertEqual(seen, [.red, .green])
+        XCTAssertTrue(session.isPlaying)
+        let second = session.currentTime
+        let moves = await until { session.currentTime > second + 0.1 }
+        XCTAssertTrue(moves)
+    }
+
+    /// AVPlayer can leave a seek's completion out. Then the picture may not stay over a video that plays.
+    func testASeekWhoseReportIsLostUncoversTheVideoOnceItIsThere() async throws {
+        let canvas = try await openCanvas(pausedAt: 1)
+        defer { canvas.close() }
+        let session = canvas.session
+        let seeks = try SlowSeeks(by: .milliseconds(300), reports: false)
         defer { seeks.end() }
 
         session.togglePlayback()
         let start = ContinuousClock.now
-        let uncovered = await until { session.scrubPreviewFrame == nil }
-        XCTAssertTrue(uncovered)
+        let seen = await canvas.pictures(for: .milliseconds(150)) { session.scrubPreviewFrame == nil }
+        XCTAssertNil(session.scrubPreviewFrame)
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
-        XCTAssertEqual(seeks.landed, 0)
+        XCTAssertGreaterThan(seeks.landed, 0)
+        XCTAssertEqual(seen, [.red, .green])
         let second = session.currentTime
         let moves = await until { session.currentTime > second + 0.1 }
         XCTAssertTrue(moves, "and the playhead follows it")
         XCTAssertTrue(session.isPlaying)
     }
 
+    /// It can lose the seek itself too. The video then plays from where it stood, which is never what the picture shows.
+    func testASeekThePlayerLosesIsSentAgain() async throws {
+        let canvas = try await openCanvas(pausedAt: 5)
+        defer { canvas.close() }
+        let session = canvas.session
+        let seeks = try SlowSeeks(by: .milliseconds(0), loses: 1)
+        defer { seeks.end() }
+
+        session.togglePlayback()
+        let seen = await canvas.pictures(for: .milliseconds(150)) { canvas.picture() == .green }
+        XCTAssertEqual(seen, [.red, .green])
+        XCTAssertEqual(seeks.landed, 1)
+        XCTAssertGreaterThanOrEqual(session.currentTime, 5)
+        XCTAssertTrue(session.isPlaying)
+    }
+
     // MARK: 14
 
+    /// As late as the clip allows: Play goes on under the picture meanwhile.
     func testAPlayingSwapWhoseFirstFrameIsLateKeepsThePictureUntilIt() async throws {
         let canvas = try await openCanvas(pausedAt: 1)
         defer { canvas.close() }
@@ -494,8 +601,8 @@ import XCTest
         trimTheLastClip(session)
         var seen = await canvas.pictures { session.player !== old }
         session.togglePlayback()
-        compositor.draws(after: .milliseconds(2500))
-        seen += await canvas.pictures(for: .milliseconds(150)) { session.previewShowsCurrentEdit }
+        compositor.draws(after: .seconds(5))
+        seen += await canvas.pictures(for: .milliseconds(150), within: .seconds(20)) { session.previewShowsCurrentEdit }
         XCTAssertGreaterThan(compositor.held, 0, "a frame was asked for and came late")
         XCTAssertTrue(session.previewShowsCurrentEdit)
         XCTAssertEqual(seen.last, .green)
@@ -503,12 +610,165 @@ import XCTest
         XCTAssertNil(old.currentItem)
     }
 
+    func testASecondEditWhileTheFirstFrameIsLateKeepsThePictureToo() async throws {
+        let canvas = try await openCanvas(pausedAt: nil)
+        defer { canvas.close() }
+        let session = canvas.session, first = try XCTUnwrap(session.player)
+        try await play(session, past: 0.6)
+        let compositor = try LateCompositor()
+        defer { compositor.end() }
+
+        trimTheLastClip(session)
+        var seen = await canvas.pictures { session.player !== first }
+        compositor.draws(after: .milliseconds(3500))
+        // Held under the finger: the edit in between waits for no frame of its own.
+        session.beginEditTransaction()
+        session.setClipTiming(clipID: session.timelineClips[1].id, durationS: 1.2)
+        seen += await canvas.pictures(for: .milliseconds(2500)) { true }
+        session.endEditTransaction()
+        seen += await canvas.pictures(for: .milliseconds(150)) { session.previewShowsCurrentEdit }
+        XCTAssertGreaterThan(compositor.held, 0)
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertEqual(Set(seen), [.green], "\(seen)")
+        XCTAssertNil(first.currentItem)
+    }
+
+    func testPlayBeforeTheFirstVideoHasAPictureKeepsTheLoadingSurface() async throws {
+        let canvas = Canvas(session: NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
+                                                         operations: LocalEditorOperations(), previewFrameRenderer: Canvas.stills.render))
+        defer { canvas.close() }
+        let session = canvas.session, file = try await Self.take()
+        canvas.stills.hold(next: .yellow)
+        let compositor = try LateCompositor()
+        defer { compositor.end() }
+        await session.prepareFixtureSourcePreview(url: file)
+        session.player?.isMuted = true
+        session.togglePlayback()
+        XCTAssertTrue(session.isPlaying)
+        compositor.draws(after: .milliseconds(2500))
+        let seen = await canvas.pictures(for: .milliseconds(150)) { session.previewShowsCurrentEdit }
+        XCTAssertGreaterThan(compositor.held, 0)
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertEqual(seen.first, .light)
+        XCTAssertFalse(seen.contains(.black), "\(seen)")
+        XCTAssertNotEqual(seen.last, .light)
+    }
+
+    /// The new video fails before its first frame. Only that, said on the canvas, ends the old picture without a new one.
+    func testAVideoThatFailsBeforeItsFirstFrameSaysSo() async throws {
+        let restoreAutomation = try ChatMessageCopyTests.enableAccessibilityAutomation()
+        defer { restoreAutomation() }
+        let canvas = try await openCanvas(pausedAt: 1)
+        defer { canvas.close() }
+        let session = canvas.session, old = try XCTUnwrap(session.player)
+        canvas.stills.hold(next: .yellow)
+        let compositor = try LateCompositor()
+        defer { compositor.end() }
+        trimTheLastClip(session)
+        var seen = await canvas.pictures { session.player !== old }
+        session.togglePlayback()
+        seen += await canvas.pictures(for: .milliseconds(2000)) { true }
+        XCTAssertEqual(Set(seen), [.red], "\(seen)")
+
+        session.handlePlayerItemFailure(try XCTUnwrap(session.player?.currentItem), error: nil)
+        guard case .failed(let message) = session.sourcePreviewState else { return XCTFail("\(session.sourcePreviewState)") }
+        let said = await until { canvas.spoken().contains { $0.contains(message) } }
+        XCTAssertTrue(said, "\(canvas.spoken())")
+        XCTAssertFalse(session.isPlaying)
+        XCTAssertNil(old.currentItem)
+
+        // The next edit's video is a new one, and has its picture.
+        compositor.draws(after: .milliseconds(0))
+        canvas.stills.release()
+        session.setClipTiming(clipID: session.timelineClips[1].id, durationS: 1.2)
+        _ = await canvas.pictures(for: .milliseconds(150)) { session.previewShowsCurrentEdit }
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertNotEqual(canvas.picture(), .black)
+    }
+
+    // MARK: 11, 14: an HDR clip this phone has not shown before
+
+    /// Everything the short tests above leave out: the saved clip is still HDR when the Save's video lands, so the rebuild
+    /// waits for its conversion, and then the first frame is late as well.
+    func testASaveOfAnHDRClipNotConvertedYetKeepsThePictureUntilItsFrame() async throws {
+        let (canvas, copy, old) = try await saveAnHDRClipNotConvertedYet()
+        defer { canvas.close() }
+        let session = canvas.session
+        canvas.stills.hold(next: .yellow)
+        let compositor = try LateCompositor()
+        defer { compositor.end() }
+
+        var seen = await canvas.pictures(within: .seconds(90)) { session.player !== old }
+        XCTAssertFalse(session.player === old, "the preview was rebuilt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path), "from the copy made just now")
+        seen += await canvas.pictures(for: .milliseconds(3000)) { true }
+        XCTAssertEqual(Set(seen), [.red], "\(seen)")
+        canvas.stills.release()
+        compositor.draws(after: .milliseconds(0))
+        seen = await canvas.pictures(for: .milliseconds(150)) { session.previewShowsCurrentEdit }
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertEqual(seen.last, .yellow)
+        XCTAssertTrue(Set(seen).isSubset(of: [.red, .yellow]), "\(seen)")
+        XCTAssertEqual(session.document.textElements.map(\.text), ["LISBON TONIGHT"])
+    }
+
+    func testPlayWhileAnHDRClipIsConvertedKeepsThePictureUntilTheVideoPlaysFromIt() async throws {
+        let (canvas, copy, old) = try await saveAnHDRClipNotConvertedYet()
+        defer { canvas.close() }
+        let session = canvas.session
+        let compositor = try LateCompositor(besides: old), seeks = try SlowSeeks(by: .milliseconds(300))
+        defer { compositor.end(); seeks.end() }
+
+        session.togglePlayback()
+        var seen = await canvas.pictures(within: .seconds(90)) { session.player !== old }
+        XCTAssertFalse(session.player === old, "the preview was rebuilt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path), "from the copy made just now")
+        XCTAssertFalse(seen.contains(.black), "the old video plays on: \(seen)")
+        XCTAssertTrue(session.isPlaying, "the tap is kept")
+        let second = session.currentTime
+        seen = await canvas.pictures(for: .milliseconds(1700)) { true }
+        XCTAssertEqual(seen.count, 1, "its last picture stays: \(seen)")
+        XCTAssertNotEqual(seen, [.black])
+        let slow = await until { session.previousPreviewPresentation?.status == .slow }
+        XCTAssertTrue(slow, "and now says so, with Retry")
+        compositor.draws(after: .milliseconds(0))
+        seen = await canvas.pictures(for: .milliseconds(150)) { session.previewShowsCurrentEdit }
+        XCTAssertGreaterThan(compositor.held, 0)
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertFalse(seen.contains(.black), "\(seen)")
+        XCTAssertNil(session.previousPreviewPresentation)
+        XCTAssertGreaterThanOrEqual(session.currentTime, second, "from where the old one was")
+        // A slow Mac can take longer than the 2.8 s that were left.
+        XCTAssertTrue(session.isPlaying || session.currentTime > session.playbackDuration - 0.1)
+        XCTAssertNil(old.currentItem)
+    }
+
     // MARK: Rig
 
-    private func openASavedEdit(savedClip: String) async throws
+    /// The Save's video has just landed over a newer text edit, and its clip has to be converted first.
+    private func saveAnHDRClipNotConvertedYet() async throws -> (canvas: Canvas, copy: URL, old: AVPlayer) {
+        let (canvas, server, published) = try await openASavedEdit(savedClip: "other", converted: false)
+        do {
+            let session = canvas.session, old = try XCTUnwrap(session.player)
+            let copy = try XCTUnwrap(NativeEditorSessionTests.savedClipCopy)
+            server.authoritativeVariant?["render_generation_id"] = .string("generation-1")
+            await session.save()
+            session.updateTextContent(id: NativeEditorSessionTests.keepTextID, content: "LISBON TONIGHT")
+            let settled = await until { session.saveState == .previewPending && session.previewShowsCurrentEdit && canvas.picture() == .red }
+            XCTAssertTrue(settled, "setup: the edit is on screen while the Save's video renders")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path), "setup: not converted yet")
+            XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+            return (canvas, copy, old)
+        } catch {
+            canvas.close()
+            throw error
+        }
+    }
+
+    private func openASavedEdit(savedClip: String, converted: Bool = true) async throws
         -> (canvas: Canvas, server: EditorCommitSpy, published: [String: JSONValue]) {
         Canvas.stills = Stills()
-        let (session, server, published) = try await NativeEditorSessionTests.keepPreviewSession(keep: true, savedClip: savedClip,
+        let (session, server, published) = try await NativeEditorSessionTests.keepPreviewSession(keep: true, savedClip: savedClip, converted: converted,
                                                                                            previewFrameRenderer: Canvas.stills.render)
         let canvas = Canvas(session: session)
         session.player?.isMuted = true
@@ -658,13 +918,16 @@ private enum Picture: String, CustomStringConvertible {
     private let gate = Gate(), method: Method, real: IMP
     var held: Int { gate.held }
 
-    init() throws {
+    /// `old`: the video on screen now, which goes on drawing.
+    init(besides old: AVPlayer? = nil) throws {
         typealias Start = @convention(c) (AnyObject, Selector, AnyObject) -> Void
         let start = #selector(AVVideoCompositing.startRequest(_:))
         method = try XCTUnwrap(class_getInstanceMethod(XCTUnwrap(NSClassFromString("KriaMediaEngine.RecipeVideoCompositor")), start))
         real = method_getImplementation(method)
         let draw = unsafeBitCast(real, to: Start.self), gate = gate
+        let spared = old?.currentItem?.customVideoCompositor.map(ObjectIdentifier.init)
         let late: @convention(block) (AnyObject, AnyObject) -> Void = { compositor, request in
+            if ObjectIdentifier(compositor) == spared { return draw(compositor, start, request) }
             nonisolated(unsafe) let compositor = compositor, request = request
             gate.pass { draw(compositor, start, request) }
         }
@@ -679,14 +942,38 @@ private enum Picture: String, CustomStringConvertible {
     }
 }
 
-/// Every seek an `AVPlayer` is given lands `delay` later than it would, and playing goes on meanwhile.
+/// The first `play()`s an `AVPlayer` is given do nothing, as when it refuses a tap (KRI-1771).
+@MainActor private final class RefusedPlays {
+    private let method: Method, real: IMP
+
+    init(_ count: Int) throws {
+        typealias Play = @convention(c) (AnyObject, Selector) -> Void
+        let play = #selector(AVPlayer.play)
+        method = try XCTUnwrap(class_getInstanceMethod(AVPlayer.self, play))
+        real = method_getImplementation(method)
+        let start = unsafeBitCast(real, to: Play.self)
+        nonisolated(unsafe) var left = count
+        let refused: @convention(block) (AnyObject) -> Void = { player in
+            guard left > 0, (player as? AVPlayer)?.playsAnEdit == true else { return start(player, play) }
+            left -= 1
+        }
+        method_setImplementation(method, imp_implementationWithBlock(refused))
+    }
+    func end() { method_setImplementation(method, real) }
+}
+
+/// Every seek an `AVPlayer` is given lands `delay` later than it would, and playing goes on meanwhile. Without `reports`
+/// it lands and the player never says so. The first ones it `loses` never land.
 @MainActor private final class SlowSeeks {
     fileprivate static var current: SlowSeeks?
-    fileprivate let delay: DispatchTimeInterval
+    fileprivate let delay: DispatchTimeInterval, reports: Bool
+    fileprivate var loses: Int
     fileprivate(set) var landed = 0
 
-    init(by delay: DispatchTimeInterval) throws {
+    init(by delay: DispatchTimeInterval, reports: Bool = true, loses: Int = 0) throws {
         self.delay = delay
+        self.reports = reports
+        self.loses = loses
         try Self.exchange()
         Self.current = self
     }
@@ -704,20 +991,24 @@ private enum Picture: String, CustomStringConvertible {
 }
 
 private extension AVPlayer {
+    /// The app the tests run in plays the videos of its own first screen meanwhile.
+    var playsAnEdit: Bool { currentItem?.videoComposition != nil }
     /// Exchanged with the real one: inside, the name of this one is the real seek.
     @objc func slowSeek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime,
                         completionHandler: @escaping @Sendable (Bool) -> Void) {
         guard let slow = SlowSeeks.current else {
             return seek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter, completionHandler: completionHandler)
         }
+        guard playsAnEdit else {
+            return slowSeek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter, completionHandler: completionHandler)
+        }
+        guard slow.loses == 0 else { return slow.loses -= 1 }
         DispatchQueue.main.asyncAfter(deadline: .now() + slow.delay) { [self] in
-            // Past the test's end the real one has its own name back.
-            guard SlowSeeks.current === slow else {
-                return seek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter, completionHandler: completionHandler)
-            }
+            // The test is over: nobody waits for it, and another one may be counting by now.
+            guard SlowSeeks.current === slow else { return }
             slowSeek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter) { finished in
                 if finished { Task { @MainActor in slow.landed += 1 } }
-                completionHandler(finished)
+                if slow.reports { completionHandler(finished) }
             }
         }
     }
@@ -751,18 +1042,18 @@ private extension AVPlayer {
         window.rootViewController = nil
     }
 
-    /// Every picture that follows a different one, from now until `done` says so (10 s at most) and `extra` after that:
+    /// Every picture that follows a different one, from now until `done` says so (`limit` at most) and `extra` after that:
     /// ten looks at least, because on a busy Mac one look can outlast `extra`, and the first look after the session
     /// takes a picture can still find the one before it (4 of 20 tries).
-    func pictures(for extra: Duration = .zero, until done: @MainActor () -> Bool) async -> [Picture] {
+    func pictures(for extra: Duration = .zero, within limit: Duration = .seconds(10), until done: @MainActor () -> Bool) async -> [Picture] {
         var seen: [Picture] = []
         func look() async {
             let now = picture()
             if now != seen.last { seen.append(now) }
             try? await Task.sleep(for: .milliseconds(5))
         }
-        let limit = ContinuousClock.now + .seconds(10)
-        repeat { await look() } while !done() && ContinuousClock.now < limit
+        let latest = ContinuousClock.now + limit
+        repeat { await look() } while !done() && ContinuousClock.now < latest
         let end = ContinuousClock.now + extra
         var looks = extra == .zero ? 10 : 0
         while looks < 10 || ContinuousClock.now < end { await look(); looks += 1 }

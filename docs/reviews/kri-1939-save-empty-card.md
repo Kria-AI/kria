@@ -163,19 +163,43 @@ v0.76.10.0. #2948 and #2973 did not add it.
 | 12. Play on a drawn picture shows where the video stood before | `testPlayOnADrawnPictureNeverShowsWhereTheVideoStoodBefore` | 0 of 5: `[red, blue, green]` |
 | 13. An edit while playing: the frame the new player draws at second 0 is taken for the edit's | `testAPlayingSwapNeverShowsTheNewVideosSecondZero` | 0 of 5: `[green, blue, green]` |
 | 13, when a second edit comes before the first one's seek has landed | `testASwapASecondEditOvertakesNeverShowsSecondZeroEither` | guards the fix |
-| 12, with a pause before the seek has landed | `testAPauseBeforeTheVideoIsThereKeepsThePicture` | guards the fix |
-| 12, when the player never reports the seek | `testASeekThatNeverLandsUncoversTheVideoWithinTheBound` | guards the fix |
 | 14. The new video plays, but its first frame takes longer than 1.5 s: the old picture goes and nothing is under it | `testAPlayingSwapWhoseFirstFrameIsLateKeepsThePictureUntilIt` | 0 of 3: `[red, red, black, green]` |
 
 The tests of 12 and 13 make every seek 300 ms slower (120 ms where edits follow each other), the one of 14 makes the first frame
-2.5 s late. 14 was not in the report. The repeated hosted run showed it several times.
+late: 2.5 s then, 5 s now. 14 was not in the report. The repeated hosted run showed it several times.
+
+The first version of the fix (`ad2ab5a3b`) still had limits in time: the picture went 1.5 s after a Play tap whose seek was not
+reported, and at most 7.5 s after a swap. The review asked for none that can uncover black, and for a test with an HDR clip that
+is not converted yet. That, and a second reading of the change, found these:
+
+| Mode | Test | With the first version, three times each |
+|---|---|---|
+| 12, when the seek takes longer than 1.5 s | `testASeekThatTakesLongKeepsThePictureUntilItLands` | 0 of 3: uncovered before it was there |
+| 12, when the player loses the seek | `testASeekThePlayerLosesIsSentAgain` | 0 of 3: plays from second 0 |
+| 12, when the player ignores the Play tap (KRI-1771) | `testATapThePlayerRefusesKeepsThePictureUntilTheVideoIsThere` | 0 of 3: `[red, blue]` |
+| 12, with a pause before the seek has landed | `testAPauseBeforeTheVideoIsThereKeepsThePicture` | 0 of 3: the picture went |
+| 14, on the Play tap itself: the seek has landed, its frame has not been drawn | `testPlayOnADrawnPictureKeepsItUntilALateFrame` | 0 of 3: `[red, blue, green]` |
+| 14, for the first video, under the loading surface | `testPlayBeforeTheFirstVideoHasAPictureKeepsTheLoadingSurface` | 0 of 3: `[light, black, blue, green]` |
+| 14, while the still cannot be drawn either | `testAPictureThatCannotBeDrawnUncoversALateVideoOnceItIsThere` | 0 of 3: `[red, red, black]` |
+| 15. A Save whose HDR clip has to be converted first, then a late first frame: the older 1.5 s limit of a kept preview uncovered black | `testASaveOfAnHDRClipNotConvertedYetKeepsThePictureUntilItsFrame` | 0 of 3: `[red, red, black]` |
+| 16. The same with Play tapped meanwhile: the old video moved to a second layer, which was empty at first | `testPlayWhileAnHDRClipIsConvertedKeepsThePictureUntilTheVideoPlaysFromIt` | 0 of 3: `[red, black, other]` |
+| 12, when the seek is there but the player never reports it | `testASeekWhoseReportIsLostUncoversTheVideoOnceItIsThere` | guards the fix |
+| 14, with a second edit while the first one's frame is late | `testASecondEditWhileTheFirstFrameIsLateKeepsThePictureToo` | guards the fix |
+| 14, when the new video fails before its first frame: the canvas says so, and the next edit's video has its picture | `testAVideoThatFailsBeforeItsFirstFrameSaysSo` | guards the fix |
+
+The two HDR tests delete the converted copy first and check that it is made during the test.
 
 The fix:
 
-- The drawn picture stays until the seek has landed, and 50 ms more for the layer to draw.
-- While a seek is on its way, a frame of any other second does not count as the edit's.
-- After 1.5 s without a report of the seek, the video is uncovered anyway.
-- The old picture of a swap stays past its 1.5 s only while not one frame of the new video has been drawn, and at most 7.5 s.
+- A picture goes when the video under it has drawn a frame of the right second and its layer has a picture, or when the video
+  fails. No limit in time runs before that. While the video plays, the session looks every 10 ms at what it has drawn last.
+- A frame from before the seek does not count: the player shows and plays where it stood until then.
+- Only what is missing after that frame has a limit of 1.5 s: a report of the seek or of the layer that never comes. By then the
+  video itself is there. A video that cannot say what it draws, such as the finished one, keeps this limit alone.
+- A seek that has neither landed nor drawn after 1.5 s is sent once more.
+- A kept preview whose new video has drawn nothing 1.5 s after it is ready says that it takes longer and offers Retry.
+- A paused video whose still cannot be drawn is sent to its second first. It used to stand at second 0.
+- The old video stays on the layer it plays on, before and after the swap.
 
 One thing looks different: when edits follow each other faster than the phone can seek, the old picture now stays, with
 "Preparing preview…", where the video's first second used to flash.
@@ -208,9 +232,9 @@ Local iPhone 17 simulator (iOS 26.5), 2026-12-30, on main `eba83e424`:
 | Run | Result |
 |---|---|
 | The two tests that failed on main, on its code `011143e27`, 20 times each | 40 of 40: they do not fail here by themselves |
-| `NativeEditorPreviewSwapPictureTests` and `NativeEditorPreviewWorkSessionTests`, five times each | 205 of 205 |
+| `NativeEditorPreviewSwapPictureTests`, five times | 160 of 160 |
 | The Save test on a fresh install, before and after its setup change | the 1.2 s conversion is inside the timed part, then before it |
-| 16 unit test classes next to the change | 825 of 825 |
+| 17 unit test classes around the change | 835 of 835 |
 | `NativeEditorPlaybackAdmissionUITests`, `NativeMontagePreviewPlaybackUITests`, `NativeSceneSegmentUITests`, `NativeCaptionVisualUITests`, `OverlayEditVerifyUITests`, `SceneClipUITests` | 34 of 34 |
 
 These tests with the fix, 30 times each on a GitHub Mac: the result is in the pull request.

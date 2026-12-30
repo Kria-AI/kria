@@ -4164,6 +4164,9 @@ final class NativeEditorSessionTests: XCTestCase {
 
     static let keepTextID = "00000000-0000-4000-8000-000000000100"
 
+    /// Where the editor keeps its converted copy of the last session's saved clip, when that is HDR.
+    static var savedClipCopy: URL?
+
     /// A montage cut of one original on this phone with one text element, saved and published as generation-2. The
     /// source pool after the Save names `savedClip` ("source" is the clip the editor opened with).
     /// `cards`: the edit also has a video card showing the first of these files, and the Save's video shows the second.
@@ -4172,7 +4175,8 @@ final class NativeEditorSessionTests: XCTestCase {
     /// `sound`: the edit also plays a sound effect. `unreadableCard`: it also has a card whose file cannot be fetched (a
     /// non-https link fails with no network). `snapshots`: opened the way a tap opens it, for an account that keeps what an
     /// open read on this phone, there.
-    static func keepPreviewSession(keep: Bool, savedClip: String = "source", cards: [String] = [], photo: String? = nil, savedPhoto: String? = nil,
+    /// `converted`: without it, the saved clip is as new to this phone as after an install.
+    static func keepPreviewSession(keep: Bool, savedClip: String = "source", converted: Bool = true, cards: [String] = [], photo: String? = nil, savedPhoto: String? = nil,
                                    sound: Bool = false, unreadableCard: Bool = false,
                                    threadID: UUID = UUID(), jobID: UUID = UUID(), snapshots: EditorOpenSnapshots? = nil,
                                    previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render)
@@ -4194,8 +4198,13 @@ final class NativeEditorSessionTests: XCTestCase {
             // The other clip is HDR. The editor converts such a clip the first time this install shows it: a second here, but
             // on a GitHub Mac as long as a test waits for its rebuild (KRI-1939). So it is converted before anything is timed.
             if mediaID == savedClip {
-                _ = try await NativeVP9Source.shared.prepare(project.root.appending(path: asset.relativePath),
-                    cacheDirectory: cache.project.root.appendingPathComponent("decoded-sources", isDirectory: true))
+                let copies = cache.project.root.appendingPathComponent("decoded-sources", isDirectory: true)
+                savedClipCopy = copies.appendingPathComponent("source-proxy-v3-\(fingerprint.hex).mp4")
+                if converted {
+                    _ = try await NativeVP9Source.shared.prepare(project.root.appending(path: asset.relativePath), cacheDirectory: copies)
+                } else {
+                    try? savedClipCopy.map(FileManager.default.removeItem)
+                }
             }
         }
         var visuals: [CreationVisual] = []

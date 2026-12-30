@@ -1170,8 +1170,12 @@ struct NativeVideoPreview: View {
                 .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityElement(children: .contain)
             } else if let player = session.player, showsPlayer {
+                let previous = session.previousPreviewPresentation
+                // The previous video stays on the layer it plays on. A layer of its own over this one had nothing to show yet
+                // and flashed black, once at the Save and once at the swap (KRI-1939).
+                let videoBefore = session.pictureBeforeSwap?.video ?? previous.flatMap { $0.frame == nil ? $0.player : nil }
                 ZStack {
-                    NativeEditorPlayerSurface(player: player, playerBefore: session.pictureBeforeSwap?.video, readinessID: displayTicket,
+                    NativeEditorPlayerSurface(player: player, playerBefore: videoBefore, session: session, readinessID: displayTicket,
                         onReadyForDisplay: { startedEmpty in
                             session.previewFrameWasShown(player: player, ticket: displayTicket, layerStartedEmpty: startedEmpty)
                         })
@@ -1182,17 +1186,13 @@ struct NativeVideoPreview: View {
                         .accessibilityAction(named: "Expand preview") {
                             if !session.isShowingPreviousPreview { onEmptyTap?() }
                         }
-                    if let previous = session.previousPreviewPresentation {
+                    if let previous {
                         Group {
-                            if let frame = previous.frame {
-                                Image(uiImage: frame).resizable()
-                            } else {
-                                NativeEditorPlayerSurface(player: previous.player)
-                            }
+                            if let frame = previous.frame { Image(uiImage: frame).resizable() } else { Color.clear }
                         }
                         .aspectRatio(previous.aspectRatio, contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(.black)
+                        .background(previous.frame == nil ? .clear : .black)
                         .overlay(alignment: .top) {
                             VStack(spacing: 4) {
                                 Text(previous.status.message)
@@ -1681,8 +1681,11 @@ struct NativeEditorFullscreenPreview: View {
 /// action once the keyboard animated in (KRI-168).
 private struct NativeEditorPlayerSurface: UIViewRepresentable {
     let player: AVPlayer
-    /// The video `player` replaced, for as long as its last frame is still the picture (`pictureBeforeSwap`).
+    /// The video `player` replaced, or itself while it waits to be replaced, for as long as its frame is still the picture
+    /// (`pictureBeforeSwap`, `previousPreviewPresentation`).
     var playerBefore: AVPlayer? = nil
+    /// Is told which layer shows `player` (`canvasLayer`).
+    var session: NativeEditorSession? = nil
     /// Fires once the layer has a frame to show (immediately if it already does), with whether that layer had nothing to
     /// show when it got this player. Returning false means the owner rejected the report, so it is offered again on the
     /// next update instead of being consumed.
@@ -1691,12 +1694,13 @@ private struct NativeEditorPlayerSurface: UIViewRepresentable {
 
     func makeUIView(context: Context) -> NativeEditorPlayerLayerView {
         let view = NativeEditorPlayerLayerView()
-        view.configure(player: player, playerBefore: playerBefore, ticket: readinessID, onReady: onReadyForDisplay)
+        updateUIView(view, context: context)
         return view
     }
 
     func updateUIView(_ view: NativeEditorPlayerLayerView, context: Context) {
         view.configure(player: player, playerBefore: playerBefore, ticket: readinessID, onReady: onReadyForDisplay)
+        session?.canvasLayer = view.playerLayer
     }
 }
 
@@ -1734,6 +1738,14 @@ final class NativeEditorPlayerLayerView: UIView {
             outgoing = nil
         }
         self.playerBefore = playerBefore
+        // A canvas mounted during the wait never showed that video.
+        if let playerBefore, playerBefore !== player, playerLayer.player !== playerBefore, !showsPlayerBefore {
+            remove(outgoing)
+            let before = PlayerView()
+            install(before)
+            before.playerLayer.player = playerBefore
+            outgoing = before
+        }
         guard observedPlayer !== player || observedItem !== item || observedTicket != ticket else {
             if !reportedReady, onReady != nil, playerLayer.isReadyForDisplay { reportSoon() }
             return
