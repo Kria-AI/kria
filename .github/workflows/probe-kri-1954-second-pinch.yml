@@ -1,0 +1,89 @@
+# Temporary probe (KRI-1954). Lives only on probe/kri-1954-second-pinch; never merged.
+# The exact head of #2988, no retries: the retained title test three times and the two new two-pinch tests. Then the
+# same UI tests on the app code of the branch point. A PR runs only the smoke group, so none of them run in its CI.
+name: Probe the second pinch of KRI-1954
+on:
+  push:
+    branches: [probe/kri-1954-second-pinch]
+permissions:
+  contents: read
+env:
+  PR_2988_HEAD: 17b80ba53840e7814278f23321bd1e664de967fb
+  BRANCH_POINT: 540357d9993e52499202dfd192e4b72716837aa3
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+      - name: "Put the exact iPhone code of the #2988 head in place"
+        run: |
+          git log --oneline -5
+          test "$(git rev-parse HEAD~1)" = "$PR_2988_HEAD"
+          git diff --exit-code --stat HEAD~1 HEAD -- . ':!.github/probe' ':!.github/workflows/probe-kri-1954-second-pinch.yml'
+          echo "PR head under test: $PR_2988_HEAD"
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Start simulator boot early
+        run: |
+          mkdir -p test-results/ios
+          nohup env KRIA_IOS_TEST_MODE=boot bash scripts/ios/verify.sh > test-results/ios/early-boot.log 2>&1 &
+      - run: brew install xcodegen
+      - name: Identify Xcode cache
+        id: xcode-cache
+        run: |
+          echo "image=${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$({ xcode-select -p; xcodebuild -version; } | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Hash Xcode cache inputs
+        id: xcode-inputs
+        run: |
+          git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
+          echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore Xcode build data (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            src/apps/ios/.derived-data/Build
+            src/apps/ios/.derived-data/SourcePackages
+            src/apps/ios/.derived-data/ModuleCache.noindex
+            src/apps/ios/.derived-data/SDKStatCaches.noindex
+            src/apps/ios/.derived-data/CompilationCache.noindex
+          key: probe-never-saved-${{ github.sha }}
+          restore-keys: |
+            ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
+      - name: "Build the #2988 head"
+        id: build
+        env:
+          KRIA_IOS_TEST_MODE: prepare-ui
+          KRIA_RESTORE_INPUT_TIMES: "1"
+          KRIA_IOS_UNIT_TESTS: "0"
+        run: bash scripts/ios/verify.sh
+      - name: "Green: the title tests on the #2988 head, no retries"
+        run: bash .github/probe/kri-1954.sh green
+      - name: "Control: put the branch point's app code in place and build it"
+        id: control
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          KRIA_IOS_TEST_MODE: prepare-ui
+          KRIA_IOS_UNIT_TESTS: "0"
+        run: |
+          git fetch --no-tags --depth=1 origin "$BRANCH_POINT"
+          git checkout "$BRANCH_POINT" -- src/apps/ios/Kria src/apps/ios/Tests/KriaTests
+          git diff --stat HEAD
+          bash scripts/ios/verify.sh
+      - name: "Red: the same tests on that app code"
+        if: ${{ !cancelled() && steps.control.outcome == 'success' }}
+        run: bash .github/probe/kri-1954.sh red
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-kri-1954-second-pinch
+          path: |
+            test-results/ios/probe/*/*.log
+            test-results/ios/probe/*/intended.txt
+          retention-days: 7
+          if-no-files-found: ignore
