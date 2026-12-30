@@ -766,6 +766,42 @@ class _Candidate:
     order: int
 
 
+def _reading_order(row, positions, frames, canvas, obstacles):
+    """Compare actual typeset footprints at full size, before trying smaller fits.
+
+    The first clear corner wins ties. Use one fill across the entire hold, so
+    a bright flash or a cut to another background can disqualify a corner.
+    """
+    from app.pipeline.phone_text_background import automatic_fill
+    from app.schemas.text_style_intent import LABEL_ANCHORS
+
+    probe = deepcopy(row)
+    scores = {}
+    for position in positions:
+        trial = next(
+            _candidates(
+                probe,
+                original=row,
+                authored={"size_px"},
+                role=text_role(row),
+                positions=[position],
+                strategy=_FIT_CASCADE[0],
+                canvas=canvas,
+                block_rows=None,
+                anchors=LABEL_ANCHORS,
+                probe=True,
+            ),
+            None,
+        )
+        if not trial or not trial.in_frame or any(_overlap(trial.swept, o.box) for o in obstacles):
+            continue
+        _, contrast = automatic_fill(measure_box(probe, canvas), frames)
+        # Once comfortably readable, keep the writer's rhythm rather than
+        # bouncing between equally good corners for a tiny gain in contrast.
+        scores[position] = min(7.0, contrast)
+    return sorted(positions, key=lambda p: -scores.get(p, 0))
+
+
 def _place(
     row: dict,
     *,
@@ -775,6 +811,7 @@ def _place(
     canvas: Canvas,
     block_rows=None,
     position_fixed: bool = False,
+    reading_frames=None,
 ) -> dict:
     """Place `row`; never raises for lack of room.
 
@@ -857,6 +894,8 @@ def _place(
         # the cascade; a face or the wordmark there still sends it down the cascade.
         positions = [preferred, *(p for p in positions if p != preferred)]
     fixed = pinned_position or position_fixed or lane_fixed
+    if reading_frames and not fixed and "position" not in wanted:
+        positions = _reading_order(row, positions, reading_frames, canvas, obstacles)
     # Only a caption position the creator asked for this turn goes to the real bottom; an
     # unasked or saved caption keeps clear above the wordmark (the obstacle fit relies on it).
     bottom_edge = CAPTION_BOTTOM_EDGE if role == "caption" and position_fixed else 0.70
@@ -1192,6 +1231,7 @@ def resolve_phone_text_style(
     canvas: Canvas = PORTRAIT,
     informative: bool | None = None,
     shapes: bool | None = None,
+    initial_creation: bool = False,
 ) -> list[dict]:
     """Resolve each row's font, outline, shadow, colour and spot.
 
@@ -1209,6 +1249,7 @@ def resolve_phone_text_style(
                 selected_fonts=selected_fonts,
                 excluded_boxes=excluded_boxes,
                 background_frames=background_frames,
+                initial_creation=initial_creation,
                 canvas=canvas,
             )
     if _MEASUREMENTS.get() is None:
@@ -1220,6 +1261,7 @@ def resolve_phone_text_style(
                 selected_fonts=selected_fonts,
                 excluded_boxes=excluded_boxes,
                 background_frames=background_frames,
+                initial_creation=initial_creation,
                 canvas=canvas,
             )
     rows = deepcopy(rows)
@@ -1251,6 +1293,22 @@ def resolve_phone_text_style(
         if favorites:
             pool = [f for f in pool if f in favorites] + [f for f in pool if f not in favorites]
         chosen_by_agent = selected_fonts.get(role)
+        # A coherent fallback when typography selection is unavailable.
+        # Keep the requested palette, the agent's pick and authored designs
+        # ahead of it. Never offer a face that drops part of someone's name.
+        fallback = None
+        if (
+            initial_creation
+            and role in {"title", "hook", "label"}
+            and not (required or favorites or chosen_by_agent)
+            and texts
+            and not any(authored_fields(row) for row in role_rows)
+        ):
+            short = all(len(t) <= 28 and len(t.split()) <= 5 for t in texts)
+            face = "Instrument Serif Italic" if short and role != "label" else "Geist"
+            if face not in excluded and all(_covers(face, text) for text in texts):
+                fallback = face
+                pool = list(dict.fromkeys([fallback, *pool]))
         authored = next(
             (row.get("font_family") for row in role_rows if row.get("font_family") in pool), None
         )
@@ -1261,7 +1319,12 @@ def resolve_phone_text_style(
                 dict.fromkeys(
                     [
                         f
-                        for f in [chosen_by_agent, *([authored] if not favorites else []), *pool]
+                        for f in [
+                            chosen_by_agent,
+                            fallback,
+                            *([authored] if not favorites else []),
+                            *pool,
+                        ]
                         if f in pool
                     ]
                 )
@@ -1355,6 +1418,24 @@ def resolve_phone_text_style(
     for row in rows:
         role = text_role(row)
         if role in TITLE_LIKE_ROLES and not _designed_fact(row):
+            frames = []
+            if (
+                initial_creation
+                and role in {"title", "hook"}
+                and not authored_fields(row)
+                and not row.get("visual_block_id")
+                and not row.get("scrim")
+                and not (row.get("source_params") or {}).get("text_stack_v1")
+            ):
+                # A title should leave room for the shot. Supporting lines use
+                # a smaller ceiling; never enlarge deliberately quiet type.
+                lead = row.get("role") != "generative_sequence"
+                cap = (
+                    (92 if lead else 72) if len(row.get("text", "")) <= 28 else (80 if lead else 66)
+                )
+                row["size_px"] = min(int(row.get("size_px") or 76), cap)
+                if not rules[role].get("color"):
+                    frames = [f for f in background_frames or [] if _same_window(row, f)]
             occupied = [
                 Obstacle(animation_box(other, measure_box(other, canvas), canvas), "text")
                 for other in [*fixed, *placed]
@@ -1367,6 +1448,7 @@ def resolve_phone_text_style(
                 obstacles=[*obstacles_for(row), *occupied],
                 canvas=canvas,
                 position_fixed=position_requested(requested, role),
+                reading_frames=frames,
             )
             placed.append(row)
     from app.pipeline.phone_text_background import automatic_fill

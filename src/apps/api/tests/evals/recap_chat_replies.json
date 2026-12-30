@@ -1,0 +1,204 @@
+[
+  {
+    "input": {
+      "message": "We're missing my Kyoto trip. I want more from my brother's graduation. Take out Madrid. If a group has two photos and a video, put the video in the middle. Include my visit to Central High School. Add more Arsenal–Chelsea. In March use more from Milan–Roma. We missed our family trip across the Alps in July. More from Vancouver too.",
+      "year": 2024,
+      "editing": true
+    },
+    "steps": [
+      {
+        "quote": "We're missing my Kyoto trip.",
+        "action": "add",
+        "target": "Kyoto",
+        "month": 0,
+        "place": "Kyoto",
+        "kind": "place"
+      },
+      {
+        "quote": "I want more from my brother's graduation.",
+        "action": "add",
+        "target": "brother's graduation",
+        "month": 0,
+        "place": "",
+        "kind": "event"
+      },
+      {
+        "quote": "Take out Madrid.",
+        "action": "remove",
+        "target": "Madrid",
+        "month": 0,
+        "place": "Madrid",
+        "kind": "place"
+      },
+      {
+        "quote": "If a group has two photos and a video, put the video in the middle.",
+        "action": "middle",
+        "target": "",
+        "month": 0,
+        "place": "",
+        "kind": "event"
+      },
+      {
+        "quote": "Include my visit to Central High School.",
+        "action": "add",
+        "target": "Central High School",
+        "month": 0,
+        "place": "Central High School",
+        "kind": "place"
+      },
+      {
+        "quote": "Add more Arsenal–Chelsea.",
+        "action": "add",
+        "target": "Arsenal–Chelsea",
+        "month": 0,
+        "place": "",
+        "kind": "match"
+      },
+      {
+        "quote": "In March use more from Milan–Roma.",
+        "action": "add",
+        "target": "Milan–Roma",
+        "month": 3,
+        "place": "",
+        "kind": "match"
+      },
+      {
+        "quote": "We missed our family trip across the Alps in July.",
+        "action": "add",
+        "target": "Alps",
+        "month": 7,
+        "place": "Alps",
+        "kind": "trip"
+      },
+      {
+        "quote": "More from Vancouver too.",
+        "action": "add",
+        "target": "Vancouver",
+        "month": 0,
+        "place": "Vancouver",
+        "kind": "place"
+      }
+    ],
+    "prompt_sha256": "09313a64c55afaf4f473558d9af0a3c016f82a384de650ed96b24d600061292a"
+  },
+  {
+    "input": {
+      "message": "Mayıs ayında İzmir gezisinden daha çok göster. Berlin bölümünü kaldır. İki fotoğraf varsa videoyu ortalarına koy.",
+      "year": 2024,
+      "editing": true
+    },
+    "steps": [
+      {
+        "quote": "Mayıs ayında İzmir gezisinden daha çok göster.",
+        "action": "add",
+        "target": "İzmir",
+        "month": 5,
+        "place": "İzmir",
+        "kind": "place"
+      },
+      {
+        "quote": "Berlin bölümünü kaldır.",
+        "action": "remove",
+        "target": "Berlin",
+        "month": 0,
+        "place": "Berlin",
+        "kind": "place"
+      },
+      {
+        "quote": "İki fotoğraf varsa videoyu ortalarına koy.",
+        "action": "middle",
+        "target": "",
+        "month": 0,
+        "place": "",
+        "kind": "event"
+      }
+    ],
+    "prompt_sha256": "9542585a4cff6f6d4ba6620e2db5827b0878f8a9df006707409b809d2e88f478"
+  },
+  {
+    "input": {
+      "message": "Zeig mehr vom Konzert in Hamburg im April. Entferne Bremen. Das Video soll zwischen den zwei Fotos stehen.",
+      "year": 2024,
+      "editing": true
+    },
+    "steps": [
+      {
+        "quote": "Zeig mehr vom Konzert in Hamburg im April.",
+        "action": "add",
+        "target": "Konzert",
+        "month": 4,
+        "place": "Hamburg",
+        "kind": "event"
+      },
+      {
+        "quote": "Entferne Bremen.",
+        "action": "remove",
+        "target": "Bremen",
+        "month": 0,
+        "place": "Bremen",
+        "kind": "place"
+      },
+      {
+        "quote": "Das Video soll zwischen den zwei Fotos stehen.",
+        "action": "middle",
+        "target": "",
+        "month": 0,
+        "place": "",
+        "kind": "event"
+      }
+    ],
+    "prompt_sha256": "e1a99f5bb8b207e3335c4ee3b5f663408698c28847063017a99bde2379703ed6"
+  },
+  {
+    "input": {
+      "message": "Make a recap of 2024, with the video between two photos.",
+      "year": 2024,
+      "editing": false
+    },
+    "steps": [
+      {
+        "quote": "Make a recap of 2024,",
+        "action": "create",
+        "target": "",
+        "month": 0,
+        "place": "",
+        "kind": "event"
+      },
+      {
+        "quote": "with the video between two photos.",
+        "action": "middle",
+        "target": "",
+        "month": 0,
+        "place": "",
+        "kind": "event"
+      }
+    ],
+    "prompt_sha256": "de252e1fdd3ca1e7f93d8a8351d9be05677df07a336524ebb74258ce0a7e2ecc"
+  },
+  {
+    "input": {
+      "message": "Remove the graduation and make the soundtrack faster.",
+      "year": 2024,
+      "editing": true
+    },
+    "steps": [
+      {
+        "quote": "Remove the graduation",
+        "action": "remove",
+        "target": "graduation",
+        "month": 0,
+        "place": "",
+        "kind": "event"
+      },
+      {
+        "quote": "and make the soundtrack faster.",
+        "action": "unsupported",
+        "target": "",
+        "month": 0,
+        "place": "",
+        "kind": "event"
+      }
+    ],
+    "prompt_sha256": "e8f4a6efdd1e934cfed575d23969463b3fc6f98bacbf15c24b16eca12d9db037"
+  }
+]
