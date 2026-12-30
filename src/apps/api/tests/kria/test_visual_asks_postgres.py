@@ -519,3 +519,33 @@ def test_17_a_square_clip_is_sent_without_the_black_bars_of_its_copy(world, chat
     # The clip's own ground at the top, its floor at the bottom.
     assert np.abs(first[8:40].mean(axis=(0, 1)) - (60, 40, 70)).max() < 12
     assert np.abs(first[-40:-8].mean(axis=(0, 1)) - (30, 20, 35)).max() < 12
+
+
+def test_18_a_clip_shorter_than_two_seconds_can_be_changed(world, chat, tmp_path):
+    """fal makes two seconds at least. The last picture stands still for the rest, which the video
+    never shows."""
+    grey = [np.full((480, 272, 3), 40 + 5 * n, np.uint8) for n in range(33)]
+    world.proxy = drawn.encode(grey, 30)
+    kept = slots(world)
+    kept[1] = {**kept[1], "in_s": 0.1, "duration_s": 1.0}
+    save(world, timeline_slots=kept)
+    made(world, chat)
+    piece = tmp_path / "piece.mp4"
+    [upload] = [r.content for r in world.fake.requests if r.method == "PUT"]
+    piece.write_bytes(upload)
+    shown, last, held = (
+        float(frame.mean()) for frame in boundary_pictures.read_frames(piece, [0.1, 1.2, 1.9])
+    )
+    assert shown == pytest.approx(55, abs=6)
+    assert last == held == pytest.approx(200, abs=6)
+    [clip] = generated(save(world))
+    assert clip.source_start == pytest.approx(0.1, abs=0.04)
+    assert clip.source_duration == pytest.approx(1.0, abs=0.04)
+
+
+def test_18_a_clip_whose_file_ends_inside_the_shot_is_refused(world, chat):
+    """Then the still picture would be seen."""
+    world.proxy = drawn.encode([np.full((480, 272, 3), 90, np.uint8)] * 33, 30)
+    [ask_id] = asked(world, chat, SNOW)  # it shows four seconds
+    assert refused(tap(world, ask_id)) == "ask_clip_unusable"
+    assert world.fake.submits == [] and world.operations() == []

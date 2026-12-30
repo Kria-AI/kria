@@ -49,6 +49,7 @@ message}`. `state` is `offered`, `making`, `ready`, `placed`, `removed` or `fail
 | 15 | Chat says "done" when nothing was changed yet | The reply says what the card will do | `test_1_*` |
 | 16 | A photo is refused, is sent sideways or in another crop than the video shows, or an iPhone's HEIC cannot be read | It is sent as a still shot of 2 to 5 s, upright, in the video's crop. A file that does not open is `ask_clip_unusable`, and nothing is bought | `test_16_*` |
 | 17 | A clip that is neither 9:16 nor 16:9 is sent with the black bars of the phone's copy | Only the clip is sent | `test_17_*` |
+| 18 | The file of a quick shot is shorter than the 2 s fal makes at least | Its last picture stands still for the rest, which the video never shows. A file that ends inside the shot is still refused | `test_18_*` |
 
 ## Kria's own suggestions
 
