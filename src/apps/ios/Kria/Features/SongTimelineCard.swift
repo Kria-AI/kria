@@ -110,6 +110,7 @@ struct SongTimelineCard: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0 }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("song-timeline-card")
+            .keepsChatDraft($state, "\(question.questionID)/song-timeline")
             .task { await prepareAudio() }
             .onDisappear { playback.pause(); endTrayDrag() }
             .onReceive(NotificationCenter.default.publisher(for: .kriaAudioCaptureWillStart)) { _ in playback.pause(); endTrayDrag() }

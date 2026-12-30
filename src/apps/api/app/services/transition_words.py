@@ -65,6 +65,23 @@ _WORDS: dict[str, tuple[str, str, str]] = {
         "Kria hat sich dein Video angesehen und keinen passenden Gegenstand gefunden. Du kannst "
         "deine eigene Idee beschreiben.",
     ),
+    # Ideas for the whole video (`services/visual_ideas.py`).
+    "visual_ideas": (
+        "Kria looked at your video. Pick an idea, or describe your own.",
+        "Kria videona baktı. Bir fikir seç ya da kendininkini anlat.",
+        "Kria hat sich dein Video angesehen. Wähle eine Idee oder beschreibe deine eigene.",
+    ),
+    "visual_no_ideas": (
+        "Kria looked at your video and wouldn't change a shot. You can describe your own idea.",
+        "Kria videona baktı ve hiçbir çekimi değiştirmezdi. Kendi fikrini anlatabilirsin.",
+        "Kria hat sich dein Video angesehen und würde nichts ändern. Du kannst deine eigene "
+        "Idee beschreiben.",
+    ),
+    "visual_no_shots": (
+        "There is no shot in this video that Kria can change right now.",
+        "Bu videoda Kria'nın şu anda değiştirebileceği bir çekim yok.",
+        "In diesem Video gibt es gerade keine Aufnahme, die Kria ändern kann.",
+    ),
     "intro_title": ("My story", "Hikayem", "Meine Geschichte"),
     "baked_motion": (
         "The camera movement is part of the clip. You can change its length, place, sound and "

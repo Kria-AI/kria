@@ -140,12 +140,15 @@ struct SpeechCleanupChoiceButtons: View {
 struct SpeechCleanupPreselectedChoice: View {
     let stats: SpeechCleanupStats
     let isDisabled: Bool
+    /// Names this approval and its speech check for `keepsChatDraft` (KRI-1846).
+    let draftKey: String
     let create: (Bool) -> Void
     @State private var cleanUp = true
 
-    init(stats: SpeechCleanupStats, isDisabled: Bool, create: @escaping (Bool) -> Void) {
+    init(stats: SpeechCleanupStats, isDisabled: Bool, draftKey: String, create: @escaping (Bool) -> Void) {
         self.stats = stats
         self.isDisabled = isDisabled
+        self.draftKey = draftKey
         self.create = create
     }
 
@@ -161,6 +164,7 @@ struct SpeechCleanupPreselectedChoice: View {
             }
             .disabled(isDisabled)
             .accessibilityIdentifier("speech-cleanup-preselected-toggle")
+            .keepsChatDraft($cleanUp, "\(draftKey)/clean-up")
             if stats.removesRetakes {
                 Text(stats.cleanupConsentSentence)
                     .font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc)

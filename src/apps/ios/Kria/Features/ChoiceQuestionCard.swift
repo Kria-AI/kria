@@ -71,7 +71,7 @@ struct ChoiceQuestionCard: View {
                     typeMyOwn: question.allowFreeText ? typeMyOwn : nil,
                     edit: question.allowFreeText && heldKey == nil ? edit.map { edit in { edit($0.title) } } : nil,
                     decide: decideOption.map { option in { submit(question.submission(for: option), "Let Kria decide") } },
-                    retriesFailedSend: true
+                    retriesFailedSend: true, draftKey: "\(question.questionID)/option"
                 ) { option in
                     if let chosen = question.option(key: option.id) { submit(question.submission(for: chosen), question.message(for: chosen)) }
                 }
@@ -156,6 +156,7 @@ struct ChoiceRowsCard: View {
                     .accessibilityIdentifier("answer-let-kria-decide")
             }
         }
+        .keepsChatDraft($words, "\(question.questionID)/rows")
         .onChange(of: isBusy) { wasBusy, nowBusy in
             if wasBusy, !nowBusy, sending {
                 // Still open after the send ended: it failed. The words stay in the fields for another try.

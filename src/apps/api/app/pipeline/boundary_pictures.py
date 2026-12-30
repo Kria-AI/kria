@@ -9,6 +9,7 @@ not rebuilt here exactly is refused, because a take made from another picture ju
 
 from __future__ import annotations
 
+import json
 import math
 import subprocess
 from collections.abc import Iterable, Mapping
@@ -30,6 +31,7 @@ from app.services.reference_frames import (
 )
 
 _TIMEOUT_S = 90
+_TOGETHER_S = 0.5  # frames this near come from one read
 SHORT_SIDE = 720  # what the provider returns
 
 
@@ -70,25 +72,98 @@ def read_frames(path: Path, seconds: Iterable[float]) -> list[np.ndarray]:
     return [frames[indexes.index(index)] for index in wanted]
 
 
+def glance(path: Path, seconds: Iterable[float]) -> list[np.ndarray]:
+    """`read_frames` for looking only: it seeks instead of decoding the whole file, so a picture
+    can be one frame off. Never use it for a frame that is paid for."""
+    wanted = list(seconds)
+    rate, hdr = _stream(path)
+    shots: list[list[float]] = []
+    for at in sorted(set(wanted)):
+        if shots and at - shots[-1][0] <= _TOGETHER_S:
+            shots[-1].append(at)
+        else:
+            shots.append([at])
+    found: dict[float, np.ndarray] = {}
+    for shot in shots:
+        frames = _from(path, shot[0], round((shot[-1] - shot[0]) * rate) + 1, hdr)
+        for at in shot:
+            found[at] = frames[min(round((at - shot[0]) * rate), len(frames) - 1)]
+    return [found[at] for at in wanted]
+
+
+def _stream(path: Path) -> tuple[float, bool]:
+    """Frames a second, and whether the picture is HDR."""
+    command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json"]
+    command += ["-show_entries", "stream=avg_frame_rate,color_transfer", str(path)]
+    made = subprocess.run(command, capture_output=True, timeout=_TIMEOUT_S, check=False)
+    streams = json.loads(made.stdout or b"{}").get("streams") if made.returncode == 0 else None
+    if not streams:
+        raise ReferenceFrameError("the source has no video stream")
+    over, _, under = str(streams[0].get("avg_frame_rate") or "").partition("/")
+    rate = float(over) / float(under) if over.isdigit() and under.strip("0").isdigit() else 0.0
+    return rate or 30.0, str(streams[0].get("color_transfer")).lower() in _HDR_TRANSFERS
+
+
+def _from(path: Path, start_s: float, count: int, hdr: bool) -> list[np.ndarray]:
+    """``count`` upright frames from ``start_s``, or the last ones when the file ends there."""
+    for back_s in (0.0, 0.5):
+        command = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start_s - back_s):.4f}"]
+        command += ["-i", str(path), "-map", "0:v:0", "-frames:v", str(count if not back_s else 60)]
+        command += ["-vf", f"{_HDR_TO_SDR},format=rgb24" if hdr else "format=rgb24"]
+        command += ["-fps_mode", "passthrough", "-f", "image2pipe", "-c:v", "ppm", "pipe:1"]
+        made = subprocess.run(command, capture_output=True, timeout=_TIMEOUT_S, check=False)
+        if made.returncode != 0:
+            break
+        if frames := _ppm(made.stdout):
+            return frames if not back_s else frames[-1:]
+    raise ReferenceFrameError("the frames could not be decoded")
+
+
+def _ppm(content: bytes) -> list[np.ndarray]:
+    found, at = [], 0
+    while at < len(content):
+        _, size, _, _ = content[at : at + 40].split(b"\n", 3)
+        width, height = map(int, size.split())
+        start = content.index(b"\n255\n", at) + 5
+        at = start + width * height * 3
+        found.append(np.frombuffer(content[start:at], np.uint8).reshape(height, width, 3))
+    return found
+
+
+def photo_size(path: Path) -> tuple[int, int]:
+    """Upright. A file that is no picture has none, and `read_photo` says so."""
+    register_heif_opener()
+    with Image.open(path) as image:
+        turned = image.getexif().get(0x0112, 1) in (5, 6, 7, 8)
+        return image.size[::-1] if turned else image.size
+
+
 def read_photo(path: Path) -> np.ndarray:
     register_heif_opener()  # most iPhone photos are HEIC, and PIL alone cannot open them
     with Image.open(path) as image:
         return np.asarray(ImageOps.exif_transpose(image).convert("RGB"))
 
 
-def without_proxy_bars(frame: np.ndarray, original: tuple[int, int]) -> np.ndarray:
-    """The phone fits a whole clip inside a 16:9 or 9:16 analysis copy, with black bars around any
-    other shape (`AVFoundationProxyGenerator.makeProxy`). ``original`` is the upright size."""
-    height, width = frame.shape[:2]
+def inside_proxy(size: tuple[int, int], original: tuple[int, int]) -> tuple[int, int, int, int]:
+    """Left, top, width and height of the clip in its analysis copy, without the black bars.
+    ``original`` is the clip's upright size."""
+    width, height = size
     scale = min(width / original[0], height / original[1])
     inside_w, inside_h = original[0] * scale, original[1] * scale
     left, top = (width - inside_w) / 2, (height - inside_h) / 2
     if left < 0.5 and top < 0.5:
-        return frame
+        return 0, 0, width, height
     # Whole pixels, inwards: a bar's edge must not show in the picture.
-    rows = slice(math.ceil(top - 1e-6), math.floor(top + inside_h + 1e-6))
-    columns = slice(math.ceil(left - 1e-6), math.floor(left + inside_w + 1e-6))
-    return frame[rows, columns]
+    x, y = math.ceil(left - 1e-6), math.ceil(top - 1e-6)
+    right, bottom = math.floor(left + inside_w + 1e-6), math.floor(top + inside_h + 1e-6)
+    return x, y, right - x, bottom - y
+
+
+def without_proxy_bars(frame: np.ndarray, original: tuple[int, int]) -> np.ndarray:
+    """The phone fits a whole clip inside a 16:9 or 9:16 analysis copy, with black bars around any
+    other shape (`AVFoundationProxyGenerator.makeProxy`). ``original`` is the upright size."""
+    left, top, width, height = inside_proxy((frame.shape[1], frame.shape[0]), original)
+    return frame[top : top + height, left : left + width]
 
 
 def draw(source: np.ndarray, picture: Mapping[str, Any], size: tuple[int, int]) -> np.ndarray:

@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.8.0] - 2026-12-30
+
+### Changed
+- feat: Kria suggests several ideas over the whole video, and quick shots can be changed (KRI-1830) (#2995) <!-- release-pr: 2995 -->
+
+## [0.93.7.0] - 2026-12-30
+
+### Changed
+- fix: looks for ideas use a photo's small copy even when it was written again (KRI-1830) (#2994) <!-- release-pr: 2994 -->
+
+## [0.93.6.0] - 2026-12-30
+
+### Fixed
+- fix(ios): build the chat's list again when it draws no rows (KRI-1846) (#2965) <!-- release-pr: 2965 -->
+
+## [0.93.5.0] - 2026-12-30
+
+### Changed
+- fix: looking at a video for ideas no longer uses up the live server (KRI-1830) (#2993) <!-- release-pr: 2993 -->
+
+## [0.93.4.0] - 2026-12-30
+
+### Changed
+- feat: photos in picture changes, and Kria's own ideas for a whole video (KRI-1830) (#2991) <!-- release-pr: 2991 -->
+
+## [0.93.3.0] - 2026-12-30
+
+### Fixed
+- fix(ios): start a second pinch from the title as the edit draws it (KRI-1954) (#2988) <!-- release-pr: 2988 -->
+
 ## [0.93.2.0] - 2026-12-30
 
 ### Changed

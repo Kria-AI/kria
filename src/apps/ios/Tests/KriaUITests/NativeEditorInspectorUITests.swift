@@ -1967,6 +1967,123 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertTrue(title.waitForNonExistence(timeout: 5))
     }
 
+    /// Regression from #2966 (KRI-1954): a title larger than its room keeps its stored size but is drawn smaller. Until the
+    /// preview had redrawn a pinch, its box kept the fingers' scale, so a second pinch started from an oversized box and
+    /// left a false safe-area warning. Here the redraw after each pinch is held back.
+    func testASecondPinchBeforeTheRedrawStartsFromTheTitleAsTheEditDrawsIt() throws {
+        try pinchAnOversizedTitleTwice(beforeTheRedraw: true)
+    }
+
+    /// The control: the same two pinches, each redrawn before the next one starts.
+    func testASecondPinchAfterTheRedrawStartsFromTheTitleAsTheEditDrawsIt() throws {
+        try pinchAnOversizedTitleTwice(beforeTheRedraw: false)
+    }
+
+    private func pinchAnOversizedTitleTwice(beforeTheRedraw: Bool) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text", "-ui-testing-editor-document-snapshot"]
+            + (beforeTheRedraw ? ["-ui-testing-editor-slow-redraw"] : [])
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        let preview = app.descendants(matching: .any)["native-editor-preview"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        func previewValue() -> String { preview.value as? String ?? "" }
+        func waitForPreview(_ parts: String..., message: String) {
+            let shown = NSPredicate { _, _ in parts.allSatisfy(previewValue().contains) }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: preview)], timeout: 20),
+                           .completed, "\(message): \(previewValue())")
+        }
+        let textTool = app.buttons["native-editor-tool-text"]
+        XCTAssertTrue(textTool.waitForExistence(timeout: 12))
+        waitForPreview("previewUpToDate:true", message: "the source is drawn")
+        textTool.tap()
+        let input = app.descendants(matching: .any)["native-editor-new-text-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        input.typeText("Live text")
+        expectation(for: NSPredicate(format: "value == %@", "Live text"), evaluatedWith: input)
+        waitForExpectations(timeout: 15)
+        app.buttons["native-editor-text-done"].tap()
+        waitForPreview("liveTextReady:true", message: "the title can be moved")
+        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Text: Live text")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 3))
+        let size = app.textFields["native-editor-text-size"]
+        XCTAssertTrue(size.waitForExistence(timeout: 5))
+        reveal(size, in: app.scrollViews["native-editor-text-inspector-scroll"])
+        size.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        size.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: (size.value as? String ?? "").count + 1))
+        size.typeText("600")
+        app.buttons["Increase text size"].tap()
+        XCTAssertEqual(size.value as? String, "604")
+        waitForPreview("previewUpToDate:true", "liveTextReady:true", message: "the oversized title is drawn")
+
+        /// The title as Save would send it.
+        func storedTitle() throws -> NSDictionary {
+            let element = app.descendants(matching: .any)["native-editor-test-document"].firstMatch
+            let data = try XCTUnwrap((element.value as? String)?.data(using: .utf8))
+            let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let sections = try XCTUnwrap((root["editor_payload"] as? [String: Any])?["sections"] as? [String: Any])
+            let rows = try XCTUnwrap(sections["text_elements"] as? [[String: Any]])
+            return NSDictionary(dictionary: try XCTUnwrap(rows.first { $0["text"] as? String == "Live text" }))
+        }
+        func pointSize(_ row: NSDictionary) -> Double { (row["size_px"] as? NSNumber)?.doubleValue ?? 0 }
+        /// The title's box as shares of the picture, whose size changes with the panel.
+        func box() -> CGSize {
+            CGSize(width: title.frame.width / preview.frame.width, height: title.frame.height / preview.frame.height)
+        }
+        func assertSameBox(_ actual: CGSize, _ expected: CGSize, within tolerance: Double, _ message: String) {
+            XCTAssertEqual(actual.width, expected.width, accuracy: tolerance, "width: " + message)
+            XCTAssertEqual(actual.height, expected.height, accuracy: tolerance, "height: " + message)
+        }
+        let typed = try storedTitle(), typedBox = box()
+        XCTAssertEqual(pointSize(typed), 604, accuracy: 0.5)
+
+        // First pinch, far past the room the title has: the edit draws it about as large as before.
+        preview.pinch(withScale: 1.4, velocity: 0.4)
+        waitForPreview("textStillHolds:1;", beforeTheRedraw ? "previewUpToDate:false" : "textStillReleasedBy:redrawn;",
+                       message: beforeTheRedraw ? "the first pinch waits for its redraw" : "the first pinch is redrawn")
+        XCTAssertFalse(previewValue().hasSuffix("dangerGuideLast:"), "under the fingers the title was over the safe-area lines")
+        let enlarged = try storedTitle()
+        XCTAssertGreaterThan(pointSize(enlarged), 604 * 1.3)
+        assertSameBox(box(), typedBox, within: 0.1, "the box is the title as the edit draws it, not as large as the fingers went")
+
+        // Second pinch, half the size: from that box it ends inside the safe area.
+        if !beforeTheRedraw { waitForPreview("liveTextReady:true", message: "the enlarged title can be moved") }
+        preview.pinch(withScale: 0.5, velocity: -0.4)
+        waitForPreview("textStillHolds:2;", beforeTheRedraw ? "textStillReleasedBy:gesture;textStillHeld:true;" : "textStillReleasedBy:redrawn;",
+                       message: beforeTheRedraw ? "the second pinch started before the redraw" : "the second pinch is redrawn")
+        XCTAssertTrue(previewValue().hasSuffix("dangerGuideLast:"), "a title pinched inside the safe area must clear the warning: \(previewValue())")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-danger-guide"].firstMatch.exists)
+        let shrunk = try storedTitle()
+        XCTAssertLessThan(pointSize(shrunk), pointSize(enlarged) * 0.75)
+
+        // Undo and Redo are redrawn at once: one step per pinch, each with the exact edit it left.
+        let done = app.buttons["native-editor-text-inspector-done"]
+        done.tap()
+        XCTAssertTrue(app.buttons["native-editor-undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(title.isSelected)
+        let shrunkBox = box()
+        for (button, expected) in [("undo", enlarged), ("undo", typed), ("redo", enlarged), ("redo", shrunk)] {
+            app.buttons["native-editor-" + button].tap()
+            waitForPreview("textStillHeld:false;", "previewUpToDate:true", message: "the \(button) is drawn")
+            XCTAssertEqual(try storedTitle(), expected, button)
+        }
+        XCTAssertTrue(app.buttons["native-editor-save"].isEnabled, "the pinches are unsaved edits")
+
+        // The same view of the title as before the Undo: selected, with its panel closed.
+        app.descendants(matching: .any)[
+            title.identifier.replacingOccurrences(of: "native-editor-preview-", with: "native-editor-timeline-")].firstMatch.tap()
+        expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: title)
+        waitForExpectations(timeout: 5)
+        if done.waitForExistence(timeout: 5) { done.tap() }
+        XCTAssertTrue(app.buttons["native-editor-undo"].waitForExistence(timeout: 5))
+        waitForPreview("previewUpToDate:true", message: "the redone title is drawn")
+        XCTAssertTrue(title.isSelected)
+        assertSameBox(box(), shrunkBox, within: 0.03, "the box shown before the redraw is the one the redraw shows")
+    }
+
     func testSourcePreviewTextCreationAndAnimations() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text"]

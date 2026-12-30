@@ -12,6 +12,7 @@
     "CameraRollStoriesUITests": "creation",
     "ChatAppendOnlyUITests": "creation",
     "ChatBlankViewportUITests": "creation",
+    "ChatCardDraftUITests": "creation",
     "ClipOrderUITests": "creation",
     "CreationUITests": "creation",
     "CutEffectUITests": "creation",
@@ -148,20 +149,7 @@
     "YearRecapUITests/testDrawerToNativeRecapEditor": "editor",
     "YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat": "editor"
   },
-  "overrides": {
-    "AccountPrivacyUITests/testATypeFollowsAllTextUntilItIsChangedByHand": "creation",
-    "AccountPrivacyUITests/testEachTextRoleExplainsItselfAndKeepsThePreview": "creation",
-    "AccountPrivacyUITests/testEnlargedPreviewShowsTheSelectedTypeAndClosesWithDone": "creation",
-    "AccountPrivacyUITests/testExcludedFontSurvivesPickerReturnSaveAndReopen": "creation",
-    "AccountPrivacyUITests/testFinishedEditLearningConsentAcceptAndDisableKeepsApprovedPreference": "creation",
-    "AccountPrivacyUITests/testFinishedEditLearningDismissAndResetHistory": "creation",
-    "AccountPrivacyUITests/testOneSavePersistsEveryEditedTextTypeAcrossReopen": "creation",
-    "AccountPrivacyUITests/testSavedCustomColorShowsSelectedAndAutoClearsIt": "creation",
-    "AccountPrivacyUITests/testTextPreferenceDraftSurvivesRoleSwitch": "creation",
-    "AccountPrivacyUITests/testTextPreferencesSaveOffEffectsAndReopen": "creation",
-    "AccountPrivacyUITests/testTextPreferencesStaleWriteKeepsEditsAndOffersReload": "creation",
-    "AccountPrivacyUITests/testUnsavedTextTypesAreMarkedAndLeavingAsksBeforeDiscarding": "creation"
-  },
+  "overrides": {},
   "smoke": [
     "KriaUITests/CreationUITests/testLaunchEntersChatFirstWorkspace",
     "KriaUITests/CreationUITests/testCreationWithAttachedFootageReachesConfirmationAndReadyForBothRuntimes",
@@ -263,7 +251,7 @@
     "src/apps/ios/Kria/Features/LiveBackgroundCompositing.swift": "creation",
     "src/apps/ios/Kria/Features/LiveBackgroundPreview.swift": "creation",
     "src/apps/ios/Kria/Features/TeleprompterReviewFixture.swift": "creation",
-    "src/apps/ios/Kria/Features/TextPreferencesView.swift": "creation",
+    "src/apps/ios/Kria/Features/TextPreferencesView.swift": "projects",
     "src/apps/ios/Kria/Core/MediaLibrary.swift": "creation",
     "src/apps/ios/Kria/Core/SavedMediaReuse.swift": "creation",
     "src/apps/ios/Kria/Features/SavedUploadsView.swift": "creation",

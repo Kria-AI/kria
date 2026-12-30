@@ -1,0 +1,61 @@
+{
+  "agent": "nova.compose.visual_ideas",
+  "prompt_version": "vi-bfc716efbeeb",
+  "input": {
+    "language": "tr",
+    "shots": [
+      {
+        "shot_id": "1",
+        "seconds": 2.0,
+        "photo": false,
+        "can": [
+          "change_clip",
+          "new_clip"
+        ]
+      },
+      {
+        "shot_id": "2",
+        "seconds": 1.5,
+        "photo": true,
+        "can": [
+          "change_clip"
+        ]
+      },
+      {
+        "shot_id": "3",
+        "seconds": 3.0,
+        "photo": false,
+        "can": [
+          "new_clip"
+        ]
+      }
+    ],
+    "about": [
+      "Two days in Lisbon"
+    ],
+    "wish": "davulcular mürekkep çizimi olsun",
+    "earlier": []
+  },
+  "raw_text": "{\"schema_version\": 1, \"ideas\": [{\"shot_id\": \"2\", \"kind\": \"change_clip\", \"title\": \"Mürekkep davulcular\", \"line\": \"Davulcular sahnede mürekkep çizimine dönüşüyor.\", \"why\": \"Sahne ışığı onları arka plandan ayırıyor.\", \"prompt\": \"In Video 1, the drummers on the stage turn into loose black ink drawings on cream paper, their sticks leaving wet brush marks in the air. The real stage and its warm lamps stay around them.\"}]}",
+  "output": {
+    "schema_version": 1,
+    "ideas": [
+      {
+        "shot_id": "2",
+        "kind": "change_clip",
+        "title": "Mürekkep davulcular",
+        "line": "Davulcular sahnede mürekkep çizimine dönüşüyor.",
+        "why": "Sahne ışığı onları arka plandan ayırıyor.",
+        "prompt": "In Video 1, the drummers on the stage turn into loose black ink drawings on cream paper, their sticks leaving wet brush marks in the air. The real stage and its warm lamps stay around them."
+      }
+    ]
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "HAND-WRITTEN answer, not recorded model output. The creator's wish, on the shot it fits.",
+    "kept": [
+      "Mürekkep davulcular"
+    ]
+  },
+  "prompt_sha": "904cfa429901976e"
+}

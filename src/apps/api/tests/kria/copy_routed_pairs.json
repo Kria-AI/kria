@@ -5468,8 +5468,13 @@
   ],
   [
    "app/services/visual_asks.py",
-   "Kria can change video clips, not photos yet. I can make a new clip there instead.",
-   "Kria şimdilik fotoğrafları değil, video kliplerini değiştirebiliyor. İstersen oraya yeni bir klip yapabilirim."
+   "Describe only the picture. Add titles and captions in the editor.",
+   "Yalnızca görüntüyü anlat. Başlık ve altyazıları düzenleyicide ekle."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "This shot changed since the idea was written. Ask for new ideas.",
+   "Bu fikir yazıldığından beri çekim değişti. Yeni fikirler iste."
   ],
   [
    "app/services/visual_asks.py",
@@ -5523,6 +5528,11 @@
   ]
  ],
  "retired": [
+  [
+   "app/services/visual_asks.py",
+   "Kria can change video clips, not photos yet. I can make a new clip there instead.",
+   "Kria şimdilik fotoğrafları değil, video kliplerini değiştirebiliyor. İstersen oraya yeni bir klip yapabilirim."
+  ],
   [
    "app/agents/edit_copilot.py",
    "Added the filming hour to {count} clip{v1}.",
