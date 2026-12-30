@@ -10,10 +10,12 @@ import io
 import json
 import re
 import uuid
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from google.api_core.exceptions import NotFound
 from PIL import Image
 
 from app import storage
@@ -281,28 +283,34 @@ def test_i9_picking_an_idea_twice_is_one_ask(world):
     assert [idea["asked"] for idea in ok(look(world))["ideas"]] == [True, False]
 
 
-def with_preview(world: Any, preview: bytes | None) -> str:
-    """A photo with the small JPEG the upload made of it. The path of the photo itself."""
+def with_preview(world: Any, monkeypatch: Any, preview: bytes | None) -> tuple[str, list[str]]:
+    """A photo with the small JPEG the upload made of it, written again since, so that the row
+    names a generation that is gone. The photo's path, and every path fetched from now on."""
     photo = with_photo(world, drawn.heic("lamp"))
     with sync_session() as db:
         asset = db.get(PlanItemAsset, uuid.UUID(photo))
-        asset.preview_gcs_path = f"{asset.gcs_path}.preview.jpg"
-        asset.preview_gcs_generation = "123"
+        asset.preview_gcs_path = small_copy = f"{asset.gcs_path}.preview.jpg"
+        asset.preview_gcs_generation = "122"
+        original = asset.gcs_path
         db.commit()
-        if preview:
-            world.photos[asset.preview_gcs_path] = preview
-        return asset.gcs_path
-
-
-def fetched(monkeypatch) -> list[str]:  # noqa: ANN001
     paths: list[str] = []
-    fetch = storage.download_generation_to_file
-    monkeypatch.setattr(
-        storage,
-        "download_generation_to_file",
-        lambda path, *args, **kw: paths.append(path) or fetch(path, *args, **kw),
-    )
-    return paths
+    exact = storage.download_generation_to_file
+
+    def pinned(path: str, local: str, *, generation: str, **kw: Any) -> None:
+        paths.append(path)
+        if path == small_copy:
+            raise NotFound("that generation is gone")
+        exact(path, local, generation=generation, **kw)
+
+    def newest(path: str, local: str, **_kw: Any) -> None:
+        paths.append(path)
+        if path != small_copy or preview is None:
+            raise NotFound(path)
+        Path(local).write_bytes(preview)
+
+    monkeypatch.setattr(storage, "download_generation_to_file", pinned)
+    monkeypatch.setattr(storage, "download_to_file", newest)
+    return original, paths
 
 
 def small(kind: str) -> bytes:
@@ -313,8 +321,7 @@ def small(kind: str) -> bytes:
 
 def test_i10_looking_reads_small_copies_and_never_decodes_a_whole_clip(world, monkeypatch):
     """LASK vlog, 30 December: a second look a few minutes later took 100 seconds."""
-    original = with_preview(world, small("lamp"))
-    paths = fetched(monkeypatch)
+    original, paths = with_preview(world, monkeypatch, small("lamp"))
 
     def whole(*_a: Any, **_kw: Any) -> None:
         raise AssertionError("a look decoded a whole clip")
@@ -326,9 +333,9 @@ def test_i10_looking_reads_small_copies_and_never_decodes_a_whole_clip(world, mo
     assert np.abs(world.looker.tiles()[1].astype(int) - lamp).mean() < 8
 
 
-def test_i10_a_photo_whose_small_copy_is_gone_is_opened_itself(world, monkeypatch):
-    original = with_preview(world, None)
-    paths = fetched(monkeypatch)
+@pytest.mark.parametrize("copy", [None, b"half a jpeg"], ids=["gone", "damaged"])
+def test_i10_a_photo_whose_small_copy_is_no_use_is_opened_itself(world, monkeypatch, copy):
+    original, paths = with_preview(world, monkeypatch, copy)
     ok(look(world))
     assert original in paths and len(world.looker.tiles()) == 3
 
