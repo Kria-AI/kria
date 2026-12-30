@@ -100,6 +100,9 @@ struct ChatPendingUpload: Identifiable, Codable {
     let id: UUID
     let afterSequence: Int
     let localOrder: Int
+    /// The client event id of the message that was waiting to be sent when it was chosen. The server lists that message
+    /// after everything added in the meantime, so the upload goes along with it (KRI-1973).
+    var afterMessage: String? = nil
 }
 
 /// A montage photo the chat shows from the moment it is chosen. `orderKeys` are the names the picked order may know it by.
@@ -108,6 +111,7 @@ struct ChatPhotoEntry: Identifiable {
     let rowID: String
     let afterSequence: Int
     let localOrder: Int
+    var afterMessage: String? = nil
     let orderKeys: [String]
     var id: String { rowID }
 }
@@ -197,10 +201,29 @@ enum ChatTimeline {
         var videos = pastVideos(events)
         if let live = stage?.eventID { videos[live] = nil }
 
-        // Each row with the place it first showed at.
-        var placed: [(entry: ChatTimelineEntry, at: Int, slot: Int)] = []
-        func place(_ entry: ChatTimelineEntry) { placed.append((entry, entry.sequence, entry.position)) }
+        typealias Place = (at: Int, slot: Int)
+        // Each row with the place it first showed at. `own`: a file drawn along with a message sorts right under it, by the
+        // place it was chosen at.
+        var placed: [(entry: ChatTimelineEntry, at: Int, slot: Int, own: Place?)] = []
+        func place(_ entry: ChatTimelineEntry) { placed.append((entry, entry.sequence, entry.position, nil)) }
+        /// Where each of the creator's messages is drawn.
+        var messagePlaces: [String: Place] = [:]
+        /// Draws a file at its place, or right under the message it was chosen after when that is drawn further down.
+        func placeFile(_ entry: ChatTimelineEntry, _ sequence: Int, _ order: Int, after message: String?) {
+            let own: Place = (sequence, 2 + order)
+            if let message = message.flatMap({ messagePlaces[$0] }), message > own {
+                placed.append((entry, message.at, message.slot, own))
+            } else {
+                placed.append((entry, own.at, own.slot, nil))
+            }
+        }
 
+        for event in events where event.role == "user" && event.eventType == "user_message" {
+            guard let clientID = event.clientEventID else { continue }
+            if let join = joined[event.id] { messagePlaces[clientID] = (join, -1) }
+            else if let bubble = sentByClientID[clientID] { messagePlaces[clientID] = (bubble.afterSequence, 2 + bubble.localOrder) }
+            else { messagePlaces[clientID] = (event.sequence, 0) }
+        }
         for event in events {
             if event.eventType == "media_added" {
                 // A file the creator took out again is not part of the project any more, so its receipt goes too.
@@ -208,7 +231,7 @@ enum ChatTimeline {
                 let uploadID = uploadRecordID(event), kept = uploadID.flatMap { sentAgain[$0] }
                 let entry = ChatTimelineEntry(id: uploadID.map { "upload-\($0.uuidString)" } ?? event.id,
                                               sequence: event.sequence, position: 0, content: .media(event))
-                placed.append((entry, kept?.afterSequence ?? event.sequence, kept.map { 2 + $0.localOrder } ?? 0))
+                if let kept { placeFile(entry, kept.afterSequence, kept.localOrder, after: kept.afterMessage) } else { place(entry) }
                 continue
             }
             guard !waiting.contains(event.id), !fillingReviews.contains(event.id) else { continue }
@@ -234,7 +257,7 @@ enum ChatTimeline {
             if let join = joined[event.id] { (at, slot) = (join, -1) }
             var entry = ChatTimelineEntry(id: id, sequence: event.sequence, position: 0, content: content)
             if isRequest, let requestID = event.clientEventID { entry.thoughts = thoughtSummaries[requestID] ?? [] }
-            placed.append((entry, at, slot))
+            placed.append((entry, at, slot, nil))
         }
         if showsOverlaySets {
             for set in OverlaySetThread.fold(events) {
@@ -264,16 +287,20 @@ enum ChatTimeline {
         // A photo takes over its upload's row: the same id, so the strip never rebuilds it.
         let photoRowIDs = Set(photos.map(\.rowID))
         for upload in uploads where !attachedRecordIDs.contains(upload.id) && !photoRowIDs.contains("upload-\(upload.id.uuidString)") {
-            place(ChatTimelineEntry(id: "upload-\(upload.id.uuidString)", sequence: upload.afterSequence,
-                position: 2 + upload.localOrder, content: .pendingUpload(upload.id), orderKeys: [upload.id.uuidString]))
+            placeFile(ChatTimelineEntry(id: "upload-\(upload.id.uuidString)", sequence: upload.afterSequence,
+                position: 2 + upload.localOrder, content: .pendingUpload(upload.id), orderKeys: [upload.id.uuidString]),
+                upload.afterSequence, upload.localOrder, after: upload.afterMessage)
         }
         for photo in photos {
-            place(ChatTimelineEntry(id: photo.rowID, sequence: photo.afterSequence,
-                position: 2 + photo.localOrder, content: .photo(photo.assetID), orderKeys: photo.orderKeys))
+            placeFile(ChatTimelineEntry(id: photo.rowID, sequence: photo.afterSequence,
+                position: 2 + photo.localOrder, content: .photo(photo.assetID), orderKeys: photo.orderKeys),
+                photo.afterSequence, photo.localOrder, after: photo.afterMessage)
         }
         return placed.sorted {
             if $0.at != $1.at { return $0.at < $1.at }
             if $0.slot != $1.slot { return $0.slot < $1.slot }
+            let first: Place = $0.own ?? (Int.min, 0), second: Place = $1.own ?? (Int.min, 0)
+            if first != second { return first < second }
             return $0.entry.id < $1.entry.id
         }.map(\.entry)
     }
