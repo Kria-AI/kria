@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.9.0] - 2026-12-30
+
+### Changed
+- Add ad-hoc OTA iPhone builds for branches and PRs (#2981) <!-- release-pr: 2981 -->
+
 ## [0.93.8.0] - 2026-12-30
 
 ### Changed
