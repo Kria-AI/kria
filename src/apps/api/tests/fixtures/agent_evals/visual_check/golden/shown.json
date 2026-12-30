@@ -1,6 +1,6 @@
 {
   "agent": "nova.compose.visual_check",
-  "prompt_version": "vc-004f1b2a5053",
+  "prompt_version": "vc-82f407572da4",
   "input": {
     "kind": "change_clip",
     "request": "A flag of paint",
@@ -22,5 +22,5 @@
       "again": false
     }
   },
-  "prompt_sha": "5f8a218bd4c4fe05"
+  "prompt_sha": "acb0239dd5ff9c7b"
 }

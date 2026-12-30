@@ -123,7 +123,8 @@ def test_c1_a_bad_clip_is_made_again_with_better_words_before_she_sees_one(world
     assert refused(call(world, ask_id, "/place", "POST")) == "ask_unavailable"
     assert generated(save(world)) == []
     assert finish(world, ask_id)["state"] == "placed"
-    assert words(world) == [SNOW["prompt"], BAD["again"]]
+    ending = "One continuous shot, no added text or logos."
+    assert words(world) == [SNOW["prompt"], f"{BAD['again']} {ending}"]
     [first, second] = sorted(world.operations(), key=lambda op: op.created_at)
     [clip] = generated(save(world))
     assert str(second.asset_id) in clip.source_asset_id

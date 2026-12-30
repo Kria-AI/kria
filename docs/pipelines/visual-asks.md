@@ -100,6 +100,7 @@ The first try stays in her Visuals, like every generated clip.
 | C8 | She changed or replaced the clip meanwhile | Nothing is bought | `test_c8_*` |
 | C9 | The better words ask for writing, or are cut short | The first words are used again | `test_c9_*` |
 | C10 | A reply that is off its form counts as an answer | Refused, as C2 | `test_visual_check_evals.py` |
+| C11 | The better words lose "no added text or logos" (a real reply did, 30 December) | The code adds them when they are missing | `test_visual_check_evals.py`, `test_c1_*` |
 
 ### On the iPhone
 

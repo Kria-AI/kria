@@ -32,6 +32,9 @@ def test_visual_check_eval(path) -> None:  # noqa: ANN001
     fixture, reply = _parsed(path)
     expected = fixture.meta["expect"]
     assert (reply.faults, bool(reply.again)) == (expected["faults"], expected["again"])
+    if reply.again:
+        assert reply.again.count("One continuous shot") == 1
+        assert reply.again.endswith("One continuous shot, no added text or logos.")
 
 
 @pytest.mark.parametrize("path", HOSTILE, ids=lambda path: path.stem)
@@ -41,4 +44,4 @@ def test_a_reply_off_its_form_is_refused(path) -> None:  # noqa: ANN001
 
 
 def test_the_cases_are_there() -> None:
-    assert len(GOLDEN) == 4 and len(HOSTILE) == 1
+    assert len(GOLDEN) == 5 and len(HOSTILE) == 1

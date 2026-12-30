@@ -1,5 +1,5 @@
 """nova.compose.visual_check: looks at a finished picture change beside the footage it was made from
-and says whether a creator should see it (docs/pipelines/visual-asks.md, rows C1 to C10).
+and says whether a creator should see it (docs/pipelines/visual-asks.md, rows C1 to C11).
 
 Like `nova.compose.visual_ideas`, production never sends this agent through `Agent.run`:
 `app/services/visual_checks.py` renders the prompt and parses the reply here, and sends the pictures
@@ -31,6 +31,8 @@ SCHEMA_VERSION = 1
 MAX_OUTPUT_TOKENS = 3_000
 MIN_AGAIN_CHARS, MAX_AGAIN_CHARS = 60, 1200
 MAX_SEEN_CHARS = 300
+_ONE_SHOT = "One continuous shot"
+_ENDING = f"{_ONE_SHOT}, no added text or logos."
 Fault = Literal["not_seen", "wrong", "spread", "people", "cartoon", "broken"]
 FAULTS: tuple[str, ...] = Fault.__args__
 _PICTURES = {
@@ -95,12 +97,15 @@ def _usable(again: str, before: str) -> str:
     """The new request, or nothing when it cannot be sent. Only its new sentences can ask for
     writing: the old request may say "no added text"."""
     said, old = _sentences(again), set(_sentences(before))
-    whole = " ".join(said)
-    if not MIN_AGAIN_CHARS <= len(whole) <= MAX_AGAIN_CHARS:
+    if len(" ".join(said)) < MIN_AGAIN_CHARS:
         return ""
     if any(LETTERING.search(part) for part in said if part not in old):
         return ""
-    return whole
+    if not any(LETTERING.search(part) for part in said):
+        # A real reply left the words about text out (row C11), so they are not the model's to keep.
+        said = [part for part in said if part.rstrip(".!") != _ONE_SHOT] + [_ENDING]
+    whole = " ".join(said)
+    return whole if len(whole) <= MAX_AGAIN_CHARS else ""
 
 
 def parse_reply(raw_text: str, input: VisualCheckInput) -> VisualCheckOutput:  # noqa: A002

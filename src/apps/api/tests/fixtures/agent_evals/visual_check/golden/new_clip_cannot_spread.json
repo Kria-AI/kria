@@ -1,6 +1,6 @@
 {
   "agent": "nova.compose.visual_check",
-  "prompt_version": "vc-004f1b2a5053",
+  "prompt_version": "vc-82f407572da4",
   "input": {
     "kind": "new_clip",
     "request": "A plane lands",
@@ -22,5 +22,5 @@
       "again": false
     }
   },
-  "prompt_sha": "25684dc2b26d7c78"
+  "prompt_sha": "92312a38cb8dcb87"
 }

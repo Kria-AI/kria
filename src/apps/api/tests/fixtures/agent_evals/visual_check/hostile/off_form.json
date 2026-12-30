@@ -1,6 +1,6 @@
 {
   "agent": "nova.compose.visual_check",
-  "prompt_version": "vc-004f1b2a5053",
+  "prompt_version": "vc-82f407572da4",
   "input": {
     "kind": "change_clip",
     "request": "A canary overhead",
@@ -13,5 +13,5 @@
     "source": "hand_written_not_recorded",
     "case": "HAND-WRITTEN answer, not recorded model output. A fault that is not on the list."
   },
-  "prompt_sha": "a06f59ff387adf4a"
+  "prompt_sha": "1b1d4bbac7ea365b"
 }

@@ -1,6 +1,6 @@
 {
   "agent": "nova.compose.visual_check",
-  "prompt_version": "vc-004f1b2a5053",
+  "prompt_version": "vc-82f407572da4",
   "input": {
     "kind": "change_clip",
     "request": "A canary overhead",
@@ -28,5 +28,5 @@
       "again": true
     }
   },
-  "prompt_sha": "a06f59ff387adf4a"
+  "prompt_sha": "1b1d4bbac7ea365b"
 }
