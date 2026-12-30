@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.7.0] - 2026-12-30
+
+### Changed
+- fix: looks for ideas use a photo's small copy even when it was written again (KRI-1830) (#2994) <!-- release-pr: 2994 -->
+
 ## [0.93.6.0] - 2026-12-30
 
 ### Fixed
