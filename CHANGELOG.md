@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.10.0] - 2026-12-30
+
+### Changed
+- feat(api): rollback-only simulation of the creator-incidents refresh (KRI-1809 T6, script + tests only) (#2890) <!-- release-pr: 2890 -->
+
 ## [0.93.9.0] - 2026-12-30
 
 ### Changed
