@@ -6929,22 +6929,6 @@
         }
       }
     },
-    "Alibaba (Happy Wan video model)" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Alibaba (Videomodell Happy Wan)"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Alibaba (Happy Wan video modeli)"
-          }
-        }
-      }
-    },
     "Align captions center" : {
       "localizations" : {
         "de" : {
@@ -20738,22 +20722,6 @@
         }
       }
     },
-    "Generated clips and music" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Generierte Clips und Musik"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Üretilen klipler ve müzik"
-          }
-        }
-      }
-    },
     "Generated clips are labelled as AI-made. You approve each one before it is made." : {
       "localizations" : {
         "de" : {
@@ -21545,22 +21513,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Verilerimin yukarıda açıklandığı şekilde paylaşılmasını kabul ediyorum"
-          }
-        }
-      }
-    },
-    "I agree to share this with these providers" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ich bin einverstanden, dass dies mit diesen Anbietern geteilt wird"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bunun bu sağlayıcılarla paylaşılmasını kabul ediyorum"
           }
         }
       }
@@ -24452,22 +24404,6 @@
         }
       }
     },
-    "Kria sends part of your request to these providers." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kria sendet einen Teil deiner Anfrage an diese Anbieter."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kria, isteğinin bir kısmını bu sağlayıcılara gönderir."
-          }
-        }
-      }
-    },
     "Kria shows something funny while you say the words, then cuts back to you." : {
       "localizations" : {
         "de" : {
@@ -24612,18 +24548,18 @@
         }
       }
     },
-    "Kria uses AI to plan edits and create captions from your instructions and footage." : {
+    "Kria uses AI to plan edits, create captions and make clips and music from your instructions and footage." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria nutzt KI, um anhand deiner Anweisungen und deines Materials Edits zu planen und Untertitel zu erstellen."
+            "state" : "needs_review",
+            "value" : "Kria nutzt KI, um anhand deiner Anweisungen und deines Materials Edits zu planen, Untertitel zu erstellen und Clips und Musik zu generieren."
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria, talimatlarına ve çekimlerine göre düzenlemeleri planlamak ve altyazı oluşturmak için yapay zekâ kullanır."
+            "state" : "needs_review",
+            "value" : "Kria, talimatlarına ve çekimlerine göre düzenlemeleri planlamak, altyazı oluşturmak, klip ve müzik üretmek için yapay zekâ kullanır."
           }
         }
       }
@@ -35356,54 +35292,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Makbuzlar"
-          }
-        }
-      }
-    },
-    "Receives the music prompt only." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Erhält nur den Musik-Prompt."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Yalnızca müzik istemini alır."
-          }
-        }
-      }
-    },
-    "Receives the same prompt, frames and clip, forwarded by fal." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Erhält denselben Prompt, dieselben Bilder und denselben Clip, weitergeleitet von fal."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Aynı istemi, kareleri ve klibi alır; bunları fal iletir."
-          }
-        }
-      }
-    },
-    "Receives the text prompt and up to two still frames you approve for a clip, or a music prompt. If you ask Kria to change a clip, it receives up to five seconds of that clip without sound. It does not receive your whole project or your voice." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Erhält den Text-Prompt und bis zu zwei Standbilder, die du für einen Clip freigibst, oder einen Musik-Prompt. Wenn du Kria bittest, einen Clip zu verändern, erhält fal bis zu fünf Sekunden dieses Clips ohne Ton. Dein ganzes Projekt und deine Stimme erhält fal nicht."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bir klip için metin istemini ve onayladığın en fazla iki durağan kareyi ya da bir müzik istemini alır. Kria’dan bir klibi değiştirmesini istersen o klibin en fazla beş saniyesini sessiz olarak alır. Tüm projeni ve sesini almaz."
           }
         }
       }
@@ -50006,22 +49894,6 @@
         }
       }
     },
-    "This version of Kria can’t record your choice. Update Kria to continue." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Diese Version von Kria kann deine Auswahl nicht speichern. Aktualisiere Kria, um fortzufahren."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kria’nın bu sürümü seçimini kaydedemiyor. Devam etmek için Kria’yı güncelle."
-          }
-        }
-      }
-    },
     "This version of Kria is no longer supported. Get the update in TestFlight, then reopen Kria." : {
       "localizations" : {
         "de" : {
@@ -50964,6 +50836,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Tek bir satırı değiştirmek için önce videoda ya da Satırlar'da ona dokun."
+          }
+        }
+      }
+    },
+    "To make AI clips and music, fal (US) receives your prompt and up to two still frames. If you ask Kria to change a clip, fal also receives up to five seconds of it, without sound. fal passes these to Alibaba (Happy Wan video model). ElevenLabs receives music prompts only." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Für KI-Clips und Musik erhält fal (USA) deinen Prompt und bis zu zwei Standbilder. Wenn du Kria bittest, einen Clip zu verändern, erhält fal auch bis zu fünf Sekunden davon, ohne Ton. fal leitet dies an Alibaba (Videomodell Happy Wan) weiter. ElevenLabs erhält nur Musik-Prompts."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yapay zekâ klipleri ve müzik için fal (ABD) istemini ve en fazla iki durağan kareyi alır. Kria’dan bir klibi değiştirmesini istersen fal o klibin en fazla beş saniyesini de sessiz olarak alır. fal bunları Alibaba’ya (Happy Wan video modeli) iletir. ElevenLabs yalnızca müzik istemlerini alır."
           }
         }
       }
@@ -56866,22 +56754,6 @@
         }
       }
     },
-    "Your choice wasn’t saved. Check your connection and try again." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Deine Auswahl wurde nicht gespeichert. Prüfe deine Verbindung und versuche es erneut."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seçimin kaydedilemedi. Bağlantını kontrol edip tekrar dene."
-          }
-        }
-      }
-    },
     "Your clip is ready" : {
       "localizations" : {
         "de" : {
@@ -59402,22 +59274,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "tamamlanmadı. %@"
-          }
-        }
-      }
-    },
-    "fal (US)" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "fal (USA)"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "fal (ABD)"
           }
         }
       }
