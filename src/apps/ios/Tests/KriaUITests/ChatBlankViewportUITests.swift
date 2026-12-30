@@ -296,7 +296,7 @@ final class ChatBlankViewportUITests: XCTestCase {
             XCTAssertTrue(wait(app, for: "chat.rowsLost", 1), "precondition (\(loss)): the rows are gone")
             attach(app, "rows lost, \(loss)")
             // SwiftUI still counts a row: the chat has to be touched before UIKit is asked.
-            if loss == "counted" { app.otherElements["Conversation history"].swipeUp(velocity: .slow) }
+            if loss == "counted" { dragUpInTheRoom(app) }
             XCTAssertTrue(wait(app, for: "chat.listRebuilt", 1), "\(loss): the list is built again")
             Thread.sleep(forTimeInterval: 1.5)
             attach(app, "built again, \(loss)")
@@ -389,6 +389,51 @@ final class ChatBlankViewportUITests: XCTestCase {
         XCTAssertEqual(onScreen().first ?? 0, before, accuracy: 3, "the same thoughts at the same height")
     }
 
+    /// FM50: a chat about a year recap hides its live stage card, and that card is the only row a new one has. An empty chat
+    /// is not a white one: nothing is reported or built again, and the one new list a chat gets is still there for the
+    /// moment its rows do go missing.
+    func testANewRecapChatIsEmptyNotWhite() {
+        // No seeded messages: every new chat starts with the server's own first two events.
+        let app = launch(history: "", extra: ["KRIA_CHAT_FORMAT_PROMPT": "1", "KRIA_RECAP_CHAT_REPLAY": "1", "KRIA_CHAT_LOSE_ROWS": "gone"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 20), "a painted chat comes first\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 2)
+        let before = counters(app)
+        app.buttons["Open projects"].tap()
+        let recap = app.buttons["year-recap-open"]
+        XCTAssertTrue(recap.waitForExistence(timeout: 10)); recap.tap()
+        let ask = app.buttons["recap-chat"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 10)); ask.tap()
+        XCTAssertTrue(app.buttons["Remove recap from chat"].waitForExistence(timeout: 20), "the recap's chat opens\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 4)
+        attach(app, "new recap chat")
+        guard let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        XCTAssertLessThan(Self.inkFraction(in: app.screenshot().image, region: region), 0.0005, "precondition: the new chat shows nothing")
+        XCTAssertEqual(delta(app, before, "chat.blankViewport"), 0, "an empty chat counted as a blank one")
+        XCTAssertEqual(delta(app, before, "chat.listRebuilt"), 0, "an empty chat was built again")
+
+        send("Make a recap with the video between two photos.", field: app.textFields["Message Kria"], app: app)
+        XCTAssertTrue(app.buttons["review-recap"].waitForExistence(timeout: 20), "the reply lands\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 1)
+        // A list that was built again already would lose nothing below.
+        XCTAssertEqual(delta(app, before, "chat.listRebuilt"), 0, "precondition: still the first list")
+        loseRows()
+        XCTAssertTrue(wait(app, for: "chat.rowsLost", 1), "precondition: the rows are gone")
+        XCTAssertTrue(wait(app, for: "chat.listRebuilt", 1), "the list is built again")
+        Thread.sleep(forTimeInterval: 1.5)
+        attach(app, "built again")
+        guard let room = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        XCTAssertGreaterThan(Self.inkFraction(in: app.screenshot().image, region: room), 0.004, "its rows are drawn")
+
+        // Without the recap the stage card is back and counts again.
+        let blanks = counters(app)
+        app.buttons["Remove recap from chat"].tap()
+        XCTAssertTrue(app.buttons["format-montage"].waitForExistence(timeout: 10), "the stage card is drawn\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(delta(app, blanks, "chat.blankViewport"), 0, "nothing blank about it")
+        XCTAssertEqual(delta(app, before, "chat.listRebuilt"), 1, "built again once")
+    }
+
     /// Requests that change something on the server.
     private func writes(_ counters: [String: Int]) -> [String: Int] {
         counters.filter { $0.key.hasPrefix("net ") && !$0.key.hasPrefix("net GET ") }
@@ -397,6 +442,17 @@ final class ChatBlankViewportUITests: XCTestCase {
     private func loseRows() {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              CFNotificationName("com.kria.app.test.lose-chat-rows" as CFString), nil, nil, true)
+    }
+
+    /// A swipe that begins and ends in the part of the chat a creator can see. `swipeUp` begins near the middle of the
+    /// screen: with the keyboard up that is where "View question" and the composer are, and on an iPhone 14 the chat was
+    /// never touched.
+    private func dragUpInTheRoom(_ app: XCUIApplication) {
+        guard let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        func point(_ part: CGFloat) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: region.midX, dy: region.minY + region.height * part))
+        }
+        point(0.8).press(forDuration: 0.02, thenDragTo: point(0.3))
     }
 
     private func wait(_ app: XCUIApplication, for counter: String, _ value: Int) -> Bool {

@@ -108,6 +108,7 @@ struct WorkspaceHeader: View {
 struct ProjectsDrawer: View {
     let close: () -> Void
     let openGallery: () -> Void
+    var openRecaps: (() -> Void)? = nil
     var openAccount: () -> Void = {}
     var openCollections: (() -> Void)? = nil
     @EnvironmentObject private var model: AppModel
@@ -128,6 +129,16 @@ struct ProjectsDrawer: View {
                 }.frame(minHeight: 48).padding(.horizontal, 8).contentShape(Rectangle())
             }
             .buttonStyle(DrawerRowPressStyle())
+            if let openRecaps {
+                Button(action: openRecaps) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "calendar").font(.system(size: 18)).frame(width: 22, height: 22)
+                        Text("Year recap").kriaType(.body)
+                        Spacer()
+                    }.frame(minHeight: 48).padding(.horizontal, 8).contentShape(Rectangle())
+                }
+                .buttonStyle(DrawerRowPressStyle()).accessibilityIdentifier("year-recap-open")
+            }
             if let openCollections {
                 Button(action: openCollections) {
                     HStack(spacing: 12) {
@@ -508,10 +519,20 @@ struct FormatStage: View {
     let formats: [CreationFormat]
     let isBusy: Bool
     let select: (CreationFormat) -> Void
+    var openRecaps: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
-    @State private var leadingFormat: CreationFormat?
+    // Recaps create local editor drafts, so there's no server upload format to submit.
+    private enum Choice: Hashable {
+        case format(CreationFormat), recap
+    }
+    private var choices: [Choice] {
+        var options = formats.map(Choice.format)
+        if openRecaps != nil { options.insert(.recap, at: min(2, options.count)) }
+        return options
+    }
+    @State private var leadingFormat: Choice?
     @State private var visible = true
     @State private var rowWidth: CGFloat = 361
 
@@ -545,8 +566,8 @@ struct FormatStage: View {
         }
         .padding(.top, 8)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
-        .onAppear { if leadingFormat == nil { leadingFormat = formats.first } }
-        .onChange(of: formats) { _, values in
+        .onAppear { if leadingFormat == nil { leadingFormat = choices.first } }
+        .onChange(of: choices) { _, values in
             if let leadingFormat, !values.contains(leadingFormat) { self.leadingFormat = values.first }
         }
     }
@@ -555,17 +576,20 @@ struct FormatStage: View {
         let image = tileImage
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: FormatTileMetrics.gap) {
-                ForEach(formats) { format in
+                ForEach(choices, id: \.self) { choice in
                     Group {
-                        if format == .slides {
+                        switch choice {
+                        case .recap:
+                            RecapFormatCard(image: image, wrapsFreely: usesLegacyScroller, select: { openRecaps?() })
+                        case .format(let format) where format == .slides:
                             SlidePostFormatCard(image: image, wrapsFreely: usesLegacyScroller, isBusy: isBusy,
-                                                active: leadingFormat == format && autoplay) { select(format) }
-                        } else {
+                                                active: leadingFormat == choice && autoplay) { select(format) }
+                        case .format(let format):
                             FormatVideoCard(format: format, image: image, wrapsFreely: usesLegacyScroller, isBusy: isBusy,
-                                            active: leadingFormat == format, allowed: autoplay) { select(format) }
+                                            active: leadingFormat == choice, allowed: autoplay) { select(format) }
                         }
                     }
-                    .id(format)
+                    .id(choice)
                 }
             }
             .scrollTargetLayout()
@@ -587,6 +611,36 @@ private struct FormatCarouselSnap: ViewModifier {
         content
             .contentMargins(.trailing, trailingInset, for: .scrollContent)
             .scrollTargetBehavior(.viewAligned)
+    }
+}
+
+private struct RecapFormatCard: View {
+    let image: CGSize
+    let wrapsFreely: Bool
+    let select: () -> Void
+
+    var body: some View {
+        Button(action: select) {
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(spacing: 2) {
+                    ForEach(["featured-lisbon", "trulli-street", "featured-sunset"], id: \.self) { name in
+                        BundledPosterImage(name: name).scaledToFill()
+                            .frame(width: image.width, height: (image.height - 4) / 3).clipped()
+                    }
+                }
+                .background(.white)
+                .overlay {
+                    Text(verbatim: String(Calendar(identifier: .gregorian).component(.year, from: Date())))
+                        .font(.system(size: image.width * 0.36, weight: .medium, design: .serif).italic())
+                        .foregroundStyle(.white).shadow(color: .black.opacity(0.55), radius: 5, y: 1)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: FormatTileMetrics.radius, style: .continuous))
+                FormatTileLabel(String(localized: "Year recap"), wrapsFreely: wrapsFreely)
+            }.frame(width: image.width, alignment: .leading)
+        }
+        .buttonStyle(KriaControlPressStyle())
+        .accessibilityLabel("Year recap")
+        .accessibilityIdentifier("format-year-recap")
     }
 }
 

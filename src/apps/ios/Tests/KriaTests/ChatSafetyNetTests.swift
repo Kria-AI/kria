@@ -681,11 +681,13 @@ final class ChatSafetyNetTests: XCTestCase {
         return try XCTUnwrap(window?.rootViewController?.view.flatMap { find($0) })
     }
 
-    /// A swipe as SwiftUI sees one: the drag begins and ends through the scroll view's delegate.
+    /// A swipe as SwiftUI sees one: the drag begins and ends through the scroll view's delegate. It stops at the chat's top, where
+    /// a real one bounces back to: on iOS 27.2, where the healthy chat does not jump back, six swipes went past the top and left
+    /// the reader in the empty room over it, where nobody can rest.
     private func drag(_ scroll: UIScrollView, by distance: CGFloat) async throws {
         scroll.delegate?.scrollViewWillBeginDragging?(scroll)
         for _ in 0..<20 {
-            scroll.contentOffset.y += distance / 20
+            scroll.contentOffset.y = max(-scroll.adjustedContentInset.top, scroll.contentOffset.y + distance / 20)
             try await Task.sleep(for: .milliseconds(20))
         }
         scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)

@@ -1,0 +1,1 @@
+OpenCV Zoo, face_recognition_sface_2021dec.onnx, https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface (Apache 2.0, see SFace-LICENSE.txt). Converted to Core ML with half precision and RGB image input for local use. No third-party service receives the inputs.
