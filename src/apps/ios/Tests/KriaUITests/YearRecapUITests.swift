@@ -342,10 +342,17 @@ final class YearRecapUITests: XCTestCase {
         proof.lifetime = .keepAlways
         add(proof)
         let sheet = app.descendants(matching: .any)["native-editor-project-conversation"].firstMatch
-        sheet.swipeDown()
+        // A swipe inside the transcript can scroll its messages instead of
+        // dismissing the sheet. Tap the dimmed preview above the medium sheet.
+        guard sheet.waitForExistence(timeout: 5) else { return XCTFail("Saved conversation did not open") }
+        let preview = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        XCTAssertLessThan(preview.screenPoint.y, sheet.frame.minY)
+        preview.tap()
+        guard sheet.waitForNonExistence(timeout: 5) else { return XCTFail("Chat stayed open over the editor") }
         XCTAssertTrue(added.waitForExistence(timeout: 8))
-        app.buttons["native-editor-back"].tap()
-        XCTAssertTrue(reopenChat.waitForExistence(timeout: 8))
+        let back = app.buttons["native-editor-back"]
+        try XCTUnwrap(back.wait(for: \.isHittable, toEqual: true, timeout: 5) ? back : nil).tap()
+        guard reopenChat.waitForExistence(timeout: 8) else { return XCTFail("Could not return to the linked chat") }
         let field = app.textFields["Message Kria"].exists ? app.textFields["Message Kria"] : app.textViews["Message Kria"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
