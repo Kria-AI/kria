@@ -145,6 +145,31 @@ extension NativeSplitScreenTests {
 
 extension NativeSplitScreenTests {
     @MainActor
+    func testDelayedFirstPanelKeepsTheOtherPanelsExactStart() throws {
+        // The staggered panel is stored first, even though its neighbour plays first.
+        let start = 31.73333333333333
+        let lead = EditorTimelineSlot(id:"lead",clipIndex:0,inS:0,durationS:start)
+        var late = EditorTimelineSlot(id:"late",clipIndex:0,inS:0,durationS:1)
+        var first = EditorTimelineSlot(id:"first",clipIndex:0,inS:0,durationS:2)
+        late.setSplitMembership(sectionID:"s",panelIndex:0,offset:0.68)
+        first.setSplitMembership(sectionID:"s",panelIndex:1,offset:0)
+        var document = EditorDocument(clips:[lead,late,first])
+        document.splitScreenSections = [.init(id:"s",durationS:2,panelCount:2)]
+        let windows = NativeEditorInteraction.timelineProjection(slots:document.clips,carousel:nil,
+            splitSections:document.splitScreenSections).clipWindows
+        let clips = windows.map { window in
+            EditorClip(id:UUID(),assetID:UUID(),sourceClipIndex:0,start:window.start,end:window.end,
+                trimIn:0,trimOut:window.end-window.start,sourceDuration:40,slotID:document.clips[window.sourceIndex].id!)
+        }
+        let source = ResolvedEditorSource(clipIndex:0,mediaID:"original",asset:MediaAsset(id:"source",
+            relativePath:"source.mp4",fingerprint:.init(hex:String(repeating:"a",count:64),byteCount:100),
+            duration:40),url:URL(fileURLWithPath:"/fixture/source.mp4"))
+        let compiler = try NativeEditorRenderCompiler(fontDirectory:XCTUnwrap(Bundle.main.url(forResource:"fonts",withExtension:nil)))
+        let recipe = try compiler.compile(document:document,clips:clips,items:[],sources:[0:source]).recipe
+        XCTAssertEqual(recipe.splitScreenSections.first?.start,start)
+    }
+
+    @MainActor
     func testCompilerKeepsIndependentClocksCropAudioAndSectionTail() throws {
         var top = EditorTimelineSlot(id: "top", clipIndex: 0, inS: 1, durationS: 4,
             raw: ["playback_rate": .number(0.5), "source_end_s": .number(3), "muted": .bool(false),

@@ -46,8 +46,11 @@ struct NativeSplitPanel: View {
 
     private var heading: String {
         guard let context else { return String(localized: "Split screen") }
+        if session.isYearOpening(context.section) { return String(localized: "Year recap") }
         if let presentation = context.section.presentation {
-            return presentation == .postcards ? String(localized: "Postcards") : String(localized: "Contact sheet reveal")
+            if presentation == .cardDeck || presentation == .photoGrid { return String(localized:"Layout") }
+            if presentation == .postcards { return String(localized:"Postcards") }
+            return presentation == .contactSheetReveal ? String(localized:"Contact sheet reveal") : String(localized:"Split screen")
         }
         if context.section.isCreativeMontageWindow { return String(localized: "Three-way split") }
         guard let panel = explicitTarget ?? fillPanel else { return String(localized: "Split screen") }
@@ -59,8 +62,8 @@ struct NativeSplitPanel: View {
         let selected = session.selectedSplitPanel(in: section.id) ?? 0
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                ForEach(0..<3, id: \.self) { index in
-                    Button(NativeSplitScreenRows.displayTitle(NativeSplitScreenRows.panelTitle(index: index, count: 3))) {
+                ForEach(0..<section.panelCount, id: \.self) { index in
+                    Button(NativeSplitScreenRows.displayTitle(NativeSplitScreenRows.panelTitle(index: index, count: section.panelCount))) {
                         session.selectSplitPanel(sectionID: section.id, panel: index)
                     }
                     .buttonStyle(KriaButtonStyle(role: index == selected ? .primary : .secondary, size: .medium, fullWidth: true))
@@ -74,36 +77,44 @@ struct NativeSplitPanel: View {
                     .accessibilityIdentifier("native-montage-panel-earlier")
                 Spacer()
                 Button("Move later") { session.swapSplitPanels(sectionID: section.id, selected, selected + 1) }
-                    .disabled(selected == 2)
+                    .disabled(selected == section.panelCount - 1)
                     .accessibilityIdentifier("native-montage-panel-later")
             }
             .buttonStyle(.kriaTertiary)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Section timing").kriaType(.label)
-                    Spacer()
-                    Text("\(NativeSfxFormat.clock(context.sectionStart)) to \(NativeSfxFormat.clock(context.sectionStart + section.durationS))")
-                        .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-                        .accessibilityIdentifier("native-montage-section-range")
-                }
-                HStack {
-                    montageBoundaryButton("Earlier start", section: section.id, edge: .start, delta: -0.2, id: "native-montage-start-earlier")
-                    Spacer()
-                    montageBoundaryButton("Later start", section: section.id, edge: .start, delta: 0.2, id: "native-montage-start-later")
-                }
-                HStack {
-                    montageBoundaryButton("Earlier end", section: section.id, edge: .end, delta: -0.2, id: "native-montage-shorten-section")
-                    Spacer()
-                    montageBoundaryButton("Later end", section: section.id, edge: .end, delta: 0.2, id: "native-montage-extend-section")
-                }
+            if section.presentation == .cardDeck || section.presentation == .photoGrid {
+                Toggle("Overlapping cards", isOn: Binding(
+                    get: { section.presentation == .cardDeck },
+                    set: { session.setRecapCards(sectionID:section.id,overlapping:$0) }
+                )).kriaType(.body).accessibilityIdentifier("recap-overlap")
             }
-            .buttonStyle(.kriaTertiary)
+            if !session.isLocalRecap {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Section timing").kriaType(.label)
+                        Spacer()
+                        Text("\(NativeSfxFormat.clock(context.sectionStart)) to \(NativeSfxFormat.clock(context.sectionStart + section.durationS))")
+                            .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                            .accessibilityIdentifier("native-montage-section-range")
+                    }
+                    HStack {
+                        montageBoundaryButton("Earlier start", section: section.id, edge: .start, delta: -0.2, id: "native-montage-start-earlier")
+                        Spacer()
+                        montageBoundaryButton("Later start", section: section.id, edge: .start, delta: 0.2, id: "native-montage-start-later")
+                    }
+                    HStack {
+                        montageBoundaryButton("Earlier end", section: section.id, edge: .end, delta: -0.2, id: "native-montage-shorten-section")
+                        Spacer()
+                        montageBoundaryButton("Later end", section: section.id, edge: .end, delta: 0.2, id: "native-montage-extend-section")
+                    }
+                }
+                .buttonStyle(.kriaTertiary)
+            }
             if section.presentation == .contactSheetReveal {
                 Button("Reveal selected panel") { session.setMontageRevealPanel(sectionID: section.id, panel: selected) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
                     .disabled(section.revealPanel == selected)
                     .accessibilityIdentifier("native-montage-reveal-panel")
-            } else if section.presentation == .postcards {
+            } else if section.presentation == .postcards || section.presentation == .cardDeck {
                 HStack(spacing: 0) {
                     postcardNudge("arrow.left", label: String(localized: "Move postcard left"), section: section.id, panel: selected, x: -0.04, y: 0)
                     postcardNudge("arrow.right", label: String(localized: "Move postcard right"), section: section.id, panel: selected, x: 0.04, y: 0)
@@ -142,7 +153,25 @@ struct NativeSplitPanel: View {
                         .accessibilityIdentifier("native-editor-split-trim-hint")
                 }
                 if let context {
-                    if let panel = explicitTarget ?? fillPanel {
+                    if context.section.presentation == .photoCascade || context.section.presentation == .singlePrint {
+                        Toggle("Overlapping cards", isOn: Binding(
+                            get: { context.section.presentation == .photoCascade },
+                            set: { session.setRecapCascade(sectionID:context.sectionID, enabled:$0) }
+                        )).kriaType(.body).accessibilityIdentifier("recap-cascade")
+                        Button("Select photo") {
+                            session.selectSplitPanel(sectionID:context.sectionID,panel:1)
+                            onDone()
+                        }.buttonStyle(KriaButtonStyle(role:.secondary,size:.medium,fullWidth:true))
+                    } else if session.isYearOpening(context.section) {
+                        Toggle("Filmstrip intro", isOn: Binding(
+                            get: { context.section.presentation == .yearReel },
+                            set: { session.setYearReel(sectionID:context.sectionID, enabled:$0) }
+                        )).kriaType(.body).accessibilityIdentifier("recap-filmstrip")
+                        Button("Select photo") {
+                            session.selectSplitPanel(sectionID:context.sectionID,panel:1)
+                            onDone()
+                        }.buttonStyle(KriaButtonStyle(role:.secondary,size:.medium,fullWidth:true))
+                    } else if let panel = explicitTarget ?? fillPanel {
                         let explicit = explicitTarget != nil
                         NativeSplitFillView(
                             session: session, context: context, panel: panel,

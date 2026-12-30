@@ -26,7 +26,7 @@ struct NativeEditorProjectHeader: View {
                             .frame(width: 44, height: 44)
                             .kriaFloatingSurface(Circle())
                     }
-                    .accessibilityLabel("Back to chat")
+                    .accessibilityLabel(session.isLocalRecap ? Text("Back") : Text("Back to chat"))
                     .accessibilityIdentifier("native-editor-back")
                     // Balances the two trailing actions so the title stays centered.
                     if session.canEditVideoShape {
@@ -48,7 +48,9 @@ struct NativeEditorProjectHeader: View {
                     saveButton
                 }
             }
-            WorkspaceModeSwitch(selected: .editor, onChat: onChat, chatIdentifier: "native-editor-chat-tab")
+            if !session.isLocalRecap {
+                WorkspaceModeSwitch(selected: .editor, onChat: onChat, chatIdentifier: "native-editor-chat-tab")
+            }
         }
         .buttonStyle(.plain)
         .foregroundStyle(KriaColor.ink)

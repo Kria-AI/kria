@@ -24,6 +24,8 @@ struct ChatWorkspaceView: View {
     @State private var showsProjects = false
     @State private var drawerMounted = false
     @State private var showsGallery = false
+    @State private var showsRecaps = false
+    @State private var recapEnabled = false
     @State private var showsAccount = false
     @State private var collectionsEnabled = false
     @State private var collectionCacheOnlyRequired = false
@@ -43,6 +45,7 @@ struct ChatWorkspaceView: View {
             drawer: ProjectsDrawer(
                 close: { setDrawerOpen(false) },
                 openGallery: { setDrawerOpen(false); Perf.mark("gallery.tap"); Perf.begin("gallery.open"); showsGallery = true },
+                openRecaps: { setDrawerOpen(false); showsRecaps = true },
                 openAccount: { setDrawerOpen(false); showsAccount = true },
                 openCollections: collectionsEnabled ? { openCameraRoll() } : nil
             ),
@@ -97,12 +100,35 @@ struct ChatWorkspaceView: View {
             NavigationStack { GalleryView(openProjects: { showsGallery = false; setDrawerOpen(true) }) }
                 .environmentObject(model)
         }
+        .fullScreenCover(isPresented: $showsRecaps) {
+            recapPicker
+        }
         .sheet(isPresented: $showsAccount) {
             NavigationStack { AccountView() }
         }
     }
 
+    private var recapPicker: some View {
+        let action: ((LocalRecapTarget) async throws -> Void)?
+        if recapEnabled {
+            action = { context in try await attachRecap(context) }
+        } else { action = nil }
+        return YearRecapView(attach: action).task {
+            if let fresh = try? await model.api.creationCapabilities() { recapEnabled = fresh.recapChat == true }
+        }
+    }
+
+    private func attachRecap(_ context: LocalRecapTarget) async throws {
+        let previous = model.selectedProject?.id
+        await model.createProject()
+        guard let project = model.selectedProject, project.id != previous, project.runtimeVersion == 2 else {
+            throw RecapRequest.Problem.chat
+        }
+        try model.bindRecap(context, thread:project.id)
+    }
+
     private func applyCollectionCapabilities(_ capabilities: CreationCapabilities) {
+        recapEnabled = capabilities.recapChat == true
         collectionsEnabled = capabilities.mediaCollections == true
         collectionCacheOnlyRequired = capabilities.mediaCollectionCacheOnly ?? false
         cameraRoll?.cacheOnlyRequired = collectionCacheOnlyRequired
@@ -138,7 +164,8 @@ struct ChatWorkspaceView: View {
                     CreationWorkspaceView(
                         project: project,
                         openProjects: { setDrawerOpen(!showsProjects) },
-                        openAccount: { showsAccount = true }
+                        openAccount: { showsAccount = true },
+                        openRecaps: { showsRecaps = true }
                     )
                     .environmentObject(model.chatDrafts)
                     .id(project.id)
@@ -527,6 +554,7 @@ private struct CreationWorkspaceView: View {
     let project: ProjectSummary
     let openProjects: () -> Void
     let openAccount: () -> Void
+    let openRecaps: () -> Void
 
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var chatDrafts: ChatDraftStore
@@ -602,6 +630,42 @@ private struct CreationWorkspaceView: View {
     /// KRI-306: the creator's pending video-shape pick for the approval / plan on screen.
     @State private var renderShapePick = RenderShapePickerState()
     @State private var approvalNotice: String?
+    @State private var reviewingRecap = false
+    private var recapContext: RecapChatContext? {
+        guard model.recapTarget?.thread == project.id else { return nil }
+        return model.recapTarget?.target.context
+    }
+
+    @ViewBuilder private var recapBar: some View {
+        let plan = RecapRequest.latest(in:events)
+        if let target = recapContext {
+            HStack {
+                Label { Text(verbatim:String(target.year)) } icon: { Image(systemName:"calendar") }
+                Spacer()
+                if let plan, plan.context == target {
+                    Button("Review recap") { reviewingRecap = true }
+                        .accessibilityIdentifier("review-recap")
+                } else {
+                    Text("Year recap").kriaType(.caption)
+                }
+                Button {
+                    do { try model.bindRecap(nil, thread:project.id) }
+                    catch { failure = ChatFailure(error.localizedDescription,error:error) }
+                } label: { Image(systemName:"xmark").frame(width:44,height:44) }
+                    .accessibilityLabel("Remove recap from chat")
+            }
+            .padding(.horizontal,16)
+            .fullScreenCover(isPresented:$reviewingRecap) {
+                if let plan {
+                    YearRecapView(proposal: plan, chatSelection: model.recapTarget?.target.selection, onSaved: { draft in
+                        do { try model.bindRecap(.init(context: .init(draft: draft), selection: draft.selection), thread: project.id) }
+                        catch { failure = ChatFailure(error.localizedDescription,error:error) }
+                    })
+                }
+            }
+        }
+    }
+
     /// KRI-1862: "I don’t want this plan" closed the create card; Undo brings it back.
     @State private var hiddenPlan: HiddenPlanLine?
     @State private var selectedFormat: CreationFormat?
@@ -765,10 +829,11 @@ private struct CreationWorkspaceView: View {
     /// The image a paid card is making after its tap, found by the id both sides derive (`GeneratedCardEvent`).
     @StateObject private var generatedCards = GeneratedCardTracker()
 
-    init(project: ProjectSummary, openProjects: @escaping () -> Void, openAccount: @escaping () -> Void) {
+    init(project: ProjectSummary, openProjects: @escaping () -> Void, openAccount: @escaping () -> Void, openRecaps: @escaping () -> Void) {
         self.project = project
         self.openProjects = openProjects
         self.openAccount = openAccount
+        self.openRecaps = openRecaps
         _threadRevision = State(initialValue: project.serverRevision)
         _editorSession = StateObject(wrappedValue: NativeEditorSession(project: project))
     }
@@ -1697,6 +1762,14 @@ private struct CreationWorkspaceView: View {
         return (rows[..<start], rows[start...])
     }
 
+    /// How many rows the chat has to show, for the watch over a white one. A chat with a recap attached does not draw its
+    /// live stage card (`timelineRow`), and in a new one that card is the only row: it is empty, not white.
+    private func rowsToShow(_ rows: (history: ArraySlice<ChatTimelineRow>, latest: ArraySlice<ChatTimelineRow>)) -> Int {
+        let all = rows.history + rows.latest
+        guard recapContext != nil else { return all.count }
+        return all.filter { if case .stage(nil) = $0.entry.content { false } else { true } }.count
+    }
+
     /// `echoes` walks the whole timeline: read it once per redraw, not once per row.
     @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>, echoes: Set<String>) -> some View {
         // A row gets here only by leaving the newest rows, so a sent message never rises out of the composer again.
@@ -1984,7 +2057,7 @@ private struct CreationWorkspaceView: View {
                     .id("clip-order-stage-strip")
             }
             researchSelectionStageCard.chatRowPlace(entry.id, part: "research")
-            stageContent.chatRowPlace(entry.id, part: "stage").id("stage-\(entry.id)")
+            if recapContext == nil { stageContent.chatRowPlace(entry.id, part: "stage").id("stage-\(entry.id)") }
         case .pastVideo(let message, let jobID):
             if let message { messageBlock(message, rowID: message.id, in: entry.id, echoes: echoes) }
             PastVideoCard(project: currentProject, isCurrent: jobID.flatMap(UUID.init(uuidString:)).map { $0 == currentProject.activeJobID } ?? false)
@@ -2894,6 +2967,7 @@ private struct CreationWorkspaceView: View {
             if enabled == true, approval == nil { refreshHiddenPlan() }
         }
         .task {
+            model.restoreRecapTarget(project.id)
             Perf.begin("chat.open", id: project.id.uuidString)
             Perf.begin("chat.toPixels", id: project.id.uuidString)
             Perf.mark("chat.task")
@@ -3158,7 +3232,7 @@ private struct CreationWorkspaceView: View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
-                                      isCovered: showsResult, rowCount: rows.history.count + rows.latest.count) {
+                                      isCovered: showsResult, rowCount: rowsToShow(rows)) {
             EmptyView()
         } content: {
             conversationHistory(rows.history, echoes: echoes)
@@ -3193,6 +3267,7 @@ private struct CreationWorkspaceView: View {
                         .accessibilityIdentifier("routed-device-render")
                 }
                 waitingBar
+                recapBar
                 ChatComposer(
                     text: promptBinding,
                     isSending: isSending || isActing,
@@ -3279,7 +3354,7 @@ private struct CreationWorkspaceView: View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
-                                      surface: .editorSheet, rowCount: rows.history.count + rows.latest.count) {
+                                      surface: .editorSheet, rowCount: rowsToShow(rows)) {
             EmptyView()
         } content: {
             conversationHistory(rows.history, echoes: echoes)
@@ -3321,12 +3396,12 @@ private struct CreationWorkspaceView: View {
         switch workspaceStage {
         case .format:
             if let selectedFormat {
-                FormatReselectStage(formats: availableFormats, selected: selectedFormat, isBusy: isActing || !capabilitiesAreAuthoritative, unavailableReason: formatSwitchBlock) { format in
+                FormatReselectStage(formats: availableFormats, selected: selectedFormat, isBusy: isActing || !capabilitiesAreAuthoritative, unavailableReason: formatSwitchBlock, openRecaps: openRecaps) { format in
                     if format == selectedFormat { isChoosingFormat = false } else { selectFormat(format) }
                 }
                 .id("format-reselect")
             } else {
-                FormatStage(formats: availableFormats, isBusy: isActing || !capabilitiesAreAuthoritative, select: selectFormat).id("format-picker")
+                FormatStage(formats: availableFormats, isBusy: isActing || !capabilitiesAreAuthoritative, select: selectFormat, openRecaps: openRecaps).id("format-picker")
             }
             if let capabilitiesFailure {
                 RecoveryCard(failure: capabilitiesFailure) { Task { await refreshCapabilities() } }
@@ -3904,6 +3979,10 @@ private struct CreationWorkspaceView: View {
     /// reply says the card no longer fits. Anything else (other words, several prompts) is a plain message the planner
     /// reads, and every card whose prompt it carried is handled for this set.
     private func sendComposerDraft() async {
+        if recapContext != nil {
+            await send()
+            return
+        }
         Perf.begin("chat.send.toBubble")
         defer { Perf.abandon("chat.send.toBubble") }
         let cards = readyCardsPresentation?.cards ?? []
@@ -3943,6 +4022,11 @@ private struct CreationWorkspaceView: View {
         let composerSend = submittedMessage == nil && clipSelection == nil && songOrder == nil && choiceSelection == nil
             && songRange == nil && suggestion == nil && protectedRegion == nil && momentOrder == nil
         guard selectedFormat != .slides, !isSending, !isActing, !isThinking || (steerNowEnabled && composerSend) else { return }
+        let attachedRecap = composerSend ? recapContext : nil
+        if attachedRecap != nil && (currentProject.runtimeVersion != 2 || pendingUploadCount > 0 || isThinking || editorSession.hasUnsavedChanges) {
+            failure = ChatFailure(RecapRequest.Problem.chat.localizedDescription,error:RecapRequest.Problem.chat)
+            return
+        }
         if steerNowEnabled, composerSend, upNext != nil {
             // The server keeps one message waiting. A third stays in the composer with a plain note, never an error card.
             steerNote = steerStrings.oneAlreadyWaiting
@@ -4023,7 +4107,7 @@ private struct CreationWorkspaceView: View {
             if Date().timeIntervalSince(capabilitiesReadAt ?? .distantPast) > 30 {
                 await refreshEditorStateCapability()
             }
-            if capabilities?.editorStateTurnsEnabled == true {
+            if attachedRecap == nil, capabilities?.editorStateTurnsEnabled == true {
                 // KRI-529: stage the previous chat edit first; the server ignores its own head
                 // draft when it receives this state, so an unstaged edit would be dropped.
                 editorState = await editorSession.exportEditorStateSyncingDraft(maxBytes: capabilities?.editorStateMaxBytes)
@@ -4101,7 +4185,10 @@ private struct CreationWorkspaceView: View {
                 clipSelection: clipSelection, songOrder: songOrder, choiceSelection: choiceSelection,
                 songRange: songRange, suggestion: suggestion, protectedRegion: protectedRegion, momentOrder: momentOrder
             )
-            if capabilities?.requestOutcomeContext == true {
+            if let attachedRecap {
+                request.editorState = nil
+                request.recap = attachedRecap
+            } else if capabilities?.requestOutcomeContext == true {
                 request.outcomeContext = .forSubmission(
                     events: events,
                     continuation: clipSelection != nil || songOrder != nil || choiceSelection != nil
