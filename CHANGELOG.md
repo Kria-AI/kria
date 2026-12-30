@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.1.0] - 2026-12-30
+
+### Changed
+- ci(ios): refresh measured UI test times from hosted runs (KRI-1812) (#2986) <!-- release-pr: 2986 -->
+
 ## [0.93.0.0] - 2026-12-30
 
 ### Added
