@@ -88,6 +88,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// Nil (older server) = unknown, treated as available; an explicit false (kill switch) = a read-only strip.
     var clipOrderCards: Bool? = nil
     /// CA-5: the server offers the pick of sourced facts on a research draft.
+    var recapEditor: Bool? = nil
     var recapChat: Bool? = nil
     var researchSelections: Bool? = nil
     /// Server sends `choice_question` payloads (tappable options for a conflict in the instructions) and accepts
@@ -213,6 +214,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
         case protectedRegionMarks = "protected_region_marks"
         case momentOrderQuestions = "moment_order_questions"
         case clipOrderCards = "clip_order_cards"
+        case recapEditor = "recap_editor"
         case recapChat = "recap_chat"
         case researchSelections = "research_selections"
         case choiceQuestions = "choice_questions"
@@ -277,6 +279,7 @@ extension CreationCapabilities {
         protectedRegionMarks = try container.decodeIfPresent(Bool.self, forKey: .protectedRegionMarks)
         momentOrderQuestions = try container.decodeIfPresent(Bool.self, forKey: .momentOrderQuestions)
         clipOrderCards = try? container.decodeIfPresent(Bool.self, forKey: .clipOrderCards)
+        recapEditor = try? container.decodeIfPresent(Bool.self, forKey: .recapEditor)
         recapChat = try? container.decodeIfPresent(Bool.self, forKey: .recapChat)
         researchSelections = try? container.decodeIfPresent(Bool.self, forKey: .researchSelections)
         choiceQuestions = try container.decodeIfPresent(Bool.self, forKey: .choiceQuestions)

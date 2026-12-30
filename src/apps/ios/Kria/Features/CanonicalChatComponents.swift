@@ -171,7 +171,7 @@ struct ProjectsDrawer: View {
                         ForEach(model.projects) { project in
                             HStack(spacing: 0) {
                                 Button { model.selectProject(project); close() } label: {
-                                    ProjectDrawerRow(project: project, isSelected: !model.showsCameraRoll && project.id == model.selectedProject?.id)
+                                    ProjectDrawerRow(project: model.recapSummary(project), isSelected: !model.showsCameraRoll && project.id == model.selectedProject?.id)
                                 }.buttonStyle(DrawerRowPressStyle())
                                 ProjectActionsMenu(project: project)
                             }.background(!model.showsCameraRoll && project.id == model.selectedProject?.id ? KriaColor.selectionSoft : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))

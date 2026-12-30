@@ -865,6 +865,8 @@ struct LibraryPhotosPickerSheet: View {
     }
 
     let heading: String
+    var confirmationTitle: String? = nil
+    var confirmationDetail: String? = nil
     let offersSaved: Bool
     @Binding var selection: [PhotosPickerItem]
     let limit: Int
@@ -907,9 +909,20 @@ struct LibraryPhotosPickerSheet: View {
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 4) { cancelButton; title.padding(.horizontal, 12) }
         } else {
-            ZStack {
-                title
-                HStack { cancelButton; Spacer() }
+            // Long translations can collide with Cancel even at standard text sizes.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    cancelButton
+                    Spacer(minLength: 0)
+                    title
+                    Spacer(minLength: 0)
+                    cancelButton.hidden().accessibilityHidden(true)
+                }
+                HStack(spacing: 8) {
+                    cancelButton.fixedSize()
+                    title.fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
             }
         }
     }
@@ -948,8 +961,13 @@ struct LibraryPhotosPickerSheet: View {
                 }
             }
             VStack(spacing: 8) {
-                Text("\(count) of \(limit) selected").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                    .accessibilityIdentifier("gallery-count")
+                if let confirmationDetail {
+                    Text(confirmationDetail).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("\(count) of \(limit) selected").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                        .accessibilityIdentifier("gallery-count")
+                }
                 // Counts only what this visit added: clips that were already attached when it opened are not "added".
                 let changed = addedCount > 0 || removedAny
                 let primaryTitle: String = {
@@ -957,7 +975,7 @@ struct LibraryPhotosPickerSheet: View {
                     if removedAny { return String(localized: "Done") }
                     return kinds == .videos ? String(localized: "Choose clips") : String(localized: "Choose items")
                 }()
-                Button(primaryTitle) { close(addedCount > 0 && count >= limit) }
+                Button(confirmationTitle ?? primaryTitle) { close(addedCount > 0 && count >= limit) }
                     .buttonStyle(KriaButtonStyle(role: changed ? .primary : .secondary, fullWidth: true))
                     .disabled(!changed).accessibilityIdentifier("photos-picker-done")
             }

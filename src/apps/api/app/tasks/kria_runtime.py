@@ -5289,7 +5289,8 @@ async def _plan_with_live_agent(
             if snapshot.get("recap"):
                 from app.kria.recap_chat import plan_recap
 
-                return await plan_recap(snapshot, user_message, turn_id=str(turn_id))
+                with bind_thought_publisher(thought_publisher), model_language_scope():
+                    return await plan_recap(snapshot, user_message, turn_id=str(turn_id))
             if snapshot.get("camera_roll_story"):
                 from app.services.media_collection_preparation import plan_selected_story
 
@@ -6021,6 +6022,24 @@ def _claim(
             claimed_snapshot["camera_roll_story"] = source_payload["camera_roll_story"]
         if isinstance(source_payload, dict) and source_payload.get("recap"):
             claimed_snapshot["recap"] = source_payload["recap"]
+            if source_payload["recap"].get("timeline"):
+                # Read only prior words, never a previous cut or another chat's media.
+                prior = db.execute(
+                    select(CreationThreadEvent.role, CreationThreadEvent.content)
+                    .where(
+                        CreationThreadEvent.thread_id == thread.id,
+                        CreationThreadEvent.sequence < source.sequence,
+                        CreationThreadEvent.role.in_(("user", "assistant")),
+                        CreationThreadEvent.content.is_not(None),
+                    )
+                    .order_by(CreationThreadEvent.sequence.desc())
+                    .limit(12)
+                ).all()
+                claimed_snapshot["recap_history"] = [
+                    {"role": role, "content": content[:1000]}
+                    for role, content in reversed(prior)
+                    if content
+                ]
         claimed_snapshot["source_sequence"] = int(source.sequence)
         live_scope = _scoped_turn_fields(source)
         if live_scope is not None:

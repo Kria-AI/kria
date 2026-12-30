@@ -146,6 +146,7 @@
     "SlidePostUITests/testTappingTextOnACreatedPostOpensEditTextWithKeyboard": "editor",
     "SlidePostUITests/testTiltZoomShowsOnlyWithItsCapabilityAndSurvivesSaveAndReset": "editor",
     "SlidePostUITests/testTypedLongLineWrapsInsideTheFrameAndShrinksToFewerRows": "editor",
+    "YearRecapUITests/testDeleteThenAddVideoFromPhotos": "editor",
     "YearRecapUITests/testDrawerToNativeRecapEditor": "editor",
     "YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat": "editor"
   },

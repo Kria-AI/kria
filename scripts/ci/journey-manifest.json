@@ -11,6 +11,7 @@
       ],
       "paths": [
         "src/apps/api/app/kria/recap_chat.py",
+        "src/apps/api/app/kria/recap_editor.py",
         "src/apps/api/app/kria/recap_events.py",
         "src/apps/ios/Kria/Core/RecapBuilder.swift",
         "src/apps/ios/Kria/Core/RecapCalendar.swift",

@@ -263,17 +263,87 @@ enum WorkspaceDestination: Equatable, Sendable {
     @Published var libraryProjects: [ProjectSummary] = []
     @Published var recapTarget: (thread: UUID, target: LocalRecapTarget)?
 
+    // Issued after the saved-recaps cover dismisses. The selected chat owns
+    // presentation, including when the user reopens the same project.
+    @Published var recapEditorRequest: UUID?
+    private var recapIndex = [UUID: RecapChatContext]()
+
+    func recapSummary(_ project: ProjectSummary) -> ProjectSummary {
+        guard let context = recapIndex[project.id] else { return project }
+        var result = project
+        if !result.hasNamedWorkspaceTitle {
+            result.title = String(localized: "Year recap") + " · " + String(context.year)
+        }
+        if context.draft != nil { result.status = .ready }
+        return result
+    }
+
     func bindRecap(_ target: LocalRecapTarget?, thread: UUID) throws {
         guard let owner = localOwner(), owner == projectsOwner, selectedProject?.id == thread else {
             throw RecapRequest.Problem.chat
         }
         try RecapStore(owner:owner).bindChat(thread,to:target)
+        recapIndex[thread] = target?.context
         recapTarget = target.map { (thread,$0) }
+    }
+
+    /// Reuse the conversation linked to this account and this exact draft.
+    /// A missing page in the project list doesn't mean the thread was deleted.
+    func connectRecap(_ target: LocalRecapTarget) async throws {
+        guard let owner = localOwner(), owner == projectsOwner, !isCreatingProject else {
+            throw RecapRequest.Problem.chat
+        }
+        let store = try RecapStore(owner: owner)
+        let previous = selectedProject?.id
+        if let draft = target.context.draft {
+            let links = recapIndex.filter { $0.value.draft == draft }
+            let ids = links.keys.sorted {
+                if $0 == $1 { return false }
+                if $0 == previous { return true }
+                if $1 == previous { return false }
+                return (links[$0]?.revision ?? 0) > (links[$1]?.revision ?? 0)
+            }
+            for id in ids where !deletedProjectIDs.contains(id) {
+                let existing: ProjectSummary
+                if let cached = projects.first(where: { $0.id == id }) {
+                    existing = cached
+                } else {
+                    do { existing = try await api.project(threadID: id).summary }
+                    catch APIError.requestFailed(status: 404, detail: _) { continue }
+                }
+                guard existing.id == id, existing.runtimeVersion == 2 else { continue }
+                try Task.checkCancellation()
+                guard owner == localOwner(), owner == projectsOwner, selectedProject?.id == previous,
+                      try store.chatTarget(id)?.context.draft == draft,
+                      try RecapChatContext(draft: store.read(draft)) == target.context,
+                      selectProject(existing) else { throw RecapRequest.Problem.stale }
+                try bindRecap(target, thread: id)
+                return
+            }
+        }
+        // An unlinked local draft gets its own conversation. Never attach it
+        // to a different chat that happened to become active during creation.
+        guard let token = beginCreation() else { throw RecapRequest.Problem.chat }
+        let created = await finishCreation(token)
+        guard let created, selectedProject?.id == created, selectedProject?.runtimeVersion == 2,
+              owner == localOwner(), owner == projectsOwner else {
+            if pendingNewChat?.id == token { cancelPendingNewChat() }
+            throw RecapRequest.Problem.chat
+        }
+        try Task.checkCancellation()
+        try bindRecap(target, thread: created)
+    }
+
+    private func hasLocalRecap(_ thread: UUID) -> Bool {
+        guard let owner = projectsOwner, owner == localOwner() else { return false }
+        do { return try RecapStore(owner: owner).chatTarget(thread) != nil }
+        catch { return true }
     }
 
     func restoreRecapTarget(_ thread: UUID) {
         guard let owner = localOwner(), owner == projectsOwner, selectedProject?.id == thread else { return }
         let target = try? RecapStore(owner:owner).chatTarget(thread)
+        recapIndex[thread] = target?.context
         recapTarget = target.map { (thread,$0) }
     }
     @Published var selectedProject: ProjectSummary?
@@ -357,6 +427,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         // known, rows of any other (a sign-out an earlier build left, or rows saved before chats had an owner) go.
         let owner = renderOwner()
         projectsOwner = owner
+        recapIndex = owner.flatMap { try? RecapStore(owner: $0).chatIndex() } ?? [:]
         self.cache = cache?.owned(by: owner)
         if owner != nil { try? self.cache?.removeOtherAccounts() }
         if let cache = self.cache, let cached = try? cache.projects(), !cached.isEmpty {
@@ -492,6 +563,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         let owner = localOwner()
         guard owner != projectsOwner else { return }
         projectsOwner = owner
+        recapIndex = owner.flatMap { try? RecapStore(owner: $0).chatIndex() } ?? [:]
         cache = cache?.owned(by: owner)
         collectionGeneration += 1
         projects = []
@@ -499,6 +571,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         projectsState = .idle
         selectedProject = nil
         recapTarget = nil
+        recapEditorRequest = nil
         destination = nil
         createdThreads = [:]
         chatsCreatedThisLaunch = []
@@ -681,13 +754,13 @@ enum WorkspaceDestination: Equatable, Sendable {
     /// Leaves the pending conversation (or its failure) for the chat that was open before.
     func cancelPendingNewChat() { pendingNewChat = nil }
 
-    private func finishCreation(_ token: UUID) async {
+    @discardableResult private func finishCreation(_ token: UUID) async -> UUID? {
         defer { isCreatingProject = false }
         let owner = projectsOwner
         do {
             let thread = try await api.createThread(message: nil)
             // Made for an account that has since signed out: never listed (or saved) as the new account's.
-            guard owner == projectsOwner else { return }
+            guard owner == projectsOwner else { return nil }
             let project = thread.summary
             collectionGeneration += 1
             projects.insert(project, at: 0)
@@ -700,28 +773,30 @@ enum WorkspaceDestination: Equatable, Sendable {
             // choice: the new chat is then cleaned up (unless it holds their text) instead of pulling them back.
             guard pendingNewChat?.id == token else {
                 Task { await discardIfAbandoned(project.id) }
-                return
+                return nil
             }
             createdThreads[project.id] = thread
             chatsCreatedThisLaunch.insert(project.id)
             pendingNewChat = nil
             selectedProject = project
             destination = .chat(project.id)
+            return project.id
         } catch {
             let left = abandonedNewChatDrafts.removeValue(forKey: token)
             guard pendingNewChat?.id == token else {
                 if let left, !left.isEmpty { unsentNewChatDraft = left }
-                return
+                return nil
             }
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-ui-testing-chat") {
                 let project = ProjectSummary(id: TalkBench.fixedProjectID ?? UUID(), title: "Untitled project", status: .draft, updatedAt: .now, posterURL: nil)
                 projects.insert(project, at: 0); pendingNewChat = nil; selectedProject = project; destination = .chat(project.id); projectsState = .loaded
-                return
+                return nil
             }
             #endif
             errorMessage = error.localizedDescription
             pendingNewChat?.failure = error.localizedDescription
+            return nil
         }
     }
     func takeCreatedThread(_ id: UUID) -> CreationThread? { createdThreads.removeValue(forKey: id) }
@@ -837,6 +912,10 @@ enum WorkspaceDestination: Equatable, Sendable {
             }
             throw error
         }
+        if recapIndex.removeValue(forKey: project.id) != nil, let owner = projectsOwner {
+            try? RecapStore(owner: owner).bindChat(project.id, to: nil)
+            if recapTarget?.thread == project.id { recapTarget = nil }
+        }
         deletedProjectIDs.insert(project.id)
         NotificationCenter.default.post(name: .kriaProjectDeleted, object: project.id)
         collectionGeneration += 1
@@ -856,7 +935,8 @@ enum WorkspaceDestination: Equatable, Sendable {
     /// Silently deletes a chat the user walked away from without sending anything, staging media,
     /// or leaving unsent text. Any doubt (fetch failure, conflict, still uploading) keeps the chat.
     func discardIfAbandoned(_ id: UUID) async {
-        guard chatDrafts.submission(for: id) == nil else { return }
+        // A local recap can be created without a single remote user turn.
+        guard chatDrafts.submission(for: id) == nil, !hasLocalRecap(id) else { return }
         guard !deletedProjectIDs.contains(id), !reapingChatIDs.contains(id), !chatKeepers.contains(id),
               let project = projects.first(where: { $0.id == id }), project.status == .draft else { return }
         reapingChatIDs.insert(id)
@@ -871,6 +951,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         // The user may have come back and typed while the thread was loading.
         guard chatDrafts.submission(for: id) == nil,
               chatDrafts.draft(for: id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !hasLocalRecap(id) else { return }
         try? await deleteProject(thread.summary)
         chatDrafts.setDraft("", for: id)
     }
