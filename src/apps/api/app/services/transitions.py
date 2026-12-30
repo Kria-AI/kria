@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import uuid
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -82,6 +83,7 @@ _DURATIONS = (2.0, 1.5, 1.0, 3.0)
 _BALANCES = (0.5, 0.25, 0.75)
 _SHOWN_OPTIONS = 5
 _RANKED_SHORT_SIDE = 180
+_DOWNLOADS = 6
 _NEIGHBOUR_S = 0.1
 
 
@@ -226,7 +228,25 @@ class _Studio:
 
     def __init__(self, files: dict[str, _File], folder: Path, language: str | None) -> None:
         self.files, self.folder, self.language = files, folder, language
-        self._local: dict[str, Path] = {}
+        self._local: dict[str, Path | Exception] = {}
+
+    def fetch(self, media_ids: Iterable[str]) -> None:
+        """Downloads side by side what is not here yet. A file that fails is told by `read`."""
+        missing = [name for name in dict.fromkeys(media_ids) if name not in self._local]
+        targets = [self.folder / f"source-{len(self._local) + n}" for n in range(len(missing))]
+
+        def one(media_id: str, local: Path) -> Path | Exception:
+            file = self.files[media_id]
+            try:
+                storage.download_generation_to_file(
+                    file.path, str(local), generation=file.generation
+                )
+            except Exception as exc:  # noqa: BLE001 - `read` raises it for this file alone
+                return exc
+            return local
+
+        with ThreadPoolExecutor(max_workers=_DOWNLOADS) as pool:
+            self._local.update(zip(missing, pool.map(one, missing, targets), strict=True))
 
     def draw(self, wanted: list[tuple[Anchor, float]], short_side: int) -> list[Any]:
         """The canvas at each anchor, ``shift`` seconds of footage away from it."""
@@ -234,25 +254,23 @@ class _Studio:
         for index, (anchor, _) in enumerate(wanted):
             boundary_pictures_supported(anchor, self.language)
             by_media.setdefault(anchor.media_id, []).append(index)
+        self.fetch(by_media)
         drawn: list[Any] = [None] * len(wanted)
         for media_id, indexes in by_media.items():
             seconds = [max(0.0, wanted[i][0].source_s + wanted[i][1]) for i in indexes]
-            for index, frame in zip(indexes, self._read(media_id, seconds), strict=True):
+            for index, frame in zip(indexes, self.read(media_id, seconds), strict=True):
                 look = json.loads(wanted[index][0].look)
                 size = boundary_pictures.size_for(look["canvas"], short_side)
                 drawn[index] = boundary_pictures.draw(frame, look, size)
         return drawn
 
-    def _read(self, media_id: str, seconds: list[float]) -> list[Any]:
-        file = self.files[media_id]
+    def read(self, media_id: str, seconds: list[float]) -> list[Any]:
+        """The upright frames of a clip, or a photo once for each of ``seconds``."""
+        self.fetch([media_id])
+        file, local = self.files[media_id], self._local[media_id]
         try:
-            if media_id not in self._local:
-                local = self.folder / f"source-{len(self._local)}"
-                storage.download_generation_to_file(
-                    file.path, str(local), generation=file.generation
-                )
-                self._local[media_id] = local
-            local = self._local[media_id]
+            if isinstance(local, Exception):
+                raise local
             if file.photo:
                 return [boundary_pictures.read_photo(local)] * len(seconds)
             frames = boundary_pictures.read_frames(local, seconds)

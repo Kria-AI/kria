@@ -9,19 +9,25 @@ from __future__ import annotations
 import asyncio
 import copy
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from app.config import settings
 from app.database import sync_session
-from app.models import CreationThread, CreatorAgentSession, Job, User
+from app.models import CreationThread, CreatorAgentSession, Job, PlanItemAsset, User
+from app.pipeline import boundary_pictures
 from app.services import visual_asks
 from app.services.generated_media_consent import (
     FOOTAGE_CONSENT_VERSION,
     GENERATED_MEDIA_CONSENT_VERSION,
 )
+from app.services.phone_sources import PHONE_SOURCES_FIELD, PHONE_VISUALS_FIELD
+from tests.fixtures import transition_clips as drawn
 from tests.kria import cutaway_chat_chain as chain
 from tests.kria import effect_group_chain as phone
 from tests.kria import scene_chat_chain as sc
@@ -378,7 +384,7 @@ def test_10_a_picture_she_placed_there_is_not_hidden(world, chat, monkeypatch):
 
 @pytest.mark.parametrize(
     "change, says",
-    [({"playback_rate": 2.0}, "can't change this clip"), ({"media_kind": "image"}, "not photos")],
+    [({"playback_rate": 2.0}, "can't change this clip"), ({"tilt": {"rotation_deg": 4}}, "tilt")],
 )
 def test_11_a_clip_that_cannot_be_changed_is_said_in_the_reply(
     world, chat, monkeypatch, change, says
@@ -437,3 +443,79 @@ def test_14_a_failed_clip_can_be_made_again(world, chat):
     ok(tap(world, ask_id))
     assert finish(world, ask_id)["state"] == "placed"
     assert len(world.fake.submits) == 2
+
+
+def with_photo(world: Any, content: bytes, at: int = 1) -> str:
+    """The Montage again, with a photo from Visuals as the clip number ``at``. Its id."""
+    pin(world, photos=(at,))
+    with sync_session() as db:
+        [kept] = db.get(Job, world.edit.job_id).assembly_plan[PHONE_VISUALS_FIELD]
+        db.add(
+            PlanItemAsset(
+                id=uuid.UUID(kept["media_id"]),
+                plan_item_id=world.edit.item_id,
+                user_id=world.edit.user_id,
+                kind="image",
+                status="ready",
+                media_status="ready",
+                gcs_path=kept["gcs_path"],
+                gcs_generation=kept["generation"],
+                content_hash=kept["sha256"],
+            )
+        )
+        db.commit()
+    world.photos[kept["gcs_path"]] = content
+    return kept["media_id"]
+
+
+def sent_frames(world: Any, tmp_path: Path) -> list[Any]:
+    """The first and a late frame of the piece of footage the model got."""
+    piece = tmp_path / "piece.mp4"
+    [upload] = [r.content for r in world.fake.requests if r.method == "PUT"]
+    piece.write_bytes(upload)
+    return boundary_pictures.read_frames(piece, [0, 3.9])
+
+
+def test_16_an_iphone_photo_is_sent_as_a_still_shot_and_changed(world, chat, tmp_path):
+    photo = with_photo(world, drawn.heic("lamp"))
+    ask_id = made(world, chat)
+    [sent] = world.fake.submits
+    assert sent["model"] == "alibaba/happy-wan/edit-video"
+    seen = sent_frames(world, tmp_path)
+    height, width = seen[0].shape[:2]
+    lamp = Image.fromarray(drawn.scene("lamp", drawn.PORTRAIT)).resize((width, height))
+    lamp = np.asarray(lamp).astype(int)
+    assert (width, height) == (720, 1280)
+    assert all(np.abs(frame.astype(int) - lamp).mean() < 6 for frame in seen)
+    result = save(world)
+    [clip] = [c for c in generated(result) if photo not in c.source_asset_id]
+    assert clip.timeline_start == 4.0
+    assert clip.source_duration == 4.0
+    ok(call(world, ask_id, method="DELETE"))
+    assert [c.timeline_start for c in clips(save(world))] == [0.0, 4.0, 8.0]
+
+
+def test_16_a_photo_that_does_not_open_is_told_and_buys_nothing(world, chat):
+    with_photo(world, b"not a picture")
+    [ask_id] = asked(world, chat, SNOW)
+    assert refused(tap(world, ask_id)) == "ask_clip_unusable"
+    assert world.fake.submits == [] and world.operations() == []
+
+
+def test_17_a_square_clip_is_sent_without_the_black_bars_of_its_copy(world, chat, tmp_path):
+    """The phone's analysis copy fits a square clip between two black bars."""
+    copied = np.zeros((480, 272, 3), np.uint8)
+    copied[104:376] = drawn.scene("lamp", (272, 272))
+    world.proxy = drawn.encode([copied] * 300, 30)
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id, with_for_update=True)
+        plan = copy.deepcopy(job.assembly_plan)
+        for row in plan[PHONE_SOURCES_FIELD]:
+            row["original"].update(width=1080, height=1080, orientation_degrees=0)
+        job.assembly_plan = plan
+        db.commit()
+    made(world, chat)
+    first = sent_frames(world, tmp_path)[0]
+    # The clip's own ground at the top, its floor at the bottom.
+    assert np.abs(first[8:40].mean(axis=(0, 1)) - (60, 40, 70)).max() < 12
+    assert np.abs(first[-40:-8].mean(axis=(0, 1)) - (30, 20, 35)).max() < 12

@@ -21,6 +21,8 @@ Failure list, written before the routes. Each number is a test here.
 13. The video holds an iPhone photo (HEIC) and Kria says it does not have the clip.
 14. One file that cannot be opened takes the ideas of every other cut with it, is told as a clip
     that is not there, or makes the whole video be looked at (and paid) again.
+15. Preparing the pictures of a long video takes so long that the app gives up: a photo is opened
+    twice, the files are fetched one by one.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ from app.agents._runtime import TransientError
 from app.config import settings
 from app.database import sync_session
 from app.models import CreationThread, Job, PlanItemAsset
+from app.pipeline import boundary_pictures
 from app.services import transition_ideas
 from app.services.phone_sources import PHONE_VISUALS_FIELD
 from tests.fixtures import transition_clips as clips
@@ -338,10 +341,12 @@ def test_12_the_short_shots_of_a_fast_recap_can_hold_an_idea(world):
     assert take["can_choose"], take
 
 
-def with_photo(world: Any, content: bytes, *, at: int = 1, clips_in_all: int = 4) -> None:
+def with_photo(
+    world: Any, content: bytes, *, at: int = 1, clips_in_all: int = 4, **options: Any
+) -> None:
     """The Montage again, with a photo from Visuals as the clip number ``at``."""
     world.kinds = ("sun", "lamp", "fence", "grass")
-    pin(world, durations=(4.0,) * clips_in_all, photos=(at,))
+    pin(world, **{"durations": (4.0,) * clips_in_all, "photos": (at,), **options})
     with sync_session() as db:
         [kept] = db.get(Job, world.edit.job_id).assembly_plan[PHONE_VISUALS_FIELD]
         db.add(
@@ -410,3 +415,28 @@ def test_14_a_file_that_is_gone_is_still_told_as_gone(world, monkeypatch):
 
     monkeypatch.setattr(storage, "download_generation_to_file", gone)
     assert refused(world, "POST", "/ideas", {"cut": pair(world, 0)}) == (409, "source_missing")
+
+
+def test_15_a_long_video_opens_each_file_once(world, monkeypatch):
+    """LASK vlog, 30 December: seven iPhone photos were opened twice each at full size, and
+    preparing the pictures took about 30 seconds."""
+    with_photo(
+        world,
+        clips.heic("lamp"),
+        durations=(2.0,) * 8,
+        clip_of=(0, 1, 2, 3) * 2,
+        source_starts=(1.0,) * 4 + (5.0,) * 4,
+    )
+    opened, fetched = [], []
+    read, fetch = boundary_pictures.read_photo, storage.download_generation_to_file
+    monkeypatch.setattr(
+        boundary_pictures, "read_photo", lambda path: opened.append(path) or read(path)
+    )
+    monkeypatch.setattr(
+        storage,
+        "download_generation_to_file",
+        lambda path, *args, **kw: fetched.append(path) or fetch(path, *args, **kw),
+    )
+    assert ideas(world)["ideas"]
+    assert len(world.looker.calls[-1]["ids"]) == 6
+    assert len(opened) == 1 and len(fetched) == len(set(fetched)) == 4

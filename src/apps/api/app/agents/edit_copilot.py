@@ -237,7 +237,9 @@ log = structlog.get_logger()
 # clip of a Montage (PICTURE CHANGES WITH AI, prompts/edit_copilot_ops/visual_ask.txt, and ASKED
 # PICTURE CHANGES), printed only where the snapshot offers the `visual_ask` family, so every other
 # prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-29-v158"
+# v159: PICTURE CHANGES WITH AI takes photos too (prompts/edit_copilot_ops/visual_ask.txt), printed
+# only where the snapshot offers the `visual_ask` family, so every other prompt is byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-30-v159"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
