@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.12.0] - 2026-12-30
+
+### Changed
+- feat(visual asks): Kria checks a finished clip before the creator sees it, and makes a bad one once more (KRI-1830) (#2996) <!-- release-pr: 2996 -->
+
 ## [0.93.11.0] - 2026-12-30
 
 ### Changed
