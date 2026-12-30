@@ -356,6 +356,72 @@ def unsettled_words(
     return tuple(dict.fromkeys(name for name in names if name))
 
 
+def _resolved_skips(
+    strategy: Mapping[str, Any] | None, brief: CreativeBrief | None
+) -> list[tuple[Mapping[str, Any], str | None]]:
+    """Each resolved ``exclude`` row of ``strategy``, with the id of the live ``select`` ask it
+    carries out: the one it declares, else the only one that holds its words. None: not known."""
+    if not isinstance(strategy, Mapping):
+        return []
+    live = brief.live() if brief is not None else []
+    texts = {req.id: _text_key(req.text()) for req in live if req.kind == "select"}
+    skips: list[tuple[Mapping[str, Any], str | None]] = []
+    for row in strategy.get("resolved_clip_intents") or []:
+        if (
+            not isinstance(row, Mapping)
+            or row.get("op") != "exclude"
+            or row.get("status", "resolved") != "resolved"
+        ):
+            continue
+        declared = row.get("requirement_id")
+        linked = declared if isinstance(declared, str) and declared in texts else None
+        if linked is None:
+            attribute = _text_key(row.get("attribute"))
+            found = [rid for rid, text in texts.items() if attribute and attribute in text]
+            linked = found[0] if len(found) == 1 else None
+        skips.append((row, linked))
+    return skips
+
+
+def skipped_clip_ids(
+    strategy: Mapping[str, Any] | None, brief: CreativeBrief | None
+) -> tuple[str, ...]:
+    """KRI-1977: the clips the creator's own skips name, for a live "use all these clips" ask.
+
+    Prod chat "Deneme Video Montajı" (2026-12-30): "Hayvanların olduğu videoyu kullanma" left the
+    one video out, and the first message's "use these videos and photos" then held the plan over
+    "Left out 1 of your 5 clips". A clip the creator asked to leave out is not a clip Kria left out.
+
+    A skip counts whoever matched it (a tap or the resolver): it is the skip ``clip_scope`` applies.
+    One whose ask is older than a "use all these clips" said in a later message does not: that one
+    may take it back, so it is still asked about. A skip with no known ask counts.
+    """
+    from app.kria.brief import is_select_all_requirement  # noqa: PLC0415 - brief imports this
+
+    live = brief.live() if brief is not None else []
+    said = {req.id: (place, req.source_turn_id) for place, req in enumerate(live)}
+    everything = [said[req.id] for req in live if is_select_all_requirement(req)]
+
+    def maybe_taken_back(ask: str | None) -> bool:
+        if ask is None:
+            return False
+        place, turn = said[ask]
+        return any(
+            later > place and (turn is None or turn != other_turn)
+            for later, other_turn in everything
+        )
+
+    return tuple(
+        dict.fromkeys(
+            str(assignment["media_id"])
+            for row, ask in _resolved_skips(strategy, brief)
+            if not maybe_taken_back(ask)
+            for assignment in _assigned(row)
+            if assignment.get("media_id")
+        )
+    )
+
+
 def exclusion_facts(
     strategy: Mapping[str, Any] | None, brief: CreativeBrief | None
 ) -> tuple[ExclusionFact, ...]:
@@ -364,27 +430,9 @@ def exclusion_facts(
     ``strategy`` is the pinned creator strategy (``resolved_clip_intents`` as stored).
     Shared by the render worker (plan-time receipts) and the finished-video review.
     """
-    if not isinstance(strategy, Mapping) or brief is None:
-        return ()
-    rows = [
-        row
-        for row in strategy.get("resolved_clip_intents") or []
-        if isinstance(row, Mapping)
-        and row.get("op") == "exclude"
-        and row.get("status", "resolved") == "resolved"
-    ]
-    if not rows:
-        return ()
-    texts = {req.id: _text_key(req.text()) for req in brief.live() if req.kind == "select"}
     media: dict[str, list[str]] = {}
     complete: dict[str, bool] = {}
-    for row in rows:
-        declared = row.get("requirement_id")
-        linked = declared if isinstance(declared, str) and declared in texts else None
-        if linked is None:
-            attribute = _text_key(row.get("attribute"))
-            found = [rid for rid, text in texts.items() if attribute and attribute in text]
-            linked = found[0] if len(found) == 1 else None
+    for row, linked in _resolved_skips(strategy, brief):
         if linked is None:
             continue
         assigned = _assigned(row)
@@ -459,6 +507,7 @@ __all__ = [
     "no_photos_sentences",
     "only_video_ask",
     "selection_author",
+    "skipped_clip_ids",
     "skips_settled_by_videos_only",
     "states_photo_choice",
     "unsettled_words",

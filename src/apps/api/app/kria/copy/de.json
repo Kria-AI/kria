@@ -689,6 +689,7 @@
     "I left out clips {join_unseen}: I can't tell what they show. Tell me and I'll add them.": "Die Clips {join_unseen} habe ich weggelassen: Ich erkenne nicht, was sie zeigen. Sag es mir, dann ergänze ich sie.",
     "I left out clips {numbers} because they are too short to use.": "Ich habe die Clips {numbers} weggelassen, weil sie zu kurz sind, um sie zu verwenden.",
     "I left out clips {which}.": "Ich habe die Clips {which} weggelassen.",
+    "I left out {count} of your {total} clips, as you asked. The rest are all in.": "{count} von deinen {total} Clips weggelassen, wie du es wolltest. Alle anderen sind dabei.",
     "I left out on-screen text that wasn't in your words.": "Ich habe Text auf dem Bildschirm weggelassen, der nicht in deinen Worten vorkam.",
     "I left out the word I couldn't make out": "Ich habe das Wort weggelassen, das ich nicht verstanden habe",
     "I left out {omitted} based on your clip answer.": "Ich habe {omitted} wegen deiner Clip-Antwort weggelassen.",
