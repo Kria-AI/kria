@@ -377,3 +377,16 @@ Record the screen.
 Testing uses the iPhone 17 simulator running iOS 26.5. Physical device and TestFlight checks remain separate.
 
 The guarded simulator run of `KriaTests/NativeEditorPreviewSwapPictureTests` passed all 68 cases in 143.4 seconds. The local result bundle is `.dev/integration/preview.xcresult`. The initial failing control is in `.dev/integration/red.xcresult`.
+
+### Follow-up on exact stills and test isolation
+
+[The first revised stress job](https://github.com/Kria-AI/kria/actions/runs/52782219733) reached the 75-minute job limit with 362 of 370 executions recorded. Sixteen executions failed, including missed presentation, unexpected audio, and five setup failures with a visible red still and a ready player. The ordinary [CI run](https://github.com/Kria-AI/kria/actions/runs/52782189074) had passed on the same revision. The timeout and the failed executions both count against that revision.
+
+Two new controls failed on the original revision and then passed twice each on the local simulator.
+
+- `testAnInitialExactStillIsVisibleWhileTheVideoLayerIsEmpty` showed a red exact picture but the session said it was still preparing. The first player has no outgoing swap ticket. Admit its exact paused image only for the current seek, player item and composition, when the item is ready. For playback without a seek completion, use the player clock to detect overshooting the target. A future frame can be decoded further ahead than that clock.
+- `testClosingWhileASeekIsHeldReleasesThePendingSeek` showed the simulated seek queue retained its own gate and the test player after teardown. Drop unexecuted callbacks on teardown and detach the closed canvas's player item. The first-video VoiceOver case also failed in isolation with an empty accessibility tree. It now enables and restores the same accessibility automation as the other VoiceOver checks and passed twice on its own.
+
+The hosted repeat set is divided by previous measured duration so each job fits the time limit. Both groups retain ten attempts per case and include the new controls. No assertion or required check has been removed.
+
+The revised guarded simulator run of `KriaTests/NativeEditorPreviewSwapPictureTests` passed all 70 cases in 142.9 seconds. The local result bundle is `.dev/integration/preview2.xcresult`. The new failing controls are in `.dev/integration/redStill.xcresult`.

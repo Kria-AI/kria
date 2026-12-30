@@ -2332,7 +2332,9 @@ enum EditorOpenIntent { case warm, open }
         guard playbackHandoffInFlight, let target = playbackSeekTarget else { return false }
         guard !playbackSeekLanded else { return second < target - 0.05 }
         let shown = player?.currentTime().seconds ?? second
-        return min(second, shown) < target - 0.05 || max(second, shown) > target + 0.5
+        // Decode-ahead can exceed half a second. Only the playback clock can tell us
+        // that the player is still beyond a backwards seek, not its queued future frames.
+        return !shown.isFinite || min(second, shown) < target - 0.05 || shown > target + 0.5
     }
     private func playedFrameWasDrawn() {
         playedFrameDrawn = true
@@ -2534,6 +2536,17 @@ enum EditorOpenIntent { case warm, open }
         if isStill { pending.isStill = true; pending.layerReady = true; pending.settled = true } // The published image is itself the ready presentation.
         awaitedPreviewFrame = pending
         admitAwaitedFrameIfShown()
+    }
+    /// The first player has no outgoing item and therefore no swap ticket. An exact
+    /// paused picture can be on screen before its player layer has any video to show.
+    private func admitInitialStillIfShown() {
+        guard !isPlaying, let player, player.rate == 0, awaitedPreviewFrame == nil,
+              retainedPreview == nil, heldPicture == nil, !previewShowsCurrentEdit,
+              previewWork.awaitingFrame, scrubPreviewFrame != nil, scrubExactShown,
+              shownSeek.map({ $0 == (seekNumber, currentPreviewWork) }) == true,
+              scrubFramePlayerItem === player.currentItem,
+              scrubFrameComposition === player.currentItem?.videoComposition else { return }
+        admitPreviewFrame(player: player, ticket: currentPreviewWork)
     }
     private func admitAwaitedFrameIfShown() {
         guard let pending = awaitedPreviewFrame, pending.frameProduced, pending.layerReady,
@@ -7404,6 +7417,7 @@ enum EditorOpenIntent { case warm, open }
                         self.previewInstrumentation.record(MetricEvent(name: .seekLatency, value: elapsed))
                     }
                     self.acceptAwaitedFrame(frameTicket, item: item, composition: composition, isStill: true)
+                    self.admitInitialStillIfShown()
                     self.prepareInteractionLayers()
                 } catch {
                     guard !Task.isCancelled, let self, self.scrubFrameGeneration == generation else { return }
@@ -15265,6 +15279,7 @@ enum EditorOpenIntent { case warm, open }
     /// render after its failure was surfaced, the "couldn't be loaded" message goes with it (KRI-587).
     private func playerItemBecameReady() {
         admitAwaitedFrameIfShown()  // its still can land before the item is ready to play
+        admitInitialStillIfShown()
         armRetainedPreviewTimeout()
         finishedRenderRetryCount = 0
         guard finishedRenderFailed else { return }

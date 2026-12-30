@@ -484,6 +484,40 @@ import XCTest
         XCTAssertTrue(session.previewShowsCurrentEdit)
     }
 
+    /// An unfinished simulated seek must not keep its entire player and decoder alive in the next test.
+    func testClosingWhileASeekIsHeldReleasesThePendingSeek() async throws {
+        let canvas = try await openCanvas(pausedAt: 1)
+        defer { canvas.close() }
+        weak var pending: SlowSeeks?
+        do {
+            let seeks = try SlowSeeks(by: .milliseconds(0))
+            defer { seeks.end() }
+            pending = seeks
+            seeks.holds = true
+            canvas.session.togglePlayback()
+            XCTAssertFalse(seeks.held.isEmpty)
+        }
+        XCTAssertNil(pending, "The simulated delay still owns the player")
+    }
+
+    /// The exact scrub picture is present before the layer has any video to report.
+    func testAnInitialExactStillIsVisibleWhileTheVideoLayerIsEmpty() async throws {
+        Canvas.stills = Stills()
+        let canvas = Canvas(session: NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
+                                                         operations: LocalEditorOperations(), previewFrameRenderer: Canvas.stills.render))
+        defer { canvas.close() }
+        let layers = try LateLayers()
+        defer { layers.end() }
+        let file = try await Self.take()
+        let session = canvas.session
+        await session.prepareFixtureSourcePreview(url: file)
+        session.seek(to: 1)
+        let shown = await until { session.player?.currentItem?.status == .readyToPlay && canvas.picture() == .red }
+        XCTAssertTrue(shown)
+        XCTAssertTrue(session.previewShowsLastSeek)
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+    }
+
     /// The compositor draws ahead of what the canvas shows. While the seek is on its way that is the second to come, drawn over
     /// a video that still shows second 0: seen on a GitHub Mac in 19 of 30.
     func testAFrameDrawnAheadOfALateSeekDoesNotUncoverSecondZero() async throws {
@@ -1298,6 +1332,8 @@ import XCTest
     }
 
     func testPlayOnAFirstVideoWhoseLayerNeverHasAPictureSaysSo() async throws {
+        let restoreAutomation = try ChatMessageCopyTests.enableAccessibilityAutomation()
+        defer { restoreAutomation() }
         let canvas = Canvas(session: NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
                                                          operations: LocalEditorOperations(), previewFrameRenderer: Canvas.stills.render))
         defer { canvas.close() }
@@ -2181,6 +2217,9 @@ private nonisolated final class MuteOrders: @unchecked Sendable {
     func end() {
         guard Self.current === self else { return }
         Self.current = nil
+        // The delayed callbacks retain both this gate and their AVPlayer until released.
+        // Teardown must also drop seeks which the test intentionally never delivered.
+        held.removeAll()
         try? Self.exchange()
     }
     private static func exchange() throws {
@@ -2246,6 +2285,8 @@ private extension AVPlayer {
         session.endPreviewPresentation()
         window.isHidden = true
         window.rootViewController = nil
+        // Release the decoder now even if SwiftUI keeps this window around for a run-loop turn.
+        session.player?.replaceCurrentItem(with: nil)
     }
 
     /// Every picture that follows a different one, from now until `done` says so (`limit` at most) and `extra` after that:
