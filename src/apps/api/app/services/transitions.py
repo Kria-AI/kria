@@ -166,8 +166,8 @@ class _File:
     photo: bool
     proxy_of: tuple[int, int] | None = None
     """The upright size of the clip on her phone, when this is only its small analysis copy."""
-    preview: tuple[str, str] | None = None
-    """A photo's small upright JPEG and its generation. Good for looking, not for a paid frame."""
+    preview: str | None = None
+    """The path of a photo's small upright JPEG. Good for looking, not for a paid frame."""
 
 
 def _files(db: Session, edit: _Edit, anchors: Iterable[Anchor]) -> dict[str, _File]:
@@ -220,14 +220,13 @@ def _file(db: Session, item: PlanItem, plan: Mapping[str, Any], media_id: str) -
     return _File(asset.gcs_path, generation, asset.content_hash, photo, preview=small)
 
 
-def _preview(
-    asset: PlanItemAsset | None, path: str, generation: str | None
-) -> tuple[str, str] | None:
-    """What `pool_asset_preview` made of these very bytes."""
+def _preview(asset: PlanItemAsset | None, path: str, generation: str | None) -> str | None:
+    """What `pool_asset_preview` made of these very bytes. The preview's own generation is not
+    asked for: preparing a photo again writes the same picture anew, and the row can keep the
+    number of the first one."""
     if asset is None or (asset.gcs_path, str(asset.gcs_generation)) != (path, generation):
         return None
-    made = asset.preview_gcs_path, asset.preview_gcs_generation
-    return made if all(made) else None
+    return asset.preview_gcs_path or None
 
 
 def _footage(bound: PhoneSourceBinding) -> _File:
@@ -267,12 +266,17 @@ class _Studio:
         def one(media_id: str, local: Path) -> Path | Exception:
             file = self.files[media_id]
             if self.looking and file.preview:
-                path, generation = file.preview
                 try:
-                    storage.download_generation_to_file(path, str(local), generation=generation)
+                    storage.download_to_file(file.preview, str(local))
+                    boundary_pictures.read_photo(local)
                     return local
-                except Exception:  # noqa: BLE001 - the photo itself still does
-                    log.warning("transition.preview_unavailable", media_id=media_id, exc_info=True)
+                except Exception as exc:  # noqa: BLE001 - the photo itself still does
+                    # One short line: a traceback for each photo took seconds of the processor.
+                    log.warning(
+                        "transition.preview_unavailable",
+                        media_id=media_id,
+                        error=type(exc).__name__,
+                    )
             try:
                 storage.download_generation_to_file(
                     file.path, str(local), generation=file.generation

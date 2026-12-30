@@ -352,7 +352,7 @@ async def test_one_call_with_provenance_and_a_settled_ledger_row(
 
     assert len(provider.calls) == 1
     (message,) = provider.calls[0]["input"]
-    request_blob = json.dumps(provider.calls[0])
+    request_blob = json.dumps(provider.calls[0], default=str)
     assert "generativelanguage" not in request_blob and "files/" not in request_blob
     sent = [
         hashlib.sha256(

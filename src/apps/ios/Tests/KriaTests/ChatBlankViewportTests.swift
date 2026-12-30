@@ -20,6 +20,9 @@ import XCTest
 ///     silent; or reports the paper where it belongs, or a brush of a few points over the last row.
 /// 12. It stays silent on a chat that has its rows but is still hidden (the rows are laid out, so they count as on
 ///     screen, and nobody sees them), or a hidden stretch never ends for it once the chat shows.
+/// 13. It keeps watching a chat that was closed (a row or the paper reports once more after the transcript went), or no
+///     longer watches one that comes back as blank as it went.
+/// 14. It reports a chat that UIKit has painted in the meantime (`paintsNothing` was one unlucky look).
 final class ChatBlankViewportTests: XCTestCase {
     private let past = ChatBlankViewportWatch.threshold
     private let glance = Duration.milliseconds(120)
@@ -42,6 +45,28 @@ final class ChatBlankViewportTests: XCTestCase {
         let (watch, arm) = blankWatch()
         XCTAssertTrue(watch.looksBlank)
         XCTAssertTrue(watch.shouldReport(arm: arm, elapsed: past))
+    }
+
+    func testAClosedChatIsWatchedAgainOnlyWhenItIsBack() {
+        let (watch, arm) = blankWatch()
+        watch.stop()
+        XCTAssertFalse(watch.shouldReport(arm: arm, elapsed: past), "closed: nobody sees it")
+        XCTAssertNil(watch.update { $0.coveredHeight = 200 }, "the paper going away last does not start a timer")
+        XCTAssertNil(watch.update { $0.coveredHeight = 0 })
+        watch.start()
+        XCTAssertNotNil(watch.update { _ in }, "it came back as blank as it went")
+        XCTAssertNil(watch.update { _ in }, "and is watched once")
+    }
+
+    @MainActor func testUIKitIsAskedBeforeTheReport() async throws {
+        let watch = ChatBlankViewportWatch()
+        _ = watch.update { $0.isLoaded = true; $0.rowCount = 7; $0.contentHeight = 900; $0.visibleRows = 3 }
+        let arm = try XCTUnwrap(watch.update { $0.paintsNothing = true }, "a row that only counts as on screen is a blank chat")
+        var reports = 0
+        watch.startTimer(arm: arm) { reports += 1 } paints: { _ = watch.update { $0.paintsNothing = false }; return true }
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(reports, 0, "painted by then")
+        XCTAssertFalse(watch.looksBlank)
     }
 
     func testAGlanceWithNoRowIsNotReported() {

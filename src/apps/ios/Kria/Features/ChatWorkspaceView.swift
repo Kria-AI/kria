@@ -1762,6 +1762,14 @@ private struct CreationWorkspaceView: View {
         return (rows[..<start], rows[start...])
     }
 
+    /// How many rows the chat has to show, for the watch over a white one. A chat with a recap attached does not draw its
+    /// live stage card (`timelineRow`), and in a new one that card is the only row: it is empty, not white.
+    private func rowsToShow(_ rows: (history: ArraySlice<ChatTimelineRow>, latest: ArraySlice<ChatTimelineRow>)) -> Int {
+        let all = rows.history + rows.latest
+        guard recapContext != nil else { return all.count }
+        return all.filter { if case .stage(nil) = $0.entry.content { false } else { true } }.count
+    }
+
     /// `echoes` walks the whole timeline: read it once per redraw, not once per row.
     @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>, echoes: Set<String>) -> some View {
         // A row gets here only by leaving the newest rows, so a sent message never rises out of the composer again.
@@ -1781,12 +1789,12 @@ private struct CreationWorkspaceView: View {
     @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, echoes: Set<String>, entersWithMotion: Bool) -> some View {
         if row.isFile {
             if isAudioFileRow(row) {
-                audioFileRow(row)
+                audioFileRow(row).chatRowPlace(row.id)
             } else if isFootageStripLead(row) {
-                mediaStrip(startingAt: row)
+                mediaStrip(startingAt: row).chatRowPlace(row.id)
             }
         } else if case .message(let message) = row.entry.content {
-            messageBlock(message, rowID: row.entry.id, thoughts: row.entry.thoughts, echoes: echoes, entersWithMotion: entersWithMotion)
+            messageBlock(message, rowID: row.entry.id, in: row.id, thoughts: row.entry.thoughts, echoes: echoes, entersWithMotion: entersWithMotion)
         } else {
             timelineRow(row.entry, echoes: echoes)
         }
@@ -1923,10 +1931,12 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    @ViewBuilder private func messageBlock(_ message: ChatTranscriptMessage, rowID: String, thoughts: [KriaThoughtSummary] = [],
+    /// `row` is the timeline row it is drawn in.
+    @ViewBuilder private func messageBlock(_ message: ChatTranscriptMessage, rowID: String, in row: String, thoughts: [KriaThoughtSummary] = [],
                                            echoes: Set<String>, entersWithMotion: Bool = false) -> some View {
         if !echoes.contains(message.id) {
             ChatBubbleContent { messageRow(message) }
+                .chatRowPlace(row)
                 .id(rowID)
                 .transition(entersWithMotion ? Self.rowTransition(for: message, reduceMotion: reduceMotion) : .identity)
         }
@@ -1942,7 +1952,7 @@ private struct CreationWorkspaceView: View {
             SavedTextPreferenceUndo(operationID: operationID, api: model.api)
         }
         if !thoughts.isEmpty {
-            ThoughtSummaryDisclosure(summaries: thoughts).id("thought-\(rowID)")
+            ThoughtSummaryDisclosure(summaries: thoughts, row: row).id("thought-\(rowID)")
         }
     }
 
@@ -2040,16 +2050,18 @@ private struct CreationWorkspaceView: View {
         let _ = Perf.event("chat.rowBuilt")
         switch entry.content {
         case .stage(let message):
-            if let message { messageBlock(message, rowID: message.id, echoes: echoes) }
+            if let message { messageBlock(message, rowID: message.id, in: entry.id, echoes: echoes) }
             if let clipOrderStageStrip {
                 ClipOrderStripCard(clipOrderStageStrip, projectID: project.id)
+                    .chatRowPlace(entry.id, part: "order")
                     .id("clip-order-stage-strip")
             }
-            researchSelectionStageCard
-            if recapContext == nil { stageContent.id("stage-\(entry.id)") }
+            researchSelectionStageCard.chatRowPlace(entry.id, part: "research")
+            if recapContext == nil { stageContent.chatRowPlace(entry.id, part: "stage").id("stage-\(entry.id)") }
         case .pastVideo(let message, let jobID):
-            if let message { messageBlock(message, rowID: message.id, echoes: echoes) }
+            if let message { messageBlock(message, rowID: message.id, in: entry.id, echoes: echoes) }
             PastVideoCard(project: currentProject, isCurrent: jobID.flatMap(UUID.init(uuidString:)).map { $0 == currentProject.activeJobID } ?? false)
+                .chatRowPlace(entry.id, part: "video")
                 .id("past-video-\(entry.id)")
         case .pendingUpload(let recordID):
             KriaMediaRow(name: uploadRecords.first { $0.id == recordID }.map { BackgroundUploadCoordinator.displayFilename($0.filename) }
@@ -2063,19 +2075,19 @@ private struct CreationWorkspaceView: View {
         case .photo(let assetID):
             photoReceipt(entry, assetID: assetID)
         case .overlaySet(let set):
-            overlaySetRow(set).id(entry.id)
+            overlaySetRow(set).chatRowPlace(entry.id).id(entry.id)
         case .sceneSet(let set):
-            sceneSetRow(set).id(entry.id)
+            sceneSetRow(set).chatRowPlace(entry.id).id(entry.id)
         case .cutaway(let offer):
             CutawayRow(offer: offer, clips: cutaways, open: { card in
                 editorSession.clipToOpen = card
                 openEditor()
-            }).id(entry.id)
+            }).chatRowPlace(entry.id).id(entry.id)
         case .visualAsk(let offer):
             VisualAskRow(offer: offer, asks: visualAsks, open: { card in
                 editorSession.clipToOpen = card
                 openEditor()
-            }).id(entry.id)
+            }).chatRowPlace(entry.id).id(entry.id)
         case .message, .media:
             EmptyView() // Drawn directly by the transcript.
         }
@@ -3220,7 +3232,7 @@ private struct CreationWorkspaceView: View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
-                                      isCovered: showsResult, rowCount: rows.history.count + rows.latest.count) {
+                                      isCovered: showsResult, rowCount: rowsToShow(rows)) {
             EmptyView()
         } content: {
             conversationHistory(rows.history, echoes: echoes)
@@ -3342,7 +3354,7 @@ private struct CreationWorkspaceView: View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
-                                      surface: .editorSheet, rowCount: rows.history.count + rows.latest.count) {
+                                      surface: .editorSheet, rowCount: rowsToShow(rows)) {
             EmptyView()
         } content: {
             conversationHistory(rows.history, echoes: echoes)
