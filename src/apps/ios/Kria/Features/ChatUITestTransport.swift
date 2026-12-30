@@ -219,6 +219,14 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
             return
         }
+        // `KRIA_CHAT_PUT_DELAY`: a clip's bytes take that many seconds, so a message can be sent while it is on its way.
+        if request.httpMethod == "PUT", request.url?.host == "fixture.invalid",
+           let delay = ProcessInfo.processInfo.environment["KRIA_CHAT_PUT_DELAY"].flatMap(Double.init), delay > 0 {
+            let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
+            delayedResponse = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
+            return
+        }
         // `KRIA_CHAT_READS_STALL` (KRI-1846): reads of a reopened chat on a phone whose connection comes and goes.
         switch CreationChatFixture.shared.reopenedChatRead(request) {
         case .answered: break
