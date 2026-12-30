@@ -296,8 +296,10 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
         var held = receipt
         held.phase = phase
         // A clip that already failed is left out, as Send always did (KRI-211).
+        let failedAtSend = uploads.failedUploadIDs(projectID: projectID)
         held.awaitedUploadIDs = uploads.pendingUploadIDs(projectID: projectID)
-            .subtracting(uploads.failedUploadIDs(projectID: projectID)).sorted { $0.uuidString < $1.uuidString }
+            .subtracting(failedAtSend).sorted { $0.uuidString < $1.uuidString }
+        held.leftOutUploadIDs = failedAtSend.isEmpty ? nil : failedAtSend.sorted { $0.uuidString < $1.uuidString }
         try drafts.setSubmission(held, for: projectID)
         index.insert(projectID)
         reconcile()
@@ -533,12 +535,13 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
             // The clips this message is blocked by: each stays listed until it is seen on its way again. One whose
             // failure only went away (the picker clears them, a relaunch forgets a clip that never reached the
             // server) was not sent again, and that message stays for the creator to decide. Once blocked, that is
-            // every failed clip of the chat, also one added after Send: the message does not go by itself while a
-            // clip the creator put next to it is failed.
+            // every clip of this message that is failed, also one added after Send: the message does not go by
+            // itself while a clip the creator put next to it is failed. A clip that had failed before Send was left
+            // out on purpose and never holds it.
             let failedNow = awaited.intersection(failed)
             var blockedBy = receipt.blockedUploadIDs.map(Set.init)
             if blockedBy != nil || !failedNow.isEmpty {
-                blockedBy = (blockedBy ?? []).union(failed).filter {
+                blockedBy = (blockedBy ?? []).union(failed.subtracting(receipt.leftOutUploadIDs ?? [])).filter {
                     failed.contains($0) || !(pending.contains($0) || uploads.containsIntake(recordID: $0))
                 }
             }

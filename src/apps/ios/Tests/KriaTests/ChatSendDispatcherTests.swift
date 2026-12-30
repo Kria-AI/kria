@@ -265,6 +265,35 @@ import XCTest
         XCTAssertEqual(uploads.retried, [], "the dispatcher sends no clip again by itself")
     }
 
+    /// KRI-1974, the control: a clip that had already failed before Send was left out on purpose. When a clip the
+    /// message does wait for fails and is sent again, the old failed clip does not hold the message.
+    func testClipThatFailedBeforeSendDoesNotHoldABlockedMessageOnceItsOwnClipIsSentAgain() async throws {
+        let (dispatcher, drafts, uploads, api) = Self.make()
+        let old = UUID(), awaited = UUID()
+        uploads.failed = [old]
+        uploads.pending = [awaited]
+        _ = try dispatcher.hold(Self.receipt(id: "old-failure"), projectID: Self.chat)
+        uploads.pending = []
+        uploads.failed = [old, awaited]
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked)
+
+        uploads.failed = [old]
+        uploads.pending = [awaited]
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .held, "the old failed clip is not this message's")
+        XCTAssertEqual(api.posts.count, 0)
+        uploads.pending = []
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.map(\.clientEventID), ["old-failure"])
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 1)
+    }
+
     /// KRI-1974, the limit: a failure that only went away is not a clip sent again. Opening the picker clears the
     /// failure lines, and a relaunch forgets a clip that never reached the server. The message is not sent without
     /// such a clip behind the creator's back, also when the other failed clip is sent again.

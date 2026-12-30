@@ -179,6 +179,8 @@ struct ChatSendReceipt: Codable, Equatable, Sendable {
     /// `blocked`: the awaited uploads that failed and have not been seen on their way again (KRI-1974). Nil in a receipt
     /// an older version blocked.
     var blockedUploadIDs: [UUID]? = nil
+    /// The uploads that had already failed when Send was tapped: sent without them on purpose, so they never hold it.
+    var leftOutUploadIDs: [UUID]? = nil
     var requestBody: Data?
     var turnID: String?
     var responseContext: ChatSendResponseContext?
