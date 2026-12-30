@@ -2,6 +2,11 @@
  "note": "KRI-1362/KRI-1408: (file, en, tr) pairs this branch adds (pairs) or stops saying (retired); see test_codemod_kept_every_en_tr_pair. KRI-1408 split sentences with English fragments into whole sentences per case, so German gets whole sentences.",
  "pairs": [
   [
+   "app/kria/recap_editor.py",
+   "Review the changes in the editor. You can undo them before saving.",
+   "Değişiklikleri düzenleyicide incele. Kaydetmeden önce geri alabilirsin."
+  ],
+  [
    "app/kria/brief_checks.py",
    "All your videos are in. Your photos are left out, as you asked.",
    "Bütün videoların var. Fotoğrafların istediğin gibi dışarıda."
