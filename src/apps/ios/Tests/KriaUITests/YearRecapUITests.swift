@@ -310,6 +310,7 @@ final class YearRecapUITests: XCTestCase {
         app.buttons["native-editor-back"].tap()
         let reopenChat = app.buttons["recap-open-editor"]
         XCTAssertTrue(reopenChat.waitForExistence(timeout: 8))
+        let sheet = app.descendants(matching: .any)["native-editor-project-conversation"].firstMatch
         func openSaved() throws {
             let menu = app.buttons["workspace-menu-toggle"]
             try XCTUnwrap(menu.waitForExistence(timeout: 10) ? menu : nil).tap()
@@ -317,7 +318,14 @@ final class YearRecapUITests: XCTestCase {
             let latest = app.buttons["saved-recap-open"].firstMatch
             try XCTUnwrap(latest.waitForExistence(timeout: 8) ? latest : nil).tap()
             let chat = app.buttons["native-editor-conversation"]
-            try XCTUnwrap(chat.waitForExistence(timeout: 12) ? chat : nil).tap()
+            // Loading a saved cut replaces the preview and repositions its AI button.
+            guard chat.waitForExistence(timeout: 12) else { return XCTFail("Chat button missing") }
+            guard preparing.waitForNonExistence(timeout: 20),
+                  chat.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
+                return XCTFail("The restored editor did not become interactive")
+            }
+            chat.tap()
+            guard sheet.waitForExistence(timeout: 8) else { return XCTFail("Saved conversation did not open") }
         }
         try openSaved()
         let fields = app.textFields.matching(NSPredicate(format: "label == %@", "Message Kria"))
@@ -334,17 +342,15 @@ final class YearRecapUITests: XCTestCase {
         if !reopenChat.waitForExistence(timeout: 3) { app.buttons["native-editor-back"].tap() }
         XCTAssertTrue(reopenChat.waitForExistence(timeout: 8))
         try openSaved()
-        let message = app.descendants(matching: .any)
+        let message = sheet.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Add Summer at the start.")).firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 8))
         let proof = XCTAttachment(screenshot: app.screenshot())
         proof.name = "Saved recap with its original conversation"
         proof.lifetime = .keepAlways
         add(proof)
-        let sheet = app.descendants(matching: .any)["native-editor-project-conversation"].firstMatch
         // A swipe inside the transcript can scroll its messages instead of
         // dismissing the sheet. Tap the dimmed preview above the medium sheet.
-        guard sheet.waitForExistence(timeout: 5) else { return XCTFail("Saved conversation did not open") }
         let preview = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
         XCTAssertLessThan(preview.screenPoint.y, sheet.frame.minY)
         preview.tap()
