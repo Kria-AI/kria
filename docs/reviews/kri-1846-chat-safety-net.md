@@ -140,11 +140,13 @@ lazy. The way up of FM49 can meet it too; it then pages on from there, within it
 
 - `testAChatThatLosesItsRowsShowsThemAgainAndKeepsWhatIsBeingWritten`, where SwiftUI still counts a row and the chat has to be
   touched before UIKit is asked. It was the phone's size: the same build fails the same way on an iPhone 14 with iOS 26.5 and
-  passes on an iPhone 17. The test's swipe began near the middle of the screen, where "View question" and the composer are
-  with the keyboard up, and on the iPhone 14 the chat saw no touch (no scroll phase). A swipe inside the visible chat is seen
-  and the list is built again, on both. The test swipes there now.
-- `testAReaderAnywhereInALongChatIsBroughtBack`: the simulated swipes went on past the chat's top (4,494 pt after ten
-  of them in that run's trace), where nobody can rest. They stop at the top now, where a real one bounces back to. No assertion or tolerance is changed.
+  passes on an iPhone 17. The test's swipe began at y 522, below the text field and outside the visible chat while the
+  keyboard is up, and on the iPhone 14 the chat saw no touch (no scroll phase). Why the iPhone 17 did register its swipe was not measured. A swipe inside
+  the visible chat is seen and the list is built again, on both. The test swipes there now.
+- `testAReaderAnywhereInALongChatIsBroughtBack`: the simulated swipes went on past the chat's top (4,394 pt after ten
+  of them in that run's trace), where nobody can rest. They stop at the top now, where a real one bounces back to, and the
+  reader then goes 300 pt down again: a list that always went to its top would pass otherwise. A place near the top is asked
+  for on every iOS now (60 rows, 8 swipes). No assertion or tolerance is changed.
 
 The jump described above was not seen on iOS 27.2: in the 16 swipes of that run's trace that can be measured, 8 on this
 change's list and 8 on main's, the rows moved by the length of the swipe (899 to 901 of 900 pt), although iOS guessed the
@@ -158,8 +160,8 @@ three. Together the slowest of a PR's three Macs would need 9,237 s in the worst
   run with `projects`, like the rest of `AccountPrivacyUITests` and the screens that open them. `TextPreferencesView.swift`
   moved with them. No creation test opens that view and it uses no type of a creation file, and before this a change to the
   Account screen did not run its own 12 tests.
-- 24 of this change's own tests got the time measured on GitHub's Mac (run 52669432889), 79 s more together than first
-  estimated. The times of main's tests are main's own, measured anew in #2986.
+- 18 of this change's own tests got the time measured on GitHub's Mac (run 52669432889), 77 s more together than first
+  estimated. The newest one is still an estimate. The times of main's tests are main's own, measured anew in #2986.
 
 | Group on a PR, with #2696, #2958 and #2986 | Tests | Macs | Worst case, of 9,000 s |
 |---|---|---|---|
@@ -170,7 +172,7 @@ three. Together the slowest of a PR's three Macs would need 9,237 s in the worst
 All 787 screen tests are still in a group. Creation has room for about two minutes more of recorded time, so it is still the
 group to watch (KRI-1943).
 
-Not run on a real iPhone at the time of writing. The pull request says what was added later.
+The two corrected tests and the merged code were not run on iOS 27.2 yet, and nothing on a real iPhone, at the time of writing. The pull request says what was added later.
 
 ## What it logs
 
@@ -182,4 +184,3 @@ is moving):
 - `chat.listRebuiltResult` / `chat-list-rebuilt-result`: whether the new one is painted, a second after the reader was put
   back. That is one to three seconds after the first line, and later by as long as FM49's way up takes.
 
-So the next white chat on a phone says whether SwiftUI knew about it, and whether a new list was enough.
