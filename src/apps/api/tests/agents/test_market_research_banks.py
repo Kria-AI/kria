@@ -120,8 +120,17 @@ def test_persona_prompt_injects_archetypes():
     txt = agent.render_prompt(PersonaQuestionnaire(work="barista", hobbies="powerlifting"))
     assert "$archetypes" not in txt  # fully substituted
     assert "STYLE_REFERENCES" in txt
-    # The reference bank actually made it in.
-    assert load_persona_archetypes()[0].niche in txt
+    # The generator selects the six highest-scoring entries, not the first six
+    # file rows. A weekly bank refresh must not assume the first file row wins.
+    expected = sorted(
+        load_persona_archetypes(),
+        key=lambda a: _performance_score(a.performance),
+        reverse=True,
+    )[:6]
+    assert len(expected) == 6
+    positions = [txt.index(f"- [{a.niche}] {a.summary}") for a in expected]
+    assert positions == sorted(positions)
+    assert format_archetypes() in txt
 
 
 def test_content_plan_prompt_injects_idea_bank_ranked_by_pillars():
@@ -220,8 +229,9 @@ def test_success_factor_bank_version_couples_to_intro_prompt_version():
     # Bump 2026-12-27-research-25: added seasonal-name-enough-corpus-20,
     #   nostalgia-pop-culture-hook-corpus-21, discovery-spike-hashtag-location-corpus-22;
     #   also added 1 persona + 4 content ideas; overlay bank unchanged.
-    assert success_factors_version() == "2026-12-27-research-25"
-    assert IntroTextWriterAgent.spec.prompt_version == "2026-12-27-research-25"
+    # Combined December 13/20/27 refresh: preserve all source entries.
+    assert success_factors_version() == "2026-12-27-research-26"
+    assert IntroTextWriterAgent.spec.prompt_version == "2026-12-27-research-26"
 
 
 def test_overlay_bank_version_couples_to_agent_versions():
@@ -266,9 +276,10 @@ def test_overlay_bank_version_couples_to_agent_versions():
     #   bank and matcher unchanged.
     # Bump 2026-12-27-research-25 (intro only): weekly research refresh — added 3
     #   success factors + 1 persona + 4 content ideas; overlay bank and matcher unchanged.
-    assert library_version() == "2026-11-29-research-23"
-    assert IntroTextWriterAgent.spec.prompt_version == "2026-12-27-research-25"
-    assert OverlayFormatMatcherAgent.spec.prompt_version == "2026-11-29-research-23"
+    # Combined December 13/20/27: also includes the December 13 overlay.
+    assert library_version() == "2026-12-27-research-26"
+    assert IntroTextWriterAgent.spec.prompt_version == "2026-12-27-research-26"
+    assert OverlayFormatMatcherAgent.spec.prompt_version == "2026-12-27-research-26"
 
 
 @pytest.mark.parametrize(
