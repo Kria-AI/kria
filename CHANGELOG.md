@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.4.0] - 2026-12-30
+
+### Changed
+- feat: photos in picture changes, and Kria's own ideas for a whole video (KRI-1830) (#2991) <!-- release-pr: 2991 -->
+
 ## [0.93.3.0] - 2026-12-30
 
 ### Fixed
