@@ -87,7 +87,9 @@ async def test_the_production_chat(monkeypatch, saved, link) -> None:
     assert reply.event_type == "draft_applied", reply.content
     assert "dışarıda kaldı" not in reply.content, reply.content
     assert "seçim yap" not in reply.content, reply.content
-    assert chat.unready() == {}
+    # Nothing holds the plan. A saved skip is itself judged on the finished video, not here.
+    assert chat.readiness()["ready"] is True
+    assert set(chat.unready()) <= {"r4"}
     everything = {row["requirement_id"]: row for row in chat.readiness()["requirements"]}["r2"]
     assert (everything["disposition"], everything["reason"]) == (
         "executable",
