@@ -453,6 +453,7 @@ def _piece(
                 seconds=seconds,
                 canvas=ratio,
                 crop=_shown_part(place, size, file.proxy_of),
+                needed_s=place.in_s - start_s + covers(place),
             )
             kept = clip_inputs.store_clip(folder, piece, seconds=seconds)
         except (clip_inputs.ClipRefused, ReferenceFrameError, OSError, NotFound):

@@ -23,7 +23,7 @@ from app.agents import _openai_vision as vision
 from app.agents._runtime import TransientError
 from app.config import settings
 from app.database import sync_session
-from app.models import CreationThread, PlanItemAsset
+from app.models import CreationThread, PlanItem, PlanItemAsset
 from app.pipeline import boundary_pictures
 from app.services import scene_clips, visual_ideas
 from tests.fixtures import transition_clips as drawn
@@ -157,6 +157,17 @@ def test_i1_ideas_need_no_words_and_only_make_buys(world):
     assert "faces" in sent["payload"]["prompt"] and "no added text" in sent["payload"]["prompt"]
     [clip] = generated(save(world))
     assert (clip.timeline_start, clip.source_duration) == (4.0, 4.0)
+
+
+def test_i1_a_video_without_a_name_is_not_about_its_placeholder(world):
+    with sync_session() as db:
+        item = db.get(PlanItem, world.edit.item_id)
+        item.idea, item.theme = "Untitled video", "A match day in Linz"
+        db.get(CreationThread, world.edit.thread_id).title = "Untitled video"
+        db.commit()
+    ok(look(world))
+    [call] = world.looker.calls
+    assert "A match day in Linz" in call["prompt"] and "Untitled video" not in call["prompt"]
 
 
 def test_i2_each_shot_is_sent_once_with_its_number_and_as_it_shows(world):
