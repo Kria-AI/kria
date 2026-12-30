@@ -18,7 +18,7 @@ concurrency:
 jobs:
   probe:
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +35,7 @@ jobs:
           xcrun simctl boot "$UDID"
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen || brew install xcodegen
 
       - name: Build for testing
         run: |
@@ -58,33 +58,37 @@ jobs:
           cp "$RUNNER_TEMP/kria-stamped" "$APP/Kria"; chmod +x "$APP/Kria"; codesign -s - -f "$APP/Kria"
           xcrun vtool -show-build "$APP/Kria" | grep -E "sdk|minos"
           failed=0
+          SHOW="Test Case .*(passed|failed|skipped)|error:|Test skipped|one look at|Executed [0-9]+ test"
           check() { # label, test filters...
             local label="$1" status=0; shift
             local only=(); for t in "$@"; do only+=("-only-testing:$t"); done
+            echo "## $label, started $(date -u +%H:%M:%SZ)"
+            # Every result goes to the job's log as it comes, so that a run that is cut still says how far it got.
             (cd src/apps/ios && TEST_RUNNER_KRIA_PERF_COUNTERS=1 xcodebuild -project Kria.xcodeproj -scheme Kria \
               -skipPackagePluginValidation -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO \
               -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO -testLanguage en -testRegion US \
-              "${only[@]}" ${ITER:+-test-iterations "$ITER"} -resultBundlePath "$OUT/$label.xcresult" test-without-building) > "$OUT/$label.log" 2>&1 || status=$?
-            echo "## $label (exit $status)"; echo '```'
-            grep -E "Test Case .*(passed|failed)|error:|one look at|Executed [0-9]+ test" "$OUT/$label.log" | cut -c1-500 | head -90
-            echo '```'
-            xcrun xcresulttool export attachments --path "$OUT/$label.xcresult" --output-path "$OUT/frames-$label" >/dev/null 2>&1 || true
-            [ "$status" -eq 0 ] || failed=1
+              "${only[@]}" ${ITER:+-test-iterations "$ITER"} -resultBundlePath "$OUT/$label.xcresult" test-without-building) 2>&1 \
+              | tee "$OUT/$label.log" | { grep --line-buffered -E "$SHOW" || true; } \
+              || status="${PIPESTATUS[0]}"  # the step runs with -e: a failing check must not end it
+            echo "## $label, ended $(date -u +%H:%M:%SZ), exit $status"
+            { echo "## $label (exit $status)"; echo '```'; { grep -E "$SHOW" "$OUT/$label.log" || true; } | cut -c1-500; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            [ "$status" -eq 0 ] || { failed=1; xcrun xcresulttool export attachments --path "$OUT/$label.xcresult" --output-path "$OUT/frames-$label" >/dev/null 2>&1 || true; }
           }
-          {
-            check net-unit KriaTests/ChatSafetyNetTests KriaTests/ChatBlankViewportTests
-            xcrun simctl privacy "$UDID" grant photos com.kria.app.dev
-            check net-ui KriaUITests/ChatBlankViewportUITests \
-              KriaUITests/SceneChatUITests/testAListBuiltAgainLeavesTheKeyboardWhereItIs \
-              KriaUITests/SceneChatUITests/testWordsInAnOpenSceneSurviveTheNewList
-            check card-drafts KriaUITests/ChatCardDraftUITests
-            ITER=10 check swipe-ten-times KriaTests/ChatSafetyNetTests/testASwipeRightAfterTheSwallowedJumpIsNotUndone \
-              KriaTests/ChatSafetyNetTests/testAChatNobodyTouchesIsPutRightAlsoWhenItMovesByItself \
-              KriaTests/ChatSafetyNetTests/testAJumpTheOldListSwallowedIsMadeAgain
-          } > "$RUNNER_TEMP/summary.md" 2>&1
-          python3 .github/probe-kri-1846/report.py --expect=.github/probe-kri-1846/expect-27.ids "iOS 27.2, each test" "$OUT"/net-unit.log "$OUT"/net-ui.log "$OUT"/card-drafts.log > "$OUT/tests.md" || failed=1
-          python3 .github/probe-kri-1846/report.py "The swipe right after a repeated jump, and the way back without a touch, ten times more" "$OUT"/swipe-ten-times.log >> "$OUT/tests.md" || failed=1
-          cat "$OUT/tests.md" "$RUNNER_TEMP/summary.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          report() { # report.py's arguments
+            python3 .github/probe-kri-1846/report.py "$@" > "$OUT/part.md" || failed=1
+            cat "$OUT/part.md" >> "$GITHUB_STEP_SUMMARY"; cat "$OUT/part.md" >> "$OUT/tests.md"; cat "$OUT/part.md"
+          }
+          check net-unit KriaTests/ChatSafetyNetTests KriaTests/ChatBlankViewportTests
+          xcrun simctl privacy "$UDID" grant photos com.kria.app.dev
+          check net-ui KriaUITests/ChatBlankViewportUITests \
+            KriaUITests/SceneChatUITests/testAListBuiltAgainLeavesTheKeyboardWhereItIs \
+            KriaUITests/SceneChatUITests/testWordsInAnOpenSceneSurviveTheNewList
+          check card-drafts KriaUITests/ChatCardDraftUITests
+          report --expect=.github/probe-kri-1846/expect-27.ids "iOS 27.2, each test" "$OUT"/net-unit.log "$OUT"/net-ui.log "$OUT"/card-drafts.log
+          ITER=10 check swipe-ten-times KriaTests/ChatSafetyNetTests/testASwipeRightAfterTheSwallowedJumpIsNotUndone \
+            KriaTests/ChatSafetyNetTests/testAChatNobodyTouchesIsPutRightAlsoWhenItMovesByItself \
+            KriaTests/ChatSafetyNetTests/testAJumpTheOldListSwallowedIsMadeAgain
+          report "The swipe right after a repeated jump, and the way back without a touch, ten times more" "$OUT"/swipe-ten-times.log
           exit "$failed"
 
       - name: Upload logs and frames
