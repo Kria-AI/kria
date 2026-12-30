@@ -1,0 +1,61 @@
+# One-off check for KRI-1846: this change's screen tests on the Mac, the Xcode and through the runner PR CI uses. Lives only on
+# the throwaway branch probe/kri-1846-pr-runner-ui and is deleted with it.
+# Every chat, clip and photo in it is made up by the test fixtures; no user data is read, logged or uploaded.
+name: KRI-1846 screen tests on the PR runner (one-off)
+
+on:
+  push:
+    branches: [probe/kri-1846-pr-runner-ui]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-kri-1846-pr-runner-ui
+  cancel-in-progress: true
+
+jobs:
+  # A PR that changes a file every screen shares is selected as `full`, and a PR runs `full` as the five smoke tests. So PR CI
+  # runs none of this change's screen tests. This job runs them on the Mac, the Xcode and through the runner PR CI uses.
+  pr-runner-ui:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: mkdir -p test-results/kri-559 test-results/ios
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Start simulator boot early
+        run: |
+          nohup env KRIA_IOS_TEST_MODE=boot bash scripts/ios/verify.sh > test-results/ios/early-boot.log 2>&1 &
+      - run: brew install xcodegen
+      - name: Build
+        env:
+          KRIA_IOS_TEST_MODE: prepare-ui
+          KRIA_IOS_UNIT_TESTS: '0'
+        run: bash scripts/ios/verify.sh
+      - name: Run the chat's, its cards' and the scene cards' screen tests
+        env:
+          KRIA_IOS_TEST_MODE: ui
+          KRIA_IOS_UI_GROUPS: smoke,ChatBlankViewportUITests/testAChatThatLosesItsRowsShowsThemAgainAndKeepsWhatIsBeingWritten,ChatBlankViewportUITests/testAPlainQuestionsOptionsCannotBeTappedWhileTheReopenedChatIsOffline,ChatBlankViewportUITests/testAReaderAtTheThoughtsUnderAMessageStaysThere,ChatBlankViewportUITests/testASavedAnswerIsShownAndItsQuestionStaysReadOnlyWhileTheReopenedChatIsOffline,ChatBlankViewportUITests/testASavedTranscriptThatIsReadAfterTheServerAnsweredChangesNothing,ChatBlankViewportUITests/testAnAnsweredQuestionStaysReadOnlyWhileTheReopenedChatIsOffline,ChatBlankViewportUITests/testAnOpenQuestionCanBeAnsweredAgainOnceTheConnectionIsBack,ChatBlankViewportUITests/testRaisingTheKeyboardInALongMixedChatKeepsTheRowsDrawn,ChatBlankViewportUITests/testReadingBackWithTheKeyboardUpKeepsEveryRowAtFullStrength,ChatBlankViewportUITests/testReopeningAChatAfterAClipShowsItsRowsWhileTheServerIsSilent,ChatBlankViewportUITests/testSendingInALongMixedChatWithTheKeyboardUpKeepsTheRowsDrawn,ChatBlankViewportUITests/testSendingWhileKriaIsStillAnsweringInALongMixedChatKeepsTheRowsDrawn,ChatBlankViewportUITests/testTappingCreateInALongMixedChatKeepsTheRowsDrawn,ChatBlankViewportUITests/testTheFirstMessageOfANewMontageChatKeepsItsCardsDrawnAboveTheKeyboard,ChatBlankViewportUITests/testTheListTheSafetyNetBuildsWorksInALongChat,ChatBlankViewportUITests/testViewQuestionBringsAnOldQuestionOnScreenAndKeepsItThere,ChatCardDraftUITests/testABoxAroundAnObject,ChatCardDraftUITests/testAClipPlacedOnTheSong,ChatCardDraftUITests/testAJokeBeingChanged,ChatCardDraftUITests/testALookOverMyClipThatCouldNotBeSent,ChatCardDraftUITests/testAPartOfTheSong,ChatCardDraftUITests/testATextStyleThatCouldNotBeSent,ChatCardDraftUITests/testAnAnswerThatCouldNotBeSent,ChatCardDraftUITests/testKeptFacts,ChatCardDraftUITests/testPickedClips,ChatCardDraftUITests/testSpeechCleanUpSwitchedOff,ChatCardDraftUITests/testTheOrderOfClipsOnASong,ChatCardDraftUITests/testTheOrderOfMoments,ChatCardDraftUITests/testWordsTypedIntoTheStoryRows,SceneChatUITests/testAFailedChangeSaysWhyKeepsTheSceneAndAnotherCanStart,SceneChatUITests/testAFourthSceneIsTheCapAndRetryPaysOnlyForTheFailedOne,SceneChatUITests/testAListBuiltAgainLeavesTheKeyboardWhereItIs,SceneChatUITests/testAMissingPictureSaysWhyAndTheSceneIsStillAdded,SceneChatUITests/testASceneThatPausesTheVideoSaysItGetsLongerBeforeAndAfterItIsMade,SceneChatUITests/testASetOfferingNoPicturesShowsNoNoticeAndItsPickSendsNoYes,SceneChatUITests/testAtTheLargestTextAnIdeaPromptStopsAtTheLimitAndCancelLeavesTheIdeaAsItWas,SceneChatUITests/testEditPromptMakesANewVersionInTheSameCardAndUndoBringsTheEarlierSceneBack,SceneChatUITests/testEditWordsShowsATurkishRefusalThenSavesWithOneLineRemoved,SceneChatUITests/testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne,SceneChatUITests/testNotNowMakesNothingAndTheOwnPromptStopsAtTheLimit,SceneChatUITests/testRelaunchingMidChangeFinishesThatChangeWithoutSendingAnother,SceneChatUITests/testRelaunchingMidMakingFinishesWithoutPayingTwice,SceneChatUITests/testScenesPickedBeforeTheVideoAreAllMadeShownAsReadyAndPlacedOnceTheVideoIsMade,SceneChatUITests/testTheCardSaysPicturesMayBeMadeBeforeTheConfirmAndItsPickAgreesToThem,SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes,SceneChatUITests/testTryAgainWhileAnotherChangeIsInFlightSaysSoAndThatChangeFinishesFirst,SceneChatUITests/testTurkishLongTitlesARightToLeftQuoteAndTheLargestTextKeepTheActionsOnTheCard,SceneChatUITests/testTypingInTheMiddleAtTheLimitKeepsTheCaretAndTheEnd,SceneChatUITests/testWithoutTheCapabilityNoSceneCardIsDrawn,SceneChatUITests/testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks,SceneChatUITests/testWordsInAnOpenSceneSurviveTheNewList
+        run: |
+          xcrun simctl list devices booted
+          bash scripts/ios/verify.sh
+      - name: List each executed test
+        if: always()
+        run: |
+          python3 .github/probe-kri-1846/report.py "PR runner (macos-15), each test" test-results/ios/ui*.log > test-results/ios/tests.md
+          cat test-results/ios/tests.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kri-1846-pr-runner-ui
+          path: |
+            test-results/ios/*.log
+            test-results/ios/tests.md
+          retention-days: 14
+          if-no-files-found: warn
