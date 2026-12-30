@@ -484,17 +484,26 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         let moves = blankWatch.readerMoves
         var looksInPlace = 0
         var looksLeft = 12
+        var unreportedOffset: CGFloat?
         var search = RowSearch.byID
         while looksInPlace < 3, looksLeft > 0 {
             try? await Task.sleep(for: search.wait)
+#if DEBUG
+            ChatRowLossFixture.shared.onLook?()
+#endif
             guard !Task.isCancelled, blankWatch.readerMoves == moves else { return }
             // A finger is down: a tap, or a swipe that is about to begin. On when it lifts, not left on some page on the way.
             if userIsScrolling { continue }
             // On the way up a page is no look (`RowSearch.pagesUp` counts them).
             if !search.isPaging { looksLeft -= 1 }
+            // The chat has moved and SwiftUI has not said so yet. It can be a swipe that began in this very frame, and
+            // putting the row right now would take the chat from under the finger. By the next look SwiftUI has said whose
+            // move it was. An offset it still does not know by then is no swipe's, and the row is put right from there.
+            let offset = paintProbe.offset ?? blankWatch.layout.offset
+            if abs(offset - blankWatch.layout.offset) > 0.5, offset != unreportedOffset { unreportedOffset = offset; continue }
+            let position = offset + blankWatch.layout.topInset
             // On the way the chat can come close to its end, which would make it follow.
             followsLatest = false
-            let position = blankWatch.layout.offset + blankWatch.layout.topInset
             guard let top = rowPlaces.top(of: row) else {
                 looksInPlace = 0
                 search = drawRow(row, search, from: position, proxy)

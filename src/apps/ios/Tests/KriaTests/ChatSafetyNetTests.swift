@@ -19,6 +19,7 @@ final class ChatSafetyNetTests: XCTestCase {
 
     override func tearDown() async throws {
         ChatRowLossFixture.shared.mode = nil
+        ChatRowLossFixture.shared.onLook = nil
         window?.isHidden = true
         window = nil
         if let directory = NativePreviewDiagnostics.directoryOverride { try? FileManager.default.removeItem(at: directory) }
@@ -237,30 +238,75 @@ final class ChatSafetyNetTests: XCTestCase {
         XCTAssertEqual(records("chat-list-rebuilt-result").first?["follows"], "1")
     }
 
-    /// FM33: the swallowed jump is made again, and the reader swipes on before it is put right a moment later. To a
-    /// message near the chat's start, whose place the new list need not guess for long.
+    /// FM33, FM51: the swallowed jump is made again, and the reader swipes on before it is put right a moment later. To a
+    /// message near the chat's start, whose place the new list need not guess for long. The finger comes down together with
+    /// one of the chat's own looks at the message, before SwiftUI has said that the chat moves, or between two. Not before
+    /// a look has already found the message in place: on iOS 27.2 the chat can stand 215 pt over its top until then, or leave
+    /// the place again, and iOS puts a chat that is swiped there back at its top.
     func testASwipeRightAfterTheSwallowedJumpIsNotUndone() async throws {
+        for (look, later) in [(2, 0), (3, 0), (2, 70)] {
+            let what = "look \(look), \(later) ms later"
+            let chat = try await show(rows: 60)
+            try await Task.sleep(for: .milliseconds(700))
+            var looks = 0
+            var before: (looks: Int, ownScrolls: Int)?
+            func fingerDown() {
+                guard let scroll = try? scrollView() else { return }
+                before = (looks, ownScrolls)
+                scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+                scroll.contentOffset.y += 80
+            }
+            ChatRowLossFixture.shared.onLook = {
+                guard let top = try? self.roomTop(), let row = try? self.drawnNow(4, part: ""), abs(row - top) <= 0.5 else { return }
+                looks += 1
+                guard looks == look else { return }
+                if later == 0 { fingerDown() } else {
+                    Task { try? await Task.sleep(for: .milliseconds(later)); fingerDown() }
+                }
+            }
+            ChatRowLossFixture.shared.mode = .gone
+            chat.model.jump = ChatQuestionJump(messageID: "4", isNewest: false)
+            try await wait("the message is in place and the finger is down, \(what)") { before != nil }
+            let scroll = try scrollView()
+            for _ in 0..<4 {
+                try await Task.sleep(for: .milliseconds(20))
+                scroll.contentOffset.y += 80
+            }
+            try await Task.sleep(for: .milliseconds(20))
+            scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+            let lifted = scroll.contentOffset.y
+            XCTAssertGreaterThan(lifted, 350, "precondition: swiped on, below the message, \(what)")
+            // With its third look at a message in place the chat is done with it, and a later swipe would prove nothing.
+            XCTAssertEqual(before?.looks, look, "precondition: the finger comes down when it should, \(what)")
+            try await wait("it is settled") { self.records("chat-list-rebuilt-result").count == 1 }
+            // The jump puts the message at about 163. While it was animated, it carried the chat back there in 3 of 42 runs.
+            XCTAssertGreaterThan(scroll.contentOffset.y, 350, "the chat is not pulled back up to the message, \(what)")
+            XCTAssertLessThan(scroll.contentOffset.y, 1_200, "nor thrown to its end, \(what)")
+            XCTAssertEqual(scroll.contentOffset.y, lifted, accuracy: 2, "it rests where the finger left it, \(what)")
+            // Asked of the chat's own scrolls and not of the way it went: iOS 27.2 itself takes back the first step of many of
+            // these simulated swipes.
+            XCTAssertEqual(ownScrolls, before?.ownScrolls, "the chat does not scroll itself under the finger, \(what)")
+            try await tearDown(); try await setUp()
+        }
+    }
+
+    /// FM51, the other way round: nobody touches the chat, and it moves by itself in the frame of three looks in a row. The
+    /// chat waits each time to hear whose move it was, and then still puts the message in its place.
+    func testAChatNobodyTouchesIsPutRightAlsoWhenItMovesByItself() async throws {
         let chat = try await show(rows: 60)
         try await Task.sleep(for: .milliseconds(700))
+        var moves = 0
+        ChatRowLossFixture.shared.onLook = {
+            guard moves < 3, (try? self.drawnNow(4, part: "")) != nil, let scroll = try? self.scrollView() else { return }
+            moves += 1
+            scroll.contentOffset.y += 80
+        }
         ChatRowLossFixture.shared.mode = .gone
         chat.model.jump = ChatQuestionJump(messageID: "4", isNewest: false)
-        try await wait("the list is built again") { self.records("chat-list-rebuilt").count == 1 }
-        let rebuilt = ContinuousClock.now
-        try await Task.sleep(for: .milliseconds(150))
-        let scroll = try scrollView()
-        scroll.delegate?.scrollViewWillBeginDragging?(scroll)
-        for _ in 0..<5 {
-            scroll.contentOffset.y += 80
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
-        XCTAssertGreaterThan(scroll.contentOffset.y, 350, "precondition: swiped on, below the message")
-        // Later than that the jump has been put right for good, and the swipe proves nothing.
-        try XCTSkipIf(ContinuousClock.now - rebuilt > .milliseconds(450), "this Mac was too slow for it")
         try await wait("it is settled") { self.records("chat-list-rebuilt-result").count == 1 }
-        // The jump puts the message at about 163. While it was animated, it carried the chat back there in 3 of 42 runs.
-        XCTAssertGreaterThan(scroll.contentOffset.y, 350, "the chat is not pulled back up to the message")
-        XCTAssertLessThan(scroll.contentOffset.y, 1_200, "nor thrown to its end")
+        XCTAssertEqual(moves, 3, "precondition: the chat moved by itself")
+        XCTAssertEqual(try XCTUnwrap(drawnNow(4, part: ""), "the message is drawn; \(places(chat))"), try roomTop(), accuracy: 2,
+                       "the message is at the top of the chat; \(places(chat))")
     }
 
     /// FM30.
@@ -731,6 +777,12 @@ final class ChatSafetyNetTests: XCTestCase {
         return find(try scrollView())
     }
 
+    /// Where the part of the chat a creator can see begins in the window.
+    private func roomTop() throws -> CGFloat {
+        let scroll = try scrollView()
+        return scroll.convert(scroll.bounds, to: nil).minY + scroll.adjustedContentInset.top
+    }
+
     /// For the message of a failure: the noted rows, and where the chat is.
     private func places(_ chat: Shown) -> String {
         func list(_ frames: [Int: CGFloat]) -> String { frames.sorted { $0.key < $1.key }.map { "\($0.key) at \(Int($0.value))" }.joined(separator: ", ") }
@@ -746,6 +798,9 @@ final class ChatSafetyNetTests: XCTestCase {
     }
 
     private var scrollViewsMade: Int { PerfCounters.shared.snapshot()["chat.scrollViewMade"] ?? 0 }
+
+    /// How often the chat has scrolled itself to a point or to its end (not to a row, as a jump does).
+    private var ownScrolls: Int { PerfCounters.shared.snapshot()["chat.scrollToEnd"] ?? 0 }
 
     private func records(_ stage: String) -> [[String: String]] {
         guard let url = NativePreviewDiagnostics.directoryOverride?.appendingPathComponent("native-preview-diagnostics.json"),
