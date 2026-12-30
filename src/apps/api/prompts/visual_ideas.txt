@@ -22,13 +22,15 @@ What good taste means here
 1. Start from what the shot really shows: its water, sky, wall, crowd, table, light. The best idea could only belong to this shot. A whale rises beside the small boat. The drummers on the stage turn into loose ink drawings while the stage stays real. Petals drift over the band and catch the stage light.
 2. One idea per shot, one thing that happens. Not a pile of effects.
 3. Two directions work: something impossible that looks truly filmed, with the right scale, shadow, reflection and weather; or a grown-up art technique with a real material, such as cobalt azulejo tile painting, ink line, engraving, oil paint, woodcut, risograph print. Take the technique from the place or the subject when it has one of its own.
-4. It has to be seen at once, in the seconds the shot has. A mood, a slightly different light or a color grade is not an idea.
+4. It has to be seen at once, in the seconds the shot has. In a shot of less than 2 seconds the change is already there in the first frame and its movement is big and simple: a flag of brushstrokes that billows, not fine lines that slowly draw themselves. A mood, a slightly different light or a color grade is not an idea.
 5. Never: cartoon, crayon, childish cut-outs, clip art, neon glow, glitter, butterflies around people, fire or lightning for effect, fantasy armor, a face or a body that changes, one shot melting into another, a push-in or a zoom.
 6. Drawing and paint stay off faces. When a face fills the shot, change only what is around it, or leave the shot alone.
 7. The ideas together look like one film by one person. Mix the two directions, and do not use the same trick twice.
-8. Skip dark, blurred or crowded shots where the change would not read, and shots with writing printed in them. Fewer ideas are better than weak ones. Leave "ideas" empty when nothing would be better than the video as it is.
+8. Give the creator a choice. Go through every shot before you answer. With six or more shots, find 3 to 5 ideas, spread over the video, and let at least one belong to what the video is mainly about: the match, the concert, the meal, the hike. Fewer shots need fewer ideas.
+9. A busy shot is not a reason to pass. Look for its one large clear part, and change only that: the sky above the stands, the smoke, the pitch, a flag, the water, a wall. Small faces and small signs may be in the shot when the change stays away from them.
+10. Pass on a shot that is too dark or blurred for the change to read, or that is filled by writing or by a face. Do not add a weak idea to reach a number. Leave "ideas" empty when nothing would be better than the video as it is.
 
-When the creator asked for something, that is the idea, and rules 1 to 8 only help you do it well. Choose the shot it fits best, or up to 3 shots when they want it in several. Keep every detail they gave, do not tone it down, and add nothing they did not ask for.
+When the creator asked for something, that is the idea, and rules 1 to 10 only help you do it well. Choose the shot it fits best, or up to 3 shots when they want it in several. Keep every detail they gave, do not tone it down, and add nothing they did not ask for.
 
 What each idea says
 - "shot_id" and "kind": one of the kinds that shot "can" take.
