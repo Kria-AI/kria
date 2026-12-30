@@ -390,3 +390,29 @@ Two new controls failed on the original revision and then passed twice each on t
 The hosted repeat set is divided by previous measured duration so each job fits the time limit. Both groups retain ten attempts per case and include the new controls. No assertion or required check has been removed.
 
 The revised guarded simulator run of `KriaTests/NativeEditorPreviewSwapPictureTests` passed all 70 cases in 142.9 seconds. The local result bundle is `.dev/integration/preview2.xcresult`. The new failing controls are in `.dev/integration/redStill.xcresult`.
+
+### Follow-up on frames that take long to draw
+
+A GitHub Mac has no graphics processor, so every 1080 x 1920 frame takes long to draw. Slowing each frame to 80 ms on a local Mac
+brings the same failures up there. On `28970487b`, the whole picture class twice with that delay: 135 passed, 7 failed. All seven are
+the two faults below, and three of them are in tests that were already here. On the same build without the delay everything
+else passed.
+
+| Mode | Test | Without the fix, on `28970487b` |
+|---|---|---|
+| 23. The rebuilt video no longer names its compositor. The player's clock is 1.5 s in while the last drawn frame is second 0 | `testAVideoWhoseFramesTakeLongIsShownOnceItHasDrawnItsSecond` | 0 of 3: `[green, blue]` |
+| 23, the video runs out before a frame of its second is drawn, and the seek is never reported | `testAVideoWhoseFramesTakeLongIsOverAfterItsEndWithoutASeekReport` | 0 of 3: still "playing" at 10.2 of 10.6 s, for good |
+
+- The preview remembers its compositor from the first time the player item names it. A clock alone is asked only when there never
+  was one.
+- An end that did not count, because nothing of the tapped second was drawn yet, counts once that frame is drawn.
+
+In most of the 16 failures of the first revised stress job the hosted Mac stood still for 10 to 44 s, longer than the tests waited.
+These changes are in the tests only, and no picture assertion changed:
+
+- They wait up to 60 s instead of 10 s for what has to come. The app's own 10 s limit for a missing frame is 60 s in tests that
+  are not about it.
+- A held seek is let go when the player is more than a second past where it was to go: it can no longer be mistaken for landed.
+- Videos of saved edits and two others play at a quarter of the speed after the swap, so that they do not run out meanwhile.
+- The setup of the Save tests starts over when the first frame came after most of the clip.
+- What a stopped player had left to process is not counted as heard.

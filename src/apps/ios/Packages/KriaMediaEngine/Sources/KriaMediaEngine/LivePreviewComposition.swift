@@ -253,24 +253,31 @@ public struct LivePreviewExportSnapshot: Sendable {
     }
 
     public func cancelPendingPlaybackFrame() {
-        (preview.playerItem.customVideoCompositor as? RecipeVideoCompositor)?.playbackFrameReceipt.cancel()
+        playbackCompositor?.playbackFrameReceipt.cancel()
     }
 
     /// Reports the next frame this composition's own player draws as it is now. Before the first in-place update its
     /// frames carry no revision, which is just as exact: the compositor belongs to this player item alone.
     public func observeNextPlaybackFrame(_ callback: @escaping @Sendable (Double) -> Void) throws {
-        guard let compositor = preview.playerItem.customVideoCompositor as? RecipeVideoCompositor else {
+        guard let compositor = playbackCompositor else {
             throw NativePreviewFeatureError("LivePreviewComposition-playback-receipt-unavailable")
         }
         compositor.playbackFrameReceipt.arm(revision: playbackRevision, callback: callback)
     }
 
     /// False when it can say neither what it draws nor what it has drawn.
-    public var reportsPlaybackFrames: Bool { preview.playerItem.customVideoCompositor is RecipeVideoCompositor }
+    public var reportsPlaybackFrames: Bool { playbackCompositor != nil }
     /// The second of the last frame this composition's own player drew as it is now. Nil: not one yet, there is only black.
     public var lastDrawnSecond: Double? {
-        (preview.playerItem.customVideoCompositor as? RecipeVideoCompositor)?.playbackFrameReceipt.lastSecond(of: playbackRevision)
+        playbackCompositor?.playbackFrameReceipt.lastSecond(of: playbackRevision)
     }
+    /// What draws for this composition's own player. Kept once it is known: should the item stop naming it, the player's clock
+    /// would be all there is, and that runs ahead of frames that take long to draw (KRI-1939).
+    private var playbackCompositor: RecipeVideoCompositor? {
+        if let named = preview.playerItem.customVideoCompositor as? RecipeVideoCompositor { knownCompositor = named }
+        return knownCompositor
+    }
+    private var knownCompositor: RecipeVideoCompositor?
 
     /// What this composition is built from, and the parts of it an in-place update reuses (`PreviewUpdatePlan`).
     var source: PreviewSource { PreviewSource(recipe: recipe, assetURLs: assetURLs, branding: branding) }
@@ -359,7 +366,6 @@ public struct LivePreviewExportSnapshot: Sendable {
     private func apply(_ patch: PreviewInstructionPatch, recipe next: EditRecipe, assetURLs urls: [String: URL],
                        prepared: PreparedTextUpdate?, onPlaybackFrame: (@Sendable (Double) -> Void)?) throws {
         let (replacement, playbackRevision) = try composition(patch, recipe: next, urls: urls, prepared: prepared)
-        let playbackCompositor = preview.playerItem.customVideoCompositor as? RecipeVideoCompositor
         // Publish only after every layer validates successfully. Never touch
         // `audioMix` here (see `PreviewUpdatePlan.make`).
         if let onPlaybackFrame {

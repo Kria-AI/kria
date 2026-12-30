@@ -2339,6 +2339,11 @@ enum EditorOpenIntent { case warm, open }
     private func playedFrameWasDrawn() {
         playedFrameDrawn = true
         boundMissingReports()
+        // It had drawn nothing of its second when it ran out, so that end did not count. It does now.
+        if let player, isPlaying, player.rate == 0, player.currentTime().seconds > playbackDuration - playbackEndTolerance {
+            finishPlayback(for: player)
+            return endPlaybackHandoff()
+        }
         if playbackHandoffInFlight, playbackSeekLanded { endPlaybackHandoff() }
     }
     /// The video is there: a report that never comes, its layer's or its seek's, keeps a picture over it only this long, and
