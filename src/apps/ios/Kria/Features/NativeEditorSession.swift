@@ -2191,7 +2191,7 @@ enum EditorOpenIntent { case warm, open }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
             guard self?.heldPicture?.incoming === incoming else { return }
-            if self?.canvasLayerIsEmpty == true { await self?.waitForCanvasLayer() }
+            if self?.canvasLayerIsEmpty == true { await self?.waitForCanvasLayer { [weak self] in self?.heldPicture?.incoming === incoming } }
             guard let self, self.heldPicture?.incoming === incoming, (self.player?.rate ?? 0) != 0 else { return }
             self.releasePictureBeforeSwap()
         }
@@ -2200,16 +2200,18 @@ enum EditorOpenIntent { case warm, open }
     /// Until the video that plays has drawn a frame of its second there is only black, or the second it stood at, under the
     /// old picture and under the one Play was tapped on. So no time limit uncovers it, however late that frame is: the
     /// picture goes with it, or stays and the canvas says that the preview failed (KRI-1939). This looks at what is drawn
-    /// instead of waiting to be told: the compositor has room for one listener, and every edit takes it.
+    /// instead of waiting to be told: the compositor has room for one listener, and every edit takes it. The frame is only
+    /// composed then: until the layer has it too the picture stays, so that wait has to end as well.
     private func watchForPlayedFrame() {
         playedFrameWatch?.cancel()
         guard let player, let item = player.currentItem else { return }
         // Only while the app runs: the time spent in the background is not the video's.
         var waited: Duration = .zero, last = ContinuousClock.now
-        var sentAgain = false
+        var sentAgain = false, drew = false, reported = false
         playedFrameWatch = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled, self.player === player, player.currentItem === item, self.isPlaying || player.rate != 0,
-                  self.heldPicture != nil || self.playbackCover != nil || self.playbackHandoffInFlight {
+                  self.heldPicture != nil || self.playbackCover != nil || self.playbackHandoffInFlight
+                    || self.retainedPreview.map({ $0.player !== player }) ?? false {
                 let drawing = self.sourcePreview.flatMap { $0.preview.playerItem === item && $0.reportsPlaybackFrames ? $0 : nil }
                 // A finished video can wait for its data from the server for long. Nothing is lost then.
                 let loads = drawing == nil && player.timeControlStatus == .waitingToPlayAtSpecifiedRate
@@ -2220,13 +2222,25 @@ enum EditorOpenIntent { case warm, open }
                 // A finished video cannot say what it draws, and without a canvas nothing is drawn: then its clock has to do.
                 let second = onCanvas ? drawing?.lastDrawnSecond
                     : drawing == nil || waited > .milliseconds(500) ? player.currentTime().seconds : nil
-                if let second, second.isFinite, !self.isFromBeforeTheSeek(second) {
-                    if onCanvas, let awaited = self.awaitedPreviewFrame, awaited.ticket == self.currentPreviewWork, !awaited.frameProduced {
-                        self.playbackFrameWasComposed(awaited.ticket, at: second)
-                    } else {
-                        self.playedFrameWasDrawn()
+                if !reported, let second, second.isFinite, !self.isFromBeforeTheSeek(second) {
+                    let awaited = self.awaitedPreviewFrame.flatMap {
+                        $0.ticket == self.currentPreviewWork && $0.player === player && !$0.frameProduced ? $0 : nil
                     }
-                    return
+                    if onCanvas, let awaited {
+                        self.playbackFrameWasComposed(awaited.ticket, at: second)
+                    } else if !drew {
+                        self.playedFrameWasDrawn()
+                        if drawing == nil, self.canvasLayer != nil, let awaited { self.playWithoutReceipt(awaited) }
+                    }
+                    reported = onCanvas
+                    if !drew { waited = .zero }  // the layer gets as long again
+                    drew = true
+                }
+                guard !drew else {
+                    if !self.canvasLayerIsEmpty { waited = .zero }
+                    if waited > self.playedFrameBound { return self.stopForMissingFrame(of: item) }
+                    try? await Task.sleep(for: .milliseconds(10))
+                    continue
                 }
                 let lost = self.playbackHandoffInFlight && !self.playbackSeekLanded
                 // AVPlayer can lose a seek, or give it up. Once more, and then it does not play.
@@ -2240,7 +2254,7 @@ enum EditorOpenIntent { case warm, open }
             }
         }
     }
-    /// How long a video may take to draw before the canvas calls it a failure. Tests shorten it.
+    /// How long a video may take to draw, and its layer to have that, before the canvas calls it a failure. Tests shorten it.
     var playedFrameBound: Duration = .seconds(10)
     #if DEBUG
     /// As AVPlayer can: the seek never lands and nothing says so.
@@ -2259,7 +2273,7 @@ enum EditorOpenIntent { case warm, open }
             return
         }
         NativePreviewDiagnostics.record("preview-frame-missing", fields: [
-            "seekLanded": playbackSeekLanded ? "1" : "0", "swap": heldPicture == nil ? "0" : "1"])
+            "seekLanded": playbackSeekLanded ? "1" : "0", "drew": playedFrameDrawn ? "1" : "0", "swap": heldPicture == nil ? "0" : "1"])
         // Under the loading surface there is no picture to keep.
         if heldPicture?.picture.isLoading == true { return handlePlayerItemFailure(item, error: nil) }
         pausePlayback()
@@ -2267,7 +2281,7 @@ enum EditorOpenIntent { case warm, open }
         playbackCover = nil
         // Play was tapped before the picture of its second was drawn, or on the last one to start over: draw it now.
         let shows = scrubPreviewFrame != nil && scrubPreviewTime.map { abs($0 - currentTime) < 0.1 } ?? false
-        if !shows, heldPicture == nil, retainedPreview == nil { _ = requestScrubFrame(at: currentTime) }
+        if !shows, heldPicture == nil, retainedPreview == nil, scrubFrameTask == nil { _ = requestScrubFrame(at: currentTime) }
         if retainedPreview != nil { previousPreviewStatus = .failed }
         previewStalled = true
     }
@@ -2308,8 +2322,10 @@ enum EditorOpenIntent { case warm, open }
                                                     readyFrameShown: admittedPreview.item.status == .readyToPlay),
               admittedPreview.player.currentItem === admittedPreview.item else { return }
         var retained = admittedPreview
-        if scrubFramePlayerItem === admittedPreview.item,
-           scrubFrameComposition === admittedPreview.item.videoComposition {
+        // Play was just tapped on it: until its seek has landed, the video shows where it stood before.
+        let coversPlay = playbackCover != nil && playbackCover === scrubPreviewFrame && player?.currentItem === admittedPreview.item
+        if coversPlay || (scrubFramePlayerItem === admittedPreview.item
+                            && scrubFrameComposition === admittedPreview.item.videoComposition) {
             retained.stillFrame = scrubPreviewFrame
             retained.stillTime = scrubPreviewTime
         }
@@ -2318,8 +2334,11 @@ enum EditorOpenIntent { case warm, open }
     /// True once the video under the old picture has drawn the second it is to show, and when it cannot say or no canvas shows
     /// it. A paused one is sent there first: until then it stands at second 0, because its still is drawn without it.
     private func liveVideoShowsItsSecond() -> Bool {
-        guard canvasLayer != nil, let sourcePreview, sourcePreview.reportsPlaybackFrames, let player, let item = player.currentItem,
-              item === sourcePreview.preview.playerItem else { return true }
+        guard canvasLayer != nil, let player, let item = player.currentItem else { return true }
+        guard let sourcePreview, sourcePreview.reportsPlaybackFrames, item === sourcePreview.preview.playerItem else {
+            // It cannot say what it has drawn: while it plays, its clock has to do.
+            return player.rate == 0 || !isFromBeforeTheSeek(player.currentTime().seconds)
+        }
         let drawn = sourcePreview.lastDrawnSecond
         if player.rate != 0 { return drawn.map { !isFromBeforeTheSeek($0) } ?? false }
         let target = min(currentTime, max(0, playbackDuration - 1.0 / 600))
@@ -2340,18 +2359,19 @@ enum EditorOpenIntent { case warm, open }
     private var canvasLayerIsEmpty: Bool {
         canvasLayer.map { $0.player !== player || !$0.isReadyForDisplay } ?? false
     }
-    /// What the live video has drawn is on the screen a few refreshes after its layer says it has a picture.
-    private func waitForCanvasLayer() async {
+    /// What the live video has drawn is on the screen a few refreshes after its layer says it has a picture. It may never say
+    /// so: this waits only while it is `needed`, and `watchForPlayedFrame` is what ends that.
+    private func waitForCanvasLayer(while needed: @MainActor () -> Bool) async {
         var wasEmpty: Bool
         repeat {
             wasEmpty = canvasLayerIsEmpty
             try? await Task.sleep(for: Self.playedFrameSettle)
-        } while canvasLayerIsEmpty && !Task.isCancelled
+        } while canvasLayerIsEmpty && needed() && !Task.isCancelled
         if wasEmpty { try? await Task.sleep(for: Self.playedFrameSettle) }
     }
     /// One per candidate, started when its live item is ready. A frame report that never lands (or is rejected for good)
-    /// must not leave the previous picture covering a playable preview. Before the video has drawn there is only black
-    /// under it, so then the picture stays, now with Retry, and the bound starts again (KRI-1939).
+    /// must not leave the previous picture covering a playable preview. Before the video has drawn, and its layer has that,
+    /// there is only black under it, so then the picture stays, now with Retry, and the bound starts again (KRI-1939).
     private func armRetainedPreviewTimeout() {
         let ticket = currentPreviewWork
         guard retainedPreview != nil, previewWork.awaitingFrame, previewWork.isPending(ticket),
@@ -2361,11 +2381,11 @@ enum EditorOpenIntent { case warm, open }
             while true {
                 try? await Task.sleep(for: Self.retainedPreviewBound)
                 guard let self, !Task.isCancelled, ticket == self.currentPreviewWork, self.previewWork.isPending(ticket) else { return }
-                guard self.liveVideoShowsItsSecond() else {
+                guard self.liveVideoShowsItsSecond(), !self.canvasLayerIsEmpty else {
                     if self.previousPreviewStatus == .updating { self.previousPreviewStatus = .slow }
                     continue
                 }
-                await self.waitForCanvasLayer()
+                try? await Task.sleep(for: Self.playedFrameSettle)
                 guard !Task.isCancelled, ticket == self.currentPreviewWork, self.previewWork.end(ticket) else { return }
                 self.previewResumeIntent = nil
                 self.retirePreviousPreview()
@@ -2501,7 +2521,7 @@ enum EditorOpenIntent { case warm, open }
         var waited: Duration = .zero
         Task { @MainActor [weak self] in
             while let self, self.awaitedPreviewFrame?.ticket == ticket, self.previewWork.isPending(ticket) {
-                guard self.liveVideoShowsItsSecond() else {
+                guard self.liveVideoShowsItsSecond(), !self.canvasLayerIsEmpty else {
                     waited += Self.playedFrameSettle
                     // Not while a still is on its way: it can be all that is needed.
                     if !self.previewStalled, self.player?.rate == 0, self.scrubFrameTask == nil, !self.interactiveScrub,
@@ -2509,7 +2529,7 @@ enum EditorOpenIntent { case warm, open }
                     try? await Task.sleep(for: Self.playedFrameSettle)
                     continue
                 }
-                await self.waitForCanvasLayer()
+                try? await Task.sleep(for: Self.playedFrameSettle)
                 guard self.awaitedPreviewFrame?.ticket == ticket, self.previewWork.end(ticket) else { return }
                 self.previewResumeIntent = nil
                 self.clearPreviewStall()
@@ -2518,11 +2538,23 @@ enum EditorOpenIntent { case warm, open }
             }
         }
     }
+    /// No receipt will ever arrive for this edit, but its item is there: play, and let the ready item complete the pending
+    /// work instead of failing the preview.
+    private func playWithoutReceipt(_ pending: AwaitedPreviewFrame) {
+        guard !pending.isSwap else { return stopWaitingForSwapFrame(pending.ticket) }
+        awaitedPreviewFrame = nil
+        admitPreviewFrame(player: pending.player, ticket: pending.ticket)
+        NativePreviewDiagnostics.record("playback-receipt-unavailable")
+    }
     private func playbackFrameWasComposed(_ ticket: NativeEditorPreviewWork, at second: Double) {
         guard let pending = awaitedPreviewFrame, pending.ticket == ticket, ticket == currentPreviewWork else { return }
         // `rate` is the intent: a swapped-in video that is only starting to play has not set `isPlaying` yet.
         if isPlaying || pending.player.rate != 0 {
-            if isFromBeforeTheSeek(second), observeAwaitedPlaybackFrame(ticket) { return }
+            // Never this one. When the next one cannot be asked for, `watchForPlayedFrame` finds it.
+            guard !isFromBeforeTheSeek(second) else {
+                _ = observeAwaitedPlaybackFrame(ticket)
+                return
+            }
             acceptAwaitedFrame(ticket, item: pending.item, composition: pending.composition)
             playedFrameWasDrawn()
         } else if scrubFrameTask == nil, !interactiveScrub {
@@ -6947,20 +6979,7 @@ enum EditorOpenIntent { case warm, open }
             pausePlayback()
             return
         }
-        if let pending = awaitedPreviewFrame {
-            let ticket = pending.ticket
-            if !observeAwaitedPlaybackFrame(ticket) {
-                if pending.isSwap {
-                    stopWaitingForSwapFrame(ticket)
-                } else {
-                    // No receipt will ever arrive for this edit, but the item is already on screen: play, and let
-                    // the ready item complete the pending work instead of failing the preview.
-                    awaitedPreviewFrame = nil
-                    admitPreviewFrame(player: pending.player, ticket: ticket)
-                    NativePreviewDiagnostics.record("playback-receipt-unavailable")
-                }
-            }
-        }
+        if let pending = awaitedPreviewFrame, !observeAwaitedPlaybackFrame(pending.ticket) { playWithoutReceipt(pending) }
         // Scrubbing renders stills independently of AVPlayer. Only that handoff
         // (or replay) needs a seek; ordinary resume keeps the decoded surface.
         if playbackDuration > 0, currentTime >= playbackDuration - playbackEndTolerance {
@@ -7041,7 +7060,7 @@ enum EditorOpenIntent { case warm, open }
         if layerDrewDuringHandoff { releasePictureBeforeSwap(ifPlayingAfter: Self.playedFrameSettle) }
         guard let cover = playbackCover else { return }
         Task { @MainActor [weak self] in
-            await self?.waitForCanvasLayer()
+            await self?.waitForCanvasLayer { [weak self] in self?.playbackCover === cover }
             guard let self, self.playbackCover === cover else { return }
             self.removePlaybackCover()
         }
@@ -7138,8 +7157,10 @@ enum EditorOpenIntent { case warm, open }
         pendingPlayRequest = false
         player?.pause()
         isPlaying = false
-        // The video has drawn from there, so the frame it is paused on is its own, not the one Play was tapped on.
-        if !playbackHandoffInFlight { removePlaybackCover() } else if playbackSeekLanded { endPlaybackHandoff() }
+        // The video has drawn from there, so the frame it is paused on is its own, not the one Play was tapped on. While its
+        // layer does not have that frame yet, the picture stays until the still of this second takes its place.
+        let needsStill = !playbackHandoffInFlight && playbackCover != nil && canvasLayerIsEmpty
+        if needsStill { playbackCover = nil } else if !playbackHandoffInFlight { removePlaybackCover() } else if playbackSeekLanded { endPlaybackHandoff() }
         // Preserve a scrub target while its seek is still pending. Otherwise
         // freeze at the player's actual clock, not the last 50ms UI sample.
         if playbackSeekTarget == nil, let player, player.currentItem?.status == .readyToPlay {
@@ -7147,7 +7168,7 @@ enum EditorOpenIntent { case warm, open }
             if seconds.isFinite { currentTime = min(max(0, seconds), max(0, playbackDuration)) }
         }
         // Paused before a swapped-in video played a frame: its still has to show it instead.
-        if awaitedPreviewFrame?.isSwap == true { _ = requestScrubFrame(at: currentTime) }
+        if needsStill || awaitedPreviewFrame?.isSwap == true { _ = requestScrubFrame(at: currentTime) }
     }
 
     /// Editor playback is media audio, including when the silent switch is on.

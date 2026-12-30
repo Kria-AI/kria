@@ -4191,7 +4191,7 @@ final class NativeEditorSessionTests: XCTestCase {
     /// non-https link fails with no network). `snapshots`: opened the way a tap opens it, for an account that keeps what an
     /// open read on this phone, there.
     /// `converted`: without it, the saved clip is as new to this phone as after an install.
-    static func keepPreviewSession(keep: Bool, savedClip: String = "source", converted: Bool = true, cards: [String] = [], photo: String? = nil, savedPhoto: String? = nil,
+    static func keepPreviewSession(keep: Bool, savedClip: String = "source", converted: Bool = true, length: Double = 2, cards: [String] = [], photo: String? = nil, savedPhoto: String? = nil,
                                    sound: Bool = false, unreadableCard: Bool = false,
                                    threadID: UUID = UUID(), jobID: UUID = UUID(), snapshots: EditorOpenSnapshots? = nil,
                                    previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render)
@@ -4215,7 +4215,7 @@ final class NativeEditorSessionTests: XCTestCase {
             try SourceAssetStore(project: project).bind(mediaID: mediaID, original: asset)
             let fingerprint = try XCTUnwrap(asset.fingerprint)
             clips[mediaID] = NativeTimelineSource(mediaID: mediaID, sourceURL: nil,
-                original: OriginalMediaDescriptor(sha256: fingerprint.hex, byteCount: fingerprint.byteCount, durationS: 2,
+                original: OriginalMediaDescriptor(sha256: fingerprint.hex, byteCount: fingerprint.byteCount, durationS: length,
                     width: 1080, height: 1920, orientationDegrees: 0, hasAudio: true), localRequired: true)
             // The other clip is HDR. The editor converts such a clip the first time this install shows it: a second here, but
             // on a GitHub Mac as long as a test waits for its rebuild (KRI-1939). So it is converted before anything is timed.
@@ -4297,12 +4297,12 @@ final class NativeEditorSessionTests: XCTestCase {
         func baseVariant(_ generation: String, text: String) -> [String: JSONValue] {
             ["variant_id": .string("variant"), "render_generation_id": .string(generation), "render_status": .string("ready"),
              "render_destination": .string("cloud"), "resolved_archetype": .string("montage"),
-             "output_url": .string("file:///tmp/kria-keep-preview-\(generation).mp4"), "duration_s": .number(2),
+             "output_url": .string("file:///tmp/kria-keep-preview-\(generation).mp4"), "duration_s": .number(length),
              "editor_capabilities": .object(["timeline": .bool(true), "text_elements": .bool(true), "mix": .bool(false)]),
              "user_timeline": .object(["slots": .array([.object(["slot_id": .string("s1"), "clip_index": .number(0),
-                "in_s": .number(0), "duration_s": .number(2), "source_duration_s": .number(2), "removed": .bool(false)])])]),
+                "in_s": .number(0), "duration_s": .number(length), "source_duration_s": .number(length), "removed": .bool(false)])])]),
              "text_elements": .array([.object(["id": .string(keepTextID), "text": .string(text), "start_s": .number(0),
-                "end_s": .number(2), "x_frac": .number(0.5), "y_frac": .number(0.4), "font_family": .string("Inter"),
+                "end_s": .number(length), "x_frac": .number(0.5), "y_frac": .number(0.4), "font_family": .string("Inter"),
                 "size_px": .number(72), "z": .number(1)])])]
         }
         let fake = EditorCommitSpy(
