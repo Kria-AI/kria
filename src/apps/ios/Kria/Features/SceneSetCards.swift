@@ -978,6 +978,14 @@ private struct SceneTextView: UIViewRepresentable {
                let target = textView.textRange(from: start, to: end) {
                 textView.replace(target, withText: fitting)
                 if textView.text != parent.text { textViewDidChange(textView) }
+                // A paste whose change is refused puts the caret back in front of what just went in (KRI-1729).
+                let filled = textView.text ?? ""
+                let end = NSRange(location: min(range.location + (fitting as NSString).length, (filled as NSString).length), length: 0)
+                DispatchQueue.main.async {
+                    guard textView.text == filled else { return }
+                    textView.selectedRange = end
+                    textView.scrollRangeToVisible(end)
+                }
             }
             return false
         }
