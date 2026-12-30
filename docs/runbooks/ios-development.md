@@ -440,7 +440,7 @@ including revision checks and rename idempotency. Deletion is confirmed and
 blocked during rendering or pending uploads. Microphone chat input is deferred.
 Native system authentication, Photos, AI consent, and share sheets remain native. Agreement to share media with Kria's AI providers is given once per account (`AIConsentView` gates the workspace); there is no per-upload consent screen, only a short caption in the picker saying what is uploaded.
 
-Generated clips and music have a second, server-recorded notice (KRI-1837). `AuthStore.requireGeneratedMediaConsent()` is the one entry point: it reads `GET /me/generated-media-consent` on every call (nothing is cached), presents `GeneratedMediaConsentView` from the top-most view controller when the creator has not accepted the version this build ships (`GeneratedMediaConsentCopy.version`), and answers true only after `POST /me/generated-media-consent` returns an acceptance. A failed read, an unknown server version, "Not now" and any account change answer false; declining never signs out. Change the wording and the version together. `AuthStore.aiConsentVersion` is unrelated and must not move for this notice.
+Generated clips and music have no notice of their own (KRI-1837). `AIConsentView` names fal, Alibaba and ElevenLabs and what each receives, and the server keeps the record that lets anything be sent. `AuthStore.acceptAIConsent()` saves it with `POST /me/generated-media-consent`; `AuthStore.requireGeneratedMediaConsent()` is the one entry point before a clip. It reads the record on every call (nothing is cached), saves it if the onboarding yes never reached the server, and shows nothing. A failed read or save, an unknown server version, a missing onboarding yes and any account change answer false. When more may be sent or another company receives it, change the page, `GeneratedMediaConsentCopy.version`, the server's version and `AuthStore.aiConsentVersion` together, so everyone sees the page once more.
 
 Native footage controls persist `playback_rate` and normalized `source_crop` in the editor document. Retiming keeps each timeline window fixed: slow motion consumes less source, while footage that ends early holds its last frame. Still images retain their placement duration, and held video tails do not stretch source audio. Crop coordinates use the decoded source with a top-left origin; rendering and selection geometry must agree for rotated footage. The controls participate in document undo and save.
 
@@ -1404,9 +1404,7 @@ covers.
   sign-in sheet isn't up.
 - **Fixture states** via `-ui-testing-brand` + `KRIA_BRAND_STATE`: `signin`
   (default empty state), `signin-error` (seeds a Google-cancellation message
-  through `SignInView(initialMessage:)`), `consent` (`AIConsentView`),
-  `generated-consent` and `generated-consent-offline` (`GeneratedMediaConsentView`; the live gate runs under
-  `-ui-testing-account -ui-testing-generated-consent` with `KRIA_ACCOUNT_TEST_MODE=consent-*`).
+  through `SignInView(initialMessage:)`), `consent` (`AIConsentView`).
   `BrandPreviewHost` also honours `UI_TEST_DYNAMIC_TYPE_SIZE=accessibility5`
   (alongside the older `KRIA_BRAND_LARGE_TEXT=1` → `.accessibility3`).
 - Coverage: `SignInTypographyGuardTests.swift` (Inter-Bold font registered) and
