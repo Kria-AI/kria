@@ -537,7 +537,7 @@ class UISelectionTests(unittest.TestCase):
                 self.assertEqual(sum(len(part) for part in parts), len(inventory))
                 loads = [
                     sum(ui.weights(part, durations).values())
-                    + (420 if i == 0 and count > 1 else 0)
+                    + (ui.UNIT_OVERHEAD_SECONDS if i == 0 and count > 1 else 0)
                     for i, part in enumerate(parts)
                 ]
                 self.assertLessEqual(max(loads) - min(loads), max(durations.values()))
@@ -704,7 +704,7 @@ class ShardOverheadTests(unittest.TestCase):
     def test_unit_overhead_reduces_first_shard_without_changing_coverage(self):
         tests = {f"test{i}" for i in range(24)}
         durations = dict.fromkeys(tests, 120)
-        parts = [ui.shard_tests(tests, f"{i}/3", durations) for i in range(1, 4)]
+        parts = [ui.shard_tests(tests, f"{i}/3", durations, overhead=420) for i in range(1, 4)]
         self.assertEqual(set.union(*parts), tests)
         self.assertEqual(sum(map(len, parts)), len(tests))
         loads = [
@@ -713,6 +713,31 @@ class ShardOverheadTests(unittest.TestCase):
         self.assertLessEqual(max(loads) - min(loads), 120)
         self.assertLess(len(parts[0]), len(parts[1]))
         self.assertEqual(ui.shard_tests(tests, "1/1", durations), tests)
+
+    # From job start to the UI step on the nightly's green build/unit steps,
+    # 2026-12-17..12-31 (runs 50170835213..52864784922): shard 1, which also runs
+    # the unit suite, a median 52.1 min (17 legs); the other shards 7.75 (62).
+    NIGHTLY_SHARD_ONE_BEFORE_UI = 52.1 * 60
+    NIGHTLY_OTHER_SHARDS_BEFORE_UI = 7.75 * 60
+
+    def test_the_nightlys_first_shard_is_planned_with_its_unit_suite(self):
+        # The partition reserved 7 min for shard 1's unit suite, which takes
+        # about 44. Its UI share then ran past the 120-minute job on every night
+        # it got a Mac (10 of 10, 12-17..12-30) and those tests never finished.
+        tests, durations = ui.expected_tests("full"), ui.load_durations()
+        count = ui.shard_count("full")
+        parts = [ui.shard_tests(tests, f"{i}/{count}", durations) for i in range(1, count + 1)]
+        self.assertEqual(set().union(*parts), tests)
+        planned = [
+            sum(ui.weights(part, durations).values())
+            + (self.NIGHTLY_SHARD_ONE_BEFORE_UI if i == 0 else self.NIGHTLY_OTHER_SHARDS_BEFORE_UI)
+            for i, part in enumerate(parts)
+        ]
+        # Balanced to one test (and the minute the measurement is rounded to).
+        self.assertLessEqual(max(planned) - min(planned), max(durations.values()) + 60, planned)
+        workflow = (ui.ROOT / ".github/workflows/ios.yml").read_text()
+        timeout = int(re.search(r"timeout-minutes: \$\{\{ matrix\.shard && (\d+) \|\|", workflow)[1])
+        self.assertLessEqual(max(planned), timeout * 60, planned)
 
     def test_shards_without_unit_work_balance_every_leg(self):
         # PR UI legs run no unit tests, so no leg reserves time for them.
