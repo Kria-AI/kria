@@ -631,7 +631,7 @@ def slow_proof_summary(value, reason):
         return f"all {total} run ({reason})"
     kept = 0 if value == "none" else len(value.split(","))
     return (
-        f"{kept} of {total} run for what changed, plus the "
+        f"{kept} of {total} run for changed test files, plus the "
         f"{len(render_evidence.CRITICAL)} critical ones and any a journey names; "
         "main and nightly run all"
     )

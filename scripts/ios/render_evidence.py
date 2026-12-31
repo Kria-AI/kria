@@ -1,34 +1,18 @@
 #!/usr/bin/env python3
-"""Slow iPhone unit proofs and which of them a pull request runs (stdlib only).
+"""Slow iPhone unit tests and which of them a pull request runs (stdlib only).
 
-Most KriaTests cases take well under a second. A few dozen build a live
-preview, export an MP4 and read frames back (several with Vision text
-recognition on every word), or play media in real time. On the hosted
-simulator they are most of the unit leg: in ten PR unit legs on 2026-12-29/30
-the 4,400-test suite took 29-52 min and the cases under 5 s took only 9-11 min
-of it.
+Most KriaTests cases take well under a second. A few hundred build a live
+preview, export an MP4 and read frames back, or play media in real time, and
+are most of the unit leg: about 45 of 50 minutes on 2026-12-29..31. They run
+after merge and before TestFlight, even when a pull request changes the code
+they cover (maintainer decision, 2026-12-31).
 
 `unit-test-measured-durations.json` lists every case whose hosted median is at
 least SLOW_SECONDS (refresh-ui-durations.py rewrites it from CI logs). A pull
-request runs a listed case only when its diff can change what the case
-observes:
+request runs a listed case only when it changes that case's own test file, when
+the case is CRITICAL, or when a selected journey names it. A change to this
+selection itself (SELECTION) runs them all.
 
-  - its own test file, or a Swift file (app, package or test side) that
-    declares a type its test file names, adds a conformance to one, adds an
-    extension member the test file names, or declares a free function it
-    calls; read together with the test support it builds on (shared test
-    files, the app's *Fixture* builders), one step deep;
-  - a fixture its test file names, or a String Catalog when its test file
-    reads localized strings;
-  - any SHARED input (the media engine package, the generated API contract,
-    bundled resources, fonts, project.yml, the server caption guides, this
-    selector), the app's RENDER_ENGINE code (native editor, text, device
-    render and slide-post files, which proofs reach through the renderer),
-    a deleted Swift file, a Swift test file without a test class (a helper),
-    or a fixture no test names: those run every listed case.
-
-CRITICAL cases (one preview/export pixel proof, two Save/reopen/Undo proofs)
-run on every pull request, and so does any case a selected journey names.
 Every unlisted case always runs, so a new or renamed slow test runs until it
 is measured. Every push to main (ios.yml, before TestFlight) and the nightly
 regression run the whole unit suite.
@@ -54,15 +38,9 @@ REPO = Path(__file__).resolve().parents[2]
 MEASURED = Path(__file__).with_name("unit-test-measured-durations.json")
 JOURNEY_MANIFEST = REPO / "scripts/ci/journey-manifest.json"
 TESTS_DIR = "src/apps/ios/Tests/KriaTests"
-SWIFT_ROOTS = (
-    "src/apps/ios/Kria/",
-    "src/apps/ios/Packages/",
-    TESTS_DIR + "/",
-)
-FIXTURES = "src/apps/ios/Tests/Fixtures/"
 
 # A case is slow when its hosted median takes at least this long.
-SLOW_SECONDS = 5.0
+SLOW_SECONDS = 1.0
 
 # Run on every pull request whatever it changes: the compact preview/export and
 # Save/reopen/Undo proofs of the critical merge gate.
@@ -76,96 +54,14 @@ CRITICAL = (
 )
 
 # A pull request that changes any of these runs every listed case.
-SHARED = (
-    "src/apps/ios/Packages/",
-    "src/apps/ios/Kria/Generated/",
-    "src/apps/ios/Kria/Resources/",
-    "src/apps/ios/project.yml",
-    "src/apps/ios/Tests/KriaTests/Info.plist",
-    # The server half of the caption proofs: its guides decide where the saved video draws captions.
-    "src/apps/api/app/pipeline/phone_captions.py",
-    "src/apps/web/public/fonts/",
-    # Bundled into the app, and the faces the caption proofs expect.
-    "src/apps/api/assets/fonts/",
-    "tests/fixtures/caption-glyph-parity/",
+SELECTION = (
     "scripts/ios/render_evidence.py",
     "scripts/ios/unit-test-measured-durations.json",
     "scripts/ios/verify.sh",
 )
-# The app's own render engine: the native editor, text, font and glyph code,
-# device render and slide-post code (the paths main's render/export proofs ran
-# for). A proof reaches it through the renderer, not by name, so a change here
-# runs every listed case: the shared engine fails open.
-RENDER_ENGINE = (
-    "src/apps/ios/Kria/Core/Native",
-    "src/apps/ios/Kria/Features/Native",
-    "src/apps/ios/Kria/Core/DeviceRender",
-    "src/apps/ios/Kria/Features/DeviceRender",
-    "src/apps/ios/Kria/Features/TextRole",
-    "src/apps/ios/Kria/Core/SlidePost",
-    "src/apps/ios/Kria/Features/SlidePost",
-    # The saved moment export proof reaches these through the editor.
-    "src/apps/ios/Kria/Core/SavedMoment",
-    "src/apps/ios/Kria/Features/MomentPanel",
-)
-# String Catalogs live under Resources/ but change no rendered pixel: a catalog
-# edit runs only the cases whose test file reads localized strings.
-CATALOG = ".xcstrings"
-LOCALIZED = re.compile(r"String\(localized|NSLocalizedString|LocalizedStringResource")
 
 TEST_CLASS = re.compile(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b")
-# Top-level declarations other files can use: private, fileprivate and nested
-# types are invisible outside their file (and share names like Fixture).
-DECLARATION = re.compile(
-    r"^(?:@\w+(?:\([^)]*\))?\s+)*"
-    r"(?:(?:public|internal|final|open|nonisolated|indirect)\s+)*"
-    r"(struct|class|enum|actor|protocol|extension|typealias)\s+([A-Z]\w*)",
-    re.M,
-)
-# Free functions at file scope (test helpers such as makeSession()).
-FREE_FUNCTION = re.compile(
-    r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|internal|nonisolated)\s+)*func\s+([a-z]\w*)\s*[(<]",
-    re.M,
-)
-# A top-level extension: its type and what follows the name (": Codable", "where ...").
-EXTENSION = re.compile(
-    r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|internal|nonisolated)\s+)*"
-    r"extension\s+([A-Z]\w*)([^{\n]*)"
-)
-# Members an extension adds that other files can call.
-MEMBER = re.compile(
-    r"^    (?:@\w+(?:\([^)]*\))?\s+)*"
-    r"(?:(?:public|internal|static|class|override|mutating|nonmutating|nonisolated|final|convenience)\s+)*"
-    r"(?:func|var|let|case)\s+`?(\w+)",
-    re.M,
-)
-TYPE_NAME = re.compile(r"\b([A-Z]\w*)\b")
-WORD = re.compile(r"\b(\w+)\b")
-CALL = re.compile(r"\b([a-z]\w*)\s*\(")
-
-
-def is_support(path):
-    """Test support: a test-side file other tests build on, or an app-side fixture builder."""
-    return path.startswith(TESTS_DIR + "/") or "Fixture" in Path(path).name
-
-
-def extensions(source):
-    """(type, text after the name, body) for each top-level extension; the body
-    runs to the closing brace at column 0, or is the line itself for a one-liner."""
-    lines = source.splitlines()
-    found = []
-    for index, line in enumerate(lines):
-        match = EXTENSION.match(line)
-        if not match:
-            continue
-        body = [line]
-        if not line.rstrip().endswith("}"):
-            for following in lines[index + 1 :]:
-                if following.startswith("}"):
-                    break
-                body.append(following)
-        found.append((match.group(1), match.group(2), "\n".join(body)))
-    return found
+FUNCTION = re.compile(r"\bfunc (\w+)\s*\(")
 
 
 def measured(path=MEASURED):
@@ -186,7 +82,7 @@ _TREES = {}
 
 
 def tree_of(root=REPO):
-    """The parsed Swift sources of `root`, read once per process."""
+    """The unit tests of `root`, read once per process."""
     key = Path(root).resolve()
     if key not in _TREES:
         _TREES[key] = Tree(key)
@@ -194,75 +90,20 @@ def tree_of(root=REPO):
 
 
 class Tree:
-    """The Swift sources of one checkout."""
+    """The KriaTests sources of one checkout and the file of each test class."""
 
     def __init__(self, root=REPO):
         self.root = Path(root)
-        self.sources = {}
-        for top in SWIFT_ROOTS:
-            for path in sorted((self.root / top).rglob("*.swift")):
-                relative = path.relative_to(self.root).as_posix()
-                self.sources[relative] = path.read_text(errors="replace")
-        self.declares, self.functions, self.classes = {}, {}, {}
-        conforms, helpers = {}, {}
-        for path, source in self.sources.items():
-            for kind, name in DECLARATION.findall(source):
-                if kind != "extension":
-                    self.declares.setdefault(name, set()).add(path)
-            for name, rest, body in extensions(source):
-                if rest.strip().startswith(":"):
-                    # `extension X: Codable` changes how every X behaves.
-                    conforms.setdefault(name, set()).add(path)
-                else:
-                    for member in MEMBER.findall(body):
-                        helpers.setdefault(name, {}).setdefault(member, set()).add(path)
-            for name in FREE_FUNCTION.findall(source):
-                self.functions.setdefault(name, set()).add(path)
-            if path.startswith(TESTS_DIR + "/"):
-                for name in TEST_CLASS.findall(source):
-                    self.classes[name] = path
-        # Only extensions of this tree's own types count: one of String or View
-        # is not a use of the app's code.
-        for name, paths in conforms.items():
-            if name in self.declares:
-                self.declares[name] |= paths
-        self.helpers = {name: found for name, found in helpers.items() if name in self.declares}
+        self.classes, self.functions = {}, {}
+        for path in sorted((self.root / TESTS_DIR).rglob("*.swift")):
+            relative = path.relative_to(self.root).as_posix()
+            source = path.read_text(errors="replace")
+            self.functions[relative] = set(FUNCTION.findall(source))
+            for name in TEST_CLASS.findall(source):
+                self.classes[name] = relative
 
     def test_file(self, test):
         return self.classes.get(test.split("/")[0])
-
-    def uses(self, source):
-        """Files declaring a type, used extension member or free function `source` names."""
-        paths = set()
-        words = set(WORD.findall(source))
-        for name in set(TYPE_NAME.findall(source)):
-            paths |= self.declares.get(name, set())
-            # A plain extension counts where the source names one of its members.
-            for member, files in self.helpers.get(name, {}).items():
-                if member in words:
-                    paths |= files
-        for name in set(CALL.findall(source)):
-            paths |= self.functions.get(name, set())
-        return paths
-
-    def triggers(self, test):
-        """Paths whose change can change what `test` observes (besides SHARED):
-        what its test file uses, read together with the test support it builds
-        on (shared test files and the app's *Fixture* builders), one step deep."""
-        own = self.test_file(test)
-        if own is None:
-            return None
-        first = self.uses(self.sources[own])
-        support = sorted(path for path in first if path != own and is_support(path))
-        text = "\n".join([self.sources[own], *(self.sources[path] for path in support)])
-        return {own} | first | self.uses(text)
-
-    def reads_localized(self, test):
-        own = self.test_file(test)
-        return own is not None and bool(LOCALIZED.search(self.sources[own]))
-
-    def names_fixture(self, fixture, source):
-        return Path(fixture).name in source or Path(fixture).stem in source
 
 
 def selection(paths, root=REPO, measured_path=MEASURED):
@@ -273,41 +114,13 @@ def selection(paths, root=REPO, measured_path=MEASURED):
     """
     if not paths:
         return "all", "empty diff"
-    tree = tree_of(root)
-    for path in paths:
-        if path.startswith(SHARED) and not path.endswith(CATALOG):
-            return "all", f"shared input {path}"
-        if path.startswith(RENDER_ENGINE):
-            return "all", f"render engine {path}"
-        if path.endswith(".swift") and path.startswith(SWIFT_ROOTS) and path not in tree.sources:
-            if not (tree.root / path).exists():
-                return "all", f"deleted or renamed Swift file {path}"
-        if path.startswith(TESTS_DIR + "/") and path.endswith(".swift"):
-            if path in tree.sources and not TEST_CLASS.search(tree.sources[path]):
-                return "all", f"test helper {path}"
-        if path.startswith(FIXTURES):
-            if not any(
-                tree.names_fixture(path, source)
-                for name, source in tree.sources.items()
-                if name.startswith(TESTS_DIR + "/")
-            ):
-                return "all", f"fixture no test names {path}"
     changed = set(paths)
-    catalogs = any(path.endswith(CATALOG) for path in paths)
-    fixtures = [path for path in paths if path.startswith(FIXTURES)]
-    keep = set()
-    for test in listed(measured_path):
-        triggers = tree.triggers(test)
-        if triggers is None:
-            continue  # A gone case is never skipped (see skip_args) and `check` names it.
-        own = tree.sources[tree.test_file(test)]
-        if (
-            triggers & changed
-            or (catalogs and tree.reads_localized(test))
-            or any(tree.names_fixture(path, own) for path in fixtures)
-        ):
-            keep.add(test)
-    return keep, f"{len(keep)} slow case(s) use what changed"
+    for path in SELECTION:
+        if path in changed:
+            return "all", f"the selection itself changed: {path}"
+    tree = tree_of(root)
+    keep = {test for test in listed(measured_path) if tree.test_file(test) in changed}
+    return keep, f"{len(keep)} slow case(s) in changed test files"
 
 
 def encode(selected):
@@ -380,9 +193,7 @@ def missing_in(tree, tests):
     for test in sorted(tests):
         cls, _, method = test.partition("/")
         own = tree.classes.get(cls)
-        if not method or "/" in method or own is None or not re.search(
-            rf"\bfunc {re.escape(method)}\s*\(", tree.sources[own]
-        ):
+        if not method or "/" in method or own is None or method not in tree.functions[own]:
             gone.append(test)
     return gone
 

@@ -53,7 +53,7 @@ class RefreshDurationsTests(unittest.TestCase):
         previous = {"A/testSlow": 30.0, "Gone/testSlow": 9.0}
         exists = lambda test: test != "Gone/testSlow"
         self.assertEqual(refresh.slow_unit_list({}, previous, exists), {"A/testSlow": 30.0})
-        sampled = {"A/testSlow": [2.0, 2.0], "B/testNew": [6.0, 8.0]}
+        sampled = {"A/testSlow": [0.5, 0.5], "B/testNew": [6.0, 8.0]}
         self.assertEqual(refresh.slow_unit_list(sampled, previous, exists), {"B/testNew": 7.0})
 
     def test_u8_a_log_with_escape_sequences_is_still_read(self):

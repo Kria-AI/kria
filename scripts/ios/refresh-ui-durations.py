@@ -15,8 +15,8 @@ inventory. Durations only size and balance shards; they never change coverage.
 
 The same logs give every passing KriaTests case's time. Cases whose median is
 at least render_evidence.SLOW_SECONDS and that KriaTests still has are written
-to unit-test-measured-durations.json: pull requests run those only when their
-diff touches what they use (render_evidence.py). A case that got faster drops
+to unit-test-measured-durations.json: pull requests run those only when they
+change the test's own file (render_evidence.py). A case that got faster drops
 out and runs on every PR again; main and nightly run all of them regardless.
 """
 

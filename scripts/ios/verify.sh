@@ -333,7 +333,7 @@ if [[ "$MODE" == "unit" || "$MODE" == "repeat" ]]; then
   BUILD_TEST_ARGS+=(-skip-testing:KriaUITests)
 fi
 RUN_TEST_ARGS+=(-skip-testing:KriaUITests)
-# PRs run only the slow unit proofs their diff can affect, plus the critical
+# PRs run only the slow unit tests in the test files they change, plus the critical
 # ones (render_evidence.py); main pushes and nightly run them all. Unset, "all"
 # or an unreadable value skips nothing.
 if [[ -n "${KRIA_IOS_SLOW_PROOFS:-}" && "${KRIA_IOS_SLOW_PROOFS}" != "all" ]]; then

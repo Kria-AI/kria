@@ -1,8 +1,20 @@
-"""A PR unit run keeps every slow proof its diff can affect (render_evidence.py).
+"""Slow iPhone unit tests run after merge, before TestFlight (render_evidence.py).
 
-Each test names the failure mode it guards (U1-U14 in the lean-gate PR): a PR
-that changes what a slow proof uses must still run it, and anything that is
-not a readable pull-request diff runs every proof.
+Decision (2026-12-31): a pull request runs the fast tests, the CRITICAL slow
+ones, any a selected journey names, and the slow tests of a test file it
+changes, even when it changes code another slow test covers. The ways that can
+go wrong, each guarded below under its number:
+
+U1: app or engine code brings the slow tests back, and PRs take an hour again.
+U2: a changed test file's own slow tests first run after merge.
+U4: a change to this selection itself is not proven by a whole run.
+U5: a deleted or renamed test file breaks the selection.
+U6/U7: a new, unmeasured or fast case is skipped.
+U8/U14: a listed case is renamed or gone and nobody notices.
+U9/U10: anything but a readable pull request diff skips tests.
+U11: a journey's named test is missing from the result.
+U12: the critical cases are skipped.
+U13: the run before TestFlight skips tests.
 """
 
 import importlib.util
@@ -36,32 +48,16 @@ def fake_git(paths):
 
 
 class SyntheticTree:
-    """A minimal checkout: one slow proof, the app code it uses and code it does not."""
+    """A minimal checkout: two slow tests, a fast one and app code."""
 
     FILES = {
-        f"{CORE}/Widget.swift": "public struct Widget {\n    var size = 1\n}\n",
-        # A plain extension the proof calls a member of, and one it does not.
-        f"{CORE}/WidgetExport.swift": "extension Widget {\n    func exportFrames() -> Int { 1 }\n}\n",
-        f"{CORE}/WidgetChat.swift": "extension Widget {\n    var chatLabel: String { \"\" }\n}\n",
-        # A conformance changes every Widget, whatever members the proof names.
-        f"{CORE}/WidgetCoding.swift": "extension Widget: Codable {}\n",
-        f"{CORE}/Unrelated.swift": "struct Unrelated {}\nprivate struct Fixture {}\n",
-        # Extending a system type is not a use of the app's code.
-        f"{CORE}/StringHelpers.swift": "extension String {\n    var exportFrames: Int { 0 }\n}\n",
-        f"{CORE}/Helpers.swift": "func widgetCount() -> Int { 1 }\n",
-        # Test support the proof builds on: what it uses counts too.
-        f"{CORE}/WidgetUITestFixtures.swift": "func makeWidget() -> Widget { Widget() }\n",
+        f"{CORE}/Widget.swift": "public struct Widget {}\n",
+        f"{CORE}/Unrelated.swift": "struct Unrelated {}\n",
+        f"{CORE}/NativeClipClock.swift": "struct NativeClipClock {}\n",
         f"{TESTS}/WidgetTests.swift": (
             "import XCTest\n"
             "final class WidgetTests: XCTestCase {\n"
-            "    private struct Fixture {}\n"
-            "    func testSlowExport() {\n"
-            "        let widget = makeWidget()\n"
-            "        _ = widgetCount()\n"
-            "        _ = widget.exportFrames()\n"
-            "        _ = String(localized: \"Export\")\n"
-            "        _ = \"Fixtures/WidgetFrames.json\"\n"
-            "    }\n"
+            "    func testSlowExport() { _ = Widget() }\n"
             "    func testFast() {}\n"
             "}\n"
         ),
@@ -70,16 +66,6 @@ class SyntheticTree:
         ),
         f"{TESTS}/SharedProbe.swift": "struct SharedProbe {}\n",
         "src/apps/ios/Tests/Fixtures/WidgetFrames.json": "{}\n",
-        "src/apps/ios/Tests/Fixtures/Orphan.json": "{}\n",
-        # App-side render engine no test names: proofs reach it through the renderer.
-        f"{CORE}/NativeClipClock.swift": "struct NativeClipClock {}\n",
-        "src/apps/ios/Kria/Features/NativeEditorModel.swift": "struct NativeEditorModel {}\n",
-        f"{CORE}/DeviceRenderStep.swift": "struct DeviceRenderStep {}\n",
-        "src/apps/ios/Kria/Features/DeviceRenderSheet.swift": "struct DeviceRenderSheet {}\n",
-        "src/apps/ios/Kria/Features/TextRoleStyle.swift": "struct TextRoleStyle {}\n",
-        f"{CORE}/SlidePostModel.swift": "struct SlidePostModel {}\n",
-        "src/apps/ios/Kria/Features/SlidePostCanvas.swift": "struct SlidePostCanvas {}\n",
-        f"{CORE}/ChatDraft.swift": "struct ChatDraft {}\n",
     }
     MEASURED = {"WidgetTests/testSlowExport": 30.0, "OtherTests/testSlowOther": 12.0, "WidgetTests/testFast": 0.1}
 
@@ -105,90 +91,35 @@ class SyntheticTree:
 class SlowProofSelectionTests(unittest.TestCase):
     PROOF = "WidgetTests/testSlowExport"
 
-    def test_u1_a_change_to_code_the_proof_uses_runs_it(self):
-        with SyntheticTree() as tree:
-            self.assertEqual(tree.runs(f"{CORE}/Widget.swift"), {self.PROOF})
-            self.assertEqual(tree.runs(f"{CORE}/Helpers.swift"), {self.PROOF})
-            self.assertEqual(tree.runs(f"{CORE}/WidgetUITestFixtures.swift"), {self.PROOF})
-            self.assertEqual(tree.runs(f"{CORE}/Unrelated.swift"), {"OtherTests/testSlowOther"})
-
-    def test_u2_its_own_test_file_or_a_fixture_it_names_runs_it(self):
-        with SyntheticTree() as tree:
-            self.assertEqual(tree.runs(f"{TESTS}/WidgetTests.swift"), {self.PROOF})
-            self.assertEqual(tree.runs("src/apps/ios/Tests/Fixtures/WidgetFrames.json"), {self.PROOF})
-
-    def test_u3_extensions_count_where_the_proof_uses_them(self):
-        with SyntheticTree() as tree:
-            self.assertEqual(tree.runs(f"{CORE}/WidgetExport.swift"), {self.PROOF})
-            self.assertEqual(tree.runs(f"{CORE}/WidgetCoding.swift"), {self.PROOF})
-            # An extension whose members the proof never names, a system type's
-            # extension, and another file's private Fixture are not its code.
-            self.assertEqual(tree.runs(f"{CORE}/WidgetChat.swift"), set())
-            self.assertEqual(tree.runs(f"{CORE}/StringHelpers.swift"), set())
-
-    def test_u4_shared_inputs_helpers_and_unclaimed_fixtures_run_every_proof(self):
+    def test_u1_app_and_engine_code_leave_the_slow_tests_to_main(self):
         with SyntheticTree() as tree:
             for path in (
+                f"{CORE}/Widget.swift",
+                f"{CORE}/NativeClipClock.swift",
                 "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/Export.swift",
-                "src/apps/ios/Kria/Generated/openapi.yaml",
-                "src/apps/ios/Kria/Resources/DynaPuff.ttf",
+                "src/apps/ios/Kria/Resources/Localizable.xcstrings",
                 "src/apps/ios/project.yml",
-                "src/apps/web/public/fonts/Inter.ttf",
-                "src/apps/api/app/pipeline/phone_captions.py",
+                "src/apps/ios/Tests/Fixtures/WidgetFrames.json",
+                f"{TESTS}/SharedProbe.swift",
+            ):
+                self.assertEqual(tree.runs(path), set(), path)
+
+    def test_u2_a_changed_test_file_runs_its_own_slow_tests(self):
+        with SyntheticTree() as tree:
+            self.assertEqual(tree.runs(f"{TESTS}/WidgetTests.swift", f"{CORE}/Widget.swift"), {self.PROOF})
+
+    def test_u4_a_change_to_the_selection_itself_runs_every_slow_test(self):
+        with SyntheticTree() as tree:
+            for path in (
                 "scripts/ios/render_evidence.py",
                 "scripts/ios/unit-test-measured-durations.json",
                 "scripts/ios/verify.sh",
-                f"{TESTS}/SharedProbe.swift",
-                "src/apps/ios/Tests/Fixtures/Orphan.json",
             ):
                 self.assertEqual(tree.runs(path, f"{CORE}/Unrelated.swift"), "all", path)
 
-    def test_u4_render_engine_code_no_proof_names_still_runs_every_proof(self):
-        # A proof reaches the app's render engine through the renderer, not by
-        # name (a clock change breaks a caption export that never names the
-        # clock): a change there runs every listed proof, as main ran its
-        # render/export proofs for these paths before the lean gate.
+    def test_u5_a_deleted_file_selects_nothing_and_does_not_fail(self):
         with SyntheticTree() as tree:
-            for path in (
-                f"{CORE}/NativeClipClock.swift",
-                "src/apps/ios/Kria/Features/NativeEditorModel.swift",
-                f"{CORE}/DeviceRenderStep.swift",
-                "src/apps/ios/Kria/Features/DeviceRenderSheet.swift",
-                "src/apps/ios/Kria/Features/TextRoleStyle.swift",
-                f"{CORE}/SlidePostModel.swift",
-                "src/apps/ios/Kria/Features/SlidePostCanvas.swift",
-            ):
-                self.assertEqual(tree.runs(path), "all", path)
-            # Other app code no proof uses still runs none of them.
-            self.assertEqual(tree.runs(f"{CORE}/ChatDraft.swift"), set())
-        for path in (
-            "src/apps/ios/Kria/Core/NativeClipSourceClock.swift",
-            "src/apps/ios/Kria/Core/DeviceRenderExecution.swift",
-        ):
-            self.assertTrue((ROOT / path).is_file(), path)
-            self.assertEqual(render_evidence.selection([path])[0], "all", path)
-
-    def test_u4_code_the_caption_and_moment_proofs_reach_unnamed_runs_them(self):
-        # #3007's triggers: these proofs read these inputs without naming the path or type.
-        for path in (
-            "src/apps/ios/Kria/Core/SavedMoment.swift",
-            "src/apps/ios/Kria/Features/MomentPanel.swift",
-            "src/apps/ios/Tests/KriaTests/InkBounds.swift",
-            "tests/fixtures/caption-glyph-parity/script_fallback_faces.json",
-            "src/apps/api/assets/fonts/font-registry.json",
-        ):
-            self.assertTrue((ROOT / path).is_file(), path)
-            self.assertEqual(render_evidence.selection([path])[0], "all", path)
-
-    def test_a_string_catalog_runs_only_proofs_that_read_localized_strings(self):
-        with SyntheticTree() as tree:
-            self.assertEqual(tree.runs("src/apps/ios/Kria/Resources/Localizable.xcstrings"), {self.PROOF})
-
-    def test_u5_a_deleted_swift_file_runs_every_proof(self):
-        with SyntheticTree() as tree:
-            self.assertEqual(tree.runs(f"{CORE}/Removed.swift"), "all")
-            # A deleted UI test cannot change a unit proof.
-            self.assertEqual(tree.runs("src/apps/ios/Tests/KriaUITests/GoneUITests.swift"), set())
+            self.assertEqual(tree.runs(f"{TESTS}/RemovedTests.swift", f"{CORE}/Removed.swift"), set())
 
     def test_u6_u7_only_listed_methods_are_ever_skipped(self):
         with SyntheticTree() as tree:
@@ -283,13 +214,13 @@ class SlowProofSelectionTests(unittest.TestCase):
             self.assertFalse(skipped & set(render_evidence.CRITICAL))
             self.assertEqual(skipped, listed - set(render_evidence.CRITICAL) - run)
 
-    def test_the_real_tree_keeps_a_proof_for_code_it_uses_and_skips_it_for_chat_code(self):
-        caption = next(t for t in render_evidence.listed() if t.startswith("CaptionLanguageTests/"))
-        models = "src/apps/ios/Kria/Core/Models.swift"
-        selected, _ = render_evidence.selection([models])
-        self.assertIn(caption, selected)
-        selected, _ = render_evidence.selection(["src/apps/ios/Kria/Features/ChatConversationScroll.swift"])
-        self.assertNotIn(caption, selected)
+    def test_the_real_list_leaves_a_pull_request_only_a_few_minutes(self):
+        # The fast cases take about 4 min on a median Mac, the critical ones about 1.3.
+        measured = render_evidence.measured()
+        self.assertEqual(render_evidence.SLOW_SECONDS, 1.0)
+        self.assertLessEqual(sum(measured[t] for t in render_evidence.CRITICAL), 120)
+        selected, _ = render_evidence.selection(["src/apps/ios/Kria/Core/NativeEditorRenderCompiler.swift"])
+        self.assertEqual(selected, set())
 
     def test_u13_ci_sets_the_selection_only_on_pull_requests_and_ios_yml_never(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

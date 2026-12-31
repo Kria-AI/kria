@@ -293,32 +293,27 @@ needs an explicit `sources` mapping or selects `full`. Refresh the durations
 with `scripts/ios/refresh-ui-durations.py`, which reads both `iOS` and `CI`
 native legs.
 
-**Slow unit proofs (lean PR gate).** About 70 KriaTests cases take 5 s or more on
-a hosted Mac (live previews, MP4 exports read back with Vision, real-time
+**Slow unit tests (lean PR gate).** 270 KriaTests cases take 1 s or more on a
+hosted Mac (live previews, MP4 exports read back with Vision, real-time
 playback); `scripts/ios/unit-test-measured-durations.json` lists each with its
-median seconds (73 cases, 37.8 min, from 23 hosted unit legs of 2026-12-29..31).
-They were most of the `unit` leg: the whole suite took 29-56 min of a 42-85 min
-leg, the cases under 5 s only 7-13 min. A PR runs a listed case only when its
-diff can change what the case observes (`scripts/ios/render_evidence.py`): its
-test file, a Swift file declaring a type, extension member or free function the
-test file (or the test support it builds on, one step deep) names, a fixture it
-names, or a String Catalog when it reads localized strings. A shared input (the
-media engine package, generated API contract, resources, fonts, `project.yml`,
-the server caption guides, the selector and its list), the app's render engine
-(`render_evidence.RENDER_ENGINE`: `Core/Native*`, `Features/Native*`,
-`DeviceRender*`, `TextRole*`, `SlidePost*`, the paths main's render/export proofs
-ran for; proofs reach that code through the renderer, not by name), a deleted
-or renamed Swift file, a test helper with no test class or a fixture no test
-names runs all of them. Three critical cases (`render_evidence.CRITICAL`: a preview/export pixel
-proof and two Save/reopen/Undo proofs) run on every PR, and so does any case a
-selected journey names. An unlisted case always runs, so a new slow test runs on
-every PR until it is measured. The selector's `ios_slow_proofs` output (`all`,
-`none` or the kept cases) reaches `verify.sh` as `KRIA_IOS_SLOW_PROOFS`; it skips
-only when the value is set and not `all`, so a missing or unreadable value skips
-nothing. Every push to `main` that gets a Mac and nightly shard 1 run the whole
-unit suite. The step summary names how many ran and why. `render_evidence.py
-select BASE HEAD` prints a PR's choice; `refresh-ui-durations.py` rewrites the
-list from CI logs with the UI durations.
+median seconds (45 min together, from hosted unit legs of 2026-12-29..31). All
+other cases together take about 4 min. The listed cases run after merge and
+before TestFlight, even when a PR changes the code they cover: every push to
+`main` that gets a Mac and nightly shard 1 run the whole unit suite, and `ios.yml`
+dispatches TestFlight only after it passes. The tradeoff, accepted on 2026-12-31:
+a break only a listed case sees shows up on `main`, not on the PR.
+
+A PR still runs (`scripts/ios/render_evidence.py`) the listed cases of a test file
+it changes, three critical cases (`render_evidence.CRITICAL`: a preview/export
+pixel proof and two Save/reopen/Undo proofs) and any case a selected journey
+names. A change to the selection itself (`render_evidence.SELECTION`) runs them
+all. An unlisted case always runs, so a new slow test runs on every PR until it
+is measured. The selector's `ios_slow_proofs` output (`all`, `none` or the kept
+cases) reaches `verify.sh` as `KRIA_IOS_SLOW_PROOFS`; it skips only when the value
+is set and not `all`, so a missing or unreadable value skips nothing. The step
+summary names how many ran and why. `render_evidence.py select BASE HEAD` prints
+a PR's choice; `refresh-ui-durations.py` rewrites the list from CI logs with the
+UI durations.
 
 **UI merge gate.** A PR whose UI change maps to one feature group runs
 `smoke,<group>-gate`: smoke plus that group's merge gate (`gate` in
@@ -979,8 +974,8 @@ be added to `nightly-alert`'s `needs`.
 
 ### Did the tests PRs skip run? (`nightly-coverage.py`)
 
-PRs skip most of each feature group's UI tests and the slow unit proofs their
-diff cannot reach. `scripts/ci/nightly-coverage.py` checks, from job logs only
+PRs skip most of each feature group's UI tests and the slow unit tests
+outside the test files they change. `scripts/ci/nightly-coverage.py` checks, from job logs only
 (no artifacts), that each of those tests both was selected and finished
 (`Test Case ... passed|failed`) in a recent `ios.yml` regression run on `main`:
 the last 7 scheduled runs plus manual dispatches since the oldest of them, every

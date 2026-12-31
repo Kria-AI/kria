@@ -5,7 +5,7 @@ The lean PR gate took two kinds of tests out of pull requests:
 
   - the UI tests of each feature group outside smoke and that group's merge
     gate (ui_tests.py; a group PR runs `smoke,<group>-gate`);
-  - the slow unit proofs a PR's diff does not touch (render_evidence.py).
+  - the slow unit tests PRs leave to main (render_evidence.py).
 
 They are covered only if the nightly regression (ios.yml on `schedule`, five
 UI shards, shard 1 also runs the whole unit suite) or a manual regression
