@@ -72,8 +72,9 @@ CRITICAL_FLOWS = (
     "permissions",
     "paid execution",
 )
-# Recorded seconds a gated selection may add for the changed area (identifiers the
-# changed screen declares). The whole group still runs nightly.
+# Recorded seconds of changed-area tests (identifiers the changed screen declares)
+# that keep a gated PR's UI on the unit leg's Mac. A larger area is never cut to
+# fit: every one of its tests runs and the selector gives it UI legs of its own.
 AREA_BUDGET_SECONDS = 5 * 60
 # Recorded seconds one group's gate may take: with smoke and the area budget it
 # keeps a gated PR's UI on the unit leg's Mac.
@@ -844,6 +845,7 @@ def select_groups(paths, root=ROOT, focused=None, gate=False):
             file_tests -= covered
             area = area_tests(area_sources, pool, root) - covered - file_tests - tests
             tests = (tests - covered) | file_tests | area
+            area_seconds = sum(weights({f"KriaUITests/{test}" for test in area}).values())
         elif group:
             covered = {
                 test.removeprefix("KriaUITests/")
@@ -858,6 +860,11 @@ def select_groups(paths, root=ROOT, focused=None, gate=False):
                 reason += f" plus {len(file_tests)} test(s) of the changed UI test files"
             if area:
                 reason += f" plus {len(area)} UI test(s) of the changed screens"
+                if area_seconds > AREA_BUDGET_SECONDS:
+                    reason += (
+                        f" ({area_seconds / 60:.0f} recorded min, over the "
+                        f"{AREA_BUDGET_SECONDS // 60}-min area budget, all kept)"
+                    )
         else:
             reason = f"Smoke plus affected {group} UI tests" if group else "Smoke"
             if group and gate:
@@ -876,13 +883,11 @@ def file_classes(path):
 IDENTIFIER = re.compile(r'accessibilityIdentifier\(\s*"([^"\\]{8,})"\s*\)')
 
 
-def area_tests(sources, candidates, root=ROOT, durations=None, budget=AREA_BUDGET_SECONDS):
-    """UI tests ("Class/test") of the changed screens: methods whose own body
-    names an accessibility identifier one of `sources` declares, most matching
-    identifiers first, then shortest, up to `budget` recorded seconds.
-
-    Deterministic for one checkout. Tests past the budget run in the nightly
-    regression with the rest of the group.
+def area_tests(sources, candidates, root=ROOT):
+    """UI tests ("Class/test") of the changed screens: every method in
+    `candidates` whose own body names an accessibility identifier one of
+    `sources` declares. None is dropped for time (G9): an area over
+    AREA_BUDGET_SECONDS gets PR UI legs of its own instead.
     """
     identifiers = set()
     for source in sources:
@@ -890,7 +895,7 @@ def area_tests(sources, candidates, root=ROOT, durations=None, budget=AREA_BUDGE
     if not identifiers:
         return set()
     candidates = set(candidates)
-    scored = []
+    chosen = set()
     for path in sorted((root / UI_TEST_ROOT).rglob("*.swift")):
         text = path.read_text()
         classes = re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b", text)
@@ -900,16 +905,8 @@ def area_tests(sources, candidates, root=ROOT, durations=None, budget=AREA_BUDGE
             test = f"KriaUITests/{classes[0]}/{name}"
             if test not in candidates:
                 continue
-            hits = sum(1 for identifier in identifiers if f'"{identifier}"' in body)
-            if hits:
-                scored.append((test, hits))
-    weight = weights({test for test, _ in scored}, durations)
-    chosen, spent = set(), 0.0
-    for test, hits in sorted(scored, key=lambda item: (-item[1], weight[item[0]], item[0])):
-        if spent + weight[test] > budget:
-            continue
-        chosen.add(test.removeprefix("KriaUITests/"))
-        spent += weight[test]
+            if any(f'"{identifier}"' in body for identifier in identifiers):
+                chosen.add(test.removeprefix("KriaUITests/"))
     return chosen
 
 

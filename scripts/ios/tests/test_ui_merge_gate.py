@@ -20,6 +20,7 @@ Each test names the failure mode it guards:
   G6  a shared, unmapped or multi-group PR gets less than today (smoke)
   G7  a gate grows past its budget, so a gated PR needs a second Mac
   G8  a critical flow loses its last gated UI test
+  G9  a changed screen's test is dropped because the area budget is full
 """
 
 import importlib.util
@@ -217,7 +218,9 @@ class MergeGateTests(unittest.TestCase):
         ):
             groups = selector.selection_details("pull_request", "a", "b")[2]
             self.assertTrue(groups.startswith("smoke,editor-gate"), groups)
-            self.assertEqual(selector.ui_shards("pull_request", groups), 1)
+            # NativeEditorView.swift's area is over the budget, so it keeps all its
+            # tests on UI legs of its own (G9); a smaller area stays on one Mac (G7).
+            self.assertIn(selector.ui_shards("pull_request", groups), range(2, ui.PR_MAX_SHARDS + 1))
             # Repository variable CI_PR_GATE=full brings back the whole group.
             with patch.dict("os.environ", {"CI_PR_GATE": "full"}):
                 self.assertEqual(
@@ -228,15 +231,14 @@ class MergeGateTests(unittest.TestCase):
         for event in ("schedule", "workflow_dispatch"):
             self.assertEqual(selector.selection_details(event, "a", "b")[2], "full")
 
-    def test_g1_area_tests_stay_inside_their_budget_most_matches_first(self):
+    def test_g1_area_tests_are_the_groups_tests_that_name_the_screens_identifiers(self):
         data = ui.manifest()
         pool = data["groups"]["editor"] + data["also"]["editor"]
-        everything = ui.area_tests([EDITOR_SOURCE], pool, budget=float("inf"))
+        everything = ui.area_tests([EDITOR_SOURCE], pool)
         self.assertGreater(len(everything), 1)
-        durations = {f"KriaUITests/{test}": 100.0 for test in everything}
-        chosen = ui.area_tests([EDITOR_SOURCE], pool, durations=durations, budget=250)
-        self.assertEqual(len(chosen), 2)
-        self.assertLessEqual(chosen, everything)
+        self.assertLessEqual({f"KriaUITests/{test}" for test in everything}, set(pool))
+        # Only the group's own pool, and nothing for a source with no identifiers.
+        self.assertEqual(ui.area_tests([EDITOR_SOURCE], data["groups"]["smoke"][:0]), set())
         self.assertEqual(ui.area_tests([], pool), set())
 
     # G2 -----------------------------------------------------------------
@@ -370,7 +372,7 @@ class MergeGateTests(unittest.TestCase):
 
     # G7 -----------------------------------------------------------------
 
-    def test_g7_each_gate_fits_its_budget_and_a_gated_pr_one_mac(self):
+    def test_g7_each_gate_fits_its_budget_and_a_screen_inside_the_area_budget_one_mac(self):
         data = ui.manifest()
         durations = ui.load_durations()
         smoke = sum(ui.weights(set(data["groups"]["smoke"]), durations).values())
@@ -388,10 +390,11 @@ class MergeGateTests(unittest.TestCase):
                 area = sum(
                     ui.weights({f"KriaUITests/{t}" for t in extra}, durations).values()
                 )
-                self.assertLessEqual(area, ui.AREA_BUDGET_SECONDS)
-                largest = max(largest, (area, value))
-        # The fullest gated selection a screen change makes stays on the unit
-        # leg's Mac: no extra UI leg, and it fits that job (check_pr_legs bound).
+                if area <= ui.AREA_BUDGET_SECONDS:
+                    largest = max(largest, (area, value))
+        # The fullest gated selection of a screen inside the area budget stays on
+        # the unit leg's Mac: no extra UI leg, and it fits that job (check_pr_legs
+        # bound). A larger area keeps all its tests on UI legs of its own (G9).
         selector = load_selector()
         self.assertEqual(selector.ui_shards("pull_request", largest[1]), 1)
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
