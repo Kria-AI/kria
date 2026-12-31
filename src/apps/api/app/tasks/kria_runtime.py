@@ -9828,7 +9828,11 @@ def _phone_source_video_count(job: Any) -> int | None:
 def _phone_video_use(job: Any) -> dict[str, Any]:
     """KRI-1523: the creator's own videos (the approved media snapshot, in attach order) and the
     ones a finished phone render was made from (the job's `_phone_sources_v1`), as
-    `own_video_ids` / `used_video_ids`; {} when either is not recorded."""
+    `own_video_ids` / `used_video_ids`; {} when either is not recorded. KRI-1969: with the Visuals
+    attached beside them (the snapshot lists them only when there are any), which "use everything"
+    covers too."""
+    from app.kria.brief_binding import SNAPSHOT_VISUALS_KEY  # noqa: PLC0415
+
     plan = job.assembly_plan or {}
     sources = plan.get("_phone_sources_v1")
     binding = plan.get("creator_brief_binding")
@@ -9856,7 +9860,16 @@ def _phone_video_use(job: Any) -> dict[str, Any]:
     )
     if not own or not set(used) & set(own):
         return {}  # ids written in another form must never read as "left out"
-    return {"own_video_ids": own, "used_video_ids": used}
+    visuals = tuple(
+        str(row["media_id"])
+        for row in snapshot.get(SNAPSHOT_VISUALS_KEY) or []
+        if isinstance(row, dict) and row.get("media_id")
+    )
+    return {
+        "own_video_ids": own,
+        "used_video_ids": used,
+        **({"attached_photo_ids": visuals} if visuals else {}),
+    }
 
 
 def _phone_clip_ids(job: Any) -> dict[str, str]:

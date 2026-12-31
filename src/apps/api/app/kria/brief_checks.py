@@ -873,6 +873,10 @@ class PlanFacts:
     # only the second clip" ask (`_check_chosen_videos`). None = not known: nothing is claimed.
     own_video_ids: tuple[str, ...] | None = None
     used_video_ids: tuple[str, ...] | None = None
+    # KRI-1969: the clips a finished several-clip phone Talking render really plays (as a speaker
+    # or over one), and the ones it found no room for. None = the render kept no such record.
+    talking_played_ids: tuple[str, ...] | None = None
+    talking_unplaced_ids: tuple[str, ...] = ()
     # KRI-547: how a phone Talking render framed a sideways speaker clip for a
     # "vertical / keep my face in frame" ask (`variant["speaker_framing"]`): "face_fill",
     # "letterbox" or "centre_fill", and why. None = no framing receipt (no such ask, a
@@ -3585,6 +3589,7 @@ def plan_facts_from_phone_variant(variant: Mapping[str, Any] | None) -> PlanFact
     footage = _talking_footage_ids(variant)
     if footage is not None:
         changes["talking_footage_ids"] = footage  # KRI-1150
+    changes.update(_talking_clip_use_facts(variant))
     if changes.get("edit_format") == "subtitled":
         changes["phone_talking"] = True  # KRI-705
         # KRI-841: a finished Talking render says whether it really ended on the video.
@@ -3679,6 +3684,28 @@ def _talking_footage_ids(variant: Mapping[str, Any]) -> tuple[str, ...] | None:
                 )
             )
     return None
+
+
+def _talking_clip_use_facts(variant: Mapping[str, Any]) -> dict[str, Any]:
+    """KRI-1969: which clips a finished several-clip phone Talking render plays, and which it left
+    out for want of room, off its `phone_talking_multi_clip` receipt; {} without one. An ending or
+    a paused-for clip is in neither list, so it is never proven here."""
+    receipt = variant.get("phone_talking_multi_clip")
+    if not isinstance(receipt, Mapping) or not isinstance(receipt.get("speaker_media_ids"), list):
+        return {}
+
+    def ids(key: str) -> list[str]:
+        return [
+            str(row["media_id"])
+            for row in receipt.get(key) or []
+            if isinstance(row, Mapping) and row.get("media_id")
+        ]
+
+    speakers = [str(media_id) for media_id in receipt["speaker_media_ids"]]
+    return {
+        "talking_played_ids": tuple(dict.fromkeys([*speakers, *ids("cutaways")])),
+        "talking_unplaced_ids": tuple(dict.fromkeys(ids("unplaced"))),
+    }
 
 
 # KRI-541: the speech-spined archetypes a phone render records, as the brief's edit format.
@@ -18185,6 +18212,10 @@ def _check_all_clips_used(req: BriefRequirement, facts: PlanFacts) -> Requiremen
                 tr="Bütün videoların var. Fotoğrafların istediğin gibi dışarıda.",
             )
         return _receipt(req, "met", reason, verification="checked", stage="checked")
+    return _clips_left_out(req, missing, facts.attached_media_count)
+
+
+def _clips_left_out(req: BriefRequirement, missing: int, total: int) -> RequirementReceipt:
     return _receipt(
         req,
         "partial",
@@ -18192,7 +18223,7 @@ def _check_all_clips_used(req: BriefRequirement, facts: PlanFacts) -> Requiremen
             en="Left out {missing} of your {total} clips",
             tr="{total} klibinden {missing} tanesi dışarıda kaldı",
             missing=missing,
-            total=facts.attached_media_count,
+            total=total,
         ),
         verification="checked",
         stage="checked",
@@ -18921,6 +18952,12 @@ def is_judged(req: BriefRequirement | None, receipt: RequirementReceipt) -> bool
     )
 
 
+def _single_take_pointer_on() -> bool:
+    from app.config import settings  # noqa: PLC0415
+
+    return settings.single_take_pointer_ask_enabled
+
+
 def untyped_select(req: BriefRequirement) -> bool:
     """KRI-1488: a whole-video `select` row that carries no typed fact, no literal, no moment and
     quotes no words: what it selects is in its words alone, which the server does not read
@@ -18954,9 +18991,10 @@ def _check_single_take_pointer(
     count = (
         facts.video_clip_count if facts.video_clip_count is not None else facts.attached_video_count
     )
-    single = count == 1
-    if not single:
-        return None
+    return _uses_your_take(req) if count == 1 else None
+
+
+def _uses_your_take(req: BriefRequirement) -> RequirementReceipt:
     return _receipt(
         req,
         "met",
@@ -18964,6 +19002,39 @@ def _check_single_take_pointer(
         verification="checked",
         stage="checked",
     )
+
+
+def _talking_every_clip(
+    req: BriefRequirement, receipt: RequirementReceipt, facts: PlanFacts
+) -> RequirementReceipt:
+    """KRI-1969: "use all my clips" / "with this one clip" (`is_select_all_requirement`) on a phone
+    Talking edit. Playing every clip is how the format is made (KRI-719), so this is never "A
+    Talking video can't".
+
+    The one video attached, in the edit, is met on the draft and on the finished video alike. A
+    finished video of several is judged by the clips it plays: a clip never sent to the phone or
+    left without room is said, all of them playing is met. Anything the facts do not show (photos
+    beside the video, no record of what was attached or plays) stays unjudged.
+    """
+    own = facts.own_video_ids
+    used = set(facts.used_video_ids or ())
+    if own and len(own) == 1 and not facts.attached_photo_ids:
+        if own[0] in used and facts.video_clip_count in (None, 1):
+            return _uses_your_take(req)
+        return receipt
+    if not facts.rendered_variant:
+        # KRI-1405: the draft plays every clip, each as a speaker or a cutaway.
+        if facts.video_clip_count and _talking_uses_every_clip(facts.video_clip_count):
+            return _receipt(req, "met", None)
+        return receipt
+    if not own:
+        return receipt
+    missing = [m for m in own if m not in used or m in facts.talking_unplaced_ids]
+    if missing:
+        return _clips_left_out(req, len(missing), len(own))
+    if not facts.attached_photo_ids and set(own) <= set(facts.talking_played_ids or ()):
+        return _receipt(req, "met", None, verification="checked", stage="checked")
+    return receipt
 
 
 def _pick_not_told_apart(req: BriefRequirement, facts: PlanFacts) -> bool:
@@ -19020,6 +19091,8 @@ def _talking_honest_receipt(
         return _receipt(req, "partial", _take_window_plan(req, facts.take_window))
     if is_judged(req, receipt):
         return receipt
+    if is_select_all_requirement(req) and _single_take_pointer_on():
+        return _talking_every_clip(req, receipt, facts)
     if is_select_all_requirement(req) and facts.video_clip_count:
         # KRI-1405: "use all five clips" on a Talking edit that plays every clip (each a
         # speaker or a cutaway, KRI-719) is how it is made, never "A Talking video can't".
