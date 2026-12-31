@@ -120,6 +120,126 @@ def partition(
     return [sorted(shard) for shard in shards]
 
 
+def full_matrix():
+    return {"shard": list(range(SHARD_COUNT))}
+
+
+def focus_paths(paths, files):
+    """Only leaf tests and iPhone feature/test Swift edits can narrow a PR."""
+    if not paths:
+        return None
+    changed = set()
+    for path in paths:
+        if path.startswith(("src/apps/ios/Kria/Features/", "src/apps/ios/Tests/KriaTests/")) and path.endswith(".swift"):
+            continue
+        if not path.startswith("src/apps/api/"):
+            return None
+        test = Path(path.removeprefix("src/apps/api/"))
+        if test not in files or not test.stem.isidentifier():
+            return None
+        changed.add(test)
+    return changed
+
+
+def focus_files(api_root, files, changed, ids):
+    """Keep journeys, iPhone contracts, incident fixtures and changed tests."""
+    import journey_registry
+
+    selected = set(changed)
+    rows = {row["id"]: row for row in journey_registry.journeys()} if ids else {}
+    if not ids <= rows.keys():
+        return files
+    for key in ids:
+        row = rows[key]
+        for node in (row.get("api_tests") or "").split():
+            entry = Path(node.split("::", 1)[0])
+            matches = {entry} if entry in files else {f for f in files if entry in f.parents}
+            if not matches:
+                raise ValueError(f"journey has no API tests for {entry}")
+            selected.update(matches)
+
+    # Include importers as well as string references to test modules.
+    readers = {}
+    module = re.compile(r"\b(?:test_\w+|\w+_test)\b")
+    native = re.compile(r"""['"]ios['"]|src/apps/ios|\.swift\b|xcodeproj|tests[./]incidents""", re.I)
+    for source in (api_root / "tests").rglob("*.py"):
+        path = source.relative_to(api_root)
+        text = source.read_text()
+        if changed:
+            for name in set(module.findall(text)):
+                readers.setdefault(name, set()).add(path)
+        if not changed and path not in files and native.search(text):
+            if not {"incidents", "evals"}.intersection(path.parts):
+                return files
+        if path in files and (
+            "evals" in path.parts or (not changed and ("incidents" in path.parts or native.search(text)))
+        ):
+            selected.add(path)
+    pending = list(changed)
+    while pending:
+        for reader in readers.pop(pending.pop().stem, ()):
+            if reader not in files:
+                return files
+            selected.add(reader)
+            pending.append(reader)
+    return selected
+
+
+def focus_matrix(files, seconds):
+    # Budget 120 measured seconds per worker on a four-worker runner.
+    # Never exceed the existing full-suite concurrency.
+    import math
+
+    load = sum(seconds.get(str(f), DEFAULT_SECONDS) for f in sorted(files))
+    count = min(SHARD_COUNT, len(files), max(1, math.ceil(load / 480)))
+    legs = [
+        {"shard": i, "focused": True, "files": json.dumps([str(f) for f in group], separators=(",", ":"))}
+        for i, group in enumerate(partition(list(files), seconds, count))
+    ]
+    # Gates also pass the entire needs object through a single environment variable.
+    if len(json.dumps(legs)) > 48_000:
+        return full_matrix()
+    return {"include": legs}
+
+
+def decode_files(value, files):
+    paths = json.loads(value)
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
+        raise ValueError("invalid focused API shard")
+    selected = [Path(p) for p in paths]
+    if len(set(selected)) != len(selected) or not set(selected) <= files:
+        raise ValueError("unknown or repeated API test")
+    return selected
+
+
+def api_matrix(api_root, env):
+    if env.get("CI_EVENT") != "pull_request" or env.get("CI_API_SELECTION"):
+        return full_matrix()
+    base, head = env.get("CI_BASE"), env.get("CI_HEAD")
+    ids = set(filter(None, env.get("IDS", "").split(",")))
+    if env.get("COVERAGE") != ("covered" if ids else "not_applicable"):
+        return full_matrix()
+    if not base or not head:
+        return full_matrix()
+    try:
+        diff = subprocess.check_output(
+            ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}"]
+        )
+        paths = diff.decode().rstrip("\0").split("\0")
+        files = set(test_files(api_root))
+        changed = focus_paths(paths, files)
+        if changed is not None:
+            if changed and len(changed) != len(paths):
+                return full_matrix()
+            selected = focus_files(api_root, files, changed, ids)
+            if selected and selected != files:
+                print(f"Focused API coverage: {len(selected)} of {len(files)} files")
+                return focus_matrix(selected, file_seconds())
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        print(f"Using full API coverage: {error}")
+    return full_matrix()
+
+
 def shard_files(
     api_root: Path,
     shard: int,
@@ -433,8 +553,13 @@ def history_command(api_root: Path, environ: dict[str, str]) -> tuple[list[str],
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 1:
-        raise ValueError("usage: api-tests.py SHARD | history")
+        raise ValueError("usage: api-tests.py SHARD | history | matrix")
     api_root = Path(__file__).resolve().parents[2] / "src/apps/api"
+    if argv[0] == "matrix":
+        matrix = api_matrix(api_root, os.environ)
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print("api_matrix=" + json.dumps(matrix, separators=(",", ":")), file=output)
+        return 0
     if argv[0] == "history":
         command, env = history_command(api_root, dict(os.environ))
         print("Tests that need git history:", *command[1 : command.index("-m")])
@@ -444,8 +569,11 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         raise ValueError(f"shard must be an integer, got {argv[0]!r}") from error
 
-    selected = shard_files(api_root, shard)
-    print(f"API test shard {shard}/{SHARD_COUNT}: {len(selected)} files")
+    value = os.environ.get("NOVA_API_FILES")
+    if os.environ.get("NOVA_API_FOCUSED") == "true" and not value:
+        raise ValueError("missing focused API test list")
+    selected = decode_files(value, set(test_files(api_root))) if value else shard_files(api_root, shard)
+    print(f"API test shard {shard}: {len(selected)} files")
     clear_rows(api_root)
     env = pytest_env(dict(os.environ))
     mode = handout(env)

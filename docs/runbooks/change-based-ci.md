@@ -104,11 +104,19 @@ avoid dependency installation, PostgreSQL/Redis services, five web workers and
 macOS runners. Superseded PR and portable main CI runs are cancelled; a running main iOS
 release lane is never cancelled. Nightly/manual regressions have separate concurrency groups.
 
-API tests run as six shards over the complete non-quality test-file set
-(KRI-1544); every shard feeds the same stable `test-api` gate, so sharding
-changes wall-clock scheduling without reducing coverage. The count lives in
-`scripts/ci/api-tests.py` (`SHARD_COUNT`) and the workflow matrix must list
-exactly those shards.
+Full API runs use six shards over the complete non-quality suite. The selector
+emits the matrix for the required `test-api` gate. Main, nightly, manual,
+backend code, shared fixtures, unknown inputs and journey gaps keep full runs.
+Set the repository variable `CI_API_SELECTION=full` to restore full runs on every
+PR that selects the API.
+
+For PRs confined to API test modules, run changed modules and their transitive
+readers. A shared helper reading a changed module restores full coverage. For
+Swift-only edits under Kria/Features or Tests/KriaTests, run API tests reading
+native paths and the incident suite. Both paths include replay evals and every
+selected journey's API files. The selector budgets 480 measured test seconds per
+runner (120 seconds per worker at four workers), capped at six runners. Queue
+time, provisioning, uneven files and new tests can move wall time above budget.
 
 Files are packed by measured time, longest first into the lightest shard, from
 `scripts/ci/api-test-timings.json` (files of 5 s and more; any other file weighs
@@ -699,9 +707,8 @@ the PR head, row by row:
 
 `.env.example` (in 116 runs) selects the API suite, whose tests read it.
 
-Narrowing which journeys run drops only a test's second execution: every
-journey API test file is also in the API shard set, which every PR that selects
-`api` runs in full (`test_every_journey_api_test_also_runs_in_the_api_shards`).
+Every selected journey's API tests also run in the API shards
+(`test_every_journey_api_test_also_runs_in_the_api_shards`).
 What `journey-offline` adds for a selected journey is its fixture generation
 and evidence steps.
 
