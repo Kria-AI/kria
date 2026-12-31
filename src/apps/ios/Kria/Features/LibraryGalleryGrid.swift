@@ -12,12 +12,9 @@ struct LibraryGalleryGrid: View {
     @Binding var selection: [PhotosPickerItem]
     let limit: Int
     let kinds: LibraryMediaKinds
-    let albumBudget: MontageFootageBudget?
     /// First cell of the grid: film instead of picking. Nil hides the cell.
     var onRecord: (() -> Void)?
     @State private var assets: PHFetchResult<PHAsset>?
-    @State private var albums: [PHAssetCollection] = []
-    @State private var album: PHAssetCollection?
     @State private var dragBase: LibraryGallerySelection?
     @State private var limitMessage: String?
     @State private var tapToken = 0
@@ -30,7 +27,6 @@ struct LibraryGalleryGrid: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !albums.isEmpty { albumBar }
             if let assets, assets.count > 0 {
                 DragSelectScrollView(
                     isEnabled: true,
@@ -54,7 +50,6 @@ struct LibraryGalleryGrid: View {
                         }
                     }
                 }
-                .id(album?.localIdentifier)
                 .accessibilityIdentifier("gallery-grid")
             } else if assets != nil {
                 ContentUnavailableView(emptyTitle, systemImage: "photo.on.rectangle")
@@ -69,67 +64,11 @@ struct LibraryGalleryGrid: View {
         }
         .sensoryFeedback(.selection, trigger: selection.count)
         .sensoryFeedback(.warning, trigger: tapToken)
-        .task {
-            load(album)
-            let result = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
-            albums = (0..<result.count).map { result.object(at: $0) }
-        }
-    }
-
-    private var albumBar: some View {
-        HStack {
-            Menu {
-                Button("Library") { load(nil) }
-                ForEach(albums, id: \.localIdentifier) { collection in
-                    Button(collection.localizedTitle ?? String(localized: "Untitled album")) { load(collection) }
-                }
-            } label: {
-                HStack {
-                    Text(album.map { $0.localizedTitle ?? String(localized: "Untitled album") } ?? String(localized: "Albums"))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                }
-            }
-            .accessibilityIdentifier("gallery-albums")
-            Spacer()
-            if album != nil, let assets, assets.count > 0, limit > 1 {
-                Button("Select all") { selectAll(assets) }
-                    .accessibilityIdentifier("gallery-select-all")
-            }
-        }
-        .kriaType(.button).foregroundStyle(KriaColor.ink)
-        .frame(minHeight: 44).padding(.horizontal, 16)
-    }
-
-    private func selectAll(_ assets: PHFetchResult<PHAsset>) {
-        var next = current
-        for index in 0..<assets.count {
-            let id = assets.object(at: index).localIdentifier
-            if next.contains(id) { continue }
-            if next.toggle(id) == .refusedAtLimit {
-                limitMessage = String(localized: "This album won’t fit. Choose up to \(limit) items in total.")
-                tapToken += 1
-                return
-            }
-        }
-        if let albumBudget {
-            var budget = albumBudget
-            let picked = PHAsset.fetchAssets(withLocalIdentifiers: next.ids, options: nil)
-            for index in 0..<picked.count {
-                let role: CreationMediaRole = picked.object(at: index).mediaType == .video ? .clip : .visual
-                guard budget.accept(role) else {
-                    limitMessage = String(localized: "Choose up to \(albumBudget.photos) photos and \(albumBudget.videos) videos.")
-                    tapToken += 1
-                    return
-                }
-            }
-        }
-        write(next)
+        .task { load() }
     }
 
     private var emptyTitle: String {
-        if album != nil { return String(localized: "No matching items in this album") }
-        return kinds == .videos ? String(localized: "No videos in Photos") : kinds == .images ? String(localized: "No photos in Photos") : String(localized: "No photos or videos in Photos")
+        kinds == .videos ? String(localized: "No videos in Photos") : kinds == .images ? String(localized: "No photos in Photos") : String(localized: "No photos or videos in Photos")
     }
 
     private func recordCell(_ record: @escaping () -> Void) -> some View {
@@ -145,17 +84,12 @@ struct LibraryGalleryGrid: View {
         .buttonStyle(.plain).accessibilityIdentifier("gallery-record")
     }
 
-    private func load(_ collection: PHAssetCollection?) {
-        album = collection
-        limitMessage = nil
-        dragBase = nil
+    private func load() {
         let options = PHFetchOptions()
-        if collection == nil {
-            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        }
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         let types = kinds.mediaTypes
         options.predicate = NSCompoundPredicate(orPredicateWithSubpredicates: types.map { NSPredicate(format: "mediaType == %d", $0.rawValue) })
-        assets = collection.map { PHAsset.fetchAssets(in: $0, options: options) } ?? PHAsset.fetchAssets(with: options)
+        assets = PHAsset.fetchAssets(with: options)
     }
 
     private func write(_ next: LibraryGallerySelection) {
