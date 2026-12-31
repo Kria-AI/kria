@@ -80,7 +80,7 @@ struct PendingEditorSourcePlacement: Codable, Identifiable, Sendable {
     struct SplitPanel: Codable, Equatable, Sendable { let sectionID: String; let panel: Int; let offset: Double }
     let splitPanel: SplitPanel?
     /// Where on the timeline a visual goes: the time the creator added it at, not where the playhead is once it is ready.
-    let startS: Double?
+    var startS: Double?
     var status: String
     var error: String?
     var retryable: Bool
@@ -459,6 +459,13 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     func restartEditorPlacement(_ id: UUID) {
         editorSourceResults[id] = nil
         updateEditorPlacement(id, status: "preparing", error: nil, retryable: true)
+    }
+
+    /// The creator put a visual that has not landed yet somewhere else: it lands there.
+    func moveEditorPlacement(_ id: UUID, to startS: Double) {
+        guard let index = pendingEditorPlacements.firstIndex(where: { $0.id == id }), pendingEditorPlacements[index].startS != startS else { return }
+        pendingEditorPlacements[index].startS = startS
+        persistEditorPlacements()
     }
 
     func failEditorPlacement(_ id: UUID, error: String, retryable: Bool = true) {

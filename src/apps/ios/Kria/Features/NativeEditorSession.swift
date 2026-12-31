@@ -9266,8 +9266,10 @@ enum EditorOpenIntent { case warm, open }
                 retryable: nil, gcsPath: admittedPath, sourceURL: asset.sourceURL,
                 durationS: sourceDuration(response) ?? asset.durationS, mediaStatus: asset.mediaStatus)
             let maxDuration = admitted.kind == "video" ? admitted.durationS ?? 0 : Self.addedClipDurationS
+            // The creator may have put it somewhere else while this try was on its way.
+            let startS = pendingEditorImports.first { $0.id == placement.id }?.startS ?? placement.startS
             guard maxDuration >= minimumClipDuration,
-                  let window = NativeVisualAuthoring.window(at: placement.startS ?? currentTime, duration: duration, projection: timelineProjection,
+                  let window = NativeVisualAuthoring.window(at: startS ?? currentTime, duration: duration, projection: timelineProjection,
                     preferred: min(Self.addedClipDurationS, maxDuration)),
                   var block = NativeVisualAuthoring.media(asset: admitted, start: window.start,
                     end: min(window.end, window.start + maxDuration),
@@ -10095,9 +10097,13 @@ enum EditorOpenIntent { case warm, open }
             return
         }
         // A try that has not landed yet is still this clip's one place in the video: a failed one that Retry can finish,
-        // or one on its way. Placing the clip again carries that try on, so the two never both land (KRI-1975).
+        // or one on its way. Placing the clip again carries that try on, so the two never both land (KRI-1975). It lands
+        // where the creator put it last.
         let unfinished = pendingEditorImports.first { $0.lane == .visual && $0.visual?.id == asset.id && ($0.retryable || $0.status != "failed") }
-        if let unfinished, pendingPlacementIDs.contains(unfinished.id) { return }
+        if let unfinished {
+            mediaUploads?.moveEditorPlacement(unfinished.id, to: time)
+            if pendingPlacementIDs.contains(unfinished.id) { return }
+        }
         isAddingVisual = true
         defer { isAddingVisual = false }
         var importID: UUID?
