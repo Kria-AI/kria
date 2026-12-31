@@ -218,6 +218,12 @@ class MergeGateTests(unittest.TestCase):
             groups = selector.selection_details("pull_request", "a", "b")[2]
             self.assertTrue(groups.startswith("smoke,editor-gate"), groups)
             self.assertEqual(selector.ui_shards("pull_request", groups), 1)
+            # Repository variable CI_PR_GATE=full brings back the whole group.
+            with patch.dict("os.environ", {"CI_PR_GATE": "full"}):
+                self.assertEqual(
+                    selector.selection_details("pull_request", "a", "b")[2],
+                    "smoke,editor",
+                )
         self.assertEqual(selector.selection_details("push", "a", "b")[2], "smoke")
         for event in ("schedule", "workflow_dispatch"):
             self.assertEqual(selector.selection_details(event, "a", "b")[2], "full")

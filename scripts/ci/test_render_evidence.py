@@ -194,6 +194,15 @@ class SlowProofSelectionTests(unittest.TestCase):
         with patch.object(ci, "git", fake_git(["src/apps/api/app/main.py"])):
             self.assertEqual(ci.slow_proof_selection("pull_request", "a", "b")[0], "none")
 
+    def test_u9_the_rollback_variable_runs_every_proof_on_pull_requests(self):
+        with patch.object(ci, "git", fake_git(["src/apps/api/app/main.py"])):
+            with patch.dict("os.environ", {"CI_PR_GATE": "full"}):
+                self.assertEqual(ci.slow_proof_selection("pull_request", "a", "b")[0], "all")
+            with patch.dict("os.environ", {"CI_PR_GATE": ""}):
+                self.assertEqual(ci.slow_proof_selection("pull_request", "a", "b")[0], "none")
+        changes = (ROOT / ".github/workflows/ci-changes.yml").read_text()
+        self.assertIn("CI_PR_GATE: ${{ vars.CI_PR_GATE }}", changes)
+
     def test_u10_a_missing_or_unreadable_value_skips_nothing(self):
         for value in (None, "", "all", "NotA/testCase", "a,,b"):
             env = {"PATH": "/usr/bin:/bin"}

@@ -101,6 +101,9 @@ jobs:
           # Rollback for the PR and main-push Mac rules: set this repository
           # variable to `full`.
           CI_MAC_SELECTION: ${{ vars.CI_MAC_SELECTION }}
+          # Rollback for the lean PR gate (every slow unit proof and the whole
+          # UI group on PRs again): set this repository variable to `full`.
+          CI_PR_GATE: ${{ vars.CI_PR_GATE }}
           # The main-push Mac rule (KRI-1547) reads run history with gh; only
           # the caller that asks for it hands the selector a token.
           CI_PUSH_NATIVE_SELECTION: ${{ inputs.push_native_selection }}

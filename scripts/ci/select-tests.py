@@ -218,6 +218,15 @@ def selection_rollback():
     return os.environ.get("CI_MAC_SELECTION", "") == "full"
 
 
+def lean_gate_rollback():
+    """Repository variable CI_PR_GATE=full: undo the lean PR gate.
+
+    Pull requests then run every slow unit proof and a feature group's whole
+    UI group (`smoke,<group>`) again, as before it. No code change is needed.
+    """
+    return os.environ.get("CI_PR_GATE", "") == "full"
+
+
 def manifest_row_changes(before, after):
     """Journey ids a manifest edit added or changed, and whether any is native.
 
@@ -573,7 +582,9 @@ def selection_details(event, base, head):
                     ui_paths.append(path)
         groups, reason = (
             ui_tests.select_groups(
-                ui_paths, focused=changed_ui_tests(ancestor, head, ui_paths), gate=True
+                ui_paths,
+                focused=changed_ui_tests(ancestor, head, ui_paths),
+                gate=not lean_gate_rollback(),
             )
             if ui_paths
             else ("none", "UI not applicable.")
@@ -600,6 +611,8 @@ def slow_proof_selection(event, base, head):
     """
     if event != "pull_request":
         return "all", "not a pull request"
+    if lean_gate_rollback():
+        return "all", "CI_PR_GATE=full"
     try:
         ancestor = git("merge-base", base, head).decode().strip()
         raw = git("diff", "--no-renames", "--name-only", "-z", ancestor, head)
