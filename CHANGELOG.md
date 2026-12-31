@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.31.0] - 2026-12-31
+
+### Fixed
+- fix(kria): the part of the song typed in the chat is used, not asked for (KRI-1979) (#3017) <!-- release-pr: 3017 -->
+
 ## [0.93.30.0] - 2026-12-31
 
 ### Changed
