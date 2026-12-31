@@ -49,6 +49,7 @@ message}`. `state` is `offered`, `making`, `ready`, `placed`, `removed` or `fail
 | 15 | Chat says "done" when nothing was changed yet | The reply says what the card will do | `test_1_*` |
 | 16 | A photo is refused, is sent sideways or in another crop than the video shows, or an iPhone's HEIC cannot be read | It is sent as a still shot of 2 to 5 s, upright, in the video's crop. A file that does not open is `ask_clip_unusable`, and nothing is bought | `test_16_*` |
 | 17 | A clip that is neither 9:16 nor 16:9 is sent with the black bars of the phone's copy | Only the clip is sent | `test_17_*` |
+| 18 | The file of a quick shot is shorter than the 2 s fal makes at least | Its last picture stands still for the rest, which the video never shows. A file that ends inside the shot is still refused | `test_18_*` |
 
 ## Kria's own suggestions
 
@@ -69,12 +70,67 @@ for a video. Same gate as the asks.
 | I3 | Opening the page again pays again | The same video is looked at once, also when nothing was worth an idea | `test_i3_*` |
 | I4 | An idea is offered for a clip that is gone, changed or has another picture over it | It is not shown, and asking for it is refused | `test_i4_*` |
 | I5 | One file that does not open takes every idea with it | That shot is left out | `test_i5_*` |
-| I10 | Preparing the pictures uses up the live server's one shared processor, and the app gives up | Photos are read from their small stored preview and clips by seeking. The original is opened only without a preview | `test_i10_*` |
+| I10 | Preparing the pictures uses up the live server's one shared processor, and the app gives up | Photos are read from their small stored preview and clips by seeking. The original is opened only without a preview, and a preview that was written again since still counts | `test_i10_*` |
 | I11 | A text scene or a clip Kria made gets an idea | Left out | `test_i11_*` |
 | I6 | A bad reply reaches the creator: an unknown shot, a change Kria cannot make there, lettering, two ideas for a shot | The row is dropped. A reply with nothing left is no answer | `test_i6_*` |
 | I7 | A typed wish is refused or rewritten, or needs the model | It comes first. Without the model her own words are the request | `test_i7_*` |
 | I8 | A closed switch or another creator reads ideas, or the chat's public state shows the prompts | Refused, and hidden | `test_i8_*` |
 | I9 | Asking for the same idea twice makes two asks | One ask, with the idea's id | `test_i9_*` |
+
+## Kria looks before she does
+
+The worker looks at every finished clip (`services/visual_checks.py`, `agents/visual_check.py`): three
+moments, her footage beside the clip, judged against what was asked. A clip with a fault is made once
+more with better words, and until then the ask is still `making`. Of two finished ones she gets the one
+with fewer faults. One that still has a fault is `ready` with `ask_not_good`: Kria does not place it, she
+can. The second one is ordered without a tap (Emir, 30 December), inside the same budgets. A look costs
+about two cents and is paid like the ideas. `VISUAL_CHECKS_ENABLED=false` shows every clip as fal made it.
+
+The first try stays in her Visuals, like every generated clip.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| C1 | A bad clip is in the video before anybody looked | The note is written in the commit that makes the clip ready. A bad one is made again and never placed by itself | `test_c1_*` |
+| C2 | Nobody can look: no budget, no answer, a broken reply, the switch is off | The clip is placed as before, and nothing is bought | `test_c2_*` |
+| C3 | It goes on buying | One more, never a third | `test_c3_*` |
+| C4 | The second one cannot be ordered, or fails | She gets the first one, with the reason | `test_c4_*` |
+| C5 | The message for the second one is lost, and the card waits for ever | Reading the ask sends it again after 2 minutes. After 10 she gets the first one | `test_c5_*` |
+| C6 | The message comes twice | One second clip | `test_c6_*` |
+| C7 | Kria judges other seconds or another crop than the video shows, or by its own taste | It sees the seconds the clip covers, beside the piece that was sent, and her words | `test_c7_*` |
+| C8 | She changed or replaced the clip meanwhile | Nothing is bought | `test_c8_*` |
+| C9 | The better words ask for writing, or are cut short | The first words are used again | `test_c9_*` |
+| C10 | A reply that is off its form counts as an answer | Refused, as C2 | `test_visual_check_evals.py` |
+| C11 | The better words lose "no added text or logos" (a real reply did, 30 December) | The code adds them when they are missing | `test_visual_check_evals.py`, `test_c1_*` |
+
+## Pictures, versions and "Not for me"
+
+The cards of the new design (Figma, "Kria AI visuals redesign") show the shot, the finished clip and
+every version. No answer or sentence names a price any more. `estimate_usd` stays in the answer, because
+`make` still sends back what the app was told and an older app shows it.
+
+- An ask also answers `slot_id`, `shot` (its number in the video), `line`, `still_url` (the shot),
+  `clip_url` and `poster_url` (the finished clip) and `trim_s`. An idea answers `shot` and `still_url`.
+- `GET /visual-asks` answers `{asks}`, oldest first: the versions of every shot.
+- `POST /visual-asks/{id}/place {replace: true}` puts an older version back over a newer one.
+- `POST /visual-ideas {slot_id}` writes up to three ideas for that one shot. The answer has `skipped`: the
+  shots whose file did not open.
+- `POST /visual-ideas/{id}/dismiss {dismissed}` is "Not for me", and its Undo.
+- Picking an idea posts the `visual_offer` card into the chat, like an ask from chat.
+- `creation-capabilities` answers `visual_ideas`: the app may show and ask for ideas.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| V1 | An older app stops working, or Kria's sentence names a price nobody sees | Fields are only added, and `make` works as before. No sentence names a price | `test_v1_*` |
+| V2 | Reading the versions buys, places or posts something | It only reads. The card's own read still places a finished clip | `test_v2_*` |
+| V3 | An older version she taps is refused because a newer one plays | `replace` swaps them. Nothing else does, and the newer one does not come back by itself | `test_v3_*` |
+| V4 | A version is put over a picture she placed herself | Still refused (`ask_no_room`) | `test_v4_*` |
+| V5 | The card shows another moment or crop than the video, or a missing picture stops the idea | The middle of the change in the video's crop. Without one the card has no picture and everything else works | `test_v5_*` |
+| V6 | An idea she did not want is back the next time, or comes again in other words | It is hidden, and the model is told it was not wanted. Undo shows it again | `test_v6_*` |
+| V7 | Ideas for one shot are for another, or a shot that already has a version gets none | Only that shot, up to three, also over an earlier version | `test_v7_*` |
+| V8 | The card of an idea she picked is gone when the app opens again, or is there twice | One `visual_offer` event for it | `test_v8_*` |
+| V9 | A photo that does not open is left out and nobody says so | It is named in `skipped`, until it opens or leaves the video | `test_v9_*` |
+| V10 | The app asks for ideas for an account that is closed | `visual_ideas` is false, and nothing is asked | `test_v10_*` |
+| V11 | Another creator reads the versions or dismisses an idea | Refused | `test_v11_*` |
 
 ### On the iPhone
 
@@ -93,3 +149,22 @@ server's answer is the only state.
 | P8 | A state this app does not know | The server's sentence is shown, without a spinner or a price | `testP8*` |
 | P9 | A finished clip waits for a chat turn (`busy`) | The app keeps asking until it is placed | `testP9*` |
 | P10 | German or Turkish at the largest text cuts off a button | Every action stays on the card | `testP10*` (screen test) |
+
+P3 stays true without a price on the screen: `make` sends the price the server gave with the card.
+
+Kria's own ideas are `Core/VisualIdeas.swift`, shown in the chat (`Features/VisualIdeasCard.swift`) and in the editor
+(`Features/VisualShotPanel.swift`: a shot's panel and versions, the pill over the preview, the top of Visuals). The
+capability `visual_ideas` opens all of it.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| D1 | An account or an older server without the capability sees ideas, or pays for a look | Nothing is shown and nothing is asked | `testD1*` |
+| D2 | "Make clip" on an idea whose answer was lost buys twice | Picking again finds the same ask; only `make` buys, under P2 | `testD2*` |
+| D3 | An answer for another video, or after the chat closed, shows its ideas here | It is dropped | `testD3*` |
+| D4 | A look that failed leaves a message in a chat that asked for nothing | The chat shows nothing. A panel says so and offers "Try again" | `testD4*` |
+| D5 | Kria looks at, or changes, a video the open editor has since changed | Unsaved edits are stored first. If they cannot be, nothing is sent | `testD5*` |
+| D6 | "Not for me" did not arrive and the idea is gone here only | The card comes back with the reason | `testD6*` |
+| D7 | A shot without a picture leaves a hole or the wrong picture | A quiet fill in its place; the words stay | `testD8*` |
+| D8 | A server without the new fields breaks the card | The card shows what it has | `testD8*` |
+| D9 | German at the largest text cuts off a button | Every action stays on the screen | `testP10*`, `testD9*` (screen tests) |
+| D10 | The links ran out after an hour | The words and buttons stay; the next read brings new links | not tested |

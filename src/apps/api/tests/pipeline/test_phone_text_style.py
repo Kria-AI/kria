@@ -240,3 +240,104 @@ def test_no_row_keeps_an_authored_shadow(name):
     (resolved,) = resolve_phone_text_style([row])
     assert resolved["shadow_enabled"] is False
     assert resolved["size_px"] == 60
+
+
+# --- KRI-1968: a text on its own box is read against the box, not the footage -----------------
+# The incident: the closing tag of a Talk to Camera video is built #111111 on a #C5F82A box; over
+# dark stone the pass made it white, 1.25:1 on that box.
+
+_LIME = "#C5F82A"
+
+
+def _grey(*levels):
+    """One flat grey 108x192 sample per level, back to back over the three seconds."""
+    step = 3 / len(levels)
+    return [
+        {"start_s": i * step, "end_s": (i + 1) * step, "pixels": bytes([level]) * (108 * 192)}
+        for i, level in enumerate(levels)
+    ]
+
+
+def _closing_tag(**changes):
+    from app.pipeline.phone_subtitled_title import talking_closing_element
+
+    row = talking_closing_element("Sence bunu nasıl yaptılar?", start_s=0.0, end_s=3.0)
+    assert row is not None and row["background_color"] == _LIME
+    return {**row, **changes}
+
+
+def _on_box(row):
+    from app.pipeline.caption_legibility import contrast_ratio, relative_luminance
+
+    return contrast_ratio(
+        relative_luminance(row["color"]), relative_luminance(row["background_color"])
+    )
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [(20,), (70,), (110,), (150,), (235,), (20, 235)],
+    ids=["black", "dark-stone", "mid", "mid-light", "light", "dark-then-light"],
+)
+def test_the_closing_tag_keeps_its_dark_letters_on_any_footage(levels):
+    (styled,) = resolve_phone_text_style([_closing_tag()], background_frames=_grey(*levels))
+    assert (styled["color"], styled["background_color"]) == ("#111111", _LIME)
+    assert _on_box(styled) >= 4.5
+
+
+@pytest.mark.parametrize(
+    ("color", "box", "expected"),
+    [
+        ("#FFFFFF", _LIME, "#000000"),  # a tag the pass turned white before, styled again
+        ("#111111", "#1A1A1A", "#FFFFFF"),
+        (None, "#1A1A1A", "#FFFFFF"),
+        ("#FFD84D", "#1A1A1A", "#FFD84D"),  # readable as it is: the design stays
+    ],
+    ids=["white-on-lime", "dark-on-dark", "no-colour", "yellow-on-dark"],
+)
+def test_letters_that_cannot_be_read_on_their_box_turn_black_or_white(color, box, expected):
+    row = _closing_tag(color=color, background_color=box)
+    for level in (20, 235):
+        (styled,) = resolve_phone_text_style([row], background_frames=_grey(level))
+        assert styled["color"] == expected
+        assert _on_box(styled) >= 4.5
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [None, [], [{**_grey(20)[0], "start_s": 8.0, "end_s": 9.0}]],
+    ids=["none", "empty", "sampled-elsewhere"],
+)
+def test_the_box_rule_needs_no_footage_sample(frames):
+    """Sampling can fail or miss the row's window: the box is known all the same."""
+    (tag,) = resolve_phone_text_style([_closing_tag()], background_frames=frames)
+    (white,) = resolve_phone_text_style([_closing_tag(color="#FFFFFF")], background_frames=frames)
+    assert (tag["color"], white["color"]) == ("#111111", "#000000")
+    # Without a box and without a sample there is nothing to judge against: the row's own colour.
+    for color in ("#FFFFFF", "#111111"):
+        row = _closing_tag(color=color)
+        del row["background_color"]
+        (plain,) = resolve_phone_text_style([row], background_frames=frames)
+        assert plain["color"] == color
+
+
+def test_a_text_without_a_box_still_takes_its_colour_from_the_footage():
+    row = {k: v for k, v in _closing_tag().items() if k != "background_color"}
+    (on_dark,) = resolve_phone_text_style([row], background_frames=_grey(20))
+    (on_light,) = resolve_phone_text_style([row], background_frames=_grey(235))
+    assert (on_dark["color"], on_light["color"]) == ("#FFFFFF", "#000000")
+
+
+@pytest.mark.parametrize("sampled", [True, False], ids=["sampled", "no-sample"])
+@pytest.mark.parametrize("how", ["request", "preference", "editor"])
+def test_the_creators_own_colour_wins_on_a_box_too(how, sampled):
+    row, rules = _closing_tag(), {}
+    if how == "editor":
+        source = {**row["source_params"], "creator_style_fields": ["color"]}
+        row = {**row, "color": "#FFFFFF", "source_params": source}
+    else:
+        key = "requested" if how == "request" else "preferences"
+        rules = {key: {"title": {"color": "#FFFFFF"}}}
+    frames = _grey(70) if sampled else None
+    (styled,) = resolve_phone_text_style([row], background_frames=frames, **rules)
+    assert styled["color"] == "#FFFFFF"

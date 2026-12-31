@@ -2271,6 +2271,11 @@
             "title": "Text Bend",
             "type": "boolean"
           },
+          "visual_ideas": {
+            "default": false,
+            "title": "Visual Ideas",
+            "type": "boolean"
+          },
           "visuals_enabled": {
             "default": false,
             "title": "Visuals Enabled",

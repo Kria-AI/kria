@@ -488,6 +488,40 @@ final class BrandingTests: XCTestCase {
         }
     }
 
+    /// KRI-1939: a player that ran out went to the very end, where nothing is drawn, and showed black. It stops on the last
+    /// frame now. What the editor reads and what an export writes is still the whole video.
+    @MainActor func testAPreviewStopsOnItsLastFrameAndAnExportKeepsTheFullLength() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory); RecipeWriter.frameTap = nil }
+        let (recipe, urls) = try blackPhotoRecipe(in: directory, width: 144, height: 256)
+        let total = 2 + (try await AVURLAsset(url: XCTUnwrap(KriaBranding.outroURL())).load(.duration).seconds)
+
+        let preview = try await AVPlayerPreviewComposer(branding: .standard).makePreview(recipe: recipe, assetURLs: urls)
+        let end = preview.playerItem.forwardPlaybackEndTime
+        XCTAssertTrue(end.isNumeric)
+        XCTAssertLessThan(end.seconds, total)
+        XCTAssertGreaterThan(end.seconds, total - 1.0 / 600, "every second the editor seeks to is before it")
+        XCTAssertEqual(preview.description.duration, total, accuracy: 0.001)
+        let length = try await preview.playerItem.asset.load(.duration).seconds
+        XCTAssertEqual(length, total, accuracy: 0.001)
+
+        let exported = ComposedFrames(), whole = ComposedFrames(), output = directory.appendingPathComponent("exported.mp4")
+        exported.install()
+        _ = try await AVFoundationLocalExporter(stateStore: FileExportStateStore(directory: directory.appendingPathComponent("state")))
+            .export(recipe: recipe, assetURLs: urls, outputURL: output)
+        preview.playerItem.forwardPlaybackEndTime = .invalid
+        whole.install()
+        try await RecipeWriter(preview: preview, outputURL: directory.appendingPathComponent("whole.mp4"), bitrate: 1_000_000).run(progress: nil)
+        XCTAssertEqual(exported.hashes.count, Int((total * 30).rounded(.up)))
+        XCTAssertEqual(exported.hashes, whole.hashes, "the same frames as without that end")
+        let file = AVURLAsset(url: output)
+        for track in try await file.load(.tracks) {
+            let length = try await track.load(.timeRange).duration.seconds
+            XCTAssertEqual(length, total, accuracy: 1.0 / 30, track.mediaType.rawValue)
+        }
+    }
+
     /// Internal sampling for blur fills and thumbnails stays unbranded.
     @MainActor func testPreviewCompositionIsUnbrandedByDefault() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -16,6 +16,14 @@ def poll_fal_video_job(operation_id: str, attempt: int = 0) -> str:
     return jobs.poll_video_job(uuid.UUID(operation_id), attempt=attempt)
 
 
+# On `light` too: it uploads a stored piece of footage and orders one clip.
+@celery_app.task(name="tasks.remake_visual_ask", soft_time_limit=150, time_limit=180)
+def remake_visual_ask(operation_id: str) -> str:
+    from app.services import visual_asks  # noqa: PLC0415
+
+    return visual_asks.remake(uuid.UUID(operation_id))
+
+
 # The encode needs the render worker.
 @celery_app.task(
     name="tasks.admit_fal_video_job",

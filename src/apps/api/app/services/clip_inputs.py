@@ -71,19 +71,23 @@ def cut_clip(
     seconds: int,
     canvas: Literal["9:16", "16:9"],
     crop: Framing | None = None,
+    needed_s: float | None = None,
 ) -> Path:
-    """``seconds`` of ``footage`` from ``start_s``, silent, in SDR and in the video's shape."""
+    """``seconds`` of ``footage`` from ``start_s``, silent, in SDR and in the video's shape. When
+    only the first ``needed_s`` are ever shown, the footage may end after them, and its last picture
+    stands still for the rest."""
     try:
         probed = reference_frames._probe(footage)
     except ReferenceFrameError as exc:
         raise ClipRefused("clip_unusable", "The footage cannot be read") from exc
     times = probed["pts"]
     step = (times[-1] - times[0]) / max(len(times) - 1, 1)
-    if start_s < 0 or start_s + seconds > times[-1] - times[0] + step + _MAX_SHORT_S:
+    needed_s = seconds if needed_s is None else min(needed_s, seconds)
+    if start_s < 0 or start_s + needed_s > times[-1] - times[0] + step + _MAX_SHORT_S:
         raise ClipRefused("clip_too_short", "The footage is shorter than the piece")
     size = reference_frames._upright_size(probed["width"], probed["height"], probed["rotation"])
     width, height = _SIZES[canvas]
-    filters = [f"fps={FPS}", "tpad=stop_mode=clone:stop=2"]
+    filters = [f"fps={FPS}", f"tpad=stop_mode=clone:stop={seconds * FPS}"]
     if probed["transfer"] in reference_frames._HDR_TRANSFERS:
         filters.append(reference_frames._HDR_TO_SDR)
     if cropped := reference_frames._crop_filter(crop, *size):

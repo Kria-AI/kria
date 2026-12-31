@@ -2043,6 +2043,10 @@
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
     },
+    "visual_checks_enabled": {
+      "source": "default",
+      "value": true
+    },
     "visual_talking_takes_enabled": {
       "source": "fly-digest:2026-12-19",
       "value": true

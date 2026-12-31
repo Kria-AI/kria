@@ -105,6 +105,14 @@ private struct NativeEditorPlaybackAdmissionReport: Encodable {
     func start() {
         guard report.phase == "ready", runTask == nil else { return }
         report.phase = "running"
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-preview-stall") {
+            session.losesPlaybackSeeksForTesting = true
+            // Before it gets from its start to the tapped second by itself.
+            session.playedFrameBound = .seconds(1)
+            session.seek(to: 3)
+            session.togglePlayback()
+            return
+        }
         runTask = Task { [weak self] in await self?.exercise() }
     }
 
