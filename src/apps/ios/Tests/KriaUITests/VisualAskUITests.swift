@@ -117,9 +117,10 @@ final class VisualAskUITests: XCTestCase {
         // Beside the handle the picture scrolls the chat like everything else.
         let top = compare.frame.minY
         compare.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.4))
-            .press(forDuration: 0.05, thenDragTo: compare.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)),
-                   withVelocity: .default, thenHoldForDuration: 0.5) // A chat that still glides would take the next tap for a stop.
+            .press(forDuration: 0.05, thenDragTo: compare.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
         XCTAssertGreaterThan(compare.frame.minY, top + 40, "the chat scrolled")
+        // Back to the end, or the button is behind the message box.
+        app.swipeUp()
         reveal(make, in: app)
         make.tap()
         XCTAssertTrue(element(app, "visual-ask-problem").waitForExistence(timeout: 10))
