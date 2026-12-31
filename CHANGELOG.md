@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.28.0] - 2026-12-31
+
+### Fixed
+- fix(kria): "Keep my voice" on a Talking video is judged by the sound it plays (KRI-1971) (#3015) <!-- release-pr: 3015 -->
+
 ## [0.93.27.0] - 2026-12-31
 
 ### Fixed
