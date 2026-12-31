@@ -765,11 +765,25 @@ class ShardOverheadTests(unittest.TestCase):
     def test_pr_ui_legs_finish_inside_their_job(self):
         # The test above plans with MAX_SHARDS parts; a PR gets at most
         # PR_MAX_SHARDS Macs, and one that hits the job's timeout reports nothing.
+        # A group PR runs its merge gate (GATED); the whole group reaches a PR
+        # only through a changed UI test file that `sources` maps (it keeps its
+        # group) or the CI_PR_GATE=full rollback. The manual benchmark and the
+        # nightly run whole groups on ios.yml's own legs.
         durations = ui.load_durations()
-        for value in ("smoke", *ui.FOCUSED):
+        data = ui.manifest()
+        whole = sorted(
+            {
+                f"smoke,{group}"
+                for path, group in data["sources"].items()
+                if path.startswith(ui.UI_TEST_ROOT)
+            }
+        )
+        for value in ("smoke", *ui.GATED, *whole):
             legs = self.pr_legs(value)
             with self.subTest(value=value, legs=legs):
                 self.check_pr_legs(ui.expected_tests(value), legs, durations)
+        for value in ui.GATED:
+            self.assertEqual(self.pr_legs(value), 1, value)
 
     def test_pr_selection_leaves_the_unit_leg_before_it_gets_long(self):
         # No group is 15 to 190 min long today, so made-up ones stand in. Up to

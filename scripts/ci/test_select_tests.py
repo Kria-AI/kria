@@ -1005,8 +1005,10 @@ class GateTests(unittest.TestCase):
         for groups in (
             "full",
             *ci.ui_tests.FOCUSED,
+            *ci.ui_tests.GATED,
             "smoke,A/testA,B/testB",
             "smoke,editor,A/testA",
+            "smoke,editor-gate,A/testA",
         ):
             needs = {
                 "changes": {
@@ -1063,7 +1065,12 @@ class GateTests(unittest.TestCase):
         self.assertEqual(ci.ui_shards("pull_request", "none"), 1)
         self.assertEqual(ci.ui_shards("pull_request", "smoke"), 1)
         self.assertEqual(ci.ui_shards("pull_request", "smoke,projects"), 1)
-        # An editor PR's group ran 89 min serially (#2225): it splits across
+        # A group PR runs its merge gate, which stays on the unit leg's Mac.
+        for value in ci.ui_tests.GATED:
+            self.assertEqual(ci.ui_shards("pull_request", value), 1, value)
+        # The whole group still reaches a PR (a mapped UI test file, or the
+        # CI_PR_GATE=full rollback). An editor PR's group ran 89 min serially
+        # (#2225): it splits across
         # Macs, sized by the PR leg target and capped like nightly.
         editor = ci.ui_shards("pull_request", "smoke,editor")
         self.assertGreater(editor, 1)
@@ -1479,9 +1486,15 @@ class GitDiffTests(GitRepoCase):
     def test_focused_and_unit_only_group_outputs(self):
         self.write("src/apps/ios/Kria/Features/CreationAttachments.swift", "changed")
         head = self.commit()
-        self.assertEqual(
-            ci.selection_details("pull_request", self.base, head)[2], "smoke,creation"
-        )
+        # A PR runs the creation merge gate plus the changed screen's tests;
+        # the CI_PR_GATE=full rollback (and every other event) runs the group.
+        value = ci.selection_details("pull_request", self.base, head)[2]
+        self.assertTrue(value.startswith("smoke,creation-gate"), value)
+        with patch.dict(os.environ, {"CI_PR_GATE": "full"}):
+            self.assertEqual(
+                ci.selection_details("pull_request", self.base, head)[2],
+                "smoke,creation",
+            )
         self.write("src/apps/ios/Kria/Features/NativeEditorView.swift", "changed")
         head = self.commit()
         self.assertEqual(
@@ -1534,10 +1547,23 @@ class GitDiffTests(GitRepoCase):
             with self.subTest(edited=edited[:40]):
                 self.write(path, edited)
                 head = self.commit()
-                self.assertEqual(
-                    ci.selection_details("pull_request", self.base, head)[2],
-                    "smoke,editor",
-                )
+                # The helper's change reaches every test in the file: a PR runs
+                # the editor merge gate plus all of them; the rollback the group.
+                value = ci.selection_details("pull_request", self.base, head)[2]
+                self.assertTrue(value.startswith("smoke,editor-gate,"), value)
+                classes = ci.ui_tests.file_classes(SCRIPT.parents[2] / path)
+                in_file = {
+                    test
+                    for test in ci.ui_tests.manifest()["groups"]["editor"]
+                    if test.split("/")[1] in classes
+                }
+                self.assertTrue(in_file)
+                self.assertLessEqual(in_file, ci.ui_tests.expected_tests(value))
+                with patch.dict(os.environ, {"CI_PR_GATE": "full"}):
+                    self.assertEqual(
+                        ci.selection_details("pull_request", self.base, head)[2],
+                        "smoke,editor",
+                    )
                 self.base = head
 
     def test_unit_and_contract_only_keep_ui_omitted(self):
@@ -2442,11 +2468,11 @@ class GitDiffTests(GitRepoCase):
             "api=true\nios=true\nios_ui=true\nshared_motion=false\nnative_validation=true\nios_ui_groups=full\n"
             "ios_ui_shards=1\njourney=false\njourney_coverage=not_applicable\n"
             'journey_ids=\njourney_needs_native=false\nnative_legs=["unit"]\n'
-            "journey_mapped=true\nios_render_evidence=false\nios_native=true\n",
+            "journey_mapped=true\nios_slow_proofs=none\nios_native=true\n",
         )
         self.assertIn("iPhone inputs: changed", summary.read_text())
         self.assertIn("ios: run", summary.read_text())
-        self.assertIn("Export/OCR unit proofs: skipped", summary.read_text())
+        self.assertIn("Slow unit proofs: 0 of ", summary.read_text())
         self.assertIn("iOS UI groups: full (1 native leg)", summary.read_text())
 
 
