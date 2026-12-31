@@ -102,6 +102,36 @@ The first try stays in her Visuals, like every generated clip.
 | C10 | A reply that is off its form counts as an answer | Refused, as C2 | `test_visual_check_evals.py` |
 | C11 | The better words lose "no added text or logos" (a real reply did, 30 December) | The code adds them when they are missing | `test_visual_check_evals.py`, `test_c1_*` |
 
+## Pictures, versions and "Not for me"
+
+The cards of the new design (Figma, "Kria AI visuals redesign") show the shot, the finished clip and
+every version. No answer or sentence names a price any more. `estimate_usd` stays in the answer, because
+`make` still sends back what the app was told and an older app shows it.
+
+- An ask also answers `slot_id`, `shot` (its number in the video), `line`, `still_url` (the shot),
+  `clip_url` and `poster_url` (the finished clip) and `trim_s`. An idea answers `shot` and `still_url`.
+- `GET /visual-asks` answers `{asks}`, oldest first: the versions of every shot.
+- `POST /visual-asks/{id}/place {replace: true}` puts an older version back over a newer one.
+- `POST /visual-ideas {slot_id}` writes up to three ideas for that one shot. The answer has `skipped`: the
+  shots whose file did not open.
+- `POST /visual-ideas/{id}/dismiss {dismissed}` is "Not for me", and its Undo.
+- Picking an idea posts the `visual_offer` card into the chat, like an ask from chat.
+- `creation-capabilities` answers `visual_ideas`: the app may show and ask for ideas.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| V1 | An older app stops working, or Kria's sentence names a price nobody sees | Fields are only added, and `make` works as before. No sentence names a price | `test_v1_*` |
+| V2 | Reading the versions buys, places or posts something | It only reads. The card's own read still places a finished clip | `test_v2_*` |
+| V3 | An older version she taps is refused because a newer one plays | `replace` swaps them. Nothing else does, and the newer one does not come back by itself | `test_v3_*` |
+| V4 | A version is put over a picture she placed herself | Still refused (`ask_no_room`) | `test_v4_*` |
+| V5 | The card shows another moment or crop than the video, or a missing picture stops the idea | The middle of the change in the video's crop. Without one the card has no picture and everything else works | `test_v5_*` |
+| V6 | An idea she did not want is back the next time, or comes again in other words | It is hidden, and the model is told it was not wanted. Undo shows it again | `test_v6_*` |
+| V7 | Ideas for one shot are for another, or a shot that already has a version gets none | Only that shot, up to three, also over an earlier version | `test_v7_*` |
+| V8 | The card of an idea she picked is gone when the app opens again, or is there twice | One `visual_offer` event for it | `test_v8_*` |
+| V9 | A photo that does not open is left out and nobody says so | It is named in `skipped`, until it opens or leaves the video | `test_v9_*` |
+| V10 | The app asks for ideas for an account that is closed | `visual_ideas` is false, and nothing is asked | `test_v10_*` |
+| V11 | Another creator reads the versions or dismisses an idea | Refused | `test_v11_*` |
+
 ### On the iPhone
 
 `Core/VisualAsk.swift` (routes, chat events, coordinator) and `Features/VisualAskCard.swift`. The

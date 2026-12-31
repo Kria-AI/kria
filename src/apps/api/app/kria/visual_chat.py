@@ -82,7 +82,7 @@ async def view(
 
 def _check_sync(
     owner_id: uuid.UUID, item_id: uuid.UUID, slot_id: str, kind: visual_asks.Kind
-) -> visual_asks.Seat:
+) -> tuple[visual_asks.Seat, str | None]:
     from app.database import sync_session  # noqa: PLC0415
 
     with sync_session() as db:
@@ -92,17 +92,14 @@ def _check_sync(
 def _sentence(kind: str, place: visual_asks.Seat) -> str:
     told = (
         say(
-            en="I can make that change on the clip. The price is on the card, and nothing is made "
-            "until you tap Make it.",
-            tr="Bu değişikliği klipte yapabilirim. Fiyatı kartta yazıyor, sen Oluştur'a dokunana "
-            "kadar hiçbir şey yapılmaz.",
+            en="I can make that change on the clip. Nothing is made until you tap the card.",
+            tr="Bu değişikliği klipte yapabilirim. Sen karta dokunana kadar hiçbir şey yapılmaz.",
         )
         if kind == "change_clip"
         else say(
-            en="I can make a new clip for that. The price is on the card, and nothing is made "
-            "until you tap Make it.",
-            tr="Bunun için yeni bir klip yapabilirim. Fiyatı kartta yazıyor, sen Oluştur'a "
-            "dokunana kadar hiçbir şey yapılmaz.",
+            en="I can make a new clip for that. Nothing is made until you tap the card.",
+            tr="Bunun için yeni bir klip yapabilirim. Sen karta dokunana kadar hiçbir şey "
+            "yapılmaz.",
         )
     )
     if visual_asks.covers(place) >= place.length_s - 0.1:
@@ -134,7 +131,9 @@ async def check(
             continue
         seen.add(slot_id)
         try:
-            place = await asyncio.to_thread(_check_sync, owner_id, item_id, slot_id, ask["kind"])
+            place, still = await asyncio.to_thread(
+                _check_sync, owner_id, item_id, slot_id, ask["kind"]
+            )
         except visual_asks.AskRefused as exc:
             sentences.append(visual_asks.message(exc.code))
             continue
@@ -150,6 +149,7 @@ async def check(
                     trim_at_word(ask["request"], visual_asks.MAX_REQUEST_CHARS),
                     ask["prompt"],
                     place,
+                    still=still,
                 ),
             )
         )
