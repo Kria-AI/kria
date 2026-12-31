@@ -1092,6 +1092,10 @@ class PlanFacts:
     # KRI-1562: whether the recipe a phone Talking render pinned plays a song (None = not read),
     # and the worker's record of the song the creator asked for (`talking_music.RECEIPT_FIELD`).
     recipe_music: bool | None = None
+    # KRI-1971: whether the talking take plays with its own sound, and whether nothing else is
+    # heard over it: a Talking plan, or the recipe a finished one pinned. None = not known.
+    take_heard: bool | None = None
+    take_heard_alone: bool | None = None
     talking_music: Mapping[str, Any] | None = None
     # KRI-1561: the worker's record of a general sound-effect ask (`phone_sfx_choice_receipt`:
     # what it placed, or the `SfxLimit` it declined for). None = no ask was served.
@@ -1761,6 +1765,24 @@ def _draft_media_use(
     return {**use, "attached_photo_ids": photos}
 
 
+def _draft_take_sound(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
+    """KRI-1971: a Talking plan plays the take's own sound, unless every video it uses is known to
+    have none (`has_audio`, the upload probe) or a recorded voiceover replaces it. "Nothing else is
+    heard" is only said of a plan with no music and no placed media or effect."""
+    if strategy.get("edit_format") not in _TALKING_FORMATS:
+        return {}
+    selected = {str(x) for x in strategy.get("selected_media_ids") or []}
+    videos = [m for m in manifest.media if m.kind == "video"]
+    used = [m for m in videos if m.media_id in selected] or videos
+    if not used:
+        return {}
+    audio = strategy.get("audio_strategy")
+    heard = audio != "voiceover" and any(m.has_audio is not False for m in used)
+    placed = ("reaction_beats", "insert_clips", "ending_clip")
+    alone = audio == "original_audio" and not any(strategy.get(key) for key in placed)
+    return {"take_heard": heard, "take_heard_alone": True if alone else None}
+
+
 def _draft_video_use(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
     """KRI-1523: the creator's own videos and the ones the strategy uses (`own_video_ids` /
     `used_video_ids`), read the way native dispatch narrows the clips
@@ -1989,6 +2011,7 @@ def plan_facts_from_strategy(
         extra.update(_draft_media_use(strategy, manifest, brief))
         extra.update(_draft_video_use(strategy, manifest))
         extra["take_duration_s"] = _selected_video_seconds(strategy, manifest)
+        extra.update(_draft_take_sound(strategy, manifest))
         spoken_cap = manifest.capabilities.get("phone_voiceover_spoken_text")
         extra["phone_voiceover_spoken_text"] = bool(spoken_cap and spoken_cap.available)
     from app.config import settings as _settings  # noqa: PLC0415
@@ -7573,6 +7596,10 @@ NO_SOUND_EFFECTS_INTENT = "no_sound_effects"
 SOUND_EFFECTS_INTENT = "sound_effects"
 
 
+# KRI-1971: "Keep my voice" (taught on a Talking edit, `main_creator.voice_kept_taught`).
+VOICE_KEPT_INTENT = "voice_kept"
+
+
 def _typed_audio_intent(req: BriefRequirement) -> str | None:
     value = req.facts.get("audio_intent") if isinstance(req.facts, Mapping) else None
     return value if isinstance(value, str) else None
@@ -7845,6 +7872,58 @@ def _check_voice_only(req: BriefRequirement, facts: PlanFacts) -> RequirementRec
     """
     receipt = _check_no_music(req, facts)
     return receipt.model_copy(update={"verification": "checked", "stage": "checked"})
+
+
+def _voice_kept_on() -> bool:
+    from app.config import settings  # noqa: PLC0415
+
+    return settings.voice_kept_ask_enabled
+
+
+def asks_voice_kept(req: BriefRequirement) -> bool:
+    """KRI-1971: "Keep my voice" as the brief writer typed it (``audio_intent: voice_kept``, taught
+    on a Talking edit). Only the fact counts, never the words (KRI-667)."""
+    return (
+        _voice_kept_on()
+        and req.kind == "audio"
+        and req.scope == "global"
+        and _typed_audio_intent(req) == VOICE_KEPT_INTENT
+    )
+
+
+def _keeps_take_sound(req: BriefRequirement) -> bool:
+    """KRI-1971: a whole-video ask a Talking edit answers by its own take's sound."""
+    return asks_voice_kept(req) or (
+        _voice_kept_on()
+        and req.kind == "audio"
+        and req.scope == "global"
+        and _typed_audio_intent(req) == "source_unchanged"
+        and not _keeps_named_line_sound(req)
+    )
+
+
+def _check_take_sound(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt | None:
+    """KRI-1971: "Keep my voice" / "keep the original sound" on a Talking edit, by whether the take
+    really plays with its sound (`take_heard`). A song or an effect leaves the voice kept, but not
+    the original sound alone. None when that is not known: nothing is claimed, and never "can't".
+    """
+    if facts.take_heard is None:
+        return None
+    reason = None
+    if not facts.take_heard:
+        reason = _own_sound_off()
+    elif not asks_voice_kept(req):
+        if facts.take_heard_alone is None or facts.engine_noise_reduction is not None:
+            return None
+        if not facts.take_heard_alone:
+            reason = _other_sound_over()
+    return _receipt(
+        req,
+        "partial" if reason else "met",
+        reason,
+        verification="checked",
+        stage="checked",
+    )
 
 
 def _has_duration_target(req: BriefRequirement) -> bool:
@@ -17161,6 +17240,20 @@ def _check_light_change(req: BriefRequirement) -> RequirementReceipt:
     return _receipt(req, "not_possible", _LIGHT_UNAVAILABLE)
 
 
+def _own_sound_off() -> str:
+    return say(
+        en="The clips' own sound is off in this video",
+        tr="Bu videoda kliplerin kendi sesi kapalı",
+    )
+
+
+def _other_sound_over() -> str:
+    return say(
+        en="The clips' own sound plays, but other sound plays over it",
+        tr="Kliplerin kendi sesi çalıyor ama üstüne başka bir ses de çalıyor",
+    )
+
+
 def _check_source_sound(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
     if facts.source_audio_kept is None or not facts.rendered_montage:
         return _receipt(req, "partial", _CANT_CHECK_MIX)
@@ -17168,19 +17261,13 @@ def _check_source_sound(req: BriefRequirement, facts: PlanFacts) -> RequirementR
         return _receipt(
             req,
             "partial",
-            say(
-                en="The clips' own sound is off in this video",
-                tr="Bu videoda kliplerin kendi sesi kapalı",
-            ),
+            _own_sound_off(),
         )
     if facts.song_bed or facts.audio_strategy == "voiceover":
         return _receipt(
             req,
             "partial",
-            say(
-                en="The clips' own sound plays, but other sound plays over it",
-                tr="Kliplerin kendi sesi çalıyor ama üstüne başka bir ses de çalıyor",
-            ),
+            _other_sound_over(),
         )
     return _receipt(
         req,
@@ -19091,6 +19178,8 @@ def _talking_honest_receipt(
         return _receipt(req, "partial", _take_window_plan(req, facts.take_window))
     if is_judged(req, receipt):
         return receipt
+    if _keeps_take_sound(req):
+        return _check_take_sound(req, facts) or receipt
     if is_select_all_requirement(req) and _single_take_pointer_on():
         return _talking_every_clip(req, receipt, facts)
     if is_select_all_requirement(req) and facts.video_clip_count:

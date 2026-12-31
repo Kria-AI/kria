@@ -1941,6 +1941,14 @@ class Settings(BaseSettings):
     # Default TRUE. False: the ask is read exactly as before. Rollback: `fly secrets set
     # VOICE_ONLY_ASK_ENABLED=false --app nova-video` + restart (api + worker).
     voice_only_ask_enabled: bool = True
+    # KRI-1971: "Keep my voice" (the typed `voice_kept` fact, taught to the Main Creator on a
+    # Talking edit) and "keep the original sound" (`source_unchanged`) are judged on a phone
+    # Talking edit by whether the take really plays with its sound
+    # (`brief_checks._check_take_sound`). Before, no checker owned them there, so the creator read
+    # "A Talking video can't do this" about a video that holds their voice. Default TRUE. False:
+    # byte-identical (prompt included). Rollback: `fly secrets set VOICE_KEPT_ASK_ENABLED=false
+    # --app nova-video` + restart (api + worker).
+    voice_kept_ask_enabled: bool = True
     # KRI-1488: a `select` row with no typed fact and no quoted words ("Use my talking video."
     # filed on its own, Çiğdem S1 2026-11-15) is met when the edit is made from the ONE video the
     # creator attached (`brief_checks._check_single_take_pointer`). Before, a phone Talking draft

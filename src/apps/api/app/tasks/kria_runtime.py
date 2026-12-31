@@ -10091,7 +10091,10 @@ def _with_recipe_music(job: Job, variant: dict, facts: Any) -> Any:
     drops the bed and keeps the treatment. Only the recipe this variant rendered counts (a later
     Save pins a newer one); without it the facts stand."""
     from app.services.device_render import device_status  # noqa: PLC0415
-    from app.services.talking_music import recipe_plays_music  # noqa: PLC0415
+    from app.services.talking_music import (  # noqa: PLC0415
+        recipe_plays_music,
+        recipe_take_sound,
+    )
 
     variant_id = variant.get("variant_id")
     if not facts.phone_talking or not variant_id:
@@ -10104,6 +10107,9 @@ def _with_recipe_music(job: Job, variant: dict, facts: Any) -> Any:
     if not rendered or rendered not in {status.base_generation, status.published_generation}:
         return facts
     plays = recipe_plays_music(status.request.recipe)
+    heard = recipe_take_sound(status.request.recipe)  # KRI-1971: "keep my voice"
+    if heard is not None:
+        facts = dataclasses.replace(facts, take_heard=heard[0], take_heard_alone=not heard[1])
     return dataclasses.replace(facts, recipe_music=plays, music_in_render=plays)
 
 

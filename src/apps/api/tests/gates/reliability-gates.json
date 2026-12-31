@@ -766,6 +766,7 @@
         "tests/tasks/test_speech_cleanup_analysis.py",
         "tests/kria/test_talking_receipts_kri980_981_748.py",
         "tests/kria/test_kri1969_every_clip_talking.py",
+        "tests/kria/test_kri1971_keep_my_voice.py",
         "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_four_takes_keep_speech_on_the_native_clock",
         "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_four_takes_refuse_a_native_clock_outside_registration_tolerance",
         "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_long_talking_recipe_keeps_the_last_spoken_word",

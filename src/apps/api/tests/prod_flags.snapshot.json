@@ -2055,6 +2055,10 @@
       "source": "default",
       "value": true
     },
+    "voice_kept_ask_enabled": {
+      "source": "default",
+      "value": true
+    },
     "voice_only_ask_enabled": {
       "source": "default",
       "value": true
