@@ -3,6 +3,16 @@
  "pairs": [
   [
    "app/kria/brief_checks.py",
+   "Clips left out as you asked: {count}.",
+   "İstediğin gibi dışarıda kalan klip: {count}."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I left out {count} of your {total} clips, as you asked. The rest are all in.",
+   "İstediğin gibi {total} klibinden {count} tanesi dışarıda. Kalanların hepsi var."
+  ],
+  [
+   "app/kria/brief_checks.py",
    "All your videos are in. Your photos are left out, as you asked.",
    "Bütün videoların var. Fotoğrafların istediğin gibi dışarıda."
   ],

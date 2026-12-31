@@ -9840,20 +9840,66 @@ def _phone_video_use(job: Any) -> dict[str, Any]:
     return {"own_video_ids": own, "used_video_ids": used}
 
 
-def _montage_media_use(binding: Any, job: Any, variant: Mapping[str, Any]) -> dict[str, Any]:
+def _phone_clip_ids(job: Any) -> dict[str, str]:
+    """The phone source id of each clip's file name (the job's `_phone_sources_v1`)."""
+    from app.services.phone_sources import PHONE_SOURCES_FIELD  # noqa: PLC0415
+
+    sources = (job.assembly_plan or {}).get(PHONE_SOURCES_FIELD)
+    return {
+        str(source.get("proxy_path")).rsplit("/", 1)[-1]: str(source.get("media_id"))
+        for source in (sources if isinstance(sources, list) else [])
+        if isinstance(source, Mapping) and source.get("proxy_path") and source.get("media_id")
+    }
+
+
+def _montage_media_use(
+    binding: Any, job: Any, variant: Mapping[str, Any], brief: CreativeBrief | None
+) -> dict[str, Any]:
     """KRI-1515: the clips the creator approved (the binding's media snapshot, else the job's
-    clip list) against every media id the finished timeline plays; {} when unknown."""
+    clip list) against every media id the finished timeline plays, with the ones the creator asked
+    to leave out (KRI-1977); {} when unknown."""
+    from app.kria.brief_binding import SNAPSHOT_VISUALS_KEY  # noqa: PLC0415
     from app.kria.brief_checks import media_use_facts  # noqa: PLC0415
+    from app.kria.select_asks import skipped_clip_ids  # noqa: PLC0415
 
     snapshot = getattr(binding, "media_snapshot", None) or {}
     paths = snapshot.get("clip_paths") or (job.all_candidates or {}).get("clip_paths") or []
     attached = [str(path).rsplit("/", 1)[-1] for path in paths if path]
-    used = [
-        row.get("media_id")
+    timeline = [
+        row
         for row in variant.get("story_timeline") or []
         if isinstance(row, Mapping) and row.get("media_id")
     ]
-    return media_use_facts(attached, used)
+    used = [row["media_id"] for row in timeline]
+    asked = {
+        media_id.rsplit("/", 1)[-1]
+        for media_id in skipped_clip_ids((job.all_candidates or {}).get("creator_strategy"), brief)
+    }
+    ids = _phone_clip_ids(job)
+    skipped = {name for name in attached if name in asked or ids.get(name) in asked}
+    # The photos live in Visuals, not in `clip_paths`. The timeline holds a photo by its bare row
+    # id, a photo shown as a card stands in `phone_timed_cards`, and the snapshot says "asset-<id>".
+    visuals = snapshot.get(SNAPSHOT_VISUALS_KEY)
+    rows = [row for row in visuals or [] if isinstance(row, Mapping) and row.get("media_id")]
+    photos = tuple(str(row["media_id"]) for row in rows if row.get("kind") == "image")
+    cards = [row for row in variant.get("phone_timed_cards") or [] if isinstance(row, Mapping)]
+    shown = {
+        f"asset-{str(row['media_id']).removeprefix('asset-')}"
+        for row in (*timeline, *cards)
+        if row.get("kind") == "image" and row.get("media_id")
+    }
+    use = media_use_facts(
+        [*attached, *photos],
+        [*used, *shown],
+        skipped=skipped | asked.intersection(photos),
+    )
+    if not use:
+        return {}
+    return {
+        **use,
+        "attached_photo_ids": photos,
+        "media_use_incomplete": visuals is None or any(row.get("kind") != "image" for row in rows),
+    }
 
 
 def _narrated_media_use(binding: Any, job: Any, record: Mapping[str, Any]) -> dict[str, Any]:
@@ -9861,7 +9907,6 @@ def _narrated_media_use(binding: Any, job: Any, record: Mapping[str, Any]) -> di
     steps play; never the voiceover file or a clip the creator asked to leave out. {} when
     unknown."""
     from app.kria.brief_checks import narrated_media_use_facts  # noqa: PLC0415
-    from app.services.phone_sources import PHONE_SOURCES_FIELD  # noqa: PLC0415
 
     snapshot = getattr(binding, "media_snapshot", None) or {}
     candidates = job.all_candidates or {}
@@ -9875,18 +9920,12 @@ def _narrated_media_use(binding: Any, job: Any, record: Mapping[str, Any]) -> di
         for assignment in intent.get("assignments") or []
         if isinstance(assignment, Mapping) and assignment.get("media_id")
     ]
-    sources = (job.assembly_plan or {}).get(PHONE_SOURCES_FIELD)
-    media_ids = {
-        str(source.get("proxy_path")).rsplit("/", 1)[-1]: str(source.get("media_id"))
-        for source in (sources if isinstance(sources, list) else [])
-        if isinstance(source, Mapping) and source.get("proxy_path") and source.get("media_id")
-    }
     return narrated_media_use_facts(
         snapshot.get("clip_paths") or candidates.get("clip_paths") or [],
         record,
         voiceover_path=snapshot.get("voiceover_path") or candidates.get("voiceover_gcs_path"),
         excluded=excluded,
-        media_ids_by_clip=media_ids,
+        media_ids_by_clip=_phone_clip_ids(job),
     )
 
 
@@ -10129,7 +10168,7 @@ def _approved_generation_requirements_reply(
             facts,
             exclusions=exclusion_facts((job.all_candidates or {}).get("creator_strategy"), brief),
             # KRI-1515: "use all these clips" against the clips the creator approved.
-            **_montage_media_use(binding, job, variant),
+            **_montage_media_use(binding, job, variant, brief),
         )
         finished = {f.requirement_id for f in facts.exclusions} | {
             req.id for req in live.values() if only_video_ask(req)

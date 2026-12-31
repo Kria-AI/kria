@@ -356,6 +356,98 @@ def unsettled_words(
     return tuple(dict.fromkeys(name for name in names if name))
 
 
+def _resolved_skips(
+    strategy: Mapping[str, Any] | None, brief: CreativeBrief | None
+) -> list[tuple[Mapping[str, Any], str | None]]:
+    """Each resolved ``exclude`` row of ``strategy``, with the id of the live ``select`` ask it
+    carries out: the one it declares, else the only one that holds its words. None: not known."""
+    if not isinstance(strategy, Mapping):
+        return []
+    live = brief.live() if brief is not None else []
+    texts = {req.id: _text_key(req.text()) for req in live if req.kind == "select"}
+    skips: list[tuple[Mapping[str, Any], str | None]] = []
+    for row in strategy.get("resolved_clip_intents") or []:
+        if (
+            not isinstance(row, Mapping)
+            or row.get("op") != "exclude"
+            or row.get("status", "resolved") != "resolved"
+        ):
+            continue
+        declared = row.get("requirement_id")
+        linked = declared if isinstance(declared, str) and declared in texts else None
+        if linked is None:
+            attribute = _text_key(row.get("attribute"))
+            found = [rid for rid, text in texts.items() if attribute and attribute in text]
+            linked = found[0] if len(found) == 1 else None
+        skips.append((row, linked))
+    return skips
+
+
+def skipped_clip_ids(
+    strategy: Mapping[str, Any] | None, brief: CreativeBrief | None
+) -> tuple[str, ...]:
+    """KRI-1977: the clips the creator's own skips name, for a live "use all these clips" ask.
+
+    Prod chat "Deneme Video Montajı" (2026-12-30): "Hayvanların olduğu videoyu kullanma" left the
+    one video out, and the first message's "use these videos and photos" then held the plan over
+    "Left out 1 of your 5 clips". A clip the creator asked to leave out is not a clip Kria left out.
+
+    A skip counts whoever matched it (a tap or the resolver): it is the skip ``clip_scope`` applies.
+    One that a "use all these clips" of another message may have taken back does not, so it is still
+    asked about (``_may_take_back``).
+    """
+    from app.kria.brief import is_select_all_requirement  # noqa: PLC0415 - brief imports this
+
+    live = brief.live() if brief is not None else []
+    asks = {req.id: req for req in live}
+    everything = [req for req in live if is_select_all_requirement(req)]
+    rows = brief.requirements if brief is not None else []
+    return tuple(
+        dict.fromkeys(
+            str(assignment["media_id"])
+            for row, ask in _resolved_skips(strategy, brief)
+            if not any(_may_take_back(use_all, asks.get(ask or ""), rows) for use_all in everything)
+            for assignment in _assigned(row)
+            if assignment.get("media_id")
+        )
+    )
+
+
+def _number(req: BriefRequirement) -> int:
+    """The number the server gave the ask when it was first saved ("r4"), 0 when it has none."""
+    digits = req.id.removeprefix("r")
+    return int(digits) if digits.isdigit() else 0
+
+
+def _may_take_back(
+    use_all: BriefRequirement, skip: BriefRequirement | None, rows: Sequence[BriefRequirement]
+) -> bool:
+    """Whether "use all these clips" may have been said after this skip.
+
+    Both from one message ("all of these, but not the dark one"): no. Otherwise the later one wins:
+    by the server's own numbers, or by ``restated_after`` when a message changed an ask in place.
+    Two that were both changed with nothing saved between them can't be told apart: it may.
+    ``skip`` None: no saved ask holds it, so its age is unknown. Only a "use all" from the opening
+    message is known to be no later than it.
+    """
+    if skip is None:
+        before = [req for req in rows if _number(req) < _number(use_all)]
+        opening = use_all.restated_after is None and all(
+            req.restated_after is None and req.source_turn_id == use_all.source_turn_id
+            for req in before
+        )
+        return not opening
+    if use_all.source_turn_id is not None and use_all.source_turn_id == skip.source_turn_id:
+        return False
+    if use_all.restated_after is None and skip.restated_after is None:
+        return _number(use_all) > _number(skip)
+    if use_all.restated_after is None:
+        return _number(use_all) > (skip.restated_after or 0)
+    if skip.restated_after is None:
+        return use_all.restated_after >= _number(skip)
+    return use_all.restated_after >= skip.restated_after
+
+
 def exclusion_facts(
     strategy: Mapping[str, Any] | None, brief: CreativeBrief | None
 ) -> tuple[ExclusionFact, ...]:
@@ -364,27 +456,9 @@ def exclusion_facts(
     ``strategy`` is the pinned creator strategy (``resolved_clip_intents`` as stored).
     Shared by the render worker (plan-time receipts) and the finished-video review.
     """
-    if not isinstance(strategy, Mapping) or brief is None:
-        return ()
-    rows = [
-        row
-        for row in strategy.get("resolved_clip_intents") or []
-        if isinstance(row, Mapping)
-        and row.get("op") == "exclude"
-        and row.get("status", "resolved") == "resolved"
-    ]
-    if not rows:
-        return ()
-    texts = {req.id: _text_key(req.text()) for req in brief.live() if req.kind == "select"}
     media: dict[str, list[str]] = {}
     complete: dict[str, bool] = {}
-    for row in rows:
-        declared = row.get("requirement_id")
-        linked = declared if isinstance(declared, str) and declared in texts else None
-        if linked is None:
-            attribute = _text_key(row.get("attribute"))
-            found = [rid for rid, text in texts.items() if attribute and attribute in text]
-            linked = found[0] if len(found) == 1 else None
+    for row, linked in _resolved_skips(strategy, brief):
         if linked is None:
             continue
         assigned = _assigned(row)
@@ -459,6 +533,7 @@ __all__ = [
     "no_photos_sentences",
     "only_video_ask",
     "selection_author",
+    "skipped_clip_ids",
     "skips_settled_by_videos_only",
     "states_photo_choice",
     "unsettled_words",
