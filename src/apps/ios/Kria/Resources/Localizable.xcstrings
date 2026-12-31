@@ -1,6 +1,86 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Choose up to %lld photos and %lld videos." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle bis zu %lld Fotos und %lld Videos aus."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En fazla %lld fotoğraf ve %lld video seçebilirsin."
+          }
+        }
+      }
+    },
+    "This album won’t fit. Choose up to %lld items in total." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Album ist zu groß. Wähle insgesamt bis zu %lld Elemente aus."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu albüm sığmıyor. Toplam en fazla %lld öğe seçebilirsin."
+          }
+        }
+      }
+    },
+    "No matching items in this album" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine passenden Medien in diesem Album"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu albümde uygun öğe yok"
+          }
+        }
+      }
+    },
+    "Untitled album" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unbenanntes Album"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adsız albüm"
+          }
+        }
+      }
+    },
+    "Select album" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Album auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Albüm seç"
+          }
+        }
+      }
+    },
     "" : {
       "shouldTranslate" : false
     },
