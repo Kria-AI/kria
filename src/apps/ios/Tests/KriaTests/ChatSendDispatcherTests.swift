@@ -169,6 +169,174 @@ import XCTest
         XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .accepted)
     }
 
+    /// KRI-1974: four clips, a message, two more clips, all six failing offline. The creator sends each again from
+    /// the footage list, never with "Retry upload" under the message. Before, the message stayed blocked for good.
+    func testMessageBlockedByFailedClipsSendsItselfOnceWhenTheyAreSentAgainFromTheFootageList() async throws {
+        let (dispatcher, drafts, uploads, api) = Self.make()
+        let first = (0..<4).map { _ in UUID() }, later = (0..<2).map { _ in UUID() }
+        uploads.pending = Set(first)
+        _ = try dispatcher.hold(Self.receipt(id: "kri-1974"), projectID: Self.chat)
+        uploads.pending = []
+        uploads.failed = Set(first + later)
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked)
+
+        // Retry in the footage list, one clip at a time: the message stays blocked while one it waits for is failed.
+        for (sent, clip) in (later + first).enumerated() {
+            uploads.failed.remove(clip)
+            uploads.pending.insert(clip)
+            uploads.changed()
+            await dispatcher.settle()
+            XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, sent < 5 ? .blocked : .held, "after clip \(sent + 1)")
+            XCTAssertEqual(api.posts.count, 0)
+        }
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.awaitedUploadIDs.map(Set.init), Set(first + later),
+                       "it waits for the clips on their way when it stopped being blocked, as after Retry upload")
+        XCTAssertEqual(uploads.retried, [], "the dispatcher sends no clip again by itself")
+
+        // They become ready one by one. Nothing goes until the sixth is in.
+        for clip in first + later {
+            XCTAssertEqual(api.posts.count, 0)
+            uploads.pending.remove(clip)
+            uploads.changed()
+            await dispatcher.settle()
+        }
+        XCTAssertEqual(api.posts.map(\.clientEventID), ["kri-1974"])
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .accepted, "no longer blocked, so its failure line is gone")
+
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 1, "exactly one send")
+    }
+
+    /// KRI-1974, the other order: the four clips the message was sent with are sent again and become ready while the
+    /// two added after it are still failed. The message does not go without those two; it goes once when they are in.
+    func testBlockedMessageWaitsForLaterClipsThatAreStillFailedWhenTheFirstOnesAreReady() async throws {
+        let (dispatcher, drafts, uploads, api) = Self.make()
+        let first = (0..<4).map { _ in UUID() }, later = (0..<2).map { _ in UUID() }
+        uploads.pending = Set(first)
+        _ = try dispatcher.hold(Self.receipt(id: "kri-1974-first-four"), projectID: Self.chat)
+        uploads.pending = []
+        uploads.failed = Set(first + later)
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked)
+
+        // The first four are sent again and become ready. The later two are still failed.
+        for clip in first {
+            uploads.failed.remove(clip)
+            uploads.pending.insert(clip)
+            uploads.changed()
+            await dispatcher.settle()
+        }
+        for clip in first {
+            uploads.pending.remove(clip)
+            uploads.changed()
+            await dispatcher.settle()
+        }
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked, "two clips are still failed")
+        XCTAssertEqual(api.posts.count, 0, "not sent without the two later clips")
+
+        // One later clip sent again is not enough.
+        uploads.failed.remove(later[0])
+        uploads.pending.insert(later[0])
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked)
+        uploads.failed.remove(later[1])
+        uploads.pending.insert(later[1])
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .held)
+        XCTAssertEqual(api.posts.count, 0, "the later clips are still uploading")
+
+        for clip in later {
+            XCTAssertEqual(api.posts.count, 0)
+            uploads.pending.remove(clip)
+            uploads.changed()
+            await dispatcher.settle()
+        }
+        XCTAssertEqual(api.posts.map(\.clientEventID), ["kri-1974-first-four"])
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .accepted)
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 1, "exactly one send")
+        XCTAssertEqual(uploads.retried, [], "the dispatcher sends no clip again by itself")
+    }
+
+    /// KRI-1974, the control: a clip that had already failed before Send was left out on purpose. When a clip the
+    /// message does wait for fails and is sent again, the old failed clip does not hold the message.
+    func testClipThatFailedBeforeSendDoesNotHoldABlockedMessageOnceItsOwnClipIsSentAgain() async throws {
+        let (dispatcher, drafts, uploads, api) = Self.make()
+        let old = UUID(), awaited = UUID()
+        uploads.failed = [old]
+        uploads.pending = [awaited]
+        _ = try dispatcher.hold(Self.receipt(id: "old-failure"), projectID: Self.chat)
+        uploads.pending = []
+        uploads.failed = [old, awaited]
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked)
+
+        uploads.failed = [old]
+        uploads.pending = [awaited]
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .held, "the old failed clip is not this message's")
+        XCTAssertEqual(api.posts.count, 0)
+        uploads.pending = []
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.map(\.clientEventID), ["old-failure"])
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 1)
+    }
+
+    /// KRI-1974, the limit: a failure that only went away is not a clip sent again. Opening the picker clears the
+    /// failure lines, and a relaunch forgets a clip that never reached the server. The message is not sent without
+    /// such a clip behind the creator's back, also when the other failed clip is sent again.
+    func testBlockedMessageWhoseFailedClipWasNotSentAgainStaysForTheCreator() async throws {
+        let defaults = Self.defaults()
+        let drafts = ChatDraftStore(defaults: defaults)
+        let uploads = FakeHeldUploads()
+        let kept = UUID(), forgotten = UUID()
+        uploads.pending = [kept, forgotten]
+        let first = ChatSendDispatcher(drafts: drafts, uploads: uploads, api: FakeTurnAPI(), defaults: defaults)
+        _ = try first.hold(Self.receipt(id: "forgotten-clip"), projectID: Self.chat)
+        uploads.pending = []
+        uploads.failed = [kept, forgotten]
+        uploads.changed()
+        await first.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked)
+
+        // The picker is opened: every failure line is cleared, nothing is on its way.
+        uploads.failed = []
+        uploads.changed()
+        await first.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .blocked)
+
+        // Relaunch: one clip's failed upload is still on disk, the other clip is forgotten.
+        let relaunchedDrafts = ChatDraftStore(defaults: defaults), relaunchedUploads = FakeHeldUploads(), api = FakeTurnAPI()
+        relaunchedUploads.failed = [kept]
+        let second = ChatSendDispatcher(drafts: relaunchedDrafts, uploads: relaunchedUploads, api: api, defaults: defaults)
+        await second.settle()
+        relaunchedUploads.failed = []
+        relaunchedUploads.pending = [kept]
+        relaunchedUploads.changed()
+        await second.settle()
+        relaunchedUploads.pending = []
+        relaunchedUploads.changed()
+        await second.settle()
+        XCTAssertEqual(relaunchedDrafts.submission(for: Self.chat)?.phase, .blocked)
+        XCTAssertEqual(api.posts.count, 0)
+
+        await second.sendWithoutFailed(projectID: Self.chat)
+        await second.settle()
+        XCTAssertEqual(api.posts.map(\.clientEventID), ["forgotten-clip"], "the creator's own choice still sends it")
+    }
+
     func testClipThatFailedBeforeSendIsNotAwaited() async throws {
         let (dispatcher, _, uploads, api) = Self.make()
         let failedEarlier = UUID()
