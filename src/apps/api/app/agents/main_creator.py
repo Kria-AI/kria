@@ -893,6 +893,18 @@ invent or quote lyrics, and never promise cuts matched to lyrics.
 """.strip("\n")
 
 
+# KRI-1979: appended to the song section while `song_range_from_message_enabled` is on.
+_USER_SONG_PART_SECTION = """
+The part of the song: when the creator says which stretch of the SONG their clips were filmed to
+or should use, as two clock times, set `song_part` inside `strategy` to
+{"start_s": <seconds>, "end_s": <seconds>} (1:19 to 1:30 is 79 and 90), in whatever language
+they say it. Two bare times sent about the song, or in answer to which part it is, count. Keep a
+part they chose earlier until they change or drop it. Leave `song_part` null when the times are a
+part they do NOT want, a trim or place inside a clip, a time in the finished video or a time of
+day, and never work out or guess a part they did not type. Null means they are asked.
+""".strip("\n")
+
+
 # KRI-1093: appended to the song section ONLY when the thread was started from the Lip-sync
 # picker card (`manifest.chosen_format == "lipsync"`) and a song is usable; nothing otherwise.
 _USER_SONG_LIPSYNC_CARD_SECTION = """
@@ -2082,6 +2094,11 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                 if input.capability_manifest.edit_format == "subtitled"
                 else "\n"
                 + _USER_SONG_PROMPT_SECTION
+                + (
+                    "\n" + _USER_SONG_PART_SECTION
+                    if settings.song_range_from_message_enabled
+                    else ""
+                )
                 + (
                     "\n" + _USER_SONG_LIPSYNC_CARD_SECTION
                     if input.capability_manifest.chosen_format == "lipsync"

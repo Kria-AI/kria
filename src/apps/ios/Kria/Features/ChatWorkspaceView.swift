@@ -4049,6 +4049,7 @@ private struct CreationWorkspaceView: View {
         if visualIdeasVideo != newestVideoEventID { visualIdeas.clear() }
         visualIdeasVideo = newestVideoEventID
         visualIdeas.configure(client: model.api, itemID: itemID, settle: { [weak editorSession] in await editorSession?.settleForVisuals() ?? true })
+        if capabilities?.visualPreviewsEnabled == true { visualAsks.previews.configure(client: model.api, itemID: itemID) }
         // Only for a video she has just been given: an old chat opens without asking.
         guard showsVisualIdeas, visualIdeas.answer(.video) == nil, visualIdeas.problem(.video) == nil else { return }
         // Not part of this task: a redraw must not cancel a look that has begun.

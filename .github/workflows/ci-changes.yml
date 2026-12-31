@@ -19,6 +19,8 @@ on:
         type: boolean
         default: false
     outputs:
+      api_matrix:
+        value: ${{ jobs.select.outputs.api_matrix }}
       api:
         value: ${{ jobs.select.outputs.api }}
       shared_motion:
@@ -47,9 +49,9 @@ on:
       journey_mapped:
         description: Whether iPhone validation may start (no journey selected, or every selected incident is mapped).
         value: ${{ jobs.select.outputs.journey_mapped }}
-      ios_render_evidence:
-        description: Whether PR unit runs include the slow export/OCR proofs (scripts/ios/render_evidence.py).
-        value: ${{ jobs.select.outputs.ios_render_evidence }}
+      ios_slow_proofs:
+        description: Slow unit proofs a PR unit run keeps ("all", "none" or the comma-separated cases; scripts/ios/render_evidence.py).
+        value: ${{ jobs.select.outputs.ios_slow_proofs }}
       ios_native:
         description: Whether the PR changed an iPhone build or test input (select-tests.py IOS_NATIVE_INPUTS). A pull request starts a Mac only when true (KRI-1534). With push_native_selection, whether a push to main changed an iPhone or TestFlight release input since the last green ios.yml push run; ios.yml starts its Mac lane only when true (KRI-1547).
         value: ${{ jobs.select.outputs.ios_native }}
@@ -61,6 +63,7 @@ jobs:
     # 2026-11-19; without them (ci.yml) the full-history checkout dominates.
     timeout-minutes: 15
     outputs:
+      api_matrix: ${{ steps.plan.outputs.api_matrix }}
       api: ${{ steps.select.outputs.api }}
       shared_motion: ${{ steps.select.outputs.shared_motion }}
       ios: ${{ steps.select.outputs.ios }}
@@ -74,7 +77,7 @@ jobs:
       journey_needs_native: ${{ steps.select.outputs.journey_needs_native }}
       native_legs: ${{ steps.select.outputs.native_legs }}
       journey_mapped: ${{ steps.select.outputs.journey_mapped }}
-      ios_render_evidence: ${{ steps.select.outputs.ios_render_evidence }}
+      ios_slow_proofs: ${{ steps.select.outputs.ios_slow_proofs }}
       ios_native: ${{ steps.select.outputs.ios_native }}
     steps:
       - uses: actions/checkout@v4
@@ -101,9 +104,23 @@ jobs:
           # Rollback for the PR and main-push Mac rules: set this repository
           # variable to `full`.
           CI_MAC_SELECTION: ${{ vars.CI_MAC_SELECTION }}
+          # Rollback for the lean PR gate (every slow unit proof and the whole
+          # UI group on PRs again): set this repository variable to `full`.
+          CI_PR_GATE: ${{ vars.CI_PR_GATE }}
           # The main-push Mac rule (KRI-1547) reads run history with gh; only
           # the caller that asks for it hands the selector a token.
           CI_PUSH_NATIVE_SELECTION: ${{ inputs.push_native_selection }}
           CI_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ inputs.push_native_selection && github.token || '' }}
         run: python3 scripts/ci/select-tests.py
+      - name: Distribute API tests by measured time
+        id: plan
+        if: steps.select.outputs.api == 'true'
+        env:
+          CI_EVENT: ${{ github.event_name }}
+          CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD: ${{ github.event.pull_request.head.sha }}
+          IDS: ${{ steps.select.outputs.journey_ids }}
+          COVERAGE: ${{ steps.select.outputs.journey_coverage }}
+          CI_API_SELECTION: ${{ vars.CI_API_SELECTION }}
+        run: python3 scripts/ci/api-tests.py matrix

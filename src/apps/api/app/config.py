@@ -836,6 +836,9 @@ class Settings(BaseSettings):
     # once more, which fal charges again (`services/visual_checks.py`). Off = shown as fal made it.
     # The look is paid from AI_OPENAI_TRANSITION_IDEAS_BUDGET_USD; at 0 nobody looks.
     visual_checks_enabled: bool = True
+    # A picture of the change before its clip is made (`services/visual_previews.py`), about two
+    # cents each from the same budget. Off = the card shows the creator's own shot.
+    visual_previews_enabled: bool = True
     # KRI-1817: a generated moment is saved as a group of separately editable layers
     # (`services/effect_groups.py`, docs/pipelines/video-groups.md). Per-account JSON list of ids,
     # ["*"] admits every account. Off = no group is made or changed; groups already in an edit stay
@@ -1669,6 +1672,10 @@ class Settings(BaseSettings):
     # `fly secrets set SONG_FILMING_RANGE_ENABLED=false` + restart (api + worker): the capability
     # drops, the setter 404s and any stored range is ignored (the whole song is matched, as before).
     song_filming_range_enabled: bool = True
+    # KRI-1979: "time stamp is from 1:19 to 1:30" typed in the chat answers "which part of the song
+    # did you film?" before it is asked, when the clips really fit there. Rollback:
+    # SONG_RANGE_FROM_MESSAGE_ENABLED=false + restart (api + worker): the card is shown again.
+    song_range_from_message_enabled: bool = True
     # KRI-569: "add captions" on a creator-song montage shows the song's lyrics as the
     # standard caption lane (same style/font/text controls as narration captions); without
     # a song the chat asks for it instead of failing the render. Kill switch:

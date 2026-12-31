@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.32.0] - 2026-12-31
+
+### Changed
+- feat(visuals): a preview picture before a clip is made (KRI-1830) (#3004) <!-- release-pr: 3004 -->
+
+## [0.93.31.0] - 2026-12-31
+
+### Fixed
+- fix(kria): the part of the song typed in the chat is used, not asked for (KRI-1979) (#3017) <!-- release-pr: 3017 -->
+
+## [0.93.30.0] - 2026-12-31
+
+### Changed
+- ci: size API jobs by impacted tests and recorded durations (#3011) <!-- release-pr: 3011 -->
+
 ## [0.93.29.0] - 2026-12-31
 
 ### Fixed

@@ -220,6 +220,15 @@ def selection_rollback():
     return os.environ.get("CI_MAC_SELECTION", "") == "full"
 
 
+def lean_gate_rollback():
+    """Repository variable CI_PR_GATE=full: undo the lean PR gate.
+
+    Pull requests then run every slow unit proof and a feature group's whole
+    UI group (`smoke,<group>`) again, as before it. No code change is needed.
+    """
+    return os.environ.get("CI_PR_GATE", "") == "full"
+
+
 def manifest_row_changes(before, after):
     """Journey ids a manifest edit added or changed, and whether any is native.
 
@@ -575,7 +584,9 @@ def selection_details(event, base, head):
                     ui_paths.append(path)
         groups, reason = (
             ui_tests.select_groups(
-                ui_paths, focused=changed_ui_tests(ancestor, head, ui_paths)
+                ui_paths,
+                focused=changed_ui_tests(ancestor, head, ui_paths),
+                gate=not lean_gate_rollback(),
             )
             if ui_paths
             else ("none", "UI not applicable.")
@@ -593,21 +604,37 @@ def selection_details(event, base, head):
         )
 
 
-def render_evidence_selection(event, base, head):
-    """PRs run the slow export/OCR unit proofs only when their code changed.
+def slow_proof_selection(event, base, head):
+    """(value, reason): the slow unit proofs a pull request runs
+    (render_evidence.py), as KRIA_IOS_SLOW_PROOFS reads them.
 
-    Everything except a pull request with a readable diff runs them, so main
+    Everything except a pull request with a readable diff runs them all, so main
     pushes, nightly and manual runs keep the whole unit suite (fail closed).
     """
     if event != "pull_request":
-        return True
+        return "all", "not a pull request"
+    if lean_gate_rollback():
+        return "all", "CI_PR_GATE=full"
     try:
         ancestor = git("merge-base", base, head).decode().strip()
         raw = git("diff", "--no-renames", "--name-only", "-z", ancestor, head)
         paths = [p.decode("utf-8") for p in raw.split(b"\0") if p]
-    except (subprocess.CalledProcessError, UnicodeError, OSError):
-        return True
-    return not paths or render_evidence.triggered(paths)
+        selected, reason = render_evidence.selection(paths)
+    except (subprocess.CalledProcessError, UnicodeError, OSError, ValueError, KeyError):
+        return "all", "diff or measured list unavailable"
+    return render_evidence.encode(selected), reason
+
+
+def slow_proof_summary(value, reason):
+    total = len(render_evidence.listed())
+    if value == "all":
+        return f"all {total} run ({reason})"
+    kept = 0 if value == "none" else len(value.split(","))
+    return (
+        f"{kept} of {total} run for what changed, plus the "
+        f"{len(render_evidence.CRITICAL)} critical ones and any a journey names; "
+        "main and nightly run all"
+    )
 
 
 def declared_native_input(path):
@@ -1147,10 +1174,10 @@ def main():
     output += f"native_legs={json.dumps(legs)}\n"
     mapped = journey_mapped(journey, coverage, journey_ids)
     output += f"journey_mapped={str(mapped).lower()}\n"
-    render = render_evidence_selection(
+    slow, slow_reason = slow_proof_selection(
         event, os.environ.get("CI_BASE", ""), os.environ.get("CI_HEAD", "")
     )
-    output += f"ios_render_evidence={str(render).lower()}\n"
+    output += f"ios_slow_proofs={slow}\n"
     output += f"ios_native={str(native_inputs).lower()}\n"
     inputs_note = (
         push_note
@@ -1172,7 +1199,7 @@ def main():
                 f"## CI selection\n\n{reason}\n\niOS UI groups: {groups}"
                 f" ({shards} native leg{'s' if shards > 1 else ''})\n\n"
                 f"iPhone validation legs: {', '.join(legs)}\n\n"
-                f"Export/OCR unit proofs: {'run' if render else 'skipped (no render code changed; main runs them)'}\n\n"
+                f"Slow unit proofs: {slow_proof_summary(slow, slow_reason)}\n\n"
                 f"iPhone inputs: {inputs_note}\n\n"
                 + "\n".join(
                     f"- {s}: {'run' if s in suites else 'not applicable'}"

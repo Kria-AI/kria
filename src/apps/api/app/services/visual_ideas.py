@@ -53,7 +53,7 @@ from app.config import settings
 from app.kria.reply_language import thread_reply_language
 from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, CreationThreadEvent
-from app.services import scene_clips, transitions, visual_asks, visual_stills
+from app.services import scene_clips, transitions, visual_asks, visual_previews, visual_stills
 from app.services.bounded_media_review import MediaReviewRequest, invoke_bounded_media_review
 from app.services.intro_ideas import _about
 from app.services.scene_placement import Editable
@@ -338,6 +338,7 @@ def _view(video: _Video, idea: dict[str, Any]) -> dict[str, Any]:
         **{"start_s": place.start_s, "covers_s": visual_asks.covers(place)},
         **{"asked": idea["id"] in video.asked, "shot": shot.number},
         "still_url": visual_stills.url(idea.get("still")),
+        "preview_url": visual_previews.url(video.edit.thread, idea["id"]),
     }
 
 
