@@ -3415,6 +3415,10 @@ A phone Talking edit now draws it as a second row on the same text lane:
   `closing` check wants it on screen there. Persisted beside the title in
   `text_elements` plus a `closing_title_placement` receipt; the editor edits it
   like any text row.
+- **Colour (KRI-1968).** The style pass (`resolve_phone_text_style`) reads a row
+  with its own `background_color` against that box (`fill_on_box`), never the
+  footage: the row's colour stays at 4.5:1 or better, else black or white. The
+  creator's own colour wins, on a box too.
 
 Kill switch: `fly secrets set PHONE_SUBTITLED_CLOSING_TITLE_ENABLED=false
 --app nova-video` + restart (api + worker). The planner asks again; closing

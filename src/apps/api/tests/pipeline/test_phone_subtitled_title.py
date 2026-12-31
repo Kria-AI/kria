@@ -419,6 +419,37 @@ def test_the_tag_compiles_with_its_background_and_needs_authored_text(monkeypatc
         validate_phone_pilot_recipe(recipe)
 
 
+@pytest.mark.parametrize("level", [20, 70, 110, 235])
+def test_the_styled_tag_reaches_the_phone_with_dark_letters_on_its_box(level):
+    """KRI-1968: the recipe layer the phone draws, after the generation's own style pass."""
+    from app.services.phone_text_styling import generation_style_rows, phone_text_generation
+
+    @phone_text_generation
+    def styled(_job_id, _snapshot, rows):
+        return generation_style_rows(rows)
+
+    policy = {
+        "version": 1,
+        "_environment_sampled": True,
+        "selection_calls": 2,
+        "_face_boxes": [],
+        "_background_frames": [
+            {"pixels": bytes([level]) * (108 * 192), "start_s": 0.0, "end_s": 10.0}
+        ],
+    }
+    rows = styled("offline", {"phone_text_style": policy}, [_closing(photo=None)])
+    recipe = compile_phone_subtitled_plan(
+        (_binding(duration_s=10.0),), caption_cues=_CUES, text_elements=rows
+    )
+
+    [tag] = [layer for layer in recipe.text_layers if layer.id.startswith(TEXT_LAYER_PREFIX)]
+    assert tag.background is not None and tag.runs
+    box = tag.background.color
+    assert (box.red, box.green, box.blue) == pytest.approx((197 / 255, 248 / 255, 42 / 255))
+    for run in tag.runs:
+        assert (run.fill.red, run.fill.green, run.fill.blue) == pytest.approx((17 / 255,) * 3)
+
+
 def test_a_face_filled_speaker_is_mapped_through_the_crop_shift():
     """KRI-547: the engine slides a face-filled crop ``position_x`` canvas pixels
     right, so a face in the source's left third lands mid-canvas."""

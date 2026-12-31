@@ -1451,7 +1451,7 @@ def resolve_phone_text_style(
                 reading_frames=frames,
             )
             placed.append(row)
-    from app.pipeline.phone_text_background import automatic_fill
+    from app.pipeline.phone_text_background import automatic_fill, fill_on_box
 
     scrimmed = _scrimmed_stacks(rows)
     for row in rows:
@@ -1473,7 +1473,11 @@ def resolve_phone_text_style(
             )
             continue
         if frames and "color" not in rules[text_role(row)] and "color" not in authored:
-            row["color"], _score = automatic_fill(measure_box(row, canvas), frames)
+            box = measure_box(row, canvas)  # also settles the row's drawn size
+            if row.get("background_color"):
+                row["color"] = fill_on_box(row.get("color"), row["background_color"])
+            else:
+                row["color"], _score = automatic_fill(box, frames)
     from app.services.pipeline_trace import record_pipeline_event
 
     record_pipeline_event(
