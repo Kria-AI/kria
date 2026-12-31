@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -231,6 +232,44 @@ def test_v6_when_every_idea_is_refused_nothing_is_looked_at_by_itself(world):
         ok(dismiss(world, idea))
     assert ok(look(world))["code"] == "visual_no_ideas"
     assert len(world.looker.calls) == 1
+
+
+def other_video(world: Any, creator_id: Any, unwanted: list[str], minutes: int = 0) -> None:
+    ideas = [
+        {"title": title, "line": f"{title} line.", "unwanted": flag}
+        for title, flag in [*((title, True) for title in unwanted), ("Liked", False)]
+    ]
+    with sync_session() as db:
+        db.add(
+            CreationThread(
+                creator_id=creator_id,
+                state={"visual_ideas": {"ideas": ideas, "paid": 1, "looked": []}},
+                updated_at=datetime.now(UTC) - timedelta(minutes=minutes),
+            )
+        )
+        db.commit()
+
+
+def test_v12_her_other_videos_tell_what_she_does_not_want(world):
+    with sync_session() as db:
+        stranger = User(email=f"{uuid.uuid4()}@example.com")
+        db.add(stranger)
+        db.commit()
+        stranger_id = stranger.id
+    me = world.edit.user_id
+    other_video(world, me, ["Old one"], minutes=60)
+    other_video(world, me, [f"Newer {n}" for n in range(5)], minutes=5)
+    other_video(world, me, ["Oldest"], minutes=600)
+    other_video(world, stranger_id, ["Strange"])
+    whale, plane = ok(look(world))["ideas"]
+    told = world.looker.calls[-1]["prompt"].split("Ideas they did not want")[1]
+    assert all(f"Newer {n} line." in told for n in range(5)) and "Old one line." in told
+    assert not any(word in told for word in ("Oldest", "Liked", "Strange"))
+    ok(dismiss(world, whale))
+    ok(look(world, another=True))
+    told = world.looker.calls[-1]["prompt"].split("Ideas they did not want")[1]
+    assert told.index(WHALE["line"]) < told.index("Newer 0")
+    assert titles(ok(look(world))).count(plane["title"]) >= 1
 
 
 def test_v7_ideas_for_one_shot(world):
