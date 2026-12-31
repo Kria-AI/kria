@@ -64,6 +64,9 @@ final class PlacedSceneOpenUITests: XCTestCase {
         text.tap()
         let input = app.descendants(matching: .any)["native-editor-new-text-input"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10))
+        // On a slow Mac the panel was still coming up, and the tap meant for its field landed on Visuals in the bar below it.
+        let above = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in input.frame.maxY <= text.frame.minY }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [above], timeout: 30), .completed, "the text panel is open: \(input.frame), \(text.frame)")
         input.tap()
         input.typeText("Leg day")
         app.buttons["native-editor-text-done"].tap()
