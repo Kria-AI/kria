@@ -391,7 +391,7 @@ def _snapshot_size_bytes(snapshot: dict) -> int:
         ) from exc
 
 
-def _paid_request_id(body: CopilotTurnBody, *, job_id: uuid.UUID) -> str:
+def _paid_request_id(body: CopilotTurnBody, *, job_id: uuid.UUID | None) -> str:
     if body.client_request_id:
         client_digest = hashlib.sha256(body.client_request_id.encode("utf-8")).hexdigest()
         return f"edit-copilot:{job_id}:client:{client_digest}"
@@ -473,7 +473,8 @@ async def _repaired(
 async def run_copilot_turn(
     body: CopilotTurnBody,
     *,
-    job_id: uuid.UUID,
+    job_id: uuid.UUID | None,
+    creator_id: str | None = None,
     deadline_monotonic: float | None = None,
     timeout_override_s: float | None = 40.0,
     compile_check: CompileCheck | None = None,
@@ -521,7 +522,8 @@ async def run_copilot_turn(
     def run_context(suffix: str = "") -> RunContext:
         # Each repair round is its own paid call, so it gets its own reservation key.
         return RunContext(
-            job_id=str(job_id),
+            job_id=str(job_id) if job_id else None,
+            creator_id=creator_id,
             request_id=f"{request_id}{suffix}",
             request_id_authoritative=bool(body.client_request_id),
             deadline_monotonic=deadline_monotonic,
@@ -591,7 +593,8 @@ async def run_copilot_turn(
                 utterance=body.message,
                 snapshot=body.snapshot,
                 ctx=RunContext(
-                    job_id=str(job_id),
+                    job_id=str(job_id) if job_id else None,
+                    creator_id=creator_id,
                     request_id=_paid_request_id(body, job_id=job_id),
                     request_id_authoritative=bool(body.client_request_id),
                     deadline_monotonic=deadline_monotonic,

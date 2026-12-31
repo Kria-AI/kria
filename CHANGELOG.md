@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.24.0] - 2026-12-31
+
+### Changed
+- feat(ios): connect new and saved Year Recaps to Kria chat (KRI-1952) (#2990) <!-- release-pr: 2990 -->
+
+## [0.93.23.0] - 2026-12-31
+
+### Changed
+- ci(ios): skip three more slow render proofs on unrelated PRs (#3007) <!-- release-pr: 3007 -->
+
+## [0.93.22.0] - 2026-12-31
+
+### Changed
+- test(ios): speed up caption alignment checks without changing the pixel test (#3006) <!-- release-pr: 3006 -->
+
+## [0.93.21.0] - 2026-12-31
+
+### Changed
+- ci: reduce test discovery time and balance API workers (#3005) <!-- release-pr: 3005 -->
+
 ## [0.93.20.0] - 2026-12-31
 
 ### Changed

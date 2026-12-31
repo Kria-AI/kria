@@ -79,3 +79,56 @@ async def test_real_recap_turn(monkeypatch, steps):
             return
         assert event.payload["recap_plan"]["context"] == ref
         assert event.payload["recap_plan"]["middle"] == (steps[0]["action"] == "middle")
+
+
+@pytest.mark.asyncio
+async def test_edit_reaches_the_current_thread_once_without_a_cloud_job(monkeypatch):
+    from app.routes import _copilot
+
+    monkeypatch.setattr(settings, "kria_runtime_v2_enabled", True)
+    monkeypatch.setattr(settings, "kria_recap_chat_enabled", True)
+    owner, thread_id, _ = _seed_runtime_project()
+    ref = {"year": 2024, "draft": str(uuid.uuid4()), "revision": 42}
+    timeline = dict(
+        clips=[dict(start=0, length=3, offset=0, kind="image")],
+        titles=[dict(text="July", start=0, end=2)],
+    )
+    calls = []
+
+    async def copilot(body, **kwargs):
+        calls.append((body, kwargs))
+        return _copilot.CopilotTurnResponse(
+            intent="edit",
+            confidence=1,
+            reply="Review",
+            ops=[dict(op="edit_text", bar_index=0, text="Summer")],
+        )
+
+    monkeypatch.setattr(_copilot, "run_copilot_turn", copilot)
+    body = SubmitTurnBody(
+        message="Change July to Summer.",
+        client_event_id=str(uuid.uuid4()),
+        expected_thread_revision=2,
+        recap={**ref, "timeline": timeline},
+    )
+    async with AsyncSessionLocal() as db:
+        accepted, publish = await submit_turn(db, thread_id=thread_id, creator_id=owner, body=body)
+        assert publish
+    await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
+    await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
+    assert len(calls) == 1
+    request, kwargs = calls[0]
+    assert kwargs["job_id"] is None and kwargs["creator_id"] == str(owner)
+    assert request.message == body.message
+    assert ref["draft"] not in request.model_dump_json()
+    with sync_session() as db:
+        event = db.scalars(
+            select(CreationThreadEvent)
+            .filter_by(thread_id=thread_id, event_type="assistant_response")
+            .order_by(CreationThreadEvent.sequence.desc())
+        ).first()
+        assert event.payload["turn_id"] == accepted.turn_id
+        plan = event.payload["recap_plan"]
+        assert plan["context"] == ref
+        assert plan["middle"] is False and not plan["changes"]
+        assert plan["edit"]["titles"][0]["text"] == "Summer"
