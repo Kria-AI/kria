@@ -1945,7 +1945,9 @@ class Settings(BaseSettings):
     # filed on its own, Çiğdem S1 2026-11-15) is met when the edit is made from the ONE video the
     # creator attached (`brief_checks._check_single_take_pointer`). Before, a phone Talking draft
     # answered "A Talking video can't do this", held the draft and listed the row as left out.
-    # Several videos or a quoted word keep today's verdict. Default TRUE. False: byte-identical.
+    # Several videos or a quoted word keep today's verdict. KRI-1969: also a row that asks for every
+    # clip (`{"all": true}`) on a Talking edit, judged by the clips the finished video plays
+    # (`_talking_every_clip`). Default TRUE. False: byte-identical.
     # Rollback: `fly secrets set SINGLE_TAKE_POINTER_ASK_ENABLED=false --app nova-video` + restart
     # (api + worker).
     single_take_pointer_ask_enabled: bool = True
