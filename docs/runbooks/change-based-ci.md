@@ -317,16 +317,19 @@ list from CI logs with the UI durations.
 `smoke,<group>-gate`: smoke plus that group's merge gate (`gate` in
 `ui-test-groups.json`: creation 12 tests, projects 7, editor 8; 4-7 recorded
 min each), plus, as explicit ids, every test of a changed UI test file and the
-tests of the changed screens (`ui_tests.area_tests`: tests in the group that use
-an accessibility identifier the changed source declares, cheapest first, up to
-`AREA_BUDGET_SECONDS`, 5 min). Together the gates cover the critical flows in
+tests of the changed screens (`ui_tests.area_tests`: every test in the group
+that uses an accessibility identifier the changed source declares; none is
+dropped for time). Together the gates cover the critical flows in
 `ui_tests.CRITICAL_FLOWS` (create, chat apply, save/reopen/undo,
 preview/export, uploads, permissions and consent, paid execution); `make
 check-test-registries` fails a flow no existing gate test covers and a gate test
 outside its group, and `test_ui_merge_gate.py` fails a gate over
-`GATE_BUDGET_SECONDS` (8 recorded min) or a gated PR that would need a second
-Mac. It stays on the
-`unit` leg's Mac: a group PR no longer adds `ui-<i>` legs. A changed UI test file
+`GATE_BUDGET_SECONDS` (8 recorded min). A gated PR whose changed-screen tests
+take at most `AREA_BUDGET_SECONDS` (5 recorded min) stays on the `unit` leg's
+Mac, with no `ui-<i>` legs. A larger area (26 of the 66 screens with area tests
+in 2026-12, the big `NativeEditor*` views up to ~66 min) keeps every one of its
+tests; the selection reason says "over the 5-min area budget, all kept" and the
+PR gets UI legs as any long selection does (at most `PR_MAX_SHARDS`). A changed UI test file
 that `sources` maps (its helpers are used by other files) still selects the whole
 `smoke,<group>`, which may shard as above. Shared, unmapped and multi-group
 changes select `full`, which PRs run as smoke, as before. Main pushes still run
@@ -337,7 +340,7 @@ smoke; nightly and manual runs still run `full` on five shards, and the manual
 Rollback: set the repository variable `CI_PR_GATE=full`. PRs then run every slow
 unit proof and the whole UI group again (`smoke,<group>`), with no code change.
 The guards are `scripts/ci/test_render_evidence.py` (U1-U14),
-`scripts/ios/tests/test_ui_merge_gate.py` (G1-G8) and
+`scripts/ios/tests/test_ui_merge_gate.py` (G1-G9) and
 `scripts/ci/test_nightly_coverage.py` (N1-N3); each test names the failure mode
 it covers. The legs start as soon as selection finishes and compile while
 `journey-offline` and `journey-offline-batch` run; `scripts/ci/wait-for-jobs.py`
