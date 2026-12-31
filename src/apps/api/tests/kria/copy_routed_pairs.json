@@ -8,6 +8,16 @@
   ],
   [
    "app/kria/brief_checks.py",
+   "Clips left out as you asked: {count}.",
+   "İstediğin gibi dışarıda kalan klip: {count}."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I left out {count} of your {total} clips, as you asked. The rest are all in.",
+   "İstediğin gibi {total} klibinden {count} tanesi dışarıda. Kalanların hepsi var."
+  ],
+  [
+   "app/kria/brief_checks.py",
    "All your videos are in. Your photos are left out, as you asked.",
    "Bütün videoların var. Fotoğrafların istediğin gibi dışarıda."
   ],
@@ -5428,13 +5438,13 @@
   ],
   [
    "app/kria/visual_chat.py",
-   "I can make that change on the clip. The price is on the card, and nothing is made until you tap Make it.",
-   "Bu değişikliği klipte yapabilirim. Fiyatı kartta yazıyor, sen Oluştur'a dokunana kadar hiçbir şey yapılmaz."
+   "I can make that change on the clip. Nothing is made until you tap the card.",
+   "Bu değişikliği klipte yapabilirim. Sen karta dokunana kadar hiçbir şey yapılmaz."
   ],
   [
    "app/kria/visual_chat.py",
-   "I can make a new clip for that. The price is on the card, and nothing is made until you tap Make it.",
-   "Bunun için yeni bir klip yapabilirim. Fiyatı kartta yazıyor, sen Oluştur'a dokunana kadar hiçbir şey yapılmaz."
+   "I can make a new clip for that. Nothing is made until you tap the card.",
+   "Bunun için yeni bir klip yapabilirim. Sen karta dokunana kadar hiçbir şey yapılmaz."
   ],
   [
    "app/kria/visual_chat.py",
@@ -5463,8 +5473,8 @@
   ],
   [
    "app/services/visual_asks.py",
-   "The clip or the price has changed. Check it and tap again.",
-   "Klip ya da fiyat değişti. Kontrol edip yeniden dokun."
+   "The clip has changed. Check it and tap again.",
+   "Klip değişti. Kontrol edip yeniden dokun."
   ],
   [
    "app/services/visual_asks.py",
@@ -5473,8 +5483,18 @@
   ],
   [
    "app/services/visual_asks.py",
-   "Kria can change video clips, not photos yet. I can make a new clip there instead.",
-   "Kria şimdilik fotoğrafları değil, video kliplerini değiştirebiliyor. İstersen oraya yeni bir klip yapabilirim."
+   "This clip didn't come out well. You can still use it, or ask for it again in the chat.",
+   "Bu klip iyi çıkmadı. Yine de kullanabilir ya da sohbette yeniden isteyebilirsin."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Describe only the picture. Add titles and captions in the editor.",
+   "Yalnızca görüntüyü anlat. Başlık ve altyazıları düzenleyicide ekle."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "This shot changed since the idea was written. Ask for new ideas.",
+   "Bu fikir yazıldığından beri çekim değişti. Yeni fikirler iste."
   ],
   [
    "app/services/visual_asks.py",
@@ -5528,6 +5548,11 @@
   ]
  ],
  "retired": [
+  [
+   "app/services/visual_asks.py",
+   "Kria can change video clips, not photos yet. I can make a new clip there instead.",
+   "Kria şimdilik fotoğrafları değil, video kliplerini değiştirebiliyor. İstersen oraya yeni bir klip yapabilirim."
+  ],
   [
    "app/agents/edit_copilot.py",
    "Added the filming hour to {count} clip{v1}.",
@@ -6827,6 +6852,21 @@
    "app/routes/_copilot.py",
    "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.",
    "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
+  ],
+  [
+   "app/kria/visual_chat.py",
+   "I can make that change on the clip. The price is on the card, and nothing is made until you tap Make it.",
+   "Bu değişikliği klipte yapabilirim. Fiyatı kartta yazıyor, sen Oluştur'a dokunana kadar hiçbir şey yapılmaz."
+  ],
+  [
+   "app/kria/visual_chat.py",
+   "I can make a new clip for that. The price is on the card, and nothing is made until you tap Make it.",
+   "Bunun için yeni bir klip yapabilirim. Fiyatı kartta yazıyor, sen Oluştur'a dokunana kadar hiçbir şey yapılmaz."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "The clip or the price has changed. Check it and tap again.",
+   "Klip ya da fiyat değişti. Kontrol edip yeniden dokun."
   ]
  ]
 }

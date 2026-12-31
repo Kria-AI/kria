@@ -21,7 +21,7 @@ enum ProfileFetchState: Equatable, Sendable {
 
 @MainActor final class AuthStore: ObservableObject {
     private static let invalidatedSessionKey = "kria.mobile-session.invalidated"
-    private static let aiConsentVersion = "current2"
+    private static let aiConsentVersion = "current3"
     @Published private(set) var isSignedIn = false
     @Published private(set) var displayName: String?
     // email/linkedProviders/profileState are in-memory only — refetched from
@@ -76,20 +76,18 @@ enum ProfileFetchState: Equatable, Sendable {
     private var sessionExpiredSubscription: AnyCancellable?
     private var projectDeletedSubscription: AnyCancellable?
     private let consentClient: any GeneratedMediaConsentClient
-    private let consentPresenter: any GeneratedMediaConsentPresenting
-    /// KRI-1837: the server-recorded notice before a generated clip. Built on first use because its owner
-    /// check reads this store; nothing in it outlives an account change.
+    /// KRI-1837: the server's record of the onboarding agreement, read before a generated clip. Built on first use
+    /// because its checks read this store; nothing in it outlives an account change.
     private(set) lazy var generatedMediaConsent = GeneratedMediaConsentGate(
-        client: consentClient, owner: { [weak self] in self?.localStorageIdentity }, presenter: consentPresenter)
+        client: consentClient, owner: { [weak self] in self?.localStorageIdentity },
+        agreedInOnboarding: { [weak self] in self?.hasAIConsent ?? false })
     init(tokenStore: TokenStore = KeychainTokenStore(), api: (any KriaAPIClient)? = nil, defaults: UserDefaults = .standard,
-         prewarmer: SourcePrewarmer = .shared, consentClient: (any GeneratedMediaConsentClient)? = nil,
-         consentPresenter: (any GeneratedMediaConsentPresenting)? = nil) {
+         prewarmer: SourcePrewarmer = .shared, consentClient: (any GeneratedMediaConsentClient)? = nil) {
         self.prewarmer = prewarmer
         self.tokenStore = tokenStore
         let resolvedAPI = api ?? KriaAPI(tokenStore: tokenStore)
         self.api = resolvedAPI
         self.consentClient = consentClient ?? resolvedAPI
-        self.consentPresenter = consentPresenter ?? GeneratedMediaConsentSheetPresenter()
         self.defaults = defaults
         let session = try? tokenStore.read()
         isSignedIn = !defaults.bool(forKey: Self.invalidatedSessionKey) && session != nil
@@ -121,9 +119,11 @@ enum ProfileFetchState: Equatable, Sendable {
         guard isSignedIn, let session = try? tokenStore.read() else { return }
         defaults.set(true, forKey: Self.aiConsentKey(for: session))
         hasAIConsent = true
+        // Recorded now if it can be. If this fails, the first generated clip records it.
+        Task { [generatedMediaConsent] in _ = await generatedMediaConsent.require() }
     }
     /// The one entry point for every generated clip (KRI-1822 calls it): true only once the server holds the
-    /// creator's consent to the generated-media notice. Declining never signs anyone out.
+    /// creator's onboarding consent. It shows nothing.
     func requireGeneratedMediaConsent() async -> Bool { await generatedMediaConsent.require() }
     func signIn(with session: MobileSession, displayName: String?) throws {
         generatedMediaConsent.accountChanged()

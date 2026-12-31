@@ -219,15 +219,19 @@ def _pictures(scene: _Scene) -> list[tuple[bytes, tuple[int, int]]]:
         ]
 
 
-def _about(scene: _Scene) -> list[str]:
+_UNNAMED = "Untitled video"  # the name every new video gets
+
+
+def _about(scene: Any) -> list[str]:
     item = scene.edit.item
-    known = (_own_title(scene), item.theme, item.idea)
-    return [clean(str(text), 300) for text in dict.fromkeys(known) if text and str(text).strip()]
+    known = (scene.edit.thread.title, item.theme, item.idea)
+    said = dict.fromkeys(clean(str(text), 300) for text in known if text)
+    return [text for text in said if text and text != _UNNAMED]
 
 
-def _own_title(scene: _Scene) -> str | None:
+def _own_title(scene: Any) -> str | None:
     title = scene.edit.thread.title
-    return None if title == "Untitled video" else title
+    return None if title == _UNNAMED else title
 
 
 def _ask(scene: _Scene, *, wish: str, earlier: list[str], attempt: int) -> IntroIdeasOutput | None:

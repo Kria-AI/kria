@@ -27,7 +27,8 @@ final class VisualAskUITests: XCTestCase {
     }
 
     /// A new montage chat whose video the offline server finishes; the card for her request follows.
-    private func openCard(_ environment: [String: String] = [:], language: String? = nil, largestText: Bool = false) -> (XCUIApplication, XCUIElement) {
+    private func openCard(_ environment: [String: String] = [:], language: String? = nil, largestText: Bool = false,
+                          first: String = "visual-ask-make") -> (XCUIApplication, XCUIElement) {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"]
         if let language { app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", "\(language)_\(language.uppercased())"] }
@@ -49,7 +50,7 @@ final class VisualAskUITests: XCTestCase {
         let create = app.buttons[localized("Create this video", language)]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         create.tap()
-        let make = app.buttons["visual-ask-make"]
+        let make = app.buttons[first]
         XCTAssertTrue(make.waitForExistence(timeout: 40), "the card follows the finished video")
         reveal(make, in: app)
         return (app, make)
@@ -60,31 +61,62 @@ final class VisualAskUITests: XCTestCase {
         XCTAssertTrue(element.isHittable, "\(element) can be reached")
     }
 
-    func testP2P7HerWordsThePriceTheClipAndTakingItOut() {
-        let (app, make) = openCard()
-        XCTAssertTrue(element(app, "visual-ask-card").staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Make it snow")).firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["0:02 to 0:05"].exists)
-        XCTAssertTrue(make.label.contains("$0.60"))
-        shot(app, "visual-ask-offer")
+    /// Kria's idea is sent away, comes back, becomes a clip, and the creator's own shot is one tap away.
+    func testP2P7HerWordsTheClipAndTakingItOut() {
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK": "0", "KRIA_CHAT_VISUAL_IDEAS": "1"], first: "visual-idea-make")
+        let title = element(app, "visual-idea-title")
+        XCTAssertEqual(title.label, "The street in watercolour")
+        XCTAssertFalse(make.label.contains("$"), "no price on the screen")
+        shot(app, "visual-idea-chat")
+        app.buttons["visual-idea-dismiss"].tap()
+        wait(for: title, "label == %@", "Petals over the roofs")
+        app.buttons["visual-idea-undo"].tap()
+        wait(for: title, "label == %@", "The street in watercolour")
+        let more = app.buttons["visual-ideas-more"]
+        reveal(more, in: app)
+        more.tap()
+        XCTAssertTrue(app.buttons["visual-idea-row"].firstMatch.waitForExistence(timeout: 5))
+        shot(app, "visual-ideas-more")
+        for _ in 0..<6 where !make.isHittable { app.swipeDown() }
         make.doubleTap()
         let state = element(app, "visual-ask-state")
         wait(for: state, "label CONTAINS %@", "Making")
         shot(app, "visual-ask-making")
         wait(for: state, "label CONTAINS %@", "Added")
-        XCTAssertTrue(app.buttons["visual-ask-open"].exists)
+        XCTAssertFalse(app.buttons["visual-idea-make"].exists, "one card at a time")
+        XCTAssertFalse(app.buttons["visual-idea-row"].exists, "the other ideas step back")
+        XCTAssertTrue(app.buttons["visual-ask-change"].exists)
         shot(app, "visual-ask-added")
-        app.buttons["visual-ask-remove"].tap()
-        wait(for: state, "label CONTAINS %@", "Taken out")
+        let remove = app.buttons["visual-ask-remove"]
+        reveal(remove, in: app)
+        remove.tap()
+        wait(for: state, "label CONTAINS %@", "Your original is back")
+        shot(app, "visual-ask-original-back")
         app.buttons["visual-ask-place"].tap()
         wait(for: state, "label CONTAINS %@", "Added")
     }
 
+    /// Her own words: the terms change once, and the clip comes out badly twice, so it waits for her.
     func testP3AChangedPriceWaitsForANewTap() {
-        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK_PRICE": "1"])
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK_PRICE": "1", "KRIA_CHAT_VISUAL_ASK_BAD": "1", "KRIA_CHAT_VISUAL_IDEAS": "none"])
+        XCTAssertTrue(element(app, "visual-ask-card").staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Make it snow")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Shot 2 · 0:02 to 0:05"].exists)
+        // Kria found no good idea for this video: the chat says nothing of it.
+        XCTAssertFalse(element(app, "visual-idea-title").exists)
+        XCTAssertFalse(element(app, "visual-ideas-problem").exists)
+        shot(app, "visual-ask-offer")
         make.tap()
         XCTAssertTrue(element(app, "visual-ask-problem").waitForExistence(timeout: 10))
-        wait(for: make, "label CONTAINS %@", "$0.80")
+        wait(for: make, "enabled == true")
+        reveal(make, in: app)
         make.tap()
+        let use = app.buttons["visual-ask-place"]
+        XCTAssertTrue(use.waitForExistence(timeout: 30))
+        XCTAssertEqual(use.label, "Use anyway")
+        XCTAssertTrue(app.buttons["visual-ask-play"].exists)
+        shot(app, "visual-ask-not-good")
+        reveal(use, in: app)
+        use.tap()
         wait(for: element(app, "visual-ask-state"), "label CONTAINS %@", "Added")
     }
 
@@ -95,7 +127,7 @@ final class VisualAskUITests: XCTestCase {
         make.tap()
         let remove = app.buttons["visual-ask-remove"]
         XCTAssertTrue(remove.waitForExistence(timeout: 30))
-        for button in [app.buttons["visual-ask-open"], remove] {
+        for button in [app.buttons["visual-ask-change"], remove] {
             reveal(button, in: app)
             XCTAssertTrue(app.frame.contains(button.frame), "\(button) is not cut off")
         }

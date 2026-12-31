@@ -124,7 +124,7 @@ from app.routes.plan_items import (
 from app.schemas.creation_formats import CREATION_FORMATS
 from app.schemas.edit_proposal import SNAPSHOT_FALLBACK_TITLE, EditProposal, parse_edit_proposal
 from app.schemas.slide_post import parse_slide_post, sticker_asset_ids
-from app.services import cutaways, intro_ideas, transition_ideas
+from app.services import cutaways, intro_ideas, transition_ideas, visual_asks, visual_ideas
 from app.services.creation_thread_titles import (
     matches_conversation_revision,
     prepare_message_title,
@@ -518,6 +518,8 @@ class CreationCapabilitiesOut(BaseModel):
     cutaways: bool = False
     # KRI-1834: why not, when `cutaways` is false (`effect_routing.UnavailableReason`); else null.
     cutaways_unavailable: str | None = None
+    # The app may show Kria's own ideas for the pictures (`/plan-items/{id}/visual-ideas`).
+    visual_ideas: bool = False
     # KRI-443: plan_block events follow Create and cancel-render is available.
     live_plan_review_enabled: bool = False
     # KRI-439: 2 = structured payloads, GET /plan, scoped turns and undo; 1 = the feed only.
@@ -3895,6 +3897,8 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop(cutaways.IDEAS_STATE_KEY, None)
     public_state.pop(transition_ideas.STATE_KEY, None)
     public_state.pop(intro_ideas.STATE_KEY, None)
+    public_state.pop(visual_asks.STATE_KEY, None)
+    public_state.pop(visual_ideas.STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -4725,6 +4729,7 @@ async def capabilities(
         and scene_alpha_client_supported(),
         "cutaways": clips_missing is None,
         "cutaways_unavailable": clips_missing,
+        "visual_ideas": bool(native_client) and visual_asks.available(user.id),
         "live_plan_review_enabled": bool(settings.live_plan_review_enabled),
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),
@@ -5030,6 +5035,8 @@ async def list_threads(
                         cutaways.IDEAS_STATE_KEY,
                         transition_ideas.STATE_KEY,
                         intro_ideas.STATE_KEY,
+                        visual_asks.STATE_KEY,
+                        visual_ideas.STATE_KEY,
                     }
                 },
                 content_plan_id=str(row.content_plan_id) if row.content_plan_id else None,

@@ -18,6 +18,11 @@ Failure list, written before the routes. Each number is a test here.
 10. Another creator reads or buys an idea, or a closed switch still sells.
 11. The prompts and the kept looks show up in the chat's public state.
 12. The fast cuts of a recap are said to have no room, or a short shot is swallowed whole.
+13. The video holds an iPhone photo (HEIC) and Kria says it does not have the clip.
+14. One file that cannot be opened takes the ideas of every other cut with it, is told as a clip
+    that is not there, or makes the whole video be looked at (and paid) again.
+15. Preparing the pictures of a long video takes so long that the app gives up: a photo is opened
+    twice, the files are fetched one by one.
 """
 
 from __future__ import annotations
@@ -32,12 +37,15 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from app import storage
 from app.agents import _openai_vision as vision
 from app.agents._runtime import TransientError
 from app.config import settings
 from app.database import sync_session
-from app.models import CreationThread
+from app.models import CreationThread, Job, PlanItemAsset
+from app.pipeline import boundary_pictures
 from app.services import transition_ideas
+from app.services.phone_sources import PHONE_VISUALS_FIELD
 from tests.fixtures import transition_clips as clips
 from tests.kria import effect_group_chain as phone
 from tests.kria import test_transitions_postgres as cut_tests
@@ -331,3 +339,104 @@ def test_12_the_short_shots_of_a_fast_recap_can_hold_an_idea(world):
     phone.posters(world)
     [take] = ok(world, "GET", f"/{made['group_id']}")["takes"]
     assert take["can_choose"], take
+
+
+def with_photo(
+    world: Any, content: bytes, *, at: int = 1, clips_in_all: int = 4, **options: Any
+) -> None:
+    """The Montage again, with a photo from Visuals as the clip number ``at``."""
+    world.kinds = ("sun", "lamp", "fence", "grass")
+    pin(world, **{"durations": (4.0,) * clips_in_all, "photos": (at,), **options})
+    with sync_session() as db:
+        [kept] = db.get(Job, world.edit.job_id).assembly_plan[PHONE_VISUALS_FIELD]
+        db.add(
+            PlanItemAsset(
+                id=uuid.UUID(kept["media_id"]),
+                plan_item_id=world.edit.item_id,
+                user_id=world.edit.user_id,
+                kind="image",
+                status="ready",
+                media_status="ready",
+                gcs_path=kept["gcs_path"],
+                gcs_generation=kept["generation"],
+                content_hash=kept["sha256"],
+            )
+        )
+        db.commit()
+    world.photos[kept["gcs_path"]] = content
+
+
+def test_13_an_iphone_photo_beside_a_cut_is_shown_and_becomes_a_transition(world):
+    # Only this process may teach PIL the format: an API process that has not opened a photo
+    # for anything else is how it went wrong for a creator.
+    for known in (Image.OPEN, Image.MIME, Image.EXTENSION):
+        for name in [key for key in known if "HEI" in str(key).upper()]:
+            known.pop(name)
+    with_photo(world, clips.heic("lamp"))
+    found = ideas(world)
+    assert found["code"] == "ideas", found
+    left = pair(world, 0)
+    both = np.asarray(Image.open(io.BytesIO(world.looker.calls[0]["frames"][0])))
+    side = (both.shape[1] - 24) // 2
+    lamp = Image.fromarray(clips.scene("lamp", clips.PORTRAIT)).resize((side, both.shape[0]))
+    assert far(both[:, -side:], np.asarray(lamp)) < 6
+    [idea] = [one for one in found["ideas"] if one["left_slot_id"] == left["left_slot_id"]]
+    made = make(world, idea)
+    world.work()
+    phone.posters(world)
+    view = ok(world, "GET", f"/{made['group_id']}")
+    cut_tests.choose(world, made["group_id"], view["takes"][0])
+    assert len(overlay(save(world))) == 1
+
+
+def test_14_one_file_that_cannot_be_opened_leaves_the_other_cuts_their_ideas(world):
+    with_photo(world, b"not a picture")
+    bad = [row["slot_id"] for row in slots(world)][1]
+    found = ideas(world)
+    assert found["code"] == "ideas", found
+    assert all(bad not in (i["left_slot_id"], i["right_slot_id"]) for i in found["ideas"])
+    assert ideas(world) == found
+    assert len(world.looker.calls) == 1 and len(world.ledger()) == 1
+    asked = {"cut": pair(world, 0)}
+    assert refused(world, "POST", "/ideas", asked) == (409, "source_unreadable")
+    assert refused(world, "POST", "/ideas", {**asked, "wish": "into the light"})[0] == 409
+
+
+def test_14_a_video_of_nothing_but_unreadable_cuts_says_so_and_pays_nothing(world):
+    with_photo(world, b"not a picture", at=0, clips_in_all=2)
+    found = ideas(world)
+    assert (found["code"], found["ideas"]) == ("source_unreadable", [])
+    assert world.looker.calls == []
+
+
+def test_14_a_file_that_is_gone_is_still_told_as_gone(world, monkeypatch):
+    def gone(path: str, _local: str, **_: Any) -> None:
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(storage, "download_generation_to_file", gone)
+    assert refused(world, "POST", "/ideas", {"cut": pair(world, 0)}) == (409, "source_missing")
+
+
+def test_15_a_long_video_opens_each_file_once(world, monkeypatch):
+    """LASK vlog, 30 December: seven iPhone photos were opened twice each at full size, and
+    preparing the pictures took about 30 seconds."""
+    with_photo(
+        world,
+        clips.heic("lamp"),
+        durations=(2.0,) * 8,
+        clip_of=(0, 1, 2, 3) * 2,
+        source_starts=(1.0,) * 4 + (5.0,) * 4,
+    )
+    opened, fetched = [], []
+    read, fetch = boundary_pictures.read_photo, storage.download_generation_to_file
+    monkeypatch.setattr(
+        boundary_pictures, "read_photo", lambda path: opened.append(path) or read(path)
+    )
+    monkeypatch.setattr(
+        storage,
+        "download_generation_to_file",
+        lambda path, *args, **kw: fetched.append(path) or fetch(path, *args, **kw),
+    )
+    assert ideas(world)["ideas"]
+    assert len(world.looker.calls[-1]["ids"]) == 6
+    assert len(opened) == 1 and len(fetched) == len(set(fetched)) == 4

@@ -89,6 +89,7 @@ from app.kria.select_asks import (
     chosen_video_ids,
     names_chosen_videos,
     only_video_ask,
+    skipped_clip_ids,
 )
 from app.kria.speech_cut_ask import SpeechCutAsk, requirement_speech_cut
 from app.kria.speed_ask import asks_clip_speed
@@ -854,6 +855,14 @@ class PlanFacts:
     attached_photo_ids: tuple[str, ...] = ()
     # Set by `build_receipts` when it took them out: "use all" then says so, never a bare "Done".
     photos_ruled_out: bool = False
+    # KRI-1977: which of `unused_media_ids` a skip of the creator's own names ("don't use the video
+    # with the animals", `select_asks.skipped_clip_ids`): `build_receipts` takes them out too.
+    skipped_media_ids: tuple[str, ...] = ()
+    # Set by `build_receipts`: how many it took out in all, when a skip is one of them.
+    asked_out_media_count: int = 0
+    # KRI-1977: the counts above do not cover everything the creator attached (a finished video
+    # whose approved snapshot does not name the photos): "the rest are all in" is not known.
+    media_use_incomplete: bool = False
     # KRI-1517: a finished phone Voiceover render whose accepted record says its narration is the
     # creator's recorded voiceover file (that writer narrates nothing else), and the language the
     # record heard in it (None = not known). False everywhere else: nothing is claimed.
@@ -1677,20 +1686,26 @@ def _draft_talking_cards(strategy: Mapping[str, Any], manifest: ResolvedCreatorM
     )
 
 
-def media_use_facts(attached: Sequence[str], used: Iterable[str]) -> dict[str, Any]:
+def media_use_facts(
+    attached: Sequence[str], used: Iterable[str], *, skipped: Collection[str] = ()
+) -> dict[str, Any]:
     """KRI-1515: ``attached_media_count`` / ``unused_media_ids`` for "use all these clips".
 
     ``attached`` are the creator's own clips and photos, ``used`` the media ids the plan or the
     finished timeline holds. Nothing is claimed ({}) without attached media, or when not one
     attached id is used: ids written in another form must never read as "left out all 8".
+    ``skipped`` are the ones the creator asked to leave out (KRI-1977): ``skipped_media_ids``
+    names those that really are.
     """
     own = list(dict.fromkeys(str(media_id) for media_id in attached if media_id))
     taken = {str(media_id) for media_id in used if media_id}
     if not own or not taken.intersection(own):
         return {}
+    unused = tuple(media_id for media_id in own if media_id not in taken)
     return {
         "attached_media_count": len(own),
-        "unused_media_ids": tuple(media_id for media_id in own if media_id not in taken),
+        "unused_media_ids": unused,
+        "skipped_media_ids": tuple(media_id for media_id in unused if media_id in skipped),
     }
 
 
@@ -1727,14 +1742,19 @@ def narrated_media_use_facts(
     return media_use_facts(attached, used)
 
 
-def _draft_media_use(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
+def _draft_media_use(
+    strategy: Mapping[str, Any],
+    manifest: ResolvedCreatorManifest,
+    brief: CreativeBrief | None,
+) -> dict:
     """The creator's clips and photos the strategy leaves out (KRI-1515), as the plan says."""
     own = [m.media_id for m in manifest.media if m.kind in ("video", "image")]
     photos = tuple(dict.fromkeys(m.media_id for m in manifest.media if m.kind == "image"))
     selected = {str(x) for x in strategy.get("selected_media_ids") or []}
     if not selected or strategy.get("media_scope") == "all":
         selected = set(own)
-    return {**media_use_facts(own, selected), "attached_photo_ids": photos}
+    use = media_use_facts(own, selected, skipped=skipped_clip_ids(strategy, brief))
+    return {**use, "attached_photo_ids": photos}
 
 
 def _draft_video_use(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
@@ -1962,7 +1982,7 @@ def plan_facts_from_strategy(
         extra["fullscreen_sequence"] = _draft_fullscreen_sequence(strategy, manifest)
         extra["talking_cards_at_render"] = _draft_talking_cards(strategy, manifest)
         extra["video_clip_count"] = _video_clip_count(strategy, manifest)
-        extra.update(_draft_media_use(strategy, manifest))
+        extra.update(_draft_media_use(strategy, manifest, brief))
         extra.update(_draft_video_use(strategy, manifest))
         extra["take_duration_s"] = _selected_video_seconds(strategy, manifest)
         spoken_cap = manifest.capabilities.get("phone_voiceover_spoken_text")
@@ -18141,14 +18161,29 @@ def _check_all_clips_used(req: BriefRequirement, facts: PlanFacts) -> Requiremen
         return None
     missing = len(facts.unused_media_ids)
     if not missing:
-        reason = (
-            say(
+        reason = None
+        if facts.asked_out_media_count and facts.media_use_incomplete:
+            reason = say(
+                en="Clips left out as you asked: {count}.",
+                tr="İstediğin gibi dışarıda kalan klip: {count}.",
+                count=facts.asked_out_media_count,
+            )
+        elif facts.asked_out_media_count:
+            # KRI-1977: with a clip skipped, "Done" alone would say every clip is in.
+            reason = say(
+                en="I left out {count} of your {total} clips, as you asked. The rest are all in.",
+                tr=(
+                    "İstediğin gibi {total} klibinden {count} tanesi dışarıda. "
+                    "Kalanların hepsi var."
+                ),
+                count=facts.asked_out_media_count,
+                total=facts.attached_media_count + facts.asked_out_media_count,
+            )
+        elif facts.photos_ruled_out:
+            reason = say(
                 en="All your videos are in. Your photos are left out, as you asked.",
                 tr="Bütün videoların var. Fotoğrafların istediğin gibi dışarıda.",
             )
-            if facts.photos_ruled_out
-            else None
-        )
         return _receipt(req, "met", reason, verification="checked", stage="checked")
     return _receipt(
         req,
@@ -19133,19 +19168,23 @@ def build_receipts(
     if any(_keeps_text_off_object(req) for req in requirements):
         # KRI-1475: another requirement keeps text off an object (`_closing_arrow_reason`).
         facts = dataclasses.replace(facts, text_kept_off_object=True)
-    ruled_out = set(facts.attached_photo_ids).intersection(facts.unused_media_ids or ())
-    if (
-        ruled_out
-        and facts.attached_media_count
-        and any(req.live and only_video_ask(req) for req in requirements)
-    ):
-        # KRI-1936: "use all these clips" and "no photos": the photos she ruled out are not left
-        # out of the clips she wants. A video the plan leaves out still counts.
+    unused = set(facts.unused_media_ids or ())
+    ruled_out = (
+        unused.intersection(facts.attached_photo_ids)
+        if any(req.live and only_video_ask(req) for req in requirements)
+        else set()
+    )
+    asked_out = ruled_out | unused.intersection(facts.skipped_media_ids)
+    if asked_out and facts.attached_media_count:
+        # KRI-1936: "use all these clips" and "no photos": the photos the creator ruled out are not
+        # left out of the clips they want. KRI-1977: nor is a clip they asked to leave out. Any
+        # other clip the plan leaves out still counts.
         facts = dataclasses.replace(
             facts,
-            attached_media_count=facts.attached_media_count - len(ruled_out),
-            unused_media_ids=tuple(m for m in facts.unused_media_ids or () if m not in ruled_out),
-            photos_ruled_out=True,
+            attached_media_count=facts.attached_media_count - len(asked_out),
+            unused_media_ids=tuple(m for m in facts.unused_media_ids or () if m not in asked_out),
+            photos_ruled_out=bool(ruled_out),
+            asked_out_media_count=len(asked_out) if asked_out > ruled_out else 0,
         )
     restated = frozenset(
         req.id

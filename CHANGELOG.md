@@ -2,6 +2,96 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.19.0] - 2026-12-31
+
+### Changed
+- feat(visuals): AI visuals screens with suggestions, versions and "Not for me" (KRI-1830) (#3001) <!-- release-pr: 3001 -->
+
+## [0.93.18.0] - 2026-12-31
+
+### Fixed
+- fix(kria): a clip the creator asked to leave out no longer holds the plan (KRI-1977) (#3000) <!-- release-pr: 3000 -->
+
+## [0.93.17.0] - 2026-12-31
+
+### Fixed
+- fix(phone): text on its own box takes a colour that reads on the box (KRI-1968) (#3002) <!-- release-pr: 3002 -->
+
+## [0.93.16.0] - 2026-12-31
+
+### Fixed
+- fix(ios): a message blocked by failed clips sends itself once they are sent again (KRI-1974) (#2998) <!-- release-pr: 2998 -->
+
+## [0.93.15.0] - 2026-12-31
+
+### Fixed
+- fix(ios): a clip placed again after a lost connection is in the video once (KRI-1975) (#2997) <!-- release-pr: 2997 -->
+
+## [0.93.14.0] - 2026-12-30
+
+### Fixed
+- fix(ios): clips stay on their side of a waiting message after a relaunch (KRI-1973) (#2999) <!-- release-pr: 2999 -->
+
+## [0.93.13.0] - 2026-12-30
+
+### Changed
+- feat(ios): one AI permission in onboarding, no separate sheet for AI clips (#2992) <!-- release-pr: 2992 -->
+
+## [0.93.12.0] - 2026-12-30
+
+### Changed
+- feat(visual asks): Kria checks a finished clip before the creator sees it, and makes a bad one once more (KRI-1830) (#2996) <!-- release-pr: 2996 -->
+
+## [0.93.11.0] - 2026-12-30
+
+### Changed
+- chore(research): consolidate December weekly TikTok artifact refreshes (KRI-1366) (#2950) <!-- release-pr: 2950 -->
+
+## [0.93.10.0] - 2026-12-30
+
+### Changed
+- feat(api): rollback-only simulation of the creator-incidents refresh (KRI-1809 T6, script + tests only) (#2890) <!-- release-pr: 2890 -->
+
+## [0.93.9.0] - 2026-12-30
+
+### Changed
+- Add ad-hoc OTA iPhone builds for branches and PRs (#2981) <!-- release-pr: 2981 -->
+
+## [0.93.8.0] - 2026-12-30
+
+### Changed
+- feat: Kria suggests several ideas over the whole video, and quick shots can be changed (KRI-1830) (#2995) <!-- release-pr: 2995 -->
+
+## [0.93.7.0] - 2026-12-30
+
+### Changed
+- fix: looks for ideas use a photo's small copy even when it was written again (KRI-1830) (#2994) <!-- release-pr: 2994 -->
+
+## [0.93.6.0] - 2026-12-30
+
+### Fixed
+- fix(ios): build the chat's list again when it draws no rows (KRI-1846) (#2965) <!-- release-pr: 2965 -->
+
+## [0.93.5.0] - 2026-12-30
+
+### Changed
+- fix: looking at a video for ideas no longer uses up the live server (KRI-1830) (#2993) <!-- release-pr: 2993 -->
+
+## [0.93.4.0] - 2026-12-30
+
+### Changed
+- feat: photos in picture changes, and Kria's own ideas for a whole video (KRI-1830) (#2991) <!-- release-pr: 2991 -->
+
+## [0.93.3.0] - 2026-12-30
+
+### Fixed
+- fix(ios): start a second pinch from the title as the edit draws it (KRI-1954) (#2988) <!-- release-pr: 2988 -->
+
+## [0.93.2.0] - 2026-12-30
+
+### Changed
+- fix(transitions): transition ideas work beside iPhone photos (#2987) <!-- release-pr: 2987 -->
+
 ## [0.93.1.0] - 2026-12-30
 
 ### Changed

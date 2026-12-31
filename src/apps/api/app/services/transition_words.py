@@ -65,6 +65,23 @@ _WORDS: dict[str, tuple[str, str, str]] = {
         "Kria hat sich dein Video angesehen und keinen passenden Gegenstand gefunden. Du kannst "
         "deine eigene Idee beschreiben.",
     ),
+    # Ideas for the whole video (`services/visual_ideas.py`).
+    "visual_ideas": (
+        "Kria looked at your video. Pick an idea, or describe your own.",
+        "Kria videona baktı. Bir fikir seç ya da kendininkini anlat.",
+        "Kria hat sich dein Video angesehen. Wähle eine Idee oder beschreibe deine eigene.",
+    ),
+    "visual_no_ideas": (
+        "Kria looked at your video and wouldn't change a shot. You can describe your own idea.",
+        "Kria videona baktı ve hiçbir çekimi değiştirmezdi. Kendi fikrini anlatabilirsin.",
+        "Kria hat sich dein Video angesehen und würde nichts ändern. Du kannst deine eigene "
+        "Idee beschreiben.",
+    ),
+    "visual_no_shots": (
+        "There is no shot in this video that Kria can change right now.",
+        "Bu videoda Kria'nın şu anda değiştirebileceği bir çekim yok.",
+        "In diesem Video gibt es gerade keine Aufnahme, die Kria ändern kann.",
+    ),
     "intro_title": ("My story", "Hikayem", "Meine Geschichte"),
     "baked_motion": (
         "The camera movement is part of the clip. You can change its length, place, sound and "
@@ -180,6 +197,12 @@ _WORDS: dict[str, tuple[str, str, str]] = {
         "Kria'da bu kliplerden biri şu anda yok. Onu yeniden ekleyip bir daha dene.",
         "Kria hat einen dieser Clips gerade nicht. Füge ihn neu hinzu und versuch es noch mal.",
     ),
+    "source_unreadable": (
+        "Kria could not open one of these clips. Try again, or pick another cut.",
+        "Kria bu kliplerden birini açamadı. Yeniden dene ya da başka bir kesme seç.",
+        "Kria konnte einen dieser Clips nicht öffnen. Versuch es noch mal oder wähle einen "
+        "anderen Schnitt.",
+    ),
     "idea_asks_for_words": (
         "Describe only the picture. Add titles and captions in the editor, where you can change "
         "them.",
@@ -257,3 +280,11 @@ class TransitionRefused(ValueError):
     def __init__(self, code: str, language: str | None = None) -> None:
         self.code, self.message = code, words(code, language)
         super().__init__(self.message)
+
+
+class ClipUnavailable(TransitionRefused):
+    """The stored file of one clip is gone (``source_missing``) or does not open."""
+
+    def __init__(self, code: str, language: str | None, media_id: str) -> None:
+        super().__init__(code, language)
+        self.media_id = media_id

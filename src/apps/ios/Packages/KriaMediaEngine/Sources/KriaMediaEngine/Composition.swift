@@ -663,6 +663,9 @@ public struct PreviewComposition: @unchecked Sendable {
         item.videoComposition = videoComposition
         // Coalesced paused seeks must finish only after their composed frame is displayed.
         item.seekingWaitsForVideoCompositionRendering = true
+        // Nothing is drawn at the very end of the last layer. A player that runs out goes there, and showed black until
+        // something was drawn over it (KRI-1939): it stops on the last frame, past every second the editor seeks to.
+        item.forwardPlaybackEndTime = time(brandedTotal) - CMTime(value: 1, timescale: 2_400)
         item.audioMix = audioMix
         var result = PreviewComposition(description: CompositionDescription(duration: brandedTotal, canvas: recipe.canvas, hasVideo: true, hasAudio: !audioParameters.isEmpty), playerItem: item)
         result.loudnessTargetLUFS = recipe.audio.targetLUFS

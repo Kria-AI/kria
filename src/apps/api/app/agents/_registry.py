@@ -74,6 +74,10 @@ _REGISTRATIONS: tuple[tuple[str, str, str], ...] = (
     ),
     # KRI-1828: finds the object the illustrated opening starts on. app/services/intro_ideas.py.
     ("nova.compose.intro_ideas", "app.agents.intro_ideas", "IntroIdeasAgent"),
+    # Ideas for changing any shot of a Montage. app/services/visual_ideas.py.
+    ("nova.compose.visual_ideas", "app.agents.visual_ideas", "VisualIdeasAgent"),
+    # Looks at a finished picture change. app/services/visual_checks.py.
+    ("nova.compose.visual_check", "app.agents.visual_check", "VisualCheckAgent"),
     # KRI-1593: ranks the clips nobody placed into a story order; `services/story_order.py`
     # decides what may move and whether the ranking is used.
     ("nova.kria.story_sequencer", "app.agents.story_sequencer", "StorySequencerAgent"),

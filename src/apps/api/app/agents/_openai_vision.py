@@ -13,6 +13,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+import httpx
+
 from app.agents._runtime import ProviderOutcomeUnknownError, TerminalError
 from app.agents._text_providers import _translate
 from app.agents.model_registry import SOL
@@ -24,6 +26,8 @@ MAX_IMAGE_BYTES = 128 * 1024
 MAX_OUTPUT_TOKENS = 2_500
 REASONING_EFFORT = "low"
 DEFAULT_TIMEOUT_S = 60.0
+# For each address the provider has. A network without IPv6 would wait the whole time for each.
+CONNECT_TIMEOUT_S = 5.0
 _JPEG_SOI = b"\xff\xd8\xff"
 
 ResponseStatus = Literal["completed", "incomplete", "truncated", "refused"]
@@ -119,7 +123,7 @@ class OpenAIVisionClient:
                         "schema": schema,
                     }
                 },
-                timeout=timeout_s,
+                timeout=httpx.Timeout(timeout_s, connect=min(timeout_s, CONNECT_TIMEOUT_S)),
             )
             usage = response.usage
             if usage is None:

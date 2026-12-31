@@ -94,3 +94,21 @@ def automatic_fill(box, frames: list[dict]) -> tuple[str, float]:
         ),
         key=lambda choice: choice[1],
     )
+
+
+def fill_on_box(color: str | None, box_color: str) -> str:
+    """KRI-1968: the text colour for a row drawn on its own box. The box, not the footage, is
+    behind the letters: ``color`` stays when it reads on it, else black or white, whichever
+    reads better."""
+    from app.pipeline.caption_legibility import (
+        MIN_CONTRAST,
+        contrast_ratio,
+        readable_ink,
+        relative_luminance,
+    )
+
+    if color and (
+        contrast_ratio(relative_luminance(color), relative_luminance(box_color)) >= MIN_CONTRAST
+    ):
+        return color
+    return readable_ink(box_color)

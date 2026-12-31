@@ -101,6 +101,7 @@ struct MomentOrderCard: View {
         } else {
             MomentOrderActiveCard(question: question, projectID: projectID, strings: MomentOrderStrings(language),
                                   phase: phase, isSending: isBusy, draft: $draft, submit: submit)
+                .keepsChatDraft($draft, "\(question.questionID)/moments")
         }
     }
 }
@@ -166,13 +167,14 @@ private struct MomentOrderActiveCard: View {
         .excludesDrawerGesture()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("moment-order-card")
+        // Of this refusal: one that comes after the card is drawn anew has not been seen (KRI-1846).
+        .keepsChatDraft($noticeSeen, "\(question.questionID)/moments-notice-seen/\(phase)")
         .onChange(of: phase) { _, _ in noticeSeen = false }
-        .onChange(of: draft) { _, _ in noticeSeen = true }
         .sheet(item: $picking) { target in
             if let url = localURL {
                 MomentWindowSheet(url: url, takeDuration: question.durationS, strings: strings,
                                   initial: question.initialWindow(for: target.key, current: pointed(target.key))) { window in
-                    draft.choose(.point(question.clamped(window)), for: target.key)
+                    change { $0.choose(.point(question.clamped(window)), for: target.key) }
                 }
             }
         }
@@ -261,8 +263,15 @@ private struct MomentOrderActiveCard: View {
             .accessibilityIdentifier("moment-order-handle-\(key)")
     }
 
-    private func moveUp(_ key: String) { withAnimation(.easeOut(duration: 0.18)) { draft.moveUp(key) } }
-    private func moveDown(_ key: String) { withAnimation(.easeOut(duration: 0.18)) { draft.moveDown(key) } }
+    private func moveUp(_ key: String) { withAnimation(.easeOut(duration: 0.18)) { change { $0.moveUp(key) } } }
+    private func moveDown(_ key: String) { withAnimation(.easeOut(duration: 0.18)) { change { $0.moveDown(key) } } }
+
+    /// What the creator does to the answer. The notice above it is about the answer that was sent.
+    private func change(_ edit: (inout MomentOrderDraft) -> Void) {
+        let before = draft
+        edit(&draft)
+        if draft != before { noticeSeen = true }
+    }
 
     private var orderedHeights: [CGFloat] { draft.order.map { rowHeights[$0] ?? 100 } }
 
@@ -291,8 +300,8 @@ private struct MomentOrderActiveCard: View {
         // rebased so it stays exactly under the finger. Only then does the spring carry it home.
         var instant = Transaction(); instant.disablesAnimations = true
         withTransaction(instant) {
-            if target > index { for _ in index..<target { draft.moveDown(key) } }
-            if target < index { for _ in target..<index { draft.moveUp(key) } }
+            if target > index { for _ in index..<target { change { $0.moveDown(key) } } }
+            if target < index { for _ in target..<index { change { $0.moveUp(key) } } }
             dragTarget = nil
             dragOffset = value.translation.height - moved
         }
@@ -316,10 +325,10 @@ private struct MomentOrderActiveCard: View {
                 if localURL != nil { picking = PickTarget(key: key) }
             }
             segment(strings.skip, selected: choice == .skip, id: "moment-order-skip-\(key)", enabled: true) {
-                draft.choose(.skip, for: key)
+                change { $0.choose(.skip, for: key) }
             }
             segment(strings.delegate, selected: choice == .delegate, id: "moment-order-delegate-\(key)", enabled: true) {
-                draft.choose(.delegate, for: key)
+                change { $0.choose(.delegate, for: key) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

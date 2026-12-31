@@ -609,7 +609,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "generated_cut_effects": _g(
         "not_an_edit",
         "cutEffectPlace strandedCutEffects showCutEffects showFixtureCutEffects "
-        "storeForCutEffects buildCutEffectPreview",
+        "storeForCutEffects settleForVisuals buildCutEffectPreview",
         reason="Which generated transition or loop plays, its preview, and storing the edit first.",
     ),
     # ----------------------------------------------------------- not an edit
@@ -671,8 +671,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "captionAnimationPhases captionParkTime captionTimelineRange captionTimelineRanges "
         "cameraEffectEasing clipSlotClearValue drawing drawingCapMessage pasteUnavailableMessage "
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "
-        "textElement textAnchor captionPosition captionStyleSize captionStill clipTilt "
-        "tiltBlockedReason tiltBackdropIsMissing clipDim dimBlockedReason "
+        "textElement textAnchor drawnTitleBlock captionPosition captionStyleSize captionStill "
+        "clipTilt tiltBlockedReason tiltBackdropIsMissing clipDim dimBlockedReason "
         "canRotateVisual canStyleVisual visualStyleNeedsOnTop speakerBackgroundFocus "
         "canEditSpeakerFrame "
         "speakerEditingFrame speakerFrame speakerFrameRect speakerSelection speakerViewport "

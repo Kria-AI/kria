@@ -798,6 +798,7 @@ final class CreationChatFixture: @unchecked Sendable {
             if ProcessInfo.processInfo.arguments.contains("-camera-roll-surface-fixture") { capabilities["media_collections"] = true }
             // `KRIA_SUGGESTION_CHIPS=1` (KRI-756): the server offers footage-aware suggestion chips. Unset = an old server.
             if ProcessInfo.processInfo.environment["KRIA_SUGGESTION_CHIPS"] == "1" { capabilities["suggestion_chips"] = true }
+            if VisualIdeasUITestFixture.isInChat { capabilities["visual_ideas"] = true }
             if steerSwitchOn { capabilities["steer_now"] = true }
             // KRI-1676: held send. On for the upload bench (its A7 gate) and `KRIA_CHAT_HELD_SEND=1`; `0` turns it off.
             let heldSend = ProcessInfo.processInfo.environment["KRIA_CHAT_HELD_SEND"]
@@ -1066,6 +1067,15 @@ final class CreationChatFixture: @unchecked Sendable {
                 return response(["overlays": [row], "unplaced": [:] as [String: String], "message": "",
                     "document_fingerprint": body["document_fingerprint"] ?? "", "base_generation": body["base_generation"] ?? ""])
             }
+        }
+        if parts.count == 3, parts[0] == "plan-items", parts[2] == "visual-asks" {
+            let ask = threads[parts[1]]?["visual_ask_fixture"] as? [String: Any]
+            return response(["asks": ask.map { [VisualAskUITestFixture.view($0)] } ?? []])
+        }
+        if parts.count >= 3, parts[0] == "plan-items", parts[2] == "visual-ideas", var thread = threads[parts[1]] {
+            let reply = VisualIdeasUITestFixture.respond(path: Array(parts.dropFirst(3)), body: body, thread: &thread)
+            threads[parts[1]] = thread
+            return response(reply.1, status: reply.0)
         }
         if parts.count >= 4, parts[0] == "plan-items", parts[2] == "visual-asks", var ask = threads[parts[1]]?["visual_ask_fixture"] as? [String: Any] {
             let reply = VisualAskUITestFixture.respond(method: request.httpMethod ?? "GET", path: Array(parts.dropFirst(3)), body: body,
@@ -1395,6 +1405,13 @@ final class CreationChatFixture: @unchecked Sendable {
                 rows += HeldDraftReplayFixture.thoughts(requestID: requestID, turn: 9, running: false)
             }
             return response(["client_request_id": queried.map { $0 as Any } ?? NSNull(), "summaries": rows])
+        }
+        if parts.last == "thought-summaries", PerfFixture.mixedHistoryThinks {
+            let requests = events.compactMap { $0["client_event_id"] as? String }.filter { $0.hasPrefix(Self.mixedRequestID) }
+            return response(["client_request_id": NSNull(), "summaries": requests.map { requestID -> [String: Any] in
+                ["id": "thought-\(requestID)", "client_request_id": requestID, "status": "completed", "text": Self.fixtureThoughtText,
+                 "started_at": "2026-12-18T10:00:00Z", "completed_at": "2026-12-18T10:00:03Z", "duration_ms": 3000]
+            }])
         }
         if parts.last == "thought-summaries", thoughtsEnabled {
             // Streaming while the follow-up editor turn is still running, completed (3s) once its reply has landed.
@@ -2320,6 +2337,9 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("approval_approved", payload: ["approval_id": approvalID, "turn_id": approved?["turn_id"] as? String ?? id, "render_dispatched": false])
                 approvalDispatches[id] = 0
                 planTurnIDs[id] = approved?["turn_id"] as? String ?? id
+                if ProcessInfo.processInfo.environment["KRIA_CHAT_SPEECH_CLEANUP"] == "requested" {
+                    append("assistant_response", text: "Got it. cleanup[\(body["speech_cleanup_choice"] ?? "")]")
+                }
             } else if parts.last == "approve" {
                 if let mismatch = renderShapeMismatch(body) { return response(["detail": mismatch], status: 422) }
                 let approved = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
@@ -2453,6 +2473,11 @@ final class CreationChatFixture: @unchecked Sendable {
         if let ideas = SceneSetUITestFixture.openIfVideoReady(thread: &thread) { append("scene_set", payload: ideas) }
         if let placed = SceneSetUITestFixture.settleIfVideoReady(thread: &thread) { append("scene_set", payload: placed) }
         if let offer = CutawayUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(CutawayUITestFixture.eventType, payload: offer) }
+        if VisualIdeasUITestFixture.isInChat, (thread["job"] as? [String: Any])?["status"] as? String == "ready",
+           !events.contains(where: { $0["event_type"] as? String == "assistant_review" }) {
+            // As the server says a video is finished (`kria_runtime.py`); Kria's ideas follow this event.
+            append("assistant_review", text: "Your cut is ready to review.", payload: ["turn_id": id, "render_generation_id": "gen-1"])
+        }
         if let offer = VisualAskUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(VisualOffer.eventType, payload: offer) }
         thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
         if reviewEnabled, parts.count == 3, parts[2] == "plan" {
@@ -2560,12 +2585,14 @@ final class CreationChatFixture: @unchecked Sendable {
 
     /// `KRIA_CHAT_SPEECH_CLEANUP=choice`: the speech check is ready and the creator must choose "Clean up speech
     /// and create" or "Keep original speech and create" on the pending approval card (the tall card a real
-    /// subtitled project shows). Gone once a job exists, like the server's projection.
+    /// subtitled project shows). `=requested`: the creator asked for the cleanup in chat, so the card has a switch that
+    /// starts on, and the reply to "Create" echoes the choice. Gone once a job exists, like the server's projection.
     private func withSpeechCleanup(_ thread: [String: Any]) -> [String: Any] {
-        guard ProcessInfo.processInfo.environment["KRIA_CHAT_SPEECH_CLEANUP"] == "choice", thread["active_job_id"] == nil else { return thread }
+        guard let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_SPEECH_CLEANUP"], ["choice", "requested"].contains(mode),
+              thread["active_job_id"] == nil else { return thread }
         var result = thread
         result["speech_cleanup"] = [
-            "applicable": true, "requires_choice": true,
+            "applicable": true, "requires_choice": true, "requested_in_chat": mode == "requested",
             "analysis": ["id": "cccccccc-cccc-cccc-cccc-cccccccccccc", "status": "ready", "candidate_count": 13,
                          "estimated_removed_ms": 8765, "category_counts": ["filler_sounds": 9, "long_pauses": 4, "retakes": 0]],
         ] as [String: Any]
@@ -2638,6 +2665,8 @@ final class CreationChatFixture: @unchecked Sendable {
         }
     }
 
+    private static let mixedRequestID = "mixed-request-"
+
     /// KRI-1846: a Montage chat shaped like the ones that went white on phones (row shapes only, no creator content).
     /// `.long(n)`: about `n` events of mixed heights: clip receipts (one row per file), short and long messages from
     /// both sides, bulleted replies and status lines, ending on an exchange that is done, so the next send gets the
@@ -2649,8 +2678,10 @@ final class CreationChatFixture: @unchecked Sendable {
         var events: [[String: Any]] = []
         var media: [[String: Any]] = []
         func append(_ type: String, role: String, content: String = "", payload: [String: Any] = [:]) {
-            events.append(["id": UUID().uuidString, "sequence": events.count, "revision": events.count + 1, "role": role,
-                           "event_type": type, "content": content, "payload": payload, "created_at": "2026-12-18T10:00:00Z"])
+            var event: [String: Any] = ["id": UUID().uuidString, "sequence": events.count, "revision": events.count + 1, "role": role,
+                                        "event_type": type, "content": content, "payload": payload, "created_at": "2026-12-18T10:00:00Z"]
+            if type == "user_message", PerfFixture.mixedHistoryThinks { event["client_event_id"] = "\(mixedRequestID)\(events.count)" }
+            events.append(event)
         }
         func addClips(_ count: Int) {
             for _ in 0..<count {

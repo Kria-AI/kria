@@ -1,0 +1,30 @@
+{
+  "agent": "nova.compose.visual_check",
+  "prompt_version": "vc-82f407572da4",
+  "input": {
+    "kind": "change_clip",
+    "request": "A tower engraved in ink",
+    "prompt": "In Video 1, transform only the church tower into a finely worked copperplate engraving. Keep the camera movement, the framing, the timing and everything else in Video 1 as it is, and the people with their faces, bodies and clothes. One continuous shot, no added text or logos.",
+    "seconds": 1.2
+  },
+  "raw_text": "{\"schema_version\": 1, \"faults\": [\"spread\"], \"seen\": \"The engraving spreads beyond the tower across the surrounding buildings, sky, square and people.\", \"again\": \"In Video 1, transform only the church tower above the square into a finely worked copperplate engraving, with charcoal-black crosshatching on warm ivory paper contained within the tower's exact outer silhouette. Keep the surrounding sky, adjoining church facade, other buildings, street, stalls and decorations filmed and real. Keep the camera movement, the framing, the timing and everything else in Video 1 as it is, and the people with their faces, bodies and clothes. One continuous shot.\"}",
+  "output": {
+    "schema_version": 1,
+    "faults": [
+      "spread"
+    ],
+    "seen": "The engraving spreads beyond the tower across the surrounding buildings, sky, square and people.",
+    "again": "In Video 1, transform only the church tower above the square into a finely worked copperplate engraving, with charcoal-black crosshatching on warm ivory paper contained within the tower's exact outer silhouette. Keep the surrounding sky, adjoining church facade, other buildings, street, stalls and decorations filmed and real. Keep the camera movement, the framing, the timing and everything else in Video 1 as it is, and the people with their faces, bodies and clothes. One continuous shot, no added text or logos."
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "HAND-WRITTEN answer around sentences a real look wrote on 2026-12-30: the words about text were gone (row C11).",
+    "expect": {
+      "faults": [
+        "spread"
+      ],
+      "again": true
+    }
+  },
+  "prompt_sha": "ea22ecc68067139c"
+}
