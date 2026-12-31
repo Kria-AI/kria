@@ -37,6 +37,7 @@ from app.kria.brief_checks import (
     said_cant_before_receipt,
     speaker_background_waits_for_render,
     talking_caption_promise,
+    talking_line_effect,
     unsaid_cue_reason,
     with_planned_cuts,
 )
@@ -1155,6 +1156,11 @@ def assess_readiness(
             # KRI-1843 D: nothing checked this ask, and the chat already said it can't be done.
             own = "declined"
             decline_line = said_cant_before_receipt(req).reason
+        elif own == "unsupported" and checked and talking_line_effect(req, facts):
+            # KRI-1970: no Talking step does it, so there is nothing to choose: say it, make the
+            # rest.
+            own = "declined"
+            decline_line = receipt.reason
         elif own == "evidence_missing" and _order_not_promised(
             req, facts, contract, editor_draft=editor_payload is not None
         ):

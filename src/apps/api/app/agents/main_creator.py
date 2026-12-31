@@ -1630,11 +1630,40 @@ def with_chosen_videos_brief(section: str) -> str:
     )
 
 
+# KRI-1971: "Keep my voice" on a Talking edit. Untaught, it was filed as a sound ask no checker
+# knows, and the creator read that their voice can't be kept. Main Creator only.
+_BRIEF_VOICE_KEPT_ANCHOR = "not a mute and records no audio_intent."
+VOICE_KEPT_BRIEF_SENTENCE = (
+    '\nKeep the creator\'s own filmed voice, and nothing more about it ("keep my voice", "sesim'
+    ' kalsın", "meine Stimme behalten") => an `audio` requirement with'
+    ' {"audio_intent": "voice_kept"}. Never for a louder, clearer or changed voice, for only the'
+    " voice, or for one named clip or moment."
+)
+
+
+def voice_kept_taught(manifest: Any) -> bool:
+    """KRI-1971: teach the fact only on a Talking manifest, where it is judged, while the switch
+    is on. Every other prompt keeps its bytes."""
+    return (
+        settings.voice_kept_ask_enabled
+        and getattr(manifest, "edit_format", None) in CLIP_INTENT_FREE_EDIT_FORMATS
+    )
+
+
+def with_voice_kept_brief(section: str) -> str:
+    """``section`` with the KRI-1971 sentence after the mute one."""
+    assert section.count(_BRIEF_VOICE_KEPT_ANCHOR) == 1, "brief voice-kept anchor moved"
+    return section.replace(
+        _BRIEF_VOICE_KEPT_ANCHOR, _BRIEF_VOICE_KEPT_ANCHOR + VOICE_KEPT_BRIEF_SENTENCE
+    )
+
+
 def brief_prompt_section(
     insert_clips_open: bool = False,
     full_opening_open: bool = False,
     chosen_videos_open: bool = False,
     photo_placement_open: bool = False,
+    voice_kept_open: bool = False,
 ) -> str:
     section = (
         with_insert_clip_brief(_BRIEF_PROMPT_SECTION)
@@ -1643,6 +1672,8 @@ def brief_prompt_section(
     )
     if chosen_videos_open:
         section = with_chosen_videos_brief(section)
+    if voice_kept_open:
+        section = with_voice_kept_brief(section)
     if settings.brief_long_request_enabled:
         section = with_long_request_cap(section)
     if music_ask_taught():
@@ -2038,6 +2069,7 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                     speaker_full_opening_taught(input.capability_manifest),
                     chosen_videos_taught(input.capability_manifest),
                     photo_placement_open=photo_placement_taught(input.capability_manifest),
+                    voice_kept_open=voice_kept_taught(input.capability_manifest),
                 )
                 if input.brief_enabled
                 else ""

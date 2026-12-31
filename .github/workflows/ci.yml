@@ -77,6 +77,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/ci
+            scripts/ios
       - name: Require selected lint jobs to pass
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
@@ -89,6 +93,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/ci
+            scripts/ios
       - name: Require selected API tests to pass
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
@@ -136,6 +144,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/ci
+            scripts/ios
       - name: Require selected iPhone checks to pass
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
@@ -381,6 +393,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/ci
+            scripts/ios
       - name: Require a mapped incident-corpus journey
         env:
           COVERAGE: ${{ needs.changes.outputs.journey_coverage }}
@@ -1245,6 +1261,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/ci
+            scripts/ios
+            src/apps/ios/Tests/KriaUITests
       - name: Require every selected journey dependency to pass
         env:
           CI_NEEDS: ${{ toJSON(needs) }}

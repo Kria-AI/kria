@@ -215,10 +215,7 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
         case nil, .pairAbove, .pairBelow:
             return panelRect(index: index, canvas: canvas)
         case .yearReel:
-            // One editable photo drives the strip. The side windows are previews
-            // of later stills in the same track, never additional edit slots.
-            guard index == 1 else { return nil }
-            return reelWindow(0,at:time,canvas:canvas).union(reelWindow(2,at:time,canvas:canvas))
+            return reelWindow(index, at: time, canvas: canvas)
         case .photoCascade, .singlePrint:
             return canvas
         case .photoGrid:
@@ -283,7 +280,7 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
 
     /// Straight prints share the deck's membership and clock. Turning off
     /// overlap doesn't discard footage, crops or the saved card positions.
-    fileprivate func gridPlacement(index: Int, canvas: CGRect) -> PostcardPlacement {
+    func gridPlacement(index: Int, canvas: CGRect) -> PostcardPlacement {
         let ratios = panelWeights.map { CGFloat(min(2.4, max(0.42, $0))) }
         let wide = ratios.indices.filter { ratios[$0] > 1 }
         let aspect = ratios[index]
@@ -429,7 +426,7 @@ extension EditRecipe {
             return [.init(start:start,end:end,viewport:canvas)]
         }
         if section.presentation == .yearReel {
-            return [.init(start:start,end:end,viewport:section.reelWindow(1,at:start,canvas:canvas))]
+            return [.init(start:start,end:end,viewport:section.reelWindow(membership.panelIndex,at:start,canvas:canvas))]
         }
         if section.presentation == .photoGrid {
             let cell = section.gridPlacement(index:membership.panelIndex,canvas:canvas)
@@ -512,7 +509,7 @@ extension EditRecipe {
             let members = tracks.flatMap(\.clips).filter { $0.splitScreen?.sectionID == section.id }
             guard !members.isEmpty else { throw RecipeError.invalidTimeline }
             if section.presentation == .yearReel {
-                guard members.allSatisfy({ $0.splitScreen?.panelIndex == 1 }) else { throw RecipeError.invalidTimeline }
+                guard members.contains(where: { $0.splitScreen?.panelIndex == 1 }) else { throw RecipeError.invalidTimeline }
             }
             if section.presentation == .contactSheetReveal, let revealPanel = section.revealPanel {
                 let revealStart = section.end - (section.end - section.start) / 3
