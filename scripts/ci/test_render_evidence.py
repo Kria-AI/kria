@@ -1,8 +1,15 @@
-"""PR unit runs skip the slow export/OCR proofs only when no render code changed."""
+"""A PR unit run keeps every slow proof its diff can affect (render_evidence.py).
+
+Each test names the failure mode it guards (U1-U14 in the lean-gate PR): a PR
+that changes what a slow proof uses must still run it, and anything that is
+not a readable pull-request diff runs every proof.
+"""
 
 import importlib.util
+import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,6 +22,10 @@ spec = importlib.util.spec_from_file_location("select_tests", ROOT / "scripts/ci
 ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
 
+SCRIPT = ROOT / "scripts/ios/render_evidence.py"
+CORE = "src/apps/ios/Kria/Core"
+TESTS = "src/apps/ios/Tests/KriaTests"
+
 
 def fake_git(paths):
     def run(*args):
@@ -24,126 +35,216 @@ def fake_git(paths):
     return run
 
 
-class RenderEvidenceTests(unittest.TestCase):
-    def test_every_listed_test_still_exists(self):
+class SyntheticTree:
+    """A minimal checkout: one slow proof, the app code it uses and code it does not."""
+
+    FILES = {
+        f"{CORE}/Widget.swift": "public struct Widget {\n    var size = 1\n}\n",
+        # A plain extension the proof calls a member of, and one it does not.
+        f"{CORE}/WidgetExport.swift": "extension Widget {\n    func exportFrames() -> Int { 1 }\n}\n",
+        f"{CORE}/WidgetChat.swift": "extension Widget {\n    var chatLabel: String { \"\" }\n}\n",
+        # A conformance changes every Widget, whatever members the proof names.
+        f"{CORE}/WidgetCoding.swift": "extension Widget: Codable {}\n",
+        f"{CORE}/Unrelated.swift": "struct Unrelated {}\nprivate struct Fixture {}\n",
+        # Extending a system type is not a use of the app's code.
+        f"{CORE}/StringHelpers.swift": "extension String {\n    var exportFrames: Int { 0 }\n}\n",
+        f"{CORE}/Helpers.swift": "func widgetCount() -> Int { 1 }\n",
+        # Test support the proof builds on: what it uses counts too.
+        f"{CORE}/WidgetUITestFixtures.swift": "func makeWidget() -> Widget { Widget() }\n",
+        f"{TESTS}/WidgetTests.swift": (
+            "import XCTest\n"
+            "final class WidgetTests: XCTestCase {\n"
+            "    private struct Fixture {}\n"
+            "    func testSlowExport() {\n"
+            "        let widget = makeWidget()\n"
+            "        _ = widgetCount()\n"
+            "        _ = widget.exportFrames()\n"
+            "        _ = String(localized: \"Export\")\n"
+            "        _ = \"Fixtures/WidgetFrames.json\"\n"
+            "    }\n"
+            "    func testFast() {}\n"
+            "}\n"
+        ),
+        f"{TESTS}/OtherTests.swift": (
+            "import XCTest\nfinal class OtherTests: XCTestCase {\n    func testSlowOther() { _ = Unrelated() }\n}\n"
+        ),
+        f"{TESTS}/SharedProbe.swift": "struct SharedProbe {}\n",
+        "src/apps/ios/Tests/Fixtures/WidgetFrames.json": "{}\n",
+        "src/apps/ios/Tests/Fixtures/Orphan.json": "{}\n",
+    }
+    MEASURED = {"WidgetTests/testSlowExport": 30.0, "OtherTests/testSlowOther": 12.0, "WidgetTests/testFast": 0.1}
+
+    def __enter__(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        for path, text in self.FILES.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+        self.measured = self.root / "measured.json"
+        self.measured.write_text(json.dumps(self.MEASURED))
+        return self
+
+    def __exit__(self, *exc):
+        render_evidence._TREES.pop(self.root.resolve(), None)
+        self.directory.cleanup()
+
+    def runs(self, *paths):
+        selected, _ = render_evidence.selection(list(paths), self.root, self.measured)
+        return selected
+
+
+class SlowProofSelectionTests(unittest.TestCase):
+    PROOF = "WidgetTests/testSlowExport"
+
+    def test_u1_a_change_to_code_the_proof_uses_runs_it(self):
+        with SyntheticTree() as tree:
+            self.assertEqual(tree.runs(f"{CORE}/Widget.swift"), {self.PROOF})
+            self.assertEqual(tree.runs(f"{CORE}/Helpers.swift"), {self.PROOF})
+            self.assertEqual(tree.runs(f"{CORE}/WidgetUITestFixtures.swift"), {self.PROOF})
+            self.assertEqual(tree.runs(f"{CORE}/Unrelated.swift"), {"OtherTests/testSlowOther"})
+
+    def test_u2_its_own_test_file_or_a_fixture_it_names_runs_it(self):
+        with SyntheticTree() as tree:
+            self.assertEqual(tree.runs(f"{TESTS}/WidgetTests.swift"), {self.PROOF})
+            self.assertEqual(tree.runs("src/apps/ios/Tests/Fixtures/WidgetFrames.json"), {self.PROOF})
+
+    def test_u3_extensions_count_where_the_proof_uses_them(self):
+        with SyntheticTree() as tree:
+            self.assertEqual(tree.runs(f"{CORE}/WidgetExport.swift"), {self.PROOF})
+            self.assertEqual(tree.runs(f"{CORE}/WidgetCoding.swift"), {self.PROOF})
+            # An extension whose members the proof never names, a system type's
+            # extension, and another file's private Fixture are not its code.
+            self.assertEqual(tree.runs(f"{CORE}/WidgetChat.swift"), set())
+            self.assertEqual(tree.runs(f"{CORE}/StringHelpers.swift"), set())
+
+    def test_u4_shared_inputs_helpers_and_unclaimed_fixtures_run_every_proof(self):
+        with SyntheticTree() as tree:
+            for path in (
+                "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/Export.swift",
+                "src/apps/ios/Kria/Generated/openapi.yaml",
+                "src/apps/ios/Kria/Resources/DynaPuff.ttf",
+                "src/apps/ios/project.yml",
+                "src/apps/web/public/fonts/Inter.ttf",
+                "src/apps/api/app/pipeline/phone_captions.py",
+                "scripts/ios/render_evidence.py",
+                "scripts/ios/unit-test-measured-durations.json",
+                "scripts/ios/verify.sh",
+                f"{TESTS}/SharedProbe.swift",
+                "src/apps/ios/Tests/Fixtures/Orphan.json",
+            ):
+                self.assertEqual(tree.runs(path, f"{CORE}/Unrelated.swift"), "all", path)
+
+    def test_a_string_catalog_runs_only_proofs_that_read_localized_strings(self):
+        with SyntheticTree() as tree:
+            self.assertEqual(tree.runs("src/apps/ios/Kria/Resources/Localizable.xcstrings"), {self.PROOF})
+
+    def test_u5_a_deleted_swift_file_runs_every_proof(self):
+        with SyntheticTree() as tree:
+            self.assertEqual(tree.runs(f"{CORE}/Removed.swift"), "all")
+            # A deleted UI test cannot change a unit proof.
+            self.assertEqual(tree.runs("src/apps/ios/Tests/KriaUITests/GoneUITests.swift"), set())
+
+    def test_u6_u7_only_listed_methods_are_ever_skipped(self):
+        with SyntheticTree() as tree:
+            args = render_evidence.skip_args(set(), "", tree.measured, tree.root)
+            # The fast case is below SLOW_SECONDS: never listed, never skipped.
+            self.assertEqual(
+                args,
+                ["-skip-testing:KriaTests/OtherTests/testSlowOther", "-skip-testing:KriaTests/WidgetTests/testSlowExport"],
+            )
+        for test in render_evidence.listed():
+            cls, _, method = test.partition("/")
+            self.assertTrue(cls and method.startswith("test") and "/" not in method, test)
+
+    def test_u8_u14_every_listed_and_critical_case_exists_on_this_checkout(self):
         self.assertEqual(render_evidence.missing(), [])
+        with SyntheticTree() as tree:
+            tree.measured.write_text(json.dumps({"GoneTests/testRemoved": 40.0, "WidgetTests": 40.0}))
+            gone = render_evidence.missing(tree.root, tree.measured)
+            self.assertIn("GoneTests/testRemoved", gone)
+            self.assertIn("WidgetTests", gone)
+            # A gone case is never passed to -skip-testing.
+            self.assertEqual(render_evidence.skip_args(set(), "", tree.measured, tree.root), [])
 
-    def test_skip_args_name_the_kria_unit_bundle(self):
-        args = render_evidence.skip_args()
-        self.assertEqual(len(args), len(render_evidence.TESTS))
-        self.assertTrue(all(a.startswith("-skip-testing:KriaTests/") for a in args))
-
-    def test_selected_journeys_keep_every_test_they_name(self):
-        # journey-gate.py native-units fails when a named journey test is
-        # missing from the unit result bundle, so the skip must leave them in.
-        manifest = render_evidence.JOURNEY_MANIFEST.read_text()
-        import json
-
-        journeys = json.loads(manifest)["journeys"]
-        for row in journeys:
-            skipped = {a.removeprefix("-skip-testing:") for a in render_evidence.skip_args(row["id"])}
-            for test in row.get("xctests", []):
-                self.assertFalse(
-                    any(test == s or test.startswith(s + "/") for s in skipped),
-                    f"{row['id']} names {test}, which would be skipped",
-                )
-        everything = ",".join(row["id"] for row in journeys)
-        named = render_evidence.named_by_journeys(everything)
-        self.assertEqual(
-            render_evidence.skip_args(everything),
-            [f"-skip-testing:KriaTests/{t}" for t in render_evidence.TESTS if t not in named],
-        )
-        self.assertIn("DurationTextPreservationTests", named)
-        self.assertEqual(len(render_evidence.skip_args("")), len(render_evidence.TESTS))
-
-    def test_skip_args_cli_reads_the_selected_journeys(self):
-        script = ROOT / "scripts/ios/render_evidence.py"
-        env = {"KRIA_JOURNEY_IDS": "editor-durable-save,reference-style-save", "PATH": "/usr/bin:/bin"}
-        out = subprocess.run([sys.executable, str(script), "skip-args"], env=env,
-                             capture_output=True, text=True, check=True).stdout.split()
-        self.assertNotIn("-skip-testing:KriaTests/SavedDraftPreviewRangeTests", out)
-        self.assertNotIn("-skip-testing:KriaTests/ReferenceStyleSaveTests", out)
-        self.assertIn("-skip-testing:KriaTests/DurationTextPreservationTests", out)
-
-    def test_render_paths_trigger_and_others_do_not(self):
-        for path in (
-            "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/LivePreviewComposition.swift",
-            "src/apps/ios/Kria/Core/NativeEditorRenderCompiler.swift",
-            "src/apps/ios/Kria/Features/NativeTextEditing.swift",
-            "src/apps/ios/Kria/Core/DeviceRenderSessions.swift",
-            "src/apps/ios/Tests/KriaTests/DurationTextPreservationTests.swift",
-            "src/apps/ios/Tests/Fixtures/ReferenceStyleSave.json",
-            "src/apps/ios/project.yml",
-            "src/apps/web/public/fonts/Inter.ttf",
-        ):
-            self.assertTrue(render_evidence.triggered([path]), path)
-        for path in (
-            "src/apps/ios/Kria/Features/ChatView.swift",
-            "src/apps/ios/Tests/KriaTests/ChatSendReceiptTests.swift",
-            "scripts/ios/render_evidence.py",
-            "src/apps/api/app/main.py",
-        ):
-            self.assertFalse(render_evidence.triggered([path]), path)
-
-    def test_the_ninety_second_slide_trim_runs_only_for_slide_post_or_render_changes(self):
-        """One test exports a 92-second source in real time: 172 s of a PR's Mac.
-
-        It proves the slide-post 90-second cap, so it stays on PRs that touch
-        slide-post or media-engine code and on every push to main.
-        """
-        trim = (
-            "SlidePostVideoRenderTests/"
-            "testNinetyTwoSecondSourceTrimsVideoAndAudioAtNinetySeconds"
-        )
-        self.assertIn(f"-skip-testing:KriaTests/{trim}", render_evidence.skip_args())
-        # Only that method: the class's other eight renders stay on every PR.
-        self.assertNotIn("SlidePostVideoRenderTests", render_evidence.TESTS)
-        for path in (
-            "src/apps/ios/Kria/Features/SlidePostVideoRender.swift",
-            "src/apps/ios/Kria/Features/SlidePostExport.swift",
-            "src/apps/ios/Kria/Core/SlidePostMedia.swift",
-            "src/apps/ios/Tests/KriaTests/SlidePostVideoRenderTests.swift",
-            "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/Export.swift",
-        ):
-            self.assertTrue(render_evidence.triggered([path]), path)
-        for path in (
-            "src/apps/ios/Kria/Features/ChatWorkspaceView.swift",
-            "src/apps/api/app/services/slide_post_chat_edit.py",
-        ):
-            self.assertFalse(render_evidence.triggered([path]), path)
-
-    def test_only_pull_requests_without_render_changes_skip(self):
+    def test_u9_anything_but_a_readable_pull_request_diff_runs_all(self):
         for event in ("push", "schedule", "workflow_dispatch", None):
-            self.assertTrue(ci.render_evidence_selection(event, "a", "b"))
-        with patch.object(ci, "git", fake_git(["src/apps/ios/Kria/Features/ChatView.swift"])):
-            self.assertFalse(ci.render_evidence_selection("pull_request", "a", "b"))
-        with patch.object(ci, "git", fake_git(["src/apps/ios/Kria/Core/NativeEditorDocument.swift"])):
-            self.assertTrue(ci.render_evidence_selection("pull_request", "a", "b"))
+            self.assertEqual(ci.slow_proof_selection(event, "a", "b")[0], "all")
         with patch.object(ci, "git", fake_git([])):
-            self.assertTrue(ci.render_evidence_selection("pull_request", "a", "b"))
+            self.assertEqual(ci.slow_proof_selection("pull_request", "a", "b")[0], "all")
 
-    def test_unreadable_diff_runs_the_proofs(self):
         def broken(*args):
             raise subprocess.CalledProcessError(128, "git")
-        with patch.object(ci, "git", broken):
-            self.assertTrue(ci.render_evidence_selection("pull_request", "a", "b"))
 
-    def test_workflow_skips_only_on_pull_requests_with_an_explicit_false(self):
+        with patch.object(ci, "git", broken):
+            self.assertEqual(ci.slow_proof_selection("pull_request", "a", "b")[0], "all")
+        with patch.object(ci, "git", fake_git(["src/apps/api/app/main.py"])):
+            self.assertEqual(ci.slow_proof_selection("pull_request", "a", "b")[0], "none")
+
+    def test_u10_a_missing_or_unreadable_value_skips_nothing(self):
+        for value in (None, "", "all", "NotA/testCase", "a,,b"):
+            env = {"PATH": "/usr/bin:/bin"}
+            if value is not None:
+                env["KRIA_IOS_SLOW_PROOFS"] = value
+            out = subprocess.run(
+                [sys.executable, str(SCRIPT), "skip-args"], env=env, capture_output=True, text=True
+            ).stdout
+            self.assertEqual(out, "", value)
+        env = {"PATH": "/usr/bin:/bin", "KRIA_IOS_SLOW_PROOFS": "none"}
+        out = subprocess.run(
+            [sys.executable, str(SCRIPT), "skip-args"], env=env, capture_output=True, text=True, check=True
+        ).stdout.split()
+        self.assertEqual(len(out), len(render_evidence.listed()) - len(render_evidence.CRITICAL))
+
+    def test_u11_selected_journeys_keep_every_case_they_name(self):
+        journeys = json.loads(render_evidence.JOURNEY_MANIFEST.read_text())["journeys"]
+        for row in journeys:
+            skipped = {a.removeprefix("-skip-testing:KriaTests/") for a in render_evidence.skip_args(set(), row["id"])}
+            for test in row.get("xctests", []):
+                name = test.removeprefix("KriaTests/")
+                self.assertFalse(
+                    any(name == s or s.startswith(name + "/") for s in skipped),
+                    f"{row['id']} names {test}, which would be skipped",
+                )
+
+    def test_u12_the_critical_cases_run_on_every_pull_request(self):
+        self.assertEqual(len(render_evidence.CRITICAL), 3)
+        listed = set(render_evidence.listed())
+        for run in (set(), {render_evidence.listed()[0]}):
+            skipped = {a.removeprefix("-skip-testing:KriaTests/") for a in render_evidence.skip_args(run)}
+            self.assertFalse(skipped & set(render_evidence.CRITICAL))
+            self.assertEqual(skipped, listed - set(render_evidence.CRITICAL) - run)
+
+    def test_the_real_tree_keeps_a_proof_for_code_it_uses_and_skips_it_for_chat_code(self):
+        caption = next(t for t in render_evidence.listed() if t.startswith("CaptionLanguageTests/"))
+        renderer = "src/apps/ios/Kria/Core/NativeEditorRenderCompiler.swift"
+        selected, _ = render_evidence.selection([renderer])
+        self.assertIn(caption, selected)
+        selected, _ = render_evidence.selection(["src/apps/ios/Kria/Features/ChatConversationScroll.swift"])
+        self.assertNotIn(caption, selected)
+
+    def test_u13_ci_sets_the_selection_only_on_pull_requests_and_ios_yml_never(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn(
-            "KRIA_IOS_SKIP_RENDER_EVIDENCE: ${{ github.event_name == 'pull_request' && "
-            "needs.changes.outputs.ios_render_evidence == 'false' && '1' || '0' }}",
+            "KRIA_IOS_SLOW_PROOFS: ${{ github.event_name == 'pull_request' && "
+            "needs.changes.outputs.ios_slow_proofs || 'all' }}",
             workflow,
         )
-        changes = (ROOT / ".github/workflows/ci-changes.yml").read_text()
-        self.assertIn("value: ${{ jobs.select.outputs.ios_render_evidence }}", changes)
-        self.assertIn("ios_render_evidence: ${{ steps.select.outputs.ios_render_evidence }}", changes)
-        verify = (ROOT / "scripts/ios/verify.sh").read_text()
-        self.assertIn('if [[ "${KRIA_IOS_SKIP_RENDER_EVIDENCE:-0}" == "1" ]]', verify)
-        self.assertIn("render_evidence.py\" skip-args", verify)
         self.assertIn("KRIA_JOURNEY_IDS: ${{ needs.changes.outputs.journey_ids }}", workflow)
-        # The main-push release workflow never sets the skip.
-        self.assertNotIn("KRIA_IOS_SKIP_RENDER_EVIDENCE", (ROOT / ".github/workflows/ios.yml").read_text())
+        changes = (ROOT / ".github/workflows/ci-changes.yml").read_text()
+        self.assertIn("value: ${{ jobs.select.outputs.ios_slow_proofs }}", changes)
+        self.assertIn("ios_slow_proofs: ${{ steps.select.outputs.ios_slow_proofs }}", changes)
+        verify = (ROOT / "scripts/ios/verify.sh").read_text()
+        self.assertIn('if [[ -n "${KRIA_IOS_SLOW_PROOFS:-}" && "${KRIA_IOS_SLOW_PROOFS}" != "all" ]]', verify)
+        self.assertIn('render_evidence.py" skip-args', verify)
+        # Main pushes (before TestFlight) and the nightly shards run the whole unit suite.
+        self.assertNotIn("KRIA_IOS_SLOW_PROOFS", (ROOT / ".github/workflows/ios.yml").read_text())
+
+    def test_the_selector_output_round_trips(self):
+        listed = render_evidence.listed()
+        for value in ("all", set(), set(listed[:3])):
+            self.assertEqual(render_evidence.decode(render_evidence.encode(value)), value)
+        with self.assertRaises(ValueError):
+            render_evidence.decode("NotA/testCase")
 
 
 if __name__ == "__main__":
