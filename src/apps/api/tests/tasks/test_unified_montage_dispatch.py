@@ -356,6 +356,32 @@ def test_no_brief_still_produces_a_plain_guided_montage(harness):
     assert "requirement_receipts" not in record
 
 
+@pytest.mark.parametrize(
+    ("capture", "basis", "order"),
+    [
+        (False, "attachment", [0, 1, 2, 3, 4, 5]),
+        # The fixture films them in the reverse of the attachment order.
+        (True, "story_parts", [5, 4, 3, 2, 1, 0]),
+    ],
+)
+def test_the_phone_exports_each_clip_once_in_the_planned_order(
+    harness, monkeypatch, capture, basis, order
+):
+    """KRI-1973: six clips with no order asked. The recipe the iPhone exports from plays each one
+    once, back to back: in the order they were added, or as filmed when the clips say when."""
+    monkeypatch.setitem(globals(), "CLIPS", 6)
+    job, *_ = harness(brief=None, capture=capture)
+    gb._run_generative_job(str(job.id))
+
+    assert job.assembly_plan["unified_montage"]["ordering_basis"] == basis
+    clips = device_status(job, "guided_story").request.recipe.tracks[0].clips
+    assert [clip.source_asset_id for clip in clips] == [f"clip-{i}" for i in order]
+    end = 0.0
+    for clip in clips:
+        assert clip.timeline_start == pytest.approx(end, abs=0.001)
+        end = clip.timeline_start + clip.source_duration / clip.rate
+
+
 def test_a_non_voiceover_montage_takes_unified_with_no_flag_set(harness):
     """KRI-220: no flag, no allowlist -- every non-voiceover montage is unified, even at
     the item's default `landscape_fit="fit"` the removed plain lane rejected."""

@@ -522,11 +522,15 @@ struct NativeVideoPreview: View {
         liveMediaBox = nil
     }
 
-    /// Keeps the released text (still and box) where it was dropped until the preview shows the edit. False when there is
-    /// nothing to wait for: no move, or no live preview that will redraw it.
-    private func holdTextStill() -> Bool {
+    /// Keeps the released text (still and box) where it was dropped until the preview shows the edit, at the size the edit
+    /// draws it (`before` is its block before the edit), so a gesture that starts before the redraw starts from there. False
+    /// when there is nothing to wait for: no move, or no live preview that will redraw it.
+    private func holdTextStill(from before: CGRect?) -> Bool {
         guard liveText.isActive, !liveText.isIdentity, session.hasSourcePreview,
               session.tracksPreviewRedraw, !session.previewShowsCurrentEdit else { return false }
+        if let before, let after = liveTextBaseline.flatMap({ session.drawnTitleBlock(id: $0.id) }) {
+            liveText.settle(from: before.size, to: after.size)
+        }
         heldText = currentHeldText
         textStillHolds += 1
         textStillHold = textStillHolds
@@ -933,6 +937,7 @@ struct NativeVideoPreview: View {
     private func settleDirectManipulation() {
         let hasActiveManipulation = directMoveObjectID != nil || directResizeObjectID != nil || session.isDirectManipulating
         guard hasActiveManipulation else { return }
+        let titleBefore = liveTextBaseline.flatMap { session.drawnTitleBlock(id: $0.id) }
         commitLiveText()
         let committedMedia = pendingMediaCommit != nil
         pendingMediaCommit?()
@@ -971,7 +976,7 @@ struct NativeVideoPreview: View {
         // synchronous read and always lost. It's otherwise unused, so it stays
         // monotonic like it was before settleDirectManipulation() existed.
         if session.isDirectManipulating { session.endDirectManipulation() }
-        if !holdTextStill() { clearLiveText() }
+        if !holdTextStill(from: titleBefore) { clearLiveText() }
     }
 
     private func directResizeGesture(in size: CGSize) -> some Gesture {

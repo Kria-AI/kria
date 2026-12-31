@@ -2,6 +2,27 @@
   "schema_version": 1,
   "journeys": [
     {
+      "id": "kri-1952-year-recap",
+      "needs_native": true,
+      "xctests": [
+        "KriaTests/YearRecapJourneyTests/testServerProposalIsScopedAndNeverForwardsGalleryData",
+        "KriaTests/YearRecapJourneyTests/testMixedPortraitGridKeepsEachPrintAtTheSameWidth",
+        "KriaTests/YearRecapJourneyTests/testTitleBandsUseTheActualPanelGeometry"
+      ],
+      "paths": [
+        "src/apps/api/app/kria/recap_chat.py",
+        "src/apps/api/app/kria/recap_events.py",
+        "src/apps/ios/Kria/Core/RecapBuilder.swift",
+        "src/apps/ios/Kria/Core/RecapCalendar.swift",
+        "src/apps/ios/Kria/Core/RecapPeople.swift",
+        "src/apps/ios/Kria/Core/RecapRevision.swift",
+        "src/apps/ios/Kria/Core/RecapStore.swift",
+        "src/apps/ios/Kria/Core/RecapStory.swift",
+        "src/apps/ios/Kria/Features/YearRecapView.swift",
+        "src/apps/ios/Tests/KriaTests/YearRecapJourneyTests.swift"
+      ]
+    },
+    {
       "id": "kri-1651-montage-photo-timeline",
       "needs_native": true,
       "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/kria/test_photo_per_photo_placement.py tests/kria/test_photo_placement_question.py tests/kria/test_photo_ask_request_following_replay.py tests/services/test_photo_placement_op.py tests/tasks/test_photo_placement_answer_dispatch.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
@@ -5080,9 +5101,19 @@
     {
       "id": "visual-asks-chat",
       "needs_native": false,
-      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
+      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/kria/test_visual_ideas_postgres.py tests/evals/test_visual_ideas_evals.py tests/kria/test_visual_checks_postgres.py tests/evals/test_visual_check_evals.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
       "paths": [
+        "src/apps/api/app/agents/visual_ideas.py",
+        "src/apps/api/app/agents/visual_check.py",
+        "src/apps/api/app/services/visual_checks.py",
+        "src/apps/api/prompts/visual_check.txt",
+        "src/apps/api/tests/evals/test_visual_check_evals.py",
+        "src/apps/api/tests/kria/test_visual_checks_postgres.py",
         "src/apps/api/app/kria/visual_chat.py",
+        "src/apps/api/app/services/visual_ideas.py",
+        "src/apps/api/prompts/visual_ideas.txt",
+        "src/apps/api/tests/evals/test_visual_ideas_evals.py",
+        "src/apps/api/tests/kria/test_visual_ideas_postgres.py",
         "src/apps/api/app/routes/visual_asks.py",
         "src/apps/api/app/services/visual_asks.py",
         "src/apps/api/app/services/clip_inputs.py",

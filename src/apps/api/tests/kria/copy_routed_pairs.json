@@ -3232,6 +3232,21 @@
    "Kaynaklı bilgiler olmadan devam etmeyi seçtin."
   ],
   [
+   "app/kria/recap_chat.py",
+   "I couldn’t read this recap request. Nothing changed. Please try again.",
+   "Özet isteğini okuyamadım. Değişiklik yapılmadı. Tekrar dene."
+  ],
+  [
+   "app/kria/recap_chat.py",
+   "I need a clearer request. Try a saved event name, a place and month, or a video between two photos. Nothing changed.",
+   "Kayıtlı etkinlik adını, yer ve ayı veya iki fotoğraf arasına video istediğini yaz. Değişiklik yapılmadı."
+  ],
+  [
+   "app/kria/recap_chat.py",
+   "Review the plan on your iPhone. Kria will check Photos before saving a new copy.",
+   "Planı iPhone’unda incele. Kria yeni bir kopya kaydetmeden önce Fotoğraflar’ı kontrol edecek."
+  ],
+  [
    "app/kria/research_selection.py",
    "Continuing without the sourced facts.",
    "Kaynaklı bilgiler olmadan devam ediyorum."
@@ -5553,8 +5568,18 @@
   ],
   [
    "app/services/visual_asks.py",
-   "Kria can change video clips, not photos yet. I can make a new clip there instead.",
-   "Kria şimdilik fotoğrafları değil, video kliplerini değiştirebiliyor. İstersen oraya yeni bir klip yapabilirim."
+   "This clip didn't come out well. You can still use it, or ask for it again in the chat.",
+   "Bu klip iyi çıkmadı. Yine de kullanabilir ya da sohbette yeniden isteyebilirsin."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Describe only the picture. Add titles and captions in the editor.",
+   "Yalnızca görüntüyü anlat. Başlık ve altyazıları düzenleyicide ekle."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "This shot changed since the idea was written. Ask for new ideas.",
+   "Bu fikir yazıldığından beri çekim değişti. Yeni fikirler iste."
   ],
   [
    "app/services/visual_asks.py",
@@ -5608,6 +5633,11 @@
   ]
  ],
  "retired": [
+  [
+   "app/services/visual_asks.py",
+   "Kria can change video clips, not photos yet. I can make a new clip there instead.",
+   "Kria şimdilik fotoğrafları değil, video kliplerini değiştirebiliyor. İstersen oraya yeni bir klip yapabilirim."
+  ],
   [
    "app/agents/edit_copilot.py",
    "Added the filming hour to {count} clip{v1}.",

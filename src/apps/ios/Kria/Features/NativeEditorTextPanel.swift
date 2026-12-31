@@ -251,6 +251,7 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
             colorControl
             propertyRow(String(localized: "Outline", comment: "Text outline (stroke) around letters"), key: "stroke_width", range: 0...20, unit: "px", colorKey: "stroke_color")
             propertyRow(String(localized: "Shadow"), key: "shadow_opacity", range: 0...1, unit: "%", colorKey: "shadow_color")
+            NativeBackgroundFadeControl(session: session, id: id).id(id)
             placementControl
             positionControl(String(localized: "Horizontal position"), key: "x_frac")
             positionControl(String(localized: "Vertical position"), key: "y_frac")
@@ -586,6 +587,44 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
             Text("\(Int((item?.raw[key]?.numberValue ?? 0) * (unit == "%" ? 100 : 1)))\(unit)")
                 .monospacedDigit().frame(minWidth: 44, alignment: .trailing)
         }
+    }
+}
+
+/// Retain the original gradient while adjusting it through zero. A local
+/// recap can also opt into a fade on titles that started without one.
+struct NativeBackgroundFadeControl<Session: NativeTextEditing>: View {
+    @ObservedObject var session: Session
+    let id: String
+    @State private var last: [String:JSONValue]?
+    private var current: [String:JSONValue]? { session.textElement(id:id)?.raw["scrim"]?.objectValue }
+
+    var body: some View {
+        if let template = current ?? last ?? recapDefault {
+            let amount = current?["opacity"]?.numberValue ?? 0
+            VStack(spacing: 0) {
+                Toggle("Background fade", isOn: Binding(get:{ amount > 0 }, set:{ enabled in
+                    last = template
+                    session.setBackgroundFade(id:id, opacity:enabled ? template["opacity"]?.numberValue ?? 0.24 : 0,
+                                              template:template)
+                }))
+                .frame(minHeight:44)
+                .accessibilityIdentifier("native-editor-text-background-fade")
+                if amount > 0 {
+                    HStack {
+                        NativeEditorSlider(session:session, value:Binding(get:{ amount }, set:{ value in
+                            session.setBackgroundFade(id:id, opacity:value, template:template)
+                        }), in:0.01...1, step:0.01) { Text("Background fade") }
+                        Text(amount,format:.percent.precision(.fractionLength(0))).monospacedDigit()
+                    }
+                }
+            }
+        }
+    }
+
+    private var recapDefault: [String:JSONValue]? {
+        guard (session as? NativeEditorSession)?.isLocalRecap == true else { return nil }
+        return ["top_frac":.number(0), "opacity":.number(0.24), "color":.string("#0C0C0C"),
+                "follow_title":.bool(true)]
     }
 }
 

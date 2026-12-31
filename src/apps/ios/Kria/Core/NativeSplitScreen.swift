@@ -113,7 +113,7 @@ struct EditorSplitScreenSection: Equatable, Sendable, Identifiable {
     var presentation: SplitScreenPresentation?
     /// The panel that becomes full screen in a contact-sheet reveal.
     var revealPanel: Int?
-    /// Per-panel postcard displacement. Only postcards may have these offsets.
+    /// Per-panel postcard displacement. Postcards and card decks support these offsets.
     var panelOffsets: [SplitScreenPanelOffset]?
 
     init(id: String, durationS: Double, panelCount: Int, panelWeights: [Double]? = nil, gutter: Double = 0, backgroundColor: String = "#000000",
@@ -180,6 +180,11 @@ struct EditorSplitScreenSection: Equatable, Sendable, Identifiable {
         switch presentation {
         case nil:
             return revealPanel == nil && panelOffsets == nil
+        case .pairAbove, .pairBelow, .yearReel, .photoCascade, .singlePrint:
+            return panelCount == 3 && !collapseEmptyPanels && revealPanel == nil && panelOffsets == nil
+        case .cardDeck, .photoGrid:
+            return !collapseEmptyPanels && revealPanel == nil && panelOffsets?.count == panelCount
+                && panelOffsets?.allSatisfy(Self.isValid) == true
         case .postcards:
             return panelCount == 3 && !collapseEmptyPanels && revealPanel == nil
                 && panelOffsets?.count == 3 && panelOffsets?.allSatisfy(Self.isValid) == true
@@ -278,9 +283,13 @@ extension EditorDocument {
             let sectionMembers = clips.filter { !$0.removed && $0.splitSectionID == section.id }
             // A section of only blanks has nothing to play.
             guard sectionMembers.contains(where: { !$0.isBlank }) else { return false }
-            if section.presentation != nil {
+            if section.presentation == .yearReel {
+                guard sectionMembers.allSatisfy({ !$0.isBlank && $0.splitPanelIndex == 1 }) else { return false }
+            } else if section.presentation == .photoCascade || section.presentation == .singlePrint {
+                guard !sectionMembers.contains(where: \.isBlank) else { return false }
+            } else if section.presentation != nil {
                 guard !sectionMembers.contains(where: \.isBlank),
-                      Set(sectionMembers.compactMap(\.splitPanelIndex)) == [0, 1, 2] else { return false }
+                      Set(sectionMembers.compactMap(\.splitPanelIndex)) == Set(0..<section.panelCount) else { return false }
             }
             if section.presentation == .contactSheetReveal {
                 guard sectionMembers.contains(where: {

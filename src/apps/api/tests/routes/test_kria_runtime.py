@@ -299,10 +299,11 @@ def test_create_turn_returns_202_and_publishes_committed_turn(
     assert submit.await_args.args == (db,)
     assert submit.await_args.kwargs["thread_id"] == thread_id
     assert submit.await_args.kwargs["creator_id"] == user.id
-    # `editor_state` is the new optional field (None unless the client sends it).
+    # An ordinary message carries no recap target or editor state.
     assert submit.await_args.kwargs["body"].model_dump() == {
         **_body(),
         "outcome_context": None,
+        "recap": None,
         "editor_state": None,
         "clip_selection": None,
         "song_order": None,

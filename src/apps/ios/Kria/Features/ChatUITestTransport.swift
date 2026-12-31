@@ -790,6 +790,7 @@ final class CreationChatFixture: @unchecked Sendable {
             var formatRows: [(String, String, Int)] = [("montage", "montage", montageMaxClips), ("narrated", "narrated_planned", 10), ("talking_to_camera", "subtitled", talkingMaxClips), ("slides", "slides", 20)]
             if offersLipsync { formatRows.append(("lipsync", "montage", 10)) }
             var capabilities: [String: Any] = ["formats": formatRows.map { ["id": $0.0, "edit_format": $0.1, "max_clips": $0.2] as [String: Any] }, "runtime_versions": runtime == 2 ? [1, 2] : [1], "visuals_enabled": true]
+            if ProcessInfo.processInfo.environment["KRIA_RECAP_CHAT_REPLAY"] == "1" { capabilities["recap_chat"] = true }
             if offersLipsync { capabilities["media"] = ["song": ["max": 1, "max_file_bytes": 52_428_800, "content_types": ["audio/mpeg", "audio/mp4"]]] }
             if ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_BLOCKS"] == "1" { capabilities["live_plan_review_enabled"] = true }
             if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1" { capabilities["media_library"] = true }
@@ -1395,6 +1396,13 @@ final class CreationChatFixture: @unchecked Sendable {
             }
             return response(["client_request_id": queried.map { $0 as Any } ?? NSNull(), "summaries": rows])
         }
+        if parts.last == "thought-summaries", PerfFixture.mixedHistoryThinks {
+            let requests = events.compactMap { $0["client_event_id"] as? String }.filter { $0.hasPrefix(Self.mixedRequestID) }
+            return response(["client_request_id": NSNull(), "summaries": requests.map { requestID -> [String: Any] in
+                ["id": "thought-\(requestID)", "client_request_id": requestID, "status": "completed", "text": Self.fixtureThoughtText,
+                 "started_at": "2026-12-18T10:00:00Z", "completed_at": "2026-12-18T10:00:03Z", "duration_ms": 3000]
+            }])
+        }
         if parts.last == "thought-summaries", thoughtsEnabled {
             // Streaming while the follow-up editor turn is still running, completed (3s) once its reply has landed.
             let queried = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "client_request_id" })?.value
@@ -1601,6 +1609,17 @@ final class CreationChatFixture: @unchecked Sendable {
             }
         } else if parts.last == "messages" || parts.last == "turns" {
             let turnID = body["client_event_id"] as? String ?? id
+            if parts.last == "turns", ProcessInfo.processInfo.environment["KRIA_RECAP_CHAT_REPLAY"] == "1",
+               let context = body["recap"] as? [String:Any], Set(context.keys).isSubset(of: ["year", "draft", "revision"]),
+               let text = body["message"] as? String,
+               text == (context["draft"] == nil ? "Make a recap with the video between two photos." : "Put the video between two photos.") {
+                append("user_message", role:"user", text:text, payload:["recap":context,"turn_id":turnID],clientEventID:turnID)
+                let plan: [String:Any] = ["context":context,"middle":true,"changes":[]]
+                append("assistant_response",text:"Review the plan on your iPhone.",payload:["turn_id":turnID,
+                    "turn_value":"review","recap_plan":plan,"schema_version":2])
+                thread["events"] = events; thread["revision"] = revision; threads[id] = thread
+                return response(["turn_id":turnID,"thread_revision":revision,"status":"completed"],status:202)
+            }
             // CA-6: the pick of sourced facts, answered like `submit_research_selection`: stale cards are a 409, a repeat or
             // an all-kept answer writes nothing, a narrowing writes the user event, the cancelled approval, the narrowed
             // draft and its new approval in that order.
@@ -2297,6 +2316,9 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("approval_approved", payload: ["approval_id": approvalID, "turn_id": approved?["turn_id"] as? String ?? id, "render_dispatched": false])
                 approvalDispatches[id] = 0
                 planTurnIDs[id] = approved?["turn_id"] as? String ?? id
+                if ProcessInfo.processInfo.environment["KRIA_CHAT_SPEECH_CLEANUP"] == "requested" {
+                    append("assistant_response", text: "Got it. cleanup[\(body["speech_cleanup_choice"] ?? "")]")
+                }
             } else if parts.last == "approve" {
                 if let mismatch = renderShapeMismatch(body) { return response(["detail": mismatch], status: 422) }
                 let approved = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
@@ -2537,12 +2559,14 @@ final class CreationChatFixture: @unchecked Sendable {
 
     /// `KRIA_CHAT_SPEECH_CLEANUP=choice`: the speech check is ready and the creator must choose "Clean up speech
     /// and create" or "Keep original speech and create" on the pending approval card (the tall card a real
-    /// subtitled project shows). Gone once a job exists, like the server's projection.
+    /// subtitled project shows). `=requested`: the creator asked for the cleanup in chat, so the card has a switch that
+    /// starts on, and the reply to "Create" echoes the choice. Gone once a job exists, like the server's projection.
     private func withSpeechCleanup(_ thread: [String: Any]) -> [String: Any] {
-        guard ProcessInfo.processInfo.environment["KRIA_CHAT_SPEECH_CLEANUP"] == "choice", thread["active_job_id"] == nil else { return thread }
+        guard let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_SPEECH_CLEANUP"], ["choice", "requested"].contains(mode),
+              thread["active_job_id"] == nil else { return thread }
         var result = thread
         result["speech_cleanup"] = [
-            "applicable": true, "requires_choice": true,
+            "applicable": true, "requires_choice": true, "requested_in_chat": mode == "requested",
             "analysis": ["id": "cccccccc-cccc-cccc-cccc-cccccccccccc", "status": "ready", "candidate_count": 13,
                          "estimated_removed_ms": 8765, "category_counts": ["filler_sounds": 9, "long_pauses": 4, "retakes": 0]],
         ] as [String: Any]
@@ -2615,6 +2639,8 @@ final class CreationChatFixture: @unchecked Sendable {
         }
     }
 
+    private static let mixedRequestID = "mixed-request-"
+
     /// KRI-1846: a Montage chat shaped like the ones that went white on phones (row shapes only, no creator content).
     /// `.long(n)`: about `n` events of mixed heights: clip receipts (one row per file), short and long messages from
     /// both sides, bulleted replies and status lines, ending on an exchange that is done, so the next send gets the
@@ -2626,8 +2652,10 @@ final class CreationChatFixture: @unchecked Sendable {
         var events: [[String: Any]] = []
         var media: [[String: Any]] = []
         func append(_ type: String, role: String, content: String = "", payload: [String: Any] = [:]) {
-            events.append(["id": UUID().uuidString, "sequence": events.count, "revision": events.count + 1, "role": role,
-                           "event_type": type, "content": content, "payload": payload, "created_at": "2026-12-18T10:00:00Z"])
+            var event: [String: Any] = ["id": UUID().uuidString, "sequence": events.count, "revision": events.count + 1, "role": role,
+                                        "event_type": type, "content": content, "payload": payload, "created_at": "2026-12-18T10:00:00Z"]
+            if type == "user_message", PerfFixture.mixedHistoryThinks { event["client_event_id"] = "\(mixedRequestID)\(events.count)" }
+            events.append(event)
         }
         func addClips(_ count: Int) {
             for _ in 0..<count {

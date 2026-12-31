@@ -6,7 +6,7 @@ price. One tap buys it, and the result plays over that clip. Undo takes it out a
 
 | Kind | What it does | fal model |
 | --- | --- | --- |
-| `change_clip` | Changes the footage of one clip: add snow, make it look painted, change the light | `alibaba/happy-wan/edit-video` |
+| `change_clip` | Changes one clip or photo: add snow, make it look painted, change the light | `alibaba/happy-wan/edit-video` |
 | `new_clip` | A new silent picture over one clip | `alibaba/happy-wan/prime/text-to-video` |
 
 Code: `services/visual_asks.py` (price, buying, placing), `kria/visual_chat.py` (the chat turn),
@@ -42,11 +42,65 @@ message}`. `state` is `offered`, `making`, `ready`, `placed`, `removed` or `fail
 | 8 | She takes it out and the next read puts it back | It is placed by itself once only | `test_8_*` |
 | 9 | A second change of the same clip is refused, both play, or an older one that finishes late replaces it | The one ordered last stays. Placement refuses an ask older than the `visual-` block already over that clip (`ask_no_room`). A refused automatic placement still counts as that one try, so taking the newer change out does not put the older one back | `test_9_*`, `test_7_9_*` |
 | 10 | It hides a picture she placed there herself | Refused before buying (`ask_no_room`) | `test_10_*` |
-| 11 | A photo, a sped-up clip, a tilted clip or a generated clip is asked about | Refused in the reply with the reason, no card | `test_11_*` |
+| 11 | A sped-up clip, a tilted clip or a generated clip is asked about | Refused in the reply with the reason, no card | `test_11_*` |
 | 12 | An older app gets a card it cannot draw, or the switch is off | The chat model is not told about asks, and its prompt is byte-identical | `test_12_*` |
 | 13 | A task that runs twice posts two cards | One card per ask | `test_13_*` |
 | 14 | A failed clip can never be tried again | The next `make` is a new take | `test_14_*` |
 | 15 | Chat says "done" when nothing was changed yet | The reply says what the card will do | `test_1_*` |
+| 16 | A photo is refused, is sent sideways or in another crop than the video shows, or an iPhone's HEIC cannot be read | It is sent as a still shot of 2 to 5 s, upright, in the video's crop. A file that does not open is `ask_clip_unusable`, and nothing is bought | `test_16_*` |
+| 17 | A clip that is neither 9:16 nor 16:9 is sent with the black bars of the phone's copy | Only the clip is sent | `test_17_*` |
+| 18 | The file of a quick shot is shorter than the 2 s fal makes at least | Its last picture stands still for the rest, which the video never shows. A file that ends inside the shot is still refused | `test_18_*` |
+
+## Kria's own suggestions
+
+`POST /plan-items/{item_id}/visual-ideas {wish?, another?}` answers `{code, message, ideas}`. Kria looks
+at up to 12 shots of the video in one paid look and writes up to six finished ideas, each for one shot.
+An idea is `{id, kind, title, line, why, slot_id, start_s, covers_s, asked}` and carries no price and no
+prompt. `POST /visual-ideas/{idea_id}/ask` turns it into an ask with the same id, so the routes above
+make it, place it and take it out. The taste is in `prompts/visual_ideas.txt`.
+
+Code: `services/visual_ideas.py` and `agents/visual_ideas.py`. A look is paid from
+`AI_OPENAI_TRANSITION_IDEAS_BUDGET_USD` (at 0 only a typed wish gives an idea) and happens at most 15 times
+for a video. Same gate as the asks.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| I1 | The creator has to write something first, or an idea buys a clip by itself | An empty body gives ideas. Only `make` reaches fal | `test_i1_*` |
+| I2 | An idea lands on another shot than the one the model saw | Every tile has its number, and it shows the middle of that shot in the video's crop | `test_i2_*` |
+| I3 | Opening the page again pays again | The same video is looked at once, also when nothing was worth an idea | `test_i3_*` |
+| I4 | An idea is offered for a clip that is gone, changed or has another picture over it | It is not shown, and asking for it is refused | `test_i4_*` |
+| I5 | One file that does not open takes every idea with it | That shot is left out | `test_i5_*` |
+| I10 | Preparing the pictures uses up the live server's one shared processor, and the app gives up | Photos are read from their small stored preview and clips by seeking. The original is opened only without a preview, and a preview that was written again since still counts | `test_i10_*` |
+| I11 | A text scene or a clip Kria made gets an idea | Left out | `test_i11_*` |
+| I6 | A bad reply reaches the creator: an unknown shot, a change Kria cannot make there, lettering, two ideas for a shot | The row is dropped. A reply with nothing left is no answer | `test_i6_*` |
+| I7 | A typed wish is refused or rewritten, or needs the model | It comes first. Without the model her own words are the request | `test_i7_*` |
+| I8 | A closed switch or another creator reads ideas, or the chat's public state shows the prompts | Refused, and hidden | `test_i8_*` |
+| I9 | Asking for the same idea twice makes two asks | One ask, with the idea's id | `test_i9_*` |
+
+## Kria looks before she does
+
+The worker looks at every finished clip (`services/visual_checks.py`, `agents/visual_check.py`): three
+moments, her footage beside the clip, judged against what was asked. A clip with a fault is made once
+more with better words, and until then the ask is still `making`. Of two finished ones she gets the one
+with fewer faults. One that still has a fault is `ready` with `ask_not_good`: Kria does not place it, she
+can. The second one is ordered without a tap (Emir, 30 December), inside the same budgets. A look costs
+about two cents and is paid like the ideas. `VISUAL_CHECKS_ENABLED=false` shows every clip as fal made it.
+
+The first try stays in her Visuals, like every generated clip.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| C1 | A bad clip is in the video before anybody looked | The note is written in the commit that makes the clip ready. A bad one is made again and never placed by itself | `test_c1_*` |
+| C2 | Nobody can look: no budget, no answer, a broken reply, the switch is off | The clip is placed as before, and nothing is bought | `test_c2_*` |
+| C3 | It goes on buying | One more, never a third | `test_c3_*` |
+| C4 | The second one cannot be ordered, or fails | She gets the first one, with the reason | `test_c4_*` |
+| C5 | The message for the second one is lost, and the card waits for ever | Reading the ask sends it again after 2 minutes. After 10 she gets the first one | `test_c5_*` |
+| C6 | The message comes twice | One second clip | `test_c6_*` |
+| C7 | Kria judges other seconds or another crop than the video shows, or by its own taste | It sees the seconds the clip covers, beside the piece that was sent, and her words | `test_c7_*` |
+| C8 | She changed or replaced the clip meanwhile | Nothing is bought | `test_c8_*` |
+| C9 | The better words ask for writing, or are cut short | The first words are used again | `test_c9_*` |
+| C10 | A reply that is off its form counts as an answer | Refused, as C2 | `test_visual_check_evals.py` |
+| C11 | The better words lose "no added text or logos" (a real reply did, 30 December) | The code adds them when they are missing | `test_visual_check_evals.py`, `test_c1_*` |
 
 ### On the iPhone
 

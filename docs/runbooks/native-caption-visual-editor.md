@@ -69,7 +69,11 @@ the card in its new place. Every corner handle resizes; it also rotates where
 the edit allows rotation. A released title or caption stays up the same way,
 until `previewShowsCurrentEdit` says the preview has drawn the edit (KRI-1954).
 It goes at once when that text changes in any way or is removed (`NativeHeldText`),
-so an Undo or Delete never leaves a picture of it behind. In the chat's Visuals
+so an Undo or Delete never leaves a picture of it behind. A released title is
+held at the size the edit draws it (`drawnTitleBlock`), not as far as the fingers
+went: a title is fitted to its room or breaks into more rows. A gesture that starts
+before the redraw starts from that box. Captions and handwriting have their own
+layouts and are held at the fingers' scale. In the chat's Visuals
 sheet the preview does not track redraws, so nothing is held there: a title
 dragged in that sheet can still flash at its old place for a moment.
 

@@ -832,6 +832,10 @@ class Settings(BaseSettings):
     # Apply: fly secret + restart api and worker.
     visual_asks_enabled: bool = False
     visual_asks_user_ids: list[str] = []
+    # Kria looks at every finished picture change before the creator sees it, and makes a bad one
+    # once more, which fal charges again (`services/visual_checks.py`). Off = shown as fal made it.
+    # The look is paid from AI_OPENAI_TRANSITION_IDEAS_BUDGET_USD; at 0 nobody looks.
+    visual_checks_enabled: bool = True
     # KRI-1817: a generated moment is saved as a group of separately editable layers
     # (`services/effect_groups.py`, docs/pipelines/video-groups.md). Per-account JSON list of ids,
     # ["*"] admits every account. Off = no group is made or changed; groups already in an edit stay
@@ -2096,6 +2100,8 @@ class Settings(BaseSettings):
     scene_clips_user_ids: list[str] = []
     # The suggestion agent (OpenAI Responses, strict json_schema). A model outside
     # `agents/model_registry.py` is refused at call time, not here.
+    kria_recap_chat_enabled: bool = False
+    kria_recap_event_search_enabled: bool = False
     kria_suggester_model: str = "gpt-6.1-sol"
     # Per-run spend ceiling, and the credit sub-budget (0 = no spend allowed) for the
     # `suggestions` capability in ai_cost_control.py. A budget stop falls back to template cards.

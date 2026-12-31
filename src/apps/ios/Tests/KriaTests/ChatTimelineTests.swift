@@ -146,6 +146,59 @@ final class ChatTimelineTests: XCTestCase {
         XCTAssertEqual(ChatTimeline.serverOrder(entries).map(\.id), ["question", row(batch), "message", "reply", row(again), row(late)])
     }
 
+    /// KRI-1973: clips on both sides of a message that waited while they were sent again. The server lists the message
+    /// after all of them, so after a relaunch (no `sent` bubble) the later ones follow it, whatever became of them.
+    func testClipsChosenAfterAWaitingMessageStayBelowItOnceTheServerHasIt() {
+        let (before, after, failed) = (UUID(), UUID(), UUID())
+        func added(_ id: UUID, _ sequence: Int) -> ThreadEvent {
+            event(id: "media-\(sequence)", sequence: sequence, role: "user", type: "media_added", content: nil, clientEventID: "ios-attach-\(id.uuidString)")
+        }
+        func row(_ id: UUID) -> String { "upload-\(id.uuidString)" }
+        let added2 = [event(id: "question", sequence: 1, role: "assistant", type: "assistant_response", content: "What are we making?"),
+                      added(before, 2), added(after, 3)]
+        let sent = [event(id: "message", sequence: 4, role: "user", type: "user_message", content: "Cut the pauses", clientEventID: "turn-1"),
+                    event(id: "reply", sequence: 5, role: "assistant", type: "assistant_response", content: "Got it")]
+        let waiting = ChatPendingMessage(content: "Cut the pauses", clientEventID: "turn-1", afterSequence: 1, localOrder: 2)
+        func rows(_ events: [ThreadEvent], pending: [ChatPendingMessage] = [], sent: [ChatPendingMessage] = []) -> [String] {
+            ChatTimeline.build(
+                events: events, pending: pending, sent: sent, stage: nil,
+                uploads: [ChatPendingUpload(id: failed, afterSequence: 1, localOrder: 4, afterMessage: "turn-1")],
+                sentAgain: [before: ChatPendingUpload(id: before, afterSequence: 1, localOrder: 1),
+                            after: ChatPendingUpload(id: after, afterSequence: 1, localOrder: 3, afterMessage: "turn-1")],
+                photos: [ChatPhotoEntry(assetID: "photo", rowID: "photo-row", afterSequence: 1, localOrder: 5, afterMessage: "turn-1", orderKeys: [])]
+            ).map(\.id)
+        }
+        let bubble = waiting.transcriptMessage.id, below = [row(after), row(failed), "photo-row"]
+        XCTAssertEqual(rows(added2, pending: [waiting]), ["question", row(before), bubble] + below, "it waits")
+        XCTAssertEqual(rows(added2 + sent, sent: [waiting]), ["question", row(before), bubble] + below + ["reply"], "it went")
+        XCTAssertEqual(rows(added2 + sent), ["question", row(before), "message"] + below + ["reply"], "after a relaunch")
+        // The message was taken back: the clips stay where they were chosen.
+        XCTAssertEqual(rows(added2), ["question", row(before)] + below, "taken back")
+    }
+
+    /// KRI-1973, found in review. The places of two launches: the phone counts again after a relaunch, so clips of two
+    /// batches can have the same `localOrder`; and a message that waited behind a running turn joins just above the reply
+    /// that ended its wait.
+    func testClipsBelowAMessageKeepTheirBatchesAndStayAboveTheReply() {
+        let first = [UUID(), UUID(), UUID()], second = [UUID(), UUID()]
+        func row(_ id: UUID) -> String { "upload-\(id.uuidString)" }
+        // Fixed order whatever the ids: the second batch was chosen later (`afterSequence` 3) with the first one's numbers.
+        let uploads = first.enumerated().map { ChatPendingUpload(id: $1, afterSequence: 1, localOrder: 3 + $0, afterMessage: "turn-1") }
+            + second.enumerated().map { ChatPendingUpload(id: $1, afterSequence: 3, localOrder: 3 + $0, afterMessage: "turn-1") }
+        let queued: [String: JSONValue] = ["turn_id": .string("turn-b"), "turn_status": .string("queued"), "queued_behind_turn_id": .string("turn-a")]
+        let events = [
+            event(id: "question", sequence: 1, role: "assistant", type: "assistant_response", content: "What are we making?"),
+            event(id: "message", sequence: 4, role: "user", type: "user_message", content: "Cut the pauses", clientEventID: "turn-1", payload: queued),
+            event(id: "earlier", sequence: 5, role: "assistant", type: "assistant_response", content: "Done with that", payload: ["turn_id": .string("turn-a")]),
+            event(id: "reply", sequence: 6, role: "assistant", type: "assistant_response", content: "Got it", payload: ["turn_id": .string("turn-b")]),
+        ]
+        let clips = (first + second).map(row)
+        XCTAssertEqual(ChatTimeline.build(events: events, pending: [], stage: nil, uploads: uploads).map(\.id),
+                       ["question", "message"] + clips + ["earlier", "reply"])
+        XCTAssertEqual(ChatTimeline.build(events: events, pending: [], stage: nil, hidesWaitingMessages: true, uploads: uploads).map(\.id),
+                       ["question", "earlier", "message"] + clips + ["reply"])
+    }
+
     func testPendingUploadAnchorStaysBeforeLaterAssistantResponse() {
         let uploadID = UUID(uuidString: "00000000-0000-0000-0000-000000000022")!
         let entries = ChatTimeline.build(

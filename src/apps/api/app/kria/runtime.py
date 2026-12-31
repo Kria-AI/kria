@@ -229,6 +229,7 @@ def request_digest(body: SubmitTurnBody) -> str:
         | ({"moment_order"} if body.moment_order is None else set())
         # The order card's drag: additive the same way.
         | ({"clip_order_ops"} if body.clip_order_ops is None else set())
+        | ({"recap"} if body.recap is None else set())
         | ({"research_selection"} if body.research_selection is None else set())
     )
     encoded = json.dumps(
@@ -1618,6 +1619,8 @@ async def submit_turn(
     revision, which the client could not have known).
     """
 
+    if body.recap is not None and not settings.kria_recap_chat_enabled:
+        raise RuntimeFailure(404, "recap_unavailable", "Recap chat is unavailable", phase="accept")
     if (body.scope is not None or body.manual_edits is not None) and (
         not settings.live_plan_review_enabled
     ):
@@ -2085,6 +2088,11 @@ async def submit_turn(
             ),
             **outcome_payload,
             # Flag off: dropped silently, nothing stored (byte-identical to old clients).
+            **(
+                {"recap": body.recap.model_dump(mode="json", exclude_none=True)}
+                if body.recap
+                else {}
+            ),
             **({"camera_roll_story": _camera_roll_story} if _camera_roll_story else {}),
             **(
                 {"clip_selection": clip_selection.model_dump(mode="json")}

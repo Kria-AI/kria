@@ -8,8 +8,9 @@ Code: `app/services/fal_transport.py`, `app/services/generated_media_consent.py`
 `GET/POST /me/generated-media-consent` records which notice version the creator accepted
 (`users.generated_media_consent_version/_at`). An older stored version counts as not accepted.
 `require_generated_media_consent(user)` is the only way to get a `ConsentedCreator`, and every
-transport function takes one. Bump `GENERATED_MEDIA_CONSENT_VERSION` when the notice text changes
-and every creator is asked again.
+transport function takes one. The iPhone app asks once, on the onboarding page (`AIConsentView`), and
+records that yes here; older builds still show a separate sheet. The version names what may be sent and
+to whom: bump it, with the app's two versions, when that grows, and every creator is asked again.
 
 ## What the transport fixes in code
 

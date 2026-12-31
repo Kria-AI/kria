@@ -237,6 +237,20 @@ final class SplitScreenMediaParityTests: XCTestCase {
                 try await assertPixel(frames, time: time, x: 48, y: 80, expected: [255, 0, 0])
             }
             switch treatment {
+            case .yearReel:
+                XCTFail("This fixture has no saved montage for the year-reel presentation")
+            case .pairAbove:
+                XCTFail("This fixture has no saved montage for the pair-above presentation")
+            case .pairBelow:
+                XCTFail("This fixture has no saved montage for the pair-below presentation")
+            case .cardDeck:
+                XCTFail("This fixture has no saved montage for the card-deck presentation")
+            case .photoCascade:
+                XCTFail("This fixture has no saved montage for the photo-cascade presentation")
+            case .singlePrint:
+                XCTFail("This fixture has no saved montage for the single-print presentation")
+            case .photoGrid:
+                XCTFail("This fixture has no saved montage for the photo-grid presentation")
             case .postcards:
                 try await assertPixel(frames, time: 0.8, x: 3, y: 3, expected: [255, 255, 255])
             case .contactSheetReveal:

@@ -80,6 +80,9 @@ LANGUAGE_NEUTRAL: dict[str, str] = {
     "agents/text_designer.py::TextDesignerAgent": "label styling",
     "agents/tiktok_analyzer.py::TikTokAnalyzerAgent": "internal analysis fed to prompts",
     "agents/transcript.py::TranscriptAgent": "transcribes speech as spoken",
+    "agents/visual_check.py::VisualCheckAgent": "verdict and words for the video model",
+    "kria/recap_events.py::RecapEventSearch": "cited proper names and fixture times, no prose",
+    "kria/recap_chat.py::RecapAgent": "extracts actions and verbatim names, replies use say()",
     "services/story_idea_research.py::StoryResearchReviewAgent": "approval verdict on ideas",
     "services/story_idea_research.py::StorySourceReviewAgent": "approval verdict on ideas",
 }
