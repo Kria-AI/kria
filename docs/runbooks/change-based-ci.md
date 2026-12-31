@@ -981,20 +981,27 @@ diff cannot reach. `scripts/ci/nightly-coverage.py` checks, from job logs only
 (no artifacts), that each of those tests both was selected and finished
 (`Test Case ... passed|failed`) in a recent `ios.yml` regression run on `main`:
 the last 7 scheduled runs plus manual dispatches since the oldest of them, every
-attempt. A cancelled, timed-out or unreadable shard counts for nothing, even if
-its log shows passing tests; a failed shard's finished tests count as run and
-its failures are listed. It exits 0 when every moved test ran, 1 when any did
-not (or no run was found), 2 when the API failed.
+attempt. Only a shard that completed counts (its job finished green or red and
+no test step was cancelled): a cancelled, timed-out, still-running or
+unreadable shard counts for nothing, even if its partial log shows passing
+tests, and the tests seen only there are named. A completed shard's failures
+count as run and are listed on their own ("last result failed"). It exits 0
+when every moved test ran, 1 when any did not (or no run was found), 2 when the
+API failed.
 
 ```sh
 GITHUB_REPOSITORY=Kria-AI/kria python3 scripts/ci/nightly-coverage.py --runs 7 [--json out.json]
+# Release proof: one fresh scheduled run only (older nights and manual runs ignored)
+GITHUB_REPOSITORY=Kria-AI/kria python3 scripts/ci/nightly-coverage.py --sha <main commit>   # newest scheduled run there
+GITHUB_REPOSITORY=Kria-AI/kria python3 scripts/ci/nightly-coverage.py --run <scheduled run id>
 ```
 
-On 2026-12-31 it reported NOT COVERED: of 820 moved tests, 43 had not finished
-in the last 7 nightlies (19 new `ChatSafetyNetTests` cases, since every shard 1
-in the window was cancelled or failed; 24 UI tests in shards that were cancelled
-or stopped early), and 3 last failed. Until the nightly is green again, a
-moved test's last proof can be days old; the report names each one.
+On 2026-12-31 the rolling window reported NOT COVERED: of 823 moved tests, 55
+had not finished in a completed shard of the last 7 nightlies (19 new
+`ChatSafetyNetTests` cases, since no shard 1 in the window completed its unit
+step green and on time; 8 tests seen only in cancelled shards), and 4 last
+failed. Until the nightly is green again, a moved test's last proof can be days
+old; the report names each one.
 
 ## Verification and rollback
 
