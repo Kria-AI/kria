@@ -836,6 +836,9 @@ class Settings(BaseSettings):
     # once more, which fal charges again (`services/visual_checks.py`). Off = shown as fal made it.
     # The look is paid from AI_OPENAI_TRANSITION_IDEAS_BUDGET_USD; at 0 nobody looks.
     visual_checks_enabled: bool = True
+    # A picture of the change before its clip is made (`services/visual_previews.py`), about two
+    # cents each from the same budget. Off = the card shows the creator's own shot.
+    visual_previews_enabled: bool = True
     # KRI-1817: a generated moment is saved as a group of separately editable layers
     # (`services/effect_groups.py`, docs/pipelines/video-groups.md). Per-account JSON list of ids,
     # ["*"] admits every account. Off = no group is made or changed; groups already in an edit stay

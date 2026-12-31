@@ -51,8 +51,7 @@ struct VisualAskRow: View {
     // MARK: Before it is made
 
     @ViewBuilder private func offered(_ ask: VisualAsk) -> some View {
-        VisualStill(link: ask.stillURL)
-            .overlay(alignment: .topLeading) { VisualTag(text: String(localized: "Original")).padding(10) }
+        VisualCompare(previews: asks.previews, id: ask.id, known: ask.previewURL, still: ask.stillURL, orders: ask.changesHerClip)
             .frame(height: 286)
             .visualPicture()
         words(ask, [ask.line, VisualText.place(ask), String(localized: "Goes into your video when ready. Your original stays.")])
@@ -142,7 +141,7 @@ struct VisualAskRow: View {
             .accessibilityLabel(plays ? String(localized: "Close clip") : String(localized: "Play clip"))
             .accessibilityIdentifier("visual-ask-play")
         } else {
-            VisualStill(link: ask.stillURL)
+            VisualPreviewStill(previews: asks.previews, id: ask.id, known: ask.previewURL, still: ask.stillURL, orders: false)
                 .opacity(ask.isOnItsWay ? 0.6 : 1)
                 .frame(width: 72, height: 108)
                 .visualPicture(radius: 12)

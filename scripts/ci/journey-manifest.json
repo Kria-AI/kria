@@ -5102,7 +5102,7 @@
     {
       "id": "visual-asks-chat",
       "needs_native": false,
-      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/kria/test_visual_ideas_postgres.py tests/evals/test_visual_ideas_evals.py tests/kria/test_visual_checks_postgres.py tests/evals/test_visual_check_evals.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
+      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/kria/test_visual_ideas_postgres.py tests/evals/test_visual_ideas_evals.py tests/kria/test_visual_previews_postgres.py tests/kria/test_visual_checks_postgres.py tests/evals/test_visual_check_evals.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
       "paths": [
         "src/apps/api/app/agents/visual_ideas.py",
         "src/apps/api/app/agents/visual_check.py",
@@ -5121,6 +5121,11 @@
         "src/apps/api/prompts/edit_copilot_ops/visual_ask.txt",
         "src/apps/api/tests/kria/test_visual_asks_postgres.py",
         "src/apps/api/tests/services/test_fal_clip_edit_postgres.py",
+        "src/apps/api/app/services/visual_previews.py",
+        "src/apps/api/tests/kria/test_visual_previews_postgres.py",
+        "src/apps/ios/Kria/Core/VisualPreviews.swift",
+        "src/apps/ios/Kria/Features/VisualPreviewPictures.swift",
+        "src/apps/ios/Tests/KriaTests/VisualPreviewTests.swift",
         "src/apps/ios/Kria/Core/VisualAsk.swift",
         "src/apps/ios/Kria/Features/VisualAskCard.swift",
         "src/apps/ios/Kria/Features/VisualAskUITestFixture.swift",

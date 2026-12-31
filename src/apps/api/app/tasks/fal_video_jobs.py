@@ -24,6 +24,15 @@ def remake_visual_ask(operation_id: str) -> str:
     return visual_asks.remake(uuid.UUID(operation_id))
 
 
+# On `light` too: one frame and one paid picture, while the creator waits for it.
+@celery_app.task(name="tasks.draw_visual_preview", soft_time_limit=150, time_limit=180)
+def draw_visual_preview(owner_id: str, item_id: str, wanted_id: str, attempt: int) -> str:
+    from app.services import visual_previews  # noqa: PLC0415
+
+    ids = (uuid.UUID(owner_id), uuid.UUID(item_id), uuid.UUID(wanted_id))
+    return visual_previews.draw(*ids, attempt)
+
+
 # The encode needs the render worker.
 @celery_app.task(
     name="tasks.admit_fal_video_job",

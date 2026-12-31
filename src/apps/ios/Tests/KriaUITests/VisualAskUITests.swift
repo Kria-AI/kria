@@ -67,6 +67,7 @@ final class VisualAskUITests: XCTestCase {
         let title = element(app, "visual-idea-title")
         XCTAssertEqual(title.label, "The street in watercolour")
         XCTAssertFalse(make.label.contains("$"), "no price on the screen")
+        XCTAssertTrue(app.staticTexts["Preview"].waitForExistence(timeout: 20), "the drawn picture takes the place of her shot")
         shot(app, "visual-idea-chat")
         app.buttons["visual-idea-dismiss"].tap()
         wait(for: title, "label == %@", "Petals over the roofs")
@@ -104,7 +105,23 @@ final class VisualAskUITests: XCTestCase {
         // Kria found no good idea for this video: the chat says nothing of it.
         XCTAssertFalse(element(app, "visual-idea-title").exists)
         XCTAssertFalse(element(app, "visual-ideas-problem").exists)
+        // The change next to her own shot, and the handle between them.
+        let compare = element(app, "visual-compare")
+        wait(for: compare, "value CONTAINS %@", "50")
         shot(app, "visual-ask-offer")
+        compare.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: compare.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertFalse((compare.value as? String ?? "").contains("50"), "the handle moved")
+        shot(app, "visual-ask-offer-dragged")
+        XCTAssertFalse(app.buttons["drawer-new-chat"].isHittable, "the drag did not open the projects")
+        // Beside the handle the picture scrolls the chat like everything else.
+        let top = compare.frame.minY
+        compare.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: compare.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
+        XCTAssertGreaterThan(compare.frame.minY, top + 40, "the chat scrolled")
+        // Back to the end, or the button is behind the message box.
+        app.swipeUp()
+        reveal(make, in: app)
         make.tap()
         XCTAssertTrue(element(app, "visual-ask-problem").waitForExistence(timeout: 10))
         wait(for: make, "enabled == true")
@@ -121,8 +138,10 @@ final class VisualAskUITests: XCTestCase {
     }
 
     func testP10TheLargestGermanTextKeepsEveryActionOnTheCard() {
-        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK_REQUEST": "Lass es in dieser Aufnahme schneien und mach das Licht der Straßenlaternen wärmer"],
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK_REQUEST": "Lass es in dieser Aufnahme schneien und mach das Licht der Straßenlaternen wärmer",
+                                    "KRIA_CHAT_VISUAL_IDEAS": "none"],
                                    language: "de", largestText: true)
+        wait(for: element(app, "visual-compare"), "value CONTAINS %@", "50")
         shot(app, "visual-ask-offer-de-largest")
         make.tap()
         let remove = app.buttons["visual-ask-remove"]
