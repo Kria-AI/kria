@@ -1691,6 +1691,10 @@
       "source": "default",
       "value": true
     },
+    "song_range_from_message_enabled": {
+      "source": "default",
+      "value": true
+    },
     "sound_effects_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
       "value": true

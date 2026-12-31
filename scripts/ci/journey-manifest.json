@@ -584,7 +584,7 @@
     {
       "id": "kri-561-song-order",
       "needs_native": true,
-      "api_tests": "tests/pipeline/test_song_captions.py tests/kria/test_song_captions_policy.py tests/pipeline/test_lipsync_montage.py",
+      "api_tests": "tests/pipeline/test_song_captions.py tests/kria/test_song_captions_policy.py tests/pipeline/test_lipsync_montage.py tests/kria/test_kri1979_typed_song_part.py",
       "xctests": [
         "KriaTests/SongOrderTests/testSubmissionListsPlacedTakesByTimeThenTheTrayInCaptureOrderAndEveryTakeOnce",
         "KriaTests/SongOrderTests/testOldServerPayloadWithNoNewFieldsStillParsesAndGivesATimelineWithDefaults",

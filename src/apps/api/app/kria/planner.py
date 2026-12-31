@@ -369,12 +369,16 @@ from app.services.song_order import (
     thread_keeps_lipsync,
 )
 from app.services.song_range import (
+    SongRange,
     build_song_range_question,
     fold_song_range_events,
+    range_fits_takes,
     restrict_alignment_to_range,
     should_ask_song_range,
     song_range_of,
     song_range_question_text,
+    typed_song_range,
+    typed_song_range_notice,
 )
 from app.services.source_replacement import source_replacement_supersedes
 from app.services.spoken_quotes import (
@@ -1195,6 +1199,9 @@ class PlannedKriaTurn:
     # Server compiler evidence, never model-authored: exact text removed because
     # the selected renderer cannot draw that field. Runtime binds the same omission.
     policy_omitted_texts: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # KRI-1979: the part of the song the creator typed, and the song it was read against. The
+    # draft's own transaction stores it on the item, where the render worker reads it.
+    typed_song_part: tuple[SongRange, int | None] | None = None
     creative_copy_resolution: dict | None = None
     # KRI-1934: what the title is since she changed it by hand, and the words that replaced
     # (`hand_title.HandTitle.record`), on the draft event of a remake. Never a wording decision.
@@ -1866,6 +1873,9 @@ class _SongGateResult:
     strategy: Any | None = None
     # KRI-709: `plan` is the alignment-still-running reply, which the runtime may re-run.
     pending: bool = False
+    # KRI-1979: the part of the song the creator typed, used here and stored with the draft.
+    typed_range: SongRange | None = None
+    song_generation: int | None = None
 
 
 _SONG_PENDING_REPLY = (
@@ -2036,6 +2046,30 @@ async def _song_order_gate(
     manifest: Any,
     strategy: Any,
 ) -> _SongGateResult:
+    """`_place_song_takes`, with the part of the song it read from the creator's message."""
+    typed: list[tuple[SongRange, int | None]] = []
+    result = await _place_song_takes(
+        db,
+        thread_id=thread_id,
+        item_id=item_id,
+        manifest=manifest,
+        strategy=strategy,
+        typed=typed,
+    )
+    if not typed or result.plan is not None:
+        return result
+    return replace(result, typed_range=typed[0][0], song_generation=typed[0][1])
+
+
+async def _place_song_takes(
+    db: AsyncSession,
+    *,
+    thread_id: uuid.UUID,
+    item_id: uuid.UUID,
+    manifest: Any,
+    strategy: Any,
+    typed: list[tuple[SongRange, int | None]],
+) -> _SongGateResult:
     """Hold a lip-sync song strategy until every take has a trustworthy song position.
 
     1. alignment missing/stale/incomplete -> bounded wait
@@ -2134,12 +2168,25 @@ async def _song_order_gate(
         # No lyric lines to anchor on and nothing matched any take: no question
         # could place a take by the song.
         return _SongGateResult(strategy=kept_strategy)
-    if (
+    unsure_where = (
         song_range is None
-        and not answered
         and settings.song_filming_range_enabled
-        and song_generation not in fold_song_range_events(events).asked_generations
         and should_ask_song_range(alignment, take_ids)
+    )
+    named = (
+        typed_song_range(events, song_duration_s)
+        if unsure_where and settings.song_range_from_message_enabled
+        else None
+    )
+    inside = restrict_alignment_to_range(alignment, named, durations=durations)
+    if named is not None and range_fits_takes(alignment, inside, take_ids):
+        # KRI-1979: the creator's own message already named the part, and the clips fit there.
+        alignment = inside
+        typed.append((named, song_generation))
+    elif (
+        unsure_where
+        and not answered
+        and song_generation not in fold_song_range_events(events).asked_generations
     ):
         # KRI-588/650: the song repeats its verses and a clip fits more than one repeat, or
         # several clips could not be placed with confidence. The creator knows which part of
@@ -6378,6 +6425,7 @@ async def _plan_creator_action(
                 break
     policy_notices: tuple[str, ...] = ()
     policy_omitted_texts: dict[str, tuple[str, ...]] = {}
+    typed_song_part: tuple[SongRange, int | None] | None = None
     server_song_takes: list[dict[str, Any]] | None = None
     server_song_captions: str | None = None
     if isinstance(action, ProposeStrategy) and action.strategy.pinned_texts:
@@ -6738,6 +6786,13 @@ async def _plan_creator_action(
                     "strategy": kept.strategy,
                     "summary": " ".join([action.summary.strip(), *extra]).strip(),
                 }
+            )
+        if gate.typed_range is not None:
+            typed_song_part = (gate.typed_range, gate.song_generation)
+            notice = typed_song_range_notice(gate.typed_range)
+            policy_notices = (*policy_notices, notice)
+            action = action.model_copy(
+                update={"summary": " ".join([action.summary.strip(), notice]).strip()[:1000]}
             )
         if gate.resolved_takes is not None:
             server_song_takes = gate.resolved_takes
@@ -7169,6 +7224,7 @@ async def _plan_creator_action(
             context_hash=manifest.context_hash,
             policy_notices=policy_notices,
             policy_omitted_texts=policy_omitted_texts,
+            typed_song_part=typed_song_part,
         )
     if isinstance(action, AskUser) and asks_for_missing_media(action.reason_code):
         # Leverkusen M2: "I couldn't find the shot ..., upload it?" is never said before the
@@ -7217,6 +7273,7 @@ async def _plan_creator_action(
         context_hash=manifest.context_hash,
         policy_notices=policy_notices,
         policy_omitted_texts=policy_omitted_texts,
+        typed_song_part=typed_song_part,
     )
 
 

@@ -2429,6 +2429,19 @@ def _head_still_offered(db: Any, draft_id: uuid.UUID) -> bool:
     return status is None or status in {"pending", "approved", "consumed"}
 
 
+def _store_typed_song_part(thread: CreationThread, item: PlanItem, planned: Any) -> None:
+    """KRI-1979: the part of the song this draft was matched to becomes the item's range, as the
+    card's answer does, so the render worker matches the clips the same way. Only for the song it
+    was read against, and never over a range the creator set meanwhile."""
+    from app.services.song_range import apply_song_range, song_range_of  # noqa: PLC0415
+
+    if planned.typed_song_part is None:
+        return
+    part, generation = planned.typed_song_part
+    if item.song_gcs_path and item.song_generation == generation and song_range_of(item) is None:
+        apply_song_range(thread, item, (part.start_s, part.end_s))
+
+
 def _automatic_omission_reason(
     req: BriefRequirement, strategy: Mapping[str, Any], research: Any = None
 ) -> str | None:
@@ -2746,6 +2759,7 @@ def _complete_draft_turn(
             return _Completion(committed=False, requeue_turn_id=str(turn.id))
         # The language the model read this message in, stored with the turn it completes.
         remember_reply_language(thread, planned.conversation_language)
+        _store_typed_song_part(thread, item, planned)
 
         if planned.media_snapshot is not None:
             from app.kria.brief_binding import media_identity, snapshot_media  # noqa: PLC0415
