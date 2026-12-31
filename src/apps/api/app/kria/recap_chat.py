@@ -148,12 +148,27 @@ def checked_plan(message: str, context: dict, answer: RecapInstructions) -> dict
 async def plan_recap(snapshot: dict, message: str, *, turn_id: str) -> PlannedKriaTurn:
     from app.kria.planner import PlannedKriaTurn  # noqa: PLC0415
 
-    context = snapshot["recap"]
+    context = dict(snapshot["recap"])
+    timeline = context.pop("timeline", None)
     data = RecapInput(message=message, year=context["year"], editing=bool(context.get("draft")))
     plan = None
     try:
         if not settings.kria_recap_chat_enabled:
             raise ValueError("Recap unavailable")
+        if timeline:
+            from app.kria.recap_editor import edit_cut
+
+            edit = await edit_cut(
+                context,
+                timeline,
+                message,
+                thread_id=snapshot["thread_id"],
+                turn_id=turn_id,
+                creator_id=snapshot["creator_id"],
+                turns=snapshot.get("recap_history", []),
+            )
+            if edit is not None:
+                return PlannedKriaTurn(plan=edit, manifest_hash=None, context_hash=None)
         output = await asyncio.to_thread(
             RecapAgent(default_client()).run,
             data,

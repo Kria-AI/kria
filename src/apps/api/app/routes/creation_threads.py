@@ -507,6 +507,7 @@ class CreationCapabilitiesOut(BaseModel):
     # CA-5: a research preview may carry `selection_id` and per-fact `fact_id`, and the app may
     # send `research_selection` on a turn. Only builds at `research_selection_min_client_protocol`
     # get the ids. False = KRIA_RESEARCH_SELECTION_ENABLED is off or the kill switch (999) is on.
+    recap_editor: bool = False
     recap_chat: bool = False
     research_selections: bool = False
     overlay_sets: bool = False
@@ -4705,6 +4706,12 @@ async def capabilities(
         "clip_order_cards": bool(
             settings.kria_clip_order_ledger_enabled
             and settings.clip_order_card_min_client_protocol < 999
+        ),
+        "recap_editor": bool(
+            settings.kria_recap_chat_enabled
+            and native_client
+            and settings.kria_runtime_v2_enabled
+            and settings.kria_runtime_v2_phone_for(user.id)
         ),
         "recap_chat": bool(
             settings.kria_recap_chat_enabled
