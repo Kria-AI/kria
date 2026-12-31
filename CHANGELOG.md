@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.23.0] - 2026-12-31
+
+### Changed
+- ci(ios): skip three more slow render proofs on unrelated PRs (#3007) <!-- release-pr: 3007 -->
+
 ## [0.93.22.0] - 2026-12-31
 
 ### Changed
