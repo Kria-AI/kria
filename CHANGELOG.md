@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.27.0] - 2026-12-31
+
+### Fixed
+- fix(kria): a Talking video made from every clip is never "can't do this" (KRI-1969) (#3008) <!-- release-pr: 3008 -->
+
 ## [0.93.26.0] - 2026-12-31
 
 ### Changed
