@@ -1,5 +1,5 @@
 """The picture of a change before its clip is made, through the routes the phone calls. The numbers
-are rows W1 to W11 of docs/pipelines/visual-asks.md, written before the code. The models are fake;
+are rows W1 to W12 of docs/pipelines/visual-asks.md, written before the code. The models are fake;
 the frames, the ledger, the order and the stored files are real.
 """
 
@@ -7,6 +7,7 @@ the frames, the ledger, the order and the stored files are real.
 from __future__ import annotations
 
 import io
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -14,10 +15,11 @@ from typing import Any
 import numpy as np
 import pytest
 from PIL import Image
+from sqlalchemy import text
 
 from app.config import settings
 from app.database import sync_session
-from app.models import CreationThread
+from app.models import CreationThread, User
 from app.services import visual_asks, visual_previews
 from app.services.generated_asset_contracts import GeneratedAsset
 from app.services.generated_media_transport import OpenAIGeneratedTransport, ProviderRejected
@@ -172,6 +174,58 @@ def test_w2_a_message_that_comes_twice_at_once_pays_once(world, chat, monkeypatc
     assert ok(preview(world, ask_id))["state"] == "ready"
 
 
+def charges(wanted_id: str) -> list[str]:
+    with sync_session() as db:
+        found = text("SELECT status FROM ai_cost_reservations WHERE idempotency_key LIKE :key")
+        return list(db.execute(found, {"key": f"visual_preview:{wanted_id}%"}).scalars())
+
+
+@pytest.mark.parametrize("ends", ["ready", "late", "silent"])
+def test_w2_a_second_try_never_pays_while_the_first_is_at_the_model(world, chat, monkeypatch, ends):
+    [ask_id] = asked(world, chat, SNOW)
+    ok(preview(world, ask_id))
+    [first] = world.orders
+    world.orders.clear()
+    started, released, told = threading.Event(), threading.Event(), []
+    edit = world.artist.edit
+
+    def slow(*call_: Any) -> GeneratedAsset:
+        started.set()
+        assert released.wait(60)
+        return edit(*call_)
+
+    monkeypatch.setattr(OpenAIGeneratedTransport, "edit", slow)
+    worker = threading.Thread(target=lambda: told.append(visual_previews.draw(*first)))
+    worker.start()
+    try:
+        assert started.wait(60)
+        aged(world, ask_id, 4)
+        assert ok(preview(world, ask_id))["state"] == "drawing"
+        assert [order[-1] for order in world.orders] == [2]
+        assert draw(world) == ["skipped"]
+        if ends == "late":  # the card has stopped waiting
+            aged(world, ask_id, 4)
+            assert ok(preview(world, ask_id))["state"] == "none"
+        if ends == "silent":
+            world.artist.fails = TimeoutError()
+    finally:
+        released.set()
+        worker.join(60)
+    assert len(world.artist.calls) == 1
+    row = state(world)[visual_previews.STATE_KEY][ask_id]
+    if ends == "silent":
+        assert (told, charges(ask_id)) == (["none"], ["unknown"])
+        assert (row["state"], row["attempt"]) == ("drawing", 2), "the newer try is not ended"
+        aged(world, ask_id, 4)
+        assert ok(preview(world, ask_id))["state"] == "none"
+        return
+    assert (told, charges(ask_id)) == (["ready"], ["settled"])
+    link = ok(preview(world, ask_id))["preview_url"]
+    assert link and link.endswith(row["path"])
+    assert ok(preview(world, ask_id))["preview_url"] == link
+    assert world.orders == []
+
+
 def test_w3_the_clip_follows_the_preview_she_saw(world, chat):
     [ask_id] = asked(world, chat, SNOW)
     seen(world, ask_id)
@@ -301,6 +355,18 @@ def test_w6_a_lost_message_is_sent_once_more_and_then_nobody_waits(world, chat):
     assert (world.orders, world.artist.calls) == ([], [])
 
 
+def test_w6_a_try_that_never_reached_the_model_is_made_good_by_the_next(world, chat):
+    [ask_id] = asked(world, chat, SNOW)
+    ok(preview(world, ask_id))
+    [lost] = world.orders
+    world.orders.clear()
+    aged(world, ask_id, 4)
+    ok(preview(world, ask_id))
+    assert draw(world) == ["ready"]
+    assert visual_previews.draw(*lost) == "skipped"
+    assert (len(world.artist.calls), charges(ask_id)) == (1, ["settled"])
+
+
 @pytest.mark.parametrize("when", ["before", "after"])
 def test_w7_a_shot_that_changed_is_not_drawn(world, chat, monkeypatch, when):
     [ask_id] = asked(world, chat, SNOW)
@@ -354,3 +420,42 @@ def test_w10_it_is_hers_alone(world, chat):
     )
     assert chat_.status_code == 200 and "-preview.jpg" not in chat_.text
     assert visual_previews.STATE_KEY not in chat_.text
+
+
+def agree(world: Any, version: str | None) -> str | None:
+    with sync_session() as db:
+        user = db.get(User, world.edit.user_id)
+        before, user.generated_media_consent_version = user.generated_media_consent_version, version
+        db.commit()
+    return before
+
+
+@pytest.mark.parametrize("when", ["before", "ordered", "reading"])
+def test_w12_nothing_goes_to_the_model_without_her_yes(world, chat, monkeypatch, when):
+    [ask_id] = asked(world, chat, SNOW)
+    yes = None
+    if when == "before":
+        yes = agree(world, None)
+        answer = preview(world, ask_id)
+        assert answer.status_code == 403
+        assert answer.json()["detail"]["code"] == "generated_media_consent_required"
+        assert world.orders == []
+    else:
+        ok(preview(world, ask_id))
+        original = visual_previews.visual_stills.original
+        if when == "ordered":
+            yes = agree(world, None)
+        else:
+
+            def read(*args: Any) -> Any:
+                nonlocal yes
+                yes = agree(world, None)
+                return original(*args)
+
+            monkeypatch.setattr(visual_previews.visual_stills, "original", read)
+        assert draw(world) == ["none"]
+        monkeypatch.setattr(visual_previews.visual_stills, "original", original)
+    assert (world.artist.calls, charges(ask_id)) == ([], [])
+    assert yes
+    agree(world, yes)
+    seen(world, ask_id)

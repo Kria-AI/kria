@@ -5,7 +5,7 @@ which share their id. The first call starts it, a worker draws it with `draw`, a
 it. What it was drawn from, and why there is none, stays in ``thread.state["visual_previews"]``.
 `visual_asks.make` sends it along with the footage when the creator saw it.
 
-It is paid from the budget of the ideas. The failure list is rows W1 to W11 of
+It is paid from the budget of the ideas. The failure list is rows W1 to W12 of
 docs/pipelines/visual-asks.md.
 """
 
@@ -31,7 +31,7 @@ from app.agents._runtime import (
 from app.agents.model_registry import IMAGE_MODEL
 from app.config import settings
 from app.database import sync_session
-from app.models import CreationThread
+from app.models import CreationThread, User
 from app.services import transitions, visual_stills
 from app.services.ai_cost_control import (
     PaidCallRequest,
@@ -43,6 +43,10 @@ from app.services.ai_cost_control import (
 )
 from app.services.frame_inputs import FrameInput, store_frame
 from app.services.generated_asset_contracts import ImageRequest
+from app.services.generated_media_consent import (
+    has_accepted_current_notice,
+    require_generated_media_consent,
+)
 from app.services.generated_media_transport import (
     GENERATED_PRICE_VERSION,
     OpenAIGeneratedTransport,
@@ -156,6 +160,7 @@ def want(
         return _view(edit.thread, name)
     if _place(db, edit, wanted) is None or visual_asks._takes(db, owner_id, item_id, wanted_id):
         return _view(edit.thread, name)
+    require_generated_media_consent(db.get_one(User, owner_id, populate_existing=True))
     thread = _locked(db, edit.thread.id)
     rows, row = _kept(thread), _kept(thread).get(name)
     here = sum(other.get("item_id") == str(item_id) for other in rows.values())
@@ -197,8 +202,8 @@ def enqueue(owner_id: uuid.UUID, item_id: uuid.UUID, wanted_id: uuid.UUID, attem
 
 
 def draw(owner_id: uuid.UUID, item_id: uuid.UUID, wanted_id: uuid.UUID, attempt: int) -> str:
-    """Draws and keeps the ordered picture. A message that comes twice finds the call in the ledger
-    and pays nothing (row W2)."""
+    """Draws and keeps the ordered picture. A second message or a second try finds the call in the
+    ledger and pays nothing, and the picture of the one that paid is kept (row W2)."""
     from app.services import visual_asks  # noqa: PLC0415
 
     name = str(wanted_id)
@@ -218,14 +223,17 @@ def draw(owner_id: uuid.UUID, item_id: uuid.UUID, wanted_id: uuid.UUID, attempt:
             file = transitions._file(db, edit.item, plan, place.media_id)
         db.rollback()  # reading footage and the model hold no connection
     found: dict[str, Any] | None = None
+    agreed = True
     if file is not None and enabled() and visual_asks.enabled_for(owner_id):
         ctx = RunContext(creator_id=str(owner_id), plan_item_id=str(item_id), job_id=str(job_id))
         try:
             still = visual_stills.original(place, file, min(_PICTURE[place.canvas]))
-            answer = _paid(still, place.canvas, wanted["prompt"], f"{name}:{attempt}", ctx)
-            found = _stored(owner_id, item_id, name, answer, place.canvas)
+            agreed = _agreed(owner_id)  # right before it is sent: reading footage takes seconds
+            if agreed:
+                answer = _paid(still, place.canvas, wanted["prompt"], name, ctx)
+                found = _stored(owner_id, item_id, name, answer, place.canvas)
         except ProviderOutcomeUnknownError:
-            return "skipped"  # the same message, earlier: its picture is on the way
+            return "skipped"  # another message or try has paid: its picture is on the way
         except Exception as exc:  # noqa: BLE001 - a card without a preview still works
             log.warning("visual_preview.not_drawn", wanted_id=name, error=type(exc).__name__)
     with sync_session() as db:
@@ -234,13 +242,28 @@ def draw(owner_id: uuid.UUID, item_id: uuid.UUID, wanted_id: uuid.UUID, attempt:
         if row is None or row["state"] == "ready":
             db.rollback()
             return "gone" if row is None else "skipped"
-        _keep(thread, name, {**row, "state": "ready" if found else "failed", **(found or {})})
+        if found:  # the only one there will be, also when the card has stopped waiting for it
+            _keep(thread, name, {**row, "state": "ready", **found})
+        elif (row["state"], row["attempt"]) != ("drawing", attempt):  # a newer try goes on
+            db.rollback()
+        elif agreed:
+            _keep(thread, name, {**row, "state": "failed"})
+        else:  # it can be ordered once she agrees (row W12)
+            rows = {key: kept for key, kept in _kept(thread).items() if key != name}
+            thread.state = {**thread.state, STATE_KEY: rows}
         db.commit()
     return "ready" if found else "none"
 
 
+def _agreed(owner_id: uuid.UUID) -> bool:
+    with sync_session() as db:
+        user = db.get(User, owner_id)
+        return user is not None and has_accepted_current_notice(user)
+
+
 def _paid(still: Image.Image, canvas: str, change: str, name: str, ctx: RunContext) -> bytes:
-    """One paid picture, as PNG. Never tried again here."""
+    """One paid picture, as PNG. ``name`` is the idea's and says nothing of the try, so the ledger
+    lets one call through for it."""
     width, height = _SHEET[canvas]
     sheet = Image.new("RGB", (width, height), _MARGIN)
     shown = still.resize(_PICTURE[canvas], Image.LANCZOS)

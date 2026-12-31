@@ -148,16 +148,17 @@ Ideas and asks answer `preview_url` too. `make {estimate_usd, with_preview}` sen
 | # | Failure | Required outcome | Test |
 | --- | --- | --- | --- |
 | W1 | The preview holds up the clip, or a card without one is broken | `make` works at any time, and the card shows her shot | `test_w1_*` |
-| W2 | Two calls, two phones or a message that comes twice pay twice | One picture for an idea | `test_w2_*` |
+| W2 | Two calls, two phones, a message that comes twice, or a second try while the first is still at the model pay twice | One paid call for an idea, whatever the try: its key in the ledger has no number. The picture of a late first try is kept, and its failure never ends a newer try | `test_w2_*` |
 | W3 | The clip is not the one she saw, or an older app gets a picture it never showed | The picture is sent only with `with_preview`, also when the clip is made once more | `test_w3_*` |
 | W4 | It shows another moment, another crop, or the margins that were sent | The still's own frame in the video's crop, without the margins, in both shapes | `test_w4_*` |
 | W5 | The model refuses, the money is used up or the switch is off, and the card waits or asks again | `none`. Nothing is asked twice | `test_w5_*` |
-| W6 | The message is lost, and the card waits for ever | After 3 minutes it is sent once more, then `none` | `test_w6_*` |
+| W6 | The message is lost before the model was asked, and the card waits for ever | After 3 minutes it is sent once more, then `none` | `test_w6_*` |
 | W7 | The shot changed or is gone since | Nothing is drawn or paid | `test_w7_*` |
 | W8 | Picking the idea draws it again | The ask has the idea's picture | `test_w8_*` |
 | W9 | One video uses up the month | At most 20 for a video | `test_w9_*` |
 | W10 | Another creator asks, or the chat's public state shows the files | Refused, and hidden | `test_w10_*` |
 | W11 | The look at the finished clip judges words about a picture it does not see | It reads her words without them | `test_w11_*` |
+| W12 | Her photo goes to the model without her yes, or after she took it back | Asked for when it is ordered and again right before the model. Nothing is sent, and it can be ordered once she agrees | `test_w12_*` |
 
 ### On the iPhone
 
