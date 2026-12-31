@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.20.0] - 2026-12-31
+
+### Changed
+- fix(ios): Play starts on the picture on screen, never on the video's first second (KRI-1939) (#2985) <!-- release-pr: 2985 -->
+
 ## [0.93.19.0] - 2026-12-31
 
 ### Changed
