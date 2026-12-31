@@ -555,6 +555,8 @@ def swift_name_pattern(test):
 HAND_NAMED_SWIFT_TESTS = (
     "scripts/ci/journey-gate.py",
     "scripts/ios/render_evidence.py",
+    # The slow unit proofs a PR may skip, by Class/method (render_evidence.py).
+    "scripts/ios/unit-test-measured-durations.json",
 )
 
 

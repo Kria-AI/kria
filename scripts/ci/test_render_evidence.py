@@ -166,6 +166,20 @@ class SlowProofSelectionTests(unittest.TestCase):
             # A gone case is never passed to -skip-testing.
             self.assertEqual(render_evidence.skip_args(set(), "", tree.measured, tree.root), [])
 
+    def test_u8_a_renamed_slow_case_is_followed_and_a_gone_one_is_checked(self):
+        # The list moved from render_evidence.py (which sync already rewrote) to
+        # its JSON file: a rename must still be followed into it, and a case
+        # nobody renamed must still fail the registry check before CI does.
+        spec = importlib.util.spec_from_file_location("ui_tests_u8", ROOT / "scripts/ios/ui_tests.py")
+        ui_tests = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ui_tests)
+        followers = {p.relative_to(ROOT).as_posix() for p in ui_tests.swift_followers(ROOT)}
+        self.assertIn("scripts/ios/unit-test-measured-durations.json", followers)
+        self.assertIn("scripts/ios/render_evidence.py", followers)
+        makefile = (ROOT / "Makefile").read_text()
+        target = makefile.split("\ncheck-test-registries:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("scripts/ios/render_evidence.py check", target)
+
     def test_u9_anything_but_a_readable_pull_request_diff_runs_all(self):
         for event in ("push", "schedule", "workflow_dispatch", None):
             self.assertEqual(ci.slow_proof_selection(event, "a", "b")[0], "all")
