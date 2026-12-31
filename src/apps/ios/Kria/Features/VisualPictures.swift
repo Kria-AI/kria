@@ -78,6 +78,7 @@ struct VisualTag: View {
         .foregroundStyle(color)
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(KriaColor.paper, in: Capsule())
+        .accessibilityElement(children: .combine)
     }
 }
 

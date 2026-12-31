@@ -98,6 +98,11 @@ struct VisualShotPanel: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("visual-shot-line")
+            // Right under the idea: at the end of the panel the tool bar would cover it.
+            Button("Make clip") { make(idea) }
+                .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: suggestions.picking != nil))
+                .disabled(suggestions.picking != nil || suggestions.isLooking(place))
+                .accessibilityIdentifier("visual-shot-make")
         }
         if suggestions.isLooking(place) {
             VisualWorkLine(text: String(localized: "Looking for ideas for this shot…")).accessibilityIdentifier("visual-shot-looking")
@@ -113,15 +118,10 @@ struct VisualShotPanel: View {
                 .buttonStyle(.kriaTertiary)
                 .disabled(suggestions.picking != nil)
                 .accessibilityIdentifier("visual-shot-more")
+                .padding(.leading, -12)
         }
         CreatorWishField(wish: $wish, id: "visual-shot-wish", isBusy: suggestions.isLooking(place) || suggestions.picking != nil,
                          placeholder: String(localized: "Or say what you want to see"), send: useWish)
-        if let idea {
-            Button("Make clip") { make(idea) }
-                .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: suggestions.picking != nil))
-                .disabled(suggestions.picking != nil || suggestions.isLooking(place))
-                .accessibilityIdentifier("visual-shot-make")
-        }
     }
 
     private var retry: some View {
@@ -147,14 +147,14 @@ struct VisualShotPanel: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 12) {
                 Button { if let placed { show(placed.id) { asks.remove(placed.id) } } } label: {
-                    VisualTile(title: String(localized: "Original"), link: versions.first?.stillURL, width: 70, height: 100, radius: 12, isSelected: placed == nil)
+                    VisualTile(title: String(localized: "Original"), link: versions.first?.stillURL, width: 88, height: 112, radius: 12, isSelected: placed == nil)
                 }
                 .buttonStyle(KriaControlPressStyle())
                 .accessibilityAddTraits(placed == nil ? .isSelected : [])
                 .accessibilityIdentifier("visual-version-original")
                 ForEach(versions) { version in
                     Button { tap(version) } label: {
-                        VisualTile(title: version.request, link: version.posterURL ?? version.stillURL, width: 70, height: 100, radius: 12,
+                        VisualTile(title: version.request, link: version.posterURL ?? version.stillURL, width: 88, height: 112, radius: 12,
                                    isSelected: version.id == placed?.id, isBusy: version.isOnItsWay || asks.step(version.id) != nil)
                     }
                     .buttonStyle(KriaControlPressStyle())
@@ -162,7 +162,7 @@ struct VisualShotPanel: View {
                     .accessibilityIdentifier("visual-version")
                 }
                 Button { makesNew = true } label: {
-                    VisualTile(title: String(localized: "Make new"), symbol: "plus", width: 70, height: 100, radius: 12)
+                    VisualTile(title: String(localized: "Make new"), symbol: "plus", width: 88, height: 112, radius: 12)
                 }
                 .buttonStyle(KriaControlPressStyle())
                 .accessibilityIdentifier("visual-version-new")
@@ -229,6 +229,10 @@ struct VisualTile: View {
     let radius: CGFloat
     var isSelected = false
     var isBusy = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Large text needs room for a whole word.
+    private var fullWidth: CGFloat { typeSize.isAccessibilitySize ? max(width * 2, 220) : width }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -239,7 +243,7 @@ struct VisualTile: View {
             }
             .opacity(isBusy ? 0.5 : 1)
             .overlay { if isBusy { KriaActivity(size: 18) } }
-            .frame(width: width, height: height)
+            .frame(width: fullWidth, height: height)
             .visualPicture(radius: radius)
             .overlay {
                 if isSelected { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(KriaColor.sky, lineWidth: 3) }
@@ -249,7 +253,7 @@ struct VisualTile: View {
                 if let note { Text(note).kriaType(.caption).foregroundStyle(KriaColor.mutedInk) }
             }
             .multilineTextAlignment(.leading)
-            .frame(width: width, alignment: .leading)
+            .frame(width: fullWidth, alignment: .leading)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)

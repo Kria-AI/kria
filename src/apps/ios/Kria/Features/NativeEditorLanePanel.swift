@@ -117,7 +117,9 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
                             .accessibilityLabel(backLabel)
                             .accessibilityIdentifier("native-editor-visuals-back")
                         }
+                        // Two lines at most: a long heading gets smaller at the largest text sizes instead of breaking its words.
                         Text(heading ?? title).font(KriaFont.body(connected ? 18 : 15).weight(.semibold))
+                            .lineLimit(2).minimumScaleFactor(0.5)
                         Spacer()
                         if let onAdd {
                             Button(action: onAdd) {

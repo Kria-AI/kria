@@ -21,16 +21,22 @@ final class VisualShotUITests: XCTestCase {
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<6 where !element.isHittable { app.swipeUp() }
+        // Inside the panel: a swipe that starts on its header, or on the preview, does not scroll it.
+        let panel = app.scrollViews.matching(NSPredicate(format: "identifier IN %@", ["native-editor-shot-scroll", "native-editor-visuals-scroll"])).firstMatch
+        for _ in 0..<12 where !element.isHittable {
+            let from = panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            from.press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
+        }
         XCTAssertTrue(element.isHittable, "\(element) can be reached")
     }
 
     private func openEditor(language: String? = nil, largestText: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-editor-montage-layout"]
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-montage-layout"]
         if let language { app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", "\(language)_\(language.uppercased())"] }
-        if largestText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment = ["KRIA_EDITOR_VISUAL_IDEAS": "1", "UI_TEST_REDUCE_MOTION": "1"]
+        // The editor's screen tests set the text size here; the system setting does not reach them.
+        if largestText { app.launchEnvironment["UI_TEST_DYNAMIC_TYPE_SIZE"] = "accessibility5" }
         app.launch()
         return app
     }
@@ -72,10 +78,13 @@ final class VisualShotUITests: XCTestCase {
         let idea = app.buttons["visuals-idea"].firstMatch
         XCTAssertTrue(idea.waitForExistence(timeout: 10))
         reveal(idea, in: app)
+        shot(app, "visuals-suggested-de-largest")
         idea.tap()
         let make = app.buttons["visual-shot-make"]
         XCTAssertTrue(make.waitForExistence(timeout: 10))
+        shot(app, "visual-shot-open-de-largest")
         reveal(make, in: app)
+        XCTAssertTrue(app.frame.contains(make.frame), "the button is not cut off")
         shot(app, "visual-shot-ideas-de-largest")
     }
 }

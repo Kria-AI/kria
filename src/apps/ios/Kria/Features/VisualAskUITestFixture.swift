@@ -51,9 +51,9 @@ enum VisualAskUITestFixture {
         let state = ask["state"] as? String ?? "offered"
         let isMade = ["ready", "placed", "removed"].contains(state)
         return ["ask_id": askID, "kind": "change_clip", "request": ask["request"] ?? environment["KRIA_CHAT_VISUAL_ASK_REQUEST"] ?? "Make it snow in this shot",
-                "start_s": 2.0, "covers_s": 3.0, "seconds": 3, "estimate_usd": ask["price"] ?? "0.60", "state": state,
+                "start_s": ask["start_s"] ?? 2.0, "covers_s": 3.0, "seconds": 3, "estimate_usd": ask["price"] ?? "0.60", "state": state,
                 "code": state == "ready" ? "ask_not_good" : NSNull(), "message": state == "ready" ? bad : NSNull(),
-                "slot_id": "slot-2", "shot": 2, "line": ask["line"] ?? NSNull(), "still_url": picture("trulli-street"),
+                "slot_id": "slot-\(ask["shot"] ?? 2)", "shot": ask["shot"] ?? 2, "line": ask["line"] ?? NSNull(), "still_url": picture("trulli-street"),
                 "clip_url": isMade ? picture("featured-bosphorus", "mp4") : NSNull(), "poster_url": isMade ? picture("lisbon") : NSNull(), "trim_s": 0.0]
     }
 }
@@ -84,7 +84,8 @@ enum VisualIdeasUITestFixture {
             if path[1] == "ask" {
                 gone.append(id)
                 thread["visual_ideas_gone"] = gone
-                let ask: [String: Any] = ["state": "offered", "price": "0.60", "polls": 0, "request": one["title"] ?? "", "line": one["line"] ?? ""]
+                let ask: [String: Any] = ["state": "offered", "price": "0.60", "polls": 0, "request": one["title"] ?? "", "line": one["line"] ?? "",
+                                          "shot": one["shot"] ?? 2, "start_s": one["start_s"] ?? 2.0]
                 thread["visual_ask_fixture"] = ask
                 return (200, VisualAskUITestFixture.view(ask))
             }
