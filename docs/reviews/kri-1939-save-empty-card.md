@@ -486,8 +486,11 @@ red 0.08 (0 ms), green 1.63 (1626 ms), blue 1.86 (1863 ms), green 2.25 (2175 ms)
 
 After the merge, on a busy Mac at normal speed, the check itself failed once: `yellow 0.00 (0 ms), card 0.53 (540 ms)`, clips of 0.1 s, Play tapped
 at the end, 0.38 s between two looks. The screen went from the still straight to the card, the right picture for the end. The check took that
-white picture for the one Play was tapped on. A white picture that stays to the end is the card now. On a Mac that keeps up, the video has to be
-seen before it, as before. On the 131 endings logged so far (both versions run over the logs) only this one is judged differently.
+white picture for the one Play was tapped on. Now a white picture that is first seen from the card's second on, and stays, is the card. One seen
+before that is never the card, and with less than a second between two looks it fails, as the old still does. On a Mac that keeps up, the video
+has to be seen before the card, as before.
+`testTheEndCheckTellsTheCardFromTheWhitePictureBeforePlay` gives the check ten endings that are wrong and six from the logs that are not. What it
+cannot tell: a white frame from before Play that comes up only once the card's second is there. On the screen the two are the same picture.
 
 At 12 times slower two of these tests first failed once each, in their own setup, without a black picture. In 26 the old video of 1.8 s was
 over before the new one was built, so the new one stood at 1.8 of 1.9 s and waited for a tap: the test now taps Play there, still before the
