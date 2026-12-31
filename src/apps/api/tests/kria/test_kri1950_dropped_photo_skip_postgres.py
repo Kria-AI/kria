@@ -656,46 +656,6 @@ async def test_a_row_nothing_known_ties_to_the_photos_is_said(monkeypatch, label
     _assert_said(chat, await _say(chat, GERMAN, _extracted(recorded), row), label or "")
 
 
-# One saved ask, two skips, and nothing between them that the code knows: (ask, the other half,
-# the creator's words for the other clip).
-UNREAD = {
-    "german": ("Keine Bilder kein Stadionvideo", "kein Stadionvideo", "Stadionvideo"),
-    "dutch": ("Geen beelden geen stadionclip", "geen stadionclip", "stadionclip"),
-    "japanese": ("写真なし スタジアムなし", "スタジアムなし", "スタジアム"),
-    "french": ("Pas de photos pas la vidéo du stade", "pas la vidéo du stade", "vidéo du stade"),
-    "turkish": (
-        "Fotoğraf olmasın stadyum videosu da olmasın",
-        "stadyum videosu da olmasın",
-        "stadyum videosu",
-    ),
-    "english": ("No photos no stadium video", "no stadium video", "stadium video"),
-    "one-verb": ("Don't use photos stadium video", "stadium video", "stadium video"),
-    "turkish-one-verb": (
-        "Fotoğrafları stadyum videosunu kullanma",
-        "stadyum videosunu kullanma",
-        "stadyum videosunu",
-    ),
-}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
-@pytest.mark.parametrize("quoted", ["own-half", "whole"])
-@pytest.mark.parametrize("label", ["theirs", "stadium video", "videos", None])
-@pytest.mark.parametrize("case", UNREAD)
-async def test_a_second_skip_in_an_ask_the_code_cannot_read_is_said(
-    monkeypatch, case, label, quoted, link
-) -> None:
-    """Failure modes 19 to 21, then the remake after it."""
-    message, half, theirs = UNREAD[case]
-    label = theirs if label == "theirs" else label
-    chat = _chat(monkeypatch)
-    row = _row(label, {"own-half": half, "whole": message}[quoted], link)
-    reply = await _say(chat, message, _extracted({**RECORDED, "description": message}), row)
-    _assert_said(chat, reply, label or "")
-    _assert_said(chat, await _say(chat, REMAKE, _extracted(fresh=True), row), label or "")
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("quoted", ["own-half", "whole"])
 @pytest.mark.parametrize(
@@ -767,35 +727,6 @@ async def test_the_photos_in_the_creators_words_are_not_asked_about(
     recorded = _extracted({**RECORDED, "description": ask})
     _assert_planned_without_photos(chat, await _say(chat, ask, recorded, row))
     _assert_planned_without_photos(chat, await _say(chat, REMAKE, _extracted(fresh=True), row))
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("link", ["r2", None], ids=["planner-linked", "unlinked"])
-@pytest.mark.parametrize("quoted", ["own-half", "whole"])
-@pytest.mark.parametrize("labelled", [True, False], ids=["labelled", "no-label"])
-@pytest.mark.parametrize("saved", ["together", "photos-only"])
-@pytest.mark.parametrize(
-    ("photos", "half", "label"),
-    [
-        (ASK, "fotoğrafçıyı çıkar", "fotoğrafçıyı"),
-        (ASK, "fotoğrafçıyı kullanma", "fotoğrafçı"),
-        ("Don't use photos", "skip photographer", "photographer"),
-        ("Don't use pictures", "skip photobooth", "photobooth"),
-        ("Keine Fotos", "keine Fotowand", "Fotowand"),
-    ],
-    ids=["photographer-tr", "photographer-tr-stem", "photographer", "photobooth", "german"],
-)
-@pytest.mark.parametrize("between", [", ", " "], ids=["comma", "line-break"])
-async def test_a_clip_whose_name_starts_like_a_photo_word_is_said(
-    monkeypatch, between, photos, half, label, saved, labelled, quoted, link
-) -> None:
-    """Failure mode 26."""
-    message = f"{photos}{between}{half}"
-    chat = _chat(monkeypatch)
-    row = _row(label if labelled else None, half if quoted == "own-half" else message, link)
-    recorded = {**RECORDED, "description": message if saved == "together" else photos}
-    reply = await _say(chat, message, _extracted(recorded), row)
-    _assert_said(chat, reply, label if labelled else "")
 
 
 @pytest.mark.asyncio

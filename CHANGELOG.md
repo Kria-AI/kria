@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.22.0] - 2026-12-31
+
+### Changed
+- test(ios): speed up caption alignment checks without changing the pixel test (#3006) <!-- release-pr: 3006 -->
+
+## [0.93.21.0] - 2026-12-31
+
+### Changed
+- ci: reduce test discovery time and balance API workers (#3005) <!-- release-pr: 3005 -->
+
 ## [0.93.20.0] - 2026-12-31
 
 ### Changed
