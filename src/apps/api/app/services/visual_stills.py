@@ -33,12 +33,12 @@ SHORT_SIDE = 432
 _URL_MINUTES = 60
 
 
-def drawn(studio: transitions._Studio, place: Seat) -> Image.Image:
+def drawn(studio: transitions._Studio, place: Seat, short_side: int = SHORT_SIDE) -> Image.Image:
     """The middle of what a change would cover, in the crop the video shows."""
     from app.services.visual_asks import covers  # noqa: PLC0415
 
     [frame] = studio.read(place.media_id, [place.in_s + covers(place) / 2])
-    size = boundary_pictures.size_for(intro._CANVAS[place.canvas], SHORT_SIDE)
+    size = boundary_pictures.size_for(intro._CANVAS[place.canvas], short_side)
     crop = intro._within(place.crop, (frame.shape[1], frame.shape[0]), place.canvas)
     shown = {
         "canvas": size,
@@ -53,7 +53,11 @@ def keep(owner_id: uuid.UUID, item_id: uuid.UUID, place: Seat, picture: Image.Im
 
     named = json.dumps([place.footage, round(covers(place), 3)])
     name = hashlib.sha256(named.encode()).hexdigest()
-    path = f"users/{owner_id}/plan/{item_id}/pool/stills/{name}.jpg"
+    return save(f"users/{owner_id}/plan/{item_id}/pool/stills/{name}.jpg", picture)
+
+
+def save(path: str, picture: Image.Image) -> str | None:
+    """``path`` once the picture is there. None: not stored."""
     out = io.BytesIO()
     picture.save(out, format="JPEG", quality=85)
     try:
@@ -81,6 +85,14 @@ def of_shot(
     except Exception as exc:  # noqa: BLE001 - a card shows without a picture
         log.warning("visual_stills.not_drawn", error=type(exc).__name__)
         return None
+
+
+def original(place: Seat, file: transitions._File, short_side: int) -> Image.Image:
+    """The same picture as the still, larger and from the footage itself. Raises when it cannot be
+    read."""
+    with tempfile.TemporaryDirectory(prefix="visual-still-") as folder:
+        studio = transitions._Studio({place.media_id: file}, Path(folder), None)
+        return drawn(studio, place, short_side)
 
 
 def url(path: Any) -> str | None:

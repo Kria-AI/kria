@@ -5,13 +5,16 @@ import SwiftUI
 /// the small labels on them, and the line that says Kria is at work.
 struct VisualStill: View {
     let link: String?
+    /// Nothing in place of a picture that is not there: another one is behind it.
+    var isQuiet = false
+    var shown: () -> Void = {}
 
     var body: some View {
         // The picture fills whatever frame it is given and never asks for more.
         Color.clear.overlay {
             if let link, let url = URL(string: link) {
                 CachedPosterImage(url: url, key: "visual-still-\(url.path)") { phase in
-                    if let image = phase.image { image.resizable().scaledToFill() } else { missing }
+                    if let image = phase.image { image.resizable().scaledToFill().onAppear(perform: shown) } else { missing }
                 }
             } else { missing }
         }
@@ -19,8 +22,8 @@ struct VisualStill: View {
         .accessibilityHidden(true)
     }
 
-    private var missing: some View {
-        KriaColor.warningSoft.overlay { Image(systemName: "sparkle").font(.system(size: 20)).foregroundStyle(KriaColor.zinc) }
+    @ViewBuilder private var missing: some View {
+        if !isQuiet { KriaColor.warningSoft.overlay { Image(systemName: "sparkle").font(.system(size: 20)).foregroundStyle(KriaColor.zinc) } }
     }
 }
 

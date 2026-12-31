@@ -798,7 +798,7 @@ final class CreationChatFixture: @unchecked Sendable {
             if ProcessInfo.processInfo.arguments.contains("-camera-roll-surface-fixture") { capabilities["media_collections"] = true }
             // `KRIA_SUGGESTION_CHIPS=1` (KRI-756): the server offers footage-aware suggestion chips. Unset = an old server.
             if ProcessInfo.processInfo.environment["KRIA_SUGGESTION_CHIPS"] == "1" { capabilities["suggestion_chips"] = true }
-            if VisualIdeasUITestFixture.isInChat { capabilities["visual_ideas"] = true }
+            if VisualIdeasUITestFixture.isInChat { (capabilities["visual_ideas"], capabilities["visual_previews"]) = (true, true) }
             if steerSwitchOn { capabilities["steer_now"] = true }
             // KRI-1676: held send. On for the upload bench (its A7 gate) and `KRIA_CHAT_HELD_SEND=1`; `0` turns it off.
             let heldSend = ProcessInfo.processInfo.environment["KRIA_CHAT_HELD_SEND"]
@@ -1071,6 +1071,11 @@ final class CreationChatFixture: @unchecked Sendable {
         if parts.count == 3, parts[0] == "plan-items", parts[2] == "visual-asks" {
             let ask = threads[parts[1]]?["visual_ask_fixture"] as? [String: Any]
             return response(["asks": ask.map { [VisualAskUITestFixture.view($0)] } ?? []])
+        }
+        if parts.count == 4, parts[0] == "plan-items", parts[2] == "visual-previews" {
+            let reads = (threads[parts[1]]?["visual_preview_reads"] as? [String: Int])?[parts[3], default: 0] ?? 0
+            threads[parts[1]]?["visual_preview_reads"] = (threads[parts[1]]?["visual_preview_reads"] as? [String: Int] ?? [:]).merging([parts[3]: reads + 1]) { $1 }
+            return response(VisualIdeasUITestFixture.preview(reads: reads))
         }
         if parts.count >= 3, parts[0] == "plan-items", parts[2] == "visual-ideas", var thread = threads[parts[1]] {
             let reply = VisualIdeasUITestFixture.respond(path: Array(parts.dropFirst(3)), body: body, thread: &thread)

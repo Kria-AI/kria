@@ -53,6 +53,7 @@ final class VisualShotUITests: XCTestCase {
         idea.tap()
         let make = app.buttons["visual-shot-make"]
         XCTAssertTrue(make.waitForExistence(timeout: 10))
+        wait(for: element(app, "visual-compare"), "value CONTAINS %@", "50")
         shot(app, "visual-shot-ideas")
         reveal(make, in: app)
         make.tap()
@@ -67,6 +68,7 @@ final class VisualShotUITests: XCTestCase {
         wait(for: version, "selected == true")
         app.buttons["native-editor-shot-done"].tap()
         let hint = app.buttons["visual-hint-open"]
+        XCTAssertFalse(element(app, "visual-compare").exists, "the editor shows the video again")
         XCTAssertFalse(hint.exists, "the first shot's idea was taken")
     }
 

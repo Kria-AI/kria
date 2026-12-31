@@ -23,6 +23,7 @@ struct NativeVisualPanel: View {
     var loadCutEffects: () async -> Void = {}
     /// nil where Kria may not suggest anything for this video.
     var suggestions: VisualIdeasCoordinator? = nil
+    var previews: VisualPreviews? = nil
     var openIdea: (VisualIdea) -> Void = { _ in }
     var chatRequest: [String: JSONValue]? = nil
     @State private var sceneSheet: VisualSceneSheet.Target?
@@ -219,7 +220,7 @@ struct NativeVisualPanel: View {
                     } else if showsCutIdeas, let cutEffects {
                         CutEffectLibrary(session: session, effects: cutEffects, load: loadCutEffects)
                     } else {
-                        if let suggestions, panelDrafts.visualCategory == .media { VisualIdeasShelf(suggestions: suggestions, open: openIdea) }
+                        if let suggestions, let previews, panelDrafts.visualCategory == .media { VisualIdeasShelf(suggestions: suggestions, previews: previews, open: openIdea) }
                         if offersJokes { jokesRow }
                         if offersCutIdeas { cutIdeasRow }
                         browse

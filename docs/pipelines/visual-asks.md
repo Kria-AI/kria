@@ -132,6 +132,33 @@ every version. No answer or sentence names a price any more. `estimate_usd` stay
 | V10 | The app asks for ideas for an account that is closed | `visual_ideas` is false, and nothing is asked | `test_v10_*` |
 | V11 | Another creator reads the versions or dismisses an idea | Refused | `test_v11_*` |
 
+### The preview before a clip is made
+
+A card shows a picture of the change on her own shot, so nobody waits minutes for a clip she does not
+want. `services/visual_previews.py` draws it with OpenAI's picture model from the same frame as the still,
+in 15 to 25 seconds and for about two cents, from the budget of the ideas. Only `change_clip` has one: a
+`new_clip` could not be held to it. Test of 31 December, two models: OpenAI changed less around the idea
+than `nano-banana-2` and cost less.
+
+`POST /plan-items/{item_id}/visual-previews/{id}`, with the id of an idea or an ask (they are the same),
+answers `{state, preview_url}`. The first call starts it, later ones read it: `drawing`, `ready` or `none`.
+Ideas and asks answer `preview_url` too. `make {estimate_usd, with_preview}` sends the picture along as
+`reference_image_urls` when she saw it. Capability: `visual_previews`. Switch: `VISUAL_PREVIEWS_ENABLED`.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| W1 | The preview holds up the clip, or a card without one is broken | `make` works at any time, and the card shows her shot | `test_w1_*` |
+| W2 | Two calls, two phones or a message that comes twice pay twice | One picture for an idea | `test_w2_*` |
+| W3 | The clip is not the one she saw, or an older app gets a picture it never showed | The picture is sent only with `with_preview`, also when the clip is made once more | `test_w3_*` |
+| W4 | It shows another moment, another crop, or the margins that were sent | The still's own frame in the video's crop, without the margins, in both shapes | `test_w4_*` |
+| W5 | The model refuses, the money is used up or the switch is off, and the card waits or asks again | `none`. Nothing is asked twice | `test_w5_*` |
+| W6 | The message is lost, and the card waits for ever | After 3 minutes it is sent once more, then `none` | `test_w6_*` |
+| W7 | The shot changed or is gone since | Nothing is drawn or paid | `test_w7_*` |
+| W8 | Picking the idea draws it again | The ask has the idea's picture | `test_w8_*` |
+| W9 | One video uses up the month | At most 20 for a video | `test_w9_*` |
+| W10 | Another creator asks, or the chat's public state shows the files | Refused, and hidden | `test_w10_*` |
+| W11 | The look at the finished clip judges words about a picture it does not see | It reads her words without them | `test_w11_*` |
+
 ### On the iPhone
 
 `Core/VisualAsk.swift` (routes, chat events, coordinator) and `Features/VisualAskCard.swift`. The
@@ -168,3 +195,16 @@ capability `visual_ideas` opens all of it.
 | D8 | A server without the new fields breaks the card | The card shows what it has | `testD8*` |
 | D9 | German at the largest text cuts off a button | Every action stays on the screen | `testP10*`, `testD9*` (screen tests) |
 | D10 | The links ran out after an hour | The words and buttons stay; the next read brings new links | not tested |
+
+The preview is `Core/VisualPreviews.swift` (one for the chat and the editor) and `Features/VisualPreviewPictures.swift`.
+A picture is ordered when its idea is on the screen.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| X1 | A server without the capability is asked, or refuses `make` for a key it does not know | Nothing is asked, and `with_preview` is sent only when true | `testX1*` |
+| X2 | The clip follows a picture she never saw | Only one that was on the screen when she tapped is sent along | `testX2*` |
+| X3 | A picture that never comes keeps the app asking | It ends at `none`, at a refusal, after 5 silent reads, and with the screen | `testX3*` |
+| X4 | A picture of another video shows here | Dropped | `testX4*` |
+| X5 | "Make clip" waits for the picture, or a picture that does not open leaves a hole | The button always works; her own shot stays behind it | `testP2P7*` |
+| X6 | Dragging the handle opens the project list, or VoiceOver cannot compare | The drag stays on the picture, and it can be adjusted by swipe | `testP3*` (screen test) |
+| X7 | German at the largest text covers the picture | The words on it stop growing | `testP10*` (screen test) |

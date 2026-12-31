@@ -2276,6 +2276,11 @@
             "title": "Visual Ideas",
             "type": "boolean"
           },
+          "visual_previews": {
+            "default": false,
+            "title": "Visual Previews",
+            "type": "boolean"
+          },
           "visuals_enabled": {
             "default": false,
             "title": "Visuals Enabled",

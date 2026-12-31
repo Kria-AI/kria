@@ -26976,6 +26976,22 @@
         }
       }
     },
+    "Making preview…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vorschau wird erstellt …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Önizleme hazırlanıyor…"
+          }
+        }
+      }
+    },
     "Making the picture…" : {
       "localizations" : {
         "de" : {
@@ -31161,6 +31177,22 @@
         }
       }
     },
+    "Original and preview" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Original und Vorschau"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Orijinal ve önizleme"
+          }
+        }
+      }
+    },
     "Original Text" : {
       "comment" : "Name of a video variant: original audio with on-screen text",
       "localizations" : {
@@ -34903,6 +34935,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önizleme. Şarkıda henüz klip yok"
+          }
+        }
+      }
+    },
+    "Preview: %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vorschau: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Önizleme: %@"
           }
         }
       }

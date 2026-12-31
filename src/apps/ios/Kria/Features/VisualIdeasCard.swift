@@ -35,14 +35,14 @@ struct VisualIdeasCard: View {
         Text("Your first cut is ready. One idea stands out.").kriaType(.body).foregroundStyle(KriaColor.ink)
             .fixedSize(horizontal: false, vertical: true)
         VStack(alignment: .leading, spacing: 12) {
-            VisualStill(link: idea.stillURL)
+            VisualPreviewStill(previews: asks.previews, id: idea.id, known: idea.previewURL, still: idea.stillURL, isLabelled: true)
                 .overlay(alignment: .topLeading) { VisualTag(text: VisualText.place(idea)).padding(10) }
                 .frame(height: 286)
                 .visualPicture()
             VStack(alignment: .leading, spacing: 2) {
                 Text(idea.title).kriaType(.button).foregroundStyle(KriaColor.ink).accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("visual-idea-title")
-                // The picture is still her own shot, so the words say what would change.
+                // The picture may still be her own shot, so the words say what would change.
                 Text(idea.line).kriaType(.label).foregroundStyle(KriaColor.ink)
                 if !idea.why.isEmpty { Text(idea.why).kriaType(.label).foregroundStyle(KriaColor.mutedInk) }
             }
@@ -92,7 +92,7 @@ struct VisualIdeasCard: View {
         Button { showsMore.toggle() } label: {
             HStack(spacing: 12) {
                 HStack(spacing: 4) {
-                    ForEach(others.prefix(2)) { VisualStill(link: $0.stillURL).frame(width: 34, height: 48).visualPicture(radius: 8) }
+                    ForEach(others.prefix(2)) { VisualPreviewStill(previews: asks.previews, id: $0.id, known: $0.previewURL, still: $0.stillURL, orders: false).frame(width: 34, height: 48).visualPicture(radius: 8) }
                 }
                 Text(first == nil ? String(localized: "\(others.count) ideas for this video") : String(localized: "\(others.count) more ideas"))
                     .kriaType(.button).foregroundStyle(KriaColor.ink).multilineTextAlignment(.leading)
@@ -127,7 +127,7 @@ struct VisualIdeasCard: View {
             }
         } label: {
             HStack(spacing: 14) {
-                VisualStill(link: idea.stillURL).frame(width: 60, height: 76).visualPicture(radius: 12)
+                VisualPreviewStill(previews: asks.previews, id: idea.id, known: idea.previewURL, still: idea.stillURL).frame(width: 60, height: 76).visualPicture(radius: 12)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(idea.title).kriaType(.button).foregroundStyle(KriaColor.ink)
                     Text(idea.line).kriaType(.label).foregroundStyle(KriaColor.mutedInk)

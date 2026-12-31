@@ -20,6 +20,7 @@ from app.routes import cutaways as cutaway_routes
 from app.routes.generated_media import _native
 from app.services import visual_asks as asks
 from app.services import visual_ideas as suggested
+from app.services import visual_previews as previews
 from app.services.client_protocol import CLIP_EDITS_FEATURE, current_client_features
 from app.services.effect_group_takes import GroupRefused
 from app.services.generated_media_consent import CONSENT_REQUIRED_CODE
@@ -34,6 +35,8 @@ _STATUS = {"ask_not_found": 404, "unsupported_client": 426}
 class MakeBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     estimate_usd: Decimal = Field(gt=0, le=10, decimal_places=2)
+    # She saw the preview: the clip follows it.
+    with_preview: bool = False
 
 
 class IdeasBody(BaseModel):
@@ -69,6 +72,7 @@ class IdeaOut(BaseModel):
     asked: bool
     shot: int
     still_url: str | None
+    preview_url: str | None
 
 
 class SkippedOut(BaseModel):
@@ -100,9 +104,15 @@ class AskOut(BaseModel):
     shot: int | None
     line: str
     still_url: str | None
+    preview_url: str | None
     clip_url: str | None
     poster_url: str | None
     trim_s: float | None
+
+
+class PreviewOut(BaseModel):
+    state: Literal["drawing", "ready", "none"]
+    preview_url: str | None
 
 
 class VersionsOut(BaseModel):
@@ -203,7 +213,7 @@ async def make_visual_ask(
         ask_id,
         native_client,
         client_protocol,
-        lambda db: asks.make(db, user.id, item_id, ask_id, estimate_usd=body.estimate_usd),
+        lambda db: asks.make(db, user.id, item_id, ask_id, **body.model_dump()),
         buys=True,
     )
 
@@ -244,6 +254,26 @@ async def remove_visual_ask(
         native_client,
         client_protocol,
         lambda db: asks.remove(db, user.id, item_id, ask_id),
+    )
+
+
+@router.post("/{item_id}/visual-previews/{wanted_id}")
+async def visual_preview(
+    item_id: uuid.UUID,
+    wanted_id: uuid.UUID,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> PreviewOut:
+    """The picture of an idea or an ask. The first call starts it, later ones read it."""
+    return await _run(
+        user,
+        item_id,
+        None,
+        native_client,
+        client_protocol,
+        buys=True,
+        reads=lambda db: previews.want(db, user.id, item_id, wanted_id),
     )
 
 
