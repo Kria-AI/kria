@@ -419,9 +419,10 @@ def test_the_tag_compiles_with_its_background_and_needs_authored_text(monkeypatc
         validate_phone_pilot_recipe(recipe)
 
 
-@pytest.mark.parametrize("level", [20, 70, 110, 235])
+@pytest.mark.parametrize("level", [20, 70, 110, 235, None])
 def test_the_styled_tag_reaches_the_phone_with_dark_letters_on_its_box(level):
-    """KRI-1968: the recipe layer the phone draws, after the generation's own style pass."""
+    """KRI-1968: the recipe layer the phone draws, after the generation's own style pass.
+    ``None``: no footage sample could be taken."""
     from app.services.phone_text_styling import generation_style_rows, phone_text_generation
 
     @phone_text_generation
@@ -433,9 +434,9 @@ def test_the_styled_tag_reaches_the_phone_with_dark_letters_on_its_box(level):
         "_environment_sampled": True,
         "selection_calls": 2,
         "_face_boxes": [],
-        "_background_frames": [
-            {"pixels": bytes([level]) * (108 * 192), "start_s": 0.0, "end_s": 10.0}
-        ],
+        "_background_frames": []
+        if level is None
+        else [{"pixels": bytes([level]) * (108 * 192), "start_s": 0.0, "end_s": 10.0}],
     }
     rows = styled("offline", {"phone_text_style": policy}, [_closing(photo=None)])
     recipe = compile_phone_subtitled_plan(

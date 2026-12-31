@@ -1472,12 +1472,14 @@ def resolve_phone_text_style(
                 scrimmed=isinstance(row.get("scrim"), dict) or stack.get("stack_id") in scrimmed,
             )
             continue
-        if frames and "color" not in rules[text_role(row)] and "color" not in authored:
-            box = measure_box(row, canvas)  # also settles the row's drawn size
-            if row.get("background_color"):
-                row["color"] = fill_on_box(row.get("color"), row["background_color"])
-            else:
-                row["color"], _score = automatic_fill(box, frames)
+        if "color" in rules[text_role(row)] or "color" in authored:
+            continue
+        box = measure_box(row, canvas) if frames else None  # also settles the row's drawn size
+        if row.get("background_color"):
+            # The box is behind the letters, so this holds with no footage sample too.
+            row["color"] = fill_on_box(row.get("color"), row["background_color"])
+        elif frames:
+            row["color"], _score = automatic_fill(box, frames)
     from app.services.pipeline_trace import record_pipeline_event
 
     record_pipeline_event(

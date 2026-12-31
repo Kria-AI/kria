@@ -303,6 +303,24 @@ def test_letters_that_cannot_be_read_on_their_box_turn_black_or_white(color, box
         assert _on_box(styled) >= 4.5
 
 
+@pytest.mark.parametrize(
+    "frames",
+    [None, [], [{**_grey(20)[0], "start_s": 8.0, "end_s": 9.0}]],
+    ids=["none", "empty", "sampled-elsewhere"],
+)
+def test_the_box_rule_needs_no_footage_sample(frames):
+    """Sampling can fail or miss the row's window: the box is known all the same."""
+    (tag,) = resolve_phone_text_style([_closing_tag()], background_frames=frames)
+    (white,) = resolve_phone_text_style([_closing_tag(color="#FFFFFF")], background_frames=frames)
+    assert (tag["color"], white["color"]) == ("#111111", "#000000")
+    # Without a box and without a sample there is nothing to judge against: the row's own colour.
+    for color in ("#FFFFFF", "#111111"):
+        row = _closing_tag(color=color)
+        del row["background_color"]
+        (plain,) = resolve_phone_text_style([row], background_frames=frames)
+        assert plain["color"] == color
+
+
 def test_a_text_without_a_box_still_takes_its_colour_from_the_footage():
     row = {k: v for k, v in _closing_tag().items() if k != "background_color"}
     (on_dark,) = resolve_phone_text_style([row], background_frames=_grey(20))
@@ -310,8 +328,9 @@ def test_a_text_without_a_box_still_takes_its_colour_from_the_footage():
     assert (on_dark["color"], on_light["color"]) == ("#FFFFFF", "#000000")
 
 
+@pytest.mark.parametrize("sampled", [True, False], ids=["sampled", "no-sample"])
 @pytest.mark.parametrize("how", ["request", "preference", "editor"])
-def test_the_creators_own_colour_wins_on_a_box_too(how):
+def test_the_creators_own_colour_wins_on_a_box_too(how, sampled):
     row, rules = _closing_tag(), {}
     if how == "editor":
         source = {**row["source_params"], "creator_style_fields": ["color"]}
@@ -319,5 +338,6 @@ def test_the_creators_own_colour_wins_on_a_box_too(how):
     else:
         key = "requested" if how == "request" else "preferences"
         rules = {key: {"title": {"color": "#FFFFFF"}}}
-    (styled,) = resolve_phone_text_style([row], background_frames=_grey(70), **rules)
+    frames = _grey(70) if sampled else None
+    (styled,) = resolve_phone_text_style([row], background_frames=frames, **rules)
     assert styled["color"] == "#FFFFFF"
