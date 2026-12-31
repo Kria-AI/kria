@@ -1073,8 +1073,10 @@ final class CreationChatFixture: @unchecked Sendable {
             return response(["asks": ask.map { [VisualAskUITestFixture.view($0)] } ?? []])
         }
         if parts.count == 4, parts[0] == "plan-items", parts[2] == "visual-previews" {
-            let reads = (threads[parts[1]]?["visual_preview_reads"] as? [String: Int])?[parts[3], default: 0] ?? 0
-            threads[parts[1]]?["visual_preview_reads"] = (threads[parts[1]]?["visual_preview_reads"] as? [String: Int] ?? [:]).merging([parts[3]: reads + 1]) { $1 }
+            var counts = threads[parts[1]]?["visual_preview_reads"] as? [String: Int] ?? [:]
+            let reads = counts[parts[3], default: 0]
+            counts[parts[3]] = reads + 1
+            threads[parts[1]]?["visual_preview_reads"] = counts
             return response(VisualIdeasUITestFixture.preview(reads: reads))
         }
         if parts.count >= 3, parts[0] == "plan-items", parts[2] == "visual-ideas", var thread = threads[parts[1]] {
