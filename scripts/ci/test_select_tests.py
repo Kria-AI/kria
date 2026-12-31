@@ -711,7 +711,7 @@ class JourneyApiTestsTests(unittest.TestCase):
         sharded = {str(path) for path in api_tests.test_files(api_root)}
         named = {
             test.split("::", 1)[0]
-            for journey in ci.JOURNEYS
+            for journey in journey_registry.journeys()
             for test in (journey.get("api_tests") or "").split()
         }
         self.assertTrue(named, "expected journeys to name API tests")
