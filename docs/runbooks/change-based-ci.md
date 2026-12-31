@@ -921,7 +921,7 @@ be added to `nightly-alert`'s `needs`.
 ## When PR checks get slow
 
 The goal is that 9 in 10 pull request runs finish their required checks within
-20 minutes, waiting for a machine included. Once a day
+20 minutes, or 30 when the iPhone job runs, waiting for a machine included. Once a day
 `.github/workflows/pr-check-time.yml` runs `scripts/ci/pr-check-time.py` over the
 newest 100 finished PR runs of the last 7 days. While the goal is missed, one
 GitHub issue labelled `slow-pr-checks` stays open and its text is rewritten in

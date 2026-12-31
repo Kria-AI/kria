@@ -2,7 +2,7 @@
 """Keep one issue open while pull request checks take longer than the goal.
 
 Goal: 9 in 10 PR runs of `CI` finish their required checks within 20 minutes of
-being created, waiting for a machine included. pr-check-time.yml runs this once
+being created, or 30 when the iPhone job runs, waiting for a machine included. pr-check-time.yml runs this once
 a day over the newest finished PR runs of the last 7 days. While the goal is
 missed, one issue labelled `slow-pr-checks` is open and its text is rewritten in
 place; when the goal is met again it is closed. No PR is ever blocked.
@@ -33,7 +33,7 @@ baseline = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(baseline)
 
 LIMIT = 20  # minutes, for a run that used no Mac
-MAC_LIMIT = 20  # minutes, for a run with the iPhone job
+MAC_LIMIT = 30  # minutes, for a run with the iPhone job
 GOAL = 90  # percent of runs within their limit
 MIN_RUNS = 10  # fewer say nothing about 9 in 10
 TITLE = "PR checks take longer than the goal"
