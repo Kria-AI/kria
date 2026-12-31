@@ -314,10 +314,12 @@ struct SongOrderPreview: View {
 /// take's own audio (the creator is checking where it sits against the song), so there is no mute control.
 struct SongOrderPlayerSurface: UIViewRepresentable {
     let player: AVPlayer
+    var gravity: AVLayerVideoGravity = .resizeAspect
 
     func makeUIView(context: Context) -> Surface {
         let view = Surface()
         view.playerLayer.player = player
+        view.playerLayer.videoGravity = gravity
         return view
     }
 

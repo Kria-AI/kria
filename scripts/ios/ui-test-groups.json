@@ -79,6 +79,7 @@
     "TalkRerecordUITests": "creation",
     "TeleprompterUITests": "creation",
     "VisualAskUITests": "creation",
+    "VisualShotUITests": "editor",
     "VoiceoverScriptCardUITests": "creation",
     "WhatsNewUITests": "projects",
     "YearRecapUITests": "creation"

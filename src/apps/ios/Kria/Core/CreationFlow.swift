@@ -98,6 +98,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// KRI-1711: scene ideas are offered, picked and made in the chat (`scene_set` events). Off = no scene card.
     var sceneSets: Bool? = nil
     var cutaways: Bool? = nil
+    var visualIdeas: Bool? = nil
     var scenePreviews: Bool? = nil
     /// The feedback route accepts the `wrong_facts` reason (an idea's researched facts were wrong). Nil/false (older
     /// server) = no such choice: the older route rejects the whole judgment for an unknown reason.
@@ -166,6 +167,8 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     var sceneSetsEnabled: Bool { sceneSets == true }
     /// This account may make generated clips with this build (KRI-1822).
     var cutawaysEnabled: Bool { cutaways == true }
+    /// Kria may look at this creator's Montage and suggest changes of its pictures.
+    var visualIdeasEnabled: Bool { visualIdeas == true }
     var voiceoverScriptCardsEnabled: Bool { voiceoverScriptCards == true }
     var wrongFactFeedbackEnabled: Bool { wrongFactFeedback == true }
     var ideaExampleFeedbackEnabled: Bool { ideaExampleFeedback == true }
@@ -218,7 +221,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
         case choiceQuestions = "choice_questions"
         case overlaySets = "overlay_sets"
         case sceneSets = "scene_sets"
-        case cutaways
+        case cutaways, visualIdeas = "visual_ideas"
         case scenePreviews = "scene_previews"
         case voiceoverScriptCards = "voiceover_script_cards"
         case wrongFactFeedback = "wrong_fact_feedback", ideaExampleFeedback = "idea_example_feedback"
@@ -282,6 +285,7 @@ extension CreationCapabilities {
         choiceQuestions = try container.decodeIfPresent(Bool.self, forKey: .choiceQuestions)
         overlaySets = try container.decodeIfPresent(Bool.self, forKey: .overlaySets)
         cutaways = try? container.decodeIfPresent(Bool.self, forKey: .cutaways)
+        visualIdeas = try? container.decodeIfPresent(Bool.self, forKey: .visualIdeas)
         sceneSets = try? container.decodeIfPresent(Bool.self, forKey: .sceneSets)
         scenePreviews = try? container.decodeIfPresent(Bool.self, forKey: .scenePreviews)
         voiceoverScriptCards = try container.decodeIfPresent(Bool.self, forKey: .voiceoverScriptCards)

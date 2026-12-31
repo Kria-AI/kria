@@ -744,7 +744,7 @@
   "KriaUITests/TeleprompterUITests/testWindowBackgroundAndDimensionsSurviveReopening": 63.2,
   "KriaUITests/TeleprompterUITests/testWindowHandlesDoNotPauseOrScrollTheScript": 35.2,
   "KriaUITests/VisualAskUITests/testP10TheLargestGermanTextKeepsEveryActionOnTheCard": 31.4,
-  "KriaUITests/VisualAskUITests/testP2P7HerWordsThePriceTheClipAndTakingItOut": 34.6,
+  "KriaUITests/VisualAskUITests/testP2P7HerWordsTheClipAndTakingItOut": 34.6,
   "KriaUITests/VisualAskUITests/testP3AChangedPriceWaitsForANewTap": 30.9,
   "KriaUITests/VoiceoverScriptCardUITests/testRecordWithThisScriptOpensTheVoiceoverStepWithTheScript": 21.2,
   "KriaUITests/VoiceoverScriptCardUITests/testWithoutTheCapabilityTheScriptIsReplyText": 18.5,

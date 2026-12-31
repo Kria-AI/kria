@@ -795,6 +795,8 @@ private struct CreationWorkspaceView: View {
     @StateObject private var sceneSets = SceneSetCoordinator()
     @StateObject private var cutaways = CutawayCoordinator()
     @StateObject private var visualAsks = VisualAskCoordinator()
+    @StateObject private var visualIdeas = VisualIdeasCoordinator()
+    @State private var visualIdeasVideo: String?
     /// The creator's own re-record steps; the rest of the flow is read from uploads and the thread (`rerecordPhase`).
     @State private var rerecordLocal: RerecordPhase.Local = .none
     /// The camera for a re-record. Open independently of `rerecordLocal` so it is not torn down by the flow moving on.
@@ -982,6 +984,17 @@ private struct CreationWorkspaceView: View {
     /// A new video moves clips too, so the list is read again after one.
     private var clipsToRead: [String?] { [cutawayItemID, newestVideoEventID] }
     private var asksToRead: [String?] { [fullThread?.activePlanItemID, newestVideoEventID] }
+    /// The Montage Kria may suggest changes for; nil for every other account, format and build.
+    private var visualIdeasItemID: String? {
+        capabilities?.visualIdeasEnabled == true && selectedFormat == .montage && newestVideoEventID != nil ? fullThread?.activePlanItemID : nil
+    }
+    private var ideasToRead: [String?] { [visualIdeasItemID, newestVideoEventID, showsVisualIdeas ? "shown" : nil] }
+    /// Kria speaks up right after a video. Once the creator writes something else, the ideas wait in Visuals.
+    private var showsVisualIdeas: Bool {
+        guard visualIdeasItemID != nil, currentProject.status == .ready, !isThinking, pendingMessages.isEmpty,
+              let video = events.last(where: { $0.id == newestVideoEventID }) else { return false }
+        return !events.contains { $0.sequence > video.sequence && $0.role == "user" && $0.eventType == "user_message" }
+    }
 
     private var sceneSetEntries: [SceneSetEntry] {
         timeline.compactMap { entry in if case .sceneSet(let set) = entry.content { set } else { nil } }
@@ -1155,6 +1168,8 @@ private struct CreationWorkspaceView: View {
         if selectedFormat == nil, timelineMessages.isEmpty, pendingMessages.isEmpty {
             return String(localized: "Describe your video")
         }
+        if showsVisualIdeas { return visualAsks.hasAsks ? String(localized: "Or say what to change") : String(localized: "Create anything") }
+        if visualIdeasItemID != nil, currentProject.status == .ready { return String(localized: "Ask for any change") }
         return String(localized: "Add instructions (optional)")
     }
 
@@ -2084,8 +2099,8 @@ private struct CreationWorkspaceView: View {
                 openEditor()
             }).chatRowPlace(entry.id).id(entry.id)
         case .visualAsk(let offer):
-            VisualAskRow(offer: offer, asks: visualAsks, open: { card in
-                editorSession.clipToOpen = card
+            VisualAskRow(offer: offer, asks: visualAsks, change: { ask in
+                editorSession.shotToChange = ask.slotID
                 openEditor()
             }).chatRowPlace(entry.id).id(entry.id)
         case .message, .media:
@@ -2930,6 +2945,7 @@ private struct CreationWorkspaceView: View {
                 genericChatWorkspace
                     .task(id: clipsToRead) { await loadCutaways() }
                     .task(id: asksToRead) { await watchVisualAsks() }
+                    .task(id: ideasToRead) { await loadVisualIdeas() }
             }
         }
         .background(WorkspaceSurface())
@@ -3218,6 +3234,8 @@ private struct CreationWorkspaceView: View {
                     conversation: { AnyView(editorConversation) },
                     sceneSets: showsSceneSets ? sceneSets : nil,
                     cutaways: cutaways,
+                    visualIdeas: visualIdeas,
+                    visualAsks: visualAsks,
                     onBack: close
                 )
                 .environmentObject(model)
@@ -3241,6 +3259,14 @@ private struct CreationWorkspaceView: View {
             conversationHistory(rows.history, echoes: echoes)
         } latest: {
             conversationLatest(rows.latest, echoes: echoes)
+            if showsVisualIdeas {
+                VisualIdeasCard(suggestions: visualIdeas, asks: visualAsks) {
+                    Task {
+                        _ = try? await refreshDelta()
+                        scrollRequest += 1
+                    }
+                }
+            }
             firstPromptSuggestions
         }
         .accessibilityHidden(projectsDrawerOpen)
@@ -3932,8 +3958,22 @@ private struct CreationWorkspaceView: View {
         guard let itemID = fullThread?.activePlanItemID else { return }
         // `self` would keep the whole chat, as above.
         visualAsks.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                             settle: { [weak editorSession] in await editorSession?.settleForVisuals() ?? true },
                              draftChanged: { [weak editorSession] in await editorSession?.synchronizePromptRevision() })
+        await visualAsks.load()
         await visualAsks.watch()
+    }
+
+    private func loadVisualIdeas() async {
+        guard let itemID = visualIdeasItemID else { return visualIdeas.clear() }
+        // Another video of the same project: what Kria saw is out of date.
+        if visualIdeasVideo != newestVideoEventID { visualIdeas.clear() }
+        visualIdeasVideo = newestVideoEventID
+        visualIdeas.configure(client: model.api, itemID: itemID, settle: { [weak editorSession] in await editorSession?.settleForVisuals() ?? true })
+        // Only for a video she has just been given: an old chat opens without asking.
+        guard showsVisualIdeas, visualIdeas.answer(.video) == nil, visualIdeas.problem(.video) == nil else { return }
+        // Not part of this task: a redraw must not cancel a look that has begun.
+        Task { [visualIdeas] in await visualIdeas.look(.video) }
     }
 
     @ViewBuilder private func sceneSetRow(_ entry: SceneSetEntry) -> some View {

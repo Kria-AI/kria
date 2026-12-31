@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.19.0] - 2026-12-31
+
+### Changed
+- feat(visuals): AI visuals screens with suggestions, versions and "Not for me" (KRI-1830) (#3001) <!-- release-pr: 3001 -->
+
 ## [0.93.18.0] - 2026-12-31
 
 ### Fixed
