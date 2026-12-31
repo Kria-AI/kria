@@ -219,7 +219,7 @@
   "KriaUITests/NativeCaptionAnimationUITests/testWordDisplayKeepsTheChosenAnimationOnCueCaptions": 100.0,
   "KriaUITests/NativeCaptionAnimationUITests/testWordDisplayKeepsTheChosenAnimationOnLyricCaptions": 100.0,
   "KriaUITests/CutEffectUITests/testT18OneTypedPromptIsEnough": 50.1,
-  "KriaUITests/PlacedSceneOpenUITests/testASaveBeforeTheSceneIsReadStillHasIt": 38.5,
+  "KriaUITests/PlacedSceneOpenUITests/testASaveBeforeTheSceneIsReadStillHasIt": 55.9,
   "KriaUITests/YearRecapUITests/testDeleteThenAddVideoFromPhotos": 55,
   "KriaUITests/YearRecapUITests/testDrawerToNativeRecapEditor": 75,
   "KriaUITests/YearRecapUITests/testSwitchTypeKeepsTheOriginalFormatOnCancel": 25,
