@@ -794,7 +794,11 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: macos-15
+    # macos-15 Apple Silicon capacity left this job queued 20-50 min with
+    # runner_id 0 until GitHub cancelled it (2026-12-29). macos-26 is the
+    # hosted image that still ships Xcode 26.3, the version latest-stable
+    # selected on macos-15. Pin 26.3 so this job does not jump to 26.6.
+    runs-on: macos-26
     # Up to three duration-balanced legs. `unit` compiles, runs unit tests, the
     # UI smoke subset and the named-unit gate; `creation` and `screens` compile
     # from the same cache and split the fixture-driven journeys. One serial Mac
@@ -819,7 +823,7 @@ jobs:
         if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: latest-stable
+          xcode-version: "26.3"
       - name: Start simulator boot early
         if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'
         run: |
