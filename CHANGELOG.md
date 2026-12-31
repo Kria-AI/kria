@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.32.0] - 2026-12-31
+
+### Changed
+- feat(visuals): a preview picture before a clip is made (KRI-1830) (#3004) <!-- release-pr: 3004 -->
+
 ## [0.93.31.0] - 2026-12-31
 
 ### Fixed
