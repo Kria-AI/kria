@@ -12,7 +12,7 @@ on:
     - cron: "23 17 * * *"
   workflow_dispatch:
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, codex/ci-impact-validation]
   push:
     branches: [main]
 
