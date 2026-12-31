@@ -1868,22 +1868,28 @@ import KriaMediaEngine
         var order = before.map { ($0, Double.infinity) }
         for clip in session.timelineClips { order += [(.blue, clip.start), (.green, clip.start + 0.4)] }
         order.append((.light, total))
-        var behind = 0.0, last = Double.infinity
-        for (picture, second) in seen {
+        var behind = 0.0
+        for (index, (picture, second)) in seen.enumerated() {
             guard let next = order.firstIndex(where: { $0.0 == picture }) else {
                 XCTFail("\(picture) does not belong there: \(trace)", line: line)
                 break
             }
-            behind = max(behind, second - order[next].1)
+            // Where Play was tapped on a white picture, the white one that stays to the end is the card.
+            let isTheCard = picture == .light && index == seen.count - 1
+            behind = max(behind, second - (isTheCard ? total : order[next].1))
             if order[next].1 == total { XCTAssertGreaterThan(second, total - 0.1, "the card is not early: \(trace)", line: line) }
-            last = order[next].1
             order.removeFirst(next + 1)
         }
         let keptUp = longestGap < .milliseconds(50) && behind < 0.3
         print("THE END: \(keptUp ? "kept up" : "behind"), longest gap \(longestGap), screen \(behind) s behind: \(trace)")
-        if keptUp { XCTAssertEqual(seen.last?.picture, .light, "the last frame stays: \(trace)", line: line) }
-        // With a second and more between two looks the whole video can pass before the screen has any frame of it.
-        if longestGap < .seconds(1) { XCTAssertTrue(last.isFinite, "what was there before Play is gone: \(trace)", line: line) }
+        if keptUp {
+            XCTAssertEqual(seen.last?.picture, .light, "the last frame stays: \(trace)", line: line)
+            // Where Play was tapped on a white picture, the card alone does not show that anything played.
+            if before.contains(.light) { XCTAssertTrue(seen.contains { $0.picture == .blue }, "the video is seen: \(trace)", line: line) }
+        }
+        // With a second and more between two looks the whole video can pass before the screen has any frame of it. With less, two
+        // clips of 0.1 s can: then the card comes right after the still, and is the right picture for the end.
+        if longestGap < .seconds(1) { XCTAssertNotEqual(seen.last?.picture, before.first, "what was there before Play is gone: \(trace)", line: line) }
         XCTAssertFalse(session.isPlaying, trace, line: line)
         XCTAssertEqual(session.currentTime, session.playbackDuration, "the playhead", line: line)
         XCTAssertEqual(session.playbackDuration, total + 1.6, accuracy: 0.05, "the clips and the card", line: line)

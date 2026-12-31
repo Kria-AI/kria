@@ -484,6 +484,11 @@ red 0.00 (0 ms), blue 0.38 (461 ms), card 1.80 (2607 ms); still let through at 1
 red 0.08 (0 ms), green 1.63 (1626 ms), blue 1.86 (1863 ms), green 2.25 (2175 ms); still let through at 74.6 s, there 0.39 s later: [green, yellow]
 ```
 
+After the merge, on a busy Mac at normal speed, the check itself failed once: `yellow 0.00 (0 ms), card 0.53 (540 ms)`, clips of 0.1 s, Play tapped
+at the end, 0.38 s between two looks. The screen went from the still straight to the card, the right picture for the end. The check took that
+white picture for the one Play was tapped on. A white picture that stays to the end is the card now. On a Mac that keeps up, the video has to be
+seen before it, as before. On the 131 endings logged so far (both versions run over the logs) only this one is judged differently.
+
 At 12 times slower two of these tests first failed once each, in their own setup, without a black picture. In 26 the old video of 1.8 s was
 over before the new one was built, so the new one stood at 1.8 of 1.9 s and waited for a tap: the test now taps Play there, still before the
 layer has a picture. 25 still asked for the card when the screen was too late to draw it: it now goes by the rule above.
