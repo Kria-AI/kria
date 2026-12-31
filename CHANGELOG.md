@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.30.0] - 2026-12-31
+
+### Changed
+- ci: size API jobs by impacted tests and recorded durations (#3011) <!-- release-pr: 3011 -->
+
 ## [0.93.29.0] - 2026-12-31
 
 ### Fixed
