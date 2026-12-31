@@ -321,13 +321,19 @@ final class RecipeVideoInstruction: NSObject, AVVideoCompositionInstructionProto
 final class PreviewPlaybackFrameReceipt: @unchecked Sendable {
     private let lock = NSLock()
     private var pending: (revision: UUID?, callback: @Sendable (Double) -> Void)?
+    private var drawn: (revision: UUID?, second: Double)?
 
+    /// The second of the last frame drawn as `revision`.
+    func lastSecond(of revision: UUID?) -> Double? {
+        lock.withLock { drawn.flatMap { $0.revision == revision ? $0.second : nil } }
+    }
     func arm(revision: UUID?, callback: @escaping @Sendable (Double) -> Void) {
         lock.lock(); pending = (revision, callback); lock.unlock()
     }
     func cancel() { lock.lock(); pending = nil; lock.unlock() }
     func complete(revision: UUID?, at time: Double) {
         lock.lock()
+        drawn = (revision, time)
         guard let pending, pending.revision == revision else { lock.unlock(); return }
         self.pending = nil
         lock.unlock()
