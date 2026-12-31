@@ -65,11 +65,14 @@ jobs:
     #
     # Nightly and manual regressions use the duration-balanced shards: the full
     # suite run serially outlasts timeout-minutes (build+unit ~19 min, UI >56).
-    # The full suite records ~261 min of UI time, so it takes five shards
+    # The full suite records ~476 min of UI time over five shards
     # (ui_tests.MAX_SHARDS): at three, every shard needed ~90 min and was
     # cancelled at the 75-minute limit (KRI-1379, run 43009921809).
     # Each regression leg builds from the warm cache; shard 1 runs unit tests
-    # and saves the cache. Main's one-leg smoke lane owns TestFlight dispatch.
+    # and saves the cache, so its UI share is planned 44 min shorter
+    # (ui_tests.UNIT_OVERHEAD_SECONDS). On a schedule or dispatch a red unit
+    # step still hands its build to the UI step, and the job stays red.
+    # Main's one-leg smoke lane owns TestFlight dispatch.
     #
     # On a push to main the Mac leg starts only when the selector says an
     # iPhone or TestFlight release input changed since the last green push
