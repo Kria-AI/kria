@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.26.0] - 2026-12-31
+
+### Changed
+- feat(ios): Select a whole Photos album for upload (KRI-1981) (#3003) <!-- release-pr: 3003 -->
+
 ## [0.93.25.0] - 2026-12-31
 
 ### Changed
