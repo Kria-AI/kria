@@ -890,8 +890,13 @@ project-test-only edits could select `smoke,projects`.
 
 Main pushes run build/unit/smoke. PRs run build and unit tests, and a PR with
 `ios_ui=true` also runs a bounded native UI subset before merge: the selector's
-`smoke,<group>` when exactly one feature group changed, or `smoke` alone when the
-selector reports `full` (the full suite itself runs nightly/manual; PRs run
+`smoke,<group>-gate` (that group's merge gate plus the changed screens' and
+changed UI test files' tests; a mapped UI test file keeps `smoke,<group>`) when
+exactly one feature group changed, or `smoke` alone when the selector reports
+`full` (the full suite itself runs nightly/manual, and
+`scripts/ci/nightly-coverage.py` checks that the tests PRs skip ran there; the
+gate, its critical flows and the `CI_PR_GATE=full` rollback are described in
+`docs/runbooks/change-based-ci.md`; PRs run
 the selected group on the `unit` leg of `iPhone validation`, and native
 journeys on its `creation`/`screens` legs). This exists because a PR that was green on
 build and unit tests broke creation-to-ready for every later merge (#1088); the
@@ -899,7 +904,7 @@ smoke group contains that scenario. `smoke` is emitted only for main pushes;
 the final gate accepts it only on a push with exactly one native leg. PR and
 nightly/manual selector outputs keep their stricter group contract.
 The selector retains `ios` and `ios_ui`, adding `ios_ui_groups` (`none`, `full`,
-`smoke` for main, `smoke,<group>`, or a method-level value, described below). The required
+`smoke` for main, `smoke,<group>`, `smoke,<group>-gate`, or a method-level value, described below). The required
 `build-and-test` gate still rejects missing or inconsistent group outputs on every run.
 
 Method-level focus (KRI-168). When every diff hunk in a changed UI test file
@@ -926,7 +931,8 @@ by `preship-check.sh`) with the fix command; selection ignores the stale entry
 instead of failing the UI leg. After a rename, `make sync-test-registries`
 follows a renamed UI test file or app source, a renamed class and a renamed test
 method into the registry, the manifest's `xctests`, the `ci.yml` native steps,
-`scripts/ci/journey-gate.py`, `scripts/ios/render_evidence.py` and the
+`scripts/ci/journey-gate.py`, `scripts/ios/render_evidence.py`,
+`scripts/ios/unit-test-measured-durations.json` and the
 `scripts/ios/tests` self-tests (which borrow real test files from the tree through
 `ui_fixture.py` or use synthetic names). If sync cannot follow an entry, its closing line says to edit or
 delete the entry by hand, not to run sync again. A new unclassified class makes smoke larger

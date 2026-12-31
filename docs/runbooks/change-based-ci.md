@@ -281,13 +281,59 @@ unit legs seen (KRI-1943). A changed UI test file selects the group that
 owns its tests (`ui_tests.file_group`); a file with shared file-scope helpers
 needs an explicit `sources` mapping or selects `full`. Refresh the durations
 with `scripts/ios/refresh-ui-durations.py`, which reads both `iOS` and `CI`
-native legs. The `unit` leg also skips the export/OCR unit
-proofs listed in `scripts/ios/render_evidence.py` (real MP4 exports read back
-with Vision) unless the PR touches the render, export or text code in that
-file's trigger list, or a selected journey names them (`journey-gate.py
-native-units` needs every named test in the unit results): after they landed on 2026-10-30 the leg's unit execution
-went from a median of ~12 to ~22 min. `ios.yml` runs the whole unit suite on
-every main push and nightly, so they still gate each merge's follow-up. The legs start as soon as selection finishes and compile while
+native legs.
+
+**Slow unit proofs (lean PR gate).** About 70 KriaTests cases take 5 s or more on
+a hosted Mac (live previews, MP4 exports read back with Vision, real-time
+playback); `scripts/ios/unit-test-measured-durations.json` lists each with its
+median seconds (73 cases, 37.8 min, from 23 hosted unit legs of 2026-12-29..31).
+They were most of the `unit` leg: the whole suite took 29-56 min of a 42-85 min
+leg, the cases under 5 s only 7-13 min. A PR runs a listed case only when its
+diff can change what the case observes (`scripts/ios/render_evidence.py`): its
+test file, a Swift file declaring a type, extension member or free function the
+test file (or the test support it builds on, one step deep) names, a fixture it
+names, or a String Catalog when it reads localized strings. A shared input (the
+media engine package, generated API contract, resources, fonts, `project.yml`,
+the server caption guides, the selector and its list), a deleted or renamed
+Swift file, a test helper with no test class or a fixture no test names runs all
+of them. Three critical cases (`render_evidence.CRITICAL`: a preview/export pixel
+proof and two Save/reopen/Undo proofs) run on every PR, and so does any case a
+selected journey names. An unlisted case always runs, so a new slow test runs on
+every PR until it is measured. The selector's `ios_slow_proofs` output (`all`,
+`none` or the kept cases) reaches `verify.sh` as `KRIA_IOS_SLOW_PROOFS`; it skips
+only when the value is set and not `all`, so a missing or unreadable value skips
+nothing. Every push to `main` that gets a Mac and nightly shard 1 run the whole
+unit suite. The step summary names how many ran and why. `render_evidence.py
+select BASE HEAD` prints a PR's choice; `refresh-ui-durations.py` rewrites the
+list from CI logs with the UI durations.
+
+**UI merge gate.** A PR whose UI change maps to one feature group runs
+`smoke,<group>-gate`: smoke plus that group's merge gate (`gate` in
+`ui-test-groups.json`: creation 12 tests, projects 7, editor 8; 4-7 recorded
+min each), plus, as explicit ids, every test of a changed UI test file and the
+tests of the changed screens (`ui_tests.area_tests`: tests in the group that use
+an accessibility identifier the changed source declares, cheapest first, up to
+`AREA_BUDGET_SECONDS`, 5 min). Together the gates cover the critical flows in
+`ui_tests.CRITICAL_FLOWS` (create, chat apply, save/reopen/undo,
+preview/export, uploads, permissions and consent, paid execution); `make
+check-test-registries` fails a flow no existing gate test covers and a gate test
+outside its group, and `test_ui_merge_gate.py` fails a gate over
+`GATE_BUDGET_SECONDS` (8 recorded min) or a gated PR that would need a second
+Mac. It stays on the
+`unit` leg's Mac: a group PR no longer adds `ui-<i>` legs. A changed UI test file
+that `sources` maps (its helpers are used by other files) still selects the whole
+`smoke,<group>`, which may shard as above. Shared, unmapped and multi-group
+changes select `full`, which PRs run as smoke, as before. Main pushes still run
+smoke; nightly and manual runs still run `full` on five shards, and the manual
+`benchmark_ui_group` still runs a whole group. `scripts/ci/nightly-coverage.py`
+(below) checks that the tests a PR no longer runs did run there.
+
+Rollback: set the repository variable `CI_PR_GATE=full`. PRs then run every slow
+unit proof and the whole UI group again (`smoke,<group>`), with no code change.
+The guards are `scripts/ci/test_render_evidence.py` (U1-U14),
+`scripts/ios/tests/test_ui_merge_gate.py` (G1-G8) and
+`scripts/ci/test_nightly_coverage.py` (N1-N3); each test names the failure mode
+it covers. The legs start as soon as selection finishes and compile while
 `journey-offline` and `journey-offline-batch` run; `scripts/ci/wait-for-jobs.py`
 blocks only before the fixture bundle is downloaded and fails the leg unless
 `journey-offline` (and `journey-library`, when selected) succeeded, so the
@@ -365,8 +411,9 @@ not exist in that target; a problem `sync` cannot fix names its own fix, the res
 end with `make sync-test-registries`. After a rename, `make sync-test-registries` rewrites the renamed paths
 in those files and follows Swift class and test-method renames into
 `ui-test-groups.json`, the manifest's `xctests`, the `ci.yml` native steps,
-`scripts/ci/journey-gate.py`, `scripts/ios/render_evidence.py` and the
-`scripts/ios/tests` self-tests, including a renamed UI test file path, class
+`scripts/ci/journey-gate.py`, `scripts/ios/render_evidence.py`,
+`scripts/ios/unit-test-measured-durations.json` (slow unit proofs), the `gate`
+entries and the `scripts/ios/tests` self-tests, including a renamed UI test file path, class
 name and `func` name they quote (stage a file rename first); `check` names a file
 that still holds the old name or a `src/apps/ios/Tests/...swift` path that is gone.
 When sync cannot follow an entry (a method renamed in the same edit that adds or
@@ -917,6 +964,28 @@ The guard is `scripts/ci/test_nightly_alert.py`: it lists the ways the alert can
 fail and holds the job's `needs` (every other job, so it runs last), its
 schedule-only condition and its permissions. A new job in either workflow must
 be added to `nightly-alert`'s `needs`.
+
+### Did the tests PRs skip run? (`nightly-coverage.py`)
+
+PRs skip most of each feature group's UI tests and the slow unit proofs their
+diff cannot reach. `scripts/ci/nightly-coverage.py` checks, from job logs only
+(no artifacts), that each of those tests both was selected and finished
+(`Test Case ... passed|failed`) in a recent `ios.yml` regression run on `main`:
+the last 7 scheduled runs plus manual dispatches since the oldest of them, every
+attempt. A cancelled, timed-out or unreadable shard counts for nothing, even if
+its log shows passing tests; a failed shard's finished tests count as run and
+its failures are listed. It exits 0 when every moved test ran, 1 when any did
+not (or no run was found), 2 when the API failed.
+
+```sh
+GITHUB_REPOSITORY=Kria-AI/kria python3 scripts/ci/nightly-coverage.py --runs 7 [--json out.json]
+```
+
+On 2026-12-31 it reported NOT COVERED: of 820 moved tests, 43 had not finished
+in the last 7 nightlies (19 new `ChatSafetyNetTests` cases, since every shard 1
+in the window was cancelled or failed; 24 UI tests in shards that were cancelled
+or stopped early), and 3 last failed. Until the nightly is green again, a
+moved test's last proof can be days old; the report names each one.
 
 ## Verification and rollback
 
