@@ -405,7 +405,25 @@ elif [[ "$MODE" == "prepare-ui" && "${KRIA_IOS_UNIT_TESTS:-1}" == "0" ]]; then
   echo "Unit execution skipped: another shard runs it for this commit" | tee "$RESULT_DIR/unit.log"
 else
   timed "Unit execution (includes runner startup)" xcodebuild "${RUN_TEST_ARGS[@]}" \
-    -resultBundlePath "$RESULT_DIR/unit.xcresult" test-without-building 2>&1 | tee "$RESULT_DIR/unit.log"
+    -resultBundlePath "$RESULT_DIR/unit.xcresult" test-without-building 2>&1 | tee "$RESULT_DIR/unit.log" \
+    || UNIT_STATUS=$?
+fi
+
+write_ui_receipt() {
+  mkdir -p "$DERIVED_DATA"
+  CURRENT_INPUTS="$(python3 "$REPO_ROOT/scripts/ios/cache-inputs.py" fingerprint)"
+  printf '%s\n%s\n' "$SIMULATOR_ID" "$CURRENT_INPUTS" > "$UI_RECEIPT"
+}
+
+# A red unit phase stops here, red. Only the nightly/manual regression opts in
+# (KRIA_IOS_UI_AFTER_UNIT_FAILURE=1, ios.yml) to have this same build's UI tests
+# run anyway, so one failing unit test cannot hide a whole shard of UI results.
+if [[ "${UNIT_STATUS:-0}" -ne 0 ]]; then
+  if [[ "$MODE" == "prepare-ui" && "${KRIA_IOS_UI_AFTER_UNIT_FAILURE:-0}" == "1" ]]; then
+    write_ui_receipt
+    echo "Unit tests failed (exit $UNIT_STATUS). This build's UI tests still run; this step stays red." >&2
+  fi
+  exit "$UNIT_STATUS"
 fi
 
 if [[ "$MODE" == "full" ]]; then
@@ -413,7 +431,5 @@ if [[ "$MODE" == "full" ]]; then
 fi
 
 if [[ "$MODE" == "prepare-ui" ]]; then
-  mkdir -p "$DERIVED_DATA"
-  CURRENT_INPUTS="$(python3 "$REPO_ROOT/scripts/ios/cache-inputs.py" fingerprint)"
-  printf '%s\n%s\n' "$SIMULATOR_ID" "$CURRENT_INPUTS" > "$UI_RECEIPT"
+  write_ui_receipt
 fi
