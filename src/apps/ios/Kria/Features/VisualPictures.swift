@@ -23,7 +23,8 @@ struct VisualStill: View {
     }
 
     @ViewBuilder private var missing: some View {
-        if !isQuiet { KriaColor.warningSoft.overlay { Image(systemName: "sparkle").font(.system(size: 20)).foregroundStyle(KriaColor.zinc) } }
+        // Clear and not nothing: SwiftUI never starts the loading of a picture whose view is empty.
+        if isQuiet { Color.clear } else { KriaColor.warningSoft.overlay { Image(systemName: "sparkle").font(.system(size: 20)).foregroundStyle(KriaColor.zinc) } }
     }
 }
 

@@ -113,6 +113,13 @@ final class VisualAskUITests: XCTestCase {
             .press(forDuration: 0.1, thenDragTo: compare.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
         XCTAssertFalse((compare.value as? String ?? "").contains("50"), "the handle moved")
         shot(app, "visual-ask-offer-dragged")
+        XCTAssertFalse(app.buttons["drawer-new-chat"].isHittable, "the drag did not open the projects")
+        // Beside the handle the picture scrolls the chat like everything else.
+        let top = compare.frame.minY
+        compare.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: compare.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)),
+                   withVelocity: .default, thenHoldForDuration: 0.5) // A chat that still glides would take the next tap for a stop.
+        XCTAssertGreaterThan(compare.frame.minY, top + 40, "the chat scrolled")
         reveal(make, in: app)
         make.tap()
         XCTAssertTrue(element(app, "visual-ask-problem").waitForExistence(timeout: 10))

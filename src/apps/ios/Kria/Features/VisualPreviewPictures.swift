@@ -46,7 +46,15 @@ struct VisualDrawingTag: View {
     let id: String
 
     var body: some View {
-        if previews.isDrawing(id) { VisualTag(text: String(localized: "Making preview…"), symbol: "sparkle", color: KriaColor.mutedInk).padding(12) }
+        if previews.isDrawing(id) {
+            let text = String(localized: "Making preview…")
+            // The editor's small video has no room for one line, and the largest text would cover it.
+            ViewThatFits(in: .horizontal) {
+                VisualTag(text: text, symbol: "sparkle", color: KriaColor.mutedInk).padding(12)
+                VisualTag(text: text, color: KriaColor.mutedInk).multilineTextAlignment(.center).padding(6)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        }
     }
 }
 
@@ -57,6 +65,8 @@ struct VisualCompare: View {
     let known: String?
     let still: String?
     var orders = true
+    /// Narrower than this, the two words would touch.
+    private static let tagsSideBySide: CGFloat = 240
     /// How much of the width is her own shot.
     @State private var split = 0.5
 
@@ -70,15 +80,26 @@ struct VisualCompare: View {
                 VisualStill(link: still)
                 VisualPreviewLayer(previews: previews, id: id, known: known, orders: orders)
                     .mask(alignment: .trailing) { Rectangle().frame(width: max(0, size.width - edge)) }
-                // Each word belongs to its side and goes with it.
-                VisualTag(text: String(localized: "Original")).fixedSize().padding(10)
-                    .frame(width: isSeen ? edge : size.width, alignment: .leading).clipped()
-                if isSeen {
-                    VisualTag(text: String(localized: "Preview")).fixedSize().padding(10)
-                        .frame(width: max(0, size.width - edge), alignment: .trailing).clipped()
-                        .frame(width: size.width, alignment: .trailing)
-                    handle(size, edge)
+                if isSeen { handle(size, edge) }
+                Group {
+                    // Each word belongs to its side and goes with it.
+                    if isSeen, size.width < Self.tagsSideBySide {
+                        // The editor's small video: whole words, one at the top and one at the bottom, while their side is there.
+                        VisualTag(text: String(localized: "Original")).fixedSize().padding(6)
+                            .frame(width: size.width, height: size.height, alignment: .topLeading).opacity(split < 0.25 ? 0 : 1)
+                        VisualTag(text: String(localized: "Preview")).fixedSize().padding(6)
+                            .frame(width: size.width, height: size.height, alignment: .bottomTrailing).opacity(split > 0.75 ? 0 : 1)
+                    } else {
+                        VisualTag(text: String(localized: "Original")).fixedSize().padding(10)
+                            .frame(width: isSeen ? edge : size.width, alignment: .leading).clipped()
+                        if isSeen {
+                            VisualTag(text: String(localized: "Preview")).fixedSize().padding(10)
+                                .frame(width: max(0, size.width - edge), alignment: .trailing).clipped()
+                                .frame(width: size.width, alignment: .trailing)
+                        }
+                    }
                 }
+                .allowsHitTesting(false)
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
