@@ -15,18 +15,27 @@ the manual regressions on main since the oldest of them, and reports for each
 moved test the last run that executed it (passed or failed), and every moved
 test that none of them executed.
 
-Only a "passed" or "failed" line for the test in a native shard's own log
-counts. A run's or job's conclusion never does, so a cancelled shard, a shard
-whose log is gone and a shard that stopped before its UI step (shard 1 after a
-red unit step) prove nothing for the tests they held. Runs of other branches,
-pushes, pull requests and non-regression jobs (repeat-tests) are ignored; a job
-carried into a re-run attempt is read once. Failure modes: N1-N3 in
-scripts/ci/test_nightly_coverage.py.
+Only a "passed" or "failed" line for the test in the log of a native shard
+that COMPLETED counts: its job finished green or red and none of its test steps
+was cancelled. A run's or job's conclusion never stands in for the line, and a
+cancelled, timed-out or still-running shard counts for nothing even when its
+partial log is readable and shows a pass; neither do a shard whose log is gone
+and a shard that stopped before its UI step (shard 1 after a red unit step).
+A test whose newest completed execution failed is listed on its own. Runs of
+other branches, pushes, pull requests and non-regression jobs (repeat-tests)
+are ignored; a job carried into a re-run attempt is read once. Failure modes:
+N1-N6 in scripts/ci/test_nightly_coverage.py.
+
+Release proof (--run ID or --sha SHA) reads one run only: that scheduled run,
+or the newest scheduled run of the workflow on main at that source commit.
+Older nights and manual dispatches never count there; a manual run, or a
+commit no scheduled run tested, is not covered.
 
 Exit status: 0 when every moved test was executed at least once in the window,
 1 when one was not or the window holds no nightly, 2 on a GitHub API error.
 
-usage: nightly-coverage.py [--repo OWNER/REPO] [--runs N] [--workflow ios.yml] [--json PATH]
+usage: nightly-coverage.py [--repo OWNER/REPO] [--runs N | --run ID | --sha SHA]
+                           [--workflow ios.yml] [--json PATH]
 """
 
 import argparse
@@ -54,6 +63,8 @@ BRANCH = "main"
 NATIVE = "ios-tests (native"
 # The steps of a native shard that run the tests (ios.yml).
 TEST_STEPS = ("Build and unit tests", "Native UI tests (reuse compiled build)")
+# Job conclusions of a shard that ran to its end (a timeout is "cancelled").
+FINISHED = ("success", "failure")
 RESULT = re.compile(
     r"^Test Case '-\[(KriaUITests|KriaTests)\.(\w+) (test\w+)\]' (passed|failed) \(",
     re.M,
@@ -99,8 +110,11 @@ def api(gh, path):
     return json.loads(gh(["api", path]))
 
 
-def list_runs(gh, repo, workflow, event, limit):
-    query = urllib.parse.urlencode({"event": event, "branch": BRANCH, "per_page": limit})
+def list_runs(gh, repo, workflow, event, limit, head_sha=None):
+    params = {"event": event, "branch": BRANCH, "per_page": limit}
+    if head_sha:
+        params["head_sha"] = head_sha
+    query = urllib.parse.urlencode(params)
     runs = api(gh, f"repos/{repo}/actions/workflows/{workflow}/runs?{query}")["workflow_runs"]
     # The query filters already; this keeps a run of another branch or event
     # out even if the API ignored a parameter (N3).
@@ -124,6 +138,28 @@ def nightly_runs(gh, repo, workflow="ios.yml", limit=7):
         if run["created_at"] >= since
     ]
     return sorted(scheduled + manual, key=lambda run: run["created_at"], reverse=True)
+
+
+def release_run(gh, repo, workflow="ios.yml", run_id=None, sha=None):
+    """(run, None) for release proof, or (None, why it proves nothing)."""
+    if run_id:
+        run = api(gh, f"repos/{repo}/actions/runs/{run_id}")
+        wrong_workflow = run.get("path") and not run["path"].endswith(f"/{workflow}")
+        if run["event"] != "schedule" or run["head_branch"] != BRANCH or wrong_workflow:
+            return None, (
+                f"run {run_id} is not a scheduled run of {workflow} on {BRANCH} "
+                f"({run['event']} on {run['head_branch']})"
+            )
+        return run, None
+    runs = [r for r in list_runs(gh, repo, workflow, "schedule", 100, head_sha=sha) if r.get("head_sha") == sha]
+    if not runs:
+        return None, f"no scheduled run of {workflow} on {BRANCH} at {sha}"
+    return max(runs, key=lambda run: run["created_at"]), None
+
+
+def completed(shard):
+    """The shard ran to its end: only its log lines count (N4)."""
+    return shard["conclusion"] in FINISHED and "cancelled" not in shard["steps"].values()
 
 
 def all_jobs(gh, repo, run_id):
@@ -160,7 +196,8 @@ def collect(gh, repo, runs):
                     "id": job["id"],
                     "name": job["name"],
                     "attempt": job.get("run_attempt", 1),
-                    "conclusion": job.get("conclusion") or job.get("status"),
+                    "conclusion": (job.get("conclusion") if job.get("status") == "completed" else None)
+                    or job.get("status"),
                     "steps": {
                         step["name"]: step.get("conclusion")
                         for step in job.get("steps") or ()
@@ -192,14 +229,17 @@ def collect(gh, repo, runs):
 
 def summarize(evidence, moved):
     tests = {test: {"from": where, "last": None, "runs": 0} for test, where in moved.items()}
-    runs = []
+    runs, unfinished_seen = [], set()
     for run in evidence:
         executed, chosen = {}, set()
         for shard in run["shards"]:
+            chosen |= set(shard["selected"])
+            if not completed(shard):
+                unfinished_seen |= shard["outcomes"].keys()
+                continue
             for test, outcome in shard["outcomes"].items():
                 if executed.get(test) != "passed":
                     executed[test] = outcome
-            chosen |= set(shard["selected"])
         mine = executed.keys() & tests.keys()
         for test in mine:
             entry = tests[test]
@@ -222,15 +262,20 @@ def summarize(evidence, moved):
             }
         )
     not_executed = sorted(test for test, entry in tests.items() if entry["last"] is None)
+
+    def last_was(outcome):
+        return sorted(
+            test for test, entry in tests.items() if entry["last"] and entry["last"]["outcome"] == outcome
+        )
+
     return {
         "tests": tests,
         "runs": runs,
         "not_executed": not_executed,
-        "failed": sorted(
-            test
-            for test, entry in tests.items()
-            if entry["last"] and entry["last"]["outcome"] == "failed"
-        ),
+        # Seen finishing only in shards that did not complete: they prove nothing.
+        "unfinished_only": sorted(set(not_executed) & unfinished_seen),
+        "passed": last_was("passed"),
+        "failed": last_was("failed"),
         "covered": bool(evidence) and not not_executed,
     }
 
@@ -244,10 +289,12 @@ def shard_note(shard):
         note += f" [{steps}]"
     if shard["log"] != "read":
         note += ", log unavailable: none of its tests count"
+    elif not completed(shard):
+        note += ", did not complete: none of its results count"
     return note
 
 
-def render(result, moved):
+def render(result, moved, window=None):
     kinds = {}
     for where in moved.values():
         kinds[where] = kinds.get(where, 0) + 1
@@ -255,7 +302,8 @@ def render(result, moved):
         f"Moved out of PR gating: {len(moved)} tests ("
         + ", ".join(f"{count} {where}" for where, count in sorted(kinds.items()))
         + ").",
-        f"Window: {len(result['runs'])} regression run(s) of ios.yml on {BRANCH} "
+        window
+        or f"Window: {len(result['runs'])} regression run(s) of ios.yml on {BRANCH} "
         "(schedule, plus manual dispatches since the oldest).",
         "",
     ]
@@ -283,6 +331,11 @@ def render(result, moved):
         lines += [
             f"- {test} ({moved[test]})" for test in result["not_executed"]
         ]
+        if result["unfinished_only"]:
+            lines.append(
+                f"  ({len(result['unfinished_only'])} of them finished only in shards that "
+                "did not complete, which prove nothing)"
+            )
     if result["failed"]:
         lines.append(f"Executed, last result failed ({len(result['failed'])}):")
         for test in result["failed"]:
@@ -304,19 +357,34 @@ def render(result, moved):
 def main(argv, gh=alert.run_gh, moved=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "{owner}/{repo}"))
-    parser.add_argument("--runs", type=int, default=7, help="scheduled runs to read (default 7)")
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument("--runs", type=int, default=7, help="scheduled runs to read (default 7)")
+    window.add_argument("--run", help="release proof: this scheduled run only")
+    window.add_argument("--sha", help="release proof: the newest scheduled run on main at this commit only")
     parser.add_argument("--workflow", default="ios.yml")
     parser.add_argument("--json", help="also write the full result here")
     args = parser.parse_args(argv)
     moved = moved if moved is not None else moved_tests()
+    header = None
     try:
-        runs = nightly_runs(gh, args.repo, args.workflow, args.runs)
+        if args.run or args.sha:
+            run, why = release_run(gh, args.repo, args.workflow, args.run, args.sha)
+            if run is None:
+                print(f"NOT COVERED: {why}; release proof needs a fresh scheduled run.")
+                return 1
+            runs = [run]
+            header = (
+                f"Release proof: scheduled run {run['id']} of {args.workflow} on {BRANCH} at "
+                f"{run.get('head_sha', '')[:9]} ({run['created_at']}) only; older and manual runs ignored."
+            )
+        else:
+            runs = nightly_runs(gh, args.repo, args.workflow, args.runs)
         evidence = collect(gh, args.repo, runs)
     except (subprocess.CalledProcessError, OSError, KeyError, ValueError) as error:
         print(f"nightly-coverage.py: GitHub API error: {error}", file=sys.stderr)
         return 2
     result = summarize(evidence, moved)
-    print(render(result, moved))
+    print(render(result, moved, header))
     if args.json:
         Path(args.json).write_text(json.dumps(result, indent=2) + "\n")
     return 0 if result["covered"] else 1

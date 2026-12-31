@@ -323,7 +323,7 @@ class NightlyCoverageTests(unittest.TestCase):
         )
         result = self.summary(gh)
         self.assertEqual(result["failed"], [UI_B])
-        self.assertEqual(result["passed"], [UI_A, UNIT])
+        self.assertEqual(result["passed"], sorted([UI_A, UNIT]))
         self.assertEqual(result["not_executed"], [])
         self.assertEqual(result["tests"][UI_B]["last"]["outcome"], "failed")
         out = io.StringIO()
