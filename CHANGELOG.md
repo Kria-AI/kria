@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.17.0] - 2026-12-31
+
+### Fixed
+- fix(phone): text on its own box takes a colour that reads on the box (KRI-1968) (#3002) <!-- release-pr: 3002 -->
+
 ## [0.93.16.0] - 2026-12-31
 
 ### Fixed
