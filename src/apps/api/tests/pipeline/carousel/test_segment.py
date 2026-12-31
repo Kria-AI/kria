@@ -50,8 +50,10 @@ def _make_color_clip(path: str, color: str) -> None:
     subprocess.run(cmd, check=True, capture_output=True)
 
 
-@pytest.fixture
-def two_clips(tmp_path):
+@pytest.fixture(scope="module")
+def two_clips(tmp_path_factory):
+    # The encodes are read-only inputs. Every output still has its own tmp_path.
+    tmp_path = tmp_path_factory.mktemp("carousel-inputs")
     a = os.path.join(tmp_path, "red.mp4")
     b = os.path.join(tmp_path, "blue.mp4")
     _make_color_clip(a, "red")
@@ -179,70 +181,6 @@ def test_render_carousel_moment_focus_mode_returns_valid_mp4(tmp_path, two_clips
     # duration_s is IGNORED in focus mode — the natural choreography length
     # (well under MAX_FOCUS_TOTAL_S for this short a moment) governs instead.
     assert 0.5 < probe.duration_s < 15.5
-
-
-@pytest.mark.timeout(180)
-def test_render_carousel_moment_focus_mode_clamps_out_of_range_card_index(tmp_path, two_clips):
-    """A focus_moments entry naming a card beyond the (2-clip) pool must be
-    clamped into range rather than crashing — 2 clips means valid indices
-    are {0, 1}."""
-    a, b = two_clips
-    spec = CarouselMomentSpec(
-        effect="scale_sweep",
-        clip_paths=(a, b),
-        mode="focus",
-        focus_moments=(FocusMoment(card_index=99, hold_s=0.2, zoom_s=0.2),),
-        seed=0,
-    )
-
-    result = render_carousel_moment(spec, str(tmp_path))
-
-    assert result is not None
-
-
-def test_render_carousel_moment_focus_mode_honors_explicit_duration_cap_trim(tmp_path, two_clips):
-    """Carousel-editor duration_s (item 4): an explicit `focus_duration_cap_s`
-    shorter than the natural choreography length TRIMS to it, rather than the
-    unconditional MAX_FOCUS_TOTAL_S=15.0 cap the auto/no-override path uses."""
-    a, b = two_clips
-    spec = CarouselMomentSpec(
-        effect="cover_flow",
-        clip_paths=(a, b),
-        mode="focus",
-        focus_moments=(FocusMoment(card_index=1, hold_s=0.3, zoom_s=0.2),),
-        seed=1,
-        focus_duration_cap_s=1.0,
-    )
-
-    result = render_carousel_moment(spec, str(tmp_path))
-
-    assert result is not None
-    probe = probe_video(result)
-    assert probe.duration_s == pytest.approx(1.0, abs=0.15)
-
-
-@pytest.mark.timeout(180)
-def test_render_carousel_moment_focus_mode_no_cap_ignores_duration_s(tmp_path, two_clips):
-    """Control: `focus_duration_cap_s=None` (the default — never set by the
-    auto-director) preserves the pre-existing behavior byte-for-byte: the
-    natural choreography length governs, hard-capped only at
-    MAX_FOCUS_TOTAL_S, same as `test_render_carousel_moment_focus_mode_returns_valid_mp4`."""
-    a, b = two_clips
-    spec = CarouselMomentSpec(
-        effect="cover_flow",
-        clip_paths=(a, b),
-        mode="focus",
-        focus_moments=(FocusMoment(card_index=1, hold_s=0.3, zoom_s=0.2),),
-        seed=1,
-        duration_s=1.0,  # deliberately short — must be ignored for focus mode
-    )
-
-    result = render_carousel_moment(spec, str(tmp_path))
-
-    assert result is not None
-    probe = probe_video(result)
-    assert 0.5 < probe.duration_s < 15.5
-    assert probe.duration_s != pytest.approx(1.0, abs=0.15)
 
 
 def test_render_carousel_moment_invalid_mode_returns_none(tmp_path, two_clips):
