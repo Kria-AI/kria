@@ -103,7 +103,9 @@ JOURNEY_PREFIXES = (
 
 # CI-visible corpus: a mapped change must execute its incident's fixture-backed
 # tests. Broad journey inputs without a mapping block the stable required check.
-JOURNEYS = journey_registry.journeys()
+# Routing uses manifest fields only. The registry check validates markers
+# and the execution commands resolve them against the current test tree.
+JOURNEYS = journey_registry.manifest_rows()
 JOURNEY_POLICY_PATHS = (
     ".github/workflows/ci.yml",
     ".github/workflows/ci-changes.yml",
