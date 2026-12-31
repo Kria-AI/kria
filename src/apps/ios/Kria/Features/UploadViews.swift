@@ -825,7 +825,7 @@ private struct FootagePhotosPicker: ViewModifier {
 
     func body(content: Content) -> some View {
         if libraryBacked {
-            content.sheet(isPresented: $isPresented, onDismiss: {
+            content.fullScreenCover(isPresented: $isPresented, onDismiss: {
                 // After the dismissal, not with it: the host closing its own sheet while this one is
                 // still on screen would tear both down mid-animation.
                 var endedEmpty = emptyCloseCancels && !didChooseNewFootage
@@ -934,18 +934,14 @@ struct LibraryPhotosPickerSheet: View {
     }
 
     @State private var albumSelection: AlbumSelection?
-    @State private var segment = GallerySegment.photos
     /// What was ticked when the sheet opened: the baseline Cancel returns to and the primary counts against.
     @State private var opening: [PhotosPickerItem]?
     @Environment(\.dynamicTypeSize) private var typeSize
-
-    private enum GallerySegment: Hashable { case photos, saved }
 
     private var count: Int { selection.compactMap(\.itemIdentifier).count }
     private var openingIDs: Set<String> { Set((opening ?? selection).compactMap(\.itemIdentifier)) }
     private var addedCount: Int { selection.compactMap(\.itemIdentifier).filter { !openingIDs.contains($0) }.count }
     private var removedAny: Bool { openingIDs.contains { id in !selection.contains { $0.itemIdentifier == id } } }
-    private var noun: String { kinds == .videos ? "clip" : "item" }
 
     private var cancelButton: some View {
         Button("Cancel") {
@@ -1013,40 +1009,42 @@ struct LibraryPhotosPickerSheet: View {
                 Button(album.localizedTitle ?? String(localized: "Untitled album")) { selectAlbum(album) }
             }
         } label: {
-            Label("Select album", systemImage: "rectangle.stack.badge.plus")
+            HStack(spacing: 5) {
+                Text("Select album").kriaType(.button)
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+            }
+            .frame(minHeight: 44)
         }
-        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+        .foregroundStyle(KriaColor.ink)
         .accessibilityIdentifier("gallery-albums")
+    }
+
+    private func uploadBar(_ switchTo: @escaping (FootageSourceKind) -> Void) -> some View {
+        HStack {
+            cancelButton
+            Spacer(minLength: 4)
+            if albums.isEmpty { title } else { albumMenu }
+            Spacer(minLength: 4)
+            Menu {
+                if let onRecord { Button("Record", systemImage: "video", action: onRecord) }
+                Button("Files", systemImage: "folder") { switchTo(.files) }
+                if offersSaved { Button("Saved uploads", systemImage: "tray") { switchTo(.savedUploads) } }
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.title2).frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel("More")
+            .foregroundStyle(KriaColor.ink)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 52)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 12).frame(minHeight: 56)
-            // Inline PhotosUI extends the sheet under the status bar. Keep Cancel reachable.
-            .padding(.top, onSwitch != nil ? 50 : 0)
-            if onSwitch != nil {
-                HStack(spacing: 8) {
-                    if offersSaved {
-                        KriaSegmentedControl(options: [(String(localized: "Photos"), GallerySegment.photos), (String(localized: "Saved uploads"), .saved)], selection: Binding(
-                            get: { segment },
-                            set: { next in
-                                segment = next
-                                if next == .saved { onSwitch?(.savedUploads) }
-                            }), fillsWidth: true)
-                            .accessibilityIdentifier("gallery-segments")
-                    } else {
-                        if !albums.isEmpty { albumMenu }
-                        Spacer(minLength: 0)
-                    }
-                    Button { onSwitch?(.files) } label: { Label("Files", systemImage: "folder") }
-                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium)).accessibilityIdentifier("gallery-files")
-                }
-                .padding(.horizontal, 16).padding(.bottom, 8)
-            }
-            if offersSaved && !albums.isEmpty { albumMenu }
-            if let onRecord, onSwitch != nil {
-                Button("Record", action: onRecord).accessibilityIdentifier("gallery-record")
+            if let onSwitch {
+                uploadBar(onSwitch)
+            } else {
+                header.padding(.horizontal, 12).frame(minHeight: 56)
             }
             if let albumMessage {
                 Text(albumMessage).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
@@ -1061,9 +1059,12 @@ struct LibraryPhotosPickerSheet: View {
                     LibraryGalleryGrid(selection: $selection, limit: limit, kinds: kinds, onRecord: onRecord)
                 }
             }
-            VStack(spacing: 8) {
+            let layout = onSwitch == nil || typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
                 Text("\(count) of \(limit) selected").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                     .accessibilityIdentifier("gallery-count")
+                    .layoutPriority(1)
                 // Counts only what this visit added: clips that were already attached when it opened are not "added".
                 let changed = addedCount > 0 || removedAny
                 let primaryTitle: String = {
