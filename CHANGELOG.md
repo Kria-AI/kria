@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.25.0] - 2026-12-31
+
+### Changed
+- ci: flag it when PR checks are slower than 20 minutes (#3010) <!-- release-pr: 3010 -->
+
 ## [0.93.24.0] - 2026-12-31
 
 ### Changed
