@@ -410,9 +410,110 @@ else passed.
 In most of the 16 failures of the first revised stress job the hosted Mac stood still for 10 to 44 s, longer than the tests waited.
 These changes are in the tests only, and no picture assertion changed:
 
-- They wait up to 60 s instead of 10 s for what has to come. The app's own 10 s limit for a missing frame is 60 s in tests that
-  are not about it.
+- They wait up to 60 s instead of 10 s for what has to come. The app's own 10 s limit for a missing frame stays as it is, and so does
+  the speed: time in which the whole app stood still does not count against that limit.
 - A held seek is let go when the player is more than a second past where it was to go: it can no longer be mistaken for landed.
-- Videos of saved edits and two others play at a quarter of the speed after the swap, so that they do not run out meanwhile.
+- The first clip is 90 s long instead of 7 s, see below.
 - The setup of the Save tests starts over when the first frame came after most of the clip.
 - What a stopped player had left to process is not counted as heard.
+
+### The test video was too short
+
+The hosted repeat of `008c095d9` still saw second 0 (blue) and a light picture. The same tests on `f9e87c63a`, at the app's own speed and
+limit, on a local simulator whose app gets one part in 6, 12 or 18 of the time, show the same pictures. The trace has the player's
+clock at every change:
+
+| Picture | Where in the test video | Seen at |
+|---|---|---|
+| Blue, and the low tone | the first 0.4 s of each clip; the second clip starts at 7.0 s | 7.01 to 8.79 s, 13 times |
+| Light | the Kria card, from 8.5 s (9.0 s before the edit) to the end | 8.51 to 10.1 s (9.33 to 9.71 s before the edit) |
+
+None was seen before its place in the video. (With one part in 12 or 18 of the time the screen is up to 1.4 s behind the player's clock,
+so blue is still there after 7.4 s.) The saved pictures of the light canvas show the card's wordmark. So the editor
+showed the right frame. The video had simply played that far while the test still waited: a rebuild takes up to 10 s there.
+
+### The end of a video was black
+
+The same traces, also at normal speed, showed a fault in the app. When a video was played to its end, the canvas went
+`[light, black, red]`: the Kria card, then black until the still of the end was drawn. That is 5 to 13 ms on a fast Mac and as long as
+the still takes elsewhere. Nothing is drawn at the very end of a composition, and a player that runs out goes exactly there.
+
+The preview's player now stops 1/2400 s before that, on its last frame. The editor never seeks later than 1/600 s before the end, so
+every second it can ask for is still there. The end is reported as before and the playhead goes to the full length. An export reads
+the composition and not the player, so it is as long as it was.
+
+| Mode | Test | Without the fix |
+|---|---|---|
+| 24. A video of two clips of 1 s, and of 0.1 s (the shortest the editor allows), plays to its end while the still of the end is not drawn yet. Then Play again | `testAShortVideoPlaysToItsEndAndStaysOnItsLastFrame` | 0 of 2, black at all 8 ends: `light at 2.01, black at 3.60` of 3.6 s, `light at 0.21, black at 1.80` of 1.8 s, and still black 2 s later |
+| 25. An edit follows then: the old video is the picture, and it stands on the black frame | `testAnEditAfterTheEndKeepsTheLastFrameUntilTheNewPicture` | 0 of 2: `[black]` at the end, `[black, yellow]` after the edit |
+| 25, an edit ends the video before the second that plays | `testAnEditThatEndsTheVideoBeforeTheSecondThatPlaysNeverLeavesTheCanvasBare` | with the player's new end, normal speed: passes. 12 times slower: 0 of 3, see mode 27 |
+| 26. The video is over before its layer has a picture | `testAShortVideoThatEndsBeforeItsLayerHasAPictureIsOver` | 0 of 2, when it is played once more: `light at 0.32, black at 1.90` of 1.9 s |
+| 27. An edit ends the video before the second that plays, and the still of the new end is drawn before the new video has a picture | `testAnEditThatEndsTheVideoBeforeTheSecondThatPlaysKeepsTheStillOfItsEnd` | 0 of 3: `[green, yellow, black, yellow]` |
+| 24, the length of the preview and of an export | `BrandingTests.testAPreviewStopsOnItsLastFrameAndAnExportKeepsTheFullLength` | fails: the player has no end of its own. The length and every exported frame are the same without and with the fix |
+
+**Mode 27** is a fault of its own, found when the app got one part in 12 of the time. The rebuilt video was started at its very end although nothing was
+left to play. The still of the end came, the start took it away again, and there was nothing under it. Now the new video is not started: it
+stands at its end, the still of that replaces the old picture and stays, the old player is let go, and Play shows the shorter video from
+second 0 to its own end.
+
+What these tests ask at any speed: nothing black, the pictures of the video in their order, the card not before its second, the last picture
+stays. Two things are looked at with the speed in mind:
+
+- When Play starts over from the end, the frame the video stood on may be seen before second 0. To a creator it is the picture that is on the
+  canvas already, the still of the end. Only the tests paint that still another colour.
+- A screen more than 1.6 s behind the player never shows the card. The last frame it did show has to stay then. Every run says whether it kept
+  up (no gap of 50 ms between two looks, no picture 0.3 s late), and when it did, the last picture has to be the card.
+
+Neither may last. What was on the canvas before Play has to be gone when the video is over, and at any speed the still of the end, once it is
+let through, has to replace the last frame and stay. One case is let off the first rule: with a second and more between two looks the whole
+video can pass before the screen has any frame of it. That came up 3 times in 21 endings of the slowest run (a gap of 12 s in a video of 4.6 s).
+The picture from before Play stayed then, never black. In one of the three the still of the end was seen to replace it; in the other two both
+had the same colour, so that run does not prove it. The still has a colour of its own now, and every ending logs when it was let through and
+when it was there. If that still cannot be drawn, the app takes the old picture away and the video's last frame is there.
+
+What fails at any speed: black, a picture out of its order, the card before its second, a playhead or a recipe of another length, and the old
+picture, or any frame, that is still there once the still of the end is let through. With less than a second between two looks also: the
+picture from before Play at the end. On a Mac that keeps up also: any last picture but the card.
+
+The repeat with these logs, one part in 12: 15 of 15, 21 endings with gaps of 0.2 to 1.3 s. No black. The picture from before Play was gone in
+all 21. The last picture was the card in 16, and the last frame the screen had reached (blue or green) in 5. The still was let through 18 times,
+17 to 78 s after Play, and was there 0.2 to 0.7 s later each time. Two of them, clips of 0.1 s and of 1 s (player's second, then real time since Play):
+
+```
+red 0.00 (0 ms), blue 0.38 (461 ms), card 1.80 (2607 ms); still let through at 18.2 s, there 0.55 s later: [card, yellow]
+red 0.08 (0 ms), green 1.63 (1626 ms), blue 1.86 (1863 ms), green 2.25 (2175 ms); still let through at 74.6 s, there 0.39 s later: [green, yellow]
+```
+
+At 12 times slower two of these tests first failed once each, in their own setup, without a black picture. In 26 the old video of 1.8 s was
+over before the new one was built, so the new one stood at 1.8 of 1.9 s and waited for a tap: the test now taps Play there, still before the
+layer has a picture. 25 still asked for the card when the screen was too late to draw it: it now goes by the rule above.
+
+Tests 24 and 26 also check that the playhead is at the full length (clips and card), that the recipe an export gets is as long as
+the clips, and that Play starts over at second 0. The engine's test exports the video twice, once with the player's new end and once
+without it: the same 108 frames for 3.6 s, and tracks of the full length.
+
+The clock at each change, `testAShortVideoPlaysToItsEndAndStaysOnItsLastFrame`, clips of 1 s, played twice:
+
+| | blue | green | blue | green | card | then |
+|---|---|---|---|---|---|---|
+| Without the fix | 0.08 | 0.41 | 1.02 | 1.42 | 2.01 | **black** at 3.600 |
+| again, from the end | 0.08 | 0.43 | 1.02 | 1.42 | 2.02 | **black** at 3.600 |
+| With the fix | 0.08 | 0.41 | 1.02 | 1.43 | 2.01 | the card stays until the still of the end is drawn |
+| again, from the end | 0.08 | 0.41 | 1.02 | 1.42 | 2.01 | the same |
+
+### Runs with main merged in
+
+Local iPhone 17 simulator (iOS 26.5), 2026-12-31. The app's 10 s limit and the speed of the playback are its own in every run.
+Rows marked * ran with main `35d4942cc`, the others with `825fa4b77`, which changes nothing about the preview.
+
+| Run | Result |
+|---|---|
+| The five tests of modes 24 to 27 without the two fixes, twice * | 0 of 10 |
+| The same with them, normal speed, three times | 15 of 15 |
+| The same, the app gets one part in 12 of the time, three times | 15 of 15 |
+| 23 focused cases (wrong picture, black picture, first sound after Play, an edit and a seek, HDR clip not converted yet, the end), normal speed, three times * | 69 of 69 |
+| Eight of them while the whole app stands still 15 s out of every 20 * | 8 of 8 |
+| Eight of them at one part in 12, three times * | 24 of 24 |
+| `NativeEditorPreviewSwapPictureTests` | 77 of 77 |
+
+The neighbouring test classes, the UI tests, the engine and the other slow cases: the result is in the pull request.

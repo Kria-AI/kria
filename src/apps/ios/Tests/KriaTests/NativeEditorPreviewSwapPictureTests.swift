@@ -1845,23 +1845,26 @@ import KriaMediaEngine
     /// the card not before its second, and the last frame stays. `before`: the still Play was tapped on and, when it starts over
     /// from the end, the frame the video stands on. To a creator those two are the same picture; only the tests paint them apart.
     /// A Mac that is more than the 1.6 s of the card behind never shows it. Then the last frame of the new video it did show has
-    /// to stay. No frame outlasts that: once the still of the end is let through (`.yellow`), it takes over and stays.
+    /// to stay. No frame outlasts that: once the still of the end is let through, it takes over and stays. It has another colour
+    /// than what was there before Play.
     @discardableResult
     private func expectTheEnd(of canvas: Canvas, clips total: Double, after before: [Picture], letTheStillTakeOver: Bool = true, line: UInt = #line) async throws -> Picture {
         let session = canvas.session, player = try XCTUnwrap(session.player)
-        var seen: [(picture: Picture, second: Double)] = [], looksAtTheEnd = 0
-        var looked = ContinuousClock.now, longestGap = Duration.zero
+        var seen: [(picture: Picture, second: Double)] = [], times: [String] = [], looksAtTheEnd = 0
+        let start = ContinuousClock.now
+        var looked = start, longestGap = Duration.zero
         _ = await until(every: .milliseconds(5), tries: 12_000) {
             let now = ContinuousClock.now, picture = canvas.picture()
             longestGap = max(longestGap, now - looked)
             looked = now
             if picture != seen.last?.picture {
                 seen.append((picture, player.currentTime().seconds))
+                times.append((now - start).formatted(.units(allowed: [.milliseconds], width: .narrow)))
             }
             if !session.isPlaying { looksAtTheEnd += 1 }
             return looksAtTheEnd > (picture == .light ? 100 : 400)
         }
-        let trace = seen.map { "\($0.picture) at \(String(format: "%.2f", $0.second))" }.joined(separator: ", ")
+        let trace = zip(seen, times).map { "\($0.picture) at \(String(format: "%.2f", $0.second)) (\($1))" }.joined(separator: ", ")
         var order = before.map { ($0, Double.infinity) }
         for clip in session.timelineClips { order += [(.blue, clip.start), (.green, clip.start + 0.4)] }
         order.append((.light, total))
@@ -1887,9 +1890,17 @@ import KriaMediaEngine
         let recipe = try XCTUnwrap(session.displayedSourcePreviewRecipe, line: line)
         XCTAssertEqual(TimelineMath.totalDuration(of: recipe), total, accuracy: 0.001, "what an export gets", line: line)
         if letTheStillTakeOver {
+            let still = before.first == .yellow ? Picture.red : .yellow, letThrough = ContinuousClock.now
+            canvas.stills.hold(next: still == .red ? .red : .yellow)
             canvas.stills.release()
-            let after = await canvas.pictures(for: .milliseconds(500)) { canvas.picture() == .yellow }
-            XCTAssertTrue(after.last == .yellow && after.dropLast().allSatisfy { $0 == seen.last?.picture }, "\(trace), then \(after)", line: line)
+            var tookOver = "never"
+            let after = await canvas.pictures(for: .milliseconds(500)) {
+                guard canvas.picture() == still else { return false }
+                tookOver = "\(ContinuousClock.now - letThrough)"
+                return true
+            }
+            print("THE STILL OF THE END: let through after \(letThrough - start), there \(tookOver) later: \(after)")
+            XCTAssertTrue(after.last == still && after.dropLast().allSatisfy { $0 == seen.last?.picture }, "\(trace), then \(after)", line: line)
         }
         XCTAssertFalse(session.isPlaying, line: line)
         XCTAssertFalse(session.previewStalled, line: line)
