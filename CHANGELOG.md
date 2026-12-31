@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.21.0] - 2026-12-31
+
+### Changed
+- ci: reduce test discovery time and balance API workers (#3005) <!-- release-pr: 3005 -->
+
 ## [0.93.20.0] - 2026-12-31
 
 ### Changed
