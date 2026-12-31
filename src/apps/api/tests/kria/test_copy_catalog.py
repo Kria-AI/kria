@@ -196,16 +196,30 @@ def test_conflicts_are_listed_not_collapsed() -> None:
         assert messages[key] == places[0]["tr"]
 
 
-def _with_lines_added(text: str) -> str:
-    """``text`` with a comment line at the top and above every top-level def/class (decorators
-    included): the code moves, no Turkish changes."""
-    lines = text.splitlines(keepends=True)
+@cache
+def _say_locations(text: str) -> tuple[set[int], list[tuple[int, str]]]:
+    """Share one parse of each source between the movement and template checks."""
+    tree = ast.parse(text)
     starts = {0}
-    if "say(" in text:
-        for node in ast.parse(text).body:
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-                first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-                starts.add(first - 1)
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            starts.add(first - 1)
+    calls = []
+    for node in ast.walk(tree):
+        if not build._is_say(node):
+            continue
+        names = {k.arg for k in node.keywords}
+        en = build._kw(node, "en")
+        if names - {"en", "tr"} and isinstance(en, ast.Constant):
+            calls.append((node.lineno, en.value))
+    return starts, calls
+
+
+def _with_lines_added(text: str) -> str:
+    """Move top-level definitions, including decorators, without changing any copy."""
+    lines = text.splitlines(keepends=True)
+    starts = _say_locations(text)[0] if "say(" in text else {0}
     for index in sorted(starts, reverse=True):
         lines.insert(index, "# KRI-1728: a line that moves the code below it\n")
     return "".join(lines)
@@ -312,13 +326,8 @@ def _templated_say_calls() -> list[tuple[str, str]]:
         text = path.read_text(encoding="utf-8")
         if "say(" not in text:
             continue
-        for node in ast.walk(ast.parse(text)):
-            if not build._is_say(node):
-                continue
-            names = {k.arg for k in node.keywords}
-            en = build._kw(node, "en")
-            if names - {"en", "tr"} and isinstance(en, ast.Constant):
-                calls.append((f"{path.relative_to(_API)}:{node.lineno}", en.value))
+        for line, template in _say_locations(text)[1]:
+            calls.append((f"{path.relative_to(_API)}:{line}", template))
     return calls
 
 
