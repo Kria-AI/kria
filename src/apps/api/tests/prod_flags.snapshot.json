@@ -1811,6 +1811,10 @@
       "source": "default",
       "value": true
     },
+    "spoken_line_effects_enabled": {
+      "source": "default",
+      "value": true
+    },
     "spoken_list_labels_enabled": {
       "source": "fly-digest:2026-12-19",
       "value": true

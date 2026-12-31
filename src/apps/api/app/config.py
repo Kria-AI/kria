@@ -1949,6 +1949,10 @@ class Settings(BaseSettings):
     # byte-identical (prompt included). Rollback: `fly secrets set VOICE_KEPT_ASK_ENABLED=false
     # --app nova-video` + restart (api + worker).
     voice_kept_ask_enabled: bool = True
+    # KRI-1970: "zoom in on each line that starts with “X”" names a spoken line, not where the
+    # video starts. On a Talking edit it is said plainly ("can't") and the rest is made. False:
+    # it is read as a start line again. Rollback: SPOKEN_LINE_EFFECTS_ENABLED=false + restart.
+    spoken_line_effects_enabled: bool = True
     # KRI-1488: a `select` row with no typed fact and no quoted words ("Use my talking video."
     # filed on its own, Çiğdem S1 2026-11-15) is met when the edit is made from the ONE video the
     # creator attached (`brief_checks._check_single_take_pointer`). Before, a phone Talking draft

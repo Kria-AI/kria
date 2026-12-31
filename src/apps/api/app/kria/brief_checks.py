@@ -13573,6 +13573,23 @@ def _wants_opening_cut(req: BriefRequirement) -> bool:
     return wants_take_window(req)
 
 
+def talking_line_effect(req: BriefRequirement, facts: PlanFacts) -> bool:
+    """KRI-1970: a phone Talking ask for something on the spoken lines that start with a quote
+    ("zoom in on each line that starts with “…”"). No Talking step does it, and it is never a
+    start line, so it is said plainly and the rest of the video is made."""
+    from app.kria.opening_cut_ask import (  # noqa: PLC0415
+        OPENING_CUT_KINDS,
+        names_spoken_lines,
+    )
+
+    return (
+        facts.phone_talking
+        and req.kind in OPENING_CUT_KINDS
+        and not _wants_opening_cut(req)
+        and names_spoken_lines(req.description)
+    )
+
+
 def _take_window_lines(req: BriefRequirement) -> tuple[str | None, str | None]:
     from app.kria.opening_cut_ask import (  # noqa: PLC0415
         requirement_end_quote,
@@ -19180,6 +19197,8 @@ def _talking_honest_receipt(
         return receipt
     if _keeps_take_sound(req):
         return _check_take_sound(req, facts) or receipt
+    if talking_line_effect(req, facts):
+        return _receipt(req, "not_possible", _TALKING_NO_SUCH_EDIT)
     if is_select_all_requirement(req) and _single_take_pointer_on():
         return _talking_every_clip(req, receipt, facts)
     if is_select_all_requirement(req) and facts.video_clip_count:
