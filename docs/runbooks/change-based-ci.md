@@ -918,6 +918,27 @@ fail and holds the job's `needs` (every other job, so it runs last), its
 schedule-only condition and its permissions. A new job in either workflow must
 be added to `nightly-alert`'s `needs`.
 
+## When PR checks get slow
+
+The goal is that 9 in 10 pull request runs finish their required checks within
+20 minutes, waiting for a machine included. Once a day
+`.github/workflows/pr-check-time.yml` runs `scripts/ci/pr-check-time.py` over the
+newest 100 finished PR runs of the last 7 days. While the goal is missed, one
+GitHub issue labelled `slow-pr-checks` stays open and its text is rewritten in
+place, without a comment per day. When the goal is met it is closed. It never
+blocks a PR.
+
+The issue names the job the slow runs finished on. If its wait for a machine is
+the larger number, the queue is the problem; otherwise the job itself is. Use
+`ci-baseline.py --phases 150` for the steps inside it.
+
+`LIMIT` and `MAC_LIMIT` in the script are the limits without and with the iPhone
+job. To see the report without changing anything:
+
+```sh
+python3 scripts/ci/pr-check-time.py --dry-run
+```
+
 ## Verification and rollback
 
 ```sh
