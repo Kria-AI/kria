@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.18.0] - 2026-12-31
+
+### Fixed
+- fix(kria): a clip the creator asked to leave out no longer holds the plan (KRI-1977) (#3000) <!-- release-pr: 3000 -->
+
 ## [0.93.17.0] - 2026-12-31
 
 ### Fixed
