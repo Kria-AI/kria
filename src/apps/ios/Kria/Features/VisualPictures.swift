@@ -29,6 +29,9 @@ struct VisualClip: View {
     let link: String?
     let poster: String?
     let original: String?
+    /// The part of the file that goes into the video: a clip can begin a little before the change.
+    var start: Double? = nil
+    var length: Double? = nil
     var plays = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var player: LoopingPlayer?
@@ -47,7 +50,9 @@ struct VisualClip: View {
         .clipped()
         .task(id: plays) {
             guard plays, player == nil, !KriaMotion.isReduced(reduceMotion), let link, let url = URL(string: link) else { return }
-            player = LoopingPlayer(url: url)
+            let range = await part(of: url)
+            guard !Task.isCancelled else { return }
+            player = LoopingPlayer(url: url, range: range)
         }
         .overlay(alignment: .bottom) {
             if original != nil {
@@ -61,6 +66,15 @@ struct VisualClip: View {
         .accessibilityAction(named: Text(showsOriginal ? String(localized: "Show new clip") : String(localized: "Show original"))) {
             if original != nil { showsOriginal.toggle() }
         }
+    }
+
+    /// Only what the file really holds. The whole file when it says nothing usable.
+    private func part(of url: URL) async -> CMTimeRange {
+        let begin = start ?? 0
+        guard begin > 0 || length != nil, let whole = try? await AVURLAsset(url: url).load(.duration).seconds, whole.isFinite else { return .invalid }
+        let end = min(whole, length.map { begin + $0 } ?? whole)
+        guard end - begin > 0.1 else { return .invalid }
+        return CMTimeRange(start: CMTime(seconds: begin, preferredTimescale: 600), end: CMTime(seconds: end, preferredTimescale: 600))
     }
 }
 

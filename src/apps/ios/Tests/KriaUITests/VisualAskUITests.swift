@@ -84,6 +84,7 @@ final class VisualAskUITests: XCTestCase {
         shot(app, "visual-ask-making")
         wait(for: state, "label CONTAINS %@", "Added")
         XCTAssertFalse(app.buttons["visual-idea-make"].exists, "one card at a time")
+        XCTAssertFalse(app.buttons["visual-idea-row"].exists, "the other ideas step back")
         XCTAssertTrue(app.buttons["visual-ask-change"].exists)
         shot(app, "visual-ask-added")
         let remove = app.buttons["visual-ask-remove"]

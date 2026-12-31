@@ -69,7 +69,7 @@ struct VisualAskRow: View {
     // MARK: In the video
 
     @ViewBuilder private func placed(_ ask: VisualAsk) -> some View {
-        VisualClip(link: ask.clipURL, poster: ask.posterURL, original: ask.stillURL)
+        VisualClip(link: ask.clipURL, poster: ask.posterURL, original: ask.stillURL, start: ask.trim, length: ask.length)
             .overlay(alignment: .topLeading) {
                 VisualTag(text: ask.start.map { String(localized: "Added at \(SceneCardText.clock($0))") } ?? String(localized: "Added"),
                           symbol: "checkmark", color: KriaColor.success)
@@ -131,7 +131,7 @@ struct VisualAskRow: View {
     @ViewBuilder private func thumbnail(_ ask: VisualAsk) -> some View {
         if ask.clipURL != nil {
             Button { plays.toggle() } label: {
-                VisualClip(link: ask.clipURL, poster: ask.posterURL, original: nil, plays: plays)
+                VisualClip(link: ask.clipURL, poster: ask.posterURL, original: nil, start: ask.trim, length: ask.length, plays: plays)
                     .overlay {
                         if !plays { Image(systemName: "play.fill").font(.system(size: 18)).foregroundStyle(KriaColor.paper).shadow(radius: 3) }
                     }

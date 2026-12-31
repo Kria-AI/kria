@@ -66,6 +66,7 @@ struct VisualIdeasCard: View {
         Button("Make clip") {
             Task {
                 guard let ask = await suggestions.pick(idea, at: .video) else { return }
+                showsMore = false
                 asks.adopt(ask)
                 asks.make(ask.id)
                 picked()
@@ -120,6 +121,7 @@ struct VisualIdeasCard: View {
         Button {
             Task {
                 guard let ask = await suggestions.pick(idea, at: .video) else { return }
+                showsMore = false
                 asks.adopt(ask)
                 picked()
             }
