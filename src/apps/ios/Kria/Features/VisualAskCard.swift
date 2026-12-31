@@ -1,22 +1,25 @@
 import SwiftUI
 
-/// What the creator asked to see over one clip, its price, and what became of it.
+/// What the creator asked to see over one shot, and what became of it. Nothing is made before "Make clip" is tapped.
 struct VisualAskRow: View {
     let offer: VisualOffer
     @ObservedObject var asks: VisualAskCoordinator
-    let open: (_ card: String) -> Void
+    /// Opens the shot in the editor, to say what should be different.
+    let change: (_ ask: VisualAsk) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var plays = false
 
     private var id: String { offer.askID }
     private var ask: VisualAsk? { asks.ask(id) }
     private var step: VisualAskCoordinator.Step? { asks.step(id) }
 
     var body: some View {
-        KriaQuestionCard(title: ask.map { CutawayText.quote($0.request) }, helper: time) {
+        VStack(alignment: .leading, spacing: 12) {
             if let ask {
                 content(ask)
             } else if asks.problem(id) != nil {
                 Button("Try again") { asks.read(id) }
-                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, onFill: true))
                     .accessibilityIdentifier("visual-ask-retry")
             } else {
                 KriaActivity(size: 16)
@@ -24,7 +27,11 @@ struct VisualAskRow: View {
             if let problem = asks.problem(id) {
                 KriaInlineFailure(text: problem).accessibilityIdentifier("visual-ask-problem")
             }
+            if asks.isUnchecked(id) {
+                button(String(localized: "Check again"), "visual-ask-check", .reading) { asks.read(id) }
+            }
         }
+        .visualCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("visual-ask-card")
         .onAppear { asks.show(id) }
@@ -33,97 +40,143 @@ struct VisualAskRow: View {
         }
     }
 
-    private var time: String? {
-        guard let start = ask?.start, let length = ask?.length else { return nil }
-        return CutawayText.time(start, start + length)
-    }
-
     @ViewBuilder private func content(_ ask: VisualAsk) -> some View {
         switch ask.state {
-        case .offered, .failed:
-            // After a refusal the problem line already says it.
-            if let message = ask.message, message != asks.problem(id) { note(message) }
-            if ask.canBeMade, let price = ask.price {
-                if ask.state == .offered { note(ask.changesHerClip ? String(localized: "Kria changes this clip. Your original stays underneath.")
-                                                                   : String(localized: "Kria makes a new clip and plays it over this one.")) }
-                Button("Make it for about \(price)") { asks.make(id) }
-                    .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: step == .making))
-                    .disabled(step != nil)
-                    .accessibilityIdentifier("visual-ask-make")
-            }
-        case .making, .ready, .placed, .removed, .unrecognized:
-            progress(ask)
+        case .offered where ask.canBeMade: offered(ask)
+        case .placed: placed(ask)
+        default: small(ask)
         }
+    }
+
+    // MARK: Before it is made
+
+    @ViewBuilder private func offered(_ ask: VisualAsk) -> some View {
+        VisualStill(link: ask.stillURL)
+            .overlay(alignment: .topLeading) { VisualTag(text: String(localized: "Original")).padding(10) }
+            .frame(height: 286)
+            .visualPicture()
+        words(ask, [ask.line, VisualText.place(ask), String(localized: "Goes into your video when ready. Your original stays.")])
+        make(String(localized: "Make clip"))
+    }
+
+    private func make(_ title: String) -> some View {
+        Button(title) { asks.make(id) }
+            .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, onFill: true, isLoading: step == .making))
+            .disabled(step != nil)
+            .accessibilityIdentifier("visual-ask-make")
+    }
+
+    // MARK: In the video
+
+    @ViewBuilder private func placed(_ ask: VisualAsk) -> some View {
+        VisualClip(link: ask.clipURL, poster: ask.posterURL, original: ask.stillURL)
+            .overlay(alignment: .topLeading) {
+                VisualTag(text: ask.start.map { String(localized: "Added at \(SceneCardText.clock($0))") } ?? String(localized: "Added"),
+                          symbol: "checkmark", color: KriaColor.success)
+                    .accessibilityIdentifier("visual-ask-state")
+                    .padding(10)
+            }
+            .frame(height: 380)
+            .visualPicture()
+        words(ask, [])
+        let actions = Group {
+            Button("Change clip") { change(ask) }
+                .buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true, onFill: true))
+                .disabled(step != nil || ask.slotID == nil)
+                .accessibilityIdentifier("visual-ask-change")
+            button(String(localized: "Put original back"), "visual-ask-remove", .removing) { asks.remove(id) }
+        }
+        ViewThatFits(in: .horizontal) {
+            if !typeSize.isAccessibilitySize { HStack(spacing: 8) { actions } }
+            VStack(spacing: 8) { actions }
+        }
+    }
+
+    // MARK: Being made, not in the video, or not made
+
+    @ViewBuilder private func small(_ ask: VisualAsk) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+        layout {
+            thumbnail(ask)
+            VStack(alignment: .leading, spacing: 4) {
+                title(ask)
+                if asks.isUnchecked(id) {
+                    note(CutawayText.unchecked)
+                } else if ask.isOnItsWay {
+                    VisualWorkLine(text: String(localized: "Making your clip…")).accessibilityIdentifier("visual-ask-state")
+                    Text("This can take several minutes. You can leave and come back.").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let message = ask.message, !message.isEmpty {
+                    // After a refusal the problem line already says it.
+                    if message != asks.problem(id) { note(message) }
+                } else if ask.state == .removed {
+                    note(String(localized: "Your original is back. This clip is still here."))
+                } else if ask.state == .ready {
+                    note(String(localized: "Your clip is ready"))
+                } else if ask.state == .failed {
+                    note(String(localized: "Couldn’t make this one"))
+                }
+            }
+        }
+        if !asks.isUnchecked(id) {
+            if ask.state == .removed || (ask.state == .ready && !ask.isOnItsWay) {
+                button(ask.cameOutBadly ? String(localized: "Use anyway") : String(localized: "Use this clip"), "visual-ask-place", .placing) { asks.place(id) }
+            } else if ask.canBeMade {
+                make(String(localized: "Try again"))
+            }
+        }
+    }
+
+    /// A clip that waits for her can be watched here, before she decides.
+    @ViewBuilder private func thumbnail(_ ask: VisualAsk) -> some View {
+        if ask.clipURL != nil {
+            Button { plays.toggle() } label: {
+                VisualClip(link: ask.clipURL, poster: ask.posterURL, original: nil, plays: plays)
+                    .overlay {
+                        if !plays { Image(systemName: "play.fill").font(.system(size: 18)).foregroundStyle(KriaColor.paper).shadow(radius: 3) }
+                    }
+                    .frame(width: plays ? 150 : 72, height: plays ? 225 : 108)
+                    .visualPicture(radius: 12)
+            }
+            .buttonStyle(KriaControlPressStyle())
+            .accessibilityLabel(plays ? String(localized: "Close clip") : String(localized: "Play clip"))
+            .accessibilityIdentifier("visual-ask-play")
+        } else {
+            VisualStill(link: ask.stillURL)
+                .opacity(ask.isOnItsWay ? 0.6 : 1)
+                .frame(width: 72, height: 108)
+                .visualPicture(radius: 12)
+        }
+    }
+
+    // MARK: Words and buttons
+
+    private func title(_ ask: VisualAsk) -> some View {
+        Text(ask.request).kriaType(.button).foregroundStyle(KriaColor.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("visual-ask-title")
+    }
+
+    private func words(_ ask: VisualAsk, _ lines: [String?]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            title(ask)
+            ForEach(lines.compactMap { $0 }.filter { !$0.isEmpty }, id: \.self) { line in
+                Text(line).kriaType(.label).foregroundStyle(KriaColor.mutedInk).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+        Text(text).kriaType(.body).foregroundStyle(KriaColor.mutedInk)
             .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("visual-ask-note")
+            .accessibilityIdentifier("visual-ask-state")
     }
 
-    private func progress(_ ask: VisualAsk) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { state(ask); Spacer(minLength: 0); HStack(spacing: 8) { actions(ask) }.fixedSize() }
-            VStack(alignment: .leading, spacing: 8) {
-                state(ask)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { actions(ask) }.fixedSize()
-                    VStack(alignment: .leading, spacing: 8) { actions(ask) }
-                }
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
-        .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    @ViewBuilder private func state(_ ask: VisualAsk) -> some View {
-        Group {
-            if asks.isUnchecked(id) {
-                Text(CutawayText.unchecked).foregroundStyle(KriaColor.ink)
-            } else if ask.isOnItsWay {
-                HStack(spacing: 6) {
-                    KriaActivity(size: 14)
-                    Text("Making").foregroundStyle(KriaColor.mutedInk)
-                }
-            } else if ask.state == .placed {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).accessibilityHidden(true)
-                    Text("Added")
-                }
-                .foregroundStyle(KriaColor.success)
-            } else if let message = ask.message, !message.isEmpty {
-                Text(message).foregroundStyle(KriaColor.ink)
-            } else if ask.state == .removed {
-                Text("Taken out").foregroundStyle(KriaColor.mutedInk)
-            } else if ask.state == .ready {
-                Text("Your clip is ready").foregroundStyle(KriaColor.ink)
-            }
-        }
-        .kriaType(.label)
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("visual-ask-state")
-    }
-
-    @ViewBuilder private func actions(_ ask: VisualAsk) -> some View {
-        if asks.isUnchecked(id) {
-            action("Check again", "visual-ask-check", .reading) { asks.read(id) }
-        } else if ask.state == .placed {
-            Button("Open") { open(ask.cardID) }
-                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
-                .accessibilityIdentifier("visual-ask-open")
-            action("Take out", "visual-ask-remove", .removing) { asks.remove(id) }
-        } else if ask.state == .removed || (ask.state == .ready && !ask.isOnItsWay) {
-            action("Add to video", "visual-ask-place", .placing) { asks.place(id) }
-        }
-    }
-
-    private func action(_ title: LocalizedStringKey, _ identifier: String, _ waits: VisualAskCoordinator.Step, _ tap: @escaping () -> Void) -> some View {
+    private func button(_ title: String, _ identifier: String, _ waits: VisualAskCoordinator.Step, _ tap: @escaping () -> Void) -> some View {
         Button(title, action: tap)
-            .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: step == waits))
+            .buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true, onFill: true, isLoading: step == waits))
             .disabled(step != nil)
             .accessibilityIdentifier(identifier)
     }

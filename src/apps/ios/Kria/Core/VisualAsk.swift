@@ -24,9 +24,21 @@ struct VisualAsk: Decodable, Equatable, Sendable, Identifiable {
     let estimateUSD: String?
     let code: String?
     let message: String?
+    /// The clip it is about, and that clip's number in the video now.
+    var slotID: String? = nil
+    var shot: Int? = nil
+    /// What will be seen, for an idea of Kria's.
+    var line: String? = nil
+    /// Links that work for an hour: the shot as the video shows it, the finished clip and its first picture.
+    var stillURL: String? = nil
+    var clipURL: String? = nil
+    var posterURL: String? = nil
+    /// Where in the finished clip the change starts.
+    var trim: Double? = nil
 
     enum CodingKeys: String, CodingKey {
         case id = "ask_id", kind, request, state, start = "start_s", length = "covers_s", estimateUSD = "estimate_usd", code, message
+        case slotID = "slot_id", shot, line, stillURL = "still_url", clipURL = "clip_url", posterURL = "poster_url", trim = "trim_s"
     }
 
     var changesHerClip: Bool { kind == "change_clip" }
@@ -35,6 +47,10 @@ struct VisualAsk: Decodable, Equatable, Sendable, Identifiable {
     var price: String? { estimateUSD.flatMap(Double.init).flatMap { $0.isFinite && $0 > 0 ? SceneCardText.price($0) : nil } }
     /// Being made, or finished while a chat turn holds the video.
     var isOnItsWay: Bool { state == .making || (state == .ready && code == "busy") }
+    /// Kria looked at the finished clip twice and it still is not what she asked for.
+    var cameOutBadly: Bool { state == .ready && code == "ask_not_good" }
+    /// A clip she can put in the video, or one that is on its way.
+    var isVersion: Bool { state == .making || state == .ready || state == .placed || state == .removed }
     /// Its row in the video (`services/visual_asks.py`).
     var cardID: String { "visual-\(id)" }
 }
@@ -63,8 +79,11 @@ protocol VisualAskClient: Sendable {
     func visualAsk(itemID: String, askID: String) async throws -> VisualAsk
     /// Buys the clip for `estimateUSD`. The server makes one clip however often it is sent, until that one fails.
     func makeVisualAsk(itemID: String, askID: String, estimateUSD: String) async throws -> VisualAsk
+    /// Also over a newer version: she tapped this one.
     func placeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk
     func removeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk
+    /// Every change asked for in this video, oldest first. Changes nothing.
+    func visualAsks(itemID: String) async throws -> [VisualAsk]
 }
 
 extension KriaAPIClient {
@@ -72,6 +91,7 @@ extension KriaAPIClient {
     func makeVisualAsk(itemID: String, askID: String, estimateUSD: String) async throws -> VisualAsk { throw APIError.unsupported }
     func placeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { throw APIError.unsupported }
     func removeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { throw APIError.unsupported }
+    func visualAsks(itemID: String) async throws -> [VisualAsk] { throw APIError.unsupported }
 }
 
 extension KriaAPI {
@@ -79,8 +99,12 @@ extension KriaAPI {
     func makeVisualAsk(itemID: String, askID: String, estimateUSD: String) async throws -> VisualAsk {
         try await sendVisualAsk(itemID, askID + "/make", "POST", ["estimate_usd": .string(estimateUSD)])
     }
-    func placeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { try await sendVisualAsk(itemID, askID + "/place", "POST", [:]) }
+    func placeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { try await sendVisualAsk(itemID, askID + "/place", "POST", ["replace": .bool(true)]) }
     func removeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { try await sendVisualAsk(itemID, askID, "DELETE") }
+    func visualAsks(itemID: String) async throws -> [VisualAsk] {
+        struct Listed: Decodable { let asks: [VisualAsk] }
+        return try await request(path: "plan-items/\(itemID)/visual-asks", method: "GET", bodyData: nil, decode: Listed.self).asks
+    }
 
     private func sendVisualAsk(_ itemID: String, _ path: String, _ method: String, _ body: [String: JSONValue]? = nil) async throws -> VisualAsk {
         try await request(path: "plan-items/\(itemID)/visual-asks/\(path)", method: method, bodyData: try body.map { try JSONEncoder().encode($0) },
@@ -96,6 +120,8 @@ extension KriaAPI {
         let client: any VisualAskClient
         let itemID: String
         let consent: () async -> GeneratedMediaConsentAnswer
+        /// Saves what the open editor holds, because the server works on its own copy. False: it could not be.
+        let settle: () async -> Bool
         /// The server changed the video: the open editor reads it.
         let draftChanged: () async -> Void
     }
@@ -108,6 +134,8 @@ extension KriaAPI {
     @Published private var problems: [String: String] = [:]
     /// Still on their way when their checks stopped.
     @Published private var unchecked: Set<String> = []
+    /// Oldest first.
+    @Published private var order: [String] = []
 
     private var edit: Edit?
     private var shown: Set<String> = []
@@ -123,12 +151,12 @@ extension KriaAPI {
     deinit { (Array(tasks.values) + Array(polls.values)).forEach { $0.cancel() } }
 
     func configure(client: any VisualAskClient, itemID: String, consent: @escaping () async -> GeneratedMediaConsentAnswer,
-                   draftChanged: @escaping () async -> Void) {
+                   settle: @escaping () async -> Bool = { true }, draftChanged: @escaping () async -> Void) {
         if edit?.itemID != itemID {
             (Array(tasks.values) + Array(polls.values)).forEach { $0.cancel() }
-            (tasks, polls, asks, steps, problems, unchecked) = ([:], [:], [:], [:], [:], [])
+            (tasks, polls, asks, steps, problems, unchecked, order) = ([:], [:], [:], [:], [:], [], [])
         }
-        edit = Edit(client: client, itemID: itemID, consent: consent, draftChanged: draftChanged)
+        edit = Edit(client: client, itemID: itemID, consent: consent, settle: settle, draftChanged: draftChanged)
         // Cards drawn before the video was known.
         for id in shown { show(id) }
     }
@@ -137,6 +165,9 @@ extension KriaAPI {
     func step(_ id: String) -> Step? { steps[id] }
     func problem(_ id: String) -> String? { problems[id] }
     func isUnchecked(_ id: String) -> Bool { unchecked.contains(id) }
+    var hasAsks: Bool { !asks.isEmpty }
+    /// The changes of one clip that were made or are being made, oldest first.
+    func versions(of slotID: String) -> [VisualAsk] { order.compactMap { asks[$0] }.filter { $0.slotID == slotID && $0.isVersion } }
 
     func waitForIdle() async {
         while let task = tasks.values.first ?? polls.values.first { await task.value }
@@ -154,6 +185,22 @@ extension KriaAPI {
         isClosed = true
         polls.values.forEach { $0.cancel() }
         polls = [:]
+    }
+
+    /// Reads every version of this video. One that is on its way, or finished and not in the video yet, is read by itself.
+    func load() async {
+        guard let edit, let listed = try? await edit.client.visualAsks(itemID: edit.itemID), !Task.isCancelled, self.edit?.itemID == edit.itemID else { return }
+        order = listed.map(\.id)
+        for ask in listed where tasks[ask.id] == nil {
+            if asks[ask.id] != ask { asks[ask.id] = ask }
+            if ask.isOnItsWay || (ask.state == .ready && ask.code == nil) { read(ask.id) }
+        }
+    }
+
+    /// An idea became this ask.
+    func adopt(_ ask: VisualAsk) {
+        asks[ask.id] = ask
+        if !order.contains(ask.id) { order.append(ask.id) }
     }
 
     /// The chat drew this card.
@@ -181,6 +228,7 @@ extension KriaAPI {
             case .outOfDate: throw CutawayProblem.updateRequired
             case .unavailable: throw CutawayProblem.unreachable
             }
+            guard await edit.settle() else { throw CutawayProblem.unreachable }
             try Task.checkCancellation()
             let next = try await edit.client.makeVisualAsk(itemID: edit.itemID, askID: id, estimateUSD: estimate)
             await self?.take(next, edit)
@@ -194,8 +242,11 @@ extension KriaAPI {
 
     private func move(_ id: String, _ step: Step, _ send: @escaping @MainActor (Edit) async throws -> VisualAsk) {
         run(id, step) { [weak self] edit in
+            guard await edit.settle() else { throw CutawayProblem.unreachable }
             let next = try await send(edit)
             await self?.take(next, edit)
+            // Another version of the same clip may have gone.
+            await self?.load()
         }
     }
 
@@ -231,7 +282,7 @@ extension KriaAPI {
     private func take(_ next: VisualAsk, _ edit: Edit) async {
         guard !Task.isCancelled else { return }
         let before = asks[next.id]
-        asks[next.id] = next
+        adopt(next)
         // A first read may be the one that placed it.
         if (before?.state == .placed) != (next.state == .placed) { await edit.draftChanged() }
     }

@@ -149,3 +149,22 @@ server's answer is the only state.
 | P8 | A state this app does not know | The server's sentence is shown, without a spinner or a price | `testP8*` |
 | P9 | A finished clip waits for a chat turn (`busy`) | The app keeps asking until it is placed | `testP9*` |
 | P10 | German or Turkish at the largest text cuts off a button | Every action stays on the card | `testP10*` (screen test) |
+
+P3 stays true without a price on the screen: `make` sends the price the server gave with the card.
+
+Kria's own ideas are `Core/VisualIdeas.swift`, shown in the chat (`Features/VisualIdeasCard.swift`) and in the editor
+(`Features/VisualShotPanel.swift`: a shot's panel and versions, the pill over the preview, the top of Visuals). The
+capability `visual_ideas` opens all of it.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| D1 | An account or an older server without the capability sees ideas, or pays for a look | Nothing is shown and nothing is asked | `testD1*` |
+| D2 | "Make clip" on an idea whose answer was lost buys twice | Picking again finds the same ask; only `make` buys, under P2 | `testD2*` |
+| D3 | An answer for another video, or after the chat closed, shows its ideas here | It is dropped | `testD3*` |
+| D4 | A look that failed leaves a message in a chat that asked for nothing | The chat shows nothing. A panel says so and offers "Try again" | `testD4*` |
+| D5 | Kria looks at, or changes, a video the open editor has since changed | Unsaved edits are stored first. If they cannot be, nothing is sent | `testD5*` |
+| D6 | "Not for me" did not arrive and the idea is gone here only | The card comes back with the reason | `testD6*` |
+| D7 | A shot without a picture leaves a hole or the wrong picture | A quiet fill in its place; the words stay | `testD8*` |
+| D8 | A server without the new fields breaks the card | The card shows what it has | `testD8*` |
+| D9 | German at the largest text cuts off a button | Every action stays on the screen | `testP10*`, `testD9*` (screen tests) |
+| D10 | The links ran out after an hour | The words and buttons stay; the next read brings new links | not tested |

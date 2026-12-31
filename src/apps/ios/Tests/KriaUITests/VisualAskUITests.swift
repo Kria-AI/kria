@@ -27,7 +27,8 @@ final class VisualAskUITests: XCTestCase {
     }
 
     /// A new montage chat whose video the offline server finishes; the card for her request follows.
-    private func openCard(_ environment: [String: String] = [:], language: String? = nil, largestText: Bool = false) -> (XCUIApplication, XCUIElement) {
+    private func openCard(_ environment: [String: String] = [:], language: String? = nil, largestText: Bool = false,
+                          first: String = "visual-ask-make") -> (XCUIApplication, XCUIElement) {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"]
         if let language { app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", "\(language)_\(language.uppercased())"] }
@@ -49,7 +50,7 @@ final class VisualAskUITests: XCTestCase {
         let create = app.buttons[localized("Create this video", language)]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         create.tap()
-        let make = app.buttons["visual-ask-make"]
+        let make = app.buttons[first]
         XCTAssertTrue(make.waitForExistence(timeout: 40), "the card follows the finished video")
         reveal(make, in: app)
         return (app, make)
@@ -60,21 +61,21 @@ final class VisualAskUITests: XCTestCase {
         XCTAssertTrue(element.isHittable, "\(element) can be reached")
     }
 
-    func testP2P7HerWordsThePriceTheClipAndTakingItOut() {
+    func testP2P7HerWordsTheClipAndTakingItOut() {
         let (app, make) = openCard()
         XCTAssertTrue(element(app, "visual-ask-card").staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Make it snow")).firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["0:02 to 0:05"].exists)
-        XCTAssertTrue(make.label.contains("$0.60"))
+        XCTAssertTrue(app.staticTexts["Shot 2 · 0:02 to 0:05"].exists)
+        XCTAssertFalse(make.label.contains("$"), "no price on the screen")
         shot(app, "visual-ask-offer")
         make.doubleTap()
         let state = element(app, "visual-ask-state")
         wait(for: state, "label CONTAINS %@", "Making")
         shot(app, "visual-ask-making")
         wait(for: state, "label CONTAINS %@", "Added")
-        XCTAssertTrue(app.buttons["visual-ask-open"].exists)
+        XCTAssertTrue(app.buttons["visual-ask-change"].exists)
         shot(app, "visual-ask-added")
         app.buttons["visual-ask-remove"].tap()
-        wait(for: state, "label CONTAINS %@", "Taken out")
+        wait(for: state, "label CONTAINS %@", "Your original is back")
         app.buttons["visual-ask-place"].tap()
         wait(for: state, "label CONTAINS %@", "Added")
     }
@@ -83,9 +84,109 @@ final class VisualAskUITests: XCTestCase {
         let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK_PRICE": "1"])
         make.tap()
         XCTAssertTrue(element(app, "visual-ask-problem").waitForExistence(timeout: 10))
-        wait(for: make, "label CONTAINS %@", "$0.80")
+        wait(for: make, "enabled == true")
         make.tap()
         wait(for: element(app, "visual-ask-state"), "label CONTAINS %@", "Added")
+    }
+
+    func testAClipThatCameOutBadlyWaitsForUseAnyway() {
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK_BAD": "1"])
+        make.tap()
+        let use = app.buttons["visual-ask-place"]
+        XCTAssertTrue(use.waitForExistence(timeout: 30))
+        XCTAssertEqual(use.label, "Use anyway")
+        XCTAssertTrue(app.buttons["visual-ask-play"].exists)
+        shot(app, "visual-ask-not-good")
+        reveal(use, in: app)
+        use.tap()
+        wait(for: element(app, "visual-ask-state"), "label CONTAINS %@", "Added")
+    }
+
+    func testKriasIdeaIsSentAwayComesBackAndBecomesAClip() {
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK": "0", "KRIA_CHAT_VISUAL_IDEAS": "1"], first: "visual-idea-make")
+        let title = element(app, "visual-idea-title")
+        XCTAssertEqual(title.label, "The street in watercolour")
+        shot(app, "visual-idea-chat")
+        app.buttons["visual-idea-dismiss"].tap()
+        wait(for: title, "label == %@", "Petals over the roofs")
+        app.buttons["visual-idea-undo"].tap()
+        wait(for: title, "label == %@", "The street in watercolour")
+        let more = app.buttons["visual-ideas-more"]
+        reveal(more, in: app)
+        more.tap()
+        let row = app.buttons["visual-idea-row"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        reveal(row, in: app)
+        shot(app, "visual-ideas-more")
+        for _ in 0..<6 where !make.isHittable { app.swipeDown() }
+        make.tap()
+        let state = element(app, "visual-ask-state")
+        wait(for: state, "label CONTAINS %@", "Added")
+        XCTAssertFalse(app.buttons["visual-idea-make"].exists, "one card at a time")
+        shot(app, "visual-idea-added")
+    }
+
+    func testD1WithoutTheCapabilityOrAGoodIdeaNothingIsShown() {
+        let (app, _) = openCard()
+        XCTAssertFalse(element(app, "visual-ideas-more").exists)
+        app.terminate()
+        let (none, _) = openCard(["KRIA_CHAT_VISUAL_IDEAS": "none"])
+        XCTAssertFalse(element(none, "visual-idea-title").exists)
+        XCTAssertFalse(element(none, "visual-ideas-problem").exists)
+    }
+
+    private func openEditor(language: String? = nil, largestText: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor-montage-layout"]
+        if let language { app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", "\(language)_\(language.uppercased())"] }
+        if largestText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+        app.launchEnvironment = ["KRIA_EDITOR_VISUAL_IDEAS": "1", "UI_TEST_REDUCE_MOTION": "1"]
+        app.launch()
+        return app
+    }
+
+    func testVisualsSuggestsAndAShotKeepsItsVersions() {
+        let app = openEditor()
+        let visuals = app.buttons["native-editor-tool-visuals"]
+        XCTAssertTrue(visuals.waitForExistence(timeout: 30))
+        visuals.tap()
+        let idea = app.buttons["visuals-idea"].firstMatch
+        XCTAssertTrue(idea.waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "visuals-ideas-skipped").exists)
+        shot(app, "visuals-suggested")
+        idea.tap()
+        let make = app.buttons["visual-shot-make"]
+        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        shot(app, "visual-shot-ideas")
+        reveal(make, in: app)
+        make.tap()
+        let version = app.buttons["visual-version"].firstMatch
+        XCTAssertTrue(version.waitForExistence(timeout: 10))
+        wait(for: version, "selected == true")
+        shot(app, "visual-shot-versions")
+        let original = app.buttons["visual-version-original"]
+        original.tap()
+        wait(for: original, "selected == true")
+        version.tap()
+        wait(for: version, "selected == true")
+        app.buttons["native-editor-shot-done"].tap()
+        let hint = app.buttons["visual-hint-open"]
+        XCTAssertFalse(hint.exists, "the first shot's idea was taken")
+    }
+
+    func testD9TheShotPanelInTheLargestGermanTextReachesItsButton() {
+        let app = openEditor(language: "de", largestText: true)
+        let visuals = app.buttons["native-editor-tool-visuals"]
+        XCTAssertTrue(visuals.waitForExistence(timeout: 30))
+        visuals.tap()
+        let idea = app.buttons["visuals-idea"].firstMatch
+        XCTAssertTrue(idea.waitForExistence(timeout: 10))
+        reveal(idea, in: app)
+        idea.tap()
+        let make = app.buttons["visual-shot-make"]
+        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        reveal(make, in: app)
+        shot(app, "visual-shot-ideas-de-largest")
     }
 
     func testP10TheLargestGermanTextKeepsEveryActionOnTheCard() {
@@ -95,7 +196,7 @@ final class VisualAskUITests: XCTestCase {
         make.tap()
         let remove = app.buttons["visual-ask-remove"]
         XCTAssertTrue(remove.waitForExistence(timeout: 30))
-        for button in [app.buttons["visual-ask-open"], remove] {
+        for button in [app.buttons["visual-ask-change"], remove] {
             reveal(button, in: app)
             XCTAssertTrue(app.frame.contains(button.frame), "\(button) is not cut off")
         }

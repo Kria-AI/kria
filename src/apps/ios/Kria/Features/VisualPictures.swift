@@ -1,0 +1,122 @@
+import AVFoundation
+import SwiftUI
+
+/// The pieces every AI visuals screen shares (Figma, "Kria AI visuals redesign"): the picture of a shot, a finished clip,
+/// the small labels on them, and the line that says Kria is at work.
+struct VisualStill: View {
+    let link: String?
+
+    var body: some View {
+        // The picture fills whatever frame it is given and never asks for more.
+        Color.clear.overlay {
+            if let link, let url = URL(string: link) {
+                CachedPosterImage(url: url, key: "visual-still-\(url.path)") { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { missing }
+                }
+            } else { missing }
+        }
+        .clipped()
+        .accessibilityHidden(true)
+    }
+
+    private var missing: some View {
+        KriaColor.warningSoft.overlay { Image(systemName: "sparkle").font(.system(size: 20)).foregroundStyle(KriaColor.zinc) }
+    }
+}
+
+/// A finished clip, silent and over and over, from the second the change starts. Her own shot shows while she holds it.
+struct VisualClip: View {
+    let link: String?
+    let poster: String?
+    let original: String?
+    var plays = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var player: LoopingPlayer?
+    @State private var showsOriginal = false
+
+    var body: some View {
+        ZStack {
+            VisualStill(link: poster ?? original)
+            if plays, let player {
+                SongOrderPlayerSurface(player: player.player, gravity: .resizeAspectFill)
+                    .onAppear { player.player.play() }
+                    .onDisappear { player.player.pause() }
+            }
+            if showsOriginal { VisualStill(link: original) }
+        }
+        .clipped()
+        .task(id: plays) {
+            guard plays, player == nil, !KriaMotion.isReduced(reduceMotion), let link, let url = URL(string: link) else { return }
+            player = LoopingPlayer(url: url)
+        }
+        .overlay(alignment: .bottom) {
+            if original != nil {
+                VisualTag(text: showsOriginal ? String(localized: "Original") : String(localized: "Hold to see original")).padding(12)
+            }
+        }
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: 60, maximumDistance: 40, perform: {}, onPressingChanged: { if original != nil { showsOriginal = $0 } })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(showsOriginal ? String(localized: "Original") : String(localized: "Your new clip"))
+        .accessibilityAction(named: Text(showsOriginal ? String(localized: "Show new clip") : String(localized: "Show original"))) {
+            if original != nil { showsOriginal.toggle() }
+        }
+    }
+}
+
+/// A small white label on a picture.
+struct VisualTag: View {
+    let text: String
+    var symbol: String? = nil
+    var color = KriaColor.ink
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .bold)).accessibilityHidden(true) }
+            Text(text).kriaType(.label)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(KriaColor.paper, in: Capsule())
+    }
+}
+
+/// "Looking through your shots for ideas…", "Making your clip…".
+struct VisualWorkLine: View {
+    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "sparkle").font(.system(size: 13, weight: .semibold))
+                .symbolEffect(.pulse, isActive: !KriaMotion.isReduced(reduceMotion))
+                .accessibilityHidden(true)
+            Text(text).kriaType(.label).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(KriaColor.mutedInk)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+enum VisualText {
+    /// "Shot 3 · 0:04"
+    static func place(_ idea: VisualIdea) -> String { String(localized: "Shot \(idea.shot) · \(SceneCardText.clock(idea.start))") }
+
+    /// "Shot 3 · 0:04 to 0:07"
+    static func place(_ ask: VisualAsk) -> String? {
+        guard let start = ask.start, let length = ask.length else { return nil }
+        let time = CutawayText.time(start, start + length)
+        return ask.shot.map { String(localized: "Shot \($0) · \(time)") } ?? time
+    }
+}
+
+extension View {
+    /// The grey card of the AI visuals.
+    func visualCard() -> some View {
+        padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    func visualPicture(radius: CGFloat = 18) -> some View { clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) }
+}
