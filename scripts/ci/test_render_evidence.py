@@ -168,6 +168,49 @@ class SlowProofSelectionTests(unittest.TestCase):
             self.assertTrue((ROOT / path).is_file(), path)
             self.assertEqual(render_evidence.selection([path])[0], "all", path)
 
+    def test_3007s_caption_and_saved_moment_proofs_still_run_for_its_paths(self):
+        """#3007 (67a65a149) scoped three slow proofs (438, 133 and 97 s medians on
+        PR Macs) to the code they prove and widened the paths that run them.
+        Ways the merge into the lean gate could lose that: one of its paths, which
+        the reach map cannot trace (server fonts and glyph fixtures, saved-moment
+        code the proof reaches through the editor), runs none of them; or the
+        proofs leave the measured list and run on no PR, or turn critical and run
+        on every PR. Checked through select-tests.py, as CI computes it."""
+        moment = "SavedMomentRenderTests/testAnotherPictureLeavesTheMovedTitleInPlaceThroughSaveReopenAndExport"
+        language = "CaptionLanguageTests/testSpokenCaptionsCompileInTheServersFaceForEveryLanguage"
+        align = "CaptionAnimationTests/testCenterLeftRightAlignEveryCaptionToTheFrameGuidesInPreviewAndExport"
+        listed = set(render_evidence.listed())
+        self.assertLessEqual({moment, language, align}, listed)
+        self.assertFalse({moment, language, align} & set(render_evidence.CRITICAL))
+
+        def runs(path):
+            with patch.object(ci, "git", fake_git([path])):
+                value, _ = ci.slow_proof_selection("pull_request", "base", "head")
+            return listed if value == "all" else render_evidence.decode(value)
+
+        for path, proofs in {
+            "src/apps/ios/Kria/Core/SavedMoment.swift": {moment},
+            "src/apps/ios/Kria/Features/MomentPanel.swift": {moment},
+            "src/apps/ios/Tests/Fixtures/saved_moments.json": {moment},
+            "src/apps/ios/Tests/KriaTests/SavedMomentRenderTests.swift": {moment},
+            "src/apps/ios/Tests/KriaTests/ClipDimRenderTests.swift": {moment},
+            "src/apps/ios/Tests/KriaTests/CaptionLanguageTests.swift": {language},
+            "src/apps/ios/Tests/KriaTests/CaptionAnimationTests.swift": {align},
+            "src/apps/ios/Tests/KriaTests/InkBounds.swift": {align, language},
+            "tests/fixtures/caption-glyph-parity/script_fallback_faces.json": {align, language},
+            "src/apps/api/assets/fonts/font-registry.json": {align, language},
+        }.items():
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).exists(), path)
+                self.assertLessEqual(proofs, runs(path))
+        # Still scoped: an unrelated moment file and chat code run none of them.
+        for path in (
+            "src/apps/ios/Kria/Features/MomentOrderCard.swift",
+            "src/apps/ios/Kria/Features/ChatConversationScroll.swift",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse({moment, language, align} & runs(path))
+
     def test_a_string_catalog_runs_only_proofs_that_read_localized_strings(self):
         with SyntheticTree() as tree:
             self.assertEqual(tree.runs("src/apps/ios/Kria/Resources/Localizable.xcstrings"), {self.PROOF})
