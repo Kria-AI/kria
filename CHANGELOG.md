@@ -2,6 +2,56 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.24.0] - 2026-12-31
+
+### Changed
+- feat(ios): connect new and saved Year Recaps to Kria chat (KRI-1952) (#2990) <!-- release-pr: 2990 -->
+
+## [0.93.23.0] - 2026-12-31
+
+### Changed
+- ci(ios): skip three more slow render proofs on unrelated PRs (#3007) <!-- release-pr: 3007 -->
+
+## [0.93.22.0] - 2026-12-31
+
+### Changed
+- test(ios): speed up caption alignment checks without changing the pixel test (#3006) <!-- release-pr: 3006 -->
+
+## [0.93.21.0] - 2026-12-31
+
+### Changed
+- ci: reduce test discovery time and balance API workers (#3005) <!-- release-pr: 3005 -->
+
+## [0.93.20.0] - 2026-12-31
+
+### Changed
+- fix(ios): Play starts on the picture on screen, never on the video's first second (KRI-1939) (#2985) <!-- release-pr: 2985 -->
+
+## [0.93.19.0] - 2026-12-31
+
+### Changed
+- feat(visuals): AI visuals screens with suggestions, versions and "Not for me" (KRI-1830) (#3001) <!-- release-pr: 3001 -->
+
+## [0.93.18.0] - 2026-12-31
+
+### Fixed
+- fix(kria): a clip the creator asked to leave out no longer holds the plan (KRI-1977) (#3000) <!-- release-pr: 3000 -->
+
+## [0.93.17.0] - 2026-12-31
+
+### Fixed
+- fix(phone): text on its own box takes a colour that reads on the box (KRI-1968) (#3002) <!-- release-pr: 3002 -->
+
+## [0.93.16.0] - 2026-12-31
+
+### Fixed
+- fix(ios): a message blocked by failed clips sends itself once they are sent again (KRI-1974) (#2998) <!-- release-pr: 2998 -->
+
+## [0.93.15.0] - 2026-12-31
+
+### Fixed
+- fix(ios): a clip placed again after a lost connection is in the video once (KRI-1975) (#2997) <!-- release-pr: 2997 -->
+
 ## [0.93.14.0] - 2026-12-30
 
 ### Fixed

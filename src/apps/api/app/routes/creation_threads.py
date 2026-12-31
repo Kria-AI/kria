@@ -507,6 +507,7 @@ class CreationCapabilitiesOut(BaseModel):
     # CA-5: a research preview may carry `selection_id` and per-fact `fact_id`, and the app may
     # send `research_selection` on a turn. Only builds at `research_selection_min_client_protocol`
     # get the ids. False = KRIA_RESEARCH_SELECTION_ENABLED is off or the kill switch (999) is on.
+    recap_editor: bool = False
     recap_chat: bool = False
     research_selections: bool = False
     overlay_sets: bool = False
@@ -517,6 +518,8 @@ class CreationCapabilitiesOut(BaseModel):
     cutaways: bool = False
     # KRI-1834: why not, when `cutaways` is false (`effect_routing.UnavailableReason`); else null.
     cutaways_unavailable: str | None = None
+    # The app may show Kria's own ideas for the pictures (`/plan-items/{id}/visual-ideas`).
+    visual_ideas: bool = False
     # KRI-443: plan_block events follow Create and cancel-render is available.
     live_plan_review_enabled: bool = False
     # KRI-439: 2 = structured payloads, GET /plan, scoped turns and undo; 1 = the feed only.
@@ -4704,6 +4707,12 @@ async def capabilities(
             settings.kria_clip_order_ledger_enabled
             and settings.clip_order_card_min_client_protocol < 999
         ),
+        "recap_editor": bool(
+            settings.kria_recap_chat_enabled
+            and native_client
+            and settings.kria_runtime_v2_enabled
+            and settings.kria_runtime_v2_phone_for(user.id)
+        ),
         "recap_chat": bool(
             settings.kria_recap_chat_enabled
             and native_client
@@ -4720,6 +4729,7 @@ async def capabilities(
         and scene_alpha_client_supported(),
         "cutaways": clips_missing is None,
         "cutaways_unavailable": clips_missing,
+        "visual_ideas": bool(native_client) and visual_asks.available(user.id),
         "live_plan_review_enabled": bool(settings.live_plan_review_enabled),
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),

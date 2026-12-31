@@ -408,18 +408,41 @@ public struct PreviewComposition: @unchecked Sendable {
         for section in recipe.splitScreenSections where section.presentation == .photoCascade || section.presentation == .singlePrint {
             let clips = recipe.tracks.flatMap(\.clips).filter { $0.splitScreen?.sectionID == section.id }
                 .sorted { $0.timelineStart < $1.timelineStart }
+            // When a second print is added, pack the original paper area
+            // using the oriented media sizes. Keep the one-print path exact.
+            let panels = Set(clips.compactMap { $0.splitScreen?.panelIndex }).sorted()
+            var spread = section
+            let parallel = section.presentation == .singlePrint && panels.count > 1
+            if parallel {
+                spread.panelWeights = panels.map { panel in
+                    guard let first = clips.first(where: { $0.splitScreen?.panelIndex == panel }),
+                          let layer = layers.first(where: { $0.clipID == first.id }),
+                          let size = layer.naturalSize else { return 1 }
+                    let bounds = CGRect(origin: .zero, size: size).applying(layer.preferredTransform)
+                    return Double(max(1, bounds.width) / max(1, bounds.height))
+                }
+            }
             for (rank,clip) in clips.enumerated() {
                 for i in layers.indices where layers[i].clipID == clip.id {
                     guard let size = layers[i].naturalSize else { continue }
                     let preferred = layers[i].preferredTransform
                     let bounds = CGRect(origin:.zero,size:size).applying(preferred)
-                    let rect = section.cascadeRect(index:rank,count:clips.count,
-                        aspect:max(1,bounds.width) / max(1,bounds.height),canvas:canvasRect)
+                    let aspect = max(1, bounds.width) / max(1, bounds.height)
+                    let rect: CGRect
+                    if parallel, let panel = clip.splitScreen?.panelIndex, let position = panels.firstIndex(of: panel) {
+                        let paper = canvasRect.insetBy(dx: canvasRect.width * 0.04, dy: canvasRect.height * 0.07)
+                        let cell = spread.gridPlacement(index: position, canvas: paper).contentRect
+                        let width = min(cell.width, cell.height * aspect)
+                        rect = CGRect(x: cell.midX - width / 2, y: cell.midY - width / aspect / 2,
+                                      width: width, height: width / aspect)
+                    } else {
+                        rect = section.cascadeRect(index: rank, count: clips.count, aspect: aspect, canvas: canvasRect)
+                    }
                     layers[i].panelViewport = rect
                     layers[i].transform = Self.transform(naturalSize:size,preferred:preferred,canvas:rect.size,clip:clip)
                     layers[i].visualOrder = rank
                     if section.presentation == .singlePrint {
-                        if rank + 1 < clips.count { layers[i].end = min(layers[i].end,clips[rank+1].timelineStart) }
+                        if !parallel, rank + 1 < clips.count { layers[i].end = min(layers[i].end,clips[rank+1].timelineStart) }
                     } else if layers[i].image != nil {
                         // Bound the simultaneous layer count even after manual inserts.
                         layers[i].end = rank + 16 < clips.count ? clips[rank+16].timelineStart : section.end
@@ -427,18 +450,21 @@ public struct PreviewComposition: @unchecked Sendable {
                 }
             }
         }
-        // A reel has a single editable track. Reuse the already decoded still
-        // layers for the narrow side views, including after replacement or trim.
+        // Only the center drives the automatic side previews. Real side
+        // footage covers them for its own interval, sharing the same moving
+        // aperture. Trims and deletions reveal the original preview again.
         for section in recipe.splitScreenSections where section.presentation == .yearReel {
-            let clips = recipe.tracks.flatMap(\.clips).filter { $0.splitScreen?.sectionID == section.id }
-                .sorted { $0.timelineStart < $1.timelineStart }
+            let members = recipe.tracks.flatMap(\.clips).filter { $0.splitScreen?.sectionID == section.id }
+            let clips = members.filter { $0.splitScreen?.panelIndex == 1 }.sorted { $0.timelineStart < $1.timelineStart }
             let stills = clips.compactMap { clip -> (TimelineClip, RecipeVideoLayer)? in
                 guard let layer = layers.first(where: { $0.clipID == clip.id && $0.image != nil }) else { return nil }
                 return (clip,layer)
             }
-            for clip in clips {
+            for clip in members {
+                guard let panel = clip.splitScreen?.panelIndex else { continue }
                 for i in layers.indices where layers[i].clipID == clip.id {
-                    layers[i].reel = .init(section:section, panel:1, media:clip.layerTransform)
+                    layers[i].reel = .init(section: section, panel: panel, media: clip.layerTransform)
+                    if panel != 1 { layers[i].visualOrder = 1 }
                 }
             }
             for (i,clip) in clips.enumerated() where !stills.isEmpty {
@@ -637,6 +663,9 @@ public struct PreviewComposition: @unchecked Sendable {
         item.videoComposition = videoComposition
         // Coalesced paused seeks must finish only after their composed frame is displayed.
         item.seekingWaitsForVideoCompositionRendering = true
+        // Nothing is drawn at the very end of the last layer. A player that runs out goes there, and showed black until
+        // something was drawn over it (KRI-1939): it stops on the last frame, past every second the editor seeks to.
+        item.forwardPlaybackEndTime = time(brandedTotal) - CMTime(value: 1, timescale: 2_400)
         item.audioMix = audioMix
         var result = PreviewComposition(description: CompositionDescription(duration: brandedTotal, canvas: recipe.canvas, hasVideo: true, hasAudio: !audioParameters.isEmpty), playerItem: item)
         result.loudnessTargetLUFS = recipe.audio.targetLUFS

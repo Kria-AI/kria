@@ -488,6 +488,18 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   `tests/kria/test_kri1936_no_photos_remake_postgres.py`,
   `tests/kria/test_kri1950_dropped_photo_skip_postgres.py`,
   `tests/kria/test_kri1950_photo_label_other_clip_postgres.py`.
+- **A skipped clip is not a clip Kria left out (KRI-1977).** "Use these videos and photos" is recorded
+  as "use all of them", and the plan and the finished video's review count what is missing against it
+  (`media_use_facts`). A clip a resolved `exclude` intent names (`select_asks.skipped_clip_ids`, tapped
+  or matched by the resolver) leaves that count, as the photos do under "no photos", and the receipt
+  says how many are out as asked. Any other missing clip still holds the plan. The finished
+  video's review counts the photos too, from the approved snapshot's Visuals; when the snapshot does
+  not name them, the receipt never says "the rest are all in". A "use all" said in a later message may
+  take an older skip back, so that skip does not count and Kria still asks. Later is read from the
+  server's own numbers, and from `restated_after` when a message changed a `select` ask in place (it
+  keeps its id and place). A skip that no saved ask holds counts only beside the opening message's
+  "use all". Pins:
+  `tests/kria/test_kri1977_skip_is_not_left_out_postgres.py`.
 - **Cost.** With a render present the flag adds one Main Creator call to
   editor-op turns (the planner extracts requirements before the router runs).
   If that call fails, a plain edit falls back to the legacy copilot-first path

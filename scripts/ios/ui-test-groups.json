@@ -79,6 +79,7 @@
     "TalkRerecordUITests": "creation",
     "TeleprompterUITests": "creation",
     "VisualAskUITests": "creation",
+    "VisualShotUITests": "editor",
     "VoiceoverScriptCardUITests": "creation",
     "WhatsNewUITests": "projects",
     "YearRecapUITests": "creation"
@@ -146,6 +147,7 @@
     "SlidePostUITests/testTappingTextOnACreatedPostOpensEditTextWithKeyboard": "editor",
     "SlidePostUITests/testTiltZoomShowsOnlyWithItsCapabilityAndSurvivesSaveAndReset": "editor",
     "SlidePostUITests/testTypedLongLineWrapsInsideTheFrameAndShrinksToFewerRows": "editor",
+    "YearRecapUITests/testDeleteThenAddVideoFromPhotos": "editor",
     "YearRecapUITests/testDrawerToNativeRecapEditor": "editor",
     "YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat": "editor"
   },

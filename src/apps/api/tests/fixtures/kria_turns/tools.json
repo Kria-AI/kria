@@ -4282,6 +4282,119 @@
           "title": "ProtectedRegionIn",
           "type": "object"
         },
+        "RecapClip": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "image",
+                "video",
+                "blank"
+              ],
+              "title": "Kind",
+              "type": "string"
+            },
+            "length": {
+              "exclusiveMinimum": 0,
+              "maximum": 86400,
+              "title": "Length",
+              "type": "number"
+            },
+            "look": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "none",
+                    "stadium_diffusion",
+                    "olive_film",
+                    "smoky_split_tone",
+                    "golden_hour",
+                    "faded_analog"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Look"
+            },
+            "offset": {
+              "maximum": 86400,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "number"
+            },
+            "overlap": {
+              "anyOf": [
+                {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Overlap"
+            },
+            "rate": {
+              "default": 1,
+              "exclusiveMinimum": 0,
+              "maximum": 100,
+              "title": "Rate",
+              "type": "number"
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 86400,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Source"
+            },
+            "start": {
+              "maximum": 86400,
+              "minimum": 0,
+              "title": "Start",
+              "type": "number"
+            },
+            "transition": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "cut",
+                    "crossfade",
+                    "dip_to_black",
+                    "flash"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Transition"
+            }
+          },
+          "required": [
+            "start",
+            "length",
+            "offset",
+            "kind"
+          ],
+          "title": "RecapClip",
+          "type": "object"
+        },
         "RecapContext": {
           "additionalProperties": false,
           "description": "An opaque, device-local document reference. No Photos identifiers.",
@@ -4313,6 +4426,17 @@
               "default": null,
               "title": "Revision"
             },
+            "timeline": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RecapTimeline"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "year": {
               "maximum": 9999,
               "minimum": 1900,
@@ -4324,6 +4448,131 @@
             "year"
           ],
           "title": "RecapContext",
+          "type": "object"
+        },
+        "RecapTimeline": {
+          "additionalProperties": false,
+          "properties": {
+            "clips": {
+              "items": {
+                "$ref": "#/$defs/RecapClip"
+              },
+              "maxItems": 300,
+              "minItems": 1,
+              "title": "Clips",
+              "type": "array"
+            },
+            "titles": {
+              "items": {
+                "$ref": "#/$defs/RecapTitle"
+              },
+              "maxItems": 200,
+              "title": "Titles",
+              "type": "array"
+            }
+          },
+          "required": [
+            "clips",
+            "titles"
+          ],
+          "title": "RecapTimeline",
+          "type": "object"
+        },
+        "RecapTitle": {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "anyOf": [
+                {
+                  "pattern": "^#[0-9a-fA-F]{6,8}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Color"
+            },
+            "end": {
+              "exclusiveMinimum": 0,
+              "maximum": 86400,
+              "title": "End",
+              "type": "number"
+            },
+            "font": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Font"
+            },
+            "size": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2000,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Size"
+            },
+            "start": {
+              "maximum": 86400,
+              "minimum": 0,
+              "title": "Start",
+              "type": "number"
+            },
+            "text": {
+              "maxLength": 2000,
+              "title": "Text",
+              "type": "string"
+            },
+            "x": {
+              "anyOf": [
+                {
+                  "maximum": 3,
+                  "minimum": -2,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "X"
+            },
+            "y": {
+              "anyOf": [
+                {
+                  "maximum": 3,
+                  "minimum": -2,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Y"
+            }
+          },
+          "required": [
+            "text",
+            "start",
+            "end"
+          ],
+          "title": "RecapTitle",
           "type": "object"
         },
         "RequestOutcomeContext": {

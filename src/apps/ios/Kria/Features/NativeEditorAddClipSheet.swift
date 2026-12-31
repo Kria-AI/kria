@@ -39,7 +39,7 @@ struct NativeEditorAddClipSheet: View {
                     .buttonStyle(.kriaIcon).accessibilityLabel("Close").accessibilityIdentifier("native-editor-add-clip-close")
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(choosingSource ? String(localized: "Upload from") : String(localized: "Add clips or photos")).kriaType(.heading).foregroundStyle(KriaColor.ink)
+                Text(choosingSource ? (session.isLocalRecap ? String(localized: "Choose a source") : String(localized: "Upload from")) : String(localized: "Add clips or photos")).kriaType(.heading).foregroundStyle(KriaColor.ink)
                     .accessibilityAddTraits(.isHeader)
                 if !choosingSource {
                     Text("Adds to the end of your video.")
@@ -51,7 +51,11 @@ struct NativeEditorAddClipSheet: View {
             } else {
                 KriaSourceRow(options: [
                     model.localAccountID == nil ? nil : .record(caption: String(localized: "Film now"), identifier: "native-editor-add-clip-record", isEnabled: !session.isAddingClip) { showsCamera = true },
-                    .upload(caption: String(localized: "Use a photo or video"), identifier: "native-editor-add-clip-upload", isEnabled: !session.isAddingClip) {
+                    session.isLocalRecap
+                    ? KriaSourceOption(id: "upload", symbol: KriaSourceOption.uploadSymbol, title: String(localized: "Choose"),
+                                       caption: String(localized: "Photos or Files"), identifier: "native-editor-add-clip-upload",
+                                       isEnabled: !session.isAddingClip) { choosingSource = true }
+                    : .upload(caption: String(localized: "Use a photo or video"), identifier: "native-editor-add-clip-upload", isEnabled: !session.isAddingClip) {
                         choosingSource = true
                     }
                 ].compactMap { $0 })

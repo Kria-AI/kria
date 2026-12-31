@@ -217,5 +217,9 @@
   "KriaUITests/SavedUploadsUITests/testPhoneFootageAttachesProxyWithoutUploadingTheOriginal": 30,
   "KriaUITests/SavedUploadsUITests/testSelectTwoThenDoneAddsBoth": 30,
   "KriaUITests/NativeCaptionAnimationUITests/testWordDisplayKeepsTheChosenAnimationOnCueCaptions": 100.0,
-  "KriaUITests/NativeCaptionAnimationUITests/testWordDisplayKeepsTheChosenAnimationOnLyricCaptions": 100.0
+  "KriaUITests/NativeCaptionAnimationUITests/testWordDisplayKeepsTheChosenAnimationOnLyricCaptions": 100.0,
+  "KriaUITests/YearRecapUITests/testDeleteThenAddVideoFromPhotos": 55,
+  "KriaUITests/YearRecapUITests/testDrawerToNativeRecapEditor": 75,
+  "KriaUITests/YearRecapUITests/testSwitchTypeKeepsTheOriginalFormatOnCancel": 25,
+  "KriaUITests/YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat": 70
 }
