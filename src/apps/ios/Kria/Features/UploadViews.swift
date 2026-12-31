@@ -367,6 +367,7 @@ struct FootagePickerView: View {
             limit: mixed ? max(1, remaining) : selectionCapacity.pickerSelectionLimit,
             filter: useVisualTypes ? visualPickerFilter : .videos,
             kinds: useVisualTypes ? visualGalleryKinds : .videos,
+            albumBudget: montagePhotoRemaining.map { MontageFootageBudget(videos: selectionCapacity.remaining, photos: $0) },
             libraryBacked: libraryAuthorized,
             heading: heading,
             offersSaved: libraryEnabled,
@@ -522,9 +523,21 @@ struct FootagePickerView: View {
         let wanted = ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-photo-videos")
             ? (ProcessInfo.processInfo.environment["KRIA_SEED_PHOTO_VIDEO_COUNT"].flatMap(Int.init) ?? 6) : 1
         let existing = PHAsset.fetchAssets(with: .video, options: nil).count
-        guard existing < wanted, let url = KriaBranding.outroURL() else { return }
+        if existing < wanted, let url = KriaBranding.outroURL() {
+            try? await PHPhotoLibrary.shared().performChanges {
+                for _ in existing..<wanted { _ = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url) }
+            }
+        }
+        guard let title = ProcessInfo.processInfo.environment["KRIA_SEED_ALBUM"] else { return }
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.fetchLimit = 3
+        let videos = PHAsset.fetchAssets(with: .video, options: options)
+        let albums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
+        guard !(0..<albums.count).contains(where: { albums.object(at: $0).localizedTitle == title }) else { return }
         try? await PHPhotoLibrary.shared().performChanges {
-            for _ in existing..<wanted { _ = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url) }
+            let album = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
+            album.addAssets(videos)
         }
     }
 
@@ -782,6 +795,7 @@ private struct FootagePhotosPicker: ViewModifier {
     let limit: Int
     let filter: PHPickerFilter
     let kinds: LibraryMediaKinds
+    let albumBudget: MontageFootageBudget?
     let libraryBacked: Bool
     let heading: String
     let offersSaved: Bool
@@ -827,7 +841,7 @@ private struct FootagePhotosPicker: ViewModifier {
                 else if endedEmpty { onCancelled?() }
             }) {
                 LibraryPhotosPickerSheet(
-                    heading: heading, offersSaved: offersSaved, selection: $selection, limit: limit, filter: filter, kinds: kinds,
+                    heading: heading, offersSaved: offersSaved, selection: $selection, limit: limit, filter: filter, kinds: kinds, albumBudget: albumBudget,
                     onRecord: onRecord.map { record in { afterDismiss = record; isPresented = false } },
                     onSwitch: onSwitch.map { switchTo in { kind in afterDismiss = { switchTo(kind) }; isPresented = false } },
                     cancel: { cancelled = true; isPresented = false }
@@ -870,6 +884,7 @@ struct LibraryPhotosPickerSheet: View {
     let limit: Int
     let filter: PHPickerFilter
     let kinds: LibraryMediaKinds
+    var albumBudget: MontageFootageBudget? = nil
     let onRecord: (() -> Void)?
     let onSwitch: ((FootageSourceKind) -> Void)?
     /// Puts back what was ticked when the sheet opened, then closes without moving the host on.
@@ -944,7 +959,7 @@ struct LibraryPhotosPickerSheet: View {
                                  matching: filter, photoLibrary: .shared()) { EmptyView() }
                         .photosPickerStyle(.inline)
                 } else {
-                    LibraryGalleryGrid(selection: $selection, limit: limit, kinds: kinds, onRecord: onRecord)
+                    LibraryGalleryGrid(selection: $selection, limit: limit, kinds: kinds, albumBudget: albumBudget, onRecord: onRecord)
                 }
             }
             VStack(spacing: 8) {

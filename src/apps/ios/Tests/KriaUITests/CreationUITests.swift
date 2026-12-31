@@ -695,6 +695,7 @@ final class CreationUITests: XCTestCase {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .photos)
         app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
+        app.launchEnvironment["KRIA_SEED_ALBUM"] = "Kria test album"
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launch()
         createFreshChat(in: app)
@@ -748,6 +749,15 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(eventually { count.label.hasPrefix("2 of") }, count.label)
         tile2.tap()
         XCTAssertTrue(eventually { count.label.hasPrefix("1 of") }, count.label)
+        app.buttons["gallery-albums"].tap()
+        app.buttons["Kria test album"].tap()
+        let selectAll = app.buttons["gallery-select-all"]
+        XCTAssertTrue(selectAll.waitForExistence(timeout: 5))
+        selectAll.tap()
+        XCTAssertTrue(eventually { count.label.hasPrefix("3 of") }, count.label)
+        XCTAssertFalse(app.buttons["gallery-tile-3"].exists)
+        XCTAssertEqual(tile0.value as? String, "Selected, 1")
+        XCTAssertEqual(tile2.value as? String, "Selected, 3")
         app.buttons["photos-picker-done"].tap()
 
         // The offline fixture has no upload reservations, so a pick that was READ from Photos fails later, at the
