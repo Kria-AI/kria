@@ -21,6 +21,8 @@ Failure catalogue, written before any code
       ``pytest tests/evals/`` with ``CI=true`` and has no Postgres service; a hard failure keyed
       on ``CI`` alone broke every prompt/agent PR there. Only the api shards, which provide a
       migrated ``nova_test``, set the opt-in.
+  C6  One failing module cannot hide a missing, skipped or unexpectedly successful peer.
+      Require one collection record per module with its own reason.
 """
 
 from __future__ import annotations
@@ -28,7 +30,10 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+from functools import cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 
@@ -47,11 +52,9 @@ UNREACHABLE = "postgresql://nobody@127.0.0.1:1/nova_unreachable_test"
 NOT_A_TEST_DB = "postgresql://nobody@127.0.0.1:1/nova_dev"
 
 
-def run_child(
-    suite: str, *, database_url: str, ci: bool, require: bool | None = None
-) -> subprocess.CompletedProcess[str]:
-    """``require`` defaults to ``ci``: the api shards set both; the evals job sets only ``CI``."""
-    require = ci if require is None else require
+@cache
+def _collect(database_url: str, ci: bool, require: bool) -> dict[str, str]:
+    """Collect the five modules together once per isolated environment."""
     env = {
         k: v
         for k, v in os.environ.items()
@@ -62,42 +65,62 @@ def run_child(
         env["CI"] = "1"
     if require:
         env["NOVA_REQUIRE_POSTGRES_TESTS"] = "1"
-    return subprocess.run(
-        [sys.executable, "-m", "pytest", suite, "-q", "-rs", "-p", "no:cacheprovider"],
-        cwd=API,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
+    with TemporaryDirectory() as tmp:
+        report = Path(tmp) / "collection.xml"
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                *SUITES,
+                "-q",
+                "-rs",
+                "-p",
+                "no:cacheprovider",
+                f"--junitxml={report}",
+            ],
+            cwd=API,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        output = (done.stdout + done.stderr)[-2000:]
+        assert report.is_file(), output
+        cases = ET.parse(report).findall(".//testcase")
+    expected = {Path(s).with_suffix("").as_posix().replace("/", "."): s for s in SUITES}
+    assert sorted(case.attrib["name"] for case in cases) == sorted(expected), output
+    if require:
+        assert done.returncode != 0, output
+    else:
+        assert done.returncode in NOTHING_RAN, output
+    reasons = {}
+    for case in cases:
+        suite = expected[case.attrib["name"]]
+        result = case.find("error" if require else "skipped")
+        assert result is not None and result.text, (suite, output)
+        reasons[suite] = result.text
+    return reasons
 
 
 @pytest.mark.parametrize("suite", SUITES)
 def test_ci_fails_when_the_database_is_unreachable(suite):
-    done = run_child(suite, database_url=UNREACHABLE, ci=True)
-    assert done.returncode != 0, done.stdout[-600:]
-    assert "must run in CI" in done.stdout + done.stderr
+    assert "must run in CI" in _collect(UNREACHABLE, True, True)[suite]
 
 
 @pytest.mark.parametrize("suite", SUITES)
 def test_a_laptop_skips_cleanly_when_the_database_is_unreachable(suite):
-    done = run_child(suite, database_url=UNREACHABLE, ci=False)
-    assert done.returncode in NOTHING_RAN, done.stdout[-600:]
-    assert "SKIPPED" in done.stdout and "Postgres" in done.stdout
+    assert "Postgres" in _collect(UNREACHABLE, False, False)[suite]
 
 
 @pytest.mark.parametrize("suite", SUITES)
 def test_a_non_test_database_is_a_skip_locally_and_a_failure_on_ci(suite):
-    local = run_child(suite, database_url=NOT_A_TEST_DB, ci=False)
-    assert local.returncode in NOTHING_RAN and "SKIPPED" in local.stdout
-    ci = run_child(suite, database_url=NOT_A_TEST_DB, ci=True)
-    assert ci.returncode != 0 and "must run in CI" in ci.stdout + ci.stderr
+    assert "must run in CI" not in _collect(NOT_A_TEST_DB, False, False)[suite]
+    assert "must run in CI" in _collect(NOT_A_TEST_DB, True, True)[suite]
 
 
 @pytest.mark.parametrize("database_url", [UNREACHABLE, NOT_A_TEST_DB])
 @pytest.mark.parametrize("suite", SUITES)
 def test_ci_without_the_opt_in_skips_where_no_postgres_is_provided(suite, database_url):
-    done = run_child(suite, database_url=database_url, ci=True, require=False)
-    assert done.returncode in NOTHING_RAN, done.stdout[-600:]
-    assert "SKIPPED" in done.stdout and "must run in CI" not in done.stdout + done.stderr
+    assert "must run in CI" not in _collect(database_url, True, False)[suite]
