@@ -402,6 +402,61 @@ class MergeGateTests(unittest.TestCase):
             max(fixed + pace * recorded for fixed, pace in ui.PR_UNIT_LEGS_SEEN), limit
         )
 
+    # G9 -----------------------------------------------------------------
+
+    def test_g9_a_full_area_budget_never_drops_a_test_of_the_changed_screen(self):
+        """G9: past the 5-min area budget the changed screen's other tests were
+        dropped without a word (26 of the 66 screens with area tests;
+        NativeEditorView.swift kept 9 of 79). Every gated screen now keeps every
+        test that names one of its identifiers, plus the gate and smoke, says so
+        in the reason when that is over the budget, and still fits the PR legs
+        the selector gives it."""
+        data = ui.manifest()
+        durations = ui.load_durations()
+        selector = load_selector()
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("\n  journey-native:\n", 1)[1]
+        limit = int(re.search(r"^    timeout-minutes: (\d+)$", job, re.M)[1]) * 60
+        over = 0
+        for path, (group, value, reason) in gated_screens().items():
+            if not ui.parse_selection(value)[0] in ui.GATES:
+                continue
+            with self.subTest(path=path):
+                identifiers = set(ui.IDENTIFIER.findall((ROOT / path).read_text()))
+                pool = set(data["groups"][group] + data["also"][group])
+                covered = names(data["groups"]["smoke"] + data["gate"][group])
+                oracle = set()
+                for source in sorted((ROOT / ui.UI_TEST_ROOT).rglob("*.swift")):
+                    text = source.read_text()
+                    classes = re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b", text)
+                    if len(classes) != 1:
+                        continue
+                    for method, body in ui.method_bodies(text).items():
+                        test = f"KriaUITests/{classes[0]}/{method}"
+                        if test in pool and any(f'"{i}"' in body for i in identifiers):
+                            oracle.add(test.removeprefix("KriaUITests/"))
+                _, extra = self.gated(value)
+                self.assertLessEqual(oracle - covered, set(extra))
+                area = sum(ui.weights({f"KriaUITests/{t}" for t in oracle - covered}, durations).values())
+                if area > ui.AREA_BUDGET_SECONDS:
+                    over += 1
+                    self.assertIn("over the 5-min area budget, all kept", reason)
+                legs = selector.ui_shards("pull_request", value)
+                self.assertLessEqual(legs, ui.PR_MAX_SHARDS)
+                tests = ui.expected_tests(value)
+                parts = [ui.shard_tests(tests, f"{i}/{legs}", durations, overhead=0) for i in range(1, legs + 1)]
+                fullest = max(sum(ui.weights(part, durations, conservative=True).values()) for part in parts)
+                seen = ui.PR_UNIT_LEGS_SEEN if legs == 1 else ui.PR_UI_LEGS_SEEN
+                self.assertLessEqual(max(fixed + pace * fullest for fixed, pace in seen), limit)
+        self.assertGreater(over, 0, "no screen is over the budget: the fallback is untested")
+        # Changed methods, changed UI test files and the gate never depend on the budget.
+        sample = fixture("editor")
+        value, _ = ui.select_groups(
+            [EDITOR_SOURCE, sample.path], gate=True, focused={sample.path: {f"{sample.cls}/{sample.methods[0]}"}}
+        )
+        if ui.parse_selection(value)[0] in ui.GATES:
+            self.assertIn(f"{sample.cls}/{sample.methods[0]}", ui.parse_selection(value)[1])
+
     # G8 -----------------------------------------------------------------
 
     def test_g8_every_critical_flow_keeps_a_gated_ui_test(self):
