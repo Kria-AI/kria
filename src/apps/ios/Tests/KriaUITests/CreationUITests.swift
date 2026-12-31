@@ -2908,14 +2908,47 @@ final class CreationUITests: XCTestCase {
         // A chip sends exactly its label, as plain text.
         tapEmptyHeader(in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        // The chat rests at its end, which can leave the chips under the header: KRI-1952's Year recap row put
+        // reply-option-1 at 30–78 pt, under a header that ends near 106 pt.
         scrollIntoView(second, in: app)
+
+        // "View question" brings the creator back to the question from the end of the chat, where Latest returns.
+        let latest = app.buttons["chat-jump-to-latest"]
+        if latest.exists {
+            latest.tap()
+            XCTAssertTrue(latest.waitForNonExistence(timeout: 5), "Latest goes back to the end of the chat")
+        }
+        let viewQuestion = app.buttons["chat-answering-question"]
+        XCTAssertTrue(viewQuestion.exists, "Type my own leaves View question in the composer")
+        XCTAssertEqual(viewQuestion.label, "View question")
+        let atTheEnd = chatState(of: second, in: app)
+        viewQuestion.tap()
+        let revealed = eventually(timeout: 5) { isFullyVisibleInChat(second, in: app) } && holdsStill(second)
+            && isFullyVisibleInChat(second, in: app)
+        XCTAssertTrue(revealed, "View question shows the answers in full. At the end: \(atTheEnd). After: \(chatState(of: second, in: app))")
+
+        // The revealed chip is sent exactly once. What the tap saw is kept, so a tap that sends nothing can be told
+        // apart from a chip that was covered, disabled or still moving.
+        let chatBefore = app.settledChatOrder(timeout: 0)
+        XCTAssertFalse(chatBefore.contains("You: About 0.8 seconds"), "nothing was sent before the tap: \(chatBefore)")
+        let beforeTap = chatState(of: second, in: app)
+        let note = XCTAttachment(string: "before the tap: \(beforeTap)\nchat: \(chatBefore)")
+        note.name = "reply-option-before-tap"; note.lifetime = .keepAlways; add(note)
+        attachScreenshot(app, "reply-option-revealed-by-view-question")
         second.tap()
-        XCTAssertTrue(app.staticTexts["You: About 0.8 seconds"].waitForExistence(timeout: 10))
+        let sent = app.staticTexts["You: About 0.8 seconds"].waitForExistence(timeout: 10)
+        if !sent { attachScreenshot(app, "reply-option-tap-sent-nothing") }
+        XCTAssertTrue(sent, "the tapped chip is sent. Before the tap: \(beforeTap). Now: \(chatState(of: second, in: app)); "
+                          + "keyboard \(app.keyboards.firstMatch.exists); chat \(app.settledChatOrder(timeout: 0))")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "reply[About 0.8 seconds]")).firstMatch
             .waitForExistence(timeout: 10), "the server received the chip text as the message")
         // Answered: no tappable chips remain in the history.
         XCTAssertTrue(app.buttons["reply-option-1"].waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["answer-type-my-own"].exists)
+        let chatAfter = app.settledChatOrder(timeout: 6)
+        XCTAssertEqual(chatAfter.filter { $0 == "You: About 0.8 seconds" }.count, 1, "one sent message with the tapped label: \(chatAfter)")
+        XCTAssertEqual(chatAfter.filter { $0.hasPrefix("Kria: ") && $0.contains("reply[About 0.8 seconds]") }.count, 1,
+                       "the server received it once: \(chatAfter)")
     }
 
     /// After an edit the result is said once: a short lead, then one static row per ask with its reason
@@ -4094,41 +4127,188 @@ final class CreationUITests: XCTestCase {
             .withOffset(CGVector(dx: 0, dy: 22)).tap()
     }
 
-    /// The transcript settles at the bottom (the ready card), which can leave earlier rows under the
-    /// header, and the composer's keyboard shrinks the usable viewport further once it is up. Drag the
-    /// conversation in whichever direction is actually needed until the element is really tappable, then
-    /// let it stop moving.
-    private func scrollIntoView(_ element: XCUIElement, in app: XCUIApplication) {
-        let conversation = app.descendants(matching: .any)["Conversation history"].firstMatch
-        // A row scrolled under the header (or the keyboard) still reports itself hittable but something
-        // else takes the tap, so "on screen" means inside the conversation's own current frame.
-        func inViewport() -> Bool {
-            element.frame.minY >= conversation.frame.minY + 8 && element.frame.maxY <= conversation.frame.maxY - 8
+    /// The part of the chat a creator can see and tap: from the bottom of the workspace header to the top of the
+    /// composer. The transcript is a full-screen scroll view and both are safe-area insets over it, so rows scroll on
+    /// under them. A row there still reports itself hittable, but the header or the composer takes the tap. The
+    /// conversation's own frame runs under both (0–874 pt on an iPhone 17 Pro), so it is not the band: KRI-1952's
+    /// Year recap row put `reply-option-1` at 30–78 pt, under a header that ends near 106 pt, and a check against
+    /// that frame never scrolled.
+    private struct ChatBand: CustomStringConvertible {
+        /// Where the element being revealed sits in the tree: a transcript row, or the header or composer around it.
+        enum Place: String { case transcript, header, chrome, unknown }
+
+        var conversation: CGRect?
+        var header: CGRect?
+        /// The highest top among the composer's field surface, its answering capsule ("View question"), a steer-now
+        /// waiting bar and a routed device-render panel.
+        var composerTop: CGFloat?
+        var keyboard: CGRect?
+        /// The floating "Latest" pill, shown while the reader is away from the end. It covers the middle of the
+        /// band's bottom edge.
+        var latest: CGRect?
+        var place = Place.unknown
+
+        var isComplete: Bool { conversation != nil && header != nil && composerTop != nil }
+        /// Never wider than the earlier check, 8 pt inside the conversation's own frame.
+        var top: CGFloat { max(header?.maxY ?? -.infinity, (conversation?.minY ?? -.infinity) + 8) }
+        var bottom: CGFloat { min(composerTop ?? .infinity, keyboard?.minY ?? .infinity, (conversation?.maxY ?? .infinity) - 8) }
+        var height: CGFloat { bottom - top }
+        var midY: CGFloat { (top + bottom) / 2 }
+
+        func clears(_ frame: CGRect) -> Bool {
+            frame.minY >= top && frame.maxY <= bottom && !(latest?.intersects(frame) ?? false)
         }
-        for _ in 0..<10 where !inViewport() {
-            // Above the visible band: bring earlier content down. Below it (including "hidden behind
-            // the keyboard"): bring later content up. `swipeDown()`/`swipeUp()` name the drag gesture,
-            // which moves the content the opposite way from the reveal it produces.
-            if element.frame.minY < conversation.frame.minY {
-                conversation.swipeDown(velocity: .slow)
-            } else {
-                conversation.swipeUp(velocity: .slow)
+
+        static func span(_ rect: CGRect?) -> String {
+            guard let rect else { return "none" }
+            return String(format: "x %.1f–%.1f y %.1f–%.1f", rect.minX, rect.maxX, rect.minY, rect.maxY)
+        }
+
+        var description: String {
+            let composer: String = composerTop.map { String(format: "%.1f", $0) } ?? "none"
+            let parts: [String] = [
+                String(format: "band y %.1f–%.1f", top, bottom), "header \(Self.span(header))", "composer top \(composer)",
+                "conversation \(Self.span(conversation))", "Latest pill \(Self.span(latest))", "keyboard \(Self.span(keyboard))",
+                "element is in the \(place.rawValue)",
+            ]
+            return parts.joined(separator: "; ")
+        }
+    }
+
+    /// Reads the band from one tree snapshot, and where `identifier` sits: inside "Conversation history", inside the
+    /// workspace header, or elsewhere (the composer). Only an element found outside the transcript counts as chrome,
+    /// so one the snapshot misses is still held to the band.
+    private func chatBand(in app: XCUIApplication, locating identifier: String) -> ChatBand {
+        var band = ChatBand()
+        // A snapshot can fail while the app is busy; one more try before the band reads as incomplete.
+        guard let screen = (try? app.snapshot()) ?? (try? app.snapshot()) else { return band }
+        var composerTop = CGFloat.infinity
+        func visit(_ node: XCUIElementSnapshot, inTranscript: Bool, inHeader: Bool) {
+            var inTranscript = inTranscript, inHeader = inHeader
+            if band.conversation == nil, node.label == "Conversation history" {
+                band.conversation = node.frame
+                inTranscript = true
             }
+            switch node.identifier {
+            case "workspace-header" where band.header == nil:
+                band.header = node.frame
+                inHeader = true
+            case "chat-answering", "chat-waiting-bar", "routed-device-render":
+                composerTop = min(composerTop, node.frame.minY)
+            case "chat-attach":
+                // The field's rounded surface pads its row by 4 pt.
+                composerTop = min(composerTop, node.frame.minY - 4)
+            case "chat-jump-to-latest":
+                band.latest = node.frame
+            default:
+                break
+            }
+            if node.label == "Message Kria", node.elementType == .textField || node.elementType == .textView {
+                composerTop = min(composerTop, node.frame.minY - 4)
+            }
+            if node.elementType == .keyboard { band.keyboard = node.frame }
+            if !identifier.isEmpty, node.identifier == identifier, band.place != .transcript {
+                band.place = inTranscript ? .transcript : inHeader ? .header : .chrome
+            }
+            for child in node.children { visit(child, inTranscript: inTranscript, inHeader: inHeader) }
         }
+        visit(screen, inTranscript: false, inHeader: false)
+        if composerTop.isFinite { band.composerTop = composerTop }
+        return band
+    }
+
+    /// True when `element` is fully inside the chat's band and hittable.
+    private func isFullyVisibleInChat(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard element.exists else { return false }
+        let band = chatBand(in: app, locating: element.identifier)
+        return band.isComplete && band.clears(element.frame) && element.isHittable
+    }
+
+    /// The element's frame and states and the band, read together, for a failure message.
+    private func chatState(of element: XCUIElement, in app: XCUIApplication) -> String {
+        guard element.exists else { return "\(element) is not in the tree; \(chatBand(in: app, locating: ""))" }
+        let frame = element.frame
+        let band = chatBand(in: app, locating: element.identifier)
+        return "\(element.identifier) \(ChatBand.span(frame)), inside the band \(band.clears(frame)), "
+            + "hittable \(element.isHittable), enabled \(element.isEnabled); \(band)"
+    }
+
+    /// The chat rests at its end, which can leave earlier rows under the header, and the keyboard lifts the
+    /// composer and shrinks the band further. Drags the transcript until the element is fully inside the band
+    /// (`ChatBand`), lets it stop moving, and asserts that it is there and hittable. Each drag aims to centre the
+    /// element and is held still before it lifts, so the transcript does not fling past it: a fixed swipe can move
+    /// further than the band is tall, so the row would jump from above the band to below it. At most 8 drags; two in
+    /// a row that move nothing (the content's end) stop early. An element in the header or the composer is never
+    /// dragged into the band: it only has to be hittable.
+    private func scrollIntoView(_ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        guard element.waitForExistence(timeout: 5) else {
+            XCTFail("\(element) is not in the chat, so it cannot be scrolled into view", file: file, line: line)
+            return
+        }
+        let identifier = element.identifier
+        var band = chatBand(in: app, locating: identifier)
+        let isChrome = band.place == .header || band.place == .chrome
+        var frame = element.frame
+        var drags = 0, stalled = 0
+        var stopped: String?
+        while !isChrome, band.isComplete, !band.clears(frame), drags < 8, stalled < 2 {
+            guard frame.height <= band.height else {
+                stopped = "it is taller than the band"
+                break
+            }
+            dragTranscript(in: app, by: band.midY - frame.midY, within: band)
+            drags += 1
+            waitUntilStill(element, quietFor: 0.45, timeout: 3)
+            let moved = element.frame
+            stalled = moved == frame ? stalled + 1 : 0
+            frame = moved
+            band = chatBand(in: app, locating: identifier)
+        }
+        waitUntilStill(element, quietFor: 0.8, timeout: 6)
+        band = chatBand(in: app, locating: identifier)
+        frame = element.frame
+        let hittable = element.isHittable
+        let how: String = stopped ?? "\(drags) drags"
+        XCTAssertTrue(
+            band.isComplete && (isChrome || band.clears(frame)) && hittable,
+            "\(identifier) must be fully inside the chat's visible band and hittable before it is tapped (\(how)): "
+                + "element \(ChatBand.span(frame)), hittable \(hittable); \(band)",
+            file: file, line: line)
+    }
+
+    /// Moves the transcript by `distance` points (positive brings earlier rows down), capped so the touch starts and
+    /// ends 24 pt inside the band. It touches the transcript's 16 pt left gutter, so it never presses a row's control,
+    /// and never the header or composer (which do not scroll) or the keyboard (`.scrollDismissesKeyboard(.interactively)`
+    /// would take it down). A drag, not a tap: it moves at least 30 pt, starting after 0.1 s.
+    private func dragTranscript(in app: XCUIApplication, by distance: CGFloat, within band: ChatBand) {
+        let inset: CGFloat = 24, shortest: CGFloat = 30
+        let room = band.height - 2 * inset
+        guard room >= shortest, abs(distance) >= 1 else { return }
+        let length = min(room, max(shortest, abs(distance)))
+        let step = distance < 0 ? -length : length
+        let x = (band.conversation?.minX ?? 0) + 10
+        let startY = step > 0 ? band.top + inset : band.bottom - inset
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: x, dy: startY))
+            .press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: x, dy: startY + step)),
+                   withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
+    /// Returns once `element` has reported the same frame for `quiet` seconds, or `timeout` has passed.
+    private func waitUntilStill(_ element: XCUIElement, quietFor quiet: TimeInterval, timeout: TimeInterval) {
         var last = element.frame
         var stableSince = Date()
-        let deadline = Date().addingTimeInterval(6)
+        let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
             let frame = element.frame
             if frame != last {
                 last = frame
                 stableSince = Date()
-            } else if Date().timeIntervalSince(stableSince) > 0.8 {
+            } else if Date().timeIntervalSince(stableSince) > quiet {
                 break
             }
         }
-        XCTAssertTrue(inViewport() && element.isHittable, "\(element.identifier) must be on screen before it is tapped")
     }
 
     // MARK: KRI-443 live plan feed
