@@ -71,6 +71,15 @@ class SyntheticTree:
         f"{TESTS}/SharedProbe.swift": "struct SharedProbe {}\n",
         "src/apps/ios/Tests/Fixtures/WidgetFrames.json": "{}\n",
         "src/apps/ios/Tests/Fixtures/Orphan.json": "{}\n",
+        # App-side render engine no test names: proofs reach it through the renderer.
+        f"{CORE}/NativeClipClock.swift": "struct NativeClipClock {}\n",
+        "src/apps/ios/Kria/Features/NativeEditorModel.swift": "struct NativeEditorModel {}\n",
+        f"{CORE}/DeviceRenderStep.swift": "struct DeviceRenderStep {}\n",
+        "src/apps/ios/Kria/Features/DeviceRenderSheet.swift": "struct DeviceRenderSheet {}\n",
+        "src/apps/ios/Kria/Features/TextRoleStyle.swift": "struct TextRoleStyle {}\n",
+        f"{CORE}/SlidePostModel.swift": "struct SlidePostModel {}\n",
+        "src/apps/ios/Kria/Features/SlidePostCanvas.swift": "struct SlidePostCanvas {}\n",
+        f"{CORE}/ChatDraft.swift": "struct ChatDraft {}\n",
     }
     MEASURED = {"WidgetTests/testSlowExport": 30.0, "OtherTests/testSlowOther": 12.0, "WidgetTests/testFast": 0.1}
 
@@ -133,6 +142,31 @@ class SlowProofSelectionTests(unittest.TestCase):
                 "src/apps/ios/Tests/Fixtures/Orphan.json",
             ):
                 self.assertEqual(tree.runs(path, f"{CORE}/Unrelated.swift"), "all", path)
+
+    def test_u4_render_engine_code_no_proof_names_still_runs_every_proof(self):
+        # A proof reaches the app's render engine through the renderer, not by
+        # name (a clock change breaks a caption export that never names the
+        # clock): a change there runs every listed proof, as main ran its
+        # render/export proofs for these paths before the lean gate.
+        with SyntheticTree() as tree:
+            for path in (
+                f"{CORE}/NativeClipClock.swift",
+                "src/apps/ios/Kria/Features/NativeEditorModel.swift",
+                f"{CORE}/DeviceRenderStep.swift",
+                "src/apps/ios/Kria/Features/DeviceRenderSheet.swift",
+                "src/apps/ios/Kria/Features/TextRoleStyle.swift",
+                f"{CORE}/SlidePostModel.swift",
+                "src/apps/ios/Kria/Features/SlidePostCanvas.swift",
+            ):
+                self.assertEqual(tree.runs(path), "all", path)
+            # Other app code no proof uses still runs none of them.
+            self.assertEqual(tree.runs(f"{CORE}/ChatDraft.swift"), set())
+        for path in (
+            "src/apps/ios/Kria/Core/NativeClipSourceClock.swift",
+            "src/apps/ios/Kria/Core/DeviceRenderExecution.swift",
+        ):
+            self.assertTrue((ROOT / path).is_file(), path)
+            self.assertEqual(render_evidence.selection([path])[0], "all", path)
 
     def test_a_string_catalog_runs_only_proofs_that_read_localized_strings(self):
         with SyntheticTree() as tree:
@@ -239,8 +273,8 @@ class SlowProofSelectionTests(unittest.TestCase):
 
     def test_the_real_tree_keeps_a_proof_for_code_it_uses_and_skips_it_for_chat_code(self):
         caption = next(t for t in render_evidence.listed() if t.startswith("CaptionLanguageTests/"))
-        renderer = "src/apps/ios/Kria/Core/NativeEditorRenderCompiler.swift"
-        selected, _ = render_evidence.selection([renderer])
+        models = "src/apps/ios/Kria/Core/Models.swift"
+        selected, _ = render_evidence.selection([models])
         self.assertIn(caption, selected)
         selected, _ = render_evidence.selection(["src/apps/ios/Kria/Features/ChatConversationScroll.swift"])
         self.assertNotIn(caption, selected)

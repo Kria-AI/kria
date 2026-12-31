@@ -22,8 +22,10 @@ observes:
     reads localized strings;
   - any SHARED input (the media engine package, the generated API contract,
     bundled resources, fonts, project.yml, the server caption guides, this
-    selector), a deleted Swift file, a Swift test file without a test class
-    (a helper), or a fixture no test names: those run every listed case.
+    selector), the app's RENDER_ENGINE code (native editor, text, device
+    render and slide-post files, which proofs reach through the renderer),
+    a deleted Swift file, a Swift test file without a test class (a helper),
+    or a fixture no test names: those run every listed case.
 
 CRITICAL cases (one preview/export pixel proof, two Save/reopen/Undo proofs)
 run on every pull request, and so does any case a selected journey names.
@@ -86,6 +88,19 @@ SHARED = (
     "scripts/ios/render_evidence.py",
     "scripts/ios/unit-test-measured-durations.json",
     "scripts/ios/verify.sh",
+)
+# The app's own render engine: the native editor, text, font and glyph code,
+# device render and slide-post code (the paths main's render/export proofs ran
+# for). A proof reaches it through the renderer, not by name, so a change here
+# runs every listed case: the shared engine fails open.
+RENDER_ENGINE = (
+    "src/apps/ios/Kria/Core/Native",
+    "src/apps/ios/Kria/Features/Native",
+    "src/apps/ios/Kria/Core/DeviceRender",
+    "src/apps/ios/Kria/Features/DeviceRender",
+    "src/apps/ios/Kria/Features/TextRole",
+    "src/apps/ios/Kria/Core/SlidePost",
+    "src/apps/ios/Kria/Features/SlidePost",
 )
 # String Catalogs live under Resources/ but change no rendered pixel: a catalog
 # edit runs only the cases whose test file reads localized strings.
@@ -256,6 +271,8 @@ def selection(paths, root=REPO, measured_path=MEASURED):
     for path in paths:
         if path.startswith(SHARED) and not path.endswith(CATALOG):
             return "all", f"shared input {path}"
+        if path.startswith(RENDER_ENGINE):
+            return "all", f"render engine {path}"
         if path.endswith(".swift") and path.startswith(SWIFT_ROOTS) and path not in tree.sources:
             if not (tree.root / path).exists():
                 return "all", f"deleted or renamed Swift file {path}"

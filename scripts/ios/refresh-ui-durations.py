@@ -67,6 +67,25 @@ def slow_unit_cases(samples, exists):
     return result
 
 
+def slow_unit_list(samples, previous, exists):
+    """The new slow list, or `previous` (minus gone cases) when no unit case was
+    sampled: expired or unreadable logs must not empty it."""
+    if not samples:
+        return {test: seconds for test, seconds in previous.items() if exists(test)}
+    return slow_unit_cases(samples, exists)
+
+
+def job_log(job_id):
+    """A job's log text, or None when it cannot be read (expired logs)."""
+    path = f"repos/{{owner}}/{{repo}}/actions/jobs/{job_id}/logs"
+    log = subprocess.run(["gh", "api", path], capture_output=True)
+    # Newer gh refuses to print a response with terminal escape sequences, and
+    # every runner log has colour codes (as nightly-alert.read_log handles).
+    if log.returncode and b"--allow-escape-sequences" in log.stderr:
+        log = subprocess.run(["gh", "api", "--allow-escape-sequences", path], capture_output=True)
+    return None if log.returncode else log.stdout.decode(errors="replace")
+
+
 def medians(samples, inventory, previous):
     """Median per inventory test; unsampled tests keep their previous value."""
     result = {}
@@ -124,18 +143,10 @@ def main():
                 "failure",
             ):
                 continue
-            log = subprocess.run(
-                [
-                    "gh",
-                    "api",
-                    f"repos/{{owner}}/{{repo}}/actions/jobs/{job['id']}/logs",
-                ],
-                capture_output=True,
-            )
-            if log.returncode:
+            text = job_log(job["id"])
+            if text is None:
                 continue  # Expired logs are simply skipped.
             legs += 1
-            text = log.stdout.decode(errors="replace")
             for test, seconds in passed_durations(text):
                 samples.setdefault(test, []).append(seconds)
             for test, seconds in unit_passed_durations(text):
@@ -145,11 +156,14 @@ def main():
     durations = medians(samples, inventory, previous)
     ui_tests.DURATIONS.write_text(json.dumps(durations, indent=2) + "\n")
     tree = render_evidence.tree_of()
-    slow = slow_unit_cases(
+    slow = slow_unit_list(
         unit_samples,
+        render_evidence.measured(),
         lambda test: test not in render_evidence.missing_in(tree, [test]),
     )
     render_evidence.MEASURED.write_text(json.dumps(slow, indent=2) + "\n")
+    if not unit_samples:
+        print("No unit test samples: kept the previous slow-proof list.")
     print(f"{len(slow)} unit cases take at least {render_evidence.SLOW_SECONDS:g} s.")
     unsampled = sorted(inventory - samples.keys())
     print(
