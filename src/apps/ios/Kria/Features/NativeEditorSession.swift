@@ -192,6 +192,8 @@ enum EditorOpenIntent { case warm, open }
     @Published var sceneToOpen: SceneSet.Scene?
     /// The card of the generated clip the chat's "Open" asked for. The Visuals panel selects it and clears this.
     @Published var clipToOpen: String?
+    /// The shot whose AI versions the chat's "Change clip" asked for. The editor opens them and clears this.
+    @Published var shotToChange: String?
     /// Whether the card shows a generated clip: nil while the editor's list of clips is unread (KRI-1889).
     var isClipCard: @MainActor (String) -> Bool? = { _ in false }
     var reviewLibraryItemID: String?
@@ -15851,6 +15853,9 @@ extension NativeEditorSession {
             if cutEffectCards != before { scheduleSourcePreviewUpdate() }
         }
     }
+
+    /// Before Kria looks at, makes or moves a picture change: the server works on the stored draft.
+    func settleForVisuals() async -> Bool { hasUnsavedChanges ? await storeForCutEffects() : true }
 
     /// Before a request about a cut. The pictures at the cut come from the draft, so a trim or a move not saved yet is
     /// saved first, as Save does; what a moment's lanes hold is only stored. False: it could not be.

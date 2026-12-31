@@ -260,13 +260,14 @@ struct CreatorWishField: View {
     @Binding var wish: String
     let id: String
     let isBusy: Bool
+    var placeholder = String(localized: "Or describe your own idea")
     let send: () -> Void
     @FocusState private var isTyping: Bool
 
     var body: some View {
         // The button is beside the text: below it, the keyboard would cover it.
         HStack(alignment: .bottom, spacing: 4) {
-            TextField("Or describe your own idea", text: Binding(get: { wish }, set: { wish = CutEffectWish.typed($0) }), axis: .vertical)
+            TextField(placeholder, text: Binding(get: { wish }, set: { wish = CutEffectWish.typed($0) }), axis: .vertical)
                 .kriaType(.body)
                 .lineLimit(1...5)
                 .padding(.leading, 14).padding(.vertical, 12)

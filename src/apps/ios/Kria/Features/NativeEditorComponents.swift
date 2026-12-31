@@ -552,6 +552,8 @@ struct NativeEditorContextStrip: View {
     var onDim: () -> Void = {}
     /// KRI-717: opens the Range picker (which part of the source clip plays).
     var onRange: () -> Void = {}
+    /// Kria changes this shot's picture; nil where the account or this shot cannot have it.
+    var onChangeWithAI: (() -> Void)? = nil
     let onTransition: () -> Void
 
     @ViewBuilder var body: some View {
@@ -563,6 +565,15 @@ struct NativeEditorContextStrip: View {
     private var tools: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
+                if let onChangeWithAI {
+                    Button(action: onChangeWithAI) {
+                        Label("Change with AI", systemImage: "sparkle")
+                            .frame(minHeight: 44)
+                            .padding(.horizontal, 16)
+                    }
+                    .buttonStyle(NativeEditorContextButtonStyle(isAccent: true, accent: KriaColor.butter))
+                    .accessibilityIdentifier("native-editor-change-with-ai")
+                }
                 Button(action: onAdjust) {
                     Label("Adjust", systemImage: "slider.horizontal.3")
                         .frame(minHeight: 44)
@@ -786,12 +797,13 @@ struct NativeEditorTextContextStrip: View {
 private struct NativeEditorContextButtonStyle: ButtonStyle {
     let isAccent: Bool
     var isDestructive = false
+    var accent = KriaColor.sage
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(KriaFont.body(12).weight(.semibold))
             .foregroundStyle(isDestructive ? KriaColor.failureText : KriaColor.ink)
-            .background(isAccent ? KriaColor.sage : Color.clear, in: Capsule())
+            .background(isAccent ? accent : Color.clear, in: Capsule())
             .opacity(configuration.isPressed ? 0.65 : 1)
     }
 }

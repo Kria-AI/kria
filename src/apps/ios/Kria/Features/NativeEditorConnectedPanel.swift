@@ -27,6 +27,8 @@ enum NativeEditorPanel: Equatable {
     case moment(String)
     /// KRI-1828: makes, places and removes the illustrated intro. Opened from Visuals, and from the intro's own moment.
     case intro
+    /// Kria changes the picture of one shot (its slot id), or shows the versions of it. Opened from the shot's strip, Visuals and the chat.
+    case shotAI(String)
 
     var tool: NativeEditorTool? {
         switch self {
@@ -37,7 +39,7 @@ enum NativeEditorPanel: Equatable {
         case .sounds, .music: return .sounds
         case .drawing: return .draw
         case .split: return .split
-        case .clip, .moment: return nil
+        case .clip, .moment, .shotAI: return nil
         }
     }
 }
