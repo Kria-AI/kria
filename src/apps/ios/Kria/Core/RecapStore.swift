@@ -36,12 +36,13 @@ struct RecapDraft: Codable, Identifiable, Sendable {
 }
 
 enum RecapFailure: LocalizedError {
-    case permission, unavailable, empty, save
+    case permission, unavailable, empty, save, gapUnavailable
     var errorDescription: String? {
         switch self {
         case .permission: String(localized: "Allow access to photos and videos in Settings to make a recap.")
         case .unavailable: String(localized: "Some originals are unavailable. Download them in Photos and try again.")
         case .empty: String(localized: "Choose another year or allow access to more photos and videos.")
+        case .gapUnavailable: String(localized: "That gap is no longer available. Choose another gap in the timeline.")
         case .save: String(localized: "Your recap couldn’t be saved. Check the available space on this iPhone.")
         }
     }
@@ -70,6 +71,18 @@ struct RecapStore: Sendable {
             return LocalRecapTarget(context: previous)
         }
         return try JSONDecoder().decode(LocalRecapTarget.self, from: data)
+    }
+
+    // Only the small per-thread references, never the media or saved analyses.
+    func chatIndex() throws -> [UUID: RecapChatContext] {
+        var result = [UUID: RecapChatContext]()
+        for name in try FileManager.default.contentsOfDirectory(atPath: root.path)
+            where name.hasPrefix("chat-") && name.hasSuffix(".json") {
+            guard let id = UUID(uuidString: String(name.dropFirst(5).dropLast(5))),
+                  let target = try? chatTarget(id) else { continue }
+            result[id] = target.context
+        }
+        return result
     }
 
     func bindChat(_ thread: UUID, to target: LocalRecapTarget?) throws {
