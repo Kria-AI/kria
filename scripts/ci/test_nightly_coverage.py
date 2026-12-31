@@ -19,6 +19,18 @@ The ways the report can lie, written before the code:
   N3  a run of another branch, a push or pull request, a job of another
       workflow lane (repeat-tests), or the same job seen in two attempts is
       counted as nightly coverage
+
+Found in review of #3009 (Tadic, 2026-12-31): summarize() credited a readable
+line from any shard, so
+
+  N4  a cancelled or timed-out shard whose partial log is readable and shows
+      a test passing makes that test covered: only a shard that completed
+      (its job finished green or red and no test step was cancelled) counts
+  N5  a test that a completed shard ran and failed is lost among the passes
+      or the not-run: it stays a category of its own
+  N6  release proof rests on a rolling window of older nights and manual
+      dispatches: given a scheduled run id, or a source commit, only that
+      run (or the newest scheduled run on main at that commit) counts
 """
 
 import contextlib
@@ -57,14 +69,14 @@ def selected(*tests):
     return "".join(f"2026-12-30T00:59:00.0000000Z -only-testing:{t}\n" for t in tests)
 
 
-def run(run_id, event="schedule", branch="main", attempt=1):
+def run(run_id, event="schedule", branch="main", attempt=1, sha=None):
     return {
         "id": run_id,
         "event": event,
         "head_branch": branch,
         "run_attempt": attempt,
         "created_at": f"2026-12-{run_id % 28 + 1:02d}T23:46:00Z",
-        "head_sha": f"{run_id:040d}",
+        "head_sha": sha or f"{run_id:040d}",
         "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
         "conclusion": "failure",
     }
@@ -93,6 +105,8 @@ class FakeGitHub:
         self.calls.append(path)
         if "/actions/workflows/" in path:
             return json.dumps({"total_count": len(self.runs), "workflow_runs": self.runs})
+        if match := re.fullmatch(rf"repos/{REPO}/actions/runs/(\d+)", path):
+            return json.dumps(next(r for r in self.runs if r["id"] == int(match[1])))
         if match := re.fullmatch(rf"repos/{REPO}/actions/runs/(\d+)/jobs\?.*", path):
             assert "filter=all" in path, path
             jobs = self.jobs.get(int(match[1]), [])
@@ -269,6 +283,97 @@ class NightlyCoverageTests(unittest.TestCase):
         self.assertEqual(gh.calls.count(f"repos/{REPO}/actions/jobs/13/logs"), 1)
         self.assertEqual({s["attempt"] for s in evidence[0]["shards"]}, {1, 2})
         self.assertTrue(coverage.summarize(evidence, self.MOVED)["covered"])
+
+    # N4 -----------------------------------------------------------------
+
+    def test_n4_a_readable_pass_in_an_unfinished_shard_never_covers(self):
+        everything = line(UI_A, "passed") + line(UI_B, "passed") + line(UNIT, "passed", 40)
+        ui_step = "Native UI tests (reuse compiled build)"
+        for name, shard in {
+            "cancelled": job(15, "ios-tests (native, macos-15, 1/5)", "cancelled"),
+            "timed out in its UI step": job(
+                15, "ios-tests (native, macos-15, 1/5)", "failure",
+                steps=[{"name": ui_step, "conclusion": "cancelled"}],
+            ),
+            "still running": {**job(15, "ios-tests (native, macos-15, 1/5)", None), "status": "in_progress"},
+        }.items():
+            with self.subTest(shard=name):
+                gh = FakeGitHub([run(50)], {50: [shard]}, {15: everything})
+                result = self.summary(gh)
+                self.assertFalse(result["covered"])
+                self.assertEqual(result["not_executed"], sorted(self.MOVED))
+                self.assertEqual(result["unfinished_only"], sorted(self.MOVED))
+                self.assertEqual(result["runs"][0]["executed"], 0)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(coverage.main(["--repo", REPO], gh=gh, moved=self.MOVED), 1)
+                self.assertIn("did not complete", out.getvalue())
+
+    # N5 -----------------------------------------------------------------
+
+    def test_n5_a_failure_in_a_completed_shard_is_its_own_category(self):
+        gh = FakeGitHub(
+            [run(55)],
+            {55: [job(17, "ios-tests (native, macos-15, 1/5)", "failure"), job(18, "ios-tests (native, macos-15, 2/5)", "cancelled")]},
+            {
+                17: line(UI_A, "passed") + line(UI_B, "failed") + line(UNIT, "passed", 40),
+                # The cancelled shard's pass of UI_B must not hide the completed failure.
+                18: line(UI_B, "passed"),
+            },
+        )
+        result = self.summary(gh)
+        self.assertEqual(result["failed"], [UI_B])
+        self.assertEqual(result["passed"], [UI_A, UNIT])
+        self.assertEqual(result["not_executed"], [])
+        self.assertEqual(result["tests"][UI_B]["last"]["outcome"], "failed")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            coverage.main(["--repo", REPO], gh=gh, moved=self.MOVED)
+        self.assertIn("Executed, last result failed (1)", out.getvalue())
+
+    # N6 -----------------------------------------------------------------
+
+    def test_n6_release_proof_reads_one_fresh_scheduled_run_only(self):
+        source = "f" * 40
+        native = "ios-tests (native, macos-15, 1/5)"
+        runs = [
+            run(62, sha=source),  # the newest scheduled run on the source commit
+            run(61, event="workflow_dispatch", sha=source),
+            run(60, sha=source),  # an older scheduled run on the same commit
+            run(59),  # an older scheduled run on another commit
+        ]
+        all_three = line(UI_A, "passed") + line(UI_B, "passed") + line(UNIT, "passed", 40)
+        gh = FakeGitHub(
+            runs,
+            {62: [job(20, native)], 61: [job(21, native)], 60: [job(22, native)], 59: [job(23, native)]},
+            {20: line(UI_B, "passed") + line(UNIT, "passed", 40), 21: all_three, 22: all_three, 23: all_three},
+        )
+        # The rolling window is covered by the older and manual runs ...
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(coverage.main(["--repo", REPO], gh=gh, moved=self.MOVED), 0)
+        # ... the release proof is not: only run 62 counts.
+        for flags in (["--sha", source], ["--run", "62"]):
+            with self.subTest(flags=flags):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = coverage.main(["--repo", REPO, *flags], gh=gh, moved=self.MOVED)
+                self.assertEqual(code, 1)
+                text = out.getvalue()
+                self.assertIn("run 62", text)
+                for other in ("run 61", "run 60", "run 59"):
+                    self.assertNotIn(other, text)
+                self.assertIn(UI_A, text)
+        # A manual run, or a commit no scheduled run tested, proves nothing.
+        for flags, why in ((["--run", "61"], "not a scheduled run"), (["--sha", "e" * 40], "no scheduled")):
+            with self.subTest(flags=flags):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    self.assertEqual(coverage.main(["--repo", REPO, *flags], gh=gh, moved=self.MOVED), 1)
+                self.assertIn(why, out.getvalue() + err.getvalue())
+        # The newest scheduled run at the commit passes when it ran them all.
+        gh.logs[20] = all_three
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(coverage.main(["--repo", REPO, "--sha", source], gh=gh, moved=self.MOVED), 0)
 
 
 if __name__ == "__main__":
