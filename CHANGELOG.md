@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.24.0] - 2026-12-31
+
+### Changed
+- feat(ios): connect new and saved Year Recaps to Kria chat (KRI-1952) (#2990) <!-- release-pr: 2990 -->
+
 ## [0.93.23.0] - 2026-12-31
 
 ### Changed
