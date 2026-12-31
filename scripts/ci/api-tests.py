@@ -124,13 +124,24 @@ def full_matrix():
     return {"shard": list(range(SHARD_COUNT))}
 
 
+NATIVE_SWIFT_DIRS = (
+    "src/apps/ios/Kria/Features/",
+    "src/apps/ios/Kria/Core/",
+    "src/apps/ios/Kria/DesignSystem/",
+    "src/apps/ios/Tests/KriaTests/",
+    "src/apps/ios/Tests/KriaUITests/",
+)
+
+
 def focus_paths(paths, files):
-    """Only leaf tests and iPhone feature/test Swift edits can narrow a PR."""
-    if not paths:
-        return None
+    """Return changed API modules, an empty set for Swift, or None for full."""
     changed = set()
+    swift = False
     for path in paths:
-        if path.startswith(("src/apps/ios/Kria/Features/", "src/apps/ios/Tests/KriaTests/")) and path.endswith(".swift"):
+        if path.startswith("docs/reviews/") and path.endswith(".md"):
+            continue
+        if path.startswith(NATIVE_SWIFT_DIRS) and path.endswith(".swift"):
+            swift = True
             continue
         if not path.startswith("src/apps/api/"):
             return None
@@ -138,7 +149,8 @@ def focus_paths(paths, files):
         if test not in files or not test.stem.isidentifier():
             return None
         changed.add(test)
-    return changed
+    # Empty and mixed-language diffs have no single focused plan.
+    return changed if swift != bool(changed) else None
 
 
 def focus_files(api_root, files, changed, ids):
@@ -229,8 +241,6 @@ def api_matrix(api_root, env):
         files = set(test_files(api_root))
         changed = focus_paths(paths, files)
         if changed is not None:
-            if changed and len(changed) != len(paths):
-                return full_matrix()
             selected = focus_files(api_root, files, changed, ids)
             if selected and selected != files:
                 print(f"Focused API coverage: {len(selected)} of {len(files)} files")

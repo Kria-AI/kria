@@ -227,11 +227,22 @@ class ApiTestShardTests(unittest.TestCase):
     def test_impact_boundaries(self):
         files = {Path("tests/test_one.py")}
         for paths in ([], ["src/apps/api/tests/test_deleted.py"],
-                      ["src/apps/api/tests/conftest.py"], ["src/apps/ios/Kria/Core/X.swift"],
+                      ["src/apps/api/tests/conftest.py"], ["src/apps/ios/Kria/Generated/X.swift"],
                       ["src/apps/api/tests/test_one.py", "src/apps/api/app/routes/x.py"]):
             self.assertIsNone(api_tests.focus_paths(paths, files))
         self.assertEqual(api_tests.focus_paths(["src/apps/api/tests/test_one.py"], files), files)
         self.assertEqual(api_tests.focus_paths(["src/apps/ios/Kria/Features/X.swift"], files), set())
+
+    def test_swift_scope_keeps_native_readers_alongside_review_notes(self):
+        paths = ["src/apps/ios/Kria/Core/Editor.swift",
+                 "src/apps/ios/Kria/DesignSystem/Button.swift",
+                 "src/apps/ios/Tests/KriaUITests/EditorUITests.swift",
+                 "docs/reviews/editor.md"]
+        self.assertEqual(api_tests.focus_paths(paths, set()), set())
+        for extra in ["src/apps/ios/Tests/Fixtures/a.json", "src/apps/ios/project.yml",
+                      "src/apps/ios/Packages/KriaMediaEngine/Engine.swift", "unknown.md"]:
+            self.assertIsNone(api_tests.focus_paths(paths + [extra], set()))
+        self.assertIsNone(api_tests.focus_paths(["docs/reviews/editor.md"], set()))
 
     def test_untrusted_coverage_stays_full(self):
         for extra in ({"CI_EVENT": "push"}, {"CI_API_SELECTION": "full"},

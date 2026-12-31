@@ -112,9 +112,11 @@ PR that selects the API.
 
 For PRs confined to API test modules, run changed modules and their transitive
 readers. A shared helper reading a changed module restores full coverage. For
-Swift-only edits under Kria/Features or Tests/KriaTests, run API tests reading
-native paths and the incident suite. Both paths include replay evals and every
-selected journey's API files. The selector budgets 480 measured test seconds per
+Swift edits under Features, Core, DesignSystem, KriaTests or KriaUITests, run API
+tests reading native paths and the incident suite. Review Markdown may accompany
+either change. Mixed Swift and Python edits, generated clients, engine changes
+and shared fixture changes retain full coverage. Mac selection is unchanged.
+Both paths include replay evals and every selected journey's API files. The selector budgets 480 measured test seconds per
 runner (120 seconds per worker at four workers), capped at six runners. Queue
 time, provisioning, uneven files and new tests can move wall time above budget.
 
