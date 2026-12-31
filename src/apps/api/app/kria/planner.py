@@ -2909,6 +2909,13 @@ answering_through_sequence: contextvars.ContextVar[int | None] = contextvars.Con
 # What a turn keeps after the clip-understanding wait, on top of the resolver's vision
 # deadline: membership calls, the answer-cache write, and the draft commit.
 _POST_UNDERSTANDING_RESERVE_S = 20.0
+CHAT_EDIT_TIMEOUT_S = 120.0
+
+
+def chat_edit_deadline() -> float | None:
+    """Leave time to check and commit both server and on-device chat edits."""
+    deadline = turn_deadline.get()
+    return deadline - _POST_UNDERSTANDING_RESERVE_S if deadline is not None else None
 
 
 async def _attach_chat_undo(
@@ -3751,7 +3758,6 @@ async def _plan_editor_revision(
                     "Başka hangi klibe bakayım?",
                 ),
             )
-    planner_deadline = turn_deadline.get()
     response = await run_copilot_turn(
         CopilotTurnBody(
             message=user_message,
@@ -3761,12 +3767,8 @@ async def _plan_editor_revision(
             client_contract_version=2,
         ),
         job_id=target.job_id,
-        deadline_monotonic=(
-            planner_deadline - _POST_UNDERSTANDING_RESERVE_S
-            if planner_deadline is not None
-            else None
-        ),
-        timeout_override_s=120.0,
+        deadline_monotonic=chat_edit_deadline(),
+        timeout_override_s=CHAT_EDIT_TIMEOUT_S,
         compile_check=target.compile_check,
         text_design=None if preview_only else _chat_text_design(target, user_message),
         **({"preview_only": True} if preview_only else {}),

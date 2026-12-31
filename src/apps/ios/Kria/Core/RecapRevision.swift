@@ -42,6 +42,7 @@ struct RecapChatContext: Codable, Sendable, Equatable {
     let year: Int
     var draft: UUID?
     var revision: Int64?
+    var timeline: RecapTimeline?
     init(year: Int, draft: UUID? = nil, revision: Int64? = nil) {
         self.year = year
         self.draft = draft
@@ -64,6 +65,7 @@ struct RecapRequest: Codable, Sendable {
     let context: RecapChatContext
     let changes: [Change]
     var middle = false
+    var edit: RecapEdit?
     static func key(_ text: String) -> String {
         text.replacingOccurrences(of:#"(?i)^(my|our|the)\s+"#,with:"",options:.regularExpression)
             .folding(options:[.diacriticInsensitive,.caseInsensitive],locale:Locale(identifier:"en_US_POSIX"))
@@ -82,6 +84,10 @@ struct RecapRequest: Codable, Sendable {
     }
     var valid: Bool {
         let now = Calendar(identifier:.gregorian).component(.year, from:Date())
+        if let edit {
+            return context.draft != nil && context.revision != nil && context.timeline == nil &&
+                changes.isEmpty && !middle && (edit.titles != nil || edit.clips != nil)
+        }
         guard (1900...now).contains(context.year), (context.draft == nil) == (context.revision == nil),
               context.draft == nil ? changes.isEmpty : (middle || !changes.isEmpty),
               changes.count <= 12 else { return false }
@@ -435,6 +441,160 @@ struct RecapRevision: Sendable {
             if a.month != b.month { return a.month < b.month }
             if a.quick != b.quick { return a.quick }
             return a.items[0].date < b.items[0].date
+        }
+    }
+}
+
+/// Only the fields needed by EditCopilot. Never encode an editor snapshot, a
+/// media identifier, a chapter, the selected Photos set or an asset URL.
+struct RecapTimeline: Codable, Sendable, Equatable {
+    struct Clip: Codable, Sendable, Equatable {
+        let start, length, offset: Double
+        let source: Double?
+        let kind: String
+        let rate: Double
+        let transition: String?
+        let overlap: Double?
+        let look: String?
+    }
+
+    struct Title: Codable, Sendable, Equatable {
+        let text: String
+        let start, end: Double
+        let size: Double?
+        let color, font: String?
+        let x, y: Double?
+    }
+
+    let clips: [Clip]
+    let titles: [Title]
+
+    init(draft: RecapDraft) throws {
+        let document = EditorDocument(snapshot: draft.snapshot)
+        let projection = NativeEditorInteraction.timelineProjection(
+            slots: document.clips, carousel: nil, splitSections: document.splitScreenSections)
+        var starts = [Int: Double]()
+        for window in projection.baseClipWindows { starts[window.sourceIndex] = window.start }
+        clips = try document.clips.enumerated().map { index, slot in
+            guard let start = starts[index], let duration = slot.durationS, duration > 0 else {
+                throw RecapRequest.Problem.unavailable
+            }
+            let source = draft.media[slot.clipIndex]?.duration
+            return Clip(start: max(0, start), length: duration, offset: slot.inS, source: source,
+                        kind: slot.isBlank ? "blank" : (source == nil ? "image" : "video"),
+                        rate: slot.raw["playback_rate"]?.numberValue ?? 1,
+                        transition: slot.transitionAfter == "cut" ? nil : slot.transitionAfter,
+                        overlap: slot.transitionDurationS, look: slot.lookPreset)
+        }
+        titles = document.textElements.map { bar in
+            let color = bar.raw["color"]?.stringValue
+            return Title(text: bar.text, start: bar.startS, end: bar.endS,
+                         size: bar.raw["size_px"]?.numberValue,
+                         color: color?.hasPrefix("#") == true ? color : nil,
+                         font: bar.raw["font_family"]?.stringValue,
+                         x: bar.raw["x_frac"]?.numberValue, y: bar.raw["y_frac"]?.numberValue)
+        }
+    }
+}
+
+/// The compiler returns complete changed lanes using revision-local aliases.
+/// All other fields (including split membership and recap animation) stay local.
+struct RecapEdit: Codable, Sendable {
+    var titles: [[String: JSONValue]]?
+    var clips: [[String: JSONValue]]?
+
+    private static let style: Set<String> = [
+        "size_px", "alignment", "color", "font_family", "highlight_color", "effect", "position",
+        "stroke_width", "stroke_color", "shadow_enabled", "x_frac", "y_frac", "rotation_deg",
+        "animation", "animation_in", "animation_out", "animation_loop", "background_color",
+        "background_enabled", "bold", "italic", "underline", "line_spacing", "letter_spacing",
+        "max_width_frac", "text_case", "bend"
+    ]
+
+    func stage(in document: inout EditorDocument, draft: RecapDraft) throws {
+        let invalid = RecapRequest.Problem.stale
+        if let rows = titles {
+            guard rows.count <= 200 else { throw invalid }
+            let current = document.textElements
+            var seen = Set<String>()
+            document.textElements = try rows.map { row in
+                guard let key = row["id"]?.stringValue, seen.insert(key).inserted,
+                      let text = row["text"]?.stringValue, text.count <= 2000,
+                      let start = row["start_s"]?.numberValue, let end = row["end_s"]?.numberValue,
+                      start >= 0, start < end, end <= 86400 else { throw invalid }
+                var item: EditorTextElement
+                if key.first == "t", let index = Int(key.dropFirst()) {
+                    guard current.indices.contains(index) else { throw invalid }
+                    item = current[index]
+                } else {
+                    item = EditorTextElement(id: UUID().uuidString, text: text, startS: start, endS: end, raw: [:])
+                }
+                item.text = text
+                item.startS = start
+                item.endS = end
+                for (field, value) in row where Self.style.contains(field) { item.raw[field] = value }
+                return item
+            }
+        }
+        if let rows = clips {
+            let current = document.clips
+            var seen = Set<Int>()
+            guard current.count == rows.count else { throw invalid }
+            var next = [EditorTimelineSlot]()
+            var transitions = [(Int, String, Double?)]()
+            for row in rows {
+                guard let key = row["slot_id"]?.stringValue, key.first == "s",
+                      let i = Int(key.dropFirst()), current.indices.contains(i), seen.insert(i).inserted,
+                      let offset = row["in_s"]?.numberValue, let length = row["duration_s"]?.numberValue,
+                      offset >= 0, length > 0, length <= 86400 else { throw invalid }
+                var slot = current[i]
+                if row["removed"] == .bool(true) {
+                    slot.removed = true
+                    document.tombstones.append(slot)
+                    continue
+                }
+                if let duration = draft.media[slot.clipIndex]?.duration,
+                   offset + length * (slot.raw["playback_rate"]?.numberValue ?? 1) > duration + 0.033 {
+                    throw invalid
+                }
+                slot.inS = offset
+                slot.durationS = length
+                if let look = row["look_preset"]?.stringValue {
+                    guard NativeEditorWireContract.lookPresets.contains(look) else { throw invalid }
+                    slot.lookPreset = look
+                    slot.lookAdjustments = nil
+                }
+                if let transition = row["transition_after"]?.stringValue {
+                    guard NativeEditorWireContract.transitions.contains(transition) else { throw invalid }
+                    let duration = row["transition_duration_s"]?.numberValue
+                    guard duration.map({ (0.1...0.3).contains($0) }) ?? true else { throw invalid }
+                    transitions.append((next.count, transition, transition == "cut" ? nil : duration))
+                }
+                next.append(slot)
+            }
+            guard next.contains(where: { !$0.isBlank }) else { throw invalid }
+            document.clips = next
+            for (index, transition, duration) in transitions {
+                NativeEditorSession.applyClipTransition(to: &document, index: index, transition: transition, duration: duration)
+            }
+            // transactDocument validates after reflowing deletions and removing
+            // empty sections. A vacant panel is not yet valid at this point.
+        }
+    }
+}
+
+extension NativeEditorSession {
+    func applyRecapEdit(_ edit: RecapEdit, expected: RecapChatContext) throws {
+        guard let draft = recapDraft, expected == RecapChatContext(draft: draft), !hasUnsavedChanges else {
+            throw RecapRequest.Problem.stale
+        }
+        var next = document
+        try edit.stage(in: &next, draft: draft)
+        var sections = Set<EditorSection>()
+        if next.clips != document.clips { sections.insert(.timeline) }
+        if next.textElements != document.textElements { sections.insert(.text) }
+        guard !sections.isEmpty, transactDocument(sections: sections, rebasesSerialOrder: true, { $0 = next }) else {
+            throw RecapRequest.Problem.unavailable
         }
     }
 }

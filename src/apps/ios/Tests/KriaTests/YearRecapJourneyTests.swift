@@ -312,6 +312,287 @@ final class YearRecapJourneyTests: XCTestCase {
         }
     }
 
+    func testRecapGapKeepsDesignThroughExport() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Kria Recap QA",
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw XCTSkip("Needs seeded photos") }
+        let library = try await RecapBuilder.inventory(year: 2024)
+        let photos = (0..<library.count).map { library.object(at: $0) }.filter { $0.mediaType == .image }
+        let store = try RecapStore(owner: UUID().uuidString)
+        defer { try? store.removeAccount() }
+        var base = try await RecapBuilder.make(year: 2024, store: store,
+            selection: Set(photos.prefix(12).map(\.localIdentifier))) { _ in }
+        let moments = photos.prefix(12).map { RecapBuilder.Moment(asset: $0, date: $0.creationDate!, score: 1, hash: 0) }
+        var doc = RecapBuilder.timeline(year: 2024, scenes: [
+            .init(month: 0, quick: true, items: Array(moments.prefix(9)), intro: true),
+            .init(month: 2, quick: false, items: Array(moments.suffix(3)), title: "River walk")
+        ], media: base.media, peaks: [:])
+        let reel = try XCTUnwrap(doc.splitScreenSections.first { $0.presentation == .yearReel })
+        let asset = try XCTUnwrap(base.media[0])
+        let photo = store.folder(base.id).appending(path: asset.relativePath)
+        let movie = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let printID = UUID().uuidString
+        doc.splitScreenSections.append(.init(id: printID, durationS: 2, panelCount: 3,
+            backgroundColor: "#FFFFFF", presentation: .singlePrint))
+        var still = RecapBuilder.makeSlot(asset: asset, index: 0, length: 2, peak: 0)
+        still.setSplitMembership(sectionID: printID, panelIndex: 1, offset: 0)
+        doc.clips.append(still)
+        // Exercise a real retake and a delete/refill in each design. A
+        // vacant panel must still be addressable after saving and reopening.
+        var designs: [EditorSplitScreenSection] = []
+        for style: SplitScreenPresentation? in [.photoGrid, .cardDeck, .pairAbove, .pairBelow, .photoCascade, .postcards, .contactSheetReveal, nil] {
+            let prints = style == .photoGrid || style == .cardDeck || style == .postcards
+            let section = EditorSplitScreenSection(id: UUID().uuidString, durationS: 1, panelCount: 3,
+                panelWeights: [0.65, 0.7, 1.5], gutter: prints ? 0 : 0.02, backgroundColor: "#FFFFFF",
+                presentation: style, revealPanel: style == .contactSheetReveal ? 0 : nil,
+                panelOffsets: prints ? [.init(x: 0.01, y: 0), .init(x: 0, y: 0.02), .init(x: 0, y: 0)] : nil)
+            designs.append(section)
+            doc.splitScreenSections.append(section)
+            for panel in 0..<3 {
+                let start = panel == 1 ? 0.3 : 0.0
+                var cut = RecapBuilder.makeSlot(asset: base.media[panel]!, index: panel, length: 1 - start, peak: 0)
+                cut.setSplitMembership(sectionID: section.id, panelIndex: panel, offset: start)
+                doc.clips.append(cut)
+            }
+        }
+        base.snapshot = doc.encodeSnapshot()
+        try store.write(base)
+        var editor = try await store.open(base.id)
+        let before = editor.document
+        let duration = editor.duration
+        func rendered(_ session: NativeEditorSession, _ name: String) async throws -> URL {
+            await session.prepareRecapPreview()
+            XCTAssertTrue(session.hasSourcePreview, "\(session.sourcePreviewState)")
+            let export = try await session.exportDisplayedSourcePreview()
+            defer { try? FileManager.default.removeItem(at: export.cleanupURL) }
+            let url = store.folder(base.id).appending(path: name + ".mp4")
+            try FileManager.default.copyItem(at: export.fileURL, to: url)
+            let attachment = XCTAttachment(contentsOfFile: url)
+            attachment.name = name + ".mp4"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            return url
+        }
+        let reference = try await rendered(store.open(base.id), "Original")
+        for section in designs {
+            let old = try XCTUnwrap(editor.document.clips.first { $0.splitSectionID == section.id && $0.splitPanelIndex == 2 })
+            let key = try XCTUnwrap(old.id)
+            let label = section.presentation?.rawValue ?? "split"
+            await editor.addClip(fileURL: movie, replacingSlotID: key)
+            XCTAssertEqual(editor.document.splitScreenSections.first { $0.id == section.id }, section, label)
+            XCTAssertNotEqual(editor.document.clips.first { $0.id == key }?.clipIndex, old.clipIndex, label)
+        }
+        await editor.save()
+        let replacements = try await rendered(store.open(base.id), "Replaced")
+        for _ in designs { editor.undo() }
+        XCTAssertEqual(editor.document, before)
+        for section in designs {
+            let old = try XCTUnwrap(editor.document.clips.first { $0.splitSectionID == section.id && $0.splitPanelIndex == 1 })
+            let key = try XCTUnwrap(old.id)
+            let label = section.presentation?.rawValue ?? "split"
+            editor.removeClip(clipID: key)
+            XCTAssertEqual(editor.document.splitScreenSections.first { $0.id == section.id }, section, label)
+            XCTAssertEqual(editor.document.clips.count, before.clips.count - 1, label)
+            await editor.save()
+            editor = try await store.open(base.id)
+            let source = try XCTUnwrap(base.media[old.clipIndex])
+            await editor.addSplitPanelClip(sectionID: section.id, panel: 1,
+                                           fileURL: store.folder(base.id).appending(path: source.relativePath))
+            XCTAssertEqual(editor.document.clips.count, before.clips.count, label)
+            XCTAssertEqual(editor.document.clips.first { $0.id == editor.selection?.id }?.splitOffsetS, old.splitOffsetS, label)
+            XCTAssertEqual(editor.document.splitScreenSections.first { $0.id == section.id }, section, label)
+        }
+        for (section, panel, file) in [(reel.id, 0, movie), (reel.id, 2, photo), (printID, 0, movie)] {
+            let prior = editor.document
+            await editor.addSplitPanelClip(sectionID: section, panel: panel, fileURL: file)
+            XCTAssertNil(editor.addClipError)
+            XCTAssertEqual(editor.document.clips.count, prior.clips.count + 1)
+            XCTAssertEqual(editor.document.splitScreenSections.first { $0.id == section },
+                           before.splitScreenSections.first { $0.id == section })
+            editor.undo()
+            XCTAssertEqual(editor.document, prior)
+            editor.redo()
+        }
+        XCTAssertEqual(editor.duration, duration, accuracy: 0.001)
+        XCTAssertEqual(editor.document.textElements, before.textElements)
+        await editor.save()
+        let reopened = try await store.open(base.id)
+        XCTAssertEqual(reopened.document.splitScreenSections, before.splitScreenSections)
+        XCTAssertEqual(reopened.document.textElements, before.textElements)
+        let result = try await rendered(reopened, "Edited")
+        // Decode the actual H.264 movies. The filmstrip must keep moving
+        // while the edited edges change. A normal split fails at both ends.
+        func pixels(_ url: URL, at time: Double) async throws -> [UInt8] {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            let image = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+            var data = [UInt8](repeating: 0, count: 90 * 160 * 4)
+            try data.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 90, height: 160,
+                    bitsPerComponent: 8, bytesPerRow: 360, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: 90, height: 160))
+            }
+            return data
+        }
+        func difference(_ a: [UInt8], _ b: [UInt8], x: Range<Int> = 0..<90, y: Range<Int> = 0..<160) -> Double {
+            var total = 0
+            for row in y { for col in x { for c in 0..<3 {
+                let i = 4 * (row * 90 + col) + c
+                total += abs(Int(a[i]) - Int(b[i]))
+            } } }
+            return Double(total) / Double(x.count * y.count * 3)
+        }
+        for frame in [1, 9, 24, 48, 65, 77, 90] {
+            let time = Double(frame) / 30
+            let a = try await pixels(reference, at: time)
+            let b = try await pixels(result, at: time)
+            XCTAssertLessThan(difference(a, b, x: 40..<51, y: 74..<86), 9, "Center at frame \(frame)")
+            XCTAssertLessThan(difference(a, b, y: 0..<46), 6, "Opening at frame \(frame)")
+            if frame == 24 { XCTAssertGreaterThan(difference(a, b, x: 6..<17, y: 60..<100), 10) }
+            if frame >= 65 { XCTAssertLessThan(difference(a, b), 5, "Year reveal at frame \(frame)") }
+        }
+        for (index, section) in designs.enumerated() {
+            for offset in [0.15, 0.65, 0.90] {
+                let time = duration - Double(designs.count - index) + offset
+                let a = try await pixels(reference, at: time)
+                let b = try await pixels(result, at: time)
+                let label = "\(section.presentation?.rawValue ?? "split") at \(offset)"
+                XCTAssertLessThan(difference(a, b), 6, label)
+                if offset == 0.65 {
+                    let c = try await pixels(replacements, at: time)
+                    XCTAssertGreaterThan(difference(a, c), 1, "Replacement is visible in " + label)
+                    XCTAssertLessThan(difference(a, c), 65, "Unrelated panels changed in " + label)
+                }
+            }
+        }
+        let printAt = duration - Double(designs.count) - 1
+        let a = try await pixels(reference, at: printAt)
+        let b = try await pixels(result, at: printAt)
+        XCTAssertGreaterThan(difference(a, b), 5, "New movie should be visible")
+        XCTAssertLessThan(difference(a, b, x: 0..<5), 4, "Keep the print’s white margins")
+    }
+
+    func testReplaceAndDeleteAcrossFullRecapThenSaveAndReopen() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Kria Recap QA",
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw XCTSkip("Needs seeded photos") }
+        let library = try await RecapBuilder.inventory(year: 2024)
+        let photos = (0..<library.count).map { library.object(at: $0) }.filter { $0.mediaType == .image }
+        let store = try RecapStore(owner: UUID().uuidString)
+        defer { try? store.removeAccount() }
+        var base = try await RecapBuilder.make(year: 2024, store: store,
+            selection: Set(photos.prefix(12).map(\.localIdentifier))) { _ in }
+        let moments = photos.prefix(12).map { RecapBuilder.Moment(asset: $0, date: $0.creationDate!, score: 1, hash: 0) }
+        var doc = RecapBuilder.timeline(year: 2024, scenes: [
+            .init(month: 0, quick: true, items: Array(moments.prefix(9)), intro: true),
+            .init(month: 2, quick: false, items: Array(moments.suffix(3)), title: "River walk")
+        ], media: base.media, peaks: [:])
+        let asset = try XCTUnwrap(base.media[0])
+        let url = store.folder(base.id).appending(path: asset.relativePath)
+        let id = UUID().uuidString
+        doc.splitScreenSections.append(EditorSplitScreenSection(id: id, durationS: 2, panelCount: 3, presentation: .pairAbove))
+        for panel in 0..<3 {
+            var cut = RecapBuilder.makeSlot(asset: asset, index: 0, length: 2, peak: 0)
+            cut.setSplitMembership(sectionID: id, panelIndex: panel, offset: 0)
+            doc.clips.append(cut)
+        }
+        while doc.clips.count < 300 {
+            doc.clips.append(RecapBuilder.makeSlot(asset: asset, index: 0, length: 0.5, peak: 0))
+        }
+        base.snapshot = doc.encodeSnapshot()
+        try store.write(base)
+        let editor = try await store.open(base.id)
+        let original = editor.document
+        let intro = try XCTUnwrap(original.clips.first?.id)
+        let single = try XCTUnwrap(original.clips.last?.id)
+        let middle = try XCTUnwrap(original.clips.first { $0.splitSectionID == id && $0.splitPanelIndex == 1 }?.id)
+        // Chat and the trash button must both leave the designed panel refillable.
+        let removeMiddle = RecapEdit(clips: original.clips.enumerated().map { i, slot in
+            ["slot_id": .string("s" + String(i)), "in_s": .number(slot.inS),
+             "duration_s": .number(slot.durationS ?? 0), "removed": .bool(slot.id == middle)]
+        })
+        try editor.applyRecapEdit(removeMiddle, expected: .init(draft: base))
+        XCTAssertFalse(editor.document.clips.contains { $0.id == middle })
+        XCTAssertEqual(editor.document.splitScreenSections.first { $0.id == id }?.presentation, .pairAbove)
+        XCTAssertTrue(editor.document.splitScreenIsValid)
+        editor.undo()
+        XCTAssertEqual(editor.document, original)
+        for key in [intro, middle, single] {
+            let old = try XCTUnwrap(editor.document.clips.first { $0.id == key })
+            await editor.addClip(fileURL: url, replacingSlotID: key)
+            let updated = try XCTUnwrap(editor.document.clips.first { $0.id == key })
+            XCTAssertNil(editor.addClipError)
+            XCTAssertNotEqual(old.clipIndex, updated.clipIndex)
+            XCTAssertEqual(old.splitPanelIndex, updated.splitPanelIndex)
+            XCTAssertEqual(old.durationS, updated.durationS)
+            XCTAssertEqual(old.splitOffsetS, updated.splitOffsetS)
+        }
+        for item in original.clips {
+            let key = try XCTUnwrap(item.id)
+            let saved = editor.document
+            editor.removeClip(clipID: key)
+            XCTAssertEqual(editor.document.clips.count, saved.clips.count - 1)
+            XCTAssertTrue(editor.document.splitScreenIsValid)
+            editor.undo()
+            XCTAssertEqual(saved, editor.document)
+            if item.id == single || item.splitSectionID == nil { break }
+        }
+        editor.removeClip(clipID: middle)
+        XCTAssertEqual(editor.remainingTimelineClipCapacity, 1)
+        let movie = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let afterRemoval = editor.document
+        await editor.addClips(sources: [{ movie }], uploadSource: .photos)
+        XCTAssertNil(editor.addClipError)
+        XCTAssertEqual(editor.document.clips.count, 300)
+        XCTAssertEqual(editor.document.clips.last?.raw["source_kind"], .string("video"))
+        XCTAssertEqual(editor.selection?.id, editor.document.clips.last?.id)
+        XCTAssertEqual(editor.remainingTimelineClipCapacity, 0)
+        editor.undo()
+        XCTAssertEqual(editor.document, afterRemoval)
+        editor.redo()
+        XCTAssertEqual(editor.document.clips.count, 300)
+        editor.undo()
+
+        // A video inserted before a staggered shot must end at that shot, not
+        // overlap it or cause validation to reject the whole transaction.
+        // Panel 1 remains vacant after deletion. The surviving bottom
+        // panel keeps its original index and can take an earlier arrival.
+        XCTAssertTrue(editor.document.splitPanelMembers(sectionID: id, panel: 1).isEmpty)
+        XCTAssertEqual(editor.document.splitScreenSections.first { $0.id == id }?.presentation, .pairAbove)
+        let stagger = try XCTUnwrap(editor.document.clips.first { $0.splitSectionID == id && $0.splitPanelIndex == 2 }?.id)
+        editor.transactDocument(section: .timeline) { value in
+            guard let i = value.clips.firstIndex(where: { $0.id == stagger }) else { return }
+            value.clips[i].durationS = 1.5
+            value.clips[i].setSplitMembership(sectionID: id, panelIndex: 2, offset: 0.5)
+        }
+        let gapStart = try XCTUnwrap(editor.timelineClips.first { $0.slotID == stagger }?.start) - 0.5
+        editor.seek(to: gapStart + 0.01)
+        await editor.addSplitPanelClip(sectionID: id, panel: 2, fileURL: movie)
+        XCTAssertNil(editor.addClipError)
+        XCTAssertTrue(editor.document.splitScreenIsValid)
+        XCTAssertEqual(editor.document.clips.count, 300)
+        XCTAssertEqual(editor.document.clips.first { $0.id == editor.selection?.id }?.durationS, 0.5)
+        if editor.document.clips.count == 300 { editor.undo() }
+        editor.undo()
+        XCTAssertEqual(editor.document, afterRemoval)
+        let label = try XCTUnwrap(original.textElements.first?.id)
+        for item in original.textElements {
+            editor.updateTextContent(id: item.id, content: "Revised")
+            XCTAssertEqual(editor.textElement(id: item.id)?.text, "Revised")
+            XCTAssertTrue(editor.deleteText(id: item.id))
+            XCTAssertNil(editor.textElement(id: item.id))
+            editor.undo()
+        }
+        await editor.save()
+        let restored = try await store.open(base.id)
+        XCTAssertEqual(restored.document.clips.count, 299)
+        XCTAssertFalse(restored.document.clips.contains { $0.id == middle })
+        XCTAssertEqual(restored.textElement(id: label)?.text, "Revised")
+        XCTAssertEqual(restored.document.clips.map(\.clipIndex), editor.document.clips.map(\.clipIndex))
+        XCTAssertTrue(restored.document.splitScreenIsValid)
+    }
+
     func testLibraryToEditableProjectAndReopen() async throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Kria Recap QA" else {
             throw XCTSkip("Requires the dedicated seeded recap simulator")
@@ -334,6 +615,42 @@ final class YearRecapJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(editor.document.textElements.count, 3)
         XCTAssertEqual(Set(editor.document.clips.map(\.clipIndex)).count, editor.document.clips.count)
         XCTAssertThrowsError(try RecapStore(owner: UUID().uuidString).read(draft.id))
+        let wire = try RecapTimeline(draft: draft)
+        let json = String(decoding: try JSONEncoder().encode(wire), as: UTF8.self)
+        for asset in draft.media.values {
+            XCTAssertFalse(json.contains(asset.relativePath))
+        }
+        let original = editor.document
+        let edit = RecapEdit(titles: original.textElements.enumerated().map { i, bar in
+            ["id": .string("t\(i)"), "text": .string(i == 0 ? "Summer" : bar.text),
+             "start_s": .number(bar.startS), "end_s": .number(bar.endS)]
+        })
+        XCTAssertThrowsError(try editor.applyRecapEdit(edit, expected: .init(year: draft.year)))
+        try editor.applyRecapEdit(edit, expected: .init(draft: draft))
+        XCTAssertEqual(editor.document.textElements.first?.text, "Summer")
+        XCTAssertEqual(editor.document.clips, original.clips)
+        XCTAssertEqual(editor.document.splitScreenSections, original.splitScreenSections)
+        editor.undo()
+        XCTAssertEqual(editor.document, original)
+        // A supported compound edit must survive as one transaction. An
+        // unknown transition must not leave just the title behind.
+        var compound = edit
+        compound.titles?[0]["max_width_frac"] = .number(0.72)
+        compound.clips = original.clips.enumerated().map { i, slot in
+            ["slot_id": .string("s" + String(i)), "duration_s": .number(slot.durationS ?? 0), "in_s": .number(slot.inS)]
+        }
+        compound.clips?[0]["transition_after"] = .string("unrecognized")
+        XCTAssertThrowsError(try editor.applyRecapEdit(compound, expected: .init(draft: draft)))
+        XCTAssertEqual(editor.document, original)
+        compound.clips?[0]["transition_after"] = .string("crossfade")
+        compound.clips?[0]["transition_duration_s"] = .number(0.2)
+        try editor.applyRecapEdit(compound, expected: .init(draft: draft))
+        XCTAssertEqual(editor.document.textElements.first?.text, "Summer")
+        XCTAssertEqual(editor.document.textElements.first?.raw["max_width_frac"], .number(0.72))
+        XCTAssertEqual(editor.document.clips.first?.transitionAfter, "crossfade")
+        XCTAssertEqual(editor.document.clips.first?.transitionDurationS, 0.2)
+        editor.undo()
+        XCTAssertEqual(editor.document, original)
         let context = RecapChatContext(draft: draft)
         let plan = RecapRequest(context:context,changes:[],middle:true)
         XCTAssertThrowsError(try plan.parent(in:RecapStore(owner:UUID().uuidString)))

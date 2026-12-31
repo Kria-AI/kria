@@ -1726,7 +1726,8 @@ enum EditorOpenIntent { case warm, open }
     private var redoStack: [EditorDocument] = []
     private var saveHistory: EditorSaveHistory<EditorDocument>?
     private var recapStore: RecapStore?
-    private var recapDraft: RecapDraft?
+    private(set) var recapDraft: RecapDraft?
+    var recapDidSave: ((RecapDraft) -> Void)?
     var isLocalRecap: Bool { recapDraft != nil }
 
     convenience init(recap: RecapDraft, store: RecapStore, sources: [Int: ResolvedEditorSource]) {
@@ -8533,7 +8534,7 @@ enum EditorOpenIntent { case warm, open }
         transactDocument(section: .timeline) { $0 = candidate }
     }
 
-    private static func applyClipTransition(to value: inout EditorDocument, index: Int, transition: String, duration: Double?) {
+    nonisolated static func applyClipTransition(to value: inout EditorDocument, index: Int, transition: String, duration: Double?) {
         let slot = value.clips[index]
         value.clips[index].transitionAfter = transition
         value.clips[index].transitionDurationS = duration
@@ -9387,7 +9388,13 @@ enum EditorOpenIntent { case warm, open }
         return rendersOnDevice && !canRegisterPhoneSources ? String(localized: "Adding media isn’t available for this edit on this iPhone.") : nil
     }
 
-    var remainingTimelineClipCapacity: Int { max(0, (isLocalRecap ? 150 : Self.maxTimelineClips) - draft.clips.count) }
+    var timelineClipLimit: Int { isLocalRecap ? 300 : Self.maxTimelineClips }
+    var remainingTimelineClipCapacity: Int { max(0, timelineClipLimit - draft.clips.count) }
+
+    // Replacing a local source keeps the same slot even at the timeline limit.
+    var canReplaceTimelineMedia: Bool {
+        isLocalRecap ? canEditTimeline && cloudEditorUnavailableMessage == nil : canAddTimelineMedia
+    }
     var canAddTimelinePhotos: Bool { !rendersOnDevice || phoneAllowsVisualKind("image") }
 
     var canAddTimelineMedia: Bool {
@@ -9400,7 +9407,7 @@ enum EditorOpenIntent { case warm, open }
         if let cloudEditorUnavailableMessage { return cloudEditorUnavailableMessage }
         if rendersOnDevice && !canRegisterPhoneSources { return String(localized: "Adding media isn’t available for this edit on this iPhone.") }
         if !canEditTimeline && document.editorState != "empty" { return String(localized: "This edit’s timeline can’t be changed.") }
-        if draft.clips.count >= Self.maxTimelineClips { return String(localized: "An edit can have up to \(Self.maxTimelineClips) clips.") }
+        if draft.clips.count >= timelineClipLimit { return String(localized: "An edit can have up to \(timelineClipLimit) clips.") }
         return nil
     }
 
@@ -9678,34 +9685,55 @@ enum EditorOpenIntent { case warm, open }
         var retained = false
         defer { if !retained { try? FileManager.default.removeItem(at: file) } }
         try Task.checkCancellation()
-        guard var recap = recapDraft, recap.id == project, canAddTimelineMedia else { throw RecapFailure.save }
+        guard var recap = recapDraft, recap.id == project,
+              id == nil ? canAddTimelineMedia : canReplaceTimelineMedia else { throw RecapFailure.save }
         let index = (recap.media.keys.max() ?? -1) + 1
         var slot = RecapBuilder.makeSlot(asset: asset, index: index, length: min(5, asset.duration ?? 2), peak: 0)
         if let id {
             guard let old = document.clips.first(where: { $0.id == id }) else { throw RecapFailure.save }
             slot.id = id
-            if old.raw["recap_role"] == .string("opening") {
-                slot.raw["recap_role"] = .string("opening")
-            }
+            for key in ["recap_role", "media_transform", "muted"] { slot.raw[key] = old.raw[key] }
+            slot.transitionAfter = old.transitionAfter
+            slot.transitionDurationS = old.transitionDurationS
             slot.durationS = min(old.durationS ?? 2, asset.duration ?? .infinity)
             if let section = old.splitSectionID, let lane = old.splitPanelIndex {
                 slot.setSplitMembership(sectionID: section, panelIndex: lane, offset: old.splitOffsetS)
             }
         } else if let panel {
-            guard let section = document.splitScreenSections.first(where: { $0.id == panel.sectionID }),
-                  section.durationS > panel.offset else { throw RecapFailure.save }
-            slot.durationS = min(slot.durationS ?? 2, section.durationS - panel.offset)
+            // Recheck the chosen opening after Photos returns. The next shot
+            // can start before the section ends, especially in a staggered split.
+            guard let gap = document.splitPanelOpening(sectionID: panel.sectionID, panel: panel.panel, near: panel.offset),
+                  abs(gap.start - panel.offset) < 0.000001,
+                  gap.end - gap.start >= minimumClipDuration else { throw RecapFailure.gapUnavailable }
+            var start = gap.start
+            var end = gap.end
+            // When refilling a deleted row, retain the authored arrival and
+            // framing. An ordinary opening still uses its full available span.
+            if document.splitPanelMembers(sectionID: panel.sectionID, panel: panel.panel).isEmpty,
+               let old = document.tombstones.last(where: {
+                   $0.splitSectionID == panel.sectionID && $0.splitPanelIndex == panel.panel && $0.raw["recap_gap"] == .bool(true)
+               }), let length = old.durationS, old.splitOffsetS >= start,
+               old.splitOffsetS + length <= end + 0.000001, length >= minimumClipDuration {
+                start = old.splitOffsetS
+                end = min(end, start + length)
+                slot.raw["media_transform"] = old.raw["media_transform"]
+            }
+            slot.durationS = min(asset.duration ?? (end - start), end - start)
+            slot.setSplitMembership(sectionID: panel.sectionID, panelIndex: panel.panel, offset: start)
         }
         resolvedSources?[index] = ResolvedEditorSource(clipIndex: index, mediaID: asset.id, asset: asset, url: file)
         guard transactDocument(sections: [.timeline], { value in
-            if let id, let target = value.clips.firstIndex(where: { $0.id == id }) {
+            if let id {
+                guard let target = value.clips.firstIndex(where: { $0.id == id }) else { return }
                 value.clips[target] = slot
             } else if let panel {
-                Self.insertSplitMember(slot, into: &value, sectionID: panel.sectionID, panel: panel.panel, offset: panel.offset)
+                // The renderer places the added source in the existing design.
+                // Never replace an authored section with a generic split.
+                Self.insertSplitMember(slot, into: &value, sectionID: panel.sectionID, panel: panel.panel, offset: slot.splitOffsetS)
             } else {
                 value.clips.append(slot)
             }
-        }) else {
+        }), document.clips.contains(where: { $0.id == slot.id && $0.clipIndex == index }) else {
             resolvedSources?.removeValue(forKey: index)
             throw RecapFailure.save
         }
@@ -9718,7 +9746,8 @@ enum EditorOpenIntent { case warm, open }
     func addDeviceTimelineMedia(fileURL: URL, source: UploadSource, alreadyPreparing: Bool = false, replacingSlotID: String? = nil,
                                 splitPanel: (sectionID: String, panel: Int, offset: Double)? = nil) async {
         if isLocalRecap {
-            guard canAddTimelineMedia, !isAddingClip || alreadyPreparing else { return }
+            guard replacingSlotID == nil ? canAddTimelineMedia : canReplaceTimelineMedia,
+                  !isAddingClip || alreadyPreparing else { return }
             if !alreadyPreparing { isAddingClip = true }
             defer { if !alreadyPreparing { isAddingClip = false } }
             addClipError = nil
@@ -11494,7 +11523,7 @@ enum EditorOpenIntent { case warm, open }
         case .clip:
             guard let index = clipSlotIndex(selected.id), !document.clips[index].isSceneClip else { return false }
             let slotID = document.clips[index].id ?? selected.id
-            transactDocument(section: .timeline) { document in
+            guard transactDocument(sections: [.timeline], { document in
                 appendIfPersisted(EditorDeletion(kind: "clip", id: slotID), selection: EditorSelection(kind: .clip, id: slotID), to: &document)
                 if document.clips.count == 1 {
                     // An empty timeline is intentional and must survive
@@ -11507,7 +11536,7 @@ enum EditorOpenIntent { case warm, open }
                     removed.removed = true
                     document.tombstones.append(removed)
                 }
-            }
+            }) else { return false }
         case .text:
             guard let element = document.textElements.first(where: { $0.id == selected.id }),
                   !element.isReadOnly else { return false }
@@ -13004,6 +13033,7 @@ enum EditorOpenIntent { case warm, open }
             do {
                 try store.write(recap)
                 recapDraft = recap
+                recapDidSave?(recap)
                 cleanDocument = document
                 explicitlyDirtySections.removeAll()
                 changedSections.removeAll()
@@ -13757,13 +13787,18 @@ enum EditorOpenIntent { case warm, open }
             gone.removed = true
             next.tombstones.append(gone)
         }
+        if isLocalRecap && next.clips.count < document.clips.count {
+            next.reflowRecapAfterDeletion(from: document)
+        }
         next.fitCollapseSectionDurations()
         guard next.splitScreenIsValid else { return false }
         if !next.clips.isEmpty { next.editorState = "renderable" }
         guard next != document else { return true }
         NativeSpeechTimelineProjection.acknowledgeCaptionEdits(&next, from: document)
-        if rebasesSplitLanes { NativeSplitTimelineRebase.rebase(&next, from: document, includesSerialOrder: rebasesSerialOrder) }
-        if rebasesGuidedLabels { rebaseGuidedLabels(&next, from: document) }
+        if !isLocalRecap || !NativeSplitTimelineRebase.keepsSceneTiming(document, next) {
+            if rebasesSplitLanes { NativeSplitTimelineRebase.rebase(&next, from: document, includesSerialOrder: rebasesSerialOrder) }
+            if rebasesGuidedLabels { rebaseGuidedLabels(&next, from: document) }
+        }
         invalidateDurationSources(for: sections)
         if transactionBaseline == nil { appendUndo(document); redoStack.removeAll() }
         document = next; changedSections.formUnion(sections); refreshDirtyState(); refreshDuration()
@@ -16253,7 +16288,7 @@ extension NativeEditorSession {
               section.presentation == nil || section.presentation == .yearReel else { return false }
         let shots = document.clips.filter { !$0.removed && $0.splitSectionID == section.id }
         return shots.contains { $0.raw["recap_role"] == .string("opening") } &&
-            shots.allSatisfy { !$0.isBlank && $0.splitPanelIndex == 1 }
+            shots.allSatisfy { !$0.isBlank }
     }
 
     func setYearReel(sectionID: String, enabled: Bool) {
@@ -16960,6 +16995,10 @@ extension NativeEditorSession {
                 for key in ["asset_id", "media_id", "media_kind"] { slot.raw[key] = template.raw[key] }
             }
             slot.raw["media_kind"] = .string(isPhoto ? "image" : "video")
+            if isLocalRecap {
+                slot.raw["source_kind"] = slot.raw["media_kind"]
+                slot.raw.removeValue(forKey: "source_crop")
+            }
             if let source = resolvedSources?[clipIndex] { slot.raw["media_id"] = .string(source.mediaID) }
             if isPhoto { slot.raw.removeValue(forKey: "playback_rate") }
             else {

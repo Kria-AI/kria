@@ -1254,6 +1254,7 @@
     "Retimed {len_ids} words in sequence from {start:g}s to {end:g}s.": "{len_ids} kelimeyi {start:g} ile {end:g} saniye arasında sırayla yaydım.",
     "Retimed {who}": "{who} zamanlaması değişti",
     "Retimed {who} ({span_first_before} → {span_first_after})": "{who} zamanlaması değişti ({span_first_before} → {span_first_after})",
+    "Review the changes in the editor. You can undo them before saving.": "Değişiklikleri düzenleyicide incele. Kaydetmeden önce geri alabilirsin.",
     "Review the plan on your iPhone. Kria will check Photos before saving a new copy.": "Planı iPhone’unda incele. Kria yeni bir kopya kaydetmeden önce Fotoğraflar’ı kontrol edecek.",
     "Review the prompt for this picture.": "Bu görselin istemini gözden geçir.",
     "Review the restored text for {update_description}: \"{update_literal}\"": "Geri yüklenen metni gözden geçir ({update_description}): \"{update_literal}\"",
