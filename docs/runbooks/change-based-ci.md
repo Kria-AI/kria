@@ -293,11 +293,14 @@ diff can change what the case observes (`scripts/ios/render_evidence.py`): its
 test file, a Swift file declaring a type, extension member or free function the
 test file (or the test support it builds on, one step deep) names, a fixture it
 names, or a String Catalog when it reads localized strings. A shared input (the
-media engine package, generated API contract, resources, fonts, `project.yml`,
-the server caption guides, the selector and its list), the app's render engine
-(`render_evidence.RENDER_ENGINE`: `Core/Native*`, `Features/Native*`,
-`DeviceRender*`, `TextRole*`, `SlidePost*`, the paths main's render/export proofs
-ran for; proofs reach that code through the renderer, not by name), a deleted
+media engine package, generated API contract, resources, fonts including the
+server's `src/apps/api/assets/fonts/`, `project.yml`, the server caption guides
+and `tests/fixtures/caption-glyph-parity/`, the selector and its list), the
+app's render engine (`render_evidence.RENDER_ENGINE`: `Core/Native*`,
+`Features/Native*`, `DeviceRender*`, `TextRole*`, `SlidePost*`,
+`Core/SavedMoment*`, `Features/MomentPanel*`, the paths main's render/export
+proofs ran for, #3007's included; proofs reach that code through the renderer,
+not by name), a deleted
 or renamed Swift file, a test helper with no test class or a fixture no test
 names runs all of them. Three critical cases (`render_evidence.CRITICAL`: a preview/export pixel
 proof and two Save/reopen/Undo proofs) run on every PR, and so does any case a

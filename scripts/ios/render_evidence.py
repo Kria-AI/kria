@@ -23,7 +23,8 @@ observes:
   - any SHARED input (the media engine package, the generated API contract,
     bundled resources, fonts, project.yml, the server caption guides, this
     selector), the app's RENDER_ENGINE code (native editor, text, device
-    render and slide-post files, which proofs reach through the renderer),
+    render, slide-post and saved-moment files, which proofs reach through the
+    renderer),
     a deleted Swift file, a Swift test file without a test class (a helper),
     or a fixture no test names: those run every listed case.
 
@@ -85,6 +86,10 @@ SHARED = (
     # The server half of the caption proofs: its guides decide where the saved video draws captions.
     "src/apps/api/app/pipeline/phone_captions.py",
     "src/apps/web/public/fonts/",
+    # The faces the server picks per language and the fonts bundled into the app
+    # (#3007: the caption language and alignment proofs). No Swift names them.
+    "tests/fixtures/caption-glyph-parity/",
+    "src/apps/api/assets/fonts/",
     "scripts/ios/render_evidence.py",
     "scripts/ios/unit-test-measured-durations.json",
     "scripts/ios/verify.sh",
@@ -101,6 +106,10 @@ RENDER_ENGINE = (
     "src/apps/ios/Kria/Features/TextRole",
     "src/apps/ios/Kria/Core/SlidePost",
     "src/apps/ios/Kria/Features/SlidePost",
+    # Saved moments and the panel that edits them (#3007: SavedMomentRenderTests
+    # reaches them through the editor, not by name).
+    "src/apps/ios/Kria/Core/SavedMoment",
+    "src/apps/ios/Kria/Features/MomentPanel",
 )
 # String Catalogs live under Resources/ but change no rendered pixel: a catalog
 # edit runs only the cases whose test file reads localized strings.
