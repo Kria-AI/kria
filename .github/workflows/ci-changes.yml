@@ -47,9 +47,9 @@ on:
       journey_mapped:
         description: Whether iPhone validation may start (no journey selected, or every selected incident is mapped).
         value: ${{ jobs.select.outputs.journey_mapped }}
-      ios_render_evidence:
-        description: Whether PR unit runs include the slow export/OCR proofs (scripts/ios/render_evidence.py).
-        value: ${{ jobs.select.outputs.ios_render_evidence }}
+      ios_slow_proofs:
+        description: Slow unit proofs a PR unit run keeps ("all", "none" or the comma-separated cases; scripts/ios/render_evidence.py).
+        value: ${{ jobs.select.outputs.ios_slow_proofs }}
       ios_native:
         description: Whether the PR changed an iPhone build or test input (select-tests.py IOS_NATIVE_INPUTS). A pull request starts a Mac only when true (KRI-1534). With push_native_selection, whether a push to main changed an iPhone or TestFlight release input since the last green ios.yml push run; ios.yml starts its Mac lane only when true (KRI-1547).
         value: ${{ jobs.select.outputs.ios_native }}
@@ -74,7 +74,7 @@ jobs:
       journey_needs_native: ${{ steps.select.outputs.journey_needs_native }}
       native_legs: ${{ steps.select.outputs.native_legs }}
       journey_mapped: ${{ steps.select.outputs.journey_mapped }}
-      ios_render_evidence: ${{ steps.select.outputs.ios_render_evidence }}
+      ios_slow_proofs: ${{ steps.select.outputs.ios_slow_proofs }}
       ios_native: ${{ steps.select.outputs.ios_native }}
     steps:
       - uses: actions/checkout@v4

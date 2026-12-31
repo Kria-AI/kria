@@ -25,6 +25,7 @@ Each test names the failure mode it guards:
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -56,6 +57,25 @@ def load_selector():
     return module
 
 
+_SCREENS, _FIXTURES = {}, {}
+
+
+def fixture(group="projects"):
+    """A real single-class UI test file of `group` (ui_fixture), found once."""
+    if group not in _FIXTURES:
+        _FIXTURES[group] = ui_fixture.fixtures(ui, group)[0]
+    return _FIXTURES[group]
+
+
+def gated_screens():
+    """Each mapped app source's gated selection, computed once per process."""
+    if not _SCREENS:
+        for path, group in ui.manifest()["sources"].items():
+            if not path.startswith(ui.UI_TEST_ROOT):
+                _SCREENS[path] = (group, *ui.select_groups([path], gate=True))
+    return _SCREENS
+
+
 class MergeGateTests(unittest.TestCase):
     def _with_manifest(self, edit):
         data = json.loads(ui.MANIFEST.read_text())
@@ -79,8 +99,8 @@ class MergeGateTests(unittest.TestCase):
     def test_g1_the_gated_grammar_names_one_gate_and_sorted_tests(self):
         self.assertEqual(ui.GATES, tuple(f"{g}-gate" for g in ui.FEATURES))
         self.assertEqual(ui.GATED, tuple(f"smoke,{g}-gate" for g in ui.FEATURES))
-        fixture = ui_fixture.fixtures(ui)[0]
-        method = f"{fixture.cls}/{fixture.methods[0]}"
+        sample = fixture()
+        method = f"{sample.cls}/{sample.methods[0]}"
         for value in (*ui.GATED, f"smoke,editor-gate,{method}"):
             with self.subTest(value=value):
                 self.assertEqual(ui.validate_groups(value), value)
@@ -96,8 +116,8 @@ class MergeGateTests(unittest.TestCase):
 
     def test_g1_a_gated_selection_runs_smoke_the_gate_and_every_named_test(self):
         data = ui.manifest()
-        fixture = ui_fixture.fixtures(ui)[0]
-        method = f"{fixture.cls}/{fixture.methods[0]}"
+        sample = fixture()
+        method = f"{sample.cls}/{sample.methods[0]}"
         for group in ui.FEATURES:
             with self.subTest(group=group):
                 self.assertTrue(data["gate"][group])
@@ -114,11 +134,10 @@ class MergeGateTests(unittest.TestCase):
 
     def test_g1_a_mapped_screen_runs_the_gate_plus_its_own_ui_tests(self):
         data = ui.manifest()
-        for path, group in data["sources"].items():
-            if path.startswith(ui.UI_TEST_ROOT):
-                continue
+        screens = gated_screens()
+        self.assertGreater(len(screens), 100)
+        for path, (group, value, reason) in screens.items():
             with self.subTest(path=path):
-                value, reason = ui.select_groups([path], gate=True)
                 owner, extra = self.gated(value)
                 self.assertEqual(owner, group)
                 # The changed screen's tests come from its own group.
@@ -126,8 +145,10 @@ class MergeGateTests(unittest.TestCase):
                 self.assertLessEqual(set(extra), pool)
                 self.assertFalse(set(extra) & names(data["gate"][group]))
                 self.assertIn(f"{group} merge gate", reason)
-                # Without `gate` (manual benchmark, nightly) nothing changes.
-                self.assertEqual(ui.select_groups([path])[0], f"smoke,{group}")
+        # Without `gate` (manual benchmark, nightly) a mapped source still
+        # selects its whole group (test_each_exact_mapping_selects_smoke_and_one_feature
+        # checks every one).
+        self.assertEqual(ui.select_groups([EDITOR_SOURCE])[0], "smoke,editor")
 
     def test_g1_a_screen_with_identifiers_selects_the_tests_that_use_them(self):
         value = ui.select_groups([EDITOR_SOURCE], gate=True)[0]
@@ -144,14 +165,14 @@ class MergeGateTests(unittest.TestCase):
     def test_g1_a_changed_ui_test_file_runs_every_test_in_it(self):
         data = ui.manifest()
         for group in ui.FEATURES:
-            fixture = ui_fixture.fixtures(ui, group)[0]
-            value = ui.select_groups([fixture.path], gate=True)[0]
-            with self.subTest(path=fixture.path):
+            sample = fixture(group)
+            value = ui.select_groups([sample.path], gate=True)[0]
+            with self.subTest(path=sample.path):
                 owner, _ = self.gated(value)
                 self.assertEqual(owner, group)
                 expected = ui.expected_tests(value)
-                for method in fixture.methods:
-                    self.assertIn(f"KriaUITests/{fixture.cls}/{method}", expected)
+                for method in sample.methods:
+                    self.assertIn(f"KriaUITests/{sample.cls}/{method}", expected)
                 self.assertLessEqual(set(data["gate"][group]), expected)
 
     def test_g1_a_mapped_ui_test_file_keeps_its_whole_group(self):
@@ -170,15 +191,15 @@ class MergeGateTests(unittest.TestCase):
                 )
 
     def test_g1_changed_test_methods_still_run_beside_the_gate(self):
-        fixture = ui_fixture.fixtures(ui)[0]
-        method = f"{fixture.cls}/{fixture.methods[0]}"
-        focused = {fixture.path: {method}}
+        sample = fixture()
+        method = f"{sample.cls}/{sample.methods[0]}"
+        focused = {sample.path: {method}}
         self.assertEqual(
-            ui.select_groups([fixture.path], focused=focused, gate=True)[0],
+            ui.select_groups([sample.path], focused=focused, gate=True)[0],
             f"smoke,{method}",
         )
         value = ui.select_groups(
-            [fixture.path, EDITOR_SOURCE], focused=focused, gate=True
+            [sample.path, EDITOR_SOURCE], focused=focused, gate=True
         )[0]
         self.gated(value)
         self.assertIn(f"KriaUITests/{method}", ui.expected_tests(value))
@@ -354,21 +375,26 @@ class MergeGateTests(unittest.TestCase):
                 self.assertLessEqual(
                     smoke + gate + ui.AREA_BUDGET_SECONDS, ui.UNIT_LEG_SECONDS
                 )
-        selector = load_selector()
-        checked = 0
-        for path in data["sources"]:
-            if path.startswith(ui.UI_TEST_ROOT):
-                continue
-            value = ui.select_groups([path], gate=True)[0]
+        largest = (-1.0, "")
+        for path, (_, value, _) in gated_screens().items():
             with self.subTest(path=path):
                 _, extra = self.gated(value)
                 area = sum(
                     ui.weights({f"KriaUITests/{t}" for t in extra}, durations).values()
                 )
                 self.assertLessEqual(area, ui.AREA_BUDGET_SECONDS)
-                self.assertEqual(selector.ui_shards("pull_request", value), 1)
-                checked += 1
-        self.assertGreater(checked, 100)
+                largest = max(largest, (area, value))
+        # The fullest gated selection a screen change makes stays on the unit
+        # leg's Mac: no extra UI leg, and it fits that job (check_pr_legs bound).
+        selector = load_selector()
+        self.assertEqual(selector.ui_shards("pull_request", largest[1]), 1)
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("\n  journey-native:\n", 1)[1]
+        limit = int(re.search(r"^    timeout-minutes: (\d+)$", job, re.M)[1]) * 60
+        recorded = sum(ui.weights(ui.expected_tests(largest[1]), durations).values())
+        self.assertLessEqual(
+            max(fixed + pace * recorded for fixed, pace in ui.PR_UNIT_LEGS_SEEN), limit
+        )
 
     # G8 -----------------------------------------------------------------
 

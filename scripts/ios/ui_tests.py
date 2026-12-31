@@ -54,6 +54,30 @@ FEATURES = ("creation", "projects", "editor")
 # Accessibility identifiers of the editor's own controls start with this.
 EDITOR_CONTROL = '"native-editor-'
 FOCUSED = tuple(f"smoke,{group}" for group in FEATURES)
+# A pull request mapped to a feature group runs that group's merge gate, not the
+# whole group: smoke, the group's `gate` tests (one or more per critical flow),
+# the UI tests of the changed area and the test methods it edited. The whole
+# group runs in the nightly regression (ios.yml `full`) and on manual dispatch
+# (`benchmark_ui_group`), which still select `smoke,<group>`.
+GATES = tuple(f"{group}-gate" for group in FEATURES)
+GATED = tuple(f"smoke,{gate}" for gate in GATES)
+# The flows every pull request's merge gate keeps at least one UI test for
+# (smoke and the three groups' gates together).
+CRITICAL_FLOWS = (
+    "create",
+    "chat apply",
+    "save, reopen and undo",
+    "preview and export",
+    "uploads",
+    "permissions",
+    "paid execution",
+)
+# Recorded seconds a gated selection may add for the changed area (identifiers the
+# changed screen declares). The whole group still runs nightly.
+AREA_BUDGET_SECONDS = 5 * 60
+# Recorded seconds one group's gate may take: with smoke and the area budget it
+# keeps a gated PR's UI on the unit leg's Mac.
+GATE_BUDGET_SECONDS = 8 * 60
 UI_TEST_ROOT = "src/apps/ios/Tests/KriaUITests/"
 SWIFT_TEST_ROOT = "src/apps/ios/Tests/"
 SWIFT_PATH = re.compile(r"src/apps/ios/Tests/[\w/.-]+\.swift")
@@ -78,7 +102,7 @@ def parse_selection(value):
     tokens = value.split(",") if isinstance(value, str) else []
     if not tokens or tokens[0] != "smoke":
         raise ValueError(f"Invalid iOS UI groups: {value!r}")
-    group = tokens[1] if len(tokens) > 1 and tokens[1] in FEATURES else None
+    group = tokens[1] if len(tokens) > 1 and tokens[1] in FEATURES + GATES else None
     tests = tokens[2:] if group else tokens[1:]
     if any(not TEST_ID.fullmatch(test) for test in tests) or tests != sorted(
         set(tests)
@@ -155,9 +179,39 @@ def manifest(root=ROOT):
     return {
         "groups": groups,
         "also": also,
+        "gate": gate_tests(data, inventory),
         "sources": data["sources"],
         "unclassified": sorted({test.split("/")[1] for test in unclassified}),
     }
+
+
+def gate_tests(data, inventory):
+    """Each group's merge-gate tests that still exist. A gone entry selects
+    nothing here (selection keeps working) and `check` names it."""
+    gate = data.get("gate", {})
+    if set(gate) != set(FEATURES) or not all(
+        isinstance(flows, dict)
+        and flows
+        and all(isinstance(tests, list) and tests for tests in flows.values())
+        for flows in gate.values()
+    ):
+        raise ValueError("Invalid merge-gate mapping")
+    return {
+        group: sorted(
+            {test for tests in gate[group].values() for test in tests if test in inventory}
+        )
+        for group in FEATURES
+    }
+
+
+def gate_flows(data=None):
+    """Critical flow -> merge-gate tests across every group's gate."""
+    data = data or json.loads(MANIFEST.read_text())
+    flows = {}
+    for group in FEATURES:
+        for flow, tests in data["gate"][group].items():
+            flows.setdefault(flow, set()).update(tests)
+    return flows
 
 
 def journey_only():
@@ -230,6 +284,15 @@ def stale_entries(root=ROOT):
         "overrides": sorted(set(data["overrides"]) - names),
         "also": sorted(set(data.get("also", {})) - names),
         "smoke": sorted(set(data["smoke"]) - inventory),
+        "gate": sorted(
+            {
+                test
+                for flows in data.get("gate", {}).values()
+                for tests in flows.values()
+                for test in tests
+            }
+            - inventory
+        ),
         "sources": sorted(
             path for path in data["sources"] if not (root / path).is_file()
         ),
@@ -251,6 +314,7 @@ def check(root=ROOT, base=None, journeys=None, after_sync=False):
         manifest(root)
     except (OSError, ValueError, KeyError, TypeError) as error:
         problems.append(f"UI registry unreadable: {error}")
+    problems += gate_problems(root)
     problems += [
         f"UI test {name} uses editor controls (an identifier starting {EDITOR_CONTROL!r}) but "
         "runs only with its own group: add it to `also` in scripts/ios/ui-test-groups.json "
@@ -273,6 +337,38 @@ def check(root=ROOT, base=None, journeys=None, after_sync=False):
             "classes and methods into the registry, workflows and self-tests (stage a "
             "file rename first); delete an entry whose test was removed"
         )
+    return problems
+
+
+def gate_problems(root=ROOT):
+    """A critical flow with no existing merge-gate test, a gate flow that is not
+    critical, or a gate test outside its own group: each would let a PR skip a
+    flow it must prove (CRITICAL_FLOWS)."""
+    try:
+        data = json.loads(MANIFEST.read_text())
+        flows = gate_flows(data)
+        owned = manifest(root)
+        inventory = discovered(root)
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    problems = [
+        f"critical flow {flow!r} has no merge-gate UI test that exists: add one to "
+        "`gate` in scripts/ios/ui-test-groups.json"
+        for flow in CRITICAL_FLOWS
+        if not flows.get(flow, set()) & inventory
+    ]
+    problems += [
+        f"merge-gate flow {flow!r} is not one of ui_tests.CRITICAL_FLOWS"
+        for flow in sorted(set(flows) - set(CRITICAL_FLOWS))
+    ]
+    for group in FEATURES:
+        mine = set(owned["groups"][group]) | set(owned["also"][group])
+        problems += [
+            f"merge-gate test {test} of {group} is not a {group} test: the gate "
+            "must be part of the group the nightly runs in full"
+            for test in sorted(owned["gate"][group])
+            if test not in mine
+        ]
     return problems
 
 
@@ -420,6 +516,15 @@ def follow_test_renames(data, renames):
         if smoke != data["smoke"]:
             data["smoke"] = smoke
             changed.append(f"smoke {old} -> {new}")
+        for group, flows in data.get("gate", {}).items():
+            for flow, tests in flows.items():
+                moved = [
+                    f"KriaUITests/{new}" if test == f"KriaUITests/{old}" else test
+                    for test in tests
+                ]
+                if moved != tests:
+                    flows[flow] = moved
+                    changed.append(f"gate {group} {old} -> {new}")
     return changed
 
 
@@ -677,11 +782,17 @@ def file_group(path, data, root=ROOT):
     return groups.pop() if len(groups) == 1 else None
 
 
-def select_groups(paths, root=ROOT, focused=None):
+def select_groups(paths, root=ROOT, focused=None, gate=False):
     """Caller passes only paths that selected UI coverage, including deleted paths.
 
     `focused` optionally maps a changed UI test source to the test methods its
     diff touched (see changed_tests); such a file selects only those tests.
+    With `gate` (pull requests) a feature group selects its merge gate
+    (`smoke,<group>-gate`) plus, as explicit test ids, every test of a changed
+    UI test file and the changed area's tests (area_tests); without it, the
+    whole group (`smoke,<group>`). A changed UI test file that `sources` maps
+    (it holds helpers other files call, or tests of more than one group) keeps
+    the whole group even with `gate`: its change can reach tests outside it.
     """
     try:
         data = manifest(root)
@@ -689,7 +800,8 @@ def select_groups(paths, root=ROOT, focused=None):
         inventory = discovered(root)
         if not paths:
             return "full", "Shared, deleted, or unmapped UI input changed."
-        groups, tests = set(), set()
+        groups, tests, area_sources, file_tests = set(), set(), [], set()
+        whole = not gate
         journey_files = {path for path in paths if journey_file(path, root)}
         for path in paths:
             changed = (focused or {}).get(path)
@@ -702,26 +814,101 @@ def select_groups(paths, root=ROOT, focused=None):
                 tests |= changed
             elif path in sources:
                 groups.add(sources[path])
+                if path.startswith(UI_TEST_ROOT):
+                    whole = True
+                else:
+                    area_sources.append(path)
             elif group := file_group(path, data, root):
                 groups.add(group)
+                # Its helpers changed: every test in the file is the changed area.
+                file_tests |= {
+                    test.removeprefix("KriaUITests/")
+                    for test in data["groups"][group]
+                    if test.split("/")[1] in file_classes(root / path)
+                }
             else:
                 return "full", "Shared, deleted, or unmapped UI input changed."
         if len(groups) > 1:
             return "full", "Multiple native feature groups changed."
         group = groups.pop() if groups else None
-        if group:
+        gated = bool(group) and not whole
+        area = set()
+        if gated:
+            covered = {
+                test.removeprefix("KriaUITests/")
+                for test in data["groups"]["smoke"] + data["gate"][group]
+            }
+            pool = data["groups"][group] + data["also"][group]
+            file_tests -= covered
+            area = area_tests(area_sources, pool, root) - covered - file_tests - tests
+            tests = (tests - covered) | file_tests | area
+        elif group:
             covered = {
                 test.removeprefix("KriaUITests/")
                 for test in data["groups"][group] + data["also"][group]
             }
             tests -= covered
-        value = ",".join(["smoke", *([group] if group else []), *sorted(tests)])
-        reason = f"Smoke plus affected {group} UI tests" if group else "Smoke"
-        if tests:
-            reason += f" plus {len(tests)} changed UI test method(s)"
+        token = f"{group}-gate" if gated else group
+        value = ",".join(["smoke", *([token] if token else []), *sorted(tests)])
+        if gated:
+            reason = f"Smoke plus the {group} merge gate"
+            if file_tests:
+                reason += f" plus {len(file_tests)} test(s) of the changed UI test files"
+            if area:
+                reason += f" plus {len(area)} UI test(s) of the changed screens"
+        else:
+            reason = f"Smoke plus affected {group} UI tests" if group else "Smoke"
+            if group and gate:
+                reason += " (a changed UI test file is mapped: its change can reach other files' tests)"
+        if changed_methods := tests - area - (file_tests if gated else set()):
+            reason += f" plus {len(changed_methods)} changed UI test method(s)"
         return value, reason + "."
     except (OSError, ValueError, KeyError, TypeError):
         return "full", "UI manifest unavailable or invalid."
+
+
+def file_classes(path):
+    return set(re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b", path.read_text()))
+
+
+IDENTIFIER = re.compile(r'accessibilityIdentifier\(\s*"([^"\\]{8,})"\s*\)')
+
+
+def area_tests(sources, candidates, root=ROOT, durations=None, budget=AREA_BUDGET_SECONDS):
+    """UI tests ("Class/test") of the changed screens: methods whose own body
+    names an accessibility identifier one of `sources` declares, most matching
+    identifiers first, then shortest, up to `budget` recorded seconds.
+
+    Deterministic for one checkout. Tests past the budget run in the nightly
+    regression with the rest of the group.
+    """
+    identifiers = set()
+    for source in sources:
+        identifiers |= set(IDENTIFIER.findall((root / source).read_text()))
+    if not identifiers:
+        return set()
+    candidates = set(candidates)
+    scored = []
+    for path in sorted((root / UI_TEST_ROOT).rglob("*.swift")):
+        text = path.read_text()
+        classes = re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b", text)
+        if len(classes) != 1:
+            continue
+        for name, body in method_bodies(text).items():
+            test = f"KriaUITests/{classes[0]}/{name}"
+            if test not in candidates:
+                continue
+            hits = sum(1 for identifier in identifiers if f'"{identifier}"' in body)
+            if hits:
+                scored.append((test, hits))
+    weight = weights({test for test, _ in scored}, durations)
+    chosen, spent = set(), 0.0
+    for test, hits in sorted(scored, key=lambda item: (-item[1], weight[item[0]], item[0])):
+        if spent + weight[test] > budget:
+            continue
+        chosen.add(test.removeprefix("KriaUITests/"))
+        spent += weight[test]
+    return chosen
 
 
 def expected_tests(value, root=ROOT):
@@ -736,6 +923,8 @@ def expected_tests(value, root=ROOT):
     unknown = selected - discovered(root)
     if unknown:
         raise ValueError(f"Unknown UI tests selected: {sorted(unknown)}")
+    if group in GATES:
+        return set(data["groups"]["smoke"]) | set(data["gate"][group.removesuffix("-gate")]) | selected
     return (
         set(data["groups"]["smoke"])
         | (set(data["groups"][group]) | set(data["also"][group]) if group else set())
