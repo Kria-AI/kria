@@ -2174,13 +2174,13 @@ async def _place_song_takes(
         and should_ask_song_range(alignment, take_ids)
     )
     named = (
-        typed_song_range(events, song_duration_s)
+        typed_song_range(events, song_duration_s, getattr(strategy, "song_part", None))
         if unsure_where and settings.song_range_from_message_enabled
         else None
     )
     inside = restrict_alignment_to_range(alignment, named, durations=durations)
     if named is not None and range_fits_takes(alignment, inside, take_ids):
-        # KRI-1979: the creator's own message already named the part, and the clips fit there.
+        # KRI-1979: the creator already chose the part in chat, and the clips fit there.
         alignment = inside
         typed.append((named, song_generation))
     elif (
@@ -6786,6 +6786,11 @@ async def _plan_creator_action(
                     "strategy": kept.strategy,
                     "summary": " ".join([action.summary.strip(), *extra]).strip(),
                 }
+            )
+        if action.strategy.song_part is not None:
+            # Read by the gate alone; the item's stored range is what every later step uses.
+            action = action.model_copy(
+                update={"strategy": action.strategy.model_copy(update={"song_part": None})}
             )
         if gate.typed_range is not None:
             typed_song_part = (gate.typed_range, gate.song_generation)
