@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.16.0] - 2026-12-31
+
+### Fixed
+- fix(ios): a message blocked by failed clips sends itself once they are sent again (KRI-1974) (#2998) <!-- release-pr: 2998 -->
+
 ## [0.93.15.0] - 2026-12-31
 
 ### Fixed
