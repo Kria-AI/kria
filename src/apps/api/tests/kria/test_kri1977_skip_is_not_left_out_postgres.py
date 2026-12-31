@@ -25,6 +25,10 @@ Ways this goes wrong, written before the fix:
 8. "No photos" and a skip together: each takes only its own out of the count, and the sentence about
    the photos hides that a video is out too.
 9. A skip that could not be applied (its clip still plays) is said to be out.
+10. The finished video's review says "the rest are all in" having counted the videos only, so a
+    photo that went missing by mistake is never reported (Tadic's review of #3000).
+11. "Use them all after all" changes the first ask in place (``brief.apply_updates`` keeps its id
+    and place), or the old skip was never saved: the older skip still justifies the removal.
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ import pytest
 from sqlalchemy import select
 
 from app.database import sync_session
-from app.kria.brief import BriefRequirement, CreativeBrief
+from app.kria.brief import BriefRequirement, BriefUpdate, CreativeBrief, apply_updates
 from app.kria.brief_checks import PlanFacts, _draft_media_use, build_receipts
 from app.kria.select_asks import skipped_clip_ids
 from app.models import Job
@@ -110,10 +114,20 @@ async def test_the_production_chat(monkeypatch, saved, link) -> None:
         binding = SimpleNamespace(media_snapshot=snapshot)
         brief = chat.brief()
         reviewed = _montage_media_use(binding, job, variant, brief)
+        # Failure mode 10: the same video with one photo gone that nobody asked to leave out.
+        timeline = variant["story_timeline"]
+        lost = next(row["media_id"] for row in timeline if row["kind"] == "image")
+        short = {
+            **variant,
+            "story_timeline": [row for row in timeline if row["media_id"] != lost],
+        }
+        missing = _montage_media_use(binding, job, short, brief)
     assert reviewed["unused_media_ids"] == reviewed["skipped_media_ids"] == (SKIPPED,)
     receipt = _everything(build_receipts(brief.live(), PlanFacts(**reviewed)), "r2")
     assert receipt.status == "met"
-    assert receipt.reason == "I left out 1 of your 11 clips, as you asked. The rest are all in."
+    assert receipt.reason == "I left out 1 of your 21 clips, as you asked. The rest are all in."
+    receipt = _everything(build_receipts(brief.live(), PlanFacts(**missing)), "r2")
+    assert (receipt.status, receipt.reason) == ("partial", "Left out 1 of your 20 clips")
 
 
 # -- what counts as asked for -------------------------------------------------------------------
@@ -186,6 +200,143 @@ def test_a_later_use_them_all_is_not_overruled_in_silence() -> None:
         strategy = _strategy("clip-3", link=link)
         assert skipped_clip_ids(strategy, brief) == ()
         assert _judged(strategy, brief) == ("partial", "Left out 1 of your 5 clips")
+
+
+def _turn(brief: CreativeBrief | None, turn: str, *updates: dict) -> CreativeBrief:
+    """One message's asks, saved the way the server saves them."""
+    version = brief.version if brief is not None else 0
+    rows = [
+        BriefUpdate(**row, expected_version=version)
+        if row.get("operation")
+        else BriefUpdate(operation="add", **row)
+        for row in updates
+    ]
+    return apply_updates(brief, rows, source_turn_id=turn).model_copy(
+        update={"version": version + 1}
+    )
+
+
+def _changed(target: str, row: dict) -> dict:
+    return {**row, "operation": "change", "target_requirement_id": target}
+
+
+ALL_AGAIN = {**ALL_ROW, "description": "Yine de hepsini kullan"}
+
+
+@pytest.mark.parametrize("link", ["r2", None], ids=["declared", "same-words"])
+def test_use_them_all_after_all_changed_in_place(link) -> None:
+    """Failure mode 11: the first ask is changed, keeps its id and place, and is now the newer."""
+    strategy = _strategy("clip-3", link=link)
+    asked = _turn(_turn(None, "turn-1", ALL_ROW), "turn-2", SKIP_ROW)
+    assert skipped_clip_ids(strategy, asked) == ("clip-3",)
+
+    after_all = _turn(asked, "turn-3", _changed("r1", ALL_AGAIN))
+    assert [req.id for req in after_all.live()] == ["r1", "r2"]
+    assert skipped_clip_ids(strategy, after_all) == ()
+    assert _judged(strategy, after_all) == ("partial", "Left out 1 of your 5 clips")
+
+    # And back again: a skip said, or said anew, after that counts.
+    anew = _turn(
+        _turn(after_all, "turn-4", {**SKIP_ROW, "description": "x"}),
+        "turn-5",
+        _changed("r2", SKIP_ROW),
+    )
+    assert skipped_clip_ids(strategy, anew) == ("clip-3",)
+
+
+def test_an_ask_changed_before_the_skip_is_not_newer() -> None:
+    """Control for 11: "use all" was changed in place first, the skip came after."""
+    brief = _turn(None, "turn-1", ALL_ROW, {"kind": "text", "scope": "global", "literal": "Deneme"})
+    brief = _turn(_turn(brief, "turn-2", _changed("r1", ALL_AGAIN)), "turn-3", SKIP_ROW)
+    assert skipped_clip_ids(_strategy("clip-3", link="r3"), brief) == ("clip-3",)
+
+
+def test_all_except_one_said_by_changing_the_first_ask() -> None:
+    """Failure mode 6 again: "all of them, but not that one" changes the first ask and adds a skip
+    in the same message."""
+    brief = _turn(_turn(None, "turn-1", ALL_ROW), "turn-2", _changed("r1", ALL_AGAIN), SKIP_ROW)
+    assert skipped_clip_ids(_strategy("clip-3", link="r2"), brief) == ("clip-3",)
+
+
+def test_an_old_skip_that_was_never_saved() -> None:
+    """Failure mode 11: no saved ask holds the skip, so only the opening "use all" is older."""
+    strategy = _strategy("clip-3")
+    opening = _turn(None, "turn-1", ALL_ROW)
+    assert skipped_clip_ids(strategy, opening) == ("clip-3",)
+    title = {"kind": "text", "scope": "global", "literal": "Deneme"}
+    for after_all in (
+        _turn(opening, "turn-3", _changed("r1", ALL_AGAIN)),
+        _turn(_turn(None, "turn-1", title), "turn-3", ALL_ROW),
+    ):
+        assert skipped_clip_ids(strategy, after_all) == ()
+        facts = PlanFacts(**_draft_media_use(strategy, MANIFEST, after_all))
+        (use_all,) = (req.id for req in after_all.live() if req.kind == "select")
+        receipt = _everything(build_receipts(after_all.live(), facts), use_all)
+        assert (receipt.status, receipt.reason) == ("partial", "Left out 1 of your 5 clips")
+
+
+def test_an_untouched_ask_is_stored_as_before() -> None:
+    brief = _turn(_turn(None, "turn-1", ALL_ROW), "turn-2", SKIP_ROW)
+    assert all("restated_after" not in req.model_dump(mode="json") for req in brief.requirements)
+
+
+# -- the finished video's count -----------------------------------------------------------------
+
+
+def _finished(*, shown: tuple[str, ...], visuals: list | None, skipped: tuple[str, ...] = ()):  # noqa: ANN202
+    """Three videos and two photos, as a finished phone montage records them."""
+    snapshot = {"clip_paths": [f"users/u/clip-{number}" for number in (1, 2, 3)]}
+    if visuals is not None:
+        snapshot["visuals"] = visuals
+    job = SimpleNamespace(
+        all_candidates={"creator_strategy": _strategy(*skipped)}, assembly_plan={}
+    )
+    timeline = [
+        {
+            "media_id": media_id.removeprefix("asset-"),
+            "kind": "image" if media_id.startswith("asset-") else "video",
+        }
+        for media_id in shown
+    ]
+    brief = _brief(ALL_ROW, SKIP_ROW)
+    use = _montage_media_use(
+        SimpleNamespace(media_snapshot=snapshot), job, {"story_timeline": timeline}, brief
+    )
+    receipt = _everything(build_receipts(brief.live(), PlanFacts(**use)))
+    return receipt.status, receipt.reason
+
+
+PHOTOS = [{"media_id": f"asset-{number}", "kind": "image"} for number in (1, 2)]
+
+
+def test_the_finished_video_counts_the_photos_too() -> None:
+    """Failure mode 10, with its controls."""
+    skipped = ("clip-3",)
+    videos = ("clip-1", "clip-2")
+    assert _finished(shown=(*videos, "asset-1", "asset-2"), visuals=PHOTOS, skipped=skipped) == (
+        "met",
+        "I left out 1 of your 5 clips, as you asked. The rest are all in.",
+    )
+    # asset-2 went missing and nobody asked for that.
+    assert _finished(shown=(*videos, "asset-1"), visuals=PHOTOS, skipped=skipped) == (
+        "partial",
+        "Left out 1 of your 4 clips",
+    )
+    # The photo itself is the one that was skipped.
+    shown = (*videos, "clip-3", "asset-1")
+    assert _finished(shown=shown, visuals=PHOTOS, skipped=("asset-2",)) == (
+        "met",
+        "I left out 1 of your 5 clips, as you asked. The rest are all in.",
+    )
+
+
+def test_unknown_photos_are_never_said_to_be_in() -> None:
+    """Failure mode 10: a snapshot that does not name the photos."""
+    shown = ("clip-1", "clip-2", "asset-1")
+    assert _finished(shown=shown, visuals=None, skipped=("clip-3",)) == (
+        "met",
+        "Clips left out as you asked: 1.",
+    )
 
 
 @pytest.mark.parametrize("order", [(ALL_ROW, SKIP_ROW), (SKIP_ROW, ALL_ROW)])

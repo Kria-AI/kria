@@ -277,6 +277,7 @@
     "Clip {which} can't be in this edit.": "{which}. klip bu düzenlemeye giremiyor.",
     "Clips are not open for your account yet.": "Klipler hesabın için henüz açık değil.",
     "Clips do not work on this video. Make a new Talk to camera video to use them.": "Klipler bu videoda çalışmıyor. Onları kullanmak için yeni bir Konuşmalı video yap.",
+    "Clips left out as you asked: {count}.": "İstediğin gibi dışarıda kalan klip: {count}.",
     "Clips play in the exact order you filmed them.": "Klipler tam olarak çektiğin sırayla oynar.",
     "Clips shown full screen play their own sound, with your voice muted under them": "Tam ekran gösterilen klipler kendi sesiyle çalıyor, senin sesin altta kapalı",
     "Clips shown full screen where you talk about them play their own sound, with your voice muted under them. A clip nothing you say matches stays silent, and I'll tell you which": "Hakkında konuştuğun yerde tam ekran gösterilen klipler kendi sesiyle çalar, senin sesin altta kapalı kalır. Anlattığın hiçbir şeyle eşleşmeyen klip sessiz kalır, hangisi olduğunu söylerim",

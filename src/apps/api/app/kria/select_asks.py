@@ -393,33 +393,59 @@ def skipped_clip_ids(
     "Left out 1 of your 5 clips". A clip the creator asked to leave out is not a clip Kria left out.
 
     A skip counts whoever matched it (a tap or the resolver): it is the skip ``clip_scope`` applies.
-    One whose ask is older than a "use all these clips" said in a later message does not: that one
-    may take it back, so it is still asked about. A skip with no known ask counts.
+    One that a "use all these clips" of another message may have taken back does not, so it is still
+    asked about (``_may_take_back``).
     """
     from app.kria.brief import is_select_all_requirement  # noqa: PLC0415 - brief imports this
 
     live = brief.live() if brief is not None else []
-    said = {req.id: (place, req.source_turn_id) for place, req in enumerate(live)}
-    everything = [said[req.id] for req in live if is_select_all_requirement(req)]
-
-    def maybe_taken_back(ask: str | None) -> bool:
-        if ask is None:
-            return False
-        place, turn = said[ask]
-        return any(
-            later > place and (turn is None or turn != other_turn)
-            for later, other_turn in everything
-        )
-
+    asks = {req.id: req for req in live}
+    everything = [req for req in live if is_select_all_requirement(req)]
+    rows = brief.requirements if brief is not None else []
     return tuple(
         dict.fromkeys(
             str(assignment["media_id"])
             for row, ask in _resolved_skips(strategy, brief)
-            if not maybe_taken_back(ask)
+            if not any(_may_take_back(use_all, asks.get(ask or ""), rows) for use_all in everything)
             for assignment in _assigned(row)
             if assignment.get("media_id")
         )
     )
+
+
+def _number(req: BriefRequirement) -> int:
+    """The number the server gave the ask when it was first saved ("r4"), 0 when it has none."""
+    digits = req.id.removeprefix("r")
+    return int(digits) if digits.isdigit() else 0
+
+
+def _may_take_back(
+    use_all: BriefRequirement, skip: BriefRequirement | None, rows: Sequence[BriefRequirement]
+) -> bool:
+    """Whether "use all these clips" may have been said after this skip.
+
+    Both from one message ("all of these, but not the dark one"): no. Otherwise the later one wins:
+    by the server's own numbers, or by ``restated_after`` when a message changed an ask in place.
+    Two that were both changed with nothing saved between them can't be told apart: it may.
+    ``skip`` None: no saved ask holds it, so its age is unknown. Only a "use all" from the opening
+    message is known to be no later than it.
+    """
+    if skip is None:
+        before = [req for req in rows if _number(req) < _number(use_all)]
+        opening = use_all.restated_after is None and all(
+            req.restated_after is None and req.source_turn_id == use_all.source_turn_id
+            for req in before
+        )
+        return not opening
+    if use_all.source_turn_id is not None and use_all.source_turn_id == skip.source_turn_id:
+        return False
+    if use_all.restated_after is None and skip.restated_after is None:
+        return _number(use_all) > _number(skip)
+    if use_all.restated_after is None:
+        return _number(use_all) > (skip.restated_after or 0)
+    if skip.restated_after is None:
+        return use_all.restated_after >= _number(skip)
+    return use_all.restated_after >= skip.restated_after
 
 
 def exclusion_facts(

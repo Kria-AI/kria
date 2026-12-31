@@ -249,6 +249,7 @@
     "Clip {number} isn't in this video, so nothing plays at a different speed": "Clip {number} ist nicht in diesem Video, deshalb läuft nichts in einem anderen Tempo",
     "Clip {n}": "Clip {n}",
     "Clip {which} can't be in this edit.": "Clip {which} kann nicht in diesem Edit sein.",
+    "Clips left out as you asked: {count}.": "Weggelassene Clips, wie du es wolltest: {count}.",
     "Clips play in the exact order you filmed them.": "Die Clips laufen genau in der Reihenfolge, in der du sie gefilmt hast.",
     "Clips shown full screen play their own sound, with your voice muted under them": "Clips im Vollbild spielen ihren eigenen Ton, deine Stimme ist darunter stummgeschaltet",
     "Clips shown full screen where you talk about them play their own sound, with your voice muted under them. A clip nothing you say matches stays silent, and I'll tell you which": "Clips, die im Vollbild gezeigt werden, wenn du über sie sprichst, spielen ihren eigenen Ton, deine Stimme ist darunter stummgeschaltet. Ein Clip, zu dem nichts passt, was du sagst, bleibt stumm, und ich sag dir, welcher",

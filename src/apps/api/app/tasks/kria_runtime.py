@@ -9858,24 +9858,48 @@ def _montage_media_use(
     """KRI-1515: the clips the creator approved (the binding's media snapshot, else the job's
     clip list) against every media id the finished timeline plays, with the ones the creator asked
     to leave out (KRI-1977); {} when unknown."""
+    from app.kria.brief_binding import SNAPSHOT_VISUALS_KEY  # noqa: PLC0415
     from app.kria.brief_checks import media_use_facts  # noqa: PLC0415
     from app.kria.select_asks import skipped_clip_ids  # noqa: PLC0415
 
     snapshot = getattr(binding, "media_snapshot", None) or {}
     paths = snapshot.get("clip_paths") or (job.all_candidates or {}).get("clip_paths") or []
     attached = [str(path).rsplit("/", 1)[-1] for path in paths if path]
-    used = [
-        row.get("media_id")
+    timeline = [
+        row
         for row in variant.get("story_timeline") or []
         if isinstance(row, Mapping) and row.get("media_id")
     ]
+    used = [row["media_id"] for row in timeline]
     asked = {
         media_id.rsplit("/", 1)[-1]
         for media_id in skipped_clip_ids((job.all_candidates or {}).get("creator_strategy"), brief)
     }
     ids = _phone_clip_ids(job)
     skipped = {name for name in attached if name in asked or ids.get(name) in asked}
-    return media_use_facts(attached, used, skipped=skipped)
+    # The photos live in Visuals, not in `clip_paths`. The timeline holds a photo by its bare row
+    # id, a photo shown as a card stands in `phone_timed_cards`, and the snapshot says "asset-<id>".
+    visuals = snapshot.get(SNAPSHOT_VISUALS_KEY)
+    rows = [row for row in visuals or [] if isinstance(row, Mapping) and row.get("media_id")]
+    photos = tuple(str(row["media_id"]) for row in rows if row.get("kind") == "image")
+    cards = [row for row in variant.get("phone_timed_cards") or [] if isinstance(row, Mapping)]
+    shown = {
+        f"asset-{str(row['media_id']).removeprefix('asset-')}"
+        for row in (*timeline, *cards)
+        if row.get("kind") == "image" and row.get("media_id")
+    }
+    use = media_use_facts(
+        [*attached, *photos],
+        [*used, *shown],
+        skipped=skipped | asked.intersection(photos),
+    )
+    if not use:
+        return {}
+    return {
+        **use,
+        "attached_photo_ids": photos,
+        "media_use_incomplete": visuals is None or any(row.get("kind") != "image" for row in rows),
+    }
 
 
 def _narrated_media_use(binding: Any, job: Any, record: Mapping[str, Any]) -> dict[str, Any]:

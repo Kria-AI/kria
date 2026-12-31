@@ -860,6 +860,9 @@ class PlanFacts:
     skipped_media_ids: tuple[str, ...] = ()
     # Set by `build_receipts`: how many it took out in all, when a skip is one of them.
     asked_out_media_count: int = 0
+    # KRI-1977: the counts above do not cover everything the creator attached (a finished video
+    # whose approved snapshot does not name the photos): "the rest are all in" is not known.
+    media_use_incomplete: bool = False
     # KRI-1517: a finished phone Voiceover render whose accepted record says its narration is the
     # creator's recorded voiceover file (that writer narrates nothing else), and the language the
     # record heard in it (None = not known). False everywhere else: nothing is claimed.
@@ -18159,7 +18162,13 @@ def _check_all_clips_used(req: BriefRequirement, facts: PlanFacts) -> Requiremen
     missing = len(facts.unused_media_ids)
     if not missing:
         reason = None
-        if facts.asked_out_media_count:
+        if facts.asked_out_media_count and facts.media_use_incomplete:
+            reason = say(
+                en="Clips left out as you asked: {count}.",
+                tr="İstediğin gibi dışarıda kalan klip: {count}.",
+                count=facts.asked_out_media_count,
+            )
+        elif facts.asked_out_media_count:
             # KRI-1977: with a clip skipped, "Done" alone would say every clip is in.
             reason = say(
                 en="I left out {count} of your {total} clips, as you asked. The rest are all in.",
