@@ -238,37 +238,15 @@ struct VisualTile: View {
     let radius: CGFloat
     var isSelected = false
     var isBusy = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    /// Large text needs room for a whole word.
-    private var fullWidth: CGFloat { typeSize.isAccessibilitySize ? max(width * 2, 220) : width }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Group {
-                if let symbol {
-                    KriaColor.fill.overlay { Image(systemName: symbol).font(.system(size: 20, weight: .semibold)).foregroundStyle(KriaColor.ink) }
-                } else if let preview {
-                    VisualPreviewStill(previews: preview.previews, id: preview.idea.id, known: preview.idea.previewURL, still: link)
-                } else { VisualStill(link: link) }
-            }
-            .opacity(isBusy ? 0.5 : 1)
-            .overlay { if isBusy { KriaActivity(size: 18) } }
-            .frame(width: fullWidth, height: height)
-            .visualPicture(radius: radius)
-            .overlay {
-                if isSelected { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(KriaColor.sky, lineWidth: 3) }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).kriaType(.label).foregroundStyle(KriaColor.ink).lineLimit(3)
-                if let note { Text(note).kriaType(.caption).foregroundStyle(KriaColor.mutedInk) }
-            }
-            .multilineTextAlignment(.leading)
-            .frame(width: fullWidth, alignment: .leading)
+        PictureTile(title: title, note: note, width: width, height: height, radius: radius, isSelected: isSelected, isBusy: isBusy) {
+            if let symbol {
+                KriaColor.fill.overlay { Image(systemName: symbol).font(.system(size: 20, weight: .semibold)).foregroundStyle(KriaColor.ink) }
+            } else if let preview {
+                VisualPreviewStill(previews: preview.previews, id: preview.idea.id, known: preview.idea.previewURL, still: link)
+            } else { VisualStill(link: link) }
         }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(isBusy ? String(localized: "Making") : "")
     }
 }
 

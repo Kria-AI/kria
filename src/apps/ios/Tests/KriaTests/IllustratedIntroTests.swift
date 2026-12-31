@@ -112,7 +112,7 @@ final class IllustratedIntroTests: XCTestCase {
         let api = NativeEditorTestSupport.api()
         let offered: IllustratedIntroIdeas = try answer("ideas"), made: IllustratedIntroMade = try answer("made")
         let first = try XCTUnwrap(offered.ideas.first), tap = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000001828"))
-        XCTAssertEqual(first.price, SceneCardText.price(0.3))
+        XCTAssertTrue(first.canMake)
         XCTAssertEqual(first.start, .init(mediaID: "clip-1", sourceS: 3, zoom: 2, centerX: 0.4, centerY: 0.6))
         XCTAssertEqual(made.order.words, ["en": .init(title: "Lisboa", subtitle: "The gelato run")])
         func sends<Answer: Decodable & Equatable>(_ name: String, _ send: () async throws -> Answer) async throws {
@@ -146,7 +146,7 @@ final class IllustratedIntroTests: XCTestCase {
 
     // MARK: Paying
 
-    /// P2: the ideas come by themselves and order nothing. An idea whose price cannot be read is not for sale.
+    /// P2: the ideas come by themselves and order nothing. An idea whose estimate cannot be read cannot be made.
     func testP2LookingOrdersNothing() async {
         let server = Server(idea, words), intro = await coordinator(server)
         XCTAssertTrue(intro.wantsIdeas)
@@ -160,7 +160,7 @@ final class IllustratedIntroTests: XCTestCase {
         XCTAssertEqual(intro.ideas?.ideas, [idea])
         XCTAssertTrue(server.ordered.isEmpty)
         let odd = IllustratedIntroIdea(id: "odd", name: "", line: "", title: "", subtitle: "", start: idea.start, seconds: 3, estimateUSD: "soon")
-        XCTAssertNil(odd.price)
+        XCTAssertFalse(odd.canMake)
     }
 
     /// P3: without a yes to sending the picture nothing is ordered, and the idea stays for another try.

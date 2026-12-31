@@ -119,7 +119,7 @@ in `PHONE_RENDER_VERIFIED_FEATURES` and the app sends protocol 80 or later. Unti
 1. The six points of [`generated-scenes.md`](generated-scenes.md), "What the iPhone editor must do
    before the gate opens". They are what an inserted intro is, and the gate is the same one. Point 1
    matters most: the clip is a video of its own length, not a 3 s photo.
-2. Show `estimate_usd` on the button that makes an idea, and poll the take.
+2. Send `estimate_usd` back when an idea is made, and poll the take. The app shows no price.
 3. Offer the other placement once the intro is in the video. Kria chooses the first one.
 4. After any answer here, read the draft again. The placing is a server revision.
 5. Post the clip's `slot_id` (`scene-<asset id>`) back unchanged on Save.
@@ -128,8 +128,9 @@ in `PHONE_RENDER_VERIFIED_FEATURES` and the app sends protocol 80 or later. Unti
 ## On the iPhone
 
 `IllustratedIntroCoordinator` ([`IllustratedIntro.swift`](../../src/apps/ios/Kria/Core/IllustratedIntro.swift))
-talks to the routes and `IllustratedIntroPanel` shows them. The panel opens from Visuals ("Illustrated
-intro") and from the intro's own moment ("Intro settings"). Title, subtitle, stars, sound, framing and
+talks to the routes and `IllustratedIntroPanel` shows them. The panel opens from Visuals ("Opening")
+and from the intro's own moment ("Opening settings"). The openings are pictures to pick from, and the picked
+one is shown over the editor's video with its title (Figma, "Kria AI visuals redesign", screen 18). Title, subtitle, stars, sound, framing and
 colors are changed in the moment ([`video-groups.md`](video-groups.md), "The inspector").
 
 What can go wrong, written before its tests. `IllustratedIntroTests` has the case for P1 to P10 and
@@ -137,7 +138,7 @@ P12, `IllustratedIntroUITests` for P2, P7, P10 and P11 on the screen. Pull reque
 tests: the nightly and a manual CI run of the branch do (journey `kri-1828-illustrated-intro`).
 
 - **P1.** The app sends a body the server does not take, or cannot read an answer.
-- **P2.** The creator has to fill something in, or a clip is ordered without its price on the button.
+- **P2.** The creator has to fill something in, or a clip is ordered by anything but "Make opening".
 - **P3.** She says no to sending her picture, and it is ordered anyway.
 - **P4.** She already has the clip and pays again.
 - **P5.** A tap without an answer is sent as a new one, or a refused idea stays on screen.
@@ -146,6 +147,8 @@ tests: the nightly and a manual CI run of the branch do (journey `kri-1828-illus
 - **P8.** An edit of hers that is not saved yet is lost when the server writes the draft.
 - **P9.** The preview shows other colors than the export, colors a clip of hers, or a record it does
   not know stops the editor.
-- **P10.** A change of language or place shows a price.
+- **P10.** A price is shown anywhere.
 - **P11.** An action is cut off or has no name in Turkish at the largest text.
 - **P12.** An app or an account that cannot make an intro sees a way to one.
+- **P13.** The picked opening stays over the editor's video after the panel is closed, or once a clip is on its way.
+- **P14.** "Make opening" makes another opening than the one that is marked and shown.
