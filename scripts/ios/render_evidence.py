@@ -85,6 +85,9 @@ SHARED = (
     # The server half of the caption proofs: its guides decide where the saved video draws captions.
     "src/apps/api/app/pipeline/phone_captions.py",
     "src/apps/web/public/fonts/",
+    # Bundled into the app, and the faces the caption proofs expect.
+    "src/apps/api/assets/fonts/",
+    "tests/fixtures/caption-glyph-parity/",
     "scripts/ios/render_evidence.py",
     "scripts/ios/unit-test-measured-durations.json",
     "scripts/ios/verify.sh",
@@ -101,6 +104,9 @@ RENDER_ENGINE = (
     "src/apps/ios/Kria/Features/TextRole",
     "src/apps/ios/Kria/Core/SlidePost",
     "src/apps/ios/Kria/Features/SlidePost",
+    # The saved moment export proof reaches these through the editor.
+    "src/apps/ios/Kria/Core/SavedMoment",
+    "src/apps/ios/Kria/Features/MomentPanel",
 )
 # String Catalogs live under Resources/ but change no rendered pixel: a catalog
 # edit runs only the cases whose test file reads localized strings.

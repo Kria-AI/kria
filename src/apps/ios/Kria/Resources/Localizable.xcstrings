@@ -1,6 +1,86 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Choose up to %lld photos and %lld videos." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle bis zu %lld Fotos und %lld Videos aus."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En fazla %lld fotoğraf ve %lld video seçebilirsin."
+          }
+        }
+      }
+    },
+    "This album won’t fit. Choose up to %lld items in total." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Album ist zu groß. Wähle insgesamt bis zu %lld Elemente aus."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu albüm sığmıyor. Toplam en fazla %lld öğe seçebilirsin."
+          }
+        }
+      }
+    },
+    "No matching items in this album" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine passenden Medien in diesem Album"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu albümde uygun öğe yok"
+          }
+        }
+      }
+    },
+    "Untitled album" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unbenanntes Album"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adsız albüm"
+          }
+        }
+      }
+    },
+    "Select album" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Album auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Albüm seç"
+          }
+        }
+      }
+    },
     "" : {
       "shouldTranslate" : false
     },
@@ -6297,6 +6377,23 @@
         }
       }
     },
+    "Add to end" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Am Ende einfügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sona ekle"
+          }
+        }
+      }
+    },
     "Add to the song" : {
       "localizations" : {
         "de" : {
@@ -6309,6 +6406,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Şarkıya ekle"
+          }
+        }
+      }
+    },
+    "Add to this gap" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "In diese Lücke einfügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu boşluğa ekle"
           }
         }
       }
@@ -7845,14 +7959,20 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple Karten erhält ungefähre Gebiete oder Ortsnamen. Kria sucht im Web nach öffentlichen Veranstaltungsorten oder Städten, Daten und Veranstaltungsarten. Fotos bleiben auf diesem iPhone."
+            "state" : "needs_review",
+            "value" : "Apple Karten erhält die ungefähre Gegend oder den Ortsnamen. Kria sucht im Web nach Veranstaltungsort oder Stadt, Datum und Art der Veranstaltung."
           }
         },
         "tr" : {
           "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Apple Haritalar yaklaşık konumu veya yer adını alır. Kria internette mekân veya şehir, tarih ve etkinlik türüyle arama yapar."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple Harita’ya yaklaşık bölgeler veya yer adları gönderilir. Kria herkese açık mekân veya şehir adları, tarihler ve etkinlik türleriyle internette arama yapar. Fotoğraflar bu iPhone’da kalır."
+            "value" : "Apple Maps receives an approximate area or place name. Kria searches the web using the venue or city, date and event type."
           }
         }
       }
@@ -7995,6 +8115,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Altyazıyı uygula"
+          }
+        }
+      }
+    },
+    "Apply edits" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Änderungen anwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Düzenlemeleri uygula"
           }
         }
       }
@@ -9370,6 +9507,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "İki uygulama"
+          }
+        }
+      }
+    },
+    "Both shots will appear together on the same background. Videos are trimmed to fit the gap." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Beide Aufnahmen erscheinen zusammen auf demselben Hintergrund. Videos werden auf die Länge der Lücke gekürzt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Her iki görüntü de aynı arka planda birlikte görünür. Videolar boşluğa sığacak şekilde kısaltılır."
           }
         }
       }
@@ -10892,19 +11046,42 @@
         }
       }
     },
+    "Chat is unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chat nicht verfügbar"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sohbet kullanılamıyor"
+          }
+        }
+      }
+    },
     "Chat receives your message, year and a draft reference. Photos stay on this iPhone." : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der Chat erhält deine Nachricht, das Jahr und eine Entwurfsreferenz. Fotos bleiben auf diesem iPhone."
+            "state" : "needs_review",
+            "value" : "Im Chat werden deine Nachricht, das Jahr und ein Verweis auf deinen Entwurf verwendet."
           }
         },
         "tr" : {
           "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sohbette mesajın, yıl ve taslak kimliğin kullanılır."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
             "state" : "translated",
-            "value" : "Sohbete mesajın, yıl ve taslak referansı gönderilir. Fotoğraflar bu iPhone’da kalır."
+            "value" : "Chat uses your message, the year and a reference to your draft."
           }
         }
       }
@@ -11326,6 +11503,23 @@
         }
       }
     },
+    "Choose" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Seç"
+          }
+        }
+      }
+    },
     "Choose %@" : {
       "localizations" : {
         "de" : {
@@ -11454,6 +11648,23 @@
         }
       }
     },
+    "Choose a different year after clearing your selection." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hebe die Auswahl auf, um das Jahr zu ändern."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yılı değiştirmek için önce seçimini temizle."
+          }
+        }
+      }
+    },
     "Choose a font" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11487,6 +11698,23 @@
         }
       }
     },
+    "Choose a photo or video" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Foto oder Video auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fotoğraf veya video seç"
+          }
+        }
+      }
+    },
     "Choose a reason" : {
       "localizations" : {
         "de" : {
@@ -11515,6 +11743,23 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Ses seç"
+          }
+        }
+      }
+    },
+    "Choose a source" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quelle wählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kaynak seç"
           }
         }
       }
@@ -11685,13 +11930,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Wähle ein anderes Jahr oder erlaube den Zugriff auf weitere Fotos und Videos."
+            "value" : "Für dieses Jahr sind zu wenige Fotos oder Videos verfügbar. Wähle ein anderes Jahr oder gib in den Einstellungen mehr Medien frei."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Başka bir yıl seç veya daha fazla fotoğraf ve videoya erişime izin ver."
+            "value" : "Bu yıl için yeterli fotoğraf veya video yok. Başka bir yıl seç ya da Ayarlar’dan daha fazla öğeye erişim ver."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not enough photos or videos for this year. Try another year or allow access to more items in Settings."
           }
         }
       }
@@ -11963,6 +12214,23 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Yerleştirilecek görselleri seç"
+          }
+        }
+      }
+    },
+    "Choose replacement" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ersatz wählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yerine koyacağın öğeyi seç"
           }
         }
       }
@@ -23278,6 +23546,29 @@
         }
       }
     },
+    "Kria checks public events using the place and date. Your photos stay on this iPhone." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria sucht online nach öffentlichen Veranstaltungen am jeweiligen Ort und Datum. Du kannst das in den Einstellungen ausschalten."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria, yer ve tarihe göre herkese açık etkinlikleri internette arar. Bunu Ayarlar’dan kapatabilirsin."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria looks up public events online by place and date. You can turn this off in Settings."
+          }
+        }
+      }
+    },
     "Kria chooses a few overlays from your video and finds their moments." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -24661,13 +24952,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kria wählt für jeden Monat besondere Momente aus. Du kannst alle Aufnahmen und Titel im Editor ändern."
+            "value" : "Kria wählt für jeden Monat Highlights aus. Clips und Titel kannst du danach bearbeiten."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kria her ayın öne çıkan anlarını seçer. Düzenleyicide her görüntüyü ve başlığı değiştirebilirsin."
+            "value" : "Kria her ayın öne çıkan anlarını seçer. Klipleri ve başlıkları daha sonra düzenleyebilirsin."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria picks highlights for each month. You can edit the clips and titles afterward."
           }
         }
       }
@@ -24981,14 +25278,20 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria wählt die Höhepunkte nur aus deiner Auswahl aus."
+            "state" : "needs_review",
+            "value" : "Kria wählt Highlights nur aus diesen Medien aus."
           }
         },
         "tr" : {
           "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria öne çıkan anları yalnızca bu öğelerden seçer."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
             "state" : "translated",
-            "value" : "Kria yalnızca seçtiklerin arasından en iyi anları belirler."
+            "value" : "Kria will choose highlights from these items only."
           }
         }
       }
@@ -26972,6 +27275,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Yeni sürüm yapılıyor"
+          }
+        }
+      }
+    },
+    "Making preview…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vorschau wird erstellt …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Önizleme hazırlanıyor…"
           }
         }
       }
@@ -30152,13 +30471,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Nur die von dir freigegebenen Fotos und Videos werden verwendet."
+            "value" : "Kria sieht nur die Fotos und Videos, die du freigegeben hast."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Yalnızca izin verdiğin fotoğraf ve videolar dahil edilir."
+            "value" : "Kria yalnızca erişim verdiğin fotoğraf ve videoları görebilir."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria can only see the photos and videos you’ve allowed."
           }
         }
       }
@@ -31157,6 +31482,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Orijinal %lld"
+          }
+        }
+      }
+    },
+    "Original and preview" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Original und Vorschau"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Orijinal ve önizleme"
           }
         }
       }
@@ -32559,6 +32900,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fotoğraflarda seçilecek aralık yok."
+          }
+        }
+      }
+    },
+    "Photos or Files" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fotos oder Dateien"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fotoğraflar veya Dosyalar"
           }
         }
       }
@@ -34903,6 +35261,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önizleme. Şarkıda henüz klip yok"
+          }
+        }
+      }
+    },
+    "Preview: %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vorschau: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Önizleme: %@"
           }
         }
       }
@@ -37584,6 +37958,23 @@
         }
       }
     },
+    "Replace shot" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aufnahme ersetzen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görüntüyü değiştir"
+          }
+        }
+      }
+    },
     "Replace take" : {
       "localizations" : {
         "de" : {
@@ -38165,6 +38556,23 @@
         }
       }
     },
+    "Retry chat" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chat erneut öffnen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sohbeti tekrar aç"
+          }
+        }
+      }
+    },
     "Retry cleanup" : {
       "localizations" : {
         "de" : {
@@ -38530,6 +38938,23 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "1 görseli incele"
+          }
+        }
+      }
+    },
+    "Review changes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Änderungen prüfen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Değişiklikleri incele"
           }
         }
       }
@@ -39490,14 +39915,20 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unter Jahresrückblick gespeichert."
+            "state" : "needs_review",
+            "value" : "Rückblick auf diesem iPhone gesichert."
           }
         },
         "tr" : {
           "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Özet bu iPhone’a kaydedildi."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
             "state" : "translated",
-            "value" : "Yıl özetine kaydedildi."
+            "value" : "Recap saved on this iPhone."
           }
         }
       }
@@ -40331,6 +40762,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Klibi seç"
+          }
+        }
+      }
+    },
+    "Select current shot" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aktuelle Aufnahme auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Geçerli görüntüyü seç"
           }
         }
       }
@@ -42467,13 +42915,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Einige Originale sind nicht verfügbar. Lade sie in Fotos herunter und versuche es erneut."
+            "value" : "Kria kann einige Originale nicht lesen. Prüfe den Fotozugriff und lade fehlende Medien. Versuche es dann erneut."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Bazı orijinallere ulaşılamıyor. Fotoğraflar’dan indirip tekrar dene."
+            "value" : "Kria bazı orijinalleri açamıyor. Fotoğraflar erişimini kontrol et, eksik öğeleri indir ve tekrar dene."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria can’t read some originals. Check Photos access and download any missing items, then try again."
           }
         }
       }
@@ -46106,6 +46560,23 @@
         }
       }
     },
+    "That gap is no longer available. Choose another gap in the timeline." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Lücke ist nicht mehr verfügbar. Wähle eine andere Lücke in der Zeitleiste."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu boşluk artık kullanılamıyor. Zaman çizelgesinde başka bir boşluk seç."
+          }
+        }
+      }
+    },
     "That isn’t the clip you speak in. Re-record the clip you speak in." : {
       "localizations" : {
         "de" : {
@@ -46711,6 +47182,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Klip yüklendi ama yüklenirken zaman çizelgesi değişti. Tekrar ekle."
+          }
+        }
+      }
+    },
+    "The clip will fit the gap. Other shots keep their timing." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Clip wird an die Lücke angepasst. Die anderen Aufnahmen behalten ihr Timing."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Klip boşluğa sığacak şekilde kısaltılır. Diğer görüntülerin zamanlaması değişmez."
           }
         }
       }
@@ -48589,6 +49077,23 @@
         }
       }
     },
+    "This deletes the draft and its edits. Originals and videos saved to Photos stay in Photos." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Entwurf und deine Änderungen werden gelöscht. Originale und in Fotos gesicherte Videos bleiben erhalten."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Taslak ve düzenlemelerin silinir. Orijinaller ve Fotoğraflar’a kaydettiğin videolar silinmez."
+          }
+        }
+      }
+    },
     "This direction is out of date. Refresh it before creating the video." : {
       "localizations" : {
         "de" : {
@@ -49522,14 +50027,20 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aus den gespeicherten Aufnahmen und Titeln entsteht ein neuer Schnitt. Manuelle Zeit- und Stiländerungen bleiben im Original."
+            "state" : "needs_review",
+            "value" : "Die Kopie verwendet deine gespeicherten Aufnahmen und Titel. Nur das Original behält deine Änderungen an Timing und Stil."
           }
         },
         "tr" : {
           "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kopyada kayıtlı görüntülerin ve başlıkların kullanılır. Zamanlama ve stil değişikliklerin yalnızca orijinalde kalır."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
             "state" : "translated",
-            "value" : "Kayıtlı çekim ve başlıklarından yeni bir kurgu oluşturulur. Elle yaptığın zamanlama ve stil değişiklikleri orijinalde kalır."
+            "value" : "The copy uses your saved shots and titles. Only the original keeps your timing and style changes."
           }
         }
       }
@@ -54175,6 +54686,23 @@
         }
       }
     },
+    "Use selection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Auswahl übernehmen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Seçimi kullan"
+          }
+        }
+      }
+    },
     "Use steady scrolling" : {
       "localizations" : {
         "de" : {
@@ -54676,13 +55204,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Verwendet Fotos und Videos auf diesem iPhone. Entwürfe bleiben auf diesem Gerät."
+            "value" : "Kria nutzt verfügbare Fotos und Videos auf diesem iPhone. Deine Medien und Entwürfe bleiben hier."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Bu iPhone’da bulunan fotoğraf ve videolar kullanılır. Taslaklar bu cihazda kalır."
+            "value" : "Kria bu iPhone’da bulunan fotoğraf ve videoları kullanır. Medyan ve taslakların burada kalır."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria uses photos and videos available on this iPhone. Your media and drafts stay here."
           }
         }
       }
@@ -55923,6 +56457,29 @@
         }
       }
     },
+    "When you ask for edits, Kria receives title text, styling and clip timings. Photos and videos stay on this iPhone." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Für Änderungen per Chat erhält Kria deine Titel, Textstile, Medienarten und Clipzeiten."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sohbetten düzenleme istediğinde Kria başlıkları, yazı stillerini, medya türlerini ve klip zamanlarını alır."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For chat edits, Kria receives your titles, text styles, media types and clip timings."
+          }
+        }
+      }
+    },
     "Where in the song did you film?" : {
       "localizations" : {
         "de" : {
@@ -56762,6 +57319,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bunu kapatabilirsin. Kria devam eder ve hazır olunca sohbetini açar."
+          }
+        }
+      }
+    },
+    "You can keep editing on this iPhone. Retrying saves your changes before opening chat." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Du kannst auf diesem iPhone weiter bearbeiten. Beim erneuten Versuch werden deine Änderungen vor dem Öffnen des Chats gesichert."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu iPhone’da düzenlemeye devam edebilirsin. Tekrar denediğinde sohbet açılmadan önce değişikliklerin kaydedilir."
           }
         }
       }
@@ -58873,6 +59447,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Metnin kayıtlı kalır."
+          }
+        }
+      }
+    },
+    "Your selection plays in the side window. The filmstrip keeps its timing." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Auswahl erscheint im Seitenfenster. Das Timing des Filmstreifens bleibt gleich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Seçimin yan pencerede görünür. Film şeridinin zamanlaması değişmez."
           }
         }
       }

@@ -168,7 +168,7 @@ async def _plan(
     monkeypatch.setattr(settings, "clip_intents_enabled", False)
 
     async def no_gate(*_a, **_k):  # the song-order gate reads the DB; it is not under test
-        return SimpleNamespace(plan=None, strategy=None, resolved_takes=None)
+        return planner._SongGateResult()
 
     monkeypatch.setattr(planner, "_song_order_gate", no_gate)
     for name, value in flags.items():

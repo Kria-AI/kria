@@ -471,6 +471,7 @@ def test_the_creator_prompt_with_the_brief_on_changes_only_while_inserts_are_ope
         chosen_videos_taught,
         photo_placement_taught,
         speaker_full_opening_taught,
+        voice_kept_taught,
     )
 
     _open(monkeypatch, insert=False)
@@ -488,6 +489,7 @@ def test_the_creator_prompt_with_the_brief_on_changes_only_while_inserts_are_ope
             speaker_full_opening_taught(manifest),
             chosen,
             photo_placement_open=photo_placement_taught(manifest),
+            voice_kept_open=voice_kept_taught(manifest),
         )
 
     base = section(False)

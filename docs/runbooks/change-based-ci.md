@@ -104,11 +104,21 @@ avoid dependency installation, PostgreSQL/Redis services, five web workers and
 macOS runners. Superseded PR and portable main CI runs are cancelled; a running main iOS
 release lane is never cancelled. Nightly/manual regressions have separate concurrency groups.
 
-API tests run as six shards over the complete non-quality test-file set
-(KRI-1544); every shard feeds the same stable `test-api` gate, so sharding
-changes wall-clock scheduling without reducing coverage. The count lives in
-`scripts/ci/api-tests.py` (`SHARD_COUNT`) and the workflow matrix must list
-exactly those shards.
+Full API runs use six shards over the complete non-quality suite. The selector
+emits the matrix for the required `test-api` gate. Main, nightly, manual,
+backend code, shared fixtures, unknown inputs and journey gaps keep full runs.
+Set the repository variable `CI_API_SELECTION=full` to restore full runs on every
+PR that selects the API.
+
+For PRs confined to API test modules, run changed modules and their transitive
+readers. A shared helper reading a changed module restores full coverage. For
+Swift edits under Features, Core, DesignSystem, KriaTests or KriaUITests, run API
+tests reading native paths and the incident suite. Review Markdown may accompany
+either change. Mixed Swift and Python edits, generated clients, engine changes
+and shared fixture changes retain full coverage. Mac selection is unchanged.
+Both paths include replay evals and every selected journey's API files. The selector budgets 480 measured test seconds per
+runner (120 seconds per worker at four workers), capped at six runners. Queue
+time, provisioning, uneven files and new tests can move wall time above budget.
 
 Files are packed by measured time, longest first into the lightest shard, from
 `scripts/ci/api-test-timings.json` (files of 5 s and more; any other file weighs
@@ -749,9 +759,8 @@ the PR head, row by row:
 
 `.env.example` (in 116 runs) selects the API suite, whose tests read it.
 
-Narrowing which journeys run drops only a test's second execution: every
-journey API test file is also in the API shard set, which every PR that selects
-`api` runs in full (`test_every_journey_api_test_also_runs_in_the_api_shards`).
+Every selected journey's API tests also run in the API shards
+(`test_every_journey_api_test_also_runs_in_the_api_shards`).
 What `journey-offline` adds for a selected journey is its fixture generation
 and evidence steps.
 
@@ -989,6 +998,27 @@ in the last 7 nightlies (19 new `ChatSafetyNetTests` cases, since every shard 1
 in the window was cancelled or failed; 24 UI tests in shards that were cancelled
 or stopped early), and 3 last failed. Until the nightly is green again, a
 moved test's last proof can be days old; the report names each one.
+
+## When PR checks get slow
+
+The goal is that 9 in 10 pull request runs finish their required checks within
+20 minutes, waiting for a machine included. Once a day
+`.github/workflows/pr-check-time.yml` runs `scripts/ci/pr-check-time.py` over the
+newest 100 finished PR runs of the last 7 days. While the goal is missed, one
+GitHub issue labelled `slow-pr-checks` stays open and its text is rewritten in
+place, without a comment per day. When the goal is met it is closed. It never
+blocks a PR.
+
+The issue names the job the slow runs finished on. If its wait for a machine is
+the larger number, the queue is the problem; otherwise the job itself is. Use
+`ci-baseline.py --phases 150` for the steps inside it.
+
+`LIMIT` and `MAC_LIMIT` in the script are the limits without and with the iPhone
+job. To see the report without changing anything:
+
+```sh
+python3 scripts/ci/pr-check-time.py --dry-run
+```
 
 ## Verification and rollback
 

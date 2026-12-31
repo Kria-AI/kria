@@ -124,7 +124,14 @@ from app.routes.plan_items import (
 from app.schemas.creation_formats import CREATION_FORMATS
 from app.schemas.edit_proposal import SNAPSHOT_FALLBACK_TITLE, EditProposal, parse_edit_proposal
 from app.schemas.slide_post import parse_slide_post, sticker_asset_ids
-from app.services import cutaways, intro_ideas, transition_ideas, visual_asks, visual_ideas
+from app.services import (
+    cutaways,
+    intro_ideas,
+    transition_ideas,
+    visual_asks,
+    visual_ideas,
+    visual_previews,
+)
 from app.services.creation_thread_titles import (
     matches_conversation_revision,
     prepare_message_title,
@@ -507,6 +514,7 @@ class CreationCapabilitiesOut(BaseModel):
     # CA-5: a research preview may carry `selection_id` and per-fact `fact_id`, and the app may
     # send `research_selection` on a turn. Only builds at `research_selection_min_client_protocol`
     # get the ids. False = KRIA_RESEARCH_SELECTION_ENABLED is off or the kill switch (999) is on.
+    recap_editor: bool = False
     recap_chat: bool = False
     research_selections: bool = False
     overlay_sets: bool = False
@@ -519,6 +527,8 @@ class CreationCapabilitiesOut(BaseModel):
     cutaways_unavailable: str | None = None
     # The app may show Kria's own ideas for the pictures (`/plan-items/{id}/visual-ideas`).
     visual_ideas: bool = False
+    # The app may ask for the picture of a change (`/plan-items/{id}/visual-previews/{id}`).
+    visual_previews: bool = False
     # KRI-443: plan_block events follow Create and cancel-render is available.
     live_plan_review_enabled: bool = False
     # KRI-439: 2 = structured payloads, GET /plan, scoped turns and undo; 1 = the feed only.
@@ -3898,6 +3908,7 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop(intro_ideas.STATE_KEY, None)
     public_state.pop(visual_asks.STATE_KEY, None)
     public_state.pop(visual_ideas.STATE_KEY, None)
+    public_state.pop(visual_previews.STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -4706,6 +4717,12 @@ async def capabilities(
             settings.kria_clip_order_ledger_enabled
             and settings.clip_order_card_min_client_protocol < 999
         ),
+        "recap_editor": bool(
+            settings.kria_recap_chat_enabled
+            and native_client
+            and settings.kria_runtime_v2_enabled
+            and settings.kria_runtime_v2_phone_for(user.id)
+        ),
         "recap_chat": bool(
             settings.kria_recap_chat_enabled
             and native_client
@@ -4723,6 +4740,9 @@ async def capabilities(
         "cutaways": clips_missing is None,
         "cutaways_unavailable": clips_missing,
         "visual_ideas": bool(native_client) and visual_asks.available(user.id),
+        "visual_previews": bool(native_client)
+        and visual_asks.available(user.id)
+        and visual_previews.enabled(),
         "live_plan_review_enabled": bool(settings.live_plan_review_enabled),
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),
@@ -5030,6 +5050,7 @@ async def list_threads(
                         intro_ideas.STATE_KEY,
                         visual_asks.STATE_KEY,
                         visual_ideas.STATE_KEY,
+                        visual_previews.STATE_KEY,
                     }
                 },
                 content_plan_id=str(row.content_plan_id) if row.content_plan_id else None,

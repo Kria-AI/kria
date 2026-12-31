@@ -790,7 +790,7 @@ final class CreationChatFixture: @unchecked Sendable {
             var formatRows: [(String, String, Int)] = [("montage", "montage", montageMaxClips), ("narrated", "narrated_planned", 10), ("talking_to_camera", "subtitled", talkingMaxClips), ("slides", "slides", 20)]
             if offersLipsync { formatRows.append(("lipsync", "montage", 10)) }
             var capabilities: [String: Any] = ["formats": formatRows.map { ["id": $0.0, "edit_format": $0.1, "max_clips": $0.2] as [String: Any] }, "runtime_versions": runtime == 2 ? [1, 2] : [1], "visuals_enabled": true]
-            if ProcessInfo.processInfo.environment["KRIA_RECAP_CHAT_REPLAY"] == "1" { capabilities["recap_chat"] = true }
+            if ProcessInfo.processInfo.environment["KRIA_RECAP_CHAT_REPLAY"] == "1" { capabilities["recap_chat"] = true; capabilities["recap_editor"] = true }
             if offersLipsync { capabilities["media"] = ["song": ["max": 1, "max_file_bytes": 52_428_800, "content_types": ["audio/mpeg", "audio/mp4"]]] }
             if ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_BLOCKS"] == "1" { capabilities["live_plan_review_enabled"] = true }
             if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1" { capabilities["media_library"] = true }
@@ -798,7 +798,7 @@ final class CreationChatFixture: @unchecked Sendable {
             if ProcessInfo.processInfo.arguments.contains("-camera-roll-surface-fixture") { capabilities["media_collections"] = true }
             // `KRIA_SUGGESTION_CHIPS=1` (KRI-756): the server offers footage-aware suggestion chips. Unset = an old server.
             if ProcessInfo.processInfo.environment["KRIA_SUGGESTION_CHIPS"] == "1" { capabilities["suggestion_chips"] = true }
-            if VisualIdeasUITestFixture.isInChat { capabilities["visual_ideas"] = true }
+            if VisualIdeasUITestFixture.isInChat { (capabilities["visual_ideas"], capabilities["visual_previews"]) = (true, true) }
             if steerSwitchOn { capabilities["steer_now"] = true }
             // KRI-1676: held send. On for the upload bench (its A7 gate) and `KRIA_CHAT_HELD_SEND=1`; `0` turns it off.
             let heldSend = ProcessInfo.processInfo.environment["KRIA_CHAT_HELD_SEND"]
@@ -1071,6 +1071,13 @@ final class CreationChatFixture: @unchecked Sendable {
         if parts.count == 3, parts[0] == "plan-items", parts[2] == "visual-asks" {
             let ask = threads[parts[1]]?["visual_ask_fixture"] as? [String: Any]
             return response(["asks": ask.map { [VisualAskUITestFixture.view($0)] } ?? []])
+        }
+        if parts.count == 4, parts[0] == "plan-items", parts[2] == "visual-previews" {
+            var counts = threads[parts[1]]?["visual_preview_reads"] as? [String: Int] ?? [:]
+            let reads = counts[parts[3], default: 0]
+            counts[parts[3]] = reads + 1
+            threads[parts[1]]?["visual_preview_reads"] = counts
+            return response(VisualIdeasUITestFixture.preview(reads: reads))
         }
         if parts.count >= 3, parts[0] == "plan-items", parts[2] == "visual-ideas", var thread = threads[parts[1]] {
             let reply = VisualIdeasUITestFixture.respond(path: Array(parts.dropFirst(3)), body: body, thread: &thread)
@@ -1620,11 +1627,22 @@ final class CreationChatFixture: @unchecked Sendable {
         } else if parts.last == "messages" || parts.last == "turns" {
             let turnID = body["client_event_id"] as? String ?? id
             if parts.last == "turns", ProcessInfo.processInfo.environment["KRIA_RECAP_CHAT_REPLAY"] == "1",
-               let context = body["recap"] as? [String:Any], Set(context.keys).isSubset(of: ["year", "draft", "revision"]),
-               let text = body["message"] as? String,
-               text == (context["draft"] == nil ? "Make a recap with the video between two photos." : "Put the video between two photos.") {
+               var context = body["recap"] as? [String:Any],
+               Set(context.keys).isSubset(of: ["year", "draft", "revision", "timeline"]),
+               let text = body["message"] as? String {
+                let timeline = context.removeValue(forKey: "timeline") as? [String:Any]
+                var plan: [String:Any] = ["context":context,"middle":true,"changes":[]]
+                if text == "Add Summer at the start.", let timeline, let titles = timeline["titles"] as? [[String:Any]] {
+                    var bars = titles.enumerated().map { index, row -> [String:Any] in
+                        ["id":"t\(index)", "text":row["text"] ?? "", "start_s":row["start"] ?? 0, "end_s":row["end"] ?? 1]
+                    }
+                    bars.append(["id":"added", "text":"Summer", "start_s":0, "end_s":0.5])
+                    plan["middle"] = false
+                    plan["edit"] = ["titles":bars]
+                } else if text != (context["draft"] == nil ? "Make a recap with the video between two photos." : "Put the video between two photos.") {
+                    return response([:], status: 422)
+                }
                 append("user_message", role:"user", text:text, payload:["recap":context,"turn_id":turnID],clientEventID:turnID)
-                let plan: [String:Any] = ["context":context,"middle":true,"changes":[]]
                 append("assistant_response",text:"Review the plan on your iPhone.",payload:["turn_id":turnID,
                     "turn_value":"review","recap_plan":plan,"schema_version":2])
                 thread["events"] = events; thread["revision"] = revision; threads[id] = thread
