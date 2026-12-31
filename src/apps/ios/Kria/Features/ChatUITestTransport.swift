@@ -798,6 +798,7 @@ final class CreationChatFixture: @unchecked Sendable {
             if ProcessInfo.processInfo.arguments.contains("-camera-roll-surface-fixture") { capabilities["media_collections"] = true }
             // `KRIA_SUGGESTION_CHIPS=1` (KRI-756): the server offers footage-aware suggestion chips. Unset = an old server.
             if ProcessInfo.processInfo.environment["KRIA_SUGGESTION_CHIPS"] == "1" { capabilities["suggestion_chips"] = true }
+            if VisualIdeasUITestFixture.isInChat { capabilities["visual_ideas"] = true }
             if steerSwitchOn { capabilities["steer_now"] = true }
             // KRI-1676: held send. On for the upload bench (its A7 gate) and `KRIA_CHAT_HELD_SEND=1`; `0` turns it off.
             let heldSend = ProcessInfo.processInfo.environment["KRIA_CHAT_HELD_SEND"]
@@ -1066,6 +1067,15 @@ final class CreationChatFixture: @unchecked Sendable {
                 return response(["overlays": [row], "unplaced": [:] as [String: String], "message": "",
                     "document_fingerprint": body["document_fingerprint"] ?? "", "base_generation": body["base_generation"] ?? ""])
             }
+        }
+        if parts.count == 3, parts[0] == "plan-items", parts[2] == "visual-asks" {
+            let ask = threads[parts[1]]?["visual_ask_fixture"] as? [String: Any]
+            return response(["asks": ask.map { [VisualAskUITestFixture.view($0)] } ?? []])
+        }
+        if parts.count >= 3, parts[0] == "plan-items", parts[2] == "visual-ideas", var thread = threads[parts[1]] {
+            let reply = VisualIdeasUITestFixture.respond(path: Array(parts.dropFirst(3)), body: body, thread: &thread)
+            threads[parts[1]] = thread
+            return response(reply.1, status: reply.0)
         }
         if parts.count >= 4, parts[0] == "plan-items", parts[2] == "visual-asks", var ask = threads[parts[1]]?["visual_ask_fixture"] as? [String: Any] {
             let reply = VisualAskUITestFixture.respond(method: request.httpMethod ?? "GET", path: Array(parts.dropFirst(3)), body: body,
@@ -2452,6 +2462,11 @@ final class CreationChatFixture: @unchecked Sendable {
         if let ideas = SceneSetUITestFixture.openIfVideoReady(thread: &thread) { append("scene_set", payload: ideas) }
         if let placed = SceneSetUITestFixture.settleIfVideoReady(thread: &thread) { append("scene_set", payload: placed) }
         if let offer = CutawayUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(CutawayUITestFixture.eventType, payload: offer) }
+        if VisualIdeasUITestFixture.isInChat, (thread["job"] as? [String: Any])?["status"] as? String == "ready",
+           !events.contains(where: { $0["event_type"] as? String == "assistant_review" }) {
+            // As the server says a video is finished (`kria_runtime.py`); Kria's ideas follow this event.
+            append("assistant_review", text: "Your cut is ready to review.", payload: ["turn_id": id, "render_generation_id": "gen-1"])
+        }
         if let offer = VisualAskUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(VisualOffer.eventType, payload: offer) }
         thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
         if reviewEnabled, parts.count == 3, parts[2] == "plan" {

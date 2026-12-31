@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.19.0] - 2026-12-31
+
+### Changed
+- feat(visuals): AI visuals screens with suggestions, versions and "Not for me" (KRI-1830) (#3001) <!-- release-pr: 3001 -->
+
+## [0.93.18.0] - 2026-12-31
+
+### Fixed
+- fix(kria): a clip the creator asked to leave out no longer holds the plan (KRI-1977) (#3000) <!-- release-pr: 3000 -->
+
+## [0.93.17.0] - 2026-12-31
+
+### Fixed
+- fix(phone): text on its own box takes a colour that reads on the box (KRI-1968) (#3002) <!-- release-pr: 3002 -->
+
 ## [0.93.16.0] - 2026-12-31
 
 ### Fixed

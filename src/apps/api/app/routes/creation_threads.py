@@ -517,6 +517,8 @@ class CreationCapabilitiesOut(BaseModel):
     cutaways: bool = False
     # KRI-1834: why not, when `cutaways` is false (`effect_routing.UnavailableReason`); else null.
     cutaways_unavailable: str | None = None
+    # The app may show Kria's own ideas for the pictures (`/plan-items/{id}/visual-ideas`).
+    visual_ideas: bool = False
     # KRI-443: plan_block events follow Create and cancel-render is available.
     live_plan_review_enabled: bool = False
     # KRI-439: 2 = structured payloads, GET /plan, scoped turns and undo; 1 = the feed only.
@@ -4720,6 +4722,7 @@ async def capabilities(
         and scene_alpha_client_supported(),
         "cutaways": clips_missing is None,
         "cutaways_unavailable": clips_missing,
+        "visual_ideas": bool(native_client) and visual_asks.available(user.id),
         "live_plan_review_enabled": bool(settings.live_plan_review_enabled),
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),

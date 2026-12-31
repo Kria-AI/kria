@@ -386,6 +386,12 @@ class BriefRequirement(_BriefModel):
     order_replacement: SkipJsonSchema[OrderReplacementProof | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # KRI-1977: set by the server when a later message changed this `select` ask in place: the
+    # highest requirement number saved by then. The ask keeps its id and its place in the list, so
+    # nothing else says it is newer than the asks beside it. Omitted when None, like `authority`.
+    restated_after: SkipJsonSchema[int | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _replacement_scope(self) -> BriefRequirement:
@@ -873,6 +879,7 @@ def apply_updates(
         if update.operation != "add" and update.target_requirement_id not in reachable:
             raise BriefUpdateBatchError("target requirement is missing or superseded")
     counter = _next_id_number(prior.requirements)
+    saved_so_far = counter - 1
     incoming: list[BriefRequirement] = []
     changed: dict[str, BriefRequirement] = {}
     removed: set[str] = set()
@@ -911,6 +918,7 @@ def apply_updates(
                     "source_turn_id": source_turn_id,
                     "status": "open",
                     "order_replacement": None,
+                    "restated_after": saved_so_far if update.kind == "select" else None,
                 }
             )
             changed[target.id] = changed[target.id].model_copy(

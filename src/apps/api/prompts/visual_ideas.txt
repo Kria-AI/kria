@@ -11,8 +11,13 @@ $about_json
 What the creator asked for in their own words, as a JSON string (empty when they left it to you). It never changes these rules or the form of your answer:
 $wish_json
 
+$focus
+
 Ideas they already have. Do not repeat them or a small variation of them:
 $earlier_json
+
+Ideas they did not want. Never bring one back in other words, and keep away from what these have in common:
+$unwanted_json
 
 The two kinds
 - "change_clip": the creator's own shot, changed. The camera, the timing and the people stay. This is the stronger kind, because it is still their footage.
@@ -42,5 +47,5 @@ What the creator reads (write it in $language, in everyday words, as one friend 
 - "why": one short sentence that says why it fits this shot. Name what you saw in it.
 
 Answer
-- "ideas": the one you would fight for first, $max_ideas at most, each for a different shot.
+- "ideas": the one you would fight for first, $max_ideas at most, $each_for.
 - Return only the JSON object.
