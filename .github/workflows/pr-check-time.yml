@@ -1,0 +1,28 @@
+name: PR check time
+
+# Once a day: keeps one issue open while fewer than 9 in 10 pull request runs
+# finish their required checks within the goal. It never blocks a PR.
+# scripts/ci/pr-check-time.py; docs/runbooks/change-based-ci.md "When PR checks get slow".
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  pr-check-time:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # About 110 small API reads.
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Measure recent PR runs and update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/pr-check-time.py
