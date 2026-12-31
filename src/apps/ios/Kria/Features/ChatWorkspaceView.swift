@@ -1762,6 +1762,14 @@ private struct CreationWorkspaceView: View {
         return (rows[..<start], rows[start...])
     }
 
+    /// How many rows the chat has to show, for the watch over a white one. A chat with a recap attached does not draw its
+    /// live stage card (`timelineRow`), and in a new one that card is the only row: it is empty, not white.
+    private func rowsToShow(_ rows: (history: ArraySlice<ChatTimelineRow>, latest: ArraySlice<ChatTimelineRow>)) -> Int {
+        let all = rows.history + rows.latest
+        guard recapContext != nil else { return all.count }
+        return all.filter { if case .stage(nil) = $0.entry.content { false } else { true } }.count
+    }
+
     /// `echoes` walks the whole timeline: read it once per redraw, not once per row.
     @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>, echoes: Set<String>) -> some View {
         // A row gets here only by leaving the newest rows, so a sent message never rises out of the composer again.
@@ -1781,12 +1789,12 @@ private struct CreationWorkspaceView: View {
     @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, echoes: Set<String>, entersWithMotion: Bool) -> some View {
         if row.isFile {
             if isAudioFileRow(row) {
-                audioFileRow(row)
+                audioFileRow(row).chatRowPlace(row.id)
             } else if isFootageStripLead(row) {
-                mediaStrip(startingAt: row)
+                mediaStrip(startingAt: row).chatRowPlace(row.id)
             }
         } else if case .message(let message) = row.entry.content {
-            messageBlock(message, rowID: row.entry.id, thoughts: row.entry.thoughts, echoes: echoes, entersWithMotion: entersWithMotion)
+            messageBlock(message, rowID: row.entry.id, in: row.id, thoughts: row.entry.thoughts, echoes: echoes, entersWithMotion: entersWithMotion)
         } else {
             timelineRow(row.entry, echoes: echoes)
         }
@@ -1923,10 +1931,12 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    @ViewBuilder private func messageBlock(_ message: ChatTranscriptMessage, rowID: String, thoughts: [KriaThoughtSummary] = [],
+    /// `row` is the timeline row it is drawn in.
+    @ViewBuilder private func messageBlock(_ message: ChatTranscriptMessage, rowID: String, in row: String, thoughts: [KriaThoughtSummary] = [],
                                            echoes: Set<String>, entersWithMotion: Bool = false) -> some View {
         if !echoes.contains(message.id) {
             ChatBubbleContent { messageRow(message) }
+                .chatRowPlace(row)
                 .id(rowID)
                 .transition(entersWithMotion ? Self.rowTransition(for: message, reduceMotion: reduceMotion) : .identity)
         }
@@ -1942,7 +1952,7 @@ private struct CreationWorkspaceView: View {
             SavedTextPreferenceUndo(operationID: operationID, api: model.api)
         }
         if !thoughts.isEmpty {
-            ThoughtSummaryDisclosure(summaries: thoughts).id("thought-\(rowID)")
+            ThoughtSummaryDisclosure(summaries: thoughts, row: row).id("thought-\(rowID)")
         }
     }
 
@@ -2040,16 +2050,18 @@ private struct CreationWorkspaceView: View {
         let _ = Perf.event("chat.rowBuilt")
         switch entry.content {
         case .stage(let message):
-            if let message { messageBlock(message, rowID: message.id, echoes: echoes) }
+            if let message { messageBlock(message, rowID: message.id, in: entry.id, echoes: echoes) }
             if let clipOrderStageStrip {
                 ClipOrderStripCard(clipOrderStageStrip, projectID: project.id)
+                    .chatRowPlace(entry.id, part: "order")
                     .id("clip-order-stage-strip")
             }
-            researchSelectionStageCard
-            if recapContext == nil { stageContent.id("stage-\(entry.id)") }
+            researchSelectionStageCard.chatRowPlace(entry.id, part: "research")
+            if recapContext == nil { stageContent.chatRowPlace(entry.id, part: "stage").id("stage-\(entry.id)") }
         case .pastVideo(let message, let jobID):
-            if let message { messageBlock(message, rowID: message.id, echoes: echoes) }
+            if let message { messageBlock(message, rowID: message.id, in: entry.id, echoes: echoes) }
             PastVideoCard(project: currentProject, isCurrent: jobID.flatMap(UUID.init(uuidString:)).map { $0 == currentProject.activeJobID } ?? false)
+                .chatRowPlace(entry.id, part: "video")
                 .id("past-video-\(entry.id)")
         case .pendingUpload(let recordID):
             KriaMediaRow(name: uploadRecords.first { $0.id == recordID }.map { BackgroundUploadCoordinator.displayFilename($0.filename) }
@@ -2063,19 +2075,19 @@ private struct CreationWorkspaceView: View {
         case .photo(let assetID):
             photoReceipt(entry, assetID: assetID)
         case .overlaySet(let set):
-            overlaySetRow(set).id(entry.id)
+            overlaySetRow(set).chatRowPlace(entry.id).id(entry.id)
         case .sceneSet(let set):
-            sceneSetRow(set).id(entry.id)
+            sceneSetRow(set).chatRowPlace(entry.id).id(entry.id)
         case .cutaway(let offer):
             CutawayRow(offer: offer, clips: cutaways, open: { card in
                 editorSession.clipToOpen = card
                 openEditor()
-            }).id(entry.id)
+            }).chatRowPlace(entry.id).id(entry.id)
         case .visualAsk(let offer):
             VisualAskRow(offer: offer, asks: visualAsks, open: { card in
                 editorSession.clipToOpen = card
                 openEditor()
-            }).id(entry.id)
+            }).chatRowPlace(entry.id).id(entry.id)
         case .message, .media:
             EmptyView() // Drawn directly by the transcript.
         }
@@ -2608,8 +2620,10 @@ private struct CreationWorkspaceView: View {
 
     /// An upload keeps the place it was chosen at, also after a relaunch (KRI-1924). One seen before the transcript,
     /// without a saved place, is placed for good once the transcript is there (`advanceAfterSequence`).
-    private func rememberUploadAnchors(after newest: Int? = nil) {
+    private func rememberUploadAnchors(after newest: Int? = nil, fromEarlierLaunch: Bool = false) {
         let place = newest ?? afterSequence
+        // Nothing says on which side of a waiting message an upload from an earlier launch was chosen.
+        let waiting = fromEarlierLaunch ? nil : pendingMessages.last?.clientEventID
         let unplaced = activeUploadIDs.filter { (uploadAnchors[$0]?.afterSequence ?? -1) < 0 }
         for id in unplaced.sorted(by: { $0.uuidString < $1.uuidString }) {
             if let saved = model.uploads.chatUploadAnchor(id) {
@@ -2617,7 +2631,7 @@ private struct CreationWorkspaceView: View {
                 uploadAnchors[id] = saved
             } else if uploadAnchors[id] == nil || place >= 0 {
                 nextLocalOrder += 1
-                let anchor = ChatPendingUpload(id: id, afterSequence: place, localOrder: nextLocalOrder)
+                let anchor = ChatPendingUpload(id: id, afterSequence: place, localOrder: nextLocalOrder, afterMessage: waiting)
                 uploadAnchors[id] = anchor
                 if place >= 0 { model.uploads.rememberChatUploadAnchor(anchor) }
             }
@@ -2630,7 +2644,7 @@ private struct CreationWorkspaceView: View {
     private func advanceAfterSequence(response: Int? = nil) {
         let isFirst = afterSequence < 0
         afterSequence = ChatTranscriptHistory.nextAfterSequence(current: afterSequence, response: response ?? afterSequence, events: events)
-        if isFirst { rememberUploadAnchors(after: events.last { $0.eventType == "media_added" }?.sequence) }
+        if isFirst { rememberUploadAnchors(after: events.last { $0.eventType == "media_added" }?.sequence, fromEarlierLaunch: true) }
     }
 
     private var showsMontagePhotos: Bool {
@@ -2651,7 +2665,8 @@ private struct CreationWorkspaceView: View {
             guard let assetID = record.visualReservationID, order.contains(record.id.uuidString) || order.contains(assetID),
                   let anchor = uploadAnchors[record.id], anchor.afterSequence >= 0 else { continue }
             model.uploads.rememberMontagePhotoAnchor(
-                MontagePhotoAnchor(rowID: "upload-\(record.id.uuidString)", afterSequence: anchor.afterSequence, localOrder: anchor.localOrder),
+                MontagePhotoAnchor(rowID: "upload-\(record.id.uuidString)", afterSequence: anchor.afterSequence, localOrder: anchor.localOrder,
+                                   afterMessage: anchor.afterMessage),
                 assetID: assetID, projectID: project.id)
         }
     }
@@ -2666,7 +2681,7 @@ private struct CreationWorkspaceView: View {
             guard asset != nil || (photoPoolStale && order.contains(assetID)) else { return nil }
             let recordKey = anchor.rowID.hasPrefix("upload-") ? String(anchor.rowID.dropFirst("upload-".count)) : nil
             return ChatPhotoEntry(assetID: assetID, rowID: anchor.rowID, afterSequence: anchor.afterSequence, localOrder: anchor.localOrder,
-                                  orderKeys: [assetID] + (recordKey.map { [$0] } ?? []) + (asset?.libraryAssetID.map { ["saved-\($0.uuidString)"] } ?? []))
+                                  afterMessage: anchor.afterMessage, orderKeys: [assetID] + (recordKey.map { [$0] } ?? []) + (asset?.libraryAssetID.map { ["saved-\($0.uuidString)"] } ?? []))
         }
         .sorted { ($0.afterSequence, $0.localOrder, $0.rowID) < ($1.afterSequence, $1.localOrder, $1.rowID) }
     }
@@ -3220,7 +3235,7 @@ private struct CreationWorkspaceView: View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
-                                      isCovered: showsResult, rowCount: rows.history.count + rows.latest.count) {
+                                      isCovered: showsResult, rowCount: rowsToShow(rows)) {
             EmptyView()
         } content: {
             conversationHistory(rows.history, echoes: echoes)
@@ -3342,7 +3357,7 @@ private struct CreationWorkspaceView: View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: showsConversation, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
-                                      surface: .editorSheet, rowCount: rows.history.count + rows.latest.count) {
+                                      surface: .editorSheet, rowCount: rowsToShow(rows)) {
             EmptyView()
         } content: {
             conversationHistory(rows.history, echoes: echoes)
@@ -4028,8 +4043,10 @@ private struct CreationWorkspaceView: View {
               !ChatSubmission.isBareCorrectionStub(message) else { return }
         let draftToRestore = keepsDraft ? "" : (submittedMessage == nil ? prompt : message)
         var submission = ChatTurnSubmissionIdentity(message: message, clientEventID: UUID().uuidString, expectedRevision: threadRevision)
+        nextLocalOrder += 1
+        let localOrder = submissionAnchor?.localOrder ?? nextLocalOrder
         var receipt = ChatSendReceipt(message: message, clientEventID: submission.clientEventID,
-            expectedRevision: submission.expectedRevision, afterSequence: afterSequence,
+            expectedRevision: submission.expectedRevision, afterSequence: afterSequence, localOrder: localOrder,
             draft: draftToRestore, runtimeVersion: currentProject.runtimeVersion ?? 1)
         if let songRange { receipt.responseContext = .songRange(songRange.questionID) }
         else if let momentOrder { receipt.responseContext = .momentOrder(momentOrder.questionID) }
@@ -4073,9 +4090,8 @@ private struct CreationWorkspaceView: View {
                 waitingClientEventID = nil
             }
         }
-        nextLocalOrder += 1
         let optimistic = submissionAnchor ?? ChatPendingMessage(content: message, clientEventID: submission.clientEventID,
-            afterSequence: receipt.afterSequence, localOrder: nextLocalOrder, songOrder: songOrder, songRange: songRange,
+            afterSequence: receipt.afterSequence, localOrder: localOrder, songOrder: songOrder, songRange: songRange,
             protectedRegion: protectedRegion, momentOrder: momentOrder)
         submissionAnchor = optimistic
         if !pendingMessages.contains(where: { $0.id == optimistic.id }) {
@@ -4321,9 +4337,8 @@ private struct CreationWorkspaceView: View {
         sendReceipt = held
         pendingTurnSubmission = ChatTurnSubmissionIdentity(message: held.message, clientEventID: held.clientEventID,
                                                            expectedRevision: held.expectedRevision)
-        nextLocalOrder += 1
         let optimistic = ChatPendingMessage(content: held.message, clientEventID: held.clientEventID,
-                                            afterSequence: held.afterSequence, localOrder: nextLocalOrder)
+                                            afterSequence: held.afterSequence, localOrder: held.localOrder ?? nextLocalOrder)
         submissionAnchor = optimistic
         pendingMessages.append(optimistic)
         prompt = ""
@@ -5000,9 +5015,11 @@ private struct CreationWorkspaceView: View {
         sendReceipt = receipt
         pendingTurnSubmission = ChatTurnSubmissionIdentity(message: receipt.message,
             clientEventID: receipt.clientEventID, expectedRevision: receipt.expectedRevision)
-        nextLocalOrder += 1
+        // The place the bubble had: with a new one it lands above or below every clip chosen around it (KRI-1973).
+        let localOrder = receipt.localOrder ?? nextLocalOrder + 1
+        nextLocalOrder = max(nextLocalOrder, localOrder)
         let pending = ChatPendingMessage(content: receipt.message, clientEventID: receipt.clientEventID,
-            afterSequence: receipt.afterSequence, localOrder: nextLocalOrder)
+            afterSequence: receipt.afterSequence, localOrder: localOrder)
         submissionAnchor = pending
         pendingMessages.append(pending)
         if receipt.phase == .accepted, let turnID = receipt.turnID {

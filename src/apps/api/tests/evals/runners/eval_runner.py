@@ -341,6 +341,10 @@ def _build_agent_class_for(agent_name: str) -> type[Agent]:
         from app.agents.visual_ideas import VisualIdeasAgent
 
         return VisualIdeasAgent
+    if agent_name == "nova.compose.visual_check":
+        from app.agents.visual_check import VisualCheckAgent
+
+        return VisualCheckAgent
     if agent_name == "nova.compose.visual_treatment_planner":
         from app.agents.visual_treatment_planner import VisualTreatmentPlannerAgent
 

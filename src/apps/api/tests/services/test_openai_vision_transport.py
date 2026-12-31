@@ -79,7 +79,8 @@ def test_request_carries_inline_frames_and_is_unretried_and_unstored():
     assert call["store"] is False
     assert call["reasoning"] == {"effort": "low"}
     assert call["max_output_tokens"] == 2500
-    assert call["timeout"] == 60.0
+    # The whole wait is for the answer. An address that does not connect costs 5 seconds.
+    assert (call["timeout"].read, call["timeout"].connect) == (60.0, 5.0)
     assert call["text"]["format"] == {
         "type": "json_schema",
         "name": "intent_review",

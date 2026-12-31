@@ -1661,6 +1661,7 @@
     "These words can't go on this scene.": "Bu yazılar bu sahneye konamıyor.",
     "These words need at least {exc_minimum_duration_s:g}s to read. Should I make the video longer, or do you want to shorten the text? Nothing was changed.": "Bu yazıları okumak en az {exc_minimum_duration_s:g} saniye sürüyor. Videoyu uzatayım mı, yoksa metni kısaltmak ister misin? Hiçbir şey değişmedi.",
     "This clip could not be made. You can try again.": "Bu klip yapılamadı. Yeniden deneyebilirsin.",
+    "This clip didn't come out well. You can still use it, or ask for it again in the chat.": "Bu klip iyi çıkmadı. Yine de kullanabilir ya da sohbette yeniden isteyebilirsin.",
     "This clip is gone. Pick the words again.": "Bu klip artık yok. Sözleri yeniden seç.",
     "This clip is too long for a talking-to-camera video on your iPhone. Use a shorter clip (up to {limit_minutes:g} minutes) and try again. No other video was made instead.": "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla {limit_minutes:g} dakikalık bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı.",
     "This clip is too short on the video. Make it longer, then try again.": "Bu klip videoda çok kısa kalıyor. Onu uzatıp yeniden dene.",

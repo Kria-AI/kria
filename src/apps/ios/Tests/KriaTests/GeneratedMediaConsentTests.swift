@@ -1,168 +1,128 @@
 import XCTest
 @testable import Kria
 
-/// KRI-1837: the failure modes of the server-recorded generated-media notice, listed before the gate:
-/// a stale or unknown version, an offline read, a 409 on save, a double tap, a sign-out while the notice is up,
-/// and one account's consent reaching another.
+/// KRI-1837: she agrees to generated clips in onboarding, and the server keeps the record. The failure modes, listed
+/// before the gate was changed to ask nothing itself: something is sent for a creator who has not agreed to the page
+/// that names the providers, a yes to the older page counts for this one, a yes given offline is never recorded, a
+/// stale or unknown server version is granted, two callers save twice, and one account's consent reaches another.
 @MainActor final class GeneratedMediaConsentTests: XCTestCase {
     private let shipped = GeneratedMediaConsentCopy.version
 
-    func testAlreadyAcceptedAnswersTrueWithoutSheetOrSave() async throws {
+    func testAgreeingInOnboardingRecordsTheShippedVersion() async throws {
+        let rig = try Rig()
+        rig.auth.acceptAIConsent()
+        await rig.untilSaved()
+        XCTAssertEqual(rig.server.posts.map(\.version), [shipped])
+        let granted = await rig.auth.requireGeneratedMediaConsent()
+        XCTAssertTrue(granted)
+        XCTAssertEqual(rig.server.posts.count, 1)
+    }
+
+    func testAlreadyRecordedAnswersTrueWithoutASave() async throws {
         let rig = try Rig()
         rig.server.accept(owner: rig.owner("account-a"))
         let granted = await rig.auth.requireGeneratedMediaConsent()
         XCTAssertTrue(granted)
-        XCTAssertEqual(rig.presenter.presents, 0)
         XCTAssertEqual(rig.server.posts.count, 0)
     }
 
-    func testFirstUseShowsTheSheetAndAgreeRecordsTheShippedVersion() async throws {
+    func testWithoutTheOnboardingYesNothingIsRecorded() async throws {
         let rig = try Rig()
-        async let granted = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        await rig.auth.generatedMediaConsent.agree()
-        let result = await granted
-        XCTAssertTrue(result)
-        XCTAssertEqual(rig.server.posts.map(\.version), [shipped])
-        XCTAssertEqual(rig.presenter.dismisses, 1)
-    }
-
-    func testNotNowAnswersFalseSendsNothingAndKeepsTheCreatorSignedIn() async throws {
-        let rig = try Rig()
-        async let granted = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        rig.auth.generatedMediaConsent.notNow()
-        let result = await granted
-        XCTAssertFalse(result)
+        let answer = await rig.auth.generatedMediaConsent.answer()
+        XCTAssertEqual(answer, .declined)
+        XCTAssertEqual(rig.server.posts.count, 0)
         XCTAssertTrue(rig.auth.isSignedIn)
-        XCTAssertEqual(rig.server.posts.count, 0)
     }
 
-    func testOfflineReadFailsClosedWithoutASheet() async throws {
+    func testAYesToTheOlderOnboardingPageDoesNotCount() throws {
+        let rig = try Rig()
+        rig.auth.acceptAIConsent()
+        let key = try XCTUnwrap(rig.defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("kria.ai-consent.version/") })
+        rig.defaults.removeObject(forKey: key)
+        // The page before this one named no company that makes clips.
+        rig.defaults.set(true, forKey: key.replacingOccurrences(of: "current3", with: "current2"))
+        XCTAssertTrue(key.contains("current3"))
+        try rig.signIn("account-a")
+        XCTAssertFalse(rig.auth.hasAIConsent)
+    }
+
+    func testAYesGivenOfflineIsRecordedByTheFirstClip() async throws {
         let rig = try Rig()
         rig.server.readError = URLError(.notConnectedToInternet)
+        rig.auth.acceptAIConsent()
+        let offline = await rig.auth.generatedMediaConsent.answer()
+        XCTAssertEqual(offline, .unavailable)
+        XCTAssertTrue(rig.auth.hasAIConsent)
+        rig.server.readError = nil
         let granted = await rig.auth.requireGeneratedMediaConsent()
-        XCTAssertFalse(granted)
-        XCTAssertEqual(rig.presenter.presents, 0)
+        XCTAssertTrue(granted)
+        XCTAssertEqual(rig.server.posts.count, 1)
     }
 
-    func testServerVersionThisBuildDoesNotShipFailsClosedWithoutASheetOrSave() async throws {
+    func testServerVersionThisBuildDoesNotShipIsNeverGrantedOrSaved() async throws {
         let rig = try Rig()
         rig.server.currentVersion = "2099-01-01"
-        let granted = await rig.auth.requireGeneratedMediaConsent()
-        XCTAssertFalse(granted)
-        XCTAssertEqual(rig.presenter.presents, 0)
+        rig.auth.acceptAIConsent()
+        let answer = await rig.auth.generatedMediaConsent.answer()
+        XCTAssertEqual(answer, .outOfDate)
         XCTAssertEqual(rig.server.posts.count, 0)
     }
 
-    func testAcceptanceOfAnOlderVersionAsksAgain() async throws {
+    func testAnOlderRecordedVersionIsReplacedByTheOnboardingYes() async throws {
         let rig = try Rig()
         rig.server.accept(owner: rig.owner("account-a"), version: "2025-01-01")
-        async let granted = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        XCTAssertEqual(rig.presenter.presents, 1)
-        rig.auth.generatedMediaConsent.notNow()
-        let result = await granted
-        XCTAssertFalse(result)
+        rig.auth.acceptAIConsent()
+        let granted = await rig.auth.requireGeneratedMediaConsent()
+        XCTAssertTrue(granted)
+        XCTAssertEqual(rig.server.posts.map(\.version), [shipped])
     }
 
-    func testSaveConflictShowsOutOfDateAndNeverGrants() async throws {
-        let rig = try Rig()
-        rig.server.postErrors = [APIError.conflict(detail: ConflictDetail("Stale", code: "generated_media_consent_version_mismatch"))]
-        async let granted = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        await rig.auth.generatedMediaConsent.agree()
-        XCTAssertEqual(rig.auth.generatedMediaConsent.notice, .outOfDate)
-        await rig.auth.generatedMediaConsent.agree()
-        XCTAssertEqual(rig.server.posts.count, 1)
-        rig.auth.generatedMediaConsent.notNow()
-        let result = await granted
-        XCTAssertFalse(result)
-    }
-
-    func testFailedSaveKeepsTheSheetAndARetryGrants() async throws {
-        let rig = try Rig()
-        rig.server.postErrors = [URLError(.timedOut)]
-        async let granted = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        await rig.auth.generatedMediaConsent.agree()
-        XCTAssertEqual(rig.auth.generatedMediaConsent.notice, .couldNotSave)
-        XCTAssertFalse(rig.auth.generatedMediaConsent.isSaving)
-        await rig.auth.generatedMediaConsent.agree()
-        let result = await granted
-        XCTAssertTrue(result)
-        XCTAssertEqual(rig.server.posts.count, 2)
-    }
-
-    func testSaveReplyThatIsNotAcceptedDoesNotGrant() async throws {
+    func testAFailedRefusedOrUnrecordedSaveNeverGrants() async throws {
+        let failures: [(Error, GeneratedMediaConsentAnswer)] = [
+            (URLError(.timedOut), .unavailable),
+            (APIError.conflict(detail: ConflictDetail("Stale", code: "generated_media_consent_version_mismatch")), .outOfDate),
+        ]
+        for (error, expected) in failures {
+            let rig = try Rig()
+            rig.server.postErrors = [error]
+            rig.auth.acceptAIConsent()
+            let answer = await rig.auth.generatedMediaConsent.answer()
+            XCTAssertEqual(answer, expected)
+        }
         let rig = try Rig()
         rig.server.recordsAcceptance = false
-        async let granted = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        await rig.auth.generatedMediaConsent.agree()
-        XCTAssertEqual(rig.auth.generatedMediaConsent.notice, .couldNotSave)
-        rig.auth.generatedMediaConsent.notNow()
-        let result = await granted
-        XCTAssertFalse(result)
+        rig.auth.acceptAIConsent()
+        let answer = await rig.auth.generatedMediaConsent.answer()
+        XCTAssertEqual(answer, .unavailable)
     }
 
-    func testDoubleAgreeWhileSavingSendsOneSave() async throws {
+    func testCallersAtOnceShareOneReadAndOneSave() async throws {
         let rig = try Rig()
         rig.server.holdsPosts = true
-        async let granted = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        let first = Task { await rig.auth.generatedMediaConsent.agree() }
-        await rig.untilSaving()
-        await rig.auth.generatedMediaConsent.agree()
+        rig.auth.acceptAIConsent()
+        await rig.untilSaved()
+        async let first = rig.auth.requireGeneratedMediaConsent()
+        async let second = rig.auth.requireGeneratedMediaConsent()
+        await Task.yield()
+        rig.server.holdsPosts = false
         rig.server.releasePost()
-        await first.value
-        let result = await granted
-        XCTAssertTrue(result)
+        let results = await [first, second]
+        XCTAssertEqual(results, [true, true])
         XCTAssertEqual(rig.server.posts.count, 1)
     }
 
-    func testConcurrentCallersShareOneReadAndOneSheet() async throws {
-        let rig = try Rig()
-        async let first = rig.auth.requireGeneratedMediaConsent()
-        async let second = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        await rig.auth.generatedMediaConsent.agree()
-        let results = await [first, second]
-        XCTAssertEqual(results, [true, true])
-        XCTAssertEqual(rig.presenter.presents, 1)
-        XCTAssertEqual(rig.server.reads, 1)
-    }
-
-    func testSignOutWhileTheSheetIsUpAnswersFalseAndALateSaveIsIgnored() async throws {
+    func testSignOutDuringASaveAnswersFalse() async throws {
         let rig = try Rig()
         rig.server.holdsPosts = true
-        async let granted = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        let saving = Task { await rig.auth.generatedMediaConsent.agree() }
-        await rig.untilSaving()
+        rig.auth.acceptAIConsent()
+        await rig.untilSaved()
+        // Joins the save that is under way.
+        let waiting = Task { await rig.auth.requireGeneratedMediaConsent() }
+        await Task.yield()
         rig.auth.signOut()
-        let result = await granted
-        XCTAssertFalse(result)
-        XCTAssertEqual(rig.presenter.dismisses, 1)
         rig.server.releasePost()
-        await saving.value
-        XCTAssertFalse(rig.auth.generatedMediaConsent.isSaving)
-        XCTAssertEqual(rig.presenter.dismisses, 1)
-    }
-
-    func testSheetClosedByTheSystemAnswersFalseAndTheNextCallAsksAgain() async throws {
-        let rig = try Rig()
-        async let first = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        rig.presenter.closedFromOutside(rig.auth.generatedMediaConsent)
-        let firstResult = await first
-        XCTAssertFalse(firstResult)
-        async let second = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked(count: 2)
-        await rig.auth.generatedMediaConsent.agree()
-        let secondResult = await second
-        XCTAssertTrue(secondResult)
-        XCTAssertEqual(rig.server.reads, 2)
+        let granted = await waiting.value
+        XCTAssertFalse(granted)
     }
 
     func testSignedOutCallerAnswersFalseWithoutTouchingTheNetwork() async throws {
@@ -173,53 +133,31 @@ import XCTest
         XCTAssertEqual(rig.server.reads, 0)
     }
 
-    func testAccountSwitchNeverReusesAnotherAccountsConsent() async throws {
-        let rig = try Rig()
-        rig.server.accept(owner: rig.owner("account-a"))
-        let first = await rig.auth.requireGeneratedMediaConsent()
-        XCTAssertTrue(first)
-        try rig.signIn("account-b")
-        async let second = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        XCTAssertEqual(rig.presenter.presents, 1)
-        rig.auth.generatedMediaConsent.notNow()
-        let result = await second
-        XCTAssertFalse(result)
-        XCTAssertEqual(rig.server.reads, 2)
-    }
-
-    func testAccountSwitchDuringASaveDoesNotGrantTheNewAccount() async throws {
+    func testAnotherAccountNeverGetsThisAccountsConsent() async throws {
         let rig = try Rig()
         rig.server.holdsPosts = true
-        async let granted = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked()
-        let saving = Task { await rig.auth.generatedMediaConsent.agree() }
-        await rig.untilSaving()
+        rig.auth.acceptAIConsent()
+        await rig.untilSaved()
         try rig.signIn("account-b")
-        let result = await granted
-        XCTAssertFalse(result)
-        rig.server.releasePost()
-        await saving.value
         rig.server.holdsPosts = false
-        async let again = rig.auth.requireGeneratedMediaConsent()
-        await rig.untilAsked(count: 2)
-        XCTAssertEqual(rig.presenter.presents, 2)
-        rig.auth.generatedMediaConsent.notNow()
-        let secondResult = await again
-        XCTAssertFalse(secondResult)
+        rig.server.releasePost()
+        XCTAssertFalse(rig.auth.hasAIConsent)
+        let answer = await rig.auth.generatedMediaConsent.answer()
+        XCTAssertEqual(answer, .declined)
+        XCTAssertEqual(rig.server.posts.map(\.owner), [rig.owner("account-a")])
     }
 }
 
 @MainActor private final class Rig {
     let server = FakeConsentServer()
-    let presenter = SpyPresenter()
     let store = GatedTokenStore()
     let auth: AuthStore
+    let defaults: UserDefaults
     private let suite = "kria.tests.generated-consent.\(UUID().uuidString)"
 
     init() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        auth = AuthStore(tokenStore: store, defaults: defaults, consentClient: server, consentPresenter: presenter)
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        auth = AuthStore(tokenStore: store, defaults: defaults, consentClient: server)
         try signIn("account-a")
     }
 
@@ -233,21 +171,13 @@ import XCTest
         try auth.signIn(with: MobileSession(accessToken: "\(header).\(payload).signature", refreshToken: "refresh-\(subject)", expiresIn: 3600), displayName: nil)
     }
 
-    func untilAsked(count: Int = 1) async { await wait { self.presenter.presents >= count } }
-    func untilSaving() async { await wait { self.auth.generatedMediaConsent.isSaving } }
+    /// The save has reached the server; it may still be held there.
+    func untilSaved() async { await wait { self.server.posts.count == 1 } }
 
     private func wait(_ condition: @escaping () -> Bool) async {
         for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), "timed out")
     }
-}
-
-@MainActor private final class SpyPresenter: GeneratedMediaConsentPresenting {
-    private(set) var presents = 0
-    private(set) var dismisses = 0
-    func present(_ gate: GeneratedMediaConsentGate) { presents += 1 }
-    func dismiss() { dismisses += 1 }
-    func closedFromOutside(_ gate: GeneratedMediaConsentGate) { gate.notNow() }
 }
 
 private final class FakeConsentServer: GeneratedMediaConsentClient, @unchecked Sendable {
