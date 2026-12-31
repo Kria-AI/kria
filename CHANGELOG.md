@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.29.0] - 2026-12-31
+
+### Fixed
+- fix(kria): "zoom in on each line that starts with ..." is not a trim (KRI-1970) (#3016) <!-- release-pr: 3016 -->
+
 ## [0.93.28.0] - 2026-12-31
 
 ### Fixed
