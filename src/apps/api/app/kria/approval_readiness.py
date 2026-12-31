@@ -162,6 +162,7 @@ _REQUIREMENT_FIELDS: dict[str, frozenset[str]] = {
             "montage_audio",
             "selected_music_section",
             "song_sync",
+            "song_part",
             "resolved_song_takes",
             "voice_mode",
             "licensed_sfx",

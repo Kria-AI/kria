@@ -1669,6 +1669,10 @@ class Settings(BaseSettings):
     # `fly secrets set SONG_FILMING_RANGE_ENABLED=false` + restart (api + worker): the capability
     # drops, the setter 404s and any stored range is ignored (the whole song is matched, as before).
     song_filming_range_enabled: bool = True
+    # KRI-1979: "time stamp is from 1:19 to 1:30" typed in the chat answers "which part of the song
+    # did you film?" before it is asked, when the clips really fit there. Rollback:
+    # SONG_RANGE_FROM_MESSAGE_ENABLED=false + restart (api + worker): the card is shown again.
+    song_range_from_message_enabled: bool = True
     # KRI-569: "add captions" on a creator-song montage shows the song's lyrics as the
     # standard caption lane (same style/font/text controls as narration captions); without
     # a song the chat asks for it instead of failing the render. Kill switch:
