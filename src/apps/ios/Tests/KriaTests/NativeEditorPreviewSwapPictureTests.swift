@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import SwiftUI
 import XCTest
+import KriaMediaEngine
 @testable import Kria
 
 /// KRI-1927. On an iPhone 14 (TestFlight 2273) the editor's canvas went black for 0.2 s every time an edit rebuilt the preview:
@@ -47,10 +48,27 @@ import XCTest
 /// 23. Frames take long to draw, as on a GitHub Mac without a graphics processor: the player's clock is past a second before
 ///     that second is drawn. The wrong one is shown when only the clock is asked, and a video that has run out by the time it
 ///     has drawn plays on for good.
+/// 24. A video is played to its end. Nothing is drawn at the very end of a composition, so the canvas is black until the
+///     still of the end is there: some milliseconds, or longer on a slow phone. A short clip gets there with every tap.
+/// 25. An edit follows then: the old video is kept as the picture, and it stands on that black frame. Or an edit makes the
+///     video end before the second that plays: the new one goes to its end at once.
+/// 26. A short video is over before its layer has had a picture. Nothing says so any more, and the old picture stays.
 ///
 /// These draw the real canvas. A simulator can prove the order of things. How long an iPhone takes between two of them,
 /// and what its glass shows inside one refresh, only an iPhone can.
 @MainActor final class NativeEditorPreviewSwapPictureTests: XCTestCase {
+    /// The app's own notes, next to the failure: nothing else in a GitHub Mac's log tells a video that failed from a late one.
+    override func record(_ issue: XCTIssue) {
+        var issue = issue
+        let folder = NativePreviewDiagnostics.directoryOverride ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let events = (try? Data(contentsOf: folder.appendingPathComponent("native-preview-diagnostics.json")))
+            .flatMap { try? JSONDecoder().decode([[String: String]].self, from: $0) } ?? []
+        let failures = events.suffix(2).map { event in event.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ") }
+        issue.compactDescription += " | at \(ProcessInfo.processInfo.systemUptime): "
+            + (NativePreviewDiagnostics.routineSnapshot().recent.suffix(6) + failures).joined(separator: "; ")
+        super.record(issue)
+    }
+
     // MARK: 1, 8
 
     func testATrimWhilePausedKeepsThePictureUntilTheNewOneIsDrawn() async throws {
@@ -802,7 +820,6 @@ import XCTest
         XCTAssertEqual(Set(seen), [.red], "the old video waits where the tap was, not at the second it stood at: \(seen)")
         let plays = await until(every: .milliseconds(5)) { session.isPlaying }
         XCTAssertTrue(plays, "the tap is kept")
-        stretchTheRest(session)
         let second = session.currentTime
         seen = await canvas.pictures(for: .milliseconds(1700)) { true }
         XCTAssertEqual(seen, [.red], "its picture stays")
@@ -843,10 +860,7 @@ import XCTest
 
         seeks.loses = 0
         session.togglePlayback()
-        seen = await canvas.pictures(for: .milliseconds(150)) {
-            stretchTheRest(session)
-            return canvas.picture() == .green
-        }
+        seen = await canvas.pictures(for: .milliseconds(150)) { canvas.picture() == .green }
         XCTAssertEqual(seen, [.red, .green], "the next tap tries again")
         XCTAssertFalse(session.previewStalled)
         XCTAssertGreaterThanOrEqual(session.currentTime, 5)
@@ -937,7 +951,7 @@ import XCTest
         seen += await canvas.pictures(for: .milliseconds(150)) { canvas.picture() == .green }
         XCTAssertTrue(Set(seen) == [.red, .green] && seen.last == .green, "\(seen)")
         XCTAssertTrue(session.isPlaying)
-        XCTAssertLessThan(session.currentTime, 5)
+        XCTAssertLessThan(session.currentTime, end - 5)
     }
 
     /// The same end, but its seek did land and only the report is missing: here the video is over.
@@ -1262,7 +1276,6 @@ import XCTest
 
         trimTheLastClip(session)
         var seen = await canvas.pictures { session.player !== old }
-        stretchTheRest(session)
         seen += await canvas.pictures(for: .milliseconds(2500)) { true }
         XCTAssertGreaterThan(layers.asked, 0)
         XCTAssertFalse(session.previewShowsCurrentEdit)
@@ -1308,8 +1321,7 @@ import XCTest
         defer { layers.end() }
 
         var seen = await canvas.pictures {
-            if session.player !== old { stretchTheRest(session) }
-            return session.player !== old && session.previousPreviewPresentation?.status == .slow
+            session.player !== old && session.previousPreviewPresentation?.status == .slow
         }
         XCTAssertFalse(session.player === old, "the preview was rebuilt")
         XCTAssertEqual(session.previousPreviewPresentation?.status, .slow, "Retry is there")
@@ -1335,8 +1347,7 @@ import XCTest
         defer { layers.end() }
 
         var seen = await canvas.pictures(for: .milliseconds(300)) {
-            if session.player !== old { stretchTheRest(session) }
-            return session.player !== old && session.previousPreviewPresentation?.status == .slow
+            session.player !== old && session.previousPreviewPresentation?.status == .slow
         }
         XCTAssertEqual(session.previousPreviewPresentation?.status, .slow)
         layers.havePictures()
@@ -1438,6 +1449,127 @@ import XCTest
         XCTAssertGreaterThan(frames.drawn, 0)
         XCTAssertEqual(session.player?.isMuted, false)
         XCTAssertFalse(session.previewStalled)
+    }
+
+    // MARK: 24
+
+    /// Down to the shortest clip the editor allows, and once more from its end. While the still of the end is not drawn, the
+    /// last frame is all there is.
+    func testAShortVideoPlaysToItsEndAndStaysOnItsLastFrame() async throws {
+        for length in [1, EditorLimits.minClipSeconds] {
+            let canvas = try await openCanvas(pausedAt: nil, clips: (length, length))
+            defer { canvas.close() }
+            let session = canvas.session
+            for before in [[Picture.red], [.yellow, .light]] {
+                canvas.stills.hold(next: .yellow)
+                session.togglePlayback()
+                XCTAssertEqual(session.currentTime, 0, "Play starts over")
+                try await expectTheEnd(of: canvas, clips: 2 * length, after: before)
+            }
+        }
+    }
+
+    // MARK: 25
+
+    /// The old video is the picture until the new one has its own, and it stands at its end.
+    func testAnEditAfterTheEndKeepsTheLastFrameUntilTheNewPicture() async throws {
+        let canvas = try await openCanvas(pausedAt: nil, clips: (1, 2))
+        defer { canvas.close() }
+        let session = canvas.session, old = try XCTUnwrap(session.player)
+        canvas.stills.hold(next: .yellow)
+        session.togglePlayback()
+        let last = try await expectTheEnd(of: canvas, clips: 3, after: [.red], letTheStillTakeOver: false)
+        trimTheLastClip(session)
+        var seen = await canvas.pictures(for: .milliseconds(500)) { session.player !== old }
+        XCTAssertEqual(seen, [last])
+        canvas.stills.release()
+        seen = await canvas.pictures(for: .milliseconds(150)) { session.previewShowsCurrentEdit }
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertTrue(Set(seen).isSubset(of: [last, .yellow]) && seen.last == .yellow, "\(seen)")
+        XCTAssertFalse(session.isPlaying)
+        XCTAssertFalse(session.previewStalled)
+    }
+
+    /// The new one has nothing left to play then, so it stands at its end. The old picture stays until the still of that is drawn.
+    func testAnEditThatEndsTheVideoBeforeTheSecondThatPlaysNeverLeavesTheCanvasBare() async throws {
+        let canvas = try await openCanvas(pausedAt: 10, clips: (longClip, EditorLimits.minClipSeconds))
+        defer { canvas.close() }
+        let session = canvas.session, old = try XCTUnwrap(session.player)
+        session.togglePlayback()
+        let plays = await until { session.isPlaying && session.scrubPreviewFrame == nil && canvas.picture() == .green }
+        XCTAssertTrue(plays, "setup")
+        canvas.stills.hold(next: .yellow)
+        session.setClipTiming(clipID: session.timelineClips[0].id, durationS: 1)
+        let seen = await canvas.pictures(for: .milliseconds(500)) { session.player !== old && !session.isPlaying }
+        XCTAssertTrue(session.player !== old)
+        XCTAssertEqual(seen, [.green])
+        XCTAssertFalse(session.isPlaying)
+        XCTAssertEqual(session.currentTime, session.playbackDuration, accuracy: 0.01)
+        XCTAssertFalse(session.previewStalled)
+        canvas.stills.release()
+        let after = await canvas.pictures(for: .milliseconds(500)) { canvas.picture() == .yellow && session.previewShowsCurrentEdit }
+        XCTAssertTrue(after == [.green, .yellow] || after == [.yellow], "\(after)")
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertFalse(session.isPreparingCurrentPreview)
+        // The old video was only the picture of that change. What plays now is the new one, to its own end.
+        XCTAssertNil(session.previousPreviewPresentation)
+        canvas.stills.hold(next: .yellow)
+        session.togglePlayback()
+        XCTAssertEqual(session.currentTime, 0, "Play starts over")
+        try await expectTheEnd(of: canvas, clips: 1 + EditorLimits.minClipSeconds, after: [.yellow])
+    }
+
+    /// The still of the new end is drawn before the new video would have played anything. Nothing is left to play then: a video
+    /// that starts anyway takes the still away over a layer with no picture.
+    func testAnEditThatEndsTheVideoBeforeTheSecondThatPlaysKeepsTheStillOfItsEnd() async throws {
+        let canvas = try await openCanvas(pausedAt: 10, clips: (longClip, EditorLimits.minClipSeconds))
+        defer { canvas.close() }
+        let session = canvas.session, old = try XCTUnwrap(session.player)
+        session.togglePlayback()
+        let plays = await until { session.isPlaying && session.scrubPreviewFrame == nil && canvas.picture() == .green }
+        XCTAssertTrue(plays, "setup")
+        let layers = try LateLayers(besides: old)
+        defer { layers.end() }
+        canvas.stills.color = .yellow
+        session.setClipTiming(clipID: session.timelineClips[0].id, durationS: 1)
+        let seen = await canvas.pictures(for: .seconds(1)) { session.player !== old && canvas.picture() == .yellow }
+        XCTAssertEqual(seen, [.green, .yellow])
+        XCTAssertFalse(session.isPlaying)
+        XCTAssertEqual(session.player?.rate, 0)
+        XCTAssertEqual(session.currentTime, session.playbackDuration, accuracy: 0.01)
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertFalse(session.previewStalled)
+    }
+
+    // MARK: 26
+
+    /// It is over before its layer has had a picture: nothing plays any more, and nothing waits for good.
+    func testAShortVideoThatEndsBeforeItsLayerHasAPictureIsOver() async throws {
+        let canvas = try await openCanvas(pausedAt: nil, clips: (EditorLimits.minClipSeconds, EditorLimits.minClipSeconds))
+        defer { canvas.close() }
+        let session = canvas.session, old = try XCTUnwrap(session.player)
+        let layers = try LateLayers(besides: old)
+        defer { layers.end() }
+        session.setClipTiming(clipID: session.timelineClips[1].id, durationS: 2 * EditorLimits.minClipSeconds)
+        session.togglePlayback()
+        var seen = await canvas.pictures { session.player !== old }
+        // On a slow Mac the old video is over before the new one is there. Then Play is tapped on the new one, which has no picture either.
+        if !session.isPlaying { session.togglePlayback() }
+        seen += await canvas.pictures(for: .milliseconds(500)) {
+            (session.player?.currentTime().seconds ?? 0) > session.playbackDuration - 0.05 && session.player?.rate == 0
+        }
+        XCTAssertGreaterThan(layers.asked, 0)
+        layers.havePictures()
+        seen += await canvas.pictures(for: .milliseconds(300)) { !session.isPlaying && session.previewShowsCurrentEdit }
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+        XCTAssertFalse(session.isPlaying)
+        XCTAssertEqual(session.currentTime, session.playbackDuration, accuracy: 0.05)
+        XCTAssertFalse(session.previewStalled)
+        XCTAssertTrue(Set(seen).isSubset(of: [.red, .blue, .light]), "second 0 is where Play was tapped: \(seen)")
+        canvas.stills.hold(next: .yellow)
+        session.togglePlayback()
+        XCTAssertEqual(session.currentTime, 0, "Play starts over")
+        try await expectTheEnd(of: canvas, clips: 3 * EditorLimits.minClipSeconds, after: [.red, .light])
     }
 
     /// The new video plays from second 0, and has reported that, under the picture of the old one.
@@ -1675,7 +1807,7 @@ import XCTest
             defer { seeks.end() }
 
             seeks.holds = true
-            for (length, edit) in [(6.8, "the first edit"), (6.6, "the second edit")] {
+            for (length, edit) in [(longClip - 0.2, "the first edit"), (longClip - 0.4, "the second edit")] {
                 let old = session.player
                 session.setClipTiming(clipID: clip, durationS: length)
                 let wrong = await until { session.player !== old && ears.played.contains(.low) }
@@ -1709,6 +1841,62 @@ import XCTest
 
     // MARK: Rig
 
+    /// From a tap on Play to the end, with the still of the end held back: the pictures of the video in their order, never black,
+    /// the card not before its second, and the last frame stays. `before`: the still Play was tapped on and, when it starts over
+    /// from the end, the frame the video stands on. To a creator those two are the same picture; only the tests paint them apart.
+    /// A Mac that is more than the 1.6 s of the card behind never shows it. Then the last frame of the new video it did show has
+    /// to stay. No frame outlasts that: once the still of the end is let through (`.yellow`), it takes over and stays.
+    @discardableResult
+    private func expectTheEnd(of canvas: Canvas, clips total: Double, after before: [Picture], letTheStillTakeOver: Bool = true, line: UInt = #line) async throws -> Picture {
+        let session = canvas.session, player = try XCTUnwrap(session.player)
+        var seen: [(picture: Picture, second: Double)] = [], looksAtTheEnd = 0
+        var looked = ContinuousClock.now, longestGap = Duration.zero
+        _ = await until(every: .milliseconds(5), tries: 12_000) {
+            let now = ContinuousClock.now, picture = canvas.picture()
+            longestGap = max(longestGap, now - looked)
+            looked = now
+            if picture != seen.last?.picture {
+                seen.append((picture, player.currentTime().seconds))
+            }
+            if !session.isPlaying { looksAtTheEnd += 1 }
+            return looksAtTheEnd > (picture == .light ? 100 : 400)
+        }
+        let trace = seen.map { "\($0.picture) at \(String(format: "%.2f", $0.second))" }.joined(separator: ", ")
+        var order = before.map { ($0, Double.infinity) }
+        for clip in session.timelineClips { order += [(.blue, clip.start), (.green, clip.start + 0.4)] }
+        order.append((.light, total))
+        var behind = 0.0, last = Double.infinity
+        for (picture, second) in seen {
+            guard let next = order.firstIndex(where: { $0.0 == picture }) else {
+                XCTFail("\(picture) does not belong there: \(trace)", line: line)
+                break
+            }
+            behind = max(behind, second - order[next].1)
+            if order[next].1 == total { XCTAssertGreaterThan(second, total - 0.1, "the card is not early: \(trace)", line: line) }
+            last = order[next].1
+            order.removeFirst(next + 1)
+        }
+        let keptUp = longestGap < .milliseconds(50) && behind < 0.3
+        print("THE END: \(keptUp ? "kept up" : "behind"), longest gap \(longestGap), screen \(behind) s behind: \(trace)")
+        if keptUp { XCTAssertEqual(seen.last?.picture, .light, "the last frame stays: \(trace)", line: line) }
+        // With a second and more between two looks the whole video can pass before the screen has any frame of it.
+        if longestGap < .seconds(1) { XCTAssertTrue(last.isFinite, "what was there before Play is gone: \(trace)", line: line) }
+        XCTAssertFalse(session.isPlaying, trace, line: line)
+        XCTAssertEqual(session.currentTime, session.playbackDuration, "the playhead", line: line)
+        XCTAssertEqual(session.playbackDuration, total + 1.6, accuracy: 0.05, "the clips and the card", line: line)
+        let recipe = try XCTUnwrap(session.displayedSourcePreviewRecipe, line: line)
+        XCTAssertEqual(TimelineMath.totalDuration(of: recipe), total, accuracy: 0.001, "what an export gets", line: line)
+        if letTheStillTakeOver {
+            canvas.stills.release()
+            let after = await canvas.pictures(for: .milliseconds(500)) { canvas.picture() == .yellow }
+            XCTAssertTrue(after.last == .yellow && after.dropLast().allSatisfy { $0 == seen.last?.picture }, "\(trace), then \(after)", line: line)
+        }
+        XCTAssertFalse(session.isPlaying, line: line)
+        XCTAssertFalse(session.previewStalled, line: line)
+        XCTAssertEqual(session.sourcePreviewState, .ready, line: line)
+        return try XCTUnwrap(seen.last?.picture, line: line)
+    }
+
     /// It plays from the right second, and as loud as the creator set it.
     private func expectTheCreators(_ level: Level, _ session: NativeEditorSession, _ ears: Ears, _ when: String = "", line: UInt = #line) async {
         let when = "\(level) \(when)", plays = await until { ears.playsAll(.high) && !ears.muted }
@@ -1729,8 +1917,8 @@ import XCTest
     private func openCanvasTurnedDown(_ level: Level) async throws -> (Canvas, Ears) {
         Canvas.stills = Stills()
         let (session, _, _) = try await NativeEditorSessionTests().userSongSession(
-            mode: "background", caps: ["volume": true], videoDuration: 7, originalAudio: true, savedOriginalLevel: level == .mix ? 0.4 : 0,
-            song: (file: Data(contentsOf: Self.tones()), clip: Self.takeWithSound(), length: 7, stills: Canvas.stills.render))
+            mode: "background", caps: ["volume": true], videoDuration: longClip, originalAudio: true, savedOriginalLevel: level == .mix ? 0.4 : 0,
+            song: (file: Data(contentsOf: Self.tones()), clip: Self.takeWithSound(), length: longClip, stills: Canvas.stills.render))
         let canvas = Canvas(session: session)
         session.setUserSongVolume(level.ofTheSong)
         session.seek(to: 4)
@@ -1744,7 +1932,7 @@ import XCTest
 
     /// The Save's video has just landed over a newer text edit while the preview plays, and its clip is other footage.
     private func playASaveThatMustRebuild() async throws -> (canvas: Canvas, session: NativeEditorSession, old: AVPlayer) {
-        let (canvas, server, published) = try await openASavedEdit(savedClip: "other", length: 4.6)
+        let (canvas, server, published) = try await openASavedEdit(savedClip: "other", length: 30)
         do {
             let session = canvas.session, old = try XCTUnwrap(session.player)
             server.authoritativeVariant?["render_generation_id"] = .string("generation-1")
@@ -1814,14 +2002,19 @@ import XCTest
         return (canvas, Ears(canvas.session))
     }
 
-    private func openCanvas(pausedAt second: TimeInterval?, take: URL? = nil, muted: Bool = true) async throws -> Canvas {
+    /// The second clip starts blue and low again, and the light Kria card closes the video. A GitHub Mac needs up to 10 s to
+    /// build a preview and can stand still for 44 s, and tests whose video was that far by then took both for faults (KRI-1939).
+    private static let longClip = 90.0
+    private var longClip: Double { Self.longClip }
+    private func openCanvas(pausedAt second: TimeInterval?, clips: (first: Double, last: Double)? = nil, take: URL? = nil,
+                            muted: Bool = true) async throws -> Canvas {
         Canvas.stills = Stills()
-        let canvas = Canvas(session: NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
+        var draft = NativeEditorUITestFixtures.draft(for: .sourceText)
+        draft.clips[0].sourceDuration = Self.longClip + 0.5
+        let canvas = Canvas(session: NativeEditorSession(draft: draft,
                                                          operations: LocalEditorOperations(), previewFrameRenderer: Canvas.stills.render))
-        // Long enough that no test plays into the second clip, which starts blue again.
-        canvas.session.setClipTiming(clipID: canvas.session.timelineClips[0].id, durationS: 7)
-        // A GitHub Mac can stand still for 40 s. The tests about this limit set their own.
-        canvas.session.playedFrameBound = .seconds(60)
+        canvas.session.setClipTiming(clipID: canvas.session.timelineClips[0].id, durationS: clips?.first ?? Self.longClip)
+        if let clips { canvas.session.setClipTiming(clipID: canvas.session.timelineClips[1].id, durationS: clips.last) }
         let clip = if let take { take } else { try await Self.take() }
         await canvas.session.prepareFixtureSourcePreview(url: clip)
         if muted { canvas.session.player?.isMuted = true }
@@ -1844,11 +2037,6 @@ import XCTest
             session.isPlaying && session.currentTime > second && session.scrubPreviewFrame == nil && canvas.picture() == .green
         }
         guard reached else { throw NotReady(description: "played only to \(session.currentTime)") }
-    }
-
-    /// The clips are short, and a busy Mac was past their end before the test had seen what it waits for.
-    private func stretchTheRest(_ session: NativeEditorSession) {
-        if session.player?.rate == 1 { session.player?.rate = 0.25 }
     }
 
     private func trimTheLastClip(_ session: NativeEditorSession) {
@@ -1884,7 +2072,7 @@ import XCTest
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("swap-tones-\(UUID().uuidString).wav")
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
         let file = try AVAudioFile(forWriting: url, settings: format.settings)
-        let samples = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 330_750))
+        let samples = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount((longClip + 0.5) * 44_100)))
         samples.frameLength = samples.frameCapacity
         let channel = try XCTUnwrap(samples.floatChannelData)[0]
         for index in 0..<Int(samples.frameLength) {
@@ -1911,7 +2099,7 @@ import XCTest
         writer.add(input)
         XCTAssertTrue(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
-        for index in 0..<225 {
+        for index in 0..<Int((longClip + 0.5) * 30) {
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
             var buffer: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, try XCTUnwrap(adaptor.pixelBufferPool), &buffer)
@@ -1936,7 +2124,7 @@ import XCTest
 /// What most of the canvas shows.
 private enum Picture: String, CustomStringConvertible {
     case black, blue, green, red, yellow
-    /// The loading surface.
+    /// The loading surface, and the Kria card at the end of a video.
     case light
     case other
     var description: String { rawValue }
@@ -1945,7 +2133,7 @@ private enum Picture: String, CustomStringConvertible {
 /// The paused pictures the editor asks for, each one flat colour, handed out when the test says so.
 @MainActor private final class Stills {
     private struct Failure: Error {}
-    private var color = UIColor.red
+    var color = UIColor.red
     private var holds = false, fails = false
     private var waiting: [(time: CMTime, continuation: CheckedContinuation<NativePreviewFrame, Error>)] = []
 

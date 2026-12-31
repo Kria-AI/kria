@@ -4204,10 +4204,12 @@ final class NativeEditorSessionTests: XCTestCase {
             let input = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
             // The canvas is 180x320. Keep real 10-bit HLG, sound and cold conversion while
             // avoiding simultaneous 4K decoding and screen sampling on hosted simulators.
-            let compact = compactHDR && mediaID == "other"
+            let hdr = compactHDR && mediaID == "other"
+            // The bundled clip is over after 4.6 s.
+            let compact = hdr || (compactHDR && length > 4.6)
             if compact {
-                try await TimelineBenchmarkMedia.writeVideoWithSound(to: input, clip: 1,
-                    spec: .init(width: 180, height: 320, seconds: length, bitsPerSecond: 450_000, hevc: true, hdr: true))
+                try await TimelineBenchmarkMedia.writeVideoWithSound(to: input, clip: hdr ? 1 : 0,
+                    spec: .init(width: 180, height: 320, seconds: length, bitsPerSecond: 450_000, hevc: hdr, hdr: hdr))
             } else if mediaID == savedClip, !converted {
                 // Its conversion is part of the test, and a GitHub Mac needed over 90 s for the whole clip.
                 let export = try XCTUnwrap(AVAssetExportSession(asset: AVURLAsset(url: bundled), presetName: AVAssetExportPresetPassthrough))

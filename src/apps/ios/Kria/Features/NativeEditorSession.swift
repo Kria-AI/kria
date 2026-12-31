@@ -6898,7 +6898,7 @@ enum EditorOpenIntent { case warm, open }
                 warmed = reached ? (candidate.player, target) : nil
             }
             let latestTime = currentTime
-            let resumePlayback = isPlaying || shouldResumeRetainedPreview
+            var resumePlayback = isPlaying || shouldResumeRetainedPreview
             #if DEBUG
             let traceBeforeSwap = playbackTrace
             #endif
@@ -6921,6 +6921,9 @@ enum EditorOpenIntent { case warm, open }
             let outgoing = player
             installPlayer(item: preview.preview.playerItem, preferredDuration: TimelineMath.totalDuration(of: program.recipe),
                           reusing: adopted ?? warmHolder)
+            // The edit ended the video before the second that plays. Started there it is over at once, and its start took away
+            // the still of the end, which left black (KRI-1939): it stands at its end instead.
+            if latestTime > playbackDuration - 1.0 / 600 { resumePlayback = false }
             watchSpeakerBackground(of: preview)
             liveSongVolumeActive = liveVolume
             previewBuiltDocument = baseline
