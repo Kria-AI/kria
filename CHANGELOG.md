@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.33.0] - 2026-12-31
+
+### Changed
+- ci(ios): build independent XCTest suites on the simulator against verified main inputs (#3018) <!-- release-pr: 3018 -->
+
 ## [0.93.32.0] - 2026-12-31
 
 ### Changed
