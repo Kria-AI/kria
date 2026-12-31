@@ -8,7 +8,7 @@ DERIVED_DATA="$IOS_ROOT/.derived-data"
 MODE="${KRIA_IOS_TEST_MODE:-full}"
 UI_RECEIPT="$DERIVED_DATA/.ci-ui-build"
 case "$MODE" in
-  full|unit|prepare-ui|ui|boot|repeat) ;;
+  full|unit|prepare-ui|ui|boot|repeat|isolated) ;;
   *) echo "Unknown KRIA_IOS_TEST_MODE: $MODE" >&2; exit 2 ;;
 esac
 
@@ -61,6 +61,11 @@ raise SystemExit("Requested iPhone simulator is unavailable" if requested else "
 if [[ "$MODE" == "boot" ]]; then
   SIMULATOR_ID="$(select_simulator)"
   xcrun simctl boot "$SIMULATOR_ID" || echo "Early boot of $SIMULATOR_ID did not start; verify.sh boots it later" >&2
+  exit 0
+fi
+
+if [[ "$MODE" == "isolated" ]]; then
+  python3 "$REPO_ROOT/scripts/ios/focused_units.py" "$(select_simulator)"
   exit 0
 fi
 
