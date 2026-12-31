@@ -439,8 +439,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
 
     func retryEditorPlacement(_ placement: PendingEditorSourcePlacement) async {
         guard containsEditorPlacement(placement.id), placement.retryable else { return }
-        editorSourceResults[placement.id] = nil
-        updateEditorPlacement(placement.id, status: "preparing", error: nil, retryable: true)
+        restartEditorPlacement(placement.id)
         if let record = records.first(where: { $0.editorSourceTarget?.clientImportID == placement.target.clientImportID }) {
             await retryUpload(recordID: record.id)
         } else if let sourceID = placement.visual?.id {
@@ -451,6 +450,12 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         } else {
             failEditorPlacement(placement.id, error: String(localized: "Choose this file again to finish importing."), retryable: false)
         }
+    }
+
+    /// A failed placement is being tried again: it waits like a new one, under the id it already has.
+    func restartEditorPlacement(_ id: UUID) {
+        editorSourceResults[id] = nil
+        updateEditorPlacement(id, status: "preparing", error: nil, retryable: true)
     }
 
     func failEditorPlacement(_ id: UUID, error: String, retryable: Bool = true) {
