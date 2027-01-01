@@ -64,6 +64,8 @@ READERS: dict[str, Skips | Accepts] = {
     "app/tasks/content_plan_build.py::_dispatch_item_render": Skips(
         "a scene is no Visual a clip-only montage would drop"
     ),
+    # KRI-1830: the photos whose look a whole video can take.
+    "app/services/visual_looks.py::photos": Skips("only photos she added herself"),
     "app/routes/creation_threads.py::_device_ready_visual_count": Skips(
         "Visuals a post can be built from"
     ),

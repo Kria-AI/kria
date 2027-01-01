@@ -191,6 +191,7 @@ colours, from the words alone 57%.
 | L11 | Another creator reads or makes it, or the chat's public state shows the words | Refused, and hidden | `test_l11_*` |
 | L12 | Something is drawn or bought without her yes to the notice | Refused before anything is ordered | `test_l12_*` |
 | L13 | Night becomes day (it did in the test) | The words for the model ask to keep each shot's time of day and weather | prompt, not tested |
+| L14 | "Like a film camera took it" becomes a plain faded tone, or a painting, scratches and borders | The words for the model make it a look (Emir, 1 January) that stays a real recording: film colours, glow, moving grain | prompt, not tested with the real models |
 
 ### On the iPhone
 

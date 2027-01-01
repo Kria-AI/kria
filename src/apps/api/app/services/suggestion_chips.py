@@ -176,6 +176,8 @@ CHIP_OP_DENY = frozenset(
         # KRI-1730: a scene ask starts paid work after the turn and carries her words
         "request_scenes",
         "change_scene",
+        # KRI-1830: one look for the whole video is ordered from its own card, in her words
+        "request_look",
         # overlays / intro layout / speech cuts / music swap: not chat-executable from a chip
         "add_overlay",
         "patch_overlay",
