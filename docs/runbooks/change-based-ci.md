@@ -281,7 +281,7 @@ the build and the unit tests. A longer selection, such as an editor PR's group (
 recorded min; 87 min serially on #2225 after build and unit tests), gets one
 `ui-<i>` leg per duration-balanced shard (`PR_SHARD_TARGET_SECONDS`, 45 min), up to three
 (`ui_tests.PR_MAX_SHARDS`; the larger creation group, ~158 recorded min, also
-stops at three, since nightly/manual alone may use `MAX_SHARDS` = 5), and the unit leg only
+stops at three, since nightly/manual alone may use `MAX_SHARDS` = 7), and the unit leg only
 builds and runs unit tests. Each UI leg verifies exactly its part of the
 partition, and the `journey` aggregate recomputes the shard count and leg list
 so a missing or extra leg fails. Past three targets each leg simply carries more.
