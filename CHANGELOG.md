@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.37.0] - 2027-01-01
+
+### Changed
+- test(ios): synchronize intake wake and cancellation without fixed delays (#3024) <!-- release-pr: 3024 -->
+
 ## [0.93.36.0] - 2027-01-01
 
 ### Changed
