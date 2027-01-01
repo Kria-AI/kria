@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.53.0] - 2027-01-01
+
+### Changed
+- feat: animations, texts and stickers over Montage shots, asked for in chat (KRI-1830) (#3044) <!-- release-pr: 3044 -->
+
 ## [0.93.52.0] - 2027-01-01
 
 ### Changed
