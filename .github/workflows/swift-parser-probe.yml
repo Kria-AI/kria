@@ -1,0 +1,25 @@
+name: Swift parser portability
+on:
+  push:
+    branches: [codex/ios-helper-parser]
+permissions:
+  contents: read
+jobs:
+  parser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/ios
+            src/apps/ios/Kria/Features
+            src/apps/ios/Kria/Core
+            .github/workflows
+      - run: |
+          swiftc --version
+          for source in src/apps/ios/Kria/Features/IntakeWake.swift src/apps/ios/Kria/Core/PasteboardIntake.swift; do
+            swiftc -frontend -dump-parse - < "$source" > "$RUNNER_TEMP/tree" 2> "$RUNNER_TEMP/err"
+            wc -c "$RUNNER_TEMP/tree" "$RUNNER_TEMP/err"
+            grep -A6 -E 'func_decl .*(normalizedText|wait\()' "$RUNNER_TEMP/tree" "$RUNNER_TEMP/err" || head -8 "$RUNNER_TEMP/err"
+          done
+          python3 -m unittest discover -s scripts/ios/tests -p test_swift_helper_scope.py
