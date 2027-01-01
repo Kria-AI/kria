@@ -25,6 +25,61 @@ private func exportRecapMedia(_ session: AVAssetExportSession, to url: URL, as t
     guard session.status == .completed else { throw session.error ?? MediaEngineError.exportFailed }
 }
 
+/// Resolves exactly once, with whichever comes first: the work's result, the deadline's fallback or cancellation.
+private final class RecapDeadline<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<T, Error>?
+    private var outcome: Result<T, Error>?
+
+    @discardableResult func finish(_ result: Result<T, Error>) -> Bool {
+        lock.lock()
+        guard outcome == nil else { lock.unlock(); return false }
+        outcome = result
+        let pending = waiting
+        waiting = nil
+        lock.unlock()
+        pending?.resume(with: result)
+        return true
+    }
+
+    func wait(_ continuation: CheckedContinuation<T, Error>) {
+        lock.lock()
+        guard let outcome else { waiting = continuation; lock.unlock(); return }
+        lock.unlock()
+        continuation.resume(with: outcome)
+    }
+}
+
+/// Runs `work` until `deadline` (system uptime), like `VenueSearch` does for Maps: past it the work is cancelled and
+/// `fallback` returned at once. Past the deadline already, the work does not start. A late result is dropped and
+/// handed to `discard`, so files it wrote do not outlive the build. The deadline fires from a GCD timer, not a Swift
+/// task, so synchronous Photos or Vision work holding the cooperative threads cannot postpone it.
+private func recapBounded<T: Sendable>(until deadline: TimeInterval, fallback: T, debugName: String,
+                                        discard: @escaping @Sendable (T) -> Void = { _ in },
+                                        _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+    let wait = deadline - ProcessInfo.processInfo.systemUptime
+    guard wait > 0 else { RecapDiagnostics.record("deadline: \(debugName) skipped"); return fallback }
+    let race = RecapDeadline<T>()
+    let started = ProcessInfo.processInfo.systemUptime
+    let job = Task {
+        do {
+            let value = try await work()
+            if !race.finish(.success(value)) { discard(value) }
+        } catch { race.finish(.failure(error)) }
+    }
+    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + wait) {
+        guard race.finish(.success(fallback)) else { return }
+        job.cancel()
+        RecapDiagnostics.record("deadline: \(debugName) cut after \(RecapDiagnostics.since(started))ms")
+    }
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { race.wait($0) }
+    } onCancel: {
+        race.finish(.failure(CancellationError()))
+        job.cancel()
+    }
+}
+
 /// The full library is only read during a user-initiated scan. Scoring and
 /// rendering use local representations and never request a network download.
 enum RecapBuilder {
@@ -333,6 +388,13 @@ enum RecapBuilder {
         let picks = plan.flatMap { $0.items }
         guard !picks.isEmpty else { throw moments.isEmpty ? RecapFailure.unavailable : RecapFailure.empty }
         await audit?("selected", ["picks": Double(picks.count), "proposedVideos": Double(picks.filter(\.video).count)])
+        // Fixed points for the rest of the build, as the second pass has (KRI-1991). Past the first, videos skip the
+        // best-frame search (cut around the middle, as quick shots are) and the sound check. Past the second, a build
+        // that already does without an unavailable original leaves out the items still being prepared. Handpicked and
+        // revision builds need every item and keep waiting. The event lookups have their own timeouts.
+        let extrasDeadline = max(scanStart + 32, ProcessInfo.processInfo.systemUptime + 10)
+        let preparationDeadline = max(scanStart + 44, ProcessInfo.processInfo.systemUptime + 20)
+        let dropsLateItems = revision == nil && !handpicked
         let id = UUID(), folder = store.folder(id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                attributes: [.protectionKey: FileProtectionType.complete])
@@ -380,7 +442,13 @@ enum RecapBuilder {
                 if previous > 0 && previous < pick.asset.duration { peak = previous }
                 else if let interior = pick.signals.occasionTime, !quick { peak = interior }
                 else if quick { peak = pick.asset.duration / 2 }
-                else { peak = await bestTime(original, duration:pick.asset.duration) }
+                else {
+                    let duration = pick.asset.duration
+                    peak = try await recapBounded(until: extrasDeadline, fallback: duration / 2, debugName: "item \(i) best frame") {
+                        guard let video = source.asset else { return duration / 2 }
+                        return await bestTime(video, duration: duration)
+                    }
+                }
                 RecapDiagnostics.record("prepare \(i) peak=\(String(format: "%.2f", peak)) of \(String(format: "%.2f", pick.asset.duration))s +\(RecapDiagnostics.since(began))ms")
                 let url = folder.appending(path: UUID().uuidString + ".mov")
                 defer { try? FileManager.default.removeItem(at: url) }
@@ -400,7 +468,8 @@ enum RecapBuilder {
                 var result = Prepared(asset: try await RecapStore.importFile(url, into: folder), peak: peak - from)
                 RecapDiagnostics.record("prepare \(i) imported +\(RecapDiagnostics.since(began))ms")
                 if musicKeys.contains(pick.key) {
-                    let sound = await RecapSoundEvidence.read(url)
+                    let sound = try await recapBounded(until: extrasDeadline, fallback: (music: false, audience: false, classified: false),
+                                                       debugName: "item \(i) sound") { await RecapSoundEvidence.read(url) }
                     result.classified = sound.classified
                     result.music = sound.music
                     result.audience = sound.audience
@@ -418,22 +487,29 @@ enum RecapBuilder {
                     fingerprint: try SHA256Fingerprinter().fingerprint(file: url)))
             }
         }
+        @Sendable func prepared(_ i: Int) async throws -> Prepared? {
+            guard dropsLateItems else { return try await prepare(i) }
+            return try await recapBounded(until: preparationDeadline, fallback: nil, debugName: "item \(i)", discard: { late in
+                if let late { try? FileManager.default.removeItem(at: folder.appending(path: late.asset.relativePath)) }
+            }) { try await prepare(i) }
+        }
         // Decode photos while the video readers seek. Up to three concurrent short video exports, and only two large images resident per preparation batch.
         // Slot indices come from the plan, never from completion order.
         let movies = picks.indices.filter { picks[$0].video }
         let photos = picks.indices.filter { !picks[$0].video }
+        let preparing = ProcessInfo.processInfo.systemUptime
         try await withThrowingTaskGroup(of: (Int, Prepared?).self) { tasks in
             var remaining = [movies.makeIterator(), photos.makeIterator()]
             for kind in remaining.indices {
                 for _ in 0..<(discovery && kind == 0 ? 3 : 2) {
-                    if let i = remaining[kind].next() { tasks.addTask { (i, try await prepare(i)) } }
+                    if let i = remaining[kind].next() { tasks.addTask { (i, try await prepared(i)) } }
                 }
             }
             var attempted = 0
             while let (i, item) = try await tasks.next() {
                 try Task.checkCancellation()
                 let kind = picks[i].video ? 0 : 1
-                if let next = remaining[kind].next() { tasks.addTask { (next, try await prepare(next)) } }
+                if let next = remaining[kind].next() { tasks.addTask { (next, try await prepared(next)) } }
                 if let item {
                     media[i] = item.asset
                     peaks[i] = item.peak
@@ -442,6 +518,7 @@ enum RecapBuilder {
                     if item.audience { audience.insert(picks[i].key) }
                 }
                 attempted += 1
+                RecapDiagnostics.record("prepared \(i) \(picks[i].video ? "video" : "photo") loaded=\(item != nil) attempted=\(attempted)/\(picks.count) total=\(media.count) +\(RecapDiagnostics.since(preparing))ms")
                 if attempted % 12 == 0 { await audit?("preparing", ["attempted":Double(attempted), "loaded":Double(media.count)]) }
                 progress(0.65 + 0.35 * Double(attempted) / Double(picks.count))
             }

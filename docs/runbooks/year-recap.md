@@ -16,6 +16,12 @@ A destination title needs several location fixes over at least two hours, far fr
 
 Public performance and festival lookups start with visual cues across a scene. For likely performance footage, Kria checks short clips already prepared for the edit for music and audience sounds. This happens locally and never produces a transcript. Up to two cultural candidates can be included. For city-based searches, the agent must cite a specific public site or several participating streets in the same festival programme. The phone verifies that site with Maps, checks local capture dates and requires multiple nearby frames. Only a multi-site street programme with distinct mapped locations, repeated decoration cues and crowd evidence can extend to nearby blocks within the same city. Concerts also require a matching performance time. Unconfirmed listings cannot supply titles.
 
+Preparing the chosen shots has two fixed limits, counted from the start of the scan (KRI-1991). Each limit is at least a minimum time after the shots are chosen:
+- 32 s, or 10 s after selection if that is later: videos not yet past it skip the best-frame search and are cut around their middle, as quick shots already are. Videos in a concert scene also skip the sound check, so "Live music" then needs the visual concert evidence (stage lights and an audience).
+- 44 s, or 20 s after selection if that is later: a whole-year or first-use cut leaves out the shots still being prepared, as it already does for an unavailable original. With fewer than two shots it fails with the usual "unavailable" error. A hand-picked selection or a revision needs every shot, so it keeps waiting.
+
+The public lookups keep their own timeouts: 1.7 s for Maps, 4 s per request and 6 s in all for schedule pages, and 16 s for the event search. When preparation finishes before both limits, the cut is the same as before. This stage has not been timed on a physical phone with a large library, so it is not known how often a slow phone reaches them.
+
 Set `KRIA_RECAP_EVENT_SEARCH_ENABLED=true` on the API to enable paid web lookups. The default is off. Each lookup uses the grounded research agent and requires a provider citation. A match also needs a local kickoff time consistent with the footage. A verified direct calendar listing takes priority. If an event cannot be verified, creation continues without a public event name. The phone retains saved names when present.
 
 ### Optional on-device ceremony experiment
