@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.44.0] - 2027-01-01
+
+### Changed
+- docs(ci): nightly capacity model — six or seven parts, or a unit-only leg, at tail durations (KRI-1943) (#3036) <!-- release-pr: 3036 -->
+
+## [0.93.43.0] - 2027-01-01
+
+### Changed
+- ci(ios): nightly UI tests run after a red unit step, shard 1 fits its time, alert names unfinished tests (KRI-1943) (#3030) <!-- release-pr: 3030 -->
+
 ## [0.93.42.0] - 2027-01-01
 
 ### Changed

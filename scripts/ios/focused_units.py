@@ -1,10 +1,10 @@
-"""Run self-contained Kria XCTest modules on an iOS simulator with SwiftPM."""
+"""Run self-contained Kria XCTest modules on an iOS simulator with the simulator SDK."""
 
 import json
 import os
 from pathlib import Path
 import re
-import shutil
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -22,18 +22,6 @@ SOURCES = (
     "Features/TeleprompterStopReason",
 )
 TESTS = [IOS / "Tests/KriaTests" / (Path(name).name + "Tests.swift") for name in SOURCES]
-MANIFEST = """// swift-tools-version: 6.0
-import PackageDescription
-let package = Package(
-    name: "Kria",
-    platforms: [.iOS(.v18)],
-    products: [.library(name: "Kria", targets: ["Kria"])],
-    targets: [
-        .target(name: "Kria", swiftSettings: [.define("DEV_AUTH")]),
-        .testTarget(name: "KriaTests", dependencies: ["Kria"], swiftSettings: [.define("DEV_AUTH")])
-    ]
-)
-"""
 
 
 def eligible(paths):
@@ -122,6 +110,19 @@ def merge_base(ci, base, head):
     return parent
 
 
+def production_helper(base, paths, journeys):
+    import swift_helper_scope
+
+    if journeys != "kri-524-creation" or len(paths) != 1 or paths[0] not in swift_helper_scope.METHODS:
+        return False
+    path = paths[0]
+    candidate = ROOT / path
+    if not candidate.is_file() or candidate.is_symlink():
+        return False
+    before = subprocess.check_output(["git", "show", f"{base}:{path}"], cwd=ROOT, timeout=15)
+    return swift_helper_scope.body_only(path, before, candidate.read_bytes())
+
+
 def plan():
     import runpy
 
@@ -131,12 +132,21 @@ def plan():
     ci = runpy.run_path(str(ROOT / "scripts/ci/select-tests.py"))
     if os.environ.get("GITHUB_ACTIONS") == "true":
         base = merge_base(ci, base, os.environ["CI_PR_HEAD"])
-    if not base or not eligible(changed(base, "HEAD")):
+    if not base:
+        return
+    paths = changed(base, "HEAD")
+    journeys = os.environ.get("CI_JOURNEYS", "")
+    if journeys:
+        if not production_helper(base, paths, journeys):
+            return
+    elif not eligible(paths):
         return
     inventory()
     proof = baseline(ci, base)
     if proof:
-        print(f"Unchanged app build, units and compiled string check passed in ios.yml run {proof}")
+        print(f"Base app build, units and compiled string check passed in ios.yml run {proof}")
+        if journeys:
+            print(f"Rebuilding production helper {paths[0]} with its simulator tests")
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             print("run=true", file=output)
 
@@ -147,21 +157,11 @@ def run():
     dest = Path(tempfile.mkdtemp(prefix="focused-", dir=result))
     with tempfile.TemporaryDirectory() as tmp:
         package = Path(tmp)
-        (package / "Package.swift").write_text(MANIFEST)
-        for subtree, files in [
-            ("Sources/Kria", [IOS / "Kria" / (name + ".swift") for name in SOURCES]),
-            ("Tests/KriaTests", TESTS),
-        ]:
-            folder = package / subtree
-            folder.mkdir(parents=True)
-            for path in files:
-                shutil.copyfile(path, folder / path.name)
-
         def invoke(args, log):
             slot = os.environ.get("KRIA_IOS_SLOT_FD")
             start = time.monotonic()
             with log.open("w") as output:
-                status = subprocess.run(["xcodebuild", *args], cwd=package, stdin=subprocess.DEVNULL,
+                status = subprocess.run(args, cwd=package, stdin=subprocess.DEVNULL,
                                         stdout=output, stderr=subprocess.STDOUT,
                                         pass_fds=(int(slot),) if slot else ())
             print(f"{log.stem}: {time.monotonic() - start:.1f}s", flush=True)
@@ -171,23 +171,56 @@ def run():
             status.check_returncode()
             return text
 
-        derived = package / "DerivedData"
+        # Compile the five self-contained sources without resolving a package
+        # graph. Test discovery and execution still belong to XCTest and Xcode.
+        sdk = Path(subprocess.check_output(
+            ["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], text=True
+        ).strip())
+        developer = sdk.parents[1]
+        compiler = [
+            "xcrun", "swiftc", "-sdk", str(sdk), "-target", f"{os.uname().machine}-apple-ios18.0-simulator",
+            "-swift-version", "6", "-DDEV_AUTH", "-DDEBUG", "-DSWIFT_PACKAGE", "-Onone",
+            "-parse-as-library", "-F", str(developer / "Library/Frameworks"),
+            "-I", str(developer / "usr/lib"), "-L", str(developer / "usr/lib"),
+            "-module-cache-path", str(package / "ModuleCache"),
+        ]
         invoke([
-            "-scheme", "Kria", "-destination", "generic/platform=iOS Simulator",
-            "-derivedDataPath", str(derived), "-showBuildTimingSummary",
-            "ARCHS=" + os.uname().machine, "CODE_SIGNING_ALLOWED=NO", "build-for-testing",
+            *compiler, "-enable-testing", "-module-name", "Kria", "-emit-module",
+            "-emit-module-path", "Kria.swiftmodule", "-emit-object", "-whole-module-optimization",
+            *(IOS / "Kria" / (name + ".swift") for name in SOURCES), "-o", "Kria.o",
         ], dest / "build.log")
-        # Never guess a destination or run a stale test bundle.
+        bundle = package / "KriaTests.xctest"
+        bundle.mkdir()
+        invoke([
+            *compiler, "-module-name", "KriaTests", "-I", ".", "-Xlinker", "-bundle",
+            "-framework", "XCTest", "Kria.o", *TESTS, "-o", bundle / "KriaTests",
+        ], dest / "link.log")
+        (bundle / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "local.kria.tests", "CFBundleExecutable": "KriaTests",
+            "CFBundleName": "KriaTests", "CFBundlePackageType": "BNDL",
+            "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
+        }))
+        receipt = package / "Kria.xctestrun"
+        receipt.write_bytes(plistlib.dumps({"KriaTests": {
+            "TestBundlePath": "__TESTROOT__/KriaTests.xctest",
+            "TestHostPath": "__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/xctest",
+            "ProductModuleName": "KriaTests",
+            "IsAppHostedTestBundle": False,
+            "TestingEnvironmentVariables": {
+                "DYLD_FRAMEWORK_PATH": f"{developer}/Library/Frameworks:{developer}/Library/PrivateFrameworks",
+                "DYLD_LIBRARY_PATH": f"{developer}/usr/lib",
+            },
+        }}))
         device = str(uuid.UUID(sys.stdin.read().strip())).upper()
-        receipt, = (derived / "Build/Products").glob("*.xctestrun")
         text = invoke([
-            "-xctestrun", str(receipt), "-destination", f"platform=iOS Simulator,id={device}",
+            "xcodebuild", "-xctestrun", str(receipt), "-destination", f"platform=iOS Simulator,id={device}",
             "-parallel-testing-enabled", "NO", "-resultBundlePath", str(dest / "unit.xcresult"),
             "test-without-building",
         ], dest / "unit.log")
         absent = missing(text)
         if absent:
             raise ValueError(f"Missing passing XCTest results: {sorted(absent)}")
+        (result / "simulator-id.txt").write_text(device + "\n")
         print(f"Verified {len(inventory())} individual XCTest results")
 
 
