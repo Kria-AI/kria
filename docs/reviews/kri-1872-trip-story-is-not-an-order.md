@@ -30,8 +30,8 @@ wordings. "Main" is the best known rate from the same day.
 
 | Case | This change | Main |
 |---|---|---|
-| trip story: EN, EN with a wrong hint, DE, TR | 8, 8, 8, 7 of 8 | 11 of 18 with the next row, 3 runs a case |
-| a real order beside the story: EN, TR | 8, 8 of 8 | see above |
+| trip story: EN, EN with a wrong hint, DE, TR | 8, 8, 8, 7 of 8 | 11 of 18 over all six cases, 3 runs each |
+| a real order beside the story: EN, TR | 8, 8 of 8 | in the row above |
 | `kri716_group_and_add_a_title` | 8 of 8 | 6 of 8, 7 of 8 |
 | `real_prompt_games_day_montage` | 6 of 8 | 4 of 8, 0 of 8 |
 | `montage_altyazi_ekle` | 8 of 8 (the parser dropped the caption in 7) | 8 of 8 |
