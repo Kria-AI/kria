@@ -999,7 +999,7 @@ struct NativeEditorView: View {
         guard chatIdeas == nil else { return }
         #if DEBUG
         if let server = VisualIdeasUITestFixture.editorServer(session) {
-            ownAsks.configure(client: server, itemID: "fixture", consent: { .granted }, draftChanged: {})
+            ownAsks.configure(client: server, itemID: "fixture", consent: { .granted }, draftChanged: { [weak session] in if let session { server.show(in: session) } })
             ownAsks.previews.configure(client: server, itemID: "fixture")
             return ownIdeas.configure(client: server, itemID: "fixture", settle: { true })
         }

@@ -90,6 +90,8 @@ final class CutEffectUITests: XCTestCase {
             XCTAssertFalse(element(app, "cut-effect-version-0").exists, "nothing is made before a tap")
             XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$'")).count, 0, "T19: no price")
             shot(app, "cut-effect-ideas")
+            reveal(element(app, "cut-effect-make"), in: app)
+            shot(app, "cut-effect-make")
         }
         tap("cut-effect-make", in: app)
         XCTAssertTrue(element(app, "cut-effect-version-\(version)").waitForExistence(timeout: 10))
@@ -170,6 +172,27 @@ final class CutEffectUITests: XCTestCase {
         reveal(element(app, "cut-effect-compare"), in: app)
         shot(app, "cut-effect-german-large")
         reveal(element(app, "cut-effect-remove"), in: app)
+    }
+
+    /// The page for the whole video: every idea shows its own cut, and the second one can be picked.
+    func testTheWholeVideosIdeasShowTheirCuts() {
+        let app = launch()
+        let visuals = app.buttons["native-editor-tool-visuals"]
+        XCTAssertTrue(visuals.waitForExistence(timeout: 30))
+        visuals.tap()
+        let page = app.buttons["visuals-transition-ideas"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        for _ in 0..<6 where !page.isHittable { app.swipeUp() }
+        page.tap()
+        let second = element(app, "cut-effect-idea-1")
+        XCTAssertTrue(second.waitForExistence(timeout: 15))
+        XCTAssertTrue(element(app, "cut-effect-idea-0").isSelected)
+        for _ in 0..<4 where !second.isHittable { app.swipeUp() }
+        second.tap()
+        waitFor(second, "selected == true")
+        XCTAssertFalse(element(app, "cut-effect-idea-0").isSelected)
+        XCTAssertEqual(element(app, "cut-effect-make").label, "Make loop", "T22: the button makes the marked idea")
+        shot(app, "cut-effect-whole-video")
     }
 
     /// T18: shots that don't connect say so, and one typed prompt is enough to get a version all the same.

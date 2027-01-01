@@ -52,7 +52,7 @@ from app.models import (
 from app.pipeline.canvas import LANDSCAPE, PORTRAIT
 from app.pipeline.generated_clip import UnusableClip, check_provider_clip, make_phone_copy
 from app.pipeline.scene_doc import SCENE_FPS
-from app.services import fal_transport, transition_checks, visual_checks
+from app.services import fal_transport, shot_pieces, transition_checks, visual_checks
 from app.services.ai_cost_control import (
     PaidCallRequest,
     close_paid_call,
@@ -112,12 +112,13 @@ CURRENT_PRICE_VERSION = {
 # The phone's copy, by the shape asked for.
 _CANVASES = {"9:16": PORTRAIT, "16:9": LANDSCAPE}
 _ASPECT_RATIOS = {  # any other model: 9:16 only
+    HAPPY_WAN_PRIME_T2V: ("9:16", "16:9"),
     HAPPY_WAN_I2V: ("9:16", "16:9"),
     HAPPY_WAN_EDIT: ("9:16", "16:9"),
 }
 # The lengths the tested two-frame prompts use. Text-to-video is limited by its price alone.
 _TWO_FRAME_SECONDS = (2, 3)
-_EDIT_SECONDS = range(2, 6)
+_EDIT_SECONDS = range(shot_pieces.SHORTEST_S, shot_pieces.LONGEST_S + 1)
 FRAME_ASPECT_TOLERANCE = 0.08
 # Every request states all of these, so no price depends on a default fal may change.
 PAYLOAD_FIELDS = frozenset({"prompt", "duration", "resolution", "aspect_ratio", "audio"})
@@ -185,7 +186,7 @@ _GIVE_UP_AFTER = timedelta(hours=24)
 _IDLE = timedelta(minutes=3)
 _SUBMIT_LOST = timedelta(minutes=5)
 # Two uploads (or one piece of footage) and their links together stay far below `_SUBMIT_LOST`.
-_FRAME_UPLOAD_S = 20.0
+_FRAME_UPLOAD_S = 45.0
 _WRITE_PAUSES_S = (0.2, 1, 3)
 # Longer than `fal_transport.ANSWER_DEADLINE_S` and the retries that write the answer down.
 CANCEL_LEASE = timedelta(seconds=30)
@@ -373,8 +374,12 @@ def submit_video_job(
     _check_approval(quote, approved_digest)
     if needs_files and files is None:  # deleted since we looked
         raise VideoJobRefused("operation_removed", "The edit this take was for is gone")
-    # Row 45: only the newer notice says that a piece of footage is sent.
-    creator = (require_generated_media_consent if source is None else require_footage_consent)(user)
+    # Row 45: only the newer notices say that a piece of footage is sent, and how long it may be.
+    creator = (
+        require_generated_media_consent(user)
+        if source is None
+        else require_footage_consent(user, source.seconds)
+    )
     if not has_room_sync(db, item_id):
         raise VisualsFull()
     operation = GeneratedMediaOperation(
@@ -928,8 +933,9 @@ def admit_video_job(operation_id: uuid.UUID) -> str:
 def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bool:
     """False when the take moved on meanwhile."""
     owner_id, item_id = operation.user_id, operation.plan_item_id
+    part = shot_pieces.piece_of(operation)  # of a long shot: only the joined clip is a Visual
     with sync_session() as db:
-        if not has_room_sync(db, item_id):
+        if part is None and not has_room_sync(db, item_id):
             raise VisualsFull()
     copy = original.with_name("copy.mp4")
     # KRI-1827: an effect on a cut needs a copy of an exact length (`cut_effects.boundary_frames`).
@@ -949,7 +955,8 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
     metadata = store_verified_video(copy, copy_path, sha256=video.sha256)
     with sync_session() as db:
         _lock_for_a_visual(db, owner_id, item_id)
-        require_room_sync(db, item_id)
+        if part is None:
+            require_room_sync(db, item_id)
         operation = _locked(db, operation.id, missing_ok=True)
         if (
             operation is None
@@ -957,8 +964,14 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
             or _admission(operation).get("started_at") != claim
         ):
             return False
-        quote = (operation.request_metadata.get("cutaway") or {}).get("quote", "")
-        add_scene_visual(db, operation, video, metadata, prompt="", title=quote, cutaway=True)
+        if part is None:
+            quote = (operation.request_metadata.get("cutaway") or {}).get("quote", "")
+            add_scene_visual(db, operation, video, metadata, prompt="", title=quote, cutaway=True)
+        else:
+            operation.output_path = metadata.path
+            operation.output_generation = str(metadata.generation)
+            operation.content_sha256 = video.sha256
+            operation.duration_s = video.duration_s
         operation.original_path = original_path
         operation.pending_content = None
         operation.request_metadata = {**operation.request_metadata, **looked_at}
@@ -967,7 +980,10 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
         db.commit()
         if visual_checks.remake_is_due(operation):
             visual_checks.enqueue_remake(operation)
-    enqueue_poster(asset_id)
+        elif part is not None:
+            shot_pieces.settled(operation)
+    if asset_id is not None:
+        enqueue_poster(asset_id)
     return True
 
 

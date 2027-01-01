@@ -15,7 +15,7 @@
     "ChatCardDraftUITests": "creation",
     "ClipOrderUITests": "creation",
     "CreationUITests": "creation",
-    "CutEffectUITests": "creation",
+    "CutEffectUITests": "editor",
     "CutawayUITests": "creation",
     "DesignPickerUITests": "creation",
     "DeviceRenderUITests": "creation",

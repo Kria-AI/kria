@@ -562,9 +562,22 @@ struct NativeEditorContextStrip: View {
         } else { tools }
     }
 
+    private func switchVersion(_ title: LocalizedStringKey, _ symbol: String, _ identifier: String, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) { Label(title, systemImage: symbol).frame(minHeight: 44).padding(.horizontal, 16) }
+            .buttonStyle(NativeEditorContextButtonStyle(isAccent: true))
+            .accessibilityIdentifier(identifier)
+    }
+
     private var tools: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
+                if let slotID = session.shotSlotID(session.selection) {
+                    if session.shotVersions[slotID] != nil {
+                        switchVersion("Use original", "arrow.uturn.backward", "native-editor-shot-original") { session.showOriginalShot(slotID: slotID) }
+                    } else if session.canShowShotVersionAgain(session.selection) {
+                        switchVersion("Use AI version", "sparkle", "native-editor-shot-ai") { session.showShotVersionAgain(slotID: slotID) }
+                    }
+                }
                 if let onChangeWithAI {
                     Button(action: onChangeWithAI) {
                         Label("Change with AI", systemImage: "sparkle")

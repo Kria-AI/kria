@@ -1,5 +1,6 @@
 """Use Swift's parser to prove that only one reviewed method body changed."""
 
+from functools import lru_cache
 import re
 import subprocess
 
@@ -9,10 +10,13 @@ METHODS = {
 }
 
 
+# Controls compare many edits with the same original. Reuse only successful
+# parses of identical bytes and method names within this process.
+@lru_cache(maxsize=4)
 def split_method(source, method):
     tree = subprocess.run(
         ["swiftc", "-frontend", "-dump-parse", "-"], input=source,
-        capture_output=True, timeout=15, check=True,
+        capture_output=True, timeout=60, check=True,
     ).stdout.decode()
     # Require the immediate body of one type member. Unknown dump formats
     # deliberately leave the change on the full build.

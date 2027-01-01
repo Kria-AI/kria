@@ -84,7 +84,7 @@ returned a result, the row and the admin view say that the charge is an estimate
 (`actual_is_estimate`).
 
 **Budgets.** `AI_FAL_MONTHLY_BUDGET_USD` and `AI_FAL_VIDEO_BUDGET_USD` (both 100) and
-`AI_FAL_MAX_REQUEST_USD` (1). A per-account daily count, off by default, is
+`AI_FAL_MAX_REQUEST_USD` (3). A per-account daily count, off by default, is
 `AI_FAL_DAILY_TAKES_PER_USER` ("Per-effect access and reasons" below). The environment-wide
 `AI_PRODUCTION_MONTHLY_BUDGET_USD` still applies to fal spend on top of these.
 

@@ -2,7 +2,7 @@ import copy
 
 import pytest
 
-from app.schemas.edit_proposal import MAX_EDIT_PROPOSAL_MEDIA
+from app.schemas.edit_proposal import MAX_EDITOR_SOURCES
 from app.services.phone_editor_sources import (
     EDITOR_SOURCES_FIELD,
     attempt_matches,
@@ -84,7 +84,7 @@ def test_invalid_catalog_never_projects(rows):
 
 def test_catalog_schema_limit_is_enforced():
     with pytest.raises(ValueError, match="editor_source_limit"):
-        merge_editor_sources([source(str(i)) for i in range(MAX_EDIT_PROPOSAL_MEDIA + 1)], {})
+        merge_editor_sources([source(str(i)) for i in range(MAX_EDITOR_SOURCES + 1)], {})
 
 
 def test_retry_rotates_attempt_token_and_old_completion_cannot_match():

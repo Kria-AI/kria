@@ -5503,13 +5503,8 @@
   ],
   [
    "app/services/visual_asks.py",
-   "Kria can't change this clip. Speed changes, tilt, cards and clips Kria made don't work with this yet.",
-   "Kria bu klibi değiştiremiyor. Hızı değişmiş, eğilmiş, kart olan ya da Kria'nın yaptığı kliplerle bu henüz çalışmıyor."
-  ],
-  [
-   "app/services/visual_asks.py",
-   "New clips only work in vertical videos for now.",
-   "Yeni klipler şimdilik yalnızca dikey videolarda çalışıyor."
+   "Kria can't change this clip. Tilted clips and cards don't work with this yet.",
+   "Kria bu klibi değiştiremiyor. Eğilmiş klipler ve kartlarla bu henüz çalışmıyor."
   ],
   [
    "app/services/visual_asks.py",
@@ -5550,6 +5545,26 @@
    "app/kria/planner.py",
    "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.",
    "Bütün fotoğrafları çıkardım. {names} derken neyi kastettiğinden emin olamadım; başka bir klipse hangisi olduğunu söyle."
+  ],
+  [
+   "app/kria/visual_chat.py",
+   "I can give every shot this look. Nothing is made until you tap the card.",
+   "Her çekime bu görünümü verebilirim. Sen karta dokunana kadar hiçbir şey yapılmaz."
+  ],
+  [
+   "app/kria/visual_chat.py",
+   "I can give {shots} of your {all} shots this look. Nothing is made until you tap the card.",
+   "{all} çekimin {shots} tanesine bu görünümü verebilirim. Sen karta dokunana kadar hiçbir şey yapılmaz."
+  ],
+  [
+   "app/kria/visual_chat.py",
+   "Shots longer than 5 seconds change for their first 5 seconds. Update Kria to change all of them.",
+   "5 saniyeden uzun çekimlerin ilk 5 saniyesi değişir. Tamamı için Kria'yı güncelle."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "I can't find that photo in this video's Visuals. Add it again and tell me.",
+   "O fotoğrafı bu videonun Görsellerinde bulamıyorum. Yeniden ekleyip söyle."
   ]
  ],
  "retired": [
@@ -6877,6 +6892,21 @@
    "app/services/illustrated_intro.py",
    "The video or the price has changed. Check the price again.",
    "Video ya da fiyat değişti. Fiyatı yeniden kontrol et."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Kria can't change this clip. Speed changes, tilt, cards and clips Kria made don't work with this yet.",
+   "Kria bu klibi değiştiremiyor. Hızı değişmiş, eğilmiş, kart olan ya da Kria'nın yaptığı kliplerle bu henüz çalışmıyor."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "New clips only work in vertical videos for now.",
+   "Yeni klipler şimdilik yalnızca dikey videolarda çalışıyor."
+  ],
+  [
+   "app/kria/visual_chat.py",
+   "Shots longer than 5 seconds change for their first 5 seconds.",
+   "5 saniyeden uzun çekimlerin ilk 5 saniyesi değişir."
   ]
  ]
 }

@@ -241,21 +241,15 @@ log = structlog.get_logger()
 # only where the snapshot offers the `visual_ask` family, so every other prompt is byte-identical.
 # v160 (KRI-1972): a question about the video ("how many clips are in this video?") is answered
 # from CURRENT DRAFT, never met with "do you want to know it or change it?".
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v160"
+# v161: request_look {title, request, prompt, photo_id?} asks for one look over the whole video (ONE
+# LOOK FOR THE WHOLE VIDEO, prompts/edit_copilot_ops/visual_look.txt, and ASKED LOOKS), printed only
+# where the snapshot offers the `visual_look` family, so every other prompt is byte-identical.
+# v162: a chat edit holds up to 48 operations (was 16): MAX OPS and the font rule's bound.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v162"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
-# A single creator request may legitimately rename and restyle many distinct
-# text bars. Keep it bounded, but large enough for a full player roster.
-_MAX_OPS = 48
-
-
-def _operation_limit(snapshot: dict) -> int:
-    # Legacy browser proposals have their own client contract. Server-v2 drafts
-    # must advertise and parse the same bound as the registry and compiler.
-    return MAX_EDITOR_OPS if snapshot.get("editor_ops_version") == 2 else _MAX_OPS
-
-
+_MAX_OPS = MAX_EDITOR_OPS
 _MAX_UTTERANCE_CHARS = 12_000
 _GUIDED_TIMELINE_MAX_SLOTS = EDITOR_MAX_TIMELINE_SLOTS
 # Renderer-side guard only — the producer (snapshot.ts COPILOT_BEAT_MARKS_MAX)
@@ -2577,6 +2571,22 @@ def _format_snapshot(snapshot: dict) -> str:
             )
         if not asked:
             lines.append("(none)")
+        looks = snapshot["visual_asks"].get("looks")
+        if isinstance(looks, dict):
+            lines.append("\nASKED LOOKS (for the whole video, oldest first):")
+            for row in looks.get("asked") or []:
+                lines.append(
+                    f"- title={_field(row.get('title'), max_chars=60)!r} "
+                    f"request={_field(row.get('request'), max_chars=200)!r}"
+                )
+            lines.append("HER PHOTOS IN VISUALS (the newest first; use photo_id exactly as shown):")
+            for row in looks.get("photos") or []:
+                lines.append(
+                    f"- photo_id={_field(row.get('id'), max_chars=80)!r} "
+                    f"shows={_field(row.get('subject'), max_chars=80)!r}"
+                )
+            if not looks.get("photos"):
+                lines.append("(none)")
 
     if isinstance(snapshot.get("cutaways"), dict):
         # KRI-1822: only where chat clips are open (`app.kria.cutaway_chat.view`).
@@ -4965,7 +4975,7 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             prior_turns=_format_prior_turns(input.prior_turns),
             original_request_block=_original_request_block(input.original_request),
             snapshot=_format_snapshot(input.variant_snapshot),
-            max_ops=_operation_limit(input.variant_snapshot),
+            max_ops=_MAX_OPS,
         )
 
     def parse(self, raw_text: str, input: EditCopilotInput) -> EditCopilotOutput:  # noqa: A002
@@ -5085,7 +5095,7 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
 
         ops: list[dict] = []
         kept_ops = list(repair.kept_ops) if repair is not None else []
-        max_ops = _operation_limit(input.variant_snapshot) - sum(
+        max_ops = _MAX_OPS - sum(
             str(op.get("op")) not in (_BULK_OPS | {"replace_caption_text"}) for op in kept_ops
         )
         ordinary_op_count = 0

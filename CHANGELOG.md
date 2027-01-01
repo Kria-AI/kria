@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.52.0] - 2027-01-01
+
+### Changed
+- feat(kria): one chat edit holds up to 48 changes (KRI-1995) (#3045) <!-- release-pr: 3045 -->
+
+## [0.93.51.0] - 2027-01-01
+
+### Fixed
+- fix(kria): a trip told in order is not a clip order (KRI-1872) (#3042) <!-- release-pr: 3042 -->
+
+## [0.93.50.0] - 2027-01-01
+
+### Changed
+- feat: one look for the whole video, asked for in chat (KRI-1830) (#3032) <!-- release-pr: 3032 -->
+
+## [0.93.49.0] - 2027-01-01
+
+### Changed
+- ci(ios): avoid false scope failures on cold Swift startup (KRI-1534) (#3039) <!-- release-pr: 3039 -->
+
 ## [0.93.48.0] - 2027-01-01
 
 ### Fixed

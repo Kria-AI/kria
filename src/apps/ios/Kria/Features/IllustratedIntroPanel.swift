@@ -325,7 +325,11 @@ struct IntroOpeningPreview: View {
                     words(idea.title, "PlayfairDisplay-Bold", 150 * scale, size).position(x: size.width / 2, y: size.height * 0.44)
                     words(idea.subtitle, "Inter-Bold", 58 * scale, size).position(x: size.width / 2, y: size.height * 0.56)
                 }
-                .overlay(alignment: .bottom) { VisualTag(text: String(localized: "First picture of the opening")).fixedSize().padding(8) }
+                .overlay(alignment: .bottom) {
+                    // Two lines on the editor's small video, which is narrower than the words.
+                    VisualTag(text: String(localized: "First picture of the opening")).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true).padding(8)
+                }
                 // Part of a picture, so it does not grow with the text size.
                 .dynamicTypeSize(.large)
             }

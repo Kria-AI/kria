@@ -1,0 +1,56 @@
+{
+  "agent": "nova.plan.clip_intent_planner",
+  "prompt_version": "2027-01-01-order-says-edit-or-trip",
+  "input": {
+    "creator_request": "Fast switch between images. I landed in Linz and went to Salzburg after the game, but put the Salzburg pictures first",
+    "latest_user_message": "Fast switch between images. I landed in Linz and went to Salzburg after the game, but put the Salzburg pictures first",
+    "generated_brief": "Creative brief v0 (everything the creator has asked for, still in force):\n- [r1] [pace/global] fast\nLatest message: Fast switch between images. I landed in Linz and went to Salzburg after the game, but put the Salzburg pictures first",
+    "candidate_intents": null,
+    "available_clip_count": 14,
+    "clip_facts": true,
+    "clip_exclusions": true
+  },
+  "raw_text": "{\"intents\":[{\"intent_id\":\"i1\",\"op\":\"order\",\"attribute\":\"Salzburg pictures\",\"label_source\":\"clip\",\"transcript_kind\":null,\"creator_text\":null,\"caption_attribute\":null,\"position\":\"first\",\"order_says\":\"edit\",\"placeholder\":false,\"order_by\":null,\"exclusive\":false,\"requirement_id\":null,\"by_length\":null,\"under_s\":null,\"part_edge\":null,\"part_s\":null,\"part_attribute\":null,\"source_quote\":\"put the Salzburg pictures first\"}],\"question\":null}",
+  "output": {
+    "intents": [
+      {
+        "intent_id": "i1",
+        "op": "order",
+        "attribute": "Salzburg pictures",
+        "label_source": "clip",
+        "transcript_kind": null,
+        "creator_text": null,
+        "caption_attribute": null,
+        "position": "first",
+        "placeholder": false,
+        "order_by": null,
+        "exclusive": false,
+        "requirement_id": null,
+        "by_length": null,
+        "under_s": null,
+        "part_edge": null,
+        "part_s": null,
+        "part_attribute": null,
+        "source_quote": "put the Salzburg pictures first"
+      }
+    ],
+    "question": null
+  },
+  "meta": {
+    "source": "KRI-1872 control: a real order next to a trip story",
+    "expect_intents": [
+      {
+        "op": "order",
+        "source_quote_keywords": [
+          "Salzburg",
+          "first"
+        ],
+        "position": "first"
+      }
+    ],
+    "expect_any": true,
+    "expect_question": false,
+    "recorded": "live run 1 of 8 on 2027-01-01 (asked gemini-2.5-flash, served by gemini-3.5-flash-lite); whitespace compacted"
+  },
+  "prompt_sha": "37ed4facc2a92e47"
+}

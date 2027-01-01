@@ -859,6 +859,7 @@ private struct CreationWorkspaceView: View {
     @StateObject private var sceneSets = SceneSetCoordinator()
     @StateObject private var cutaways = CutawayCoordinator()
     @StateObject private var visualAsks = VisualAskCoordinator()
+    @StateObject private var visualLooks = VisualLookCoordinator()
     @StateObject private var visualIdeas = VisualIdeasCoordinator()
     @State private var visualIdeasVideo: String?
     /// The creator's own re-record steps; the rest of the flow is read from uploads and the thread (`rerecordPhase`).
@@ -1233,7 +1234,7 @@ private struct CreationWorkspaceView: View {
         if selectedFormat == nil, timelineMessages.isEmpty, pendingMessages.isEmpty {
             return String(localized: "Describe your video")
         }
-        if showsVisualIdeas { return visualAsks.hasAsks ? String(localized: "Or say what to change") : String(localized: "Create anything") }
+        if showsVisualIdeas { return visualAsks.hasAsks || visualLooks.hasLooks ? String(localized: "Or say what to change") : String(localized: "Create anything") }
         if visualIdeasItemID != nil, currentProject.status == .ready { return String(localized: "Ask for any change") }
         return String(localized: "Add instructions (optional)")
     }
@@ -2168,6 +2169,8 @@ private struct CreationWorkspaceView: View {
                 editorSession.shotToChange = ask.slotID
                 openEditor()
             }).chatRowPlace(entry.id).id(entry.id)
+        case .visualLook(let offer):
+            VisualLookRow(offer: offer, looks: visualLooks, previews: visualAsks.previews).chatRowPlace(entry.id).id(entry.id)
         case .message, .media:
             EmptyView() // Drawn directly by the transcript.
         }
@@ -3017,6 +3020,7 @@ private struct CreationWorkspaceView: View {
                 genericChatWorkspace
                     .task(id: clipsToRead) { await loadCutaways() }
                     .task(id: asksToRead) { await watchVisualAsks() }
+                    .task(id: asksToRead) { await watchVisualLooks() }
                     .task(id: ideasToRead) { await loadVisualIdeas() }
             }
         }
@@ -4043,6 +4047,19 @@ private struct CreationWorkspaceView: View {
                              draftChanged: { [weak editorSession] in await editorSession?.synchronizePromptRevision() })
         await visualAsks.load()
         await visualAsks.watch()
+    }
+
+    private func watchVisualLooks() async {
+        guard let itemID = fullThread?.activePlanItemID else { return }
+        // `self` would keep the whole chat, as above.
+        visualLooks.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                              settle: { [weak editorSession] in await editorSession?.settleForVisuals() ?? true },
+                              draftChanged: { [weak editorSession, weak visualAsks] in
+                                  await editorSession?.synchronizePromptRevision()
+                                  // Each shot's versions in the editor.
+                                  await visualAsks?.load()
+                              })
+        await visualLooks.watch()
     }
 
     private func loadVisualIdeas() async {
