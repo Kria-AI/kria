@@ -9,7 +9,12 @@ fails when the two files disagree.
 
 from __future__ import annotations
 
-from typing import Literal
+import math
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from app.pipeline.canvas import Canvas
 
 SAFE_TOP = 0.15
 SAFE_BOTTOM = 1.0 - 0.12
@@ -31,3 +36,22 @@ def covered_edge(box: tuple[float, float, float, float]) -> CoveredEdge | None:
     if bottom > BUTTON_COLUMN_TOP + _EPSILON and right > BUTTON_COLUMN_LEFT + _EPSILON:
         return "buttons"
     return None
+
+
+def turned_box(
+    row: Mapping[str, Any], box: tuple[float, float, float, float], canvas: Canvas
+) -> tuple[float, float, float, float]:
+    """``box`` as drawn when ``row`` is tilted (``rotation_deg``, around its own anchor)."""
+    angle = math.radians(float(row.get("rotation_deg") or 0))
+    if not angle:
+        return box
+    cx = float(row.get("x_frac") if row.get("x_frac") is not None else 0.5) * canvas.width
+    cy = float(row.get("y_frac") if row.get("y_frac") is not None else 0.5) * canvas.height
+    corners = [
+        (x * canvas.width - cx, y * canvas.height - cy)
+        for x in (box[0], box[2])
+        for y in (box[1], box[3])
+    ]
+    xs = [(cx + x * math.cos(angle) - y * math.sin(angle)) / canvas.width for x, y in corners]
+    ys = [(cy + x * math.sin(angle) + y * math.cos(angle)) / canvas.height for x, y in corners]
+    return min(xs), min(ys), max(xs), max(ys)

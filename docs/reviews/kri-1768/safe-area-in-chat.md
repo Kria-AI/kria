@@ -21,12 +21,18 @@ hand. The chat and the named positions kept 12% as "the top".
 | Ask | Before | After |
 | --- | --- | --- |
 | "Put it at the top" in the chat (named, or the y 0.12 the prompt teaches) | y 0.12 | the block's top edge at 15%, for any number of lines |
+| "Put it at the bottom" | y 0.85, a two-line text under the description | the same spot, or higher when the block would pass 88% |
 | An exact spot the apps cover | applied, no word | applied as asked, and the reply names the text and what covers it (EN, DE, TR) |
 | An exact spot that is clear | applied | the same |
-| An edit that leaves the text's place, size and words alone | no move | no move, no word |
+| An edit that names no place for the text | no move | no move, no word |
+| An edit that moves the text sideways only | applied | applied, no word about its height |
 | Label and title style positions `top_left`, `top`, `top_right` | y 0.12 | y 0.17 |
 
 Landscape videos and captions are left out. No prompt changed.
+
+"The top" is saved as an exact height, so three readers learned it: the receipt that says whether
+a text is where it was asked, the repair that takes back a move outside the flagged sections, and
+the finished-video review.
 
 ## Replay of the incident row
 
@@ -41,6 +47,8 @@ The production title row, through `keep_text_clear_of_apps`. Boxes are the measu
 
 ## Still open
 
+- An ask for exactly 12% or 85% cannot be told from "the top" or "the bottom": the chat model
+  sends the same number for both.
 - Instagram's profile "Posts" view and a Reel shared to a story were not measured. They crop the
   video or add their own rows, so 15% is not proven for them.
 - Corner texts (`PIN_TOP_Y`), list labels and score/topic labels still start at 12%.
