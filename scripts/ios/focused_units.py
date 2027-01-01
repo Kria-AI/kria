@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 IOS = ROOT / "src/apps/ios"
@@ -107,14 +109,31 @@ def baseline(ci, base, check=built_on_main):
     return run["id"]
 
 
+def merge_base(ci, base, head):
+    """Compare the hosted merge with the main parent GitHub actually checked out."""
+    parents = subprocess.check_output(
+        ["git", "show", "-s", "--format=%P", "HEAD"], cwd=ROOT, text=True, timeout=15
+    ).split()
+    if len(parents) != 2 or parents[1] != head:
+        return None
+    parent = parents[0]
+    if parent != base and not ci["is_ancestor"](base, parent):
+        return None
+    return parent
+
+
 def plan():
     import runpy
 
     base = os.environ["CI_BASE"]
-    if not re.fullmatch("[0-9a-f]{40}", base) or not eligible(changed(base, "HEAD")):
+    if not re.fullmatch("[0-9a-f]{40}", base):
+        return
+    ci = runpy.run_path(str(ROOT / "scripts/ci/select-tests.py"))
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        base = merge_base(ci, base, os.environ["CI_PR_HEAD"])
+    if not base or not eligible(changed(base, "HEAD")):
         return
     inventory()
-    ci = runpy.run_path(str(ROOT / "scripts/ci/select-tests.py"))
     proof = baseline(ci, base)
     if proof:
         print(f"Unchanged app build, units and compiled string check passed in ios.yml run {proof}")
@@ -122,7 +141,7 @@ def plan():
             print("run=true", file=output)
 
 
-def run(device):
+def run():
     result = ROOT / "test-results/ios"
     result.mkdir(parents=True, exist_ok=True)
     dest = Path(tempfile.mkdtemp(prefix="focused-", dir=result))
@@ -137,20 +156,35 @@ def run(device):
             folder.mkdir(parents=True)
             for path in files:
                 shutil.copyfile(path, folder / path.name)
-        command = [
-            "xcodebuild", "-scheme", "Kria", "-destination", f"platform=iOS Simulator,id={device}",
-            "-derivedDataPath", str(package / "DerivedData"), "-parallel-testing-enabled", "NO",
-            "-resultBundlePath", str(dest / "unit.xcresult"), "-showBuildTimingSummary",
-            "CODE_SIGNING_ALLOWED=NO", "test",
-        ]
-        log = dest / "unit.log"
-        with log.open("w") as output:
+
+        def invoke(args, log):
             slot = os.environ.get("KRIA_IOS_SLOT_FD")
-            status = subprocess.run(command, cwd=package, stdout=output, stderr=subprocess.STDOUT,
-                                    pass_fds=(int(slot),) if slot else ())
-        text = log.read_text(errors="replace")
-        print(text[-4000:])
-        status.check_returncode()
+            start = time.monotonic()
+            with log.open("w") as output:
+                status = subprocess.run(["xcodebuild", *args], cwd=package, stdin=subprocess.DEVNULL,
+                                        stdout=output, stderr=subprocess.STDOUT,
+                                        pass_fds=(int(slot),) if slot else ())
+            print(f"{log.stem}: {time.monotonic() - start:.1f}s", flush=True)
+            text = log.read_text(errors="replace")
+            if status.returncode or log.stem == "unit":
+                print(text[-4000:], flush=True)
+            status.check_returncode()
+            return text
+
+        derived = package / "DerivedData"
+        invoke([
+            "-scheme", "Kria", "-destination", "generic/platform=iOS Simulator",
+            "-derivedDataPath", str(derived), "-showBuildTimingSummary",
+            "ARCHS=" + os.uname().machine, "CODE_SIGNING_ALLOWED=NO", "build-for-testing",
+        ], dest / "build.log")
+        # Never guess a destination or run a stale test bundle.
+        device = str(uuid.UUID(sys.stdin.read().strip())).upper()
+        receipt, = (derived / "Build/Products").glob("*.xctestrun")
+        text = invoke([
+            "-xctestrun", str(receipt), "-destination", f"platform=iOS Simulator,id={device}",
+            "-parallel-testing-enabled", "NO", "-resultBundlePath", str(dest / "unit.xcresult"),
+            "test-without-building",
+        ], dest / "unit.log")
         absent = missing(text)
         if absent:
             raise ValueError(f"Missing passing XCTest results: {sorted(absent)}")
@@ -164,4 +198,4 @@ if __name__ == "__main__":
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             print(f"Using full Xcode verification: {error}")
     else:
-        run(sys.argv[1])
+        run()

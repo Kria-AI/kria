@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.41.0] - 2027-01-01
+
+### Changed
+- ci(ios): overlap simulator discovery with checkout and compilation (#3028) <!-- release-pr: 3028 -->
+
+## [0.93.40.0] - 2027-01-01
+
+### Changed
+- test(ios): reuse the transparent paste fixture and check every PNG byte (#3027) <!-- release-pr: 3027 -->
+
 ## [0.93.39.0] - 2027-01-01
 
 ### Changed
