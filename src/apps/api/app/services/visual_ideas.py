@@ -59,6 +59,7 @@ from app.services.intro_ideas import _about
 from app.services.scene_placement import Editable
 from app.services.transition_ideas import _SAME_LOOK_S, FEATURE, MAX_CALL_USD, _shortened
 from app.services.transition_words import ClipUnavailable, words
+from app.services.client_protocol import SPOKEN_CLIP_EDITS_FEATURE, current_client_features
 from app.services.visual_asks import AskRefused, Seat
 
 log = structlog.get_logger(__name__)
@@ -126,26 +127,22 @@ class _Video:
 
 
 def _video(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> _Video:
-    from app.services.kria_editor_ops import _variant_slots  # noqa: PLC0415
-
     edit = visual_asks._open(db, owner_id, item_id, lock=False)
+    if edit.host != "montage" and SPOKEN_CLIP_EDITS_FEATURE not in current_client_features():
+        raise AskRefused("ask_not_found")  # this app could not show the clip (row T11)
     base = visual_asks._opened(db, edit)
     plan = edit.job.assembly_plan or {}
     made = scene_clips.scene_sources(base.projected)  # scenes and clips Kria made
-    order = [slot.slot_id for slot in scene_clips.timeline(edit.job, base.projected)]
     shots, places = [], {}
-    for row in _variant_slots(base.projected, edit.job):
-        slot_id, can, place, covered = str(row.get("slot_id")), [], None, False
-        if slot_id not in order:
-            continue
-        number = order.index(slot_id) + 1
-        places[slot_id] = (number, str(row.get("media_id")))
-        if str(row.get("media_id")) in made:
+    for number, (slot_id, media_id) in enumerate(visual_asks.shown_clips(edit, base.projected), 1):
+        can, place, covered = [], None, False
+        places[slot_id] = (number, media_id)
+        if media_id in made:
             continue
         for kind in ("change_clip", "new_clip"):
             try:
-                found = visual_asks.seat(edit, base.projected, slot_id, kind)
-                covered = bool(visual_asks._in_the_way(edit, base, found)) or covered
+                found = visual_asks.find(edit, base.projected, slot_id, kind)
+                covered = visual_asks.is_covered(edit, base, found) or covered
             except AskRefused:
                 continue
             place = found

@@ -9,8 +9,9 @@ opened the family ``cutaway`` and wrote ``snapshot["cutaways"]``.
 over a figurative phrase and ends as she reacts. Offered only where the section also lists
 ``jokes``, which opens the family ``cutaway_joke``, so every other prompt stays as it was.
 
-``request_visual {kind, slot_index, request, prompt}`` asks for any picture change over one clip of
-a Montage. Offered only where ``visual_chat.view`` wrote ``snapshot["visual_asks"]``, which opens
+``request_visual {kind, slot_index, request, prompt, from_s?, to_s?}`` asks for any picture change
+over one clip. In a Talking or Voiceover edit only ``change_clip``, for a part of the clip if the
+two seconds of the video are given. Offered only where ``visual_chat.view`` wrote ``snapshot["visual_asks"]``, which opens
 the family ``visual_ask``.
 
 ``request_look {title, request, prompt, photo_id?}`` asks for one look over the whole video. Offered
@@ -118,13 +119,20 @@ def _coerce_request_visual(name: str, payload: dict, snapshot: dict, state: Any)
         or not isinstance(slots, list)
         or not 0 <= index < len(slots)
         or slots[index].get("removed")
-        or kind not in VISUAL_KINDS
+        or kind not in (snapshot["visual_asks"].get("kinds") or VISUAL_KINDS)
         or request is None
         or prompt is None
     ):
         state.invalid_value()
         return None
-    return {"kind": kind, "slot_index": index, "request": request, "prompt": prompt}
+    op = {"kind": kind, "slot_index": index, "request": request, "prompt": prompt}
+    from_s, to_s = _said_at(payload.get("from_s")), _said_at(payload.get("to_s"))
+    if not snapshot["visual_asks"].get("parts") or (from_s is None and to_s is None):
+        return op
+    if any(at is None or at is False for at in (from_s, to_s)) or to_s <= from_s:
+        state.invalid_value()
+        return None
+    return {**op, "from_s": from_s, "to_s": to_s}
 
 
 def _coerce_request_look(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None:
@@ -164,7 +172,7 @@ SPECS: list[OpSpec] = [
     OpSpec(
         name="request_visual",
         required=frozenset({"kind", "slot_index", "request", "prompt"}),
-        fields=frozenset({"kind", "slot_index", "request", "prompt"}),
+        fields=frozenset({"kind", "slot_index", "request", "prompt", "from_s", "to_s"}),
         family=frozenset({VISUAL_FAMILY}),
         coerce=_coerce_request_visual,
     ),

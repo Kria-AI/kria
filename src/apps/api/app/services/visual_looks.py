@@ -1,4 +1,4 @@
-"""One look over every shot of a Montage, asked for in chat.
+"""One look over every shot of a video, asked for in chat.
 
 A look is a group of ordinary asks (`visual_asks.py`), one for each shot it can change, that share
 its id and are drawn to match each other (`visual_previews.py`). It lives in the chat's state
@@ -22,7 +22,6 @@ from sqlalchemy.orm import Session
 from app.database import sync_session
 from app.models import CreationThread, PlanItemAsset, User
 from app.services import (
-    scene_clips,
     scene_placement,
     transitions,
     visual_asks,
@@ -107,11 +106,11 @@ def draft(
         if photo_id and photo_id not in [row["id"] for row in photos(db, owner_id, item_id)]:
             raise AskRefused("look_photo_gone")
         base = visual_asks._opened(db, edit)
-        slots = scene_clips.timeline(edit.job, base.projected)
+        slots = visual_asks.shown_clips(edit, base.projected)
         seats = []
-        for slot in slots:
+        for slot_id, _ in slots:
             try:
-                place = visual_asks.seat(edit, base.projected, slot.slot_id, _KIND)
+                place = visual_asks.find(edit, base.projected, slot_id, _KIND)
                 visual_asks._in_the_way(edit, base, place)
             except AskRefused:
                 continue
@@ -361,7 +360,7 @@ def _view(
         **{"look_id": look["look_id"], "title": look["title"], "request": look["request"]},
         "state": _state(states),
         "shots": len(here),
-        "of": len(scene_clips.timeline(edit.job, base.projected)),
+        "of": len(visual_asks.shown_clips(edit, base.projected)),
         "placed": states.count("placed"),
         "missing": len(missing),
         "estimate_usd": str(sum(Decimal(row["estimate_usd"]) for row in missing))

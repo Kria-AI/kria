@@ -81,7 +81,7 @@ from app.pipeline.phone_subtitled_plan import (
 from app.pipeline.phone_talking_inserts import inserts_from_recipe
 from app.pipeline.phone_timed_cards import TIMED_CARDS_FIELD, timed_cards_from_rows
 from app.pipeline.phone_voiceover_cut import replace_voiceover_cut
-from app.services import punchline
+from app.services import footage_changes, punchline
 from app.services.clip_grades import with_clip_grades
 from app.services.creator_render_contract import (
     CONTRACT_FIELD,
@@ -710,7 +710,10 @@ def _pin_with_cut_effects(
 
     def pin(candidate: EditRecipeV2, *, allow_media: bool) -> None:
         candidate = with_clip_grades(candidate, job.user_id, variant)
-        validate_phone_pilot_recipe(candidate, allow_editor_media=allow_media)
+        candidate = footage_changes.compiled(candidate, variant)
+        validate_phone_pilot_recipe(
+            candidate, allow_editor_media=allow_media or footage_changes.shown_in(candidate)
+        )
         request = make_device_request(
             job_id=job.id,
             variant_id=variant["variant_id"],
@@ -744,7 +747,7 @@ def _compile_editor_commit(
     uploaded_song: Any | None = None,
 ) -> None:
     """Recompile the staged variant onto the device and pin it (raises on a refusal)."""
-    previous = device_status(job, variant_id).request
+    previous = footage_changes.plain_request(device_status(job, variant_id).request)
     assembly = staged.assembly_plan
     variant = next(v for v in assembly["variants"] if v.get("variant_id") == variant_id)
     if variant.get("editor_timeline_mode") == "authored":
@@ -2109,10 +2112,12 @@ def _compile_subtitled_editor_commit(
         )
     duck_receipt = sfx_duck_receipt(lanes, recipe)
     recipe = with_clip_grades(recipe, staged.user_id, variant)
+    recipe = footage_changes.compiled(recipe, variant)
     validate_phone_pilot_recipe(
         recipe,
         allow_editor_media=bool(lanes.overlays or cutaways)
-        or _voiceover_allows_editor_media(recipe),
+        or _voiceover_allows_editor_media(recipe)
+        or footage_changes.shown_in(recipe),
     )
     request = make_device_request(
         job_id=previous.identity.job_id,
@@ -2774,7 +2779,8 @@ def _compile_narrated_editor_commit(
         raise ValueError("phone Voiceover titles aren't editable yet")
     # A caption edit, or a Save with nothing else to do, is a caption Save.
     caption_save = bool(caption_active) or not (
-        lanes_active
+        prep.get("cut_effects_changed")
+        or lanes_active
         or media_active
         or cut_active
         or text_active
@@ -2861,7 +2867,12 @@ def _compile_narrated_editor_commit(
     recipe = with_drawings(recipe, variant.get("drawings"))
     recipe = with_color_moments(recipe, variant.get("color_moments"))
     recipe = with_clip_grades(recipe, staged.user_id, variant)
-    validate_phone_pilot_recipe(recipe, allow_editor_media=_voiceover_allows_editor_media(recipe))
+    recipe = footage_changes.compiled(recipe, variant)
+    validate_phone_pilot_recipe(
+        recipe,
+        allow_editor_media=_voiceover_allows_editor_media(recipe)
+        or footage_changes.shown_in(recipe),
+    )
     request = make_device_request(
         job_id=previous.identity.job_id,
         variant_id=variant_id,
@@ -3013,7 +3024,12 @@ def _compile_voiceover_montage_editor_commit(
     recipe = with_drawings(recipe, variant.get("drawings"))
     recipe = with_color_moments(recipe, variant.get("color_moments"))
     recipe = with_clip_grades(recipe, staged.user_id, variant)
-    validate_phone_pilot_recipe(recipe, allow_editor_media=_voiceover_allows_editor_media(recipe))
+    recipe = footage_changes.compiled(recipe, variant)
+    validate_phone_pilot_recipe(
+        recipe,
+        allow_editor_media=_voiceover_allows_editor_media(recipe)
+        or footage_changes.shown_in(recipe),
+    )
     request = make_device_request(
         job_id=previous.identity.job_id,
         variant_id=variant_id,

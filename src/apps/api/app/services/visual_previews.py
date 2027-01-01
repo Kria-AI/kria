@@ -147,10 +147,9 @@ def _place(db: Session, edit: Editable, wanted: dict[str, Any]) -> Seat | None:
 
     try:
         base = visual_asks._opened(db, edit)
-        place = visual_asks.seat(edit, base.projected, wanted["slot_id"], wanted["kind"])
+        return visual_asks.still(edit, base.projected, wanted)
     except visual_asks.AskRefused:
         return None
-    return place if place.footage == wanted["footage"] else None
 
 
 # ── Asking ──────────────────────────────────────────────────────────────────────

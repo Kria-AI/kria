@@ -242,7 +242,17 @@ log = structlog.get_logger()
 # v160: request_look {title, request, prompt, photo_id?} asks for one look over the whole video (ONE
 # LOOK FOR THE WHOLE VIDEO, prompts/edit_copilot_ops/visual_look.txt, and ASKED LOOKS), printed only
 # where the snapshot offers the `visual_look` family, so every other prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v160"
+# v161: a Talking or Voiceover edit takes picture changes and looks too (PICTURE CHANGES IN THIS
+# VIDEO, `_SPOKEN_PICTURE_CHANGES`), printed only where the snapshot says ``parts``, so every other
+# prompt is byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v161"
+_SPOKEN_PICTURE_CHANGES = """
+PICTURE CHANGES IN THIS VIDEO (someone speaks in it; this wins over what is said for a Montage):
+- request_visual has kind "change_clip" only. Something she did not film uses another operation.
+- When she means a part of a clip ("while I talk about the trip", "from 0:10 to 0:15"), add both
+  "from_s" and "to_s", the seconds of the video it plays. Leave both out for the whole clip.
+- In every prompt for a clip where someone speaks, also keep the mouth, its movements and the
+  timing of every word exactly as they are."""
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -2565,6 +2575,8 @@ def _format_snapshot(snapshot: dict) -> str:
 
     if isinstance(snapshot.get("visual_asks"), dict):
         # Only where picture changes are open (`app.kria.visual_chat.view`).
+        if snapshot["visual_asks"].get("parts"):
+            lines.append(_SPOKEN_PICTURE_CHANGES)
         lines.append("\nASKED PICTURE CHANGES (what she asked for before, oldest first):")
         asked = [row for row in snapshot["visual_asks"].get("asked") or [] if isinstance(row, dict)]
         index_of = {

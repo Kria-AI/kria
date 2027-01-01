@@ -58,6 +58,8 @@ EFFECT_GROUPS_FEATURE = "effectGroups"
 CLIP_EDITS_FEATURE = "clipEdits"
 # A build that draws the card of one look for the whole video (`services/visual_looks.py`).
 VISUAL_LOOKS_FEATURE = "visualLooks"
+# The app shows a changed clip in a Talking or Voiceover edit, where it is a group of its own.
+SPOKEN_CLIP_EDITS_FEATURE = "spokenClipEdits"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
