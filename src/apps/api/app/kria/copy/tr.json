@@ -973,7 +973,7 @@
     "Kept {kept} of {total} sourced facts.": "{total} kaynaklı bilginin {kept} tanesini tuttum.",
     "Kept {text} exactly as you wrote it and left out the change I couldn't make to it": "{text} metnini yazdığın gibi bıraktım, ona yapamadığım değişikliği eklemedim",
     "Kria can't change the framing or the colours of a moment yet. Nothing was changed.": "Kria bir anın kadrajını veya renklerini henüz değiştiremiyor. Hiçbir şey değişmedi.",
-    "Kria can't change this clip. Tilt, split screen, cards and a replaced background don't work with this yet.": "Kria bu klibi değiştiremiyor. Eğilmiş, bölünmüş ekranda ya da kart olan ve arka planı değişmiş kliplerle bu henüz çalışmıyor.",
+    "Kria can't change this clip. Tilted clips, cards, split screen and a replaced background don't work with this yet.": "Kria bu klibi değiştiremiyor. Eğilmiş, bölünmüş ekranda ya da kart olan ve arka planı değişmiş kliplerle bu henüz çalışmıyor.",
     "Kria can't make this right now. Try again later.": "Kria bunu şu anda yapamıyor. Daha sonra yeniden dene.",
     "Kria cannot make an instrumental right now.": "Kria şu anda enstrümantal müzik hazırlayamıyor.",
     "Kria cannot make an intro right now. Try again later.": "Kria şu anda giriş hazırlayamıyor. Daha sonra yeniden dene.",
