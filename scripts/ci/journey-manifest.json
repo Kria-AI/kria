@@ -5350,6 +5350,7 @@
         "src/apps/ios/Kria/Core/CutEffect.swift",
         "src/apps/ios/Kria/Core/CutEffectCoordinator.swift",
         "src/apps/ios/Kria/Features/CutEffectPanel.swift",
+        "src/apps/ios/Kria/Features/CutEffectPictures.swift",
         "src/apps/ios/Kria/Features/CutEffectUITestFixture.swift",
         "src/apps/ios/Kria/Features/NativeCutEffects.swift",
         "src/apps/ios/Tests/KriaTests/CutEffectTests.swift",

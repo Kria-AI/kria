@@ -55,7 +55,7 @@ final class IllustratedIntroUITests: XCTestCase {
         let row = app.buttons["native-editor-open-intro"]
         reveal(row, in: app)
         row.tap()
-        XCTAssertTrue(app.buttons["intro-make-0"].waitForExistence(timeout: 10), "ideas are there and nothing had to be filled in")
+        XCTAssertTrue(app.buttons["intro-make"].waitForExistence(timeout: 10), "ideas are there and nothing had to be filled in")
     }
 
     private func waitUntilSelected(_ element: XCUIElement) {
@@ -63,14 +63,19 @@ final class IllustratedIntroUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
     }
 
-    /// P2, P7, P10: ready ideas with their price on the button, one typed idea, a clip that waits until it is added, and a
-    /// change of language and place without a price.
+    /// P2, P7, P10, P13, P14: ready ideas without a price, one typed idea, a clip that waits until it is added, and a
+    /// change of language and place.
     func testP2P7P10AnIntroIsPickedMadeAddedAndSwitched() {
         let app = launch()
         openIntro(app)
         XCTAssertEqual(app.textFields.count + app.textViews.count, 1, "one field for an idea of their own, and no form")
-        XCTAssertTrue(element(app, "intro-idea-1").exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$'")).count, 0, "no price")
+        XCTAssertTrue(app.buttons["intro-idea-0"].isSelected)
+        XCTAssertTrue(element(app, "intro-preview").waitForExistence(timeout: 5), "the opening is shown over the video")
         shot(app, "intro-ideas")
+        app.buttons["intro-idea-1"].tap()
+        waitUntilSelected(app.buttons["intro-idea-1"])
+        XCTAssertTrue(element(app, "intro-line").label.contains("chalk"), "P14: what is marked is what is made")
         let wish = element(app, "intro-wish")
         reveal(wish, in: app)
         wish.tap()
@@ -79,15 +84,16 @@ final class IllustratedIntroUITests: XCTestCase {
         reveal(send, in: app)
         send.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "The tram melts into watercolour")).firstMatch.waitForExistence(timeout: 10))
-        let make = app.buttons["intro-make-0"]
+        let make = app.buttons["intro-make"]
         let inView = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: make)
-        XCTAssertEqual(XCTWaiter.wait(for: [inView], timeout: 5), .completed, "the panel shows the new idea, not an old one and its price")
-        XCTAssertTrue(make.label.contains("0.30") || make.label.contains("0,30"), "the price is on the button: \(make.label)")
+        XCTAssertEqual(XCTWaiter.wait(for: [inView], timeout: 5), .completed, "the panel shows the new idea")
+        XCTAssertTrue(app.buttons["intro-idea-0"].isSelected, "her own opening is the one that is made")
         shot(app, "intro-own-idea")
         make.tap()
         let add = app.buttons["intro-place"]
         XCTAssertTrue(add.waitForExistence(timeout: 20), "the clip is finished and waits")
         XCTAssertFalse(app.buttons["intro-remove"].exists, "it is not in the video yet")
+        XCTAssertFalse(element(app, "intro-preview").exists, "P13")
         reveal(add, in: app, up: true)
         shot(app, "intro-ready")
         add.tap()
@@ -102,7 +108,7 @@ final class IllustratedIntroUITests: XCTestCase {
         over.tap()
         waitUntilSelected(over)
         XCTAssertTrue(element(app, "intro-ends-elsewhere").waitForExistence(timeout: 5), "the clip was made for the other place")
-        XCTAssertFalse(app.buttons["intro-make-0"].exists)
+        XCTAssertFalse(app.buttons["intro-make"].exists)
         let remove = app.buttons["intro-remove"]
         reveal(remove, in: app)
         remove.tap()
@@ -114,7 +120,7 @@ final class IllustratedIntroUITests: XCTestCase {
         let app = launch(language: "tr", textSize: "accessibility5")
         openIntro(app)
         shot(app, "intro-ideas-tr-ax5")
-        for id in ["intro-make-0", "intro-make-1", "intro-other-ideas"] {
+        for id in ["intro-make", "intro-other-ideas"] {
             let button = app.buttons[id]
             reveal(button, in: app)
             XCTAssertFalse(button.label.isEmpty, id)

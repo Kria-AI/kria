@@ -112,7 +112,7 @@ final class IllustratedIntroTests: XCTestCase {
         let api = NativeEditorTestSupport.api()
         let offered: IllustratedIntroIdeas = try answer("ideas"), made: IllustratedIntroMade = try answer("made")
         let first = try XCTUnwrap(offered.ideas.first), tap = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000001828"))
-        XCTAssertEqual(first.price, SceneCardText.price(0.3))
+        XCTAssertTrue(first.canMake)
         XCTAssertEqual(first.start, .init(mediaID: "clip-1", sourceS: 3, zoom: 2, centerX: 0.4, centerY: 0.6))
         XCTAssertEqual(made.order.words, ["en": .init(title: "Lisboa", subtitle: "The gelato run")])
         func sends<Answer: Decodable & Equatable>(_ name: String, _ send: () async throws -> Answer) async throws {
@@ -146,7 +146,7 @@ final class IllustratedIntroTests: XCTestCase {
 
     // MARK: Paying
 
-    /// P2: the ideas come by themselves and order nothing. An idea whose price cannot be read is not for sale.
+    /// P2: the ideas come by themselves and order nothing. An idea whose estimate cannot be read cannot be made.
     func testP2LookingOrdersNothing() async {
         let server = Server(idea, words), intro = await coordinator(server)
         XCTAssertTrue(intro.wantsIdeas)
@@ -160,7 +160,7 @@ final class IllustratedIntroTests: XCTestCase {
         XCTAssertEqual(intro.ideas?.ideas, [idea])
         XCTAssertTrue(server.ordered.isEmpty)
         let odd = IllustratedIntroIdea(id: "odd", name: "", line: "", title: "", subtitle: "", start: idea.start, seconds: 3, estimateUSD: "soon")
-        XCTAssertNil(odd.price)
+        XCTAssertFalse(odd.canMake)
     }
 
     /// P3: without a yes to sending the picture nothing is ordered, and the idea stays for another try.
@@ -211,6 +211,40 @@ final class IllustratedIntroTests: XCTestCase {
     }
 
     // MARK: Waiting and placing
+
+    /// P15: while the picture of the next opening is read, the one before is gone; an answer that comes too late is dropped.
+    func testP15APictureIsNeverShownForAnotherOpening() async {
+        @MainActor final class SlowReader {
+            var waiting: [FramePoint: CheckedContinuation<UIImage?, Never>] = [:]
+            func read(_ point: FramePoint) async -> UIImage? { await withCheckedContinuation { waiting[point] = $0 } }
+            func wait(for point: FramePoint) async { while waiting[point] == nil { await Task.yield() } }
+            func answer(_ point: FramePoint, _ image: UIImage) { waiting.removeValue(forKey: point)?.resume(returning: image) }
+        }
+        let file = URL(fileURLWithPath: "/clip.mp4"), a = FramePoint(url: file, time: 1), b = FramePoint(url: file, time: 2)
+        let imageA = UIImage(), imageB = UIImage(), picture = FramePicture(), reader = SlowReader()
+
+        let first = Task { await picture.load(a, read: reader.read) }
+        await reader.wait(for: a)
+        reader.answer(a, imageA)
+        await first.value
+        XCTAssertTrue(picture.image(of: a) === imageA)
+
+        let second = Task { await picture.load(b, read: reader.read) }
+        await reader.wait(for: b)
+        XCTAssertNil(picture.image(of: b), "nothing of A under B's title while B is read")
+        reader.answer(b, imageB)
+        await second.value
+        XCTAssertTrue(picture.image(of: b) === imageB)
+        XCTAssertNil(picture.image(of: a))
+
+        // She goes to A and back to B before A is read: SwiftUI cancels A's task.
+        let late = Task { await picture.load(a, read: reader.read) }
+        await reader.wait(for: a)
+        late.cancel()
+        reader.answer(a, imageA)
+        await late.value
+        XCTAssertTrue(picture.image(of: b) === imageB, "the late picture of A replaces nothing")
+    }
 
     /// P6, P7: the clip and her words survive a closed editor, and the clip waits until she adds it.
     func testP6P7TheClipAndTheWordsWaitForHer() async {

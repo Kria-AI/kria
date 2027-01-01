@@ -974,6 +974,7 @@ struct NativeEditorView: View {
     }
 
     @ViewBuilder private var shotCompare: some View {
+        if case .intro = panel { IntroOpeningPreview(session: session, intro: intro) }
         if case .shotAI = panel { VisualShotCompare(suggestions: visualIdeas, previews: visualAsks.previews) }
     }
 

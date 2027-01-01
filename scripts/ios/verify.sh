@@ -65,7 +65,8 @@ if [[ "$MODE" == "boot" ]]; then
 fi
 
 if [[ "$MODE" == "isolated" ]]; then
-  python3 "$REPO_ROOT/scripts/ios/focused_units.py" "$(select_simulator)"
+  # Xcode can build for the simulator SDK while CoreSimulator finds our device.
+  select_simulator | python3 "$REPO_ROOT/scripts/ios/focused_units.py" run
   exit 0
 fi
 

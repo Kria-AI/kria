@@ -812,16 +812,19 @@ jobs:
         leg: ${{ fromJSON(needs.changes.outputs.native_legs || '["unit"]') }}
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: ${{ needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false' && '0' || '1' }}
-      - name: Prepare native result directories
-        run: mkdir -p test-results/kri-559 test-results/ios
       - name: Set up Xcode
         if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
+      - name: Start simulator discovery during checkout
+        if: needs.changes.outputs.ios == 'true' && needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false'
+        run: nohup xcrun simctl list devices available -j > "$RUNNER_TEMP/simulator-discovery.log" 2>&1 < /dev/null &
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false' && '0' || '1' }}
+      - name: Prepare native result directories
+        run: mkdir -p test-results/kri-559 test-results/ios
       - name: Start simulator boot early
         if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'
         run: |
@@ -837,6 +840,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ios/focused_units.py plan
       - name: Compile isolated Swift sources and run their XCTest suites on iPhone
         if: steps.isolated.outputs.run == 'true'

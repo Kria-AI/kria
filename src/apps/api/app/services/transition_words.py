@@ -164,9 +164,9 @@ _WORDS: dict[str, tuple[str, str, str]] = {
         "Kria arbeitet gerade an diesem Video. Versuch es gleich noch mal.",
     ),
     "quote_changed": (
-        "The edit has changed. Check the price again before you make it.",
-        "Video değişti. Hazırlamadan önce fiyata yeniden bak.",
-        "Das Video hat sich geändert. Sieh dir den Preis noch einmal an.",
+        "The edit has changed. Look at the ideas again before you make one.",
+        "Video değişti. Bir şey yapmadan önce fikirlere yeniden bak.",
+        "Das Video hat sich geändert. Sieh dir die Ideen noch einmal an.",
     ),
     "take_in_progress": (
         "A version is already being made here. Wait until it is ready.",

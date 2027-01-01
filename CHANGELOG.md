@@ -2,6 +2,46 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.41.0] - 2027-01-01
+
+### Changed
+- ci(ios): overlap simulator discovery with checkout and compilation (#3028) <!-- release-pr: 3028 -->
+
+## [0.93.40.0] - 2027-01-01
+
+### Changed
+- test(ios): reuse the transparent paste fixture and check every PNG byte (#3027) <!-- release-pr: 3027 -->
+
+## [0.93.39.0] - 2027-01-01
+
+### Changed
+- ci(api): refresh the test times that balance the API runners (KRI-1534) (#3026) <!-- release-pr: 3026 -->
+
+## [0.93.38.0] - 2027-01-01
+
+### Changed
+- ci(ios): find a verified native build after contracts-only pushes (#3025) <!-- release-pr: 3025 -->
+
+## [0.93.37.0] - 2027-01-01
+
+### Changed
+- test(ios): synchronize intake wake and cancellation without fixed delays (#3024) <!-- release-pr: 3024 -->
+
+## [0.93.36.0] - 2027-01-01
+
+### Changed
+- feat(visuals): transitions and the opening as pictures, without prices (KRI-1830) (#3019) <!-- release-pr: 3019 -->
+
+## [0.93.35.0] - 2027-01-01
+
+### Changed
+- fix(ci): fail closed on unverified iPhone baseline inputs (KRI-1534) (#3021) <!-- release-pr: 3021 -->
+
+## [0.93.34.0] - 2027-01-01
+
+### Changed
+- fix(review): count all running processes when one exits mid-count (KRI-1534) (#3022) <!-- release-pr: 3022 -->
+
 ## [0.93.33.0] - 2026-12-31
 
 ### Changed

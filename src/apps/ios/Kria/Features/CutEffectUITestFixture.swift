@@ -17,7 +17,7 @@ enum CutEffectUITestFixture {
     private static let takes = (0..<4).map { "take-\($0)" }
 
     static let visuals: [CreationVisual] = takes.map {
-        CreationVisual(cutaway: true, id: "asset-" + $0, kind: "video", status: "ready", sourceFilename: $0 + ".mp4", displayURL: nil,
+        CreationVisual(cutaway: true, id: "asset-" + $0, kind: "video", status: "ready", sourceFilename: $0 + ".mp4", displayURL: Bundle.main.url(forResource: "featured-bosphorus", withExtension: "mp4"),
                        previewURL: nil, retryable: nil, gcsPath: "users/fixture/plan/fixture/pool/\($0).mp4", durationS: 4)
     }
 

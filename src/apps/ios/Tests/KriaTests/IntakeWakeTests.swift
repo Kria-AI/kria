@@ -19,7 +19,8 @@ import XCTest
 
     func testASignalWhileWaitingWakesBeforeTheTimeout() async {
         let wake = IntakeWake()
-        Task { try? await Task.sleep(for: .milliseconds(30)); wake.signal() }
+        // This actor can run the signal task only after the current wait yields.
+        Task { @MainActor in wake.signal() }
         let took = await elapsed { await wake.wait(timeout: .seconds(5)) }
         XCTAssertLessThan(took, .seconds(1))
     }
@@ -33,8 +34,15 @@ import XCTest
 
     func testCancellingTheWaitingTaskEndsTheWait() async {
         let wake = IntakeWake()
-        let waiting = Task { @MainActor in await wake.wait(timeout: .seconds(30)) }
-        try? await Task.sleep(for: .milliseconds(30))
+        // Hand off on the same actor. The test resumes once the waiter has suspended,
+        // so cancellation cannot pass by taking the already-cancelled entry path.
+        let (started, ready) = AsyncStream<Void>.makeStream()
+        let waiting = Task { @MainActor in
+            ready.yield(())
+            ready.finish()
+            await wake.wait(timeout: .seconds(30))
+        }
+        for await _ in started { break }
         waiting.cancel()
         let took = await elapsed { await waiting.value }
         XCTAssertLessThan(took, .seconds(2))
