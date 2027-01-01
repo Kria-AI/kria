@@ -160,6 +160,10 @@ to the clip that shows it: boiling the pasta, grating the pecorino. Use the
 eating shot at the very end. Big readable captions. Title: "Cacio e pepe in 10
 minutes".` yields one order intent per step plus the eating shot as `last`, and
 nothing for "Big readable captions" or the title.
+One exception: a title asked for together with a group of named clips belongs to that
+group. `Group the Porto clips together and add a title that says Porto` yields the
+group AND one caption whose `attribute` is the Porto clips and whose `creator_text` is
+"Porto". Return both, never the group alone.
 Text for the whole video is not a caption intent either: an introduction, an
 explanation, or facts about the place or topic ("include some facts about
 Lisbon to show why people should go, an introductory explanation", "add a short
@@ -273,9 +277,9 @@ Every intent must contain:
   ...", "in this order: ..."). Words that only tell where the creator went or what they
   did ("we got to Porto first and filmed a few of these", "we hiked, then swam, then had
   dinner") are never an order quote: when nothing better can be quoted, leave the order
-  intent out, even if a candidate hint has it. This is about `order` only. A group still
-  quotes the words that ask for the grouping ("group the clips by activity"), one intent
-  per named value, all with that same quote.
+  intent out, even if a candidate hint has it. This is about `order` only: every other
+  operation is still returned, each with the words that ask for it. A group quotes the
+  words that ask for the grouping ("group the clips by activity").
 - creator_text only when it is exact creator-written on-screen caption copy;
   never author it yourself.
 
