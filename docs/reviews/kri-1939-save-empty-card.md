@@ -547,5 +547,6 @@ of the rounds with the fix the same report came, and the message followed as it 
 |---|---|---|
 | 28, the seek lands late | `testALateRateDoesNotUncoverOrUnmuteTheWrongSecond` | fails each time (3 of 3, and once in its final form): the wrong second is shown and heard |
 | 28, the seek is lost | `testALateRateWithALostSeekStillSaysSo` | fails each time (the same): no message after 60 s, as on the GitHub Mac |
-| 29 | `testALostSeekToASecondTheVideoReachesByItselfPlaysOnFromThere` | passes, guards the behaviour |
+| 29 | `testALostSeekToASecondTheVideoReachesByItselfNeverShowsAnotherOne` | passes, guards the behaviour. A hold-up just then can make the app miss that moment, so it takes either end: plays on from that second, or the message. The second before is never seen or heard |
+| 29, the app looks again only 0.8 s after the video has passed the tapped second | `testALostSeekToASecondTheVideoHasLongPassedSaysSo` | passes, guards the behaviour: the message |
 | 17, the failed test | `testASeekThatNeverComesLeavesThePictureOfTheTappedSecond` | passes: the video now stands after the tapped second, so 29 cannot happen in it. It also checks that the seek was lost |

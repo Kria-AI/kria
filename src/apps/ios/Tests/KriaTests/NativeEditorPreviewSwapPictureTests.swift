@@ -917,28 +917,69 @@ import KriaMediaEngine
     }
 
     /// The seek is lost each time and the video gets to the tapped second by itself before the wait is over. That is the second
-    /// the creator asked for, so it plays on; until then the picture stays and nothing is heard.
-    func testALostSeekToASecondTheVideoReachesByItselfPlaysOnFromThere() async throws {
+    /// the creator asked for, so it plays on. A Mac that holds the app up just then can make it miss that moment; then it has
+    /// to say so. Either way the second it stood at is neither seen nor heard.
+    func testALostSeekToASecondTheVideoReachesByItselfNeverShowsAnotherOne() async throws {
         let (canvas, ears) = try await openCanvasWithSound(pausedAt: 3)
         defer { canvas.close() }
-        let session = canvas.session
+        let session = canvas.session, player = try XCTUnwrap(session.player)
         let seeks = try SlowSeeks(by: .milliseconds(0), loses: .max)
         defer { seeks.end() }
 
         session.togglePlayback()
         var early = false
-        let seen = await canvas.pictures(for: .milliseconds(150)) {
-            let green = canvas.picture() == .green
-            if green, session.currentTime < 2.9 { early = true }
-            return green && ears.heard.contains(.high)
+        let seen = await canvas.pictures(for: .milliseconds(150), within: .seconds(120)) {
+            let there = player.currentTime().seconds > 2.9
+            if !session.previewStalled, !there, canvas.picture() != .red || !ears.muted { early = true }
+            return session.previewStalled || (canvas.picture() == .green && ears.heard.contains(.high))
         }
         XCTAssertGreaterThan(seeks.lost, 0, "setup: Play's seek was lost")
         XCTAssertEqual(seeks.landed, 0, "setup")
-        XCTAssertFalse(early, "uncovered before it was there")
+        XCTAssertFalse(early, "uncovered or unmuted before it was there")
+        guard !session.previewStalled else {
+            XCTAssertEqual(seen, [.red])
+            XCTAssertEqual(session.currentTime, 3, accuracy: 0.05)
+            return
+        }
         XCTAssertEqual(seen, [.red, .green])
         XCTAssertEqual(ears.heard, [.high])
-        XCTAssertFalse(session.previewStalled)
+        XCTAssertGreaterThan(try XCTUnwrap(ears.unmutedAt), 2.9)
+        XCTAssertGreaterThan(try XCTUnwrap(ears.heardFrom), 2.9, "nothing from before it")
         XCTAssertTrue(session.isPlaying)
+    }
+
+    /// The same, but the app is held up while the video passes that second, and looks again only well after it: that is no
+    /// longer the second the creator asked for.
+    func testALostSeekToASecondTheVideoHasLongPassedSaysSo() async throws {
+        let (canvas, ears) = try await openCanvasWithSound(pausedAt: 1)
+        defer { canvas.close() }
+        let session = canvas.session, player = try XCTUnwrap(session.player)
+        session.playedFrameBound = .milliseconds(500)
+        let seeks = try SlowSeeks(by: .milliseconds(0), loses: .max)
+        defer { seeks.end() }
+
+        session.togglePlayback()
+        holdUpTheApp { player.currentTime().seconds > 1.8 }
+        XCTAssertGreaterThan(player.currentTime().seconds, 1.8, "setup: it passed the tapped second")
+        XCTAssertEqual(canvas.picture(), .red)
+        var audible = false
+        let seen = await canvas.pictures(for: .milliseconds(300)) {
+            if !session.previewStalled, !ears.muted { audible = true }
+            return session.previewStalled
+        }
+        XCTAssertGreaterThan(seeks.lost, 0, "setup: Play's seek was lost")
+        XCTAssertEqual(seeks.landed, 0, "setup")
+        XCTAssertTrue(session.previewStalled)
+        XCTAssertEqual(seen, [.red])
+        XCTAssertFalse(audible, "muted until it says so")
+        XCTAssertFalse(session.isPlaying)
+        XCTAssertEqual(session.currentTime, 1, accuracy: 0.05)
+    }
+
+    /// Nothing of the app runs meanwhile; the player goes on by itself.
+    private func holdUpTheApp(until done: () -> Bool) {
+        let limit = Date(timeIntervalSinceNow: 30)
+        while !done(), Date() < limit { Thread.sleep(forTimeInterval: 0.02) }
     }
 
     /// The same with the picture of another second still up.
