@@ -186,6 +186,11 @@ class Seat:
     length_s: float
 
     @property
+    def names(self) -> tuple[str, ...]:
+        """What the recipe and the editor call it, piece by piece."""
+        return (self.slot_id,)
+
+    @property
     def footage(self) -> list[Any]:
         """What must be the same when the tap comes. The clip may have moved."""
         return [self.media_id, round(self.in_s, 3), list(self.crop or ()), self.canvas]
@@ -235,6 +240,12 @@ class FootageSeat(Seat):
     """Seconds of her footage in a Talking or Voiceover edit. ``start_s`` is where the video first
     plays them and ``length_s`` counts in her footage, pauses cut out of it too."""
 
+    clips: tuple[str, ...] = ()
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return self.clips
+
     @property
     def footage(self) -> list[Any]:
         return [*super().footage, round(self.in_s + self.length_s, 3)]
@@ -270,6 +281,7 @@ def _on_footage(shot: footage_changes.Stretch) -> FootageSeat:
         canvas=shot.canvas,
         start_s=shot.start_s,
         length_s=shot.out_s - shot.in_s,
+        clips=shot.clips,
     )
 
 
@@ -751,6 +763,7 @@ def _view(
         "estimate_usd": str(_price(now, ask["kind"])) if now else None,
         **{"state": state, "code": code},
         **{"slot_id": now.slot_id if now else ask["slot_id"]},
+        "slot_ids": list(now.names) if now else [ask["slot_id"]],
         "shot": shot_number(edit, base.projected, now.slot_id if now else ask["slot_id"]),
         **{"line": ask.get("line") or "", "still_url": visual_stills.url(ask.get("still"))},
         "preview_url": visual_previews.url(edit.thread, str(ask_id)),

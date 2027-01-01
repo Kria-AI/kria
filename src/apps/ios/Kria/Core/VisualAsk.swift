@@ -26,6 +26,8 @@ struct VisualAsk: Decodable, Equatable, Sendable, Identifiable {
     let message: String?
     /// The clip it is about, and that clip's number in the video now.
     var slotID: String? = nil
+    /// Every name of it: in a Talking video the shot can be several pieces with pauses cut out between them.
+    var slotIDs: [String]? = nil
     var shot: Int? = nil
     /// What will be seen, for an idea of Kria's.
     var line: String? = nil
@@ -39,9 +41,10 @@ struct VisualAsk: Decodable, Equatable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id = "ask_id", kind, request, state, start = "start_s", length = "covers_s", estimateUSD = "estimate_usd", code, message
-        case slotID = "slot_id", shot, line, stillURL = "still_url", previewURL = "preview_url", clipURL = "clip_url", posterURL = "poster_url", trim = "trim_s"
+        case slotID = "slot_id", slotIDs = "slot_ids", shot, line, stillURL = "still_url", previewURL = "preview_url", clipURL = "clip_url", posterURL = "poster_url", trim = "trim_s"
     }
 
+    func isAbout(_ slot: String) -> Bool { slotID == slot || slotIDs?.contains(slot) == true }
     var changesHerClip: Bool { kind == "change_clip" }
     var canBeMade: Bool { (state == .offered || state == .failed) && price != nil }
     /// nil: no price, or one that is not a number. Then nothing is offered for sale.
@@ -175,7 +178,7 @@ extension KriaAPI {
     func isUnchecked(_ id: String) -> Bool { unchecked.contains(id) }
     var hasAsks: Bool { !asks.isEmpty }
     /// The changes of one clip that were made or are being made, oldest first.
-    func versions(of slotID: String) -> [VisualAsk] { order.compactMap { asks[$0] }.filter { $0.slotID == slotID && $0.isVersion } }
+    func versions(of slotID: String) -> [VisualAsk] { order.compactMap { asks[$0] }.filter { $0.isAbout(slotID) && $0.isVersion } }
 
     func waitForIdle() async {
         while let task = tasks.values.first ?? polls.values.first { await task.value }

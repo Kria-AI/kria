@@ -79,9 +79,9 @@ class Loop(_Part):
 
 
 class Footage(_Part):
-    """Replaces the picture of her footage ``media_id`` from ``start_s`` to ``end_s``, in that file's
-    own seconds, wherever the video plays them. ``trim_s`` is the second of the take that shows
-    ``start_s``."""
+    """Replaces the picture of her footage ``media_id`` from ``start_s`` to ``end_s``, in that
+    file's own seconds, wherever the video plays them. ``trim_s`` is the second of the take that
+    shows ``start_s``."""
 
     type: Literal["footage"]
     media_id: Id

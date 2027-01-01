@@ -657,16 +657,24 @@ enum CaptionGuides {
         let orderedCards: [EditorTimedEffect]
         if cardsFollowDeviceRecipe {
             func z(_ card: EditorTimedEffect) -> Double { card.raw["z"]?.numberValue ?? 0 }
+            // Her footage changed with AI is the clip itself, so every card lies over it.
+            func layer(_ card: EditorTimedEffect) -> Int { card.isSceneSegment ? 0 : card.raw[FootageChangeCard.wideKey] != nil ? 1 : 2 }
             let fullscreenCards = document.previewMediaOverlays.filter(isFullscreenCard)
-                .sorted { ($0.isSceneSegment ? 0 : 1, $0.startS, $0.endS, $0.id) < ($1.isSceneSegment ? 0 : 1, $1.startS, $1.endS, $1.id) }
+                .sorted { (layer($0), $0.startS, $0.endS, $0.id) < (layer($1), $1.startS, $1.endS, $1.id) }
             let pipCards = document.previewMediaOverlays.filter { !isFullscreenCard($0) }
                 .sorted { (z($0), $0.startS, $0.id) < (z($1), $1.startS, $1.id) }
             orderedCards = fullscreenCards + pipCards
         } else {
             orderedCards = document.previewMediaOverlays.sorted(by: { ($0.raw["z"]?.numberValue ?? 0) < ($1.raw["z"]?.numberValue ?? 0) })
         }
+        // A wide clip shown whole between black bars; its version is as wide and is shown the same way.
+        let barred = Set(video.filter { $0.transform.scale < 1 }.map(\.id))
         for overlay in orderedCards {
             let id = "overlay:" + overlay.id
+            let isWide = overlay.raw[FootageChangeCard.wideKey]?.boolValue, hasBars = overlay.raw[FootageChangeCard.slotKey]?.stringValue.map(barred.contains) ?? false
+            // One made for the filled frame holds only the middle of the clip.
+            if isWide == false, hasBars { continue }
+            let contains = isWide == true && hasBars
             // A card whose photo or video could not be loaded stays in the document (and the saved edit) but
             // is not drawn: one bad file must not take the whole live preview down. Only a card the session
             // explicitly gave up on is skipped; a card that was never offered still throws.
@@ -702,7 +710,7 @@ enum CaptionGuides {
             let fullscreen = isFullscreenCard(overlay)
             // The engine colors a placed overlay only, and the saved recipe places every card, so a colored one is placed.
             let grade = grades[.init(lane: "media_overlays", row: overlay.id)]
-            let isPlaced = editorStyle != nil || placedCrop || grade != nil
+            let isPlaced = editorStyle != nil || placedCrop || grade != nil || contains
             let width = Double(canvas.width), height = Double(canvas.height)
             let coverWidth = size.width * max(width / size.width, height / size.height)
             let cardWidth = (width * (overlay.raw["scale"]?.numberValue ?? 0.35)).rounded(.toNearestOrEven)
@@ -739,7 +747,7 @@ enum CaptionGuides {
                 // through `overlayFadeIn`/`overlayFadeOut`, which scale its
                 // opacity and leave `transform` untouched; a styled card
                 // fades through its placement, one fade source per clip.
-                visualPlacement: isPlaced ? VisualMediaPlacement(order: 0, contain: editorStyle?.fitMode == "contain", zoom: editorStyle?.zoom ?? 1,
+                visualPlacement: isPlaced ? VisualMediaPlacement(order: 0, contain: contains || editorStyle?.fitMode == "contain", zoom: editorStyle?.zoom ?? 1,
                     widthFraction: fullscreen ? nil : overlay.raw["scale"]?.numberValue ?? 0.35, xFraction: x, yFraction: y,
                     windowStart: item.start, windowEnd: item.end, fadeIn: fadeIn, fadeOut: fadeOut, editorStyle: editorStyle) : nil,
                 overlayDissolveSeed: overlay.raw["exit_token"]?.stringValue == "dissolve-out" ? UInt32(211 + (document.previewMediaOverlays.firstIndex(where: { $0.id == overlay.id }) ?? 0) * 53) : nil,

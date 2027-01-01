@@ -459,6 +459,8 @@ def test_kria_has_ideas_for_it_only_on_an_app_that_shows_them(talking, monkeypat
         ids = (talking.edit.user_id, talking.edit.item_id)
         video = visual_ideas._video(db, *ids)
         assert [shot.can for shot in video.shots] == [("change_clip",)]
+        # The name the editor has for it finds it too.
+        assert video.open_to("native-phone-talking-source") == video.shots
         set_client_features(phone.NEW_BUILD)
         with pytest.raises(visual_ideas.AskRefused):
             visual_ideas._video(db, *ids)

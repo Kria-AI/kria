@@ -6867,6 +6867,9 @@ enum EditorOpenIntent { case warm, open }
         let cutEffectCards = self.cutEffectCards
         snapshot.mediaOverlays += cutEffectCards.map(\.card)
         items += cutEffectCards.map(\.item)
+        let footageCards = footageChangeCards
+        snapshot.mediaOverlays += footageCards.map(\.card)
+        items += footageCards.map(\.item)
         if let pending, !pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             snapshot.textElements.append(pending)
             let projection = timelineProjection
@@ -8425,6 +8428,7 @@ enum EditorOpenIntent { case warm, open }
         deviceNarrationPresence = pinnedNarrationPresent.map { (narrationOwnerGeneration(document), $0) }
         resolvedAudio["narration"] = resolvedNarration
     }
+    func setSourcePoolForTesting(_ pool: NativeEditorSourcePool) { sourcePool = pool }
     func configureReplacementSourcesForTesting(pool: NativeEditorSourcePool, resolver: NativeEditorSourceResolver) {
         sourcePool = pool; sourceResolver = resolver; resolvedSources = [:]
     }
@@ -16324,6 +16328,9 @@ extension NativeEditorSession {
         let effects = cutEffects ?? cutEffectReading.cards(in: candidate, library: visualLibrary)
         snapshot.mediaOverlays += effects.map(\.card)
         items += effects.map(\.item)
+        let footageCards = footageChangeCards(in: candidate, clips: clips)
+        snapshot.mediaOverlays += footageCards.map(\.card)
+        items += footageCards.map(\.item)
         var audio = try await preparePreviewAudio(document: snapshot, sequence: sequence)
         let songRemoved = userSongRemoved
         if songRemoved {
@@ -16350,6 +16357,61 @@ extension NativeEditorSession {
             throw RecipeError.invalidTimeline
         }
         return composition
+    }
+
+    // MARK: Her footage changed with AI (Talking and Voiceover)
+
+    var changesFootage: Bool {
+        rendersOnDevice && ["subtitled", "narrated", "voiceover"].contains(previewVariant["resolved_archetype"]?.stringValue ?? "")
+    }
+
+    /// What the video plays of her files, the clips shown over her while she talks too.
+    var playedFootage: [PlayedFootage] { playedFootage(timelineClips, of: document) }
+
+    private func playedFootage(_ clips: [EditorClip], of document: EditorDocument) -> [PlayedFootage] {
+        let files = Dictionary((sourcePool?.clips ?? []).compactMap { clip in clip.nativeSource.map { (clip.clipIndex, $0.mediaID) } },
+                               uniquingKeysWith: { first, _ in first })
+        let slots = Dictionary(document.clips.compactMap { slot in slot.id.map { ($0, slot) } }, uniquingKeysWith: { first, _ in first })
+        let played = clips.sorted { $0.start < $1.start }
+        return played.enumerated().compactMap { index, clip in
+            guard let file = clip.sourceClipIndex.flatMap({ files[$0] }), let slot = clip.slotID.flatMap({ slots[$0] }),
+                  slot.raw[NativePhoneTalkingSource.sceneSegmentField] == nil else { return nil }
+            let clock = NativeClipSourceClock(slot: slot)
+            // A clip that fades into the next one is seen alone up to there, and a held frame is not footage.
+            let next = played.indices.contains(index + 1) ? played[index + 1].start : clip.end
+            return PlayedFootage(slotID: clip.slotID, mediaID: file, start: clip.start, end: min(clip.end, next, clip.start + clock.movingDuration),
+                                 sourceStart: clock.start, rate: clock.rate)
+        }
+    }
+
+    var footageChangeCards: [FootageChangeCard] { footageChangeCards(in: document, clips: timelineClips) }
+
+    private func footageChangeCards(in document: EditorDocument, clips: [EditorClip]) -> [FootageChangeCard] {
+        guard changesFootage else { return [] }
+        let changes = document.footageChanges
+        guard changes.contains(where: { !$0.bypassed }) else { return [] }
+        // Words behind her need her own cut-out, which the version does not have.
+        let words = document.textElements.filter { $0.raw["behind_subject"] == .bool(true) && $0.raw["removed"] != .bool(true) && $0.endS > $0.startS }
+            .map { $0.startS...$0.endS }
+        // Her clips that play over her while she talks stay on top, each with its own change.
+        let over = previewTalkingCutaways.compactMap { cutaway -> PlayedFootage? in
+            guard let file = sourcePool?.clips.first(where: { $0.clipIndex == cutaway.clipIndex })?.nativeSource?.mediaID else { return nil }
+            return PlayedFootage(slotID: nil, mediaID: file, start: cutaway.start, end: cutaway.end, sourceStart: cutaway.sourceStart)
+        }
+        let file = { (asset: String) in
+            self.visualLibrary.first { $0.id == asset && $0.kind == "video" && $0.status == "ready" }?.gcsPath
+        }
+        return FootageChangeCard.cards(changes, over: playedFootage(clips, of: document), hidden: words + over.map { $0.start...$0.end }, file: file)
+            + FootageChangeCard.cards(changes, over: over, hidden: words, file: file)
+    }
+
+    /// Asks for the files of changes that her Visuals do not list yet.
+    func loadFootageChanges() async {
+        let listed = Set(visualLibrary.map(\.id))
+        guard changesFootage, document.footageChanges.contains(where: { !listed.contains($0.assetID) }) else { return }
+        let before = footageChangeCards
+        await refreshVisualLibrary(quiet: true)
+        if footageChangeCards != before { scheduleSourcePreviewUpdate() }
     }
 
     // MARK: KRI-1830, KRI-1831 generated transitions and the loop

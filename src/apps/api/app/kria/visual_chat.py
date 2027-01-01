@@ -1,8 +1,8 @@
 """Ask for any picture change from chat (docs/pipelines/visual-asks.md).
 
 The copilot reads the creator's message. Where asks are open (``view``) it may answer with
-``request_visual {kind, slot_index, request, prompt, from_s?, to_s?}``. The model decides what she asked for, on
-which clip and how to say it to the picture model; nothing here reads her words.
+``request_visual {kind, slot_index, request, prompt, from_s?, to_s?}``. The model decides what she
+asked for, on which clip and how to say it to the picture model; nothing here reads her words.
 ``request_look {title, request, prompt, photo_id?}`` is the same for every shot at once
 (`services/visual_looks.py`), and its card is one ``visual_look_offer`` event.
 

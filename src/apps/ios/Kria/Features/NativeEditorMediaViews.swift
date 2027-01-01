@@ -3276,7 +3276,7 @@ struct NativeMiniStrip: View {
                     panelTitle: footageRows.titles[footageRows.row(slotID: clip.slotID)],
                     showsEndHandle: footageRows.isMember(slotID: clip.slotID),
                     isScene: session.isSceneClip(slotID: clip.slotID),
-                    isChangedWithAI: clip.slotID.map { session.shotVersions[$0] != nil } ?? false,
+                    isChangedWithAI: clip.slotID.map(session.showsShotVersion) ?? false,
                     isCleanupSection: cleanupJoinSet.contains(index) || cleanupJoinSet.contains(index + 1)
                 )
             }

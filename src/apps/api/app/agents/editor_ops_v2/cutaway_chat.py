@@ -11,8 +11,8 @@ over a figurative phrase and ends as she reacts. Offered only where the section 
 
 ``request_visual {kind, slot_index, request, prompt, from_s?, to_s?}`` asks for any picture change
 over one clip. In a Talking or Voiceover edit only ``change_clip``, for a part of the clip if the
-two seconds of the video are given. Offered only where ``visual_chat.view`` wrote ``snapshot["visual_asks"]``, which opens
-the family ``visual_ask``.
+two seconds of the video are given. Offered only where ``visual_chat.view`` wrote
+``snapshot["visual_asks"]``, which opens the family ``visual_ask``.
 
 ``request_look {title, request, prompt, photo_id?}`` asks for one look over the whole video. Offered
 only where that section also lists ``looks``, which opens the family ``visual_look``.

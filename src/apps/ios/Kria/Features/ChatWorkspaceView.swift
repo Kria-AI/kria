@@ -1048,9 +1048,9 @@ private struct CreationWorkspaceView: View {
     /// A new video moves clips too, so the list is read again after one.
     private var clipsToRead: [String?] { [cutawayItemID, newestVideoEventID] }
     private var asksToRead: [String?] { [fullThread?.activePlanItemID, newestVideoEventID] }
-    /// The Montage Kria may suggest changes for; nil for every other account, format and build.
+    /// The video Kria may suggest changes for; nil for every other account, format and build.
     private var visualIdeasItemID: String? {
-        recapContext == nil && capabilities?.visualIdeasEnabled == true && selectedFormat == .montage && newestVideoEventID != nil ? fullThread?.activePlanItemID : nil
+        recapContext == nil && capabilities?.visualIdeasEnabled == true && (selectedFormat?.takesChangesWithAI ?? false) && newestVideoEventID != nil ? fullThread?.activePlanItemID : nil
     }
     private var ideasToRead: [String?] { [visualIdeasItemID, newestVideoEventID, showsVisualIdeas ? "shown" : nil] }
     /// Kria speaks up right after a video. Once the creator writes something else, the ideas wait in Visuals.
@@ -2164,7 +2164,7 @@ private struct CreationWorkspaceView: View {
             }).chatRowPlace(entry.id).id(entry.id)
         case .visualAsk(let offer):
             VisualAskRow(offer: offer, asks: visualAsks, change: { ask in
-                editorSession.shotToChange = ask.slotID
+                editorSession.shotToChange = editorSession.editorSlotID(among: ask.slotIDs ?? []) ?? ask.slotID
                 openEditor()
             }).chatRowPlace(entry.id).id(entry.id)
         case .visualLook(let offer):
@@ -5927,6 +5927,8 @@ enum CreationFormat: String, CaseIterable, Identifiable {
 }
 
 extension CreationFormat {
+    /// Kria can change the picture of a shot in it.
+    var takesChangesWithAI: Bool { [.montage, .talkingToCamera, .narrated].contains(self) }
     var usesVisualPool: Bool { self == .slides }
     /// Lip-sync is a montage on the server (`edit_format: "montage"`); chat still decides
     /// lip-sync vs background. Anywhere montage logic applies, lip-sync shares it.

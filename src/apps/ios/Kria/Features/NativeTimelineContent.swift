@@ -61,6 +61,7 @@ struct NativeTimelineContent {
             guard let rendered else { return nil }
             return TimelineSourceWindow(url: rendered, start: start, end: end, sourceStart: start, span: end - start, rate: 1)
         }
+        let footageCards = session.footageChangeCards
         for clip in session.timelineClips {
             guard let index = clip.sourceClipIndex else { continue }
             let selection = EditorSelection(kind: .clip, id: clip.id.uuidString)
@@ -83,6 +84,8 @@ struct NativeTimelineContent {
                 let played = overlays.first { $0.id == "visual-\(item.id)-\(item.id)" }
                 if let change = placedSource(item, clip: played) { pictures[selection] = [source, change] }
             }
+            let changed = footageCards.filter { $0.slotID != nil && $0.slotID == clip.slotID }.map { "overlay:" + $0.card.id }
+            pictures[selection]?.append(contentsOf: overlays.filter { changed.contains($0.id) }.compactMap(segment))
             if !clip.muted { original.append(source) }
         }
         for item in items {

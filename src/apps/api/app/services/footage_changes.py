@@ -204,13 +204,19 @@ def stretches(
 
 
 def _names(track_id: str, clip_id: str, number: int) -> tuple[str, ...]:
+    """In the recipe, in the timeline the server sends, and in the one the app makes for itself
+    when it was sent none (NativeEditorSources.swift)."""
+    from app.pipeline.phone_subtitled_plan import INSERT_CLIP_PREFIX  # noqa: PLC0415
     from app.services.phone_talking_range import TALKING_SLOT_PREFIX  # noqa: PLC0415
     from app.services.phone_voiceover_timeline import _STEP_ID  # noqa: PLC0415
 
+    nth = f"-{number}" if number else ""
+    if clip_id.startswith(INSERT_CLIP_PREFIX):
+        return clip_id, "native-phone-talking-" + clip_id
     if track_id == "subtitled":
-        return clip_id, TALKING_SLOT_PREFIX + (f"-{number}" if number else "")
+        return clip_id, TALKING_SLOT_PREFIX + nth
     step = _STEP_ID.match(clip_id) if track_id == "narrated" else None
-    return (clip_id, step["step_id"]) if step else (clip_id,)
+    return clip_id, *([step["step_id"]] if step else []), "native-phone-narrated-source" + nth
 
 
 def _goes_on(last: Stretch, piece: Stretch) -> bool:
@@ -263,18 +269,21 @@ def still_plays(
     edit: Any, shown: Mapping[str, Any], footage: list[Any], changed: tuple[float, float]
 ) -> Stretch | None:
     """``footage`` (`FootageSeat.footage`) where the video first plays any of its seconds
-    ``changed`` in the same shape and crop (row T7)."""
+    ``changed`` in the same shape and crop (row T7). Its ``clips`` are all that play any."""
     from app.services.scene_clips import scene_sources  # noqa: PLC0415
 
     recipe = pinned(edit)
     if recipe is None or len(footage) != 5:
         return None
     media_id, in_s, crop, canvas, out_s = footage
+    first, clips = None, []
     for piece in stretches(recipe, scene_sources(dict(shown)), join=False):
         from_s, to_s = max(changed[0], piece.in_s), min(changed[1], piece.out_s)
         looks_same = (piece.canvas, list(piece.crop or ())) == (canvas, list(crop))
-        if piece.media_id == media_id and looks_same and to_s - from_s >= 0.1:
-            rate = (piece.out_s - piece.in_s) / (piece.end_s - piece.start_s)
-            at_s = piece.start_s + (from_s - piece.in_s) / rate
-            return replace(piece, in_s=in_s, out_s=out_s, start_s=at_s)
-    return None
+        if piece.media_id != media_id or not looks_same or to_s - from_s < 0.1:
+            continue
+        clips += piece.clips
+        rate = (piece.out_s - piece.in_s) / (piece.end_s - piece.start_s)
+        at_s = piece.start_s + (from_s - piece.in_s) / rate
+        first = first or replace(piece, in_s=in_s, out_s=out_s, start_s=at_s)
+    return first and replace(first, clips=tuple(clips))

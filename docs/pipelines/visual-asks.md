@@ -225,6 +225,14 @@ footage and its sound stay underneath. "Use original" sets `bypassed`. `app/serv
 changed; the ask, the price, the check and the card are those above. Only an app that names `spokenClipEdits` is offered
 it. New clips are not offered here: these videos have cutaways for that.
 
+The mouth was measured on 1 January 2027 on 6 seconds of a webcam recording: the model squeezes the clip into 141 of
+144 frames, so unstretched lips run up to 112 ms ahead; stretched to the seconds bought (row 51 of
+[generated-media-fal.md](generated-media-fal.md)) they stay within 40 ms. Sending her voice changed nothing, so only
+silent footage is sent. Phone footage, fast speech and side views have not been measured.
+
+On the iPhone `Features/NativeFootageChanges.swift` draws the same silent pictures in the live preview
+(`NativeFootageChangesTests`, by the same T numbers).
+
 | # | Failure | Required outcome | Test |
 | --- | --- | --- | --- |
 | T1 | A word cut, a pause, a new range or a moved clip puts the mouth out of step with the sound | The change is bound to the seconds of her footage and is cut with them | `test_t1_*` |

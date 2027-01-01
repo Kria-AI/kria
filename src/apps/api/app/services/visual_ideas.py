@@ -55,11 +55,11 @@ from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, CreationThreadEvent
 from app.services import scene_clips, transitions, visual_asks, visual_previews, visual_stills
 from app.services.bounded_media_review import MediaReviewRequest, invoke_bounded_media_review
+from app.services.client_protocol import SPOKEN_CLIP_EDITS_FEATURE, current_client_features
 from app.services.intro_ideas import _about
 from app.services.scene_placement import Editable
 from app.services.transition_ideas import _SAME_LOOK_S, FEATURE, MAX_CALL_USD, _shortened
 from app.services.transition_words import ClipUnavailable, words
-from app.services.client_protocol import SPOKEN_CLIP_EDITS_FEATURE, current_client_features
 from app.services.visual_asks import AskRefused, Seat
 
 log = structlog.get_logger(__name__)
@@ -100,7 +100,7 @@ class _Video:
     def open_to(self, slot_id: str | None) -> list[_Shot]:
         """The shots to have ideas for: the one she picked, or all without a made clip."""
         if slot_id is not None:
-            return [shot for shot in self.shots if shot.seat.slot_id == slot_id]
+            return [shot for shot in self.shots if slot_id in shot.seat.names]
         return [shot for shot in self.shots if not shot.covered]
 
     def shot_of(self, idea: dict[str, Any]) -> _Shot | None:
@@ -350,6 +350,7 @@ def _view(video: _Video, idea: dict[str, Any]) -> dict[str, Any]:
     place = shot.seat
     return {
         **{key: idea[key] for key in ("id", "kind", "title", "line", "why", "slot_id")},
+        "slot_ids": list(place.names),
         **{"start_s": place.start_s, "covers_s": visual_asks.covers(place)},
         **{"asked": idea["id"] in video.asked, "shot": shot.number},
         "still_url": visual_stills.url(idea.get("still")),
