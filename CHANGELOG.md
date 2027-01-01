@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.43.0] - 2027-01-01
+
+### Changed
+- ci(ios): nightly UI tests run after a red unit step, shard 1 fits its time, alert names unfinished tests (KRI-1943) (#3030) <!-- release-pr: 3030 -->
+
 ## [0.93.42.0] - 2027-01-01
 
 ### Changed
