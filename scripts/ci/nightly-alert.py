@@ -6,7 +6,10 @@ every job of this run attempt from the GitHub API. When any job failed, was
 cancelled (a timeout is a cancel) or had not finished, it opens one issue
 titled "Nightly <workflow> run is red" with the `nightly-red` label, or
 comments on the one already open, naming the failed jobs, their failed steps
-and the failed tests read from their logs. A green run closes that issue.
+and the failed tests read from their logs. A red shard of the iOS regression
+also names every test it owns that its log does not show finishing (cut off
+at its time limit, never given a Mac, or skipped): capped in the issue, all of
+them in this job's summary. A green run closes that issue.
 
 Scheduled runs start hours late, so the text names the run's start time and
 commit, never "last night". A run of any branch but the default one gets its
@@ -20,9 +23,11 @@ env:   GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_JOB, GH_TOKE
 
 import argparse
 from datetime import datetime
+import importlib.util
 import json
 import os
 import re
+from pathlib import Path
 import subprocess
 import sys
 import urllib.parse
@@ -44,6 +49,11 @@ COVERAGE = re.compile(
 XCTEST = re.compile(r"^Test Case '-\[([\w.]+)\.(\w+) (\w+)\]' (passed|failed)", re.M)
 PYTEST = re.compile(r"^(FAILED|ERROR) (\S+\.py\S*)", re.M)
 QUOTED = re.compile(r"'([^']+)'")
+# The end of a whole test class's run (its passed or failed verdict).
+SUITE = re.compile(r"^Test Suite '(\w+)' (?:passed|failed) at", re.M)
+# ios.yml's regression legs: `ios-tests (native, macos-15, 3/5)`.
+NATIVE_SHARD = re.compile(r"^ios-tests \(native, [^,]+, (\d+/\d+)\)$")
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def run_gh(args, stdin=None):
@@ -129,12 +139,54 @@ def read_log(gh, repo, job_id):
         return gh(["api", "--allow-escape-sequences", path])
 
 
-def job_tests(gh, repo, job):
+def job_log(gh, repo, job):
     try:
-        return failed_tests(read_log(gh, repo, job["id"])), None
+        return read_log(gh, repo, job["id"]), None
     except (subprocess.CalledProcessError, OSError) as error:
         detail = (getattr(error, "stderr", "") or str(error)).strip().splitlines()
-        return [], detail[-1] if detail else "unknown error"
+        return None, detail[-1] if detail else "unknown error"
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(f"_nightly_{name}", ROOT / "scripts/ios" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def shard_plan(spec):
+    """(UI tests, deferred unit proofs) that regression shard `spec` runs.
+
+    Computed from this run's checkout exactly as the shard's own UI step does
+    (verify.sh -> `ui_tests.py args full` with KRIA_IOS_UI_SHARD=spec). Shard 1
+    also runs the unit suite, with the render/export proofs most PRs skip.
+    """
+    ui = load_script("ui_tests")
+    tests = set(ui.shard_tests(ui.expected_tests("full"), spec))
+    proofs = set()
+    if spec.startswith("1/"):
+        proofs = {f"KriaTests/{name}" for name in load_script("render_evidence").TESTS}
+    return tests, proofs
+
+
+def finished(log):
+    """Tests and whole classes the log shows finishing, passed or failed."""
+    text = TIMESTAMP.sub("", ANSI.sub("", log.lstrip("\ufeff")))
+    done = {f"{module}/{cls}/{test}" for module, cls, test, _ in XCTEST.findall(text)}
+    return done | {f"KriaTests/{cls}" for cls in SUITE.findall(text)}
+
+
+def unfinished_tests(job, log, named=()):
+    """(names, owned, error) for a red regression shard, None for any other job."""
+    match = NATIVE_SHARD.match(job["name"])
+    if not match:
+        return None
+    try:
+        tests, proofs = shard_plan(match.group(1))
+    except Exception as error:  # the alert must still name the red jobs
+        return [], 0, f"{type(error).__name__}: {error}"
+    done = finished(log or "") | {name.split(" (", 1)[0] for name in named}
+    return sorted(tests - done) + sorted(proofs - done), len(tests) + len(proofs), None
 
 
 def issue_title(workflow, branch, default_branch):
@@ -160,7 +212,7 @@ def failed_step(job):
     return None
 
 
-def report(run, repo, red, unfinished, tests, cap=MAX_TESTS_PER_JOB):
+def report(run, repo, red, unfinished, tests, left=None, cap=MAX_TESTS_PER_JOB):
     lines = [f"Red: {describe_run(run, repo)}.", ""]
     for job in red:
         step = failed_step(job)
@@ -173,6 +225,20 @@ def report(run, repo, red, unfinished, tests, cap=MAX_TESTS_PER_JOB):
             lines.append(f"  - `{name}`")
         if len(names) > cap:
             lines.append(f"  - … and {len(names) - cap} more in the job log")
+        not_done, owned, plan_error = (left or {}).get(job["id"]) or ([], 0, None)
+        if plan_error:
+            lines.append(f"  - could not list the tests this shard owns ({plan_error})")
+        elif not_done:
+            lines.append(
+                f"  - {len(not_done)} of the {owned} tests this shard owns did not finish "
+                "(never started, or cut off):"
+            )
+            for name in not_done[:cap]:
+                lines.append(f"    - `{name}` (did not finish)")
+            if len(not_done) > cap:
+                lines.append(
+                    f"    - … and {len(not_done) - cap} more: the `nightly-alert` job's summary lists them all"
+                )
     for job in red[MAX_LOGS:]:
         lines.append(f"  - (log of `{job['name']}` not read: only the first {MAX_LOGS} red jobs are read)")
     for job in unfinished:
@@ -188,9 +254,20 @@ def report(run, repo, red, unfinished, tests, cap=MAX_TESTS_PER_JOB):
     body = "\n".join(lines)
     if len(body) > MAX_BODY:
         if cap > 3:
-            return report(run, repo, red, unfinished, tests, cap=3)
+            return report(run, repo, red, unfinished, tests, left, cap=3)
         body = body[: MAX_BODY - 40] + "\n\n… (cut to fit GitHub's limit)"
     return body
+
+
+def left_summary(red, left):
+    """Every unfinished test by name, for the job summary (no length cap)."""
+    parts = []
+    for job in red:
+        not_done, owned, _ = left.get(job["id"]) or ([], 0, None)
+        if not_done:
+            parts.append(f"\n### `{job['name']}`: {len(not_done)} of {owned} tests did not finish\n")
+            parts += [f"- `{name}`" for name in not_done]
+    return "\n".join(parts) + ("\n" if parts else "")
 
 
 def main(argv, env=os.environ, gh=run_gh):
@@ -218,6 +295,7 @@ def main(argv, env=os.environ, gh=run_gh):
     default_branch = api(gh, f"repos/{repo}")["default_branch"]
     title = issue_title(run["name"], run["head_branch"], default_branch)
     red, unfinished = red_jobs(jobs, env.get("GITHUB_JOB", ""))
+    left = {}
     listed = json.loads(
         gh(["issue", "list", "--repo", repo, "--label", LABEL, "--state", "open",
             "--limit", "100", "--json", "number,title"])
@@ -240,8 +318,14 @@ def main(argv, env=os.environ, gh=run_gh):
             write("close", ["issue", "close", str(number), "--repo", repo, "--comment", comment])
             outcome = f"{run['name']} run is green; closed #{number}."
     else:
-        tests = {job["id"]: job_tests(gh, repo, job) for job in red[:MAX_LOGS]}
-        body = report(run, repo, red, unfinished, tests)
+        tests = {}
+        for job in red[:MAX_LOGS]:
+            log, error = job_log(gh, repo, job)
+            tests[job["id"]] = (failed_tests(log) if log is not None else [], error)
+            plan = unfinished_tests(job, log, tests[job["id"]][0])
+            if plan is not None:
+                left[job["id"]] = plan
+        body = report(run, repo, red, unfinished, tests, left)
         if open_issues:
             number = open_issues[0]
             write("comment", ["issue", "comment", str(number), "--repo", repo, "--body-file", "-"], body)
@@ -265,6 +349,7 @@ def main(argv, env=os.environ, gh=run_gh):
     if env.get("GITHUB_STEP_SUMMARY") and not args.dry_run:
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write(f"{outcome}\n")
+            summary.write(left_summary(red, left))
 
 
 if __name__ == "__main__":

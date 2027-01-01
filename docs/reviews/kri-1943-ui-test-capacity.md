@@ -146,7 +146,15 @@ The planning guard with the refreshed times and the old 35 min fails too: 2,352 
   would still fit with 16 min more of that work; the longest one there today, projects, with 43 min more.
 - The nightly's own legs (`ios.yml`, five shards, 120 min) keep their target and their timeout. The refreshed times spread
   their tests more evenly: 79 to 91 min per part before, 81 to 88 after.
-- **Found on the way, not fixed here:** the nightly's first part runs out of its 120 minutes. It carries the build and the
-  unit tests too, planned at 7 min (`UNIT_OVERHEAD_SECONDS`), and those took 49 and 52 min in the last two full runs where
-  it got a Mac (52081736839 on 12-27: "exceeded the maximum execution time of 2h0m0s"; 52015369104 on 12-26: cancelled
-  after 122 min). Its UI tests then report nothing.
+- **Found on the way, fixed separately (`codex/nightly-ui-after-unit`):** the nightly's first part ran out of its 120
+  minutes. It carries the build and the unit tests too, planned at 7 min (`UNIT_OVERHEAD_SECONDS`), and those took 49 and
+  52 min in the last two full runs where it got a Mac (52081736839 on 12-27: "exceeded the maximum execution time of
+  2h0m0s"; 52015369104 on 12-26: cancelled after 122 min). Its UI tests then reported nothing. The plan now gives it
+  44 min, a red unit step no longer skips its UI tests, and the nightly alert names every test a red shard did not finish.
+  That does not make the five parts fit: re-timing the 12-17 to 12-31 jobs with the new plan puts each part's median at
+  about 110 min and its 90th percentile near 121, so all five finish on about 45% of nights (about 5% before). The
+  476 recorded min of UI plus 44 min of unit work is 104 min a part before a slow Mac or a retry. The 12-31 nightly
+  (53057207070) is a night it does not help: parts 1 and 2 hit the 2-hour limit (part 1 reached its UI step after 67.8
+  min of build and unit work, part 2 ran its UI tests at 1.21 times their recorded time, retries included), and with the
+  new plan parts 1, 2, 4 and 5 would all have passed 120 min. A sixth part (still at most three Macs at once, about one
+  more build a night) or a unit-only part is the open decision; this change adds neither.

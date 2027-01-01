@@ -307,6 +307,42 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
         self.assertNotIn("Renew the UI build receipt", self.workflow)
         self.assertEqual(self.workflow.count("gh workflow run testflight.yml"), 1)
 
+    def step(self, name):
+        text = self.workflow.split(f"      - name: {name}\n", 1)[1]
+        return text.split("\n      - name: ", 1)[0]
+
+    def test_a_failed_unit_step_never_skips_the_nightly_ui_share(self):
+        # Shard 1's red unit step skipped its share of the nightly UI suite, so
+        # those tests ran on no night (12-17..12-30). Ways the fix can go wrong:
+        # the UI step still needs success(); it runs after a cancel (timeout)
+        # or a failed build; the unit failure is masked (continue-on-error, an
+        # exit 0) so the job ends green; or main, whose release must stop at a
+        # red unit step, starts its smoke and TestFlight anyway.
+        build = self.step("Build and unit tests")
+        ui_step = self.step("Native UI tests (reuse compiled build)")
+        self.assertIn(
+            "KRIA_IOS_UI_AFTER_UNIT_FAILURE: ${{ (github.event_name == 'schedule'"
+            " || github.event_name == 'workflow_dispatch') && '1' || '0' }}",
+            build,
+        )
+        self.assertIn('bash scripts/ios/verify.sh || status=$?', build)
+        self.assertIn('echo "ui-build=ready" >> "$GITHUB_OUTPUT"', build)
+        self.assertIn('exit "$status"', build)
+        self.assertIn(
+            "if: ${{ !cancelled() && matrix.lane == 'native' && github.event_name != 'push'"
+            " && steps.build-unit.outputs.ui-build == 'ready' }}",
+            ui_step,
+        )
+        job = self.workflow.split("\n  ios-tests:\n", 1)[1].split("\n  repeat-tests:\n", 1)[0]
+        self.assertNotIn("continue-on-error", job)
+        for name in (
+            "Smoke UI tests before release",
+            "Release to TestFlight after build, unit and smoke tests",
+        ):
+            with self.subTest(step=name):
+                condition = self.step(name).split("\n", 1)[0]
+                self.assertTrue(condition.startswith("        if: matrix.lane == 'native'"), condition)
+
     def test_the_two_nightlies_are_scheduled_an_hour_apart_ci_first(self):
         # Together they can ask for 8 Macs against a limit of 5, so the journey
         # nightly goes first and the UI nightly follows (KRI-1552).
