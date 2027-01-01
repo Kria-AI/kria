@@ -193,6 +193,28 @@ colours, from the words alone 57%.
 | L13 | Night becomes day (it did in the test) | The words for the model ask to keep each shot's time of day and weather | prompt, not tested |
 | L14 | "Like a film camera took it" becomes a plain faded tone, or a painting, scratches and borders | The words for the model make it a look (Emir, 1 January) that stays a real recording: film colours, glow, moving grain | prompt, not tested with the real models |
 
+### A changed clip in the timeline
+
+Emir, 1 January 2027: the change "should replace the video in the timeline, but if the user clicks on the clip they
+should be able to revert and use the original instantly". It is stored as before, a picture (`visual-<ask>`) over her
+untouched clip. What changed is what she sees: the clip itself shows the change, with a small sparkle, and the picture has no bar
+of its own. Selecting the clip offers "Use original", then "Use AI version". Both only change the open edit, as one undo
+step, and reach the server with the next Save. A picture belongs to the clip it starts in and does not play past; without one
+it is an ordinary visual.
+
+The picture goes with the seconds it was made from, for edits by hand (`Core/NativeShotVersions.swift`) and from chat
+(`services/shot_versions.py`). When a clip is cut, the second piece of the picture is `visual-<ask>~2`.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| S1 | A clip is moved, or an earlier one gets shorter, and the change shows over another clip | It goes with its clip | `test_s_*`, `testS1*` |
+| S2 | A trim at the start or the end puts the change out of step with the sound, or over the next clip | Trimmed with the clip, and in step with her footage | `test_s_*`, `testS2*` |
+| S3 | A clip that is cut or duplicated loses the change in one part, or "Take it out" leaves a part | Both parts have it, and it goes out as one | `test_s3_*`, `testS3*` |
+| S4 | The clip is deleted, or gets other footage, and the change stays | It goes too, and Undo brings both back | `test_s_*`, `testS4*` |
+| S5 | "Use original" waits for the server, loses her trims, or cannot be taken back | At once, one undo step. "Use AI version" puts the change over the clip as it is now | `testS5*` |
+| S6 | The change is still a bar under Visuals, or a visual she placed herself disappears from there | Only a change that fits its clip is shown as the clip | `testS6*` |
+| S7 | The versions panel and the timeline disagree before a Save | Both read the open edit | `testS7*` (screen test) |
+
 ### On the iPhone
 
 `Core/VisualAsk.swift` (routes, chat events, coordinator) and `Features/VisualAskCard.swift`. The

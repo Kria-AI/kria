@@ -10722,6 +10722,22 @@
         }
       }
     },
+    "Changed with AI. Select it to go back to the original." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mit KI geändert. Wähle den Clip aus, um zum Original zurückzukehren."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "YZ ile değiştirildi. Orijinale dönmek için klibi seç."
+          }
+        }
+      }
+    },
     "Change words, sound and colors" : {
       "localizations" : {
         "de" : {
@@ -53932,6 +53948,22 @@
         }
       }
     },
+    "Use AI version" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "KI-Version verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "YZ sürümünü kullan"
+          }
+        }
+      }
+    },
     "Use AI voice" : {
       "localizations" : {
         "de" : {
@@ -54056,6 +54088,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yine de kullan"
+          }
+        }
+      }
+    },
+    "Use original" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Original verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Orijinali kullan"
           }
         }
       }

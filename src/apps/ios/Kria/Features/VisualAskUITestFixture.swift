@@ -226,7 +226,7 @@ enum VisualIdeasUITestFixture {
                 gone.insert(ideaID)
                 let known = wishes + clips.indices.prefix(3).map { VisualIdeasUITestFixture.idea($0, slot: clips[$0].slot, shot: $0 + 1, start: clips[$0].start) }
                 let idea = known.first { $0["id"] as? String == ideaID } ?? known[0]
-                let version = Version(id: "version-\(versions.count + 1)", slot: idea["slot_id"] as? String ?? clips[0].slot,
+                let version = Version(id: UUID().uuidString.lowercased(), slot: idea["slot_id"] as? String ?? clips[0].slot,
                                       title: idea["title"] as? String ?? "", line: idea["line"] as? String ?? "", state: "offered")
                 versions.append(version)
                 return try view(version)
@@ -238,6 +238,14 @@ enum VisualIdeasUITestFixture {
                 return try answer(nil)
             }
         }
+        /// The editor reads the video the server changed.
+        @MainActor func show(in session: NativeEditorSession) {
+            guard let file = Bundle.main.url(forResource: "featured-bosphorus", withExtension: "mp4") else { return }
+            for version in lock.withLock({ versions.filter { $0.state == "placed" } }) {
+                try? session.placeFixtureVersion(id: "visual-" + version.id, slotID: version.slot, file: file)
+            }
+        }
+
         func visualAsks(itemID: String) async throws -> [VisualAsk] { try lock.withLock { try versions.map(view) } }
         func visualAsk(itemID: String, askID: String) async throws -> VisualAsk {
             try change(askID) { if $0.state == "making" { $0.polls += 1; if $0.polls >= 2 { $0.state = "placed" } } }

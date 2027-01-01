@@ -36,6 +36,7 @@ from app.services import (
     reference_frames,
     scene_clips,
     scene_placement,
+    shot_versions,
     transitions,
     visual_checks,
     visual_previews,
@@ -345,9 +346,7 @@ def _newer_over(edit: Editable, replaced: set[str], ask: dict[str, Any]) -> bool
     mine = _order(ask)
     kept = (edit.thread.state or {}).get(STATE_KEY) or {}
     for row_id in replaced:
-        if not str(row_id).startswith(_BLOCK):
-            continue
-        other = kept.get(str(row_id)[len(_BLOCK) :])
+        other = kept.get(shot_versions.ask_of(row_id))
         if isinstance(other, dict) and _order(other) > mine:
             return True
     return False
@@ -760,9 +759,9 @@ def remove(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *ask_ids: uuid.
         _ask(edit, item_id, ask_id)
     head = scene_placement._head(db, edit, lock=True)
     base = intro._drafted(edit, head)
-    gone = {f"{_BLOCK}{ask_id}" for ask_id in ask_ids}
+    gone = {str(ask_id) for ask_id in ask_ids}
     rows = _pictures(edit, base)
-    kept = [row for row in rows if row["id"] not in gone]
+    kept = [row for row in rows if shot_versions.ask_of(row["id"]) not in gone]
     if len(kept) == len(rows):
         db.rollback()
         return

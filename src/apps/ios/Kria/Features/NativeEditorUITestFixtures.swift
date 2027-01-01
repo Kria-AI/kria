@@ -1292,6 +1292,8 @@ enum NativeEditorUITestFixtures {
                             "editor_capabilities": .object([
                                 "timeline": .bool(true),
                                 "split_screen": .object(["editable": .bool(true)]),
+                                // The versions of a shot are pictures over it.
+                                "visual_blocks": .bool(VisualIdeasUITestFixture.isInEditor),
                                 "montage_layouts": .object(["editable": .bool(true)]),
                             ]),
                           ])

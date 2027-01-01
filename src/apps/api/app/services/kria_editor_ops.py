@@ -1073,6 +1073,22 @@ def _visual_media_rows(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]
     return copy.deepcopy(owner.get("visual_blocks") or [])
 
 
+def _follow_shot_versions(job: Any, variant: dict[str, Any], state: Any) -> None:
+    """A clip changed with AI takes its picture along, whatever this bundle did to the clips."""
+    from app.services import shot_versions  # noqa: PLC0415
+
+    rows = _visual_media_rows(job, variant)
+    if not any(shot_versions.ask_of(row.get("id")) for row in rows if isinstance(row, dict)):
+        return
+    if _editor_capabilities(job, variant).get("visual_blocks") is not True:
+        return
+    before, _ = _split_timeline_segments(state.initial_slots, state.initial_split_screen_sections)
+    after, _ = _split_timeline_segments(state.slots, state.split_screen_sections)
+    followed = shot_versions.follow(rows, before, after, current=state.visual_blocks)
+    if followed is not None:
+        state.visual_blocks = followed
+
+
 def _removable_visual_media(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]]:
     # A cloud edit re-burns over its clean base video. A device Save recompiles picture blocks
     # into the phone recipe instead (KRI-1142), and the clamped capability opens visual_blocks
@@ -5323,6 +5339,8 @@ def compile_editor_ops(
             new_segments_override=_segments(state.slots),
             text_timing=text_timing,
         )
+    if "timeline" in changed:
+        _follow_shot_versions(job, variant, state)
     from app.services.kria_editor_ops_text import validate_sequence_collisions
 
     if any(op.get("op") == "retime_text_sequence" for op in ops):

@@ -78,6 +78,11 @@ struct NativeTimelineContent {
                 continue
             } else { continue }
             pictures[selection] = [source]
+            // A clip changed with AI shows the change, over the seconds it covers.
+            if let item = clip.slotID.flatMap(session.shotVersionItem) {
+                let played = overlays.first { $0.id == "visual-\(item.id)-\(item.id)" }
+                if let change = placedSource(item, clip: played) { pictures[selection] = [source, change] }
+            }
             if !clip.muted { original.append(source) }
         }
         for item in items {
