@@ -2650,3 +2650,39 @@ def test_only_an_order_marked_as_the_trip_is_dropped(extra: dict) -> None:
     )
     assert len(out.intents) == 1
     assert out.silent_drops == {}
+
+
+# KRI-1872, seen live on "make a Barcelona montage. Altyazı ekle": a subtitle ask minted as a
+# caption on the clips the video is about. Ways the repair could go wrong: it keeps the caption
+# when the model prints the ask itself; it drops a caption whose quote names its clips, whose
+# words are the creator's, or that only says "a caption" / "text".
+@pytest.mark.parametrize(
+    ("quote", "creator_text", "kept"),
+    [
+        ("Altyazı ekle", None, False),
+        ("Altyazı ekle", "Altyazı ekle", False),
+        ("add subtitles please", None, False),
+        ("add captions", None, False),
+        ("add a caption", None, True),
+        ("add a text", None, True),
+        ("add captions", "Barça forever", True),
+        ("Barcelona kliplerine altyazı ekle", None, True),
+    ],
+)
+def test_bare_subtitle_ask_is_never_a_caption_on_clips(
+    quote: str, creator_text: str | None, kept: bool
+) -> None:
+    row = {
+        "intent_id": "i1",
+        "op": "caption",
+        "attribute": "Barcelona hafta sonu",
+        "creator_text": creator_text,
+        "caption_attribute": None if creator_text else "Barcelona",
+        "source_quote": quote,
+    }
+    out = _agent().parse(
+        json.dumps({"intents": [row], "question": None}),
+        ClipIntentPlannerInput(creator_request=f"Barcelona montajı yap. {quote}.\nBarça forever"),
+    )
+    assert bool(out.intents) is kept
+    assert out.silent_drops == ({} if kept else {"style_caption_dropped": 1})

@@ -1260,6 +1260,8 @@ _CAPTION_STYLE_FILLER = frozenset(
     "on screen onscreen burned burnt in auto automatic generated the a an my our your "
     "some and with büyük okunaklı".split()
 )
+# Words that ask for captions of what is SAID. "a caption" / "text" may still be a chapter line.
+_SUBTITLE_ASK_WORDS = frozenset("captions subtitles subtitle altyazı altyazılar altyazi".split())
 _WHOLE_VIDEO_TARGETS = frozenset(
     {
         "video",
@@ -1311,13 +1313,19 @@ def _is_generic_caption_phrase(value: object) -> bool:
     return bool(rest) and all(w in _GENERIC_CAPTION_WORDS for w in rest)
 
 
+def _is_bare_subtitle_ask(quote: str) -> bool:
+    """True when the creator's words only ask for subtitles ("Altyazı ekle"), naming no clips."""
+    words = [w for w in _words(quote) if w not in _CAPTION_ASK_VERBS | _CAPTION_STYLE_FILLER]
+    return bool(words) and all(w in _SUBTITLE_ASK_WORDS for w in words)
+
+
 def _silent_caption_drop(data: dict[str, Any]) -> str | None:
     """Why a `caption` intent is not a clip operation, or None to keep it.
 
     Closed vocabulary: ``style_caption_dropped`` (the target is just the word
-    captions/subtitles/text, e.g. "Big readable captions", or a whole-video target
-    whose quote is only a style ask) or ``title_caption_dropped`` (a `Title: "..."`
-    line or any other whole-video target). Exact copy on a generic target
+    captions/subtitles/text, e.g. "Big readable captions", a whole-video target
+    whose quote is only a style ask, or any target whose quote is only "Altyazı ekle") or
+    ``title_caption_dropped`` (a `Title: "..."` line or any other whole-video target). Exact copy on a generic target
     ('add the text "Hello"') is kept: dropping it would silently lose creator words.
     """
     if data.get("op") != "caption":
@@ -1338,6 +1346,12 @@ def _silent_caption_drop(data: dict[str, Any]) -> str | None:
     if _is_generic_caption_phrase(attribute) and (
         creator_text is None or _is_generic_caption_phrase(creator_text)
     ):
+        return "style_caption_dropped"
+    if _is_bare_subtitle_ask(quote_text) and (
+        creator_text is None or _is_bare_subtitle_ask(str(creator_text))
+    ):
+        # KRI-1872: "Altyazı ekle" came back as a caption on the clips the video is about, at
+        # times printing those very words. The quote names no clips: it asks for subtitles.
         return "style_caption_dropped"
     return None
 
