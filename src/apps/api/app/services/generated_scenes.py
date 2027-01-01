@@ -190,6 +190,27 @@ def require_scene_alpha_client(cards: object) -> None:
         raise HTTPException(426, "Update Kria to play transparent scenes")
 
 
+def require_visual_graphics_client(blocks: object) -> None:
+    """The same for the Visuals lane: an app before `visualGraphics` shows the picture there
+    without its mask, so it covers her video (KRI-1830, row G2)."""
+    from fastapi import HTTPException  # noqa: PLC0415
+
+    from app.services.client_protocol import (  # noqa: PLC0415
+        VISUAL_GRAPHICS_FEATURE,
+        current_client_features,
+        in_http_request,
+    )
+
+    if not in_http_request() or not isinstance(blocks, list):
+        return
+    if VISUAL_GRAPHICS_FEATURE not in current_client_features() and any(
+        str(block.get("src_gcs_path")).endswith(SCENE_ALPHA_SUFFIX)
+        for block in blocks
+        if isinstance(block, dict)
+    ):
+        raise HTTPException(426, "Update Kria to play animations over your clips")
+
+
 def scene_segments_client_supported() -> bool:
     """Does the calling build lock and preview a scene that is its own part of the video
     (KRI-1737)? A request names ``sceneSegments``; a chat turn's worker reads the sending

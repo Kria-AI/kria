@@ -38,7 +38,11 @@ async def staged_visual_native_assets(
     payload = snapshot.get("editor_payload")
     if not isinstance(payload, dict):
         return []
-    from app.services.generated_scenes import require_scene_alpha_client  # noqa: PLC0415
+    from app.services.generated_scenes import (  # noqa: PLC0415
+        require_scene_alpha_client,
+        require_visual_graphics_client,
+    )
+    from app.services.phone_sources import SCENE_ALPHA_SUFFIX  # noqa: PLC0415
 
     require_scene_alpha_client(payload.get("media_overlays"))
     sections = payload.get("sections")
@@ -47,6 +51,7 @@ async def staged_visual_native_assets(
         blocks = sections.get("visual_blocks")
     if not isinstance(blocks, list):
         return []
+    require_visual_graphics_client(blocks)
 
     candidates = []
     for block in blocks:
@@ -88,6 +93,7 @@ async def staged_visual_native_assets(
                 "kind": "visual_block",
                 "media_id": "visual-" + hashlib.sha256(asset.gcs_path.encode()).hexdigest(),
                 "source_url": url,
+                **({"preserve_alpha": True} if path.endswith(SCENE_ALPHA_SUFFIX) else {}),
             }
         )
     return result

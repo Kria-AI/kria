@@ -339,6 +339,8 @@ class SceneDesignInput(_Model):
     earlier: EarlierScene | None = None
     edit: SceneEdit | None = None
     overlay_preview: bool = False
+    # Faces in the footage under an overlay: left, top, right, bottom, from 0 to 1 (KRI-1830).
+    faces: list[tuple[float, float, float, float]] = Field(default_factory=list, max_length=8)
     repair: RepairAsk | None = None
 
     def passage_text(self) -> str:
@@ -691,6 +693,19 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
                 "explicitly asks for one. In that case add background_request to the top-level "
                 "answer, quoting the exact background request from the prompt."
             )
+        if input.overlay_preview and input.faces:
+            payload["faces"] = {
+                "boxes": [
+                    [
+                        round(edge * (sd.CANVAS_H if index % 2 else sd.CANVAS_W))
+                        for index, edge in enumerate(face)
+                    ]
+                    for face in input.faces
+                ],
+                "rule": "Faces in the footage under this overlay, as left, top, right, bottom on "
+                "the canvas. Keep words and drawings off them, unless the prompt asks for "
+                "something on a face.",
+            }
         if input.edit is not None:
             edit = input.edit
             payload["untrusted"]["previous_prompt"] = edit.previous_prompt

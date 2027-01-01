@@ -100,6 +100,8 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     "visual_ask": "visual_ask.txt",
     # One look for every shot, only where the sending build also draws its card.
     "visual_look": "visual_look.txt",
+    # An animation, words or a sticker over a clip, only where the sending build plays one there.
+    "visual_graphic": "visual_graphic.txt",
     # KRI-1819: change one part of a generated moment, only where the edit has one and the account
     # and its build have moments (`app.kria.effect_group_chat.view`).
     "effect_group": "effect_groups.txt",
