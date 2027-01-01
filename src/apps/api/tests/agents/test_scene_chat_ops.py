@@ -52,11 +52,12 @@ MADE = {
 # re-pinned by KRI-1848, whose CLIP SLOTS block lists clips in play order (every prompt changed),
 # and again (with the tools request, whose system text carries the prompt) by KRI-1848 PR C,
 # whose CORRECTIONS rule lets undo_last_edit lead an ops list, and by its v154 follow-up (a
-# rejected change never stays in silence), and by KRI-1928 (add_text takes "as_title").
+# rejected change never stays in silence), by KRI-1928 (add_text takes
+# "as_title"), and by KRI-1972 (a question about the video is answered from CURRENT DRAFT).
 BEFORE = {
     "snapshot": "734d950351e970a8a2cf0493645c4b0b177df78bf01d3cce0f1f0bc94e04c758",
-    "prompt": "82baa19c5ce0ea626826f136d8345f87a29bd5298cbbcff3012bf3353c82479a",
-    "tools": "2e4f0251116f3ece0414387cfec9561aaed154aa894683be131ae7aa2d7e19a8",
+    "prompt": "a5bd2bca2a5e648c8f3f1d2147d22451fea27aa916da07dc57fef46f08ca2d92",
+    "tools": "48fc6e0ee8b846ff79cefd33a973253be36dd642a3c85f8b7f9ffcf021e5555b",
 }
 
 
