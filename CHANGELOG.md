@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.52.0] - 2027-01-01
+
+### Changed
+- feat(kria): one chat edit holds up to 48 changes (KRI-1995) (#3045) <!-- release-pr: 3045 -->
+
 ## [0.93.51.0] - 2027-01-01
 
 ### Fixed
