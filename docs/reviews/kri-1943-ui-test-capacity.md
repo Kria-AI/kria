@@ -153,6 +153,8 @@ The planning guard with the refreshed times and the old 35 min fails too: 2,352 
   44 min, a red unit step no longer skips its UI tests, and the nightly alert names every test a red shard did not finish.
   That does not make the five parts fit: re-timing the 12-17 to 12-31 jobs with the new plan puts each part's median at
   about 110 min and its 90th percentile near 121, so all five finish on about 45% of nights (about 5% before). The
-  476 recorded min of UI plus 44 min of unit work is 104 min a part before a slow Mac or a retry. A sixth part (still at
-  most three Macs at once, about 10 Mac-min more a night) or a unit-only part is the open decision; this change adds
-  neither.
+  476 recorded min of UI plus 44 min of unit work is 104 min a part before a slow Mac or a retry. The 12-31 nightly
+  (53057207070) is a night it does not help: parts 1 and 2 hit the 2-hour limit (part 1 reached its UI step after 67.8
+  min of build and unit work, part 2 ran its UI tests at 1.21 times their recorded time, retries included), and with the
+  new plan parts 1, 2, 4 and 5 would all have passed 120 min. A sixth part (still at most three Macs at once, about one
+  more build a night) or a unit-only part is the open decision; this change adds neither.
