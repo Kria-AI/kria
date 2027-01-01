@@ -6907,6 +6907,11 @@
    "app/kria/visual_chat.py",
    "Shots longer than 5 seconds change for their first 5 seconds.",
    "5 saniyeden uzun çekimlerin ilk 5 saniyesi değişir."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Kria can't change this clip. Tilted clips and cards don't work with this yet.",
+   "Kria bu klibi değiştiremiyor. Eğilmiş klipler ve kartlarla bu henüz çalışmıyor."
   ]
  ]
 }
