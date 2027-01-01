@@ -496,13 +496,21 @@ class UnfinishedTestTests(unittest.TestCase):
         self.assertIn("ios-tests (native, macos-15, 3/5)", body)
         self.assertIn("could not list the tests this shard owns", body)
 
-    def test_five_cut_off_shards_fit_in_one_issue_and_the_summary_names_all(self):  # 21
-        jobs = [job(n, f"ios-tests (native, macos-15, {n}/5)", "cancelled") for n in range(1, 6)]
+    def test_every_cut_off_shard_of_the_nightly_fits_in_one_issue_and_the_summary_names_all(self):  # 21
+        # The nightly's own count (seven since 2027-01-01): more red shards make a longer issue body, and GitHub
+        # refuses one over 65,536 characters, which would lose the alert. Seven legs own 785 tests and the proofs.
+        count = nightly_alert.load_script("ui_tests").shard_count("full")
+        self.assertEqual(count, 7)
+        jobs = [job(n, f"ios-tests (native, macos-15, {n}/{count})", "cancelled") for n in range(1, count + 1)]
         body, summary = self.alert(jobs, {})
         self.assertLess(len(body), 65_536)
-        for n in range(1, 6):
-            for name in ui_cli_shard(f"{n}/5"):
+        named = set()
+        for n in range(1, count + 1):
+            self.assertIn(f"ios-tests (native, macos-15, {n}/{count})", body)
+            for name in ui_cli_shard(f"{n}/{count}"):
                 self.assertIn(f"`{name}`", summary)
+                named.add(name)
+        self.assertEqual(len(named), len(nightly_alert.load_script("ui_tests").expected_tests("full")))
 
 
 def workflow_jobs(text):
