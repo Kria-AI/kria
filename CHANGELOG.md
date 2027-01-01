@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.38.0] - 2027-01-01
+
+### Changed
+- ci(ios): find a verified native build after contracts-only pushes (#3025) <!-- release-pr: 3025 -->
+
 ## [0.93.37.0] - 2027-01-01
 
 ### Changed
