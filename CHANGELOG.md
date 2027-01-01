@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.39.0] - 2027-01-01
+
+### Changed
+- ci(api): refresh the test times that balance the API runners (KRI-1534) (#3026) <!-- release-pr: 3026 -->
+
 ## [0.93.38.0] - 2027-01-01
 
 ### Changed
