@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import time
 import uuid
 
@@ -453,6 +454,36 @@ def test_a_busy_user_with_many_processes_still_gets_its_frames(local_video):
             child.wait()
     assert result.status == "ready", result.reason
     assert len(result.bundle.frames) == 2
+
+
+def test_a_process_that_exits_while_being_counted_does_not_lower_the_process_limit():
+    """One vanished process used to end the count, so a busy user got no frames."""
+    assert evidence._resource_limits_supported(), "Requires non-root Linux hard-limit qualification"
+    vanishing = """
+import os
+real_listdir, gone = os.listdir, []
+def listdir(path="."):
+    if str(path).endswith("/task") and not gone:
+        gone.append(path)
+        raise FileNotFoundError(path)
+    return real_listdir(path)
+os.listdir = listdir
+"""
+    idle = [subprocess.Popen(["sleep", "120"]) for _ in range(140)]
+    try:
+        limit = subprocess.run(
+            [sys.executable, "-I", "-c", vanishing + evidence._LIMITED_DECODER]
+            + ["/bin/bash", "-c", "ulimit -u"],
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+    finally:
+        for child in idle:
+            child.kill()
+        for child in idle:
+            child.wait()
+    assert int(limit) >= 140 + 64
 
 
 def test_linux_decoder_memory_allocation_is_refused():
