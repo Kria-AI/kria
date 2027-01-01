@@ -260,6 +260,7 @@
   "KriaUITests/CutEffectUITests/testT14TheLoopIsPlayedAcrossItsJoin": 95.7,
   "KriaUITests/CutEffectUITests/testT1T3T7ATransitionIsMadeComparedUsedAndRemoved": 123.3,
   "KriaUITests/CutEffectUITests/testT6T16ARefusedVersionLeavesTheCutInGermanAtTheLargestText": 161.2,
+  "KriaUITests/CutEffectUITests/testTheWholeVideosIdeasShowTheirCuts": 34.0,
   "KriaUITests/CutawayUITests/testAClipIsChangedInAnEditOpenedFromTheGallery": 43.1,
   "KriaUITests/CutawayUITests/testD11AClipsEdgeStopsAtItsLastFrameAndSaysClip": 19.1,
   "KriaUITests/CutawayUITests/testD11D15VersionsAreChosenMadeCheckedAndUndoneWithoutASceneAction": 31.4,

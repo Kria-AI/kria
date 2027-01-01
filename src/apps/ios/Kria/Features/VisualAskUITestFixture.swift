@@ -61,12 +61,13 @@ enum VisualAskUITestFixture {
 /// One look for the whole video, offline (`KRIA_CHAT_VISUAL_LOOK=1`), with the answers and rules of `routes/visual_asks.py`. One
 /// of its five clips fails the first time, so the second tap makes only that one.
 enum VisualLookUITestFixture {
+    static var isEnabled: Bool { VisualAskUITestFixture.environment["KRIA_CHAT_VISUAL_LOOK"] == "1" }
     static let lookID = "0d6f3a52-5a0e-4c1e-9f39-2f6f0a1b7c55"
     private static let shots = 5
     private static let pictures = ["trulli-street", "lisbon", "trulli-street", "lisbon", "trulli-street"]
 
     static func offerIfVideoReady(thread: inout [String: Any], itemID: String) -> [String: Any]? {
-        guard VisualAskUITestFixture.environment["KRIA_CHAT_VISUAL_LOOK"] == "1", (thread["job"] as? [String: Any])?["status"] as? String == "ready",
+        guard isEnabled, (thread["job"] as? [String: Any])?["status"] as? String == "ready",
               thread["visual_look_fixture"] == nil else { return nil }
         thread["visual_look_fixture"] = ["state": "offered", "made": 0, "taps": 0]
         return ["v": 1, "item_id": itemID, "look_id": lookID]
