@@ -320,7 +320,6 @@ def test_kri1967_a_refused_title_said_first_takes_no_place() -> None:
         "Title: Lunch. On the two red plaques, write “Michelin”.",
         "Make a title. Over the yellow tram, write “Lisbon”.",
         "Write “Lisbon” next to the red door.",
-        "Put the title over the red car.",
         "Start with the black and white photo, then write “Hi”.",
         "Show the red, white and blue flag and write “Vive”.",
         "On the red-brick wall write “Hi”.",
@@ -389,14 +388,77 @@ def test_a_line_that_is_not_about_text_does_not_inherit_the_title(row) -> None:
     assert explicit_text_rule(bound_request(brief)) is None
 
 
+def test_a_things_colour_is_not_the_titles_last_colour() -> None:
+    words = "Title: Lunch. Start on the green door."
+    requested = requested_style({"opening_title": "Lunch", "text_color": "#00FF00"}, words)
+    assert "title" not in requested, requested
+
+
+# A clause that names the text is no evidence on its own, so these read as on main.
 @pytest.mark.parametrize(
     "words",
     [
-        "Title: Lunch. Put the title over the green door.",
-        "Titel: Mittag. Den Titel über der roten Tür zeigen.",
+        "Put the title over the red car.",
+        "Titel: Mittag. Den Titel \u00fcber der roten T\u00fcr zeigen.",
     ],
 )
-def test_a_things_colour_is_not_the_titles_last_colour(words) -> None:
-    color = "#00FF00" if "green" in words else "#FF0000"
-    requested = requested_style({"opening_title": "Lunch", "text_color": color}, words)
-    assert "title" not in requested, requested
+def test_a_colour_in_a_clause_that_names_the_title_still_counts(words) -> None:
+    requested = requested_style({"opening_title": "Lunch", "text_color": "#FF0000"}, words)
+    assert requested["title"]["color"] == "#FF0000", requested
+
+
+# ------------------------------------ KRI-1982 follow-up: only positive evidence drops a colour
+# The creator's colour wins unless her words show it is a thing's. Each row is what origin/main
+# reads; an unknown word after a colour is no evidence.
+
+
+@pytest.mark.parametrize(
+    ("text", "role", "color"),
+    [
+        ("White opening title.", "title", "#FFFFFF"),
+        ("White main title.", "title", "#FFFFFF"),
+        ("White end title.", "title", "#FFFFFF"),
+        ("White intro text.", "all_text", "#FFFFFF"),
+        ("White overlay text.", "all_text", "#FFFFFF"),
+        ("White drop shadow text.", "all_text", "#FFFFFF"),
+        ("Add a white hook text at the start.", "all_text", "#FFFFFF"),
+        ("White location labels please.", "label", "#FFFFFF"),
+        ("White day labels.", "label", "#FFFFFF"),
+        ("I want white lower-third labels.", "label", "#FFFFFF"),
+        ("Put a white location label on each clip.", "label", "#FFFFFF"),
+        ("Yellow karaoke captions.", "caption", "#FFFF00"),
+        ("White minimalist captions.", "caption", "#FFFFFF"),
+        ("White modern font for the captions.", "caption", "#FFFFFF"),
+        ("Add yellow day captions.", "caption", "#FFFF00"),
+        ("Make the title yellow here.", "title", "#FFFF00"),
+        ("Make the title yellow everywhere.", "title", "#FFFF00"),
+        ("Red headline at the top, title in the middle.", "title", "#FF0000"),
+        ("Add text. I want a white version.", "all_text", "#FFFFFF"),
+        ("Add text with a white design.", "all_text", "#FFFFFF"),
+        ("Text for each place, a white lower third.", "all_text", "#FFFFFF"),
+        ("Add text. End with a red CTA.", "all_text", "#FF0000"),
+        ("Başlık kırmızı yaz", "title", "#FF0000"),
+        ("Yazıyı beyaz renge çevir", "all_text", "#FFFFFF"),
+        ("Yazılar sarı kullanılsın", "all_text", "#FFFF00"),
+    ],
+)
+def test_an_unknown_word_after_a_colour_does_not_drop_the_ask(text, role, color) -> None:
+    found = explicit_text_rule(text)
+    assert found is not None and (found[0], found[1].get("color")) == (role, color), found
+
+
+def test_two_turkish_colours_for_two_texts_are_both_still_heard() -> None:
+    # Two colours are no one colour, as on main: neither is silently dropped.
+    assert explicit_text_rule("yazılar beyaz, başlık kırmızı yazsın") is None
+
+
+@pytest.mark.parametrize(
+    ("words", "plan", "color"),
+    [
+        ("Make the title red.\nActually make the title yellow here.", "#FFFF00", "#FFFF00"),
+        ("Make the title white.\nNow make the title red everywhere.", "#FF0000", "#FF0000"),
+    ],
+)
+def test_the_last_title_colour_survives_the_word_after_it(words, plan, color) -> None:
+    requested = requested_style({"opening_title": "Rome", "text_color": plan}, words)
+    assert requested.get("title", {}).get("color") == color, requested

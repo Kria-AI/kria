@@ -1327,7 +1327,7 @@ def resolve_phone_text_style(
     rules: dict[str, dict[str, Any]] = {}
     for role in {text_role(row) for row in rows}:
         rules[role] = effective_text_rule(preferences, requested, role)
-    from app.services.phone_text_styling import font_is_open, shared_family
+    from app.services.phone_text_styling import SHARED_FONT_ROLES, font_is_open, shared_family
 
     families: dict[str, str] = {}
     open_texts: dict[str, list[str]] = {}
@@ -1400,6 +1400,10 @@ def resolve_phone_text_style(
         {role: families[role] for role in open_texts},
         open_texts,
         {font for role in open_texts for font in rules[role].get("excluded_fonts") or []},
+        # Rows styled after another role follow its pick, unless they have their own.
+        earlier=None
+        if any(selected_fonts.get(role) for role in open_texts)
+        else {r: selected_fonts.get(r) for r in SHARED_FONT_ROLES if r not in rules},
     )
     if shared:
         families.update(dict.fromkeys(open_texts, shared))

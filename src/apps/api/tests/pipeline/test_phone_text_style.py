@@ -571,6 +571,40 @@ def test_a_role_with_its_own_font_keeps_it(rules):
     ]
 
 
+def test_a_later_styling_call_follows_the_family_already_picked():
+    from app.services import phone_text_styling as styling
+
+    title = _text("guided-title", "Buenos Aires", 0)
+    label = _text("guided-label-1", "La Boca", 1, y=0.7)
+    policy = {"version": 1, "selection_calls": 2, "selected_fonts": {"title": "Montserrat"}}
+
+    @styling.phone_text_generation
+    def writer(job_id, snapshot):
+        return [
+            *styling.generation_style_rows([title], job_id=job_id),
+            *styling.generation_style_rows([label], job_id=job_id),
+        ]
+
+    styled = writer("3930c822", {styling.PHONE_TEXT_STYLE_FIELD: policy})
+    assert [row["font_family"] for row in styled] == ["Montserrat", "Montserrat"]
+
+
+def test_a_role_keeps_its_own_pick_over_another_roles_on_a_restyle():
+    (row,) = resolve_phone_text_style(
+        [_text("guided-label-1", "La Boca", 1, y=0.7)],
+        selected_fonts={"title": "Montserrat", "label": "Pacifico"},
+    )
+    assert row["font_family"] == "Pacifico"
+
+
+def test_an_earlier_script_face_is_not_followed_by_a_long_label():
+    (row,) = resolve_phone_text_style(
+        [_text("guided-label-1", "The old harbour of La Boca", 1, y=0.7)],
+        selected_fonts={"title": "Pacifico"},
+    )
+    assert row["font_family"] != "Pacifico"
+
+
 def test_captions_and_lyrics_keep_their_own_face():
     rows = [*_montage_texts(), *_lyrics()]
     styled = resolve_phone_text_style(

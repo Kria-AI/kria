@@ -172,42 +172,61 @@ def _subject(part: str, words=_ROLE_WORDS) -> str | None:
     return _OTHER if _OTHER_SUBJECT.search(part) else None
 
 
-# KRI-1982: a colour word right before a noun describes that thing ("the two red plaques",
-# "kırmızı plaketli klip"). It paints text only at the end of a phrase ("title in red") or before
-# a text word, a function word or a painting verb, optionally past type words ("white bold text").
-# Any other word there is the thing it describes. A lost ask is cheap (the plan's own colour still
-# applies); a thing's colour painted on her title is not.
+# KRI-1982: "the two red plaques" and "kırmızı plaketli klip" describe footage, not her text. The
+# creator's colour always wins, so a colour counts unless her words show it is a thing's: it sits
+# in a phrase that points at a clip, or before a non-text noun ("the red plaques", "çizgili
+# tentede") in a clause that names no text. An unknown word is never evidence by itself.
 _MASK_COLOURS = "|".join(words for words, _color in _COLOURS) + (
     "|green|orange|purple|pink|grey|gray|cyan|turquoise|yeşil|turuncu|mor|pembe|gri"
 )
+_TURKISH_COLOUR = re.compile(
+    r"beyaz|siyah|sar[ıi]|k[ıi]rm[ıi]z[ıi]|mavi|yeşil|turuncu|mor|pembe|gri"
+)
 # German colour words carry an ending only when they stand before a noun ("die roten Türen").
 _GERMAN_ATTRIBUTIVE = "(?:rot|gelb|weiß|weiss|schwarz|blau|grün)(?:e|en|er|es|em)"
-_TYPE_WORDS = frozenset(
-    "bold italic thin thick heavy small big large huge tiny clean simple plain soft bright neon "
-    "pure pale vivid solid semi sans serif handwritten cursive capital uppercase lowercase all "
-    "caps tiktok style styled colour color colored coloured renkli kalın italik ince küçük büyük "
-    "fette fetten kursive großen kleinen".split()
-)
+# Nouns that are the text or its look.
 _TEXT_NOUN = re.compile(
-    r"texts?|titles?|captions?|subtitles?|labels?|lyrics?|pinned|fonts?|letters?|lettering|words?"
-    r"|writing|typeface|type|heading|ones?|\d+(?:s|sec|px|pt)"
-    r"|(?:yaz[ıi]|altyaz[ıi]|başl[ıi][kğ]|etiket|harf|met[i]?n|font)\w*"
-    r"|(?:schrift|text|titel|untertitel|farbe|beschriftung)\w*|buchstaben"
+    r"texts?|titles?|captions?|subtitles?|labels?|lyrics?|pinned|headlines?|headings?|hooks?"
+    r"|overlays?|tags?|third|lines?|quote|sentence|intro|outro|cta|chyron|watermark|counter|timer"
+    r"|version|design|treatment|scheme|palette|option|fonts?|letters?|lettering|words?|wording|writing|typeface|type|ones?"
+    r"|colou?rs?|shade|tone|hue|tint|look|style|theme|vibe|accent|highlight"
+    r"|(?:yaz[ıi]|altyaz[ıi]|başl[ıi][kğ]|etiket|harf|metin|metn|font|renk|reng|ton)\w*"
+    r"|(?:schrift|text|titel|untertitel|überschrift|farbe|beschriftung)\w*|buchstaben"
 )
-# Words that cannot be the thing a colour describes.
-_NOT_A_NOUN = frozenset(
+# Names for text that `_TEXT_SUBJECT` lacks.
+_MORE_TEXT_WORDS = re.compile(
+    r"\b(?:headline|heading|overlay|hook|name tag|titel|untertitel|schrift|überschrift)"
+)
+_FOOTAGE_NOUN = re.compile(
+    r"clips?|shots?|videos?|photos?|pictures?|images?|scenes?|parts?|frames?|footage|moments?"
+    r"|bild|bilder|szene\w*|aufnahmen?|(?:klip|video|sahne|foto|fotoğraf|görüntü|resim|resm)\w*"
+)
+# Words that end the noun phrase after a colour: they cannot be part of the thing it describes.
+_PHRASE_END = frozenset(
     "in on at with for from to of over under above below by near like behind across along through "
     "throughout during until till before after between around and or but so as than while when "
     "where because if then instead too also only again now please thanks though not no without "
     "the a an this that these those it its they them i we you my our your every each is are be "
-    "was will would should could can must might may look looks work works "
-    "olsun olsa olmalı olmalıdır olur olsunlar olabilir olacak olmasın yap yapın yapar yapalım "
-    "yapılsın yapabilir yapsana çevir değiştir kullan kullanalım istiyorum istiyoruz kalsın "
-    "gözüksün görünsün dönsün ve ama ile gibi lütfen bir de da değil mi mı mu mü renk rengi "
-    "renginde renkte renkle tonunda olarak "
-    "und mit auf für von aber bitte sein machen statt ist soll".split()
+    "was will would should could can must might may look looks work works here there everywhere "
+    "write add put say show keep set make use "
+    "olsun olsa olmalı olur olsunlar olabilir olacak olmasın yap yapın yapalım yaz yazsın çevir "
+    "değiştir kullan kullanılsın ve ama ile gibi lütfen her tüm bütün boyunca "
+    "und mit auf für von aber bitte sein ist soll".split()
 )
-_NEXT_WORD = re.compile(r"[\s-]*(\w+)")
+_NEXT_WORD = re.compile(r"[ \t-]*(\w+)")
+_BEFORE_A_THING = re.compile(
+    r"\b(?:the|a|an|that|this|these|those|two|three|her|his|their|my|our|der|die|das|den|dem|ein"
+    r"|eine|einen|einem|einer|zwei)\s+(?:(?:big|small|little|bright|dark|old|tall|large|tiny)\s+)?$"
+)
+# "on the clip with ...", "the shot where ...": what follows in the clause describes that footage.
+_FOOTAGE_PHRASE = re.compile(
+    r"\b(?:the|that|this|these|those|each|every|my|our|on|in|im|der|die|das|dem|den)\s+(?:\w+\s+){0,2}?"
+    r"(?:clip|shot|video|photo|picture|scene|part|moment|bild|foto|szene|aufnahme)s?\s*,?\s+"
+    r"(?:with|where|of|showing|mit|wo)\b[^,:;]*$"
+)
+_CLAUSE_EDGE = re.compile(r"[,:;]|\b(?:and|but|ve|ama|und|aber)\b")
+# The words that stand in for a quoted string; the mark keeps them from counting as her naming text.
+_QUOTED = "text\x1f"
 # A brief line's typed header, as `kria.brief._render_requirement` writes it (casefolded).
 _BRIEF_LINE = re.compile(r"- \[[^\]]*\] \[(\w+)/([^\]]*)\] ?")
 _TEXT_KINDS = ("text", "style", "text_sequence")
@@ -222,30 +241,42 @@ def _colour_chain(any_language: bool) -> re.Pattern:
     return re.compile(rf"{listed}{colour}(?:{join}{colour})*")
 
 
-def _describes_a_thing(after: str) -> bool:
-    """Whether the words ``after`` a colour say it is a thing's, not the text's."""
-    from app.agents._schemas.text_element import _ALLOWED_FONTS
-
-    fonts = tuple(font.casefold() for font in _ALLOWED_FONTS)
-    while True:
-        after = after.lstrip(" \t-")
-        if font := next((f for f in fonts if re.match(rf"{re.escape(f)}(?!\w)", after)), None):
-            after = after[len(font) :]
-            continue
-        found = _NEXT_WORD.match(after)
-        if found is None:
-            return False
-        word = found.group(1)
-        if word not in _TYPE_WORDS:
-            return word not in _NOT_A_NOUN and not _TEXT_NOUN.fullmatch(word)
-        after = after[found.end() :]
+def _describes_footage(sentence: str, chain: re.Match) -> bool:
+    """Is there positive evidence that this colour is a thing's, not the text's?"""
+    before, after = sentence[: chain.start()], sentence[chain.end() :]
+    said_before = re.findall(r"\w+", before)
+    # "the title yellow", "başlık kırmızı": what is said of a text is its colour.
+    if said_before and (
+        said_before[-1] in ("it", "them", "is", "are", "be")
+        or _TEXT_NOUN.fullmatch(said_before[-1])
+    ):
+        return False
+    phrase, end = [], 0
+    while (word := _NEXT_WORD.match(after, end)) and word.group(1) not in _PHRASE_END:
+        if phrase and after.startswith("\x1f", word.end()):
+            break  # a quoted line after the thing ("red wall “hi”") is not part of it
+        phrase.append(word.group(1))
+        end = word.end()
+    if not phrase or any(_TEXT_NOUN.fullmatch(word) for word in phrase):
+        return False
+    turkish = _TURKISH_COLOUR.match(chain.group())
+    if any(_FOOTAGE_NOUN.fullmatch(word) for word in phrase) or _FOOTAGE_PHRASE.search(before):
+        return True
+    if turkish and any(word.startswith(("olduğu", "bulunduğu", "göründüğü")) for word in phrase):
+        return True
+    clause = _CLAUSE_EDGE.split(before)[-1] + " " + _CLAUSE_EDGE.split(after)[0]
+    own_words = clause.replace(_QUOTED, " ")
+    if _TEXT_SUBJECT.search(own_words) or _MORE_TEXT_WORDS.search(own_words):
+        return False
+    if turkish:  # "kırmızı ... tentede": a locative noun is a place in the footage
+        return any(re.fullmatch(r"\w{3,}(?:da|de|ta|te)(?:ki)?", word) for word in phrase)
+    return bool(_BEFORE_A_THING.search(before))
 
 
 def mask_thing_colours(text: str, *, any_language: bool = False) -> str:
     """A casefolded sentence less the colour words that describe things in the footage."""
     return _colour_chain(any_language).sub(
-        lambda found: " " if _describes_a_thing(found.string[found.end() :]) else found.group(),
-        text,
+        lambda found: " " if _describes_footage(found.string, found) else found.group(), text
     )
 
 
@@ -282,7 +313,7 @@ def text_scope(
     roles = tuple(role for role, _pattern in _ROLE_WORDS)
     words = _ROLE_WORDS_ANY_LANGUAGE if any_language else _ROLE_WORDS
     joins = "and|ve|but|ama|und|aber" if any_language else "and|ve|but|ama"
-    text = re.sub(r'"[^"]*"|“[^”]*”', " text ", text)
+    text = re.sub(r'"[^"]*"|“[^”]*”', f" {_QUOTED} ", text)
     sentences = (
         (line, header if index == 0 else None, sentence)
         for line, row in enumerate(text.split("\n"))
