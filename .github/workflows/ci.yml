@@ -73,7 +73,7 @@ jobs:
   lint:
     if: always()
     needs: [changes, lint-suites, ci-selftests]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -89,7 +89,7 @@ jobs:
   test-api:
     if: always()
     needs: [changes, test-api-suite, journey, journey-library, creator-contract-replay, shared-motion-runtime]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -140,7 +140,7 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && 'build-and-test' || 'PR iPhone gate' }}
     if: always() && github.event_name == 'pull_request'
     needs: [changes, journey, ios-contracts]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -811,6 +811,13 @@ jobs:
       matrix:
         leg: ${{ fromJSON(needs.changes.outputs.native_legs || '["unit"]') }}
     timeout-minutes: 150
+    env:
+      # The parser on the Mac must also verify the exact file and method body.
+      HELPER_CANDIDATE: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
+            matrix.leg == 'unit' && needs.changes.outputs.journey_ids == 'kri-524-creation' &&
+            needs.changes.outputs.ios_ui_groups == 'full' && needs.changes.outputs.ios_ui_shards == '1' &&
+            needs.changes.outputs.ios_render_evidence == 'false' }}
     steps:
       - name: Set up Xcode
         if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'
@@ -818,11 +825,11 @@ jobs:
         with:
           xcode-version: latest-stable
       - name: Start simulator discovery during checkout
-        if: needs.changes.outputs.ios == 'true' && needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false'
+        if: needs.changes.outputs.ios == 'true' && ((needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false') || env.HELPER_CANDIDATE == 'true')
         run: nohup xcrun simctl list devices available -j > "$RUNNER_TEMP/simulator-discovery.log" 2>&1 < /dev/null &
       - uses: actions/checkout@v4
         with:
-          fetch-depth: ${{ needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false' && '0' || '1' }}
+          fetch-depth: ${{ ((needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false') || env.HELPER_CANDIDATE == 'true') && '0' || '1' }}
       - name: Prepare native result directories
         run: mkdir -p test-results/kri-559 test-results/ios
       - name: Start simulator boot early
@@ -835,11 +842,12 @@ jobs:
         if: >-
           github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
           matrix.leg == 'unit' && needs.changes.outputs.ios == 'true' &&
-          needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false' &&
+          ((needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false') || env.HELPER_CANDIDATE == 'true') &&
           vars.CI_MAC_SELECTION != 'full' && vars.CI_IOS_UNITS != 'full'
         env:
           GH_TOKEN: ${{ github.token }}
           CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_JOURNEYS: ${{ needs.changes.outputs.journey_ids }}
           CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ios/focused_units.py plan
       - name: Compile isolated Swift sources and run their XCTest suites on iPhone
@@ -927,7 +935,7 @@ jobs:
           fi
       - name: Run selected iPhone UI scenarios
         id: ui
-        if: github.event_name == 'pull_request' && needs.changes.outputs.ios_ui == 'true' && ((matrix.leg == 'unit' && needs.changes.outputs.ios_ui_shards == '1') || startsWith(matrix.leg, 'ui-'))
+        if: github.event_name == 'pull_request' && needs.changes.outputs.ios_ui == 'true' && steps.isolated.outputs.run != 'true' && ((matrix.leg == 'unit' && needs.changes.outputs.ios_ui_shards == '1') || startsWith(matrix.leg, 'ui-'))
         env:
           KRIA_IOS_TEST_MODE: ui
           KRIA_IOS_UI_GROUPS: ${{ needs.changes.outputs.ios_ui_groups == 'full' && 'smoke' || needs.changes.outputs.ios_ui_groups }}
@@ -1278,7 +1286,7 @@ jobs:
       always() && (needs.changes.result != 'success' ||
       needs.changes.outputs.journey == 'true' || needs.changes.outputs.ios == 'true')
     needs: [changes, journey-mapping, journey-offline, journey-offline-batch, journey-library, journey-native]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4

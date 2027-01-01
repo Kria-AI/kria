@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.46.0] - 2027-01-01
+
+### Changed
+- fix(editor): a Save never leaves out a chat edit the Editor has not read (KRI-1932) (#2972) <!-- release-pr: 2972 -->
+
+## [0.93.45.0] - 2027-01-01
+
+### Changed
+- ci(ios): compile verified helpers directly for simulator XCTest (KRI-1534) (#3033) <!-- release-pr: 3033 -->
+
+## [0.93.44.0] - 2027-01-01
+
+### Changed
+- docs(ci): nightly capacity model — six or seven parts, or a unit-only leg, at tail durations (KRI-1943) (#3036) <!-- release-pr: 3036 -->
+
+## [0.93.43.0] - 2027-01-01
+
+### Changed
+- ci(ios): nightly UI tests run after a red unit step, shard 1 fits its time, alert names unfinished tests (KRI-1943) (#3030) <!-- release-pr: 3030 -->
+
 ## [0.93.42.0] - 2027-01-01
 
 ### Changed

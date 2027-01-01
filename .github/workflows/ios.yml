@@ -65,11 +65,14 @@ jobs:
     #
     # Nightly and manual regressions use the duration-balanced shards: the full
     # suite run serially outlasts timeout-minutes (build+unit ~19 min, UI >56).
-    # The full suite records ~261 min of UI time, so it takes five shards
+    # The full suite records ~476 min of UI time over five shards
     # (ui_tests.MAX_SHARDS): at three, every shard needed ~90 min and was
     # cancelled at the 75-minute limit (KRI-1379, run 43009921809).
     # Each regression leg builds from the warm cache; shard 1 runs unit tests
-    # and saves the cache. Main's one-leg smoke lane owns TestFlight dispatch.
+    # and saves the cache, so its UI share is planned 44 min shorter
+    # (ui_tests.UNIT_OVERHEAD_SECONDS). On a schedule or dispatch a red unit
+    # step still hands its build to the UI step, and the job stays red.
+    # Main's one-leg smoke lane owns TestFlight dispatch.
     #
     # On a push to main the Mac leg starts only when the selector says an
     # iPhone or TestFlight release input changed since the last green push
@@ -199,7 +202,20 @@ jobs:
           KRIA_RESTORE_INPUT_TIMES: "1"
           # Later UI shards compile every bundle but leave unit tests to shard 1.
           KRIA_IOS_UNIT_TESTS: ${{ (!matrix.shard || startsWith(matrix.shard, '1/')) && '1' || '0' }}
-        run: bash scripts/ios/verify.sh
+          # The nightly/manual regression runs a shard's UI tests even when its
+          # unit tests failed: one red unit test used to skip shard 1's whole
+          # UI share. This step still ends red, and so does the job. Main's
+          # release (smoke, TestFlight) still stops at a red unit step.
+          KRIA_IOS_UI_AFTER_UNIT_FAILURE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
+        run: |
+          status=0
+          bash scripts/ios/verify.sh || status=$?
+          # verify.sh leaves a receipt only for a finished build (and, opted in,
+          # after a unit failure); the UI step below needs one.
+          if [[ -f src/apps/ios/.derived-data/.ci-ui-build ]]; then
+            echo "ui-build=ready" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
       - name: Every compiled screen string is in the String Catalog
         if: matrix.lane == 'native' && (!matrix.shard || startsWith(matrix.shard, '1/'))
         run: python3 scripts/ios/localization.py built src/apps/ios/.derived-data
@@ -240,7 +256,10 @@ jobs:
       - name: Native UI tests (reuse compiled build)
         # Full coverage runs nightly/manual. Main's smoke consumed its receipt
         # and completed the release tripwire; it never starts the long suite.
-        if: matrix.lane == 'native' && github.event_name != 'push'
+        # It runs whenever this leg compiled its build, even after a red unit
+        # step or a red check above (those keep the job red), but not after a
+        # cancel or a timeout.
+        if: ${{ !cancelled() && matrix.lane == 'native' && github.event_name != 'push' && steps.build-unit.outputs.ui-build == 'ready' }}
         env:
           KRIA_IOS_TEST_MODE: ui
           KRIA_IOS_UI_GROUPS: full

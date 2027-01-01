@@ -1764,6 +1764,15 @@ class EditorCommitRequest(BaseModel):
         return v
 
 
+class EditorSaveRequest(EditorCommitRequest):
+    """An editor Save: the edit, and the newest chat draft the Editor has read (KRI-1932)."""
+
+    # TRI-STATE like `speaker_background`: absent from `model_fields_set` = a build from before
+    # this field; explicit `null` = the Editor has read no chat draft; a number = the newest
+    # `draft_revision` it has read. A newer chat edit refuses the Save (`chat_edit_unread`).
+    chat_draft_revision: int | None = Field(default=None, ge=0, exclude=True)
+
+
 class EditorDeletionRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -12274,7 +12283,9 @@ def _stamp_editor_render_attempt(
     return task_id
 
 
-_NO_LANE_FIELDS = frozenset({"base_generation", "effect_groups", "editor_state_version"})
+_NO_LANE_FIELDS = frozenset(
+    {"base_generation", "chat_draft_revision", "effect_groups", "editor_state_version"}
+)
 
 
 def prepare_editor_commit(

@@ -146,7 +146,79 @@ The planning guard with the refreshed times and the old 35 min fails too: 2,352 
   would still fit with 16 min more of that work; the longest one there today, projects, with 43 min more.
 - The nightly's own legs (`ios.yml`, five shards, 120 min) keep their target and their timeout. The refreshed times spread
   their tests more evenly: 79 to 91 min per part before, 81 to 88 after.
-- **Found on the way, not fixed here:** the nightly's first part runs out of its 120 minutes. It carries the build and the
-  unit tests too, planned at 7 min (`UNIT_OVERHEAD_SECONDS`), and those took 49 and 52 min in the last two full runs where
-  it got a Mac (52081736839 on 12-27: "exceeded the maximum execution time of 2h0m0s"; 52015369104 on 12-26: cancelled
-  after 122 min). Its UI tests then report nothing.
+- **Found on the way, fixed separately (`codex/nightly-ui-after-unit`):** the nightly's first part ran out of its 120
+  minutes. It carries the build and the unit tests too, planned at 7 min (`UNIT_OVERHEAD_SECONDS`), and those took 49 and
+  52 min in the last two full runs where it got a Mac (52081736839 on 12-27: "exceeded the maximum execution time of
+  2h0m0s"; 52015369104 on 12-26: cancelled after 122 min). Its UI tests then reported nothing. The plan now gives it
+  44 min, a red unit step no longer skips its UI tests, and the nightly alert names every test a red shard did not finish.
+  That does not make the five parts fit. (An earlier re-timing here put all five finishing on about 45% of nights; it
+  used a lighter pace than the UI step's own minutes. [The nightly's capacity](#the-nightlys-capacity-six-parts-seven-or-a-unit-only-part)
+  re-times it: five parts need about 124 min a job at the median.) The
+  476 recorded min of UI plus 44 min of unit work is 104 min a part before a slow Mac or a retry. The 12-31 nightly
+  (53057207070) is a night it does not help: parts 1 and 2 hit the 2-hour limit (part 1 reached its UI step after 67.8
+  min of build and unit work, part 2 ran its UI tests at 1.21 times their recorded time, retries included), and with the
+  new plan parts 1, 2, 4 and 5 would all have passed 120 min. More parts are the open decision (next section); #3030 adds
+  none.
+
+## The nightly's capacity: six parts, seven, or a unit-only part
+
+Asked in the review of #3030: model a sixth part and a unit-only part against the 120-minute limit, from tail
+durations, with `max-parallel` still 3. Nothing here changes `ios.yml`; the added Mac time needs Emir's decision.
+
+**What was measured.** 75 nightly and manual regression legs from 2026-12-15 to 12-31 (18 scheduled nights), job and
+step times from GitHub's API, UI pace from each leg's log. A re-run attempt lists the jobs it did not re-run again
+under new ids; those copies count once. No nightly has run on a commit with #3028 or #3030 yet (the first is the
+18:23 UTC run on 01-01). #3028 changed only the PR workflow's isolated XCTest path (`ci.yml`, `verify.sh isolated`),
+which `ios.yml` does not call. The one Mac job on a #3028 commit, main push 53121010229, reached its build step after
+1.1 min and built and ran the unit tests in 57.9 min, inside the earlier range of 46 main pushes (median 52.9, 90th
+percentile 64.6, slowest 71.2 min). #3030 changes the plan, not the startup.
+
+| | Median | 90th percentile | Slowest |
+| --- | --- | --- | --- |
+| Part 1: start to its UI step (setup, build, unit tests), 12 legs | 53.1 min | 60.7 min | 67.8 min |
+| Other parts: start to the UI step (setup, build), 59 legs | 7.8 min | 17.0 min | 25.1 min |
+| After the UI step | 0.8 min | 1.1 min | 1.3 min |
+| UI step minutes per recorded minute, 69 legs, retries and cut legs included | 1.11 | 1.23 | 1.35 |
+| The same, from 12-22 on (41 legs) | 1.11 | 1.19 | 1.25 |
+
+The pace is the UI step's minutes over the recorded time (today's files) of the tests that finished in it. On 12-31,
+part 4 finished tests recorded at 95.5 min in 106.9 min (1.12). The 478.2 recorded min of today's suite at 1.11, plus
+the startups, is 124 min a job over five jobs, whatever the split.
+
+**Options.** Parts come from `ui_tests.shard_tests` on main: six and seven parts keep the 44 min unit allowance; the
+unit-only leg runs the build and the unit tests, and five UI parts split the suite evenly. "At the tail" stacks the
+90th percentiles of the first four rows as if one leg had all of them (stricter than a job's own 90th percentile);
+"worst" stacks the slowest values.
+
+| | Jobs | Recorded UI a part | Longest job at the tail (margin) | Worst (margin) | All parts finish | Nightly, start to end | Mac-min a night (added) | Added a month |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Today, five parts | 5 | 60.4 + unit; 104.5 | 146.7 (-26.7) | 168.0 (-48.0) | 0.1% | 250 (293) min | 620 | — |
+| (a) six parts | 6 | 43.0 + unit; 87.1 | 125.2 (-5.2) | 144.4 (-24.4) | 56% | 212 (250) min | 629 (+9, +18 at the tail) | +258 (+537) |
+| (b) five UI parts + unit-only leg | 6 | unit only; 95.7 | 135.8 (-15.8) | 156.0 (-36.0) | 17% | 230 (272) min | 629 (+9, +18) | +258 (+543) |
+| (c) seven parts | 7 | 30.5 + unit; 74.7 | 110.0 (+10.0) | 127.6 (-7.6) | 90% | 271 (319) min | 637 (+17, +36) | +513 (+1,086) |
+
+From 12-22 on, the longest job at the tail is 140.2 (today), 119.5 (a), 129.6 (b) and 104.7 min (c); the worst is
+115.5 min for (c); all parts finish on 0.1%, 85%, 37% and about 100% of nights. The unit-only leg itself needs 62-69
+min at the tail, so (b) spends a whole Mac on 55 min of work and still leaves 95.7 min of UI a part.
+
+- "All parts finish": each observed leg's own startup, pace and tail applied to a part of the new size, the share
+  that ends within 120 min, multiplied over the parts. Part 1 pairs every observed part-1 startup with every pace.
+- "Nightly, start to end": the matrix order, three jobs at a time, the 5-min Linux contracts leg last, no wait for a
+  Mac; median jobs (jobs at the tail in brackets). Six jobs fill two rounds evenly, so (a) ends sooner than today.
+  Today three Macs are busy for about 121 min and two for the rest; (a) keeps three busy for about 212 min; (c) keeps
+  three busy for about 180 min, then needs a third round on one Mac for about 90 min.
+- Mac minutes: the jobs' minutes, median (at the tail in brackets); a month is 30 nights. A manual full regression
+  adds the same per run. Today's plan also loses time to cut jobs: 17 of the 75 legs ran into the limit (2,091
+  Mac-min) and their unfinished tests did not report.
+
+**Cost.** The repository is public, so hosted Mac minutes cost nothing (see [Baseline](../runbooks/change-based-ci.md#baseline);
+GitHub's Actions billing page lists standard hosted runners in public repositories as free). What the nightly spends
+is three of the account's five Macs while it runs. At GitHub's list rate for a private repository, $0.062 a macOS
+minute, (a) would add about $16 a month ($33 at the tail) and (c) about $32 ($67).
+
+**Recommendation: seven parts.** It is the only option with room at the tail (10 min, 15 from 12-22), it finishes on
+about 90% of nights, and it keeps `max-parallel: 3`. Six parts fit at the median but have no room at the tail (-5.2 min; +0.5 from 12-22), and
+the unit-only leg is worse than six parts for the same added Mac. Seven parts would need `ui_tests.MAX_SHARDS = 7` and
+a seven-part matrix in `ios.yml` (`parse_shard` already accepts up to nine). Until that is decided the limits stay as
+they are, and the nightly alert names the tests a cut part did not finish. Re-measure after a week of nightlies on
+#3030: its plan shortens part 1 and lengthens parts 2 to 5, and the model has both overrunning on most nights.

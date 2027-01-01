@@ -899,6 +899,20 @@ job (`scripts/ci/nightly-alert.py`, built-in `GITHUB_TOKEN`, no secret):
   `Test Case ... failed` lines with no later pass (a test that passed on retry
   is flaky, not failing) and pytest `FAILED`/`ERROR` lines. A log it cannot read
   is named as such; the jobs are still listed.
+- For a red or cancelled native shard of `ios.yml` it also names, as "did not
+  finish", every test that shard owns (its share of the full UI suite and, for
+  shard 1, the slow render proofs) with no pass or fail in its log: a shard cut
+  off by the 2-hour limit, or one that never got a Mac, names all it left. The
+  issue shows the first ones and the `nightly-alert` job summary lists them all.
+  If the list cannot be computed, the issue says so instead of naming none.
+
+A red unit step no longer hides the nightly's UI tests. On `schedule` and
+`workflow_dispatch`, `verify.sh prepare-ui` keeps the build for the UI step
+when only unit tests failed (`KRIA_IOS_UI_AFTER_UNIT_FAILURE=1`); the build step
+stays red, the UI step runs anyway and the job ends red. A build that did not
+compile hands over nothing. PRs and main pushes are unchanged. Shard 1 carries
+the build and every unit test (about 44 min measured on 12-17 to 12-31,
+`ui_tests.UNIT_OVERHEAD_SECONDS`), so the partition gives it that much less UI.
 - The next green scheduled run of the same workflow closes the issue with a
   comment naming that run. Only the newest scheduled run speaks: re-running an
   older night's jobs (which keeps the `schedule` event) changes nothing.
@@ -921,6 +935,10 @@ anything:
 ```sh
 GITHUB_REPOSITORY=Kria-AI/kria python3 scripts/ci/nightly-alert.py --dry-run --run-id <run id>
 ```
+
+The "did not finish" lists come from this checkout's shard plan. The scheduled
+job runs on the run's own commit, so they match there; for a dry run of an older
+run, check out that run's commit first.
 
 The guard is `scripts/ci/test_nightly_alert.py`: it lists the ways the alert can
 fail and holds the job's `needs` (every other job, so it runs last), its
