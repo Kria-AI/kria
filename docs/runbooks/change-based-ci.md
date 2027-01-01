@@ -936,6 +936,10 @@ anything:
 GITHUB_REPOSITORY=Kria-AI/kria python3 scripts/ci/nightly-alert.py --dry-run --run-id <run id>
 ```
 
+The "did not finish" lists come from this checkout's shard plan. The scheduled
+job runs on the run's own commit, so they match there; for a dry run of an older
+run, check out that run's commit first.
+
 The guard is `scripts/ci/test_nightly_alert.py`: it lists the ways the alert can
 fail and holds the job's `needs` (every other job, so it runs last), its
 schedule-only condition and its permissions. A new job in either workflow must
