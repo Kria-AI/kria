@@ -185,9 +185,17 @@ final class ScrubReadMediaServicesTests: XCTestCase {
 
         session.beginPreviewPresentation()
         defer { session.endPreviewPresentation() }
+        // The read tries the broken frames one by one before it gives up. On a GitHub Mac that alone took over a second.
+        let latest = ContinuousClock.now + .seconds(30)
+        while session.scrubReadsStartedForTesting == 0 || session.scrubReadIsRunningForTesting, ContinuousClock.now < latest {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(session.scrubReadIsRunningForTesting, "the failed read ends")
+        let started = session.scrubReadsStartedForTesting
+        XCTAssertGreaterThanOrEqual(started, 1)
+        XCTAssertLessThanOrEqual(started, 3, "A failed read must not start the next one")
         try await Task.sleep(for: .seconds(1))
-        XCTAssertGreaterThanOrEqual(session.scrubReadsStartedForTesting, 1)
-        XCTAssertLessThanOrEqual(session.scrubReadsStartedForTesting, 3, "A failed read must not start the next one")
+        XCTAssertEqual(session.scrubReadsStartedForTesting, started, "nor a while after it")
         XCTAssertFalse(session.scrubReadIsRunningForTesting)
     }
 

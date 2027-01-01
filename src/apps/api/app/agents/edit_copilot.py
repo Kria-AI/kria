@@ -239,7 +239,9 @@ log = structlog.get_logger()
 # prompt is byte-identical.
 # v159: PICTURE CHANGES WITH AI takes photos too (prompts/edit_copilot_ops/visual_ask.txt), printed
 # only where the snapshot offers the `visual_ask` family, so every other prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-30-v159"
+# v160 (KRI-1972): a question about the video ("how many clips are in this video?") is answered
+# from CURRENT DRAFT, never met with "do you want to know it or change it?".
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v160"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
