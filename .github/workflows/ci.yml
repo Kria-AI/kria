@@ -1222,6 +1222,23 @@ jobs:
         working-directory: src/apps/ios
         run: |
           mkdir -p ../../../test-results/kri-559/kri-1991
+          # Read-only diagnostics for the job log, pass or fail (the result bundle is an artifact): the seeded
+          # simulator's Photos grant after the seed and at the end, then the app's KRIRECAP-DIAG lines
+          # (KRIA_RECAP_DIAGNOSTICS=1 in YearRecapUITests). Every command may fail without changing the result.
+          recap_diagnostics() {
+            local udid
+            udid=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["simulator"])' \
+              ../../../test-results/kri-559/kri-1991/seed-receipt.json 2>/dev/null) || return 0
+            echo "KRIRECAP-DIAG Photos grant on $udid $1 (service|client|auth_value|auth_reason|auth_version|last_modified):"
+            sqlite3 -readonly "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Library/TCC/TCC.db" \
+              "select service, client, auth_value, auth_reason, auth_version, last_modified from access where client like 'com.kria.app%'" || true
+            if [ "$1" = "at the end" ]; then
+              xcrun simctl spawn "$udid" log show --last 3h --style compact \
+                --predicate 'subsystem == "com.kria.app" AND category == "recap-diag"' | head -n 1500 || true
+            fi
+            return 0
+          }
+          trap 'recap_diagnostics "at the end"' EXIT
           xcrun simctl shutdown "$(cat ../../../test-results/ios/simulator-id.txt)" || echo "The build's simulator was not booted"
           command -v ffmpeg >/dev/null || brew install ffmpeg
           python3 -m venv "$RUNNER_TEMP/recap-seed"
@@ -1230,6 +1247,7 @@ jobs:
             --create-like "$(cat ../../../test-results/ios/simulator-id.txt)" \
             --install .derived-data/Build/Products/Debug-iphonesimulator/Kria.app \
             --receipt ../../../test-results/kri-559/kri-1991/seed-receipt.json
+          recap_diagnostics "after the seed"
           xcodebuild -project Kria.xcodeproj -scheme Kria -skipPackagePluginValidation \
             -derivedDataPath .derived-data CODE_SIGNING_ALLOWED=NO \
             -destination "platform=iOS Simulator,name=Kria Recap QA" \

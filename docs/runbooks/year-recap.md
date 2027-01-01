@@ -82,7 +82,7 @@ The backend checks are `bash scripts/check-api.sh test tests/evals/test_recap_ch
 
 Use a new iPhone simulator named **Kria Recap QA**. Keep it separate from any personal library. Install the Debug Kria app and run `python3 scripts/ios/seed-year-recap.py` once. The script needs Pillow and FFmpeg. It adds 26 items for 2026, including an intentional duplicate, and 60 geotagged images for 2024.
 
-From the repository root, run the UI test first to accept the simulator's Photos prompt. The second test needs that permission. A skipped test is not evidence of a working export.
+From the repository root, run the UI tests first. Each answers the simulator's Photos prompt with full access whenever it appears, so they pass with or without the seed's grant. `YearRecapJourneyTests` needs the permission they leave behind. A skipped test is not evidence of a working export.
 
 ```sh
 (cd src/apps/ios && xcodegen generate)
@@ -95,6 +95,8 @@ xcodebuild test-without-building -project src/apps/ios/Kria.xcodeproj -scheme Kr
 ```
 
 CI runs `YearRecapUITests` the same way on the `recap` leg of `iPhone validation`, for recap pull requests and every nightly ([change-based CI](change-based-ci.md#the-seeded-year-recap-leg-kri-1991)). It passes `--create-like`, `--install` and `--receipt` to the seed script. The UI tests are in no UI group, because they skip on any other simulator. `YearRecapJourneyTests` still runs only in the unit suite, where its seeded tests skip.
+
+The UI tests launch the Debug app with `KRIA_RECAP_DIAGNOSTICS=1`. It then logs one `KRIRECAP-DIAG` line per event (subsystem `com.kria.app`, category `recap-diag`): Photos access, the year's item count and date range, the build's checkpoints, the editor opening, and any main-thread stall of 3 s or more. The CI step prints those lines and the simulator's Photos grant when it ends, pass or fail, so the job log explains a failure without the result bundle. Locally: `xcrun simctl spawn "Kria Recap QA" log show --last 1h --predicate 'category == "recap-diag"'`.
 
 Inspect the editor screenshot and movie in the two test result bundles. Check that quick shots share the same frame, stacked panels remain visible, the edited title survives reopening, and the final highlight precedes the brand outro. Use the physical phone with a large real library for timing and selection quality. The synthetic test cannot establish either.
 

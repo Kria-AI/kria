@@ -1754,6 +1754,11 @@ enum EditorOpenIntent { case warm, open }
 
     func prepareRecapPreview() async {
         guard isLocalRecap, !hasSourcePreview else { return }
+        let started = ProcessInfo.processInfo.systemUptime
+        RecapDiagnostics.record("editor preview prepare clips=\(document.clips.count)")
+        defer {
+            RecapDiagnostics.record("editor preview \(sourcePreviewState) after \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000))ms")
+        }
         sourcePreviewSequence += 1
         let ticket = beginPreviewWork()
         sourcePreviewState = .preparing

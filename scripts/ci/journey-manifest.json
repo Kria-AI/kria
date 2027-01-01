@@ -36,6 +36,7 @@
         "scripts/ios/seed-year-recap.py",
         "src/apps/ios/Kria/Core/RecapBuilder.swift",
         "src/apps/ios/Kria/Core/RecapCalendar.swift",
+        "src/apps/ios/Kria/Core/RecapDiagnostics.swift",
         "src/apps/ios/Kria/Core/RecapPeople.swift",
         "src/apps/ios/Kria/Core/RecapRevision.swift",
         "src/apps/ios/Kria/Core/RecapStore.swift",

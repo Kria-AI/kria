@@ -46,7 +46,9 @@ enum RecapBuilder {
     }
 
     static func inventory(year: Int, selection: Set<String>? = nil) async throws -> PHFetchResult<PHAsset> {
+        let before = RecapDiagnostics.photos()
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        RecapDiagnostics.record("photos year=\(year) before=\(before) after=\(RecapDiagnostics.name(status))")
         guard status == .authorized || status == .limited else { throw RecapFailure.permission }
         let calendar = Calendar(identifier: .gregorian)
         guard let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
@@ -59,10 +61,12 @@ enum RecapBuilder {
         if let selection {
             guard selection.count >= 2 else { throw RecapFailure.unavailable }
             let assets = PHAsset.fetchAssets(withLocalIdentifiers: Array(selection), options: options)
+            RecapDiagnostics.inventory(year: year, selection: selection.count, assets: assets)
             guard assets.count == selection.count else { throw RecapFailure.unavailable }
             return assets
         }
         let assets = PHAsset.fetchAssets(with: options)
+        RecapDiagnostics.inventory(year: year, selection: nil, assets: assets)
         guard assets.count > 0 else { throw RecapFailure.empty }
         return assets
     }

@@ -103,6 +103,7 @@ struct ChatWorkspaceView: View {
         }
         .fullScreenCover(isPresented: $showsRecaps, onDismiss: {
             defer { pendingRecapEditor = nil }
+            RecapDiagnostics.record("recap cover dismissed, editor pending=\(pendingRecapEditor != nil)")
             if let id = pendingRecapEditor, model.recapTarget?.target.context.draft == id {
                 model.recapEditorRequest = id
             }
@@ -672,6 +673,7 @@ private struct CreationWorkspaceView: View {
         reviewingRecap = nil
         isChoosingFormat = false
         if present { showsResult = true }
+        RecapDiagnostics.record("chat opens recap editor sources=\(sources.count) present=\(present)")
     }
 
     private func loadRecap(_ id: UUID, present: Bool) {
