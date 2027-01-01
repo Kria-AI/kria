@@ -2794,37 +2794,3 @@ struct MontagePhotoAnchor: Codable, Equatable, Sendable {
     /// As `ChatPendingUpload.afterMessage`.
     var afterMessage: String? = nil
 }
-
-// KRI-1981 follow-up (review of 331bee8a3), red-control stubs with today's behaviour: a pick past the room left starts
-// at once, so at the role's limit its reservation reaches a project that still holds the clip it replaces.
-extension PhotoPickerVisit {
-    /// `room`: how many more clips the project takes now, as `ClipSelectionCapacity.remaining` counts them.
-    func changes(selection: [String], ledger: [String], room: Int) -> Changes { changes(selection: selection, ledger: ledger) }
-    /// After Done: these picks belong to the removal run that makes room for them.
-    mutating func handOver(_ picks: [String]) {}
-    mutating func release(_ picks: [String]) {}
-}
-
-extension PhotoPickerVisit.Changes {
-    /// Start one of these in each place a removal in `remove` frees, once it is confirmed.
-    var afterRemovals: [String] { [] }
-}
-
-/// What `deselect(_:projectID:role:itemID:thenStart:start:)` did: each removal's outcome, in order, the picks it started,
-/// and the picks it left out because no removal made room for them.
-struct RemovalsThenPicks: Equatable, Sendable {
-    var outcomes: [DeselectOutcome] = []
-    var started: [String] = []
-    var leftOut: [String] = []
-}
-
-extension BackgroundUploadCoordinator {
-    func deselect(_ removals: [String], projectID: UUID, role: CreationMediaRole, itemID: String?,
-                  thenStart picks: [String], start: (String) -> Bool) async -> RemovalsThenPicks {
-        var result = RemovalsThenPicks()
-        for identifier in removals {
-            result.outcomes.append(await deselect(assetIdentifier: identifier, projectID: projectID, role: role, itemID: itemID))
-        }
-        return result
-    }
-}
