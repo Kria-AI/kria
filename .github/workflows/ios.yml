@@ -46,6 +46,8 @@ concurrency:
 
 jobs:
   changes:
+    # PROBE ONLY (codex/probe-picker-ids): a dispatch on this branch runs picker-probe alone.
+    if: github.event_name != 'workflow_dispatch'
     uses: ./.github/workflows/ci-changes.yml
     # On a push the selector compares the commit with the last green push run
     # of this workflow (KRI-1547), so it reads Actions run history.
@@ -58,7 +60,7 @@ jobs:
   ios-tests:
     needs: changes
     # A dispatch that names tests to repeat measures them alone (`repeat-tests`).
-    if: needs.changes.outputs.ios == 'true' && !inputs.repeat_tests
+    if: needs.changes.outputs.ios == 'true' && !inputs.repeat_tests && github.event_name != 'workflow_dispatch'
     # Keep this job id: build-and-test consumes its matrix aggregate as the
     # stable, fail-closed required check. Contracts are portable, so running
     # them on Ubuntu leaves the macOS runner for the native build sooner.
@@ -361,8 +363,90 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # PROBE ONLY (KRI-1981, codex/probe-picker-ids), never merged. A dispatch of this branch runs only the picker
+  # journeys below, on one hosted Mac, with CI's UI retry settings (verify.sh run_ui: up to 3 attempts per failing
+  # test, plus one rerun of a test that ran past its time allowance). No unit tests. The app's KRIPICKER trace
+  # (subsystem com.kria.pickertrace) and the test's KRIPICKER-TEST lines are printed into this job's log.
+  picker-probe:
+    if: github.event_name == 'workflow_dispatch' && !inputs.repeat_tests
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Start simulator boot early
+        run: |
+          mkdir -p test-results/ios
+          nohup env KRIA_IOS_TEST_MODE=boot bash scripts/ios/verify.sh \
+            > test-results/ios/early-boot.log 2>&1 &
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Identify the Xcode cache to restore
+        id: xcode-cache
+        run: |
+          echo "image=${ImageVersion:?Hosted runner image version is required for SDK caches}" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$({ xcode-select -p; xcodebuild -version; } | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Hash the Xcode cache inputs
+        id: xcode-inputs
+        run: |
+          git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
+          test -s "$RUNNER_TEMP/xcode-inputs" || { echo "No Xcode cache inputs found" >&2; exit 1; }
+          echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Xcode build data
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            src/apps/ios/.derived-data/Build
+            src/apps/ios/.derived-data/SourcePackages
+            src/apps/ios/.derived-data/ModuleCache.noindex
+            src/apps/ios/.derived-data/SDKStatCaches.noindex
+            src/apps/ios/.derived-data/CompilationCache.noindex
+          key: ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-${{ github.sha }}
+          restore-keys: |
+            ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
+      - name: Build the app and UI tests (unit tests skipped)
+        env:
+          KRIA_IOS_TEST_MODE: prepare-ui
+          KRIA_RESTORE_INPUT_TIMES: "1"
+          KRIA_IOS_UNIT_TESTS: "0"
+        run: bash scripts/ios/verify.sh
+      - name: Picker journeys (CI retry settings)
+        env:
+          KRIA_IOS_TEST_MODE: ui
+          KRIA_PROBE_NAMED_ONLY: "1"
+          KRIA_IOS_UI_GROUPS: smoke,ChatBlankViewportUITests/testReopeningAChatAfterAClipShowsItsRowsWhileTheServerIsSilent,CreationUITests/testANewBatchKeepsRetryOnlyForFailedClipsThatCanBeResumed,CreationUITests/testClipsSentAgainStayOnTheirSideOfAMessageThatStillWaitsAfterReopening,CreationUITests/testFailedUploadsOfTwoBatchesStayInTheirOwnStripAfterReopening,CreationUITests/testGalleryPickIsReadFromPhotosAndReachesUpload
+        run: bash scripts/ios/verify.sh
+      - name: Print the picker trace
+        if: always()
+        run: |
+          sim="$(cat test-results/ios/simulator-id.txt 2>/dev/null || true)"
+          if [[ -z "$sim" ]]; then echo "KRIPICKER-PROBE no simulator id: the build step did not reach the simulator"; exit 0; fi
+          echo "KRIPICKER-PROBE simulator $sim"
+          xcrun simctl spawn "$sim" log show --last 3h --style compact \
+            --predicate 'subsystem == "com.kria.pickertrace"' > "$RUNNER_TEMP/kripicker.log" 2>&1 || true
+          echo "KRIPICKER-PROBE trace lines: $(grep -c 'KRIPICKER ' "$RUNNER_TEMP/kripicker.log" || true)"
+          grep 'KRIPICKER ' "$RUNNER_TEMP/kripicker.log" || true
+          echo "KRIPICKER-PROBE test boundaries, in order:"
+          cat test-results/ios/ui.*/ui*.log 2>/dev/null \
+            | grep -E "Test Case '-\[KriaUITests|Start Test at|KRIPICKER-TEST|error: -\[KriaUITests" \
+            | sed -E 's/^/KRIPICKER-PROBE /' | cut -c1-2000 || true
+      - name: Upload the probe's results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-picker-probe-results
+          path: test-results/ios/
+          retention-days: 7
+          if-no-files-found: ignore
+
   build-and-test:
-    if: always() && !inputs.repeat_tests
+    if: always() && !inputs.repeat_tests && github.event_name != 'workflow_dispatch'
     needs: [changes, ios-tests]
     runs-on: ubuntu-latest
     # Covers only this gate's own steps (slowest green run 1.1 min).

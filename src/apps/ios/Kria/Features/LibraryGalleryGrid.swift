@@ -93,6 +93,7 @@ struct LibraryGalleryGrid: View {
     }
 
     private func write(_ next: LibraryGallerySelection) {
+        kriPicker("grid write limit=\(limit) before=\(selection.compactMap(\.itemIdentifier)) after=\(next.ids)")
         guard next.ids != selection.compactMap(\.itemIdentifier) else { return }
         let existing = Dictionary(selection.compactMap { item in item.itemIdentifier.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
         selection = next.ids.map { existing[$0] ?? PhotosPickerItem(itemIdentifier: $0) }

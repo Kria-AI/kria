@@ -508,10 +508,13 @@ final class ChatBlankViewportUITests: XCTestCase {
         let tile = app.pickerVideos.firstMatch
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         let end = Date().addingTimeInterval(40)
+        var promptSeen = false // PROBE ONLY
         while !tile.exists, Date() < end {
+            if prompt.exists, !promptSeen { promptSeen = true; print("KRIPICKER-TEST photos prompt buttons=\(prompt.buttons.allElementsBoundByIndex.map { $0.label })") }
             if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
             Thread.sleep(forTimeInterval: 0.2)
         }
+        print("KRIPICKER-TEST after wait tile=\(tile.exists) promptSeen=\(promptSeen) promptNow=\(prompt.exists) kriaSheet=\(app.buttons["photos-picker-done"].exists)")
         XCTAssertTrue(tile.exists, app.debugDescription); app.tapPickerImage(tile)
         app.buttons["photos-picker-done"].tap()
         XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 15), "back in the chat")

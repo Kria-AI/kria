@@ -735,7 +735,9 @@ final class CreationUITests: XCTestCase {
         collections.tap()
         XCTAssertTrue(album.waitForExistence(timeout: 10))
         album.tap()
+        probeDumpPicker("gallery album reopened, before the check", in: app) // PROBE ONLY
         XCTAssertTrue(eventually { videos.count == 3 && videos.allElementsBoundByIndex.allSatisfy(\.isSelected) })
+        probeDumpPicker("gallery album reopened, after the check", in: app) // PROBE ONLY
         let proof = XCTAttachment(screenshot: app.screenshot())
         proof.name = "Apple Photos album with all three videos selected"
         proof.lifetime = .keepAlways
@@ -1134,6 +1136,7 @@ final class CreationUITests: XCTestCase {
     /// drawn twice, or trades places inside its strip; the server's order of the footage follows the drawn one.
     func testFailedUploadsOfTwoBatchesStayInTheirOwnStripAfterReopening() {
         continueAfterFailure = false
+        executionTimeAllowance = 300 // PROBE ONLY: room for the untick step at the end
         // The fourth and fifth pick fail, and the last two of the second batch.
         let app = launchTalkingChatWithFailingUploads(videos: 8, keptAcrossLaunches: UUID().uuidString,
                                                       fixture: ["KRIA_CHAT_PARTIAL_UPLOADS": "3,4,6,7", "KRIA_CHAT_FIXTURE_UPLOAD_FAILURE": "states"])
@@ -1205,6 +1208,55 @@ final class CreationUITests: XCTestCase {
             // Without a connection the chat has nothing from the server.
             if !offline { XCTAssertEqual(UploadStrip.serverFootage(of: app), added, "after Retry, reopened \(name)") }
         }
+        probeUntickOnePreselected(in: app) // PROBE ONLY
+    }
+
+    /// PROBE ONLY (KRI-1981): a creator's own untick of an earlier, preselected clip. Opens the picker once more,
+    /// unticks the first cell Apple's picker shows checked and taps Done. The app's KRIPICKER trace logs what
+    /// reconcile() removes and what unchoose did; this prints the strips before and after. Asserts nothing.
+    private func probeUntickOnePreselected(in app: XCUIApplication) {
+        let stripsBefore = UploadStrip.strips(of: app), clipsBefore = UploadStrip.clips(of: app)
+        let plus = app.buttons["chat-attach"]
+        guard plus.waitForExistence(timeout: 10) else { print("KRIPICKER-TEST untick: no chat-attach"); return }
+        plus.tap()
+        app.buttons["attach-upload"].tap()
+        app.buttons["upload-source-photos"].tap()
+        guard waitAnsweringPhotosAccess(for: app.pickerVideos.firstMatch, timeout: 50) else {
+            print("KRIPICKER-TEST untick: the picker did not open"); return
+        }
+        probeDumpPicker("untick step, picker opened", in: app)
+        guard let checked = app.pickerVideos.allElementsBoundByIndex.first(where: { $0.isSelected }) else {
+            print("KRIPICKER-TEST untick: no cell shows as checked, nothing unticked"); return
+        }
+        print("KRIPICKER-TEST untick: unticking \(checked.label)")
+        app.tapPickerImage(checked)
+        Thread.sleep(forTimeInterval: 2)
+        probeDumpPicker("untick step, after the untick", in: app)
+        app.buttons["photos-picker-done"].tap()
+        print("KRIPICKER-TEST untick: sheet closed=\(app.buttons["attachment-close"].waitForNonExistence(timeout: 10))")
+        Thread.sleep(forTimeInterval: 3)
+        print("KRIPICKER-TEST untick: strips before=\(stripsBefore) after=\(UploadStrip.strips(of: app))")
+        print("KRIPICKER-TEST untick: clips before=\(clipsBefore) after=\(UploadStrip.clips(of: app))")
+    }
+
+    /// PROBE ONLY (KRI-1981): which of Apple's picker cells show as checked, and Kria's and Apple's selection counts,
+    /// from one accessibility snapshot, as one line of the job log.
+    private func probeDumpPicker(_ moment: String, in app: XCUIApplication) {
+        guard let root = try? app.snapshot() else { print("KRIPICKER-TEST \(moment): no snapshot"); return }
+        var cells: [String] = [], texts: [String] = []
+        func visit(_ node: XCUIElementSnapshot) {
+            if node.elementType == .image, node.label.hasPrefix("Video,") {
+                let value = (node.value as? String).map { " value=\($0)" } ?? ""
+                cells.append("\(cells.count):\(node.isSelected ? "CHECKED" : "-"):\(node.label)\(value)")
+            } else if node.identifier == "gallery-count" || node.identifier == "photos-picker-done"
+                        || node.label.localizedCaseInsensitiveContains("selected") || node.label.hasPrefix("Add ") {
+                texts.append("\(node.identifier.isEmpty ? "" : node.identifier + "=")\(node.label)")
+            }
+            node.children.forEach(visit)
+        }
+        visit(root)
+        let checked = cells.filter { $0.contains(":CHECKED:") }.count
+        print("KRIPICKER-TEST \(moment): cells=\(cells.count) checked=\(checked) texts=\(texts) cells=\(cells)")
     }
 
     /// KRI-1973, as reported in a Montage: four clips, a message and two more clips, all without a connection. The clips are
@@ -1527,6 +1579,7 @@ final class CreationUITests: XCTestCase {
         app.buttons["upload-source-photos"].tap()
         XCTAssertTrue(waitAnsweringPhotosAccess(for: app.pickerVideos.firstMatch, timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
+        probeDumpPicker("addVideos \(picks) afresh=\(afresh), opened, before the first new tap", in: app) // PROBE ONLY
         for index in picks {
             let tile = app.pickerVideos.element(boundBy: index)
             XCTAssertTrue(tile.waitForExistence(timeout: 20))
@@ -1535,6 +1588,7 @@ final class CreationUITests: XCTestCase {
             if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), !tile.isSelected {
                 tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             }
+            if index == picks.lowerBound { probeDumpPicker("addVideos \(picks), after the first new tap (\(expected) expected)", in: app) } // PROBE ONLY
             XCTAssertTrue(eventually(timeout: 10) { count.label.hasPrefix(expected) }, count.label)
         }
         app.buttons["photos-picker-done"].tap()

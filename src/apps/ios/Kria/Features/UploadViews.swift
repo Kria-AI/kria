@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import Photos
 import PhotosUI
@@ -498,6 +499,7 @@ struct FootagePickerView: View {
     private func presentPhotosPicker() async {
         let wasAuthorized = libraryAuthorized
         libraryAuthorized = await LibraryPhotosPickerSheet.hasFullAccess()
+        kriPicker("open role=\(role) auth=\(kriPickerAuth(PHPhotoLibrary.authorizationStatus(for: .readWrite))) full=\(libraryAuthorized) seedFlag=\(ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-photo-video")) videosInLibrary=\(PHAsset.fetchAssets(with: .video, options: nil).count)")
         if libraryAuthorized, ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-photo-video") { await Self.seedUITestVideo() }
         #if DEBUG
         if libraryAuthorized, ProcessInfo.processInfo.arguments.contains("-ui-testing-mixed-montage-photos") {
@@ -509,6 +511,7 @@ struct FootagePickerView: View {
         // Only assets the library can still show: seeding one it can't resolve would have the picker
         // drop it, and that must not be able to look like the user un-choosing it.
         photoItems = libraryAuthorized && montagePhotos == nil ? Self.resolvable(preselectedIdentifiers).map { PhotosPickerItem(itemIdentifier: $0) } : []
+        kriPicker("seed role=\(role) limit=\(limit) authorized=\(libraryAuthorized) known=\(preselectedIdentifiers) seeded=\(photoItems.compactMap(\.itemIdentifier))")
         // The first time access is granted, the picker modifier below swaps to the library-backed
         // variant. Presenting in the same pass as that swap can silently fail to present, so give the
         // new modifier a moment to install. Happens once per permission grant, not per presentation.
@@ -523,21 +526,41 @@ struct FootagePickerView: View {
         let wanted = ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-photo-videos")
             ? (ProcessInfo.processInfo.environment["KRIA_SEED_PHOTO_VIDEO_COUNT"].flatMap(Int.init) ?? 6) : 1
         let existing = PHAsset.fetchAssets(with: .video, options: nil).count
-        if existing < wanted, let url = KriaBranding.outroURL() {
-            try? await PHPhotoLibrary.shared().performChanges {
-                for _ in existing..<wanted { _ = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url) }
+        let source = KriaBranding.outroURL()
+        kriPicker("seed-start wanted=\(wanted) existing=\(existing) source=\(source?.lastPathComponent ?? "nil")")
+        if existing < wanted, let url = source {
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    for _ in existing..<wanted { _ = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url) }
+                }
+                kriPicker("seed-performChanges ok requested=\(wanted - existing)")
+            } catch {
+                let failure = error as NSError
+                kriPicker("seed-performChanges error=\(failure.domain)#\(failure.code) \(failure.localizedDescription)")
             }
         }
+        let after = PHAsset.fetchAssets(with: .video, options: nil).count
+        kriPicker("seed-end videos=\(after) added=\(after - existing)")
         guard let title = ProcessInfo.processInfo.environment["KRIA_SEED_ALBUM"] else { return }
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         options.fetchLimit = wanted
         let videos = PHAsset.fetchAssets(with: .video, options: options)
         let albums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
-        guard !(0..<albums.count).contains(where: { albums.object(at: $0).localizedTitle == title }) else { return }
-        try? await PHPhotoLibrary.shared().performChanges {
-            let album = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
-            album.addAssets(videos)
+        guard !(0..<albums.count).contains(where: { albums.object(at: $0).localizedTitle == title }) else {
+            kriPicker("seed-album exists title=\(title)")
+            return
+        }
+        let albumVideos = videos.count
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let album = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
+                album.addAssets(videos)
+            }
+            kriPicker("seed-album created title=\(title) videos=\(albumVideos)")
+        } catch {
+            let failure = error as NSError
+            kriPicker("seed-album error=\(failure.domain)#\(failure.code) \(failure.localizedDescription)")
         }
     }
 
@@ -551,6 +574,7 @@ struct FootagePickerView: View {
         // resets `@State`, and a seeded selection would then read as "everything is new" and
         // upload every clip again.
         let diff = PhotoSelectionDiff(current: items.compactMap(\.itemIdentifier), known: preselectedIdentifiers)
+        kriPicker("reconcile known=\(preselectedIdentifiers) returned=\(items.compactMap(\.itemIdentifier)) added=\(diff.added) removed=\(diff.removed) resolvableRemoved=\(Self.resolvable(diff.removed))")
         guard !diff.isEmpty else { return }
         if reportsPickerSelection, !diff.added.isEmpty { photosPickerHasNewFootage = true }
         let byIdentifier = Dictionary(items.compactMap { item in item.itemIdentifier.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
@@ -565,11 +589,12 @@ struct FootagePickerView: View {
         // picker (a deleted photo, an over-limit seed), which must never be treated as the user's
         // decision: it would remove the clip from the project.
         let removable = Set(Self.resolvable(diff.removed))
-        for identifier in diff.removed where removable.contains(identifier) { Task { await unchoose(identifier) } }
+        for identifier in diff.removed where removable.contains(identifier) { kriPicker("unchoose \(identifier)"); Task { await unchoose(identifier) } }
     }
 
     private func unchoose(_ identifier: String) async {
         let outcome = await uploads.deselect(assetIdentifier: identifier, projectID: projectID, role: role, itemID: itemID)
+        kriPicker("unchoose-outcome \(identifier) \(outcome)")
         // The first call for this asset will decide, and re-diffing before it finishes would find the
         // same removal again and re-issue it in a loop.
         if outcome == .alreadyInProgress { return }
@@ -880,8 +905,10 @@ private struct UploadPhotosPicker: UIViewControllerRepresentable {
         config.selection = .continuousAndOrdered
         config.disabledCapabilities = [.selectionActions]
         if limit > 1 { config.preselectedAssetIdentifiers = initialIDs }
+        kriPicker("make selectionLimit=\(config.selectionLimit) initialIDs=\(initialIDs) preselectedAssetIdentifiers=\(config.preselectedAssetIdentifiers)")
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = context.coordinator
+        context.coordinator.limit = config.selectionLimit
         return picker
     }
 
@@ -891,10 +918,22 @@ private struct UploadPhotosPicker: UIViewControllerRepresentable {
 
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
         let selection: Binding<[PhotosPickerItem]>
+        var limit = 0 // PROBE ONLY
 
         init(selection: Binding<[PhotosPickerItem]>) { self.selection = selection }
 
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            kriPicker("didFinishPicking returned=\(results.compactMap(\.assetIdentifier))")
+            // PROBE ONLY: an unchanged preselected result can come back without an item provider; preselected IDs can
+            // exceed selectionLimit.
+            let providers = results.map { result -> String in
+                let provider = result.itemProvider
+                let types = provider.registeredTypeIdentifiers
+                let kind = types.isEmpty ? "noProvider"
+                    : provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) ? "movie" : types.joined(separator: "+")
+                return "\(result.assetIdentifier ?? "nil")=\(kind)"
+            }
+            kriPicker("didFinishPicking count=\(results.count) limit=\(limit) overLimit=\(limit > 0 && results.count > limit) providers=\(providers)")
             selection.wrappedValue = results.compactMap { result in
                 result.assetIdentifier.map { PhotosPickerItem(itemIdentifier: $0) }
             }
@@ -909,7 +948,9 @@ struct LibraryPhotosPickerSheet: View {
     static func hasFullAccess() async -> Bool {
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-no-photo-library") { return false }
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        kriPicker("access before=\(kriPickerAuth(status))\(status == .notDetermined ? " (asking)" : "")")
         let resolved = status == .notDetermined ? await PHPhotoLibrary.requestAuthorization(for: .readWrite) : status
+        kriPicker("access resolved=\(kriPickerAuth(resolved))")
         return resolved == .authorized
     }
 
@@ -1226,5 +1267,23 @@ struct UploadSourcesDetents: ViewModifier {
         } else {
             content.presentationDetents([.height(CGFloat(120 + rows * 70)), .large])
         }
+    }
+}
+
+// TEMPORARY picker trace (KRI-1981), never merged.
+private let kriPickerLogger = Logger(subsystem: "com.kria.pickertrace", category: "KRIPICKER")
+func kriPicker(_ message: String) {
+    kriPickerLogger.notice("KRIPICKER \(message, privacy: .public)")
+    print("KRIPICKER \(message)")
+}
+
+func kriPickerAuth(_ status: PHAuthorizationStatus) -> String {
+    switch status {
+    case .notDetermined: "notDetermined"
+    case .restricted: "restricted"
+    case .denied: "denied"
+    case .authorized: "authorized"
+    case .limited: "limited"
+    @unknown default: "unknown(\(status.rawValue))"
     }
 }
