@@ -102,7 +102,7 @@ final class NativeFootageChangesTests: XCTestCase {
                 naturalSize: MediaSize(width: Double(Render.width), height: Double(Render.height))), url: url)
         }
         let her = try await source("her", 0, seconds: 10, 0.9, 0.1, 0.1)
-        let version = try await source("version", -1, seconds: 4, 0.1, 0.1, 0.9), card = try await source("card", -1, seconds: 2, 0.1, 0.8, 0.1)
+        let version = try await source("version", -1, seconds: 5, 0.1, 0.1, 0.9), card = try await source("card", -1, seconds: 2, 0.1, 0.8, 0.1)
         let session = session([group(Self.first, from: 1, to: 5.5)])
         var edit = session.document
         edit.mediaOverlays.append(EditorTimedEffect(id: "card", startS: 2, endS: 3, kind: "video", raw: [
