@@ -28,6 +28,13 @@ on:
           - edit_director
           - main_creator
           - template_text
+          - clip_intent_planner
+          - edit_copilot
+      fixtures:
+        description: "Only the fixtures matching this pytest -k expression (empty: all of the agent's)"
+        required: false
+        default: ""
+        type: string
       change_type:
         description: "Why is a paid full eval required?"
         required: true
@@ -160,6 +167,10 @@ jobs:
               echo "path=tests/evals/test_main_creator_evals.py" >> "$GITHUB_OUTPUT" ;;
             template_text)
               echo "path=tests/evals/test_template_text_evals.py" >> "$GITHUB_OUTPUT" ;;
+            clip_intent_planner)
+              echo "path=tests/evals/test_clip_intent_planner_evals.py" >> "$GITHUB_OUTPUT" ;;
+            edit_copilot)
+              echo "path=tests/evals/test_edit_copilot_evals.py" >> "$GITHUB_OUTPUT" ;;
             *)
               echo "path=tests/evals/" >> "$GITHUB_OUTPUT" ;;
           esac
@@ -182,9 +193,10 @@ jobs:
           STORAGE_BUCKET: nova-test
           STORAGE_PROVIDER: gcs
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY_DEV }}
+          FIXTURES: ${{ inputs.fixtures }}
         run: |
           python -m alembic current --check-heads
-          pytest ${{ steps.target.outputs.path }} -v \
+          pytest ${{ steps.target.outputs.path }} -v -k "$FIXTURES" \
             --eval-mode=live \
             --usage-purpose=${{ steps.target.outputs.purpose }} \
             --test-run-id=github-${{ github.run_id }}-${{ github.run_attempt }} \
