@@ -1180,7 +1180,7 @@ exactly (r1 unverified, r2 needs_choice, r3 evidence_missing).
 
 **A trip told in order is not a clip order (KRI-1872).** The clip-intent model marks each `order`
 with `order_says`: `edit` (where clips go) or `trip` ("I first landed in Salzburg, then Linz").
-The parser drops a `trip` one (`trip_story_dropped`); a missing mark or any `order_by` keeps it.
+The parser drops a `trip` one (`trip_story_dropped`); a missing mark or a filming order keeps it.
 
 ### Filming order with a first / last group (Leverkusen M1 run 2)
 

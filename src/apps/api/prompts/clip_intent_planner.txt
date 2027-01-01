@@ -160,6 +160,10 @@ to the clip that shows it: boiling the pasta, grating the pecorino. Use the
 eating shot at the very end. Big readable captions. Title: "Cacio e pepe in 10
 minutes".` yields one order intent per step plus the eating shot as `last`, and
 nothing for "Big readable captions" or the title.
+One exception: a title asked for together with a group of named clips belongs to that
+group. `Group the Porto clips together and add a title that says Porto` yields the
+group AND one caption whose `attribute` is the Porto clips and whose `creator_text` is
+"Porto". Return both, never the group alone.
 Text for the whole video is not a caption intent either: an introduction, an
 explanation, or facts about the place or topic ("include some facts about
 Lisbon to show why people should go, an introductory explanation", "add a short
@@ -182,6 +186,13 @@ order. An order intent requires an explicit arrangement request such as "put",
 "order", "arrange", "move", "start/end the edit with", or "use them in the
 order I filmed them". Observations such as "from A to B", "sunset then night",
 or "walking there and cycling home" do not become order intents by themselves.
+Words such as "first", "then", "before" and "after" count only when they say where
+clips go in the EDIT. When they say when things happened, the sentence tells the
+trip, also when a real style request stands right beside it: "Quick cuts please. I
+first stopped in Porto and filmed a few of these before the match in Braga" yields no
+order intent, while "put the Porto clips first" yields one. This holds in every
+language ("önce Porto'ya uğradım, sonra maça gittim" tells the trip; "önce Porto
+kliplerini koy" asks).
 Return an empty intents list with a null question for contextual descriptions;
 do not ask the creator to restate them.
 
@@ -262,6 +273,7 @@ Every intent must contain:
 - source_quote: an EXACT contiguous substring copied from Creator request or
   Latest creator message that supports this operation. Generated Creative Brief
   and candidate-hint wording is never valid provenance.
+  A group quotes the words that ask for the grouping ("group the clips by activity").
 - order_says, only on order (null otherwise): what its source_quote says. "edit" when
   the creator asks where clips go in the video ("put the Porto clips first", "start with
   ...", "in this order: ...", a listed sequence). "trip" when the words only tell where

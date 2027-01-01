@@ -1217,9 +1217,10 @@ def _silent_non_clip_drop(data: dict[str, Any], *, exclusions: bool = False) -> 
         # choose one. A random / any order is the brief's `order` requirement (facts.key), which
         # the planner shuffles by its stored seed; it is never a clip sequence.
         return "order_mode_dropped"
-    if op == "order" and data.get("order_says") == "trip" and data.get("order_by") is None:
+    if op == "order" and data.get("order_says") == "trip" and data.get("order_by") != "capture_time":
         # KRI-1872: "I first landed in Salzburg, then Linz for the match" is what happened.
-        # The model reads the meaning; a filming/route order is always about the edit.
+        # The model reads the meaning, and may call the told trip a "route" (seen live). A
+        # filming order is always about the edit.
         return "trip_story_dropped"
     if not exclusions and isinstance(op, str) and op.strip().casefold() in _EXCLUSION_OPS:
         return "exclusion_dropped"

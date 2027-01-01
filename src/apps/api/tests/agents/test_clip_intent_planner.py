@@ -2559,6 +2559,8 @@ def _without_trip_story(prompt: str) -> str:
     """KRI-1872 taught every rendering, kill switch or not, that a told trip is no order."""
     for start, end in (
         ("; a hint may have mistaken a trip story", " for an order"),
+        ("One exception: a title asked for together", "never the group alone.\n"),
+        ("  A group quotes the words that ask", '"group the clips by activity").\n'),
         ('Words such as "first", "then"', 'kliplerini koy" asks).\n'),
         ("- order_says, only on order", 'filmed a few of these").\n'),
         (',"order_says":', '"edit|trip|null"'),
@@ -2597,7 +2599,8 @@ def test_kri993_on_prompt_keeps_a_blank_line_around_the_scope_paragraph() -> Non
 # 1. a trip told in order still arranges the clips, or asks the creator something;
 # 2. a real order beside the story is lost with it;
 # 3. an answer without the field (older recordings, a forgetful model) loses an order;
-# 4. a filming / route order, always about the edit, is dropped on a wrong mark;
+# 4. a filming order, always about the edit, is dropped on a wrong mark; or the told trip
+#    slips through because the model also calls it a "route" (seen live);
 # 5. the field leaks into the intent, or touches another operation.
 _TRIP = (
     "Fast switch between images. I first landed in Salzburg and took some of these pictures "
@@ -2616,12 +2619,13 @@ def _trip_order(intent_id: str, quote: str, **extra: object) -> dict:
     }
 
 
-def test_trip_story_order_is_dropped_and_the_real_order_kept() -> None:
-    story = _trip_order("i1", "I first landed in Salzburg", order_says="trip")
+@pytest.mark.parametrize("by", [{}, {"order_by": "route", "position": None}])
+def test_trip_story_order_is_dropped_and_the_real_order_kept(by: dict) -> None:
+    story = _trip_order("i1", "I first landed in Salzburg", order_says="trip", **by)
     real = _trip_order("i2", "Put the match clips first", order_says="edit")
     out = _agent().parse(
         json.dumps({"intents": [story, real], "question": None}),
-        ClipIntentPlannerInput(creator_request=_TRIP),
+        ClipIntentPlannerInput(creator_request=_TRIP, clip_facts=True),
     )
     assert [intent.source_quote for intent in out.intents] == ["Put the match clips first"]
     assert out.silent_drops == {"trip_story_dropped": 1}
