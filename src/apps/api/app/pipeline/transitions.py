@@ -200,6 +200,147 @@ def coerce_recipe_transition(raw: str, *, creator_asked: bool = False) -> str:
     return "hard-cut"
 
 
+_SPEED_RAMP_TOKENS = frozenset({"speed-ramp", "speed_ramp"})
+_FLASH_INTERSTITIALS = frozenset({"flash-white", "flash_white", "flash"})
+_SPEED_EPS = 0.05
+
+
+def coerce_slot_speed(
+    slot: dict,
+    *,
+    creator_asked_speed: bool,
+    template_authored: bool,
+) -> dict:
+    """Reset an unasked speed ramp. Shadow logs ``craft_would_coerce`` only.
+
+    A creator speed/ramp ask, or a standalone template that authored the ramp,
+    keeps the recipe value. ``off`` leaves the slot unchanged.
+    """
+    from app.pipeline.craft_rules import craft_mode  # noqa: PLC0415
+
+    mode = craft_mode()
+    if mode == "off" or not isinstance(slot, dict):
+        return slot
+    token = str(slot.get("transition_in") or "").strip().lower().replace("_", "-")
+    try:
+        speed = float(slot.get("speed_factor", 1.0))
+    except (TypeError, ValueError):
+        speed = 1.0
+    ramp = token in _SPEED_RAMP_TOKENS or abs(speed - 1.0) > _SPEED_EPS
+    if not ramp:
+        return slot
+    if creator_asked_speed:
+        return slot
+    if template_authored:
+        log.info("speed_ramp_kept", reason="template", speed_factor=speed, transition_in=token)
+        slot["speed_ramp_kept"] = "template"
+        return slot
+    if mode == "shadow":
+        log.info(
+            "craft_would_coerce",
+            coercion="speed_ramp_coerced_to_normal",
+            speed_factor=speed,
+            transition_in=token,
+        )
+        return slot
+    evidence = _trim_source_for_normal_speed(slot, previous_speed=speed)
+    slot["speed_factor"] = 1.0
+    if token in _SPEED_RAMP_TOKENS:
+        slot["transition_in"] = "hard-cut"
+    slot["craft_speed_coercion"] = evidence
+    log.info(
+        "speed_ramp_coerced_to_normal",
+        previous_speed=speed,
+        previous_transition=token,
+        trimmed_source_span_s=evidence.get("trimmed_source_span_s"),
+        source_start_s=evidence.get("source_start_s"),
+        source_end_s=evidence.get("source_end_s"),
+    )
+    return slot
+
+
+def _trim_source_for_normal_speed(slot: dict, *, previous_speed: float) -> dict:
+    """Keep the planned on-screen duration after a ramp reset.
+
+    A ramp reads ``planned * speed`` seconds of source. At 1.0x that same
+    window would stretch the slot, so the out-point moves in until the source
+    span equals the planned on-screen duration.
+    """
+    planned = _planned_on_screen_s(slot, previous_speed)
+    evidence: dict = {
+        "previous_speed": previous_speed,
+        "planned_duration_s": planned,
+        "trimmed_source_span_s": planned,
+    }
+    start = _slot_float(slot, "source_start_s")
+    end = _slot_float(slot, "source_end_s")
+    if planned is None:
+        return evidence
+    if start is None:
+        slot["trimmed_source_span_s"] = planned
+        evidence["source_start_s"] = None
+        evidence["source_end_s"] = None
+        return evidence
+    previous_end = end if end is not None else start + planned * max(previous_speed, 0.0)
+    trimmed_end = start + planned
+    slot["source_start_s"] = start
+    slot["source_end_s"] = trimmed_end
+    slot["trimmed_source_span_s"] = planned
+    evidence.update(
+        source_start_s=start,
+        previous_source_end_s=previous_end,
+        source_end_s=trimmed_end,
+        trimmed_source_span_s=planned,
+    )
+    return evidence
+
+
+def _planned_on_screen_s(slot: dict, previous_speed: float) -> float | None:
+    target = _slot_float(slot, "target_duration_s")
+    if target is not None and target > 0:
+        return target
+    start = _slot_float(slot, "source_start_s")
+    end = _slot_float(slot, "source_end_s")
+    if start is None or end is None or previous_speed <= 0:
+        return None
+    return (end - start) / previous_speed
+
+
+def _slot_float(slot: dict, key: str) -> float | None:
+    if key not in slot or slot.get(key) is None:
+        return None
+    try:
+        return float(slot[key])
+    except (TypeError, ValueError):
+        return None
+
+
+def coerce_flash_interstitial(
+    interstitial: dict | None,
+    *,
+    creator_asked: bool,
+    template_authored: bool,
+) -> dict | None:
+    """Drop an unasked flash-white interstitial. Shadow logs only. ``off`` keeps it."""
+    from app.pipeline.craft_rules import craft_mode  # noqa: PLC0415
+
+    if not isinstance(interstitial, dict):
+        return interstitial
+    mode = craft_mode()
+    if mode == "off":
+        return interstitial
+    kind = str(interstitial.get("type") or "").strip().lower().replace("_", "-")
+    if kind not in _FLASH_INTERSTITIALS:
+        return interstitial
+    if creator_asked or template_authored:
+        return interstitial
+    if mode == "shadow":
+        log.info("craft_would_coerce", coercion="flash_interstitial_coerced", interstitial=kind)
+        return interstitial
+    log.info("flash_interstitial_coerced", interstitial=kind)
+    return None
+
+
 class TransitionError(Exception):
     pass
 

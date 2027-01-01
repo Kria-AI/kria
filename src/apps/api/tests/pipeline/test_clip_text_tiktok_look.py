@@ -359,10 +359,15 @@ def test_flag_off_main_creator_prompt_bytes_are_unchanged(monkeypatch) -> None:
     from app.pipeline.glossary import skill_for_context
 
     glossary = load_skill(skill_for_context(manifest=_prompt_input().capability_manifest)) + "\n\n"
-    assert prompt.startswith(glossary)
-    assert (
-        hashlib.sha256(prompt.removeprefix(glossary).encode()).hexdigest() == PROMPT_GOLDEN_SHA256
+    from app.pipeline.craft_rules import craft_format_for_context, craft_prompt_suffix
+
+    craft = craft_prompt_suffix(
+        ("cut_pacing", "title_caption"),
+        craft_format_for_context(manifest=_prompt_input().capability_manifest),
     )
+    prefix = glossary + ((craft + "\n\n") if craft else "")
+    assert prompt.startswith(prefix)
+    assert hashlib.sha256(prompt.removeprefix(prefix).encode()).hexdigest() == PROMPT_GOLDEN_SHA256
 
 
 def test_flag_on_main_creator_prompt_teaches_the_middle_look(monkeypatch) -> None:

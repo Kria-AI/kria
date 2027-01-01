@@ -1,5 +1,8 @@
 """Compile the design glossary into five per-format skills.
 
+Also compiles craft-rule stage blocks (see compile_craft.py). ``--check``
+fails when either compiled set drifts.
+
 python scripts/glossary/compile_skills.py --write
 python scripts/glossary/compile_skills.py --check
 """
@@ -8,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import importlib.util
 import sys
 from pathlib import Path
 
@@ -24,6 +28,12 @@ from app.pipeline.glossary import (  # noqa: E402
     render_skill,
     skill_body,
 )
+
+_CRAFT_PATH = Path(__file__).with_name("compile_craft.py")
+_CRAFT_SPEC = importlib.util.spec_from_file_location("compile_craft", _CRAFT_PATH)
+assert _CRAFT_SPEC is not None and _CRAFT_SPEC.loader is not None
+compile_craft = importlib.util.module_from_spec(_CRAFT_SPEC)
+_CRAFT_SPEC.loader.exec_module(compile_craft)
 
 
 def skill_path(fmt: str) -> Path:
@@ -69,6 +79,8 @@ def check() -> int:
             print("frontmatter hash does not match glossary_hash()")
             failed = True
             break
+    if compile_craft.check() != 0:
+        failed = True
     return 1 if failed else 0
 
 
@@ -82,6 +94,7 @@ def write() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         print(f"wrote {path} body={len(skill_body(text))}")
+    compile_craft.write()
 
 
 def main() -> int:

@@ -533,6 +533,14 @@
       "source": "default",
       "value": true
     },
+    "craft_prompt_blocks_enabled": {
+      "source": "default",
+      "value": true
+    },
+    "craft_rules_mode": {
+      "source": "default",
+      "value": "shadow"
+    },
     "guided_auto_design_enabled": {
       "source": "default",
       "value": true

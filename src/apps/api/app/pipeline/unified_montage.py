@@ -1058,6 +1058,14 @@ class UnifiedMontagePlan:
         record["glossary"] = glossary_stamp(self.glossary_receipt.get("pacing_curve"))
         if self.glossary_receipt:
             record["pacing"] = self.glossary_receipt
+        from app.pipeline.craft_rules import craft_active  # noqa: PLC0415
+        from app.pipeline.craft_validators import (  # noqa: PLC0415
+            attach_craft_receipt,
+            timeline_from_plan,
+        )
+
+        if craft_active():
+            attach_craft_receipt(record, timeline_from_plan(self, fmt="montage"))
         return record
 
     def guided_edit(self, *, generation_attempt_id: str | None = None) -> dict[str, Any]:

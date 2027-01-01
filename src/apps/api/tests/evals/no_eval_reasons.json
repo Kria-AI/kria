@@ -9,7 +9,6 @@
   "nova.ingest.image_metadata": "0 prod calls and no test at all; add an eval before the media-library image path is relied on.",
   "nova.plan.detect_plan_relevance": "0 prod calls and no test; web workspace only. Candidate for deletion with its route.",
   "nova.plan.interviewer": "0 prod calls; no web or iOS caller of /personas/chat; unit-tested. Delete with its routes.",
-  "nova.plan.montage_reviewer": "0 prod calls; only the legacy fast_montage proposal path; unit-tested.",
   "nova.plan.plan_item_advisor": "0 prod calls; no client calls /plan-items/{id}/agent/turn. Delete with its route.",
   "nova.plan.shot_list_writer": "0 prod calls; no client calls /generate-guide. Delete with its route.",
   "nova.research.caption_binding": "8 prod calls; weekly research agent, checked by claim_review in the pipeline; prompt pinned by test_prompt_fingerprint.",

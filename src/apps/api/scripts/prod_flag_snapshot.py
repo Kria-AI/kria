@@ -78,6 +78,7 @@ def _setting_fields() -> dict[str, Any]:
                 "phone_render_verified_features",
                 "kria_minimum_client_protocol",
                 "generated_effects_enabled_ids",  # KRI-1834: an allowlist of effects, not accounts
+                "craft_rules_mode",
             }
         ):
             fields[name] = field

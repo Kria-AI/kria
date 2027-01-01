@@ -992,6 +992,8 @@ def _review_authored_montage(
 def _montage_review_feedback(reviews: list[tuple[str, object]]) -> str:
     """Serialize only actionable visual findings for one generic replan pass."""
 
+    from app.pipeline.craft_rules import craft_mode  # noqa: PLC0415
+
     findings: list[dict[str, object]] = []
     for source_id, review in reviews:
         source_flagged = False
@@ -1017,6 +1019,26 @@ def _montage_review_feedback(reviews: list[tuple[str, object]]) -> str:
                 {
                     "source_media_id": source_id,
                     "feedback": review.summary,
+                }
+            )
+        for join in getattr(review, "joins", None) or []:
+            if join.carrier != "none":
+                continue
+            if craft_mode() != "enforce":
+                # Shadow only records what it would change: a replan is a second paid
+                # call and a different edit.
+                log.info(
+                    "craft_would_replan",
+                    source_media_id=source_id,
+                    after_cut_id=join.after_cut_id,
+                )
+                continue
+            findings.append(
+                {
+                    "source_media_id": source_id,
+                    "after_cut_id": join.after_cut_id,
+                    "carrier": "none",
+                    "feedback": join.note or "Join has no visible or audible carrier.",
                 }
             )
     return (

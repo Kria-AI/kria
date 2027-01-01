@@ -6657,6 +6657,7 @@ def _phone_choose_sound_effects(
     lane_drops: list[dict],
     snapshot: Any = None,
     moments: Any = (),
+    edit_format: str = "",
 ) -> tuple[list[Any], dict | None]:
     """KRI-1561: resolved lane rows for the creator's general sound-effect ask, and the receipt.
 
@@ -6700,6 +6701,7 @@ def _phone_choose_sound_effects(
         run_agent=run_agent,
         taken_at_s=taken_at_s,
         moments=moments,
+        edit_format=edit_format,
     )
     resolved: list[Any] = []
     dropped: list[str] = []
@@ -7351,6 +7353,7 @@ def _run_phone_voiceover_montage_job(
         chosen_sfx, sfx_choice_receipt = _phone_choose_sound_effects(
             job_id,
             strategy=raw_creator_strategy,
+            edit_format="narrated",
             snapshot=snapshot,
             limit=sfx_limit,
             words=ask_words,
@@ -14374,6 +14377,7 @@ def _run_phone_subtitled_job(
                     chosen_sfx, sfx_choice_receipt = _phone_choose_sound_effects(
                         job_id,
                         strategy=talking_strategy,
+                        edit_format="subtitled",
                         snapshot=snapshot,
                         limit=SfxLimit.multi_speaker
                         if talking_lanes_skipped
@@ -21085,6 +21089,7 @@ def _run_phone_narrated_job(
                 chosen_sfx, sfx_choice_receipt = _phone_choose_sound_effects(
                     job_id,
                     strategy=strategy,
+                    edit_format="narrated",
                     snapshot=snapshot,
                     limit=voiceover_sfx_limit(),
                     words=[

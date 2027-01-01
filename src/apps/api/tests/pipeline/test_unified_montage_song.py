@@ -174,13 +174,15 @@ def test_a_montage_without_a_song_replays_byte_identically():
     )
     guided = plan.guided_edit()
     compiled = compile_execution_plan(guided, track=None)
+    record = plan.record()
+    assert record.pop("craft")["version"]  # the craft stamp is the receipt's only addition
     assert "user_song" not in plan.snapshot.model_dump(mode="json")
     assert "user_song" not in compiled
     assert {
         "snapshot": _digest(plan.snapshot.model_dump(mode="json")),
         "guided_edit": _digest(guided),
         "compiled": _digest(compiled),
-        "record": _digest(plan.record()),
+        "record": _digest(record),
     } == GOLDEN
 
 

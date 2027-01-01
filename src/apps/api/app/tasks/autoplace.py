@@ -2829,6 +2829,7 @@ def autoplace_sfx_suggestions(job_id: str, variant_id: str) -> None:
                     pauses=tuple(speech_map["pauses"]),
                     moments=tuple(moments),
                     duration_s=duration_s,
+                    edit_format=str(variant.get("resolved_archetype") or ""),
                 ),
                 glossary,
                 run_agent=lambda payload: agent.run(payload, ctx=RunContext(job_id=job_id)),
