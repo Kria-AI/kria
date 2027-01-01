@@ -155,14 +155,16 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "shot_version_switch": _g(
         "agent_unsupported",
-        "showShotVersionAgain",
+        "showShotVersionAgain useShotVersionAgain useOriginalShot",
         reason="Puts back the change with AI that she took off a clip a moment ago, from what the "
-        "open editor remembers. In chat she taps the change's card, which places it.",
+        "open editor remembers. In chat she taps the change's card, which places it. In a Talking "
+        "or Voiceover edit the card also takes it out, so no copilot op switches it there.",
     ),
     "shot_version_queries": _g(
         "not_an_edit",
         "shotVersionItem shotVersion shotSlotID canShowShotVersionAgain setAsideShotVersionID "
-        "placeFixtureVersion",
+        "placeFixtureVersion showsShotVersion shotVersionAskID canUseShotVersionAgain "
+        "editorSlotID loadFootageChanges",
         reason="Which change with AI a clip shows, and the offline editor's stand-in for the "
         "server placing one (debug builds only).",
     ),
@@ -653,6 +655,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "pollVisualLibrary retryLibraryVisual loadSoundEffectCatalog end set "
         "auditPreviewWindow configureClipAudioForTesting configureReplacementSourcesForTesting "
         "discardPlaybackForNewJobForTesting finishScrubFramesForTesting "
+        "setSourcePoolForTesting "
         "setResolvedSourcesForTesting setPendingAddAdmissionForTesting previewSourceURLForTesting "
         "installLivePreviewForTesting scrubCopiesReadyForTesting finishSourcePreviewForTesting",
         reason="Loading, saving, rendering, importing and test fixtures change no creative lane.",
