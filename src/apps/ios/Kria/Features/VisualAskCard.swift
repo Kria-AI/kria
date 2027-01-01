@@ -36,14 +36,16 @@ struct VisualAskRow: View {
         .accessibilityIdentifier("visual-ask-card")
         .onAppear { asks.show(id) }
         .onChange(of: ask?.state) { before, now in
-            if now == .placed, before == .making || before == .ready { KriaAnnouncements.post(String(localized: "Clip added"), repeatsAfter: 0) }
+            guard now == .placed, before == .making || before == .ready else { return }
+            KriaAnnouncements.post(ask?.isGraphic == true ? String(localized: "Animation added") : String(localized: "Clip added"), repeatsAfter: 0)
         }
     }
 
     @ViewBuilder private func content(_ ask: VisualAsk) -> some View {
         switch ask.state {
         case .offered where ask.canBeMade: offered(ask)
-        case .placed: placed(ask)
+        // It plays over her clips, so the video shows it better than a card.
+        case .placed where !ask.isGraphic: placed(ask)
         default: small(ask)
         }
     }
@@ -102,12 +104,16 @@ struct VisualAskRow: View {
                 if asks.isUnchecked(id) {
                     note(CutawayText.unchecked)
                 } else if ask.isOnItsWay {
-                    VisualWorkLine(text: String(localized: "Making your clip…")).accessibilityIdentifier("visual-ask-state")
+                    VisualWorkLine(text: ask.isGraphic ? String(localized: "Making your animation…") : String(localized: "Making your clip…")).accessibilityIdentifier("visual-ask-state")
                     Text("This can take several minutes. You can leave and come back.").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let message = ask.message, !message.isEmpty {
                     // After a refusal the problem line already says it.
                     if message != asks.problem(id) { note(message) }
+                } else if ask.isGraphic, ask.state == .placed {
+                    note(ask.start.map { String(localized: "Added at \(SceneCardText.clock($0))") } ?? String(localized: "Added"))
+                } else if ask.isGraphic, ask.state == .removed || ask.state == .ready {
+                    note(String(localized: "This animation is not in your video now."))
                 } else if ask.state == .removed {
                     note(String(localized: "Your original is back. This clip is still here."))
                 } else if ask.state == .ready {
@@ -118,12 +124,19 @@ struct VisualAskRow: View {
             }
         }
         if !asks.isUnchecked(id) {
-            if ask.state == .removed || (ask.state == .ready && !ask.isOnItsWay) {
-                button(ask.cameOutBadly ? String(localized: "Use anyway") : String(localized: "Use this clip"), "visual-ask-place", .placing) { asks.place(id) }
+            if ask.state == .placed {
+                button(String(localized: "Take it out"), "visual-ask-remove", .removing) { asks.remove(id) }
+            } else if ask.state == .removed || (ask.state == .ready && !ask.isOnItsWay) {
+                button(placeTitle(ask), "visual-ask-place", .placing) { asks.place(id) }
             } else if ask.canBeMade {
                 make(String(localized: "Try again"))
             }
         }
+    }
+
+    private func placeTitle(_ ask: VisualAsk) -> String {
+        if ask.isGraphic { return String(localized: "Add to video") }
+        return ask.cameOutBadly ? String(localized: "Use anyway") : String(localized: "Use this clip")
     }
 
     /// A clip that waits for her can be watched here, before she decides.

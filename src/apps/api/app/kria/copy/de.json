@@ -2618,6 +2618,12 @@
     "Update Kria to continue.": "Aktualisiere Kria, um fortzufahren.",
     "Your Visuals are full. Delete some, then try again.": "Dein Bildmaterial ist voll. Lösche etwas und versuch es dann noch einmal.",
     "I left all the photos out. If you meant another clip too, tell me which one.": "Ich habe alle Fotos weggelassen. Falls du noch einen anderen Clip gemeint hast, sag mir, welchen.",
-    "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.": "Ich habe alle Fotos weggelassen. Ich war mir nicht sicher, was du mit {names} meinst. Falls das ein anderer Clip ist, sag mir, welcher."
+    "I left all the photos out. I wasn't sure what you meant by {names}, so if that's another clip, tell me which one.": "Ich habe alle Fotos weggelassen. Ich war mir nicht sicher, was du mit {names} meinst. Falls das ein anderer Clip ist, sag mir, welcher.",
+    "This animation could not be made. You can try again.": "Diese Animation konnte nicht erstellt werden. Du kannst es noch einmal versuchen.",
+    "You've reached today's limit for new animations. Try again tomorrow.": "Du hast das heutige Limit für neue Animationen erreicht. Versuch es morgen wieder.",
+    "Animations only work in vertical videos for now.": "Animationen funktionieren vorerst nur in Videos im Hochformat.",
+    "I'm making it now. It goes into your video when it's ready.": "Ich erstelle es jetzt. Es kommt in dein Video, sobald es fertig ist.",
+    "Added an animation": "Animation hinzugefügt",
+    "There are too many pictures and animations in this video. Take one out first.": "In diesem Video sind zu viele Bilder und Animationen. Nimm zuerst eines heraus."
   }
 }

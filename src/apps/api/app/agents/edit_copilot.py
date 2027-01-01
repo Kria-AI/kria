@@ -267,7 +267,12 @@ log = structlog.get_logger()
 # v162 on main (KRI-1995): a chat edit holds up to 48 operations (was 16): MAX OPS and the font
 # rule's bound.
 # v163 combines the glossary skill and main's 48 operations.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v163"
+# v164 on main (KRI-1830): request_visual takes the kind add_graphic {at_s?, length_s?}, an
+# animation, words or a sticker over a clip (ANIMATIONS, WORDS AND STICKERS ON TOP,
+# prompts/edit_copilot_ops/visual_graphic.txt), printed only where the snapshot offers the
+# `visual_graphic` family, so every other prompt is byte-identical.
+# v165 combines the glossary skill and main's graphics over a clip.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v165"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

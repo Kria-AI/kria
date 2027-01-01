@@ -39,7 +39,8 @@ _STATUS = {"ask_not_found": 404, "unsupported_client": 426}
 
 class MakeBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    estimate_usd: Decimal = Field(gt=0, le=10, decimal_places=2)
+    # 0 for what Kria makes itself: it has no price.
+    estimate_usd: Decimal = Field(ge=0, le=10, decimal_places=2)
     # She saw the preview: the clip follows it.
     with_preview: bool = False
 
@@ -95,7 +96,7 @@ class IdeasOut(BaseModel):
 
 class AskOut(BaseModel):
     ask_id: uuid.UUID
-    kind: Literal["change_clip", "new_clip"]
+    kind: Literal["change_clip", "new_clip", "add_graphic"]
     request: str
     # None once the clip it is about is gone.
     start_s: float | None

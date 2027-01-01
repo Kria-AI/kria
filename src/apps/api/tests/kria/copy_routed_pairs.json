@@ -5575,6 +5575,36 @@
    "app/services/visual_asks.py",
    "I can't find that photo in this video's Visuals. Add it again and tell me.",
    "O fotoğrafı bu videonun Görsellerinde bulamıyorum. Yeniden ekleyip söyle."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "This animation could not be made. You can try again.",
+   "Bu animasyon yapılamadı. Yeniden deneyebilirsin."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "You've reached today's limit for new animations. Try again tomorrow.",
+   "Bugünkü yeni animasyon sınırına ulaştın. Yarın yeniden dene."
+  ],
+  [
+   "app/services/visual_asks.py",
+   "Animations only work in vertical videos for now.",
+   "Animasyonlar şimdilik yalnızca dikey videolarda çalışıyor."
+  ],
+  [
+   "app/kria/visual_chat.py",
+   "I'm making it now. It goes into your video when it's ready.",
+   "Şimdi yapıyorum. Hazır olunca videona eklenir."
+  ],
+  [
+   "app/services/visual_graphics.py",
+   "Added an animation",
+   "Bir animasyon eklendi"
+  ],
+  [
+   "app/services/visual_asks.py",
+   "There are too many pictures and animations in this video. Take one out first.",
+   "Bu videoda çok fazla görsel ve animasyon var. Önce birini çıkar."
   ]
  ],
  "retired": [
