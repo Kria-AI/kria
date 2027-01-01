@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.40.0] - 2027-01-01
+
+### Changed
+- test(ios): reuse the transparent paste fixture and check every PNG byte (#3027) <!-- release-pr: 3027 -->
+
 ## [0.93.39.0] - 2027-01-01
 
 ### Changed
