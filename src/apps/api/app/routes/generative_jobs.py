@@ -7412,10 +7412,8 @@ _PHONE_UNSUPPORTED_CLIP_OPERATIONS = (
     "playback_rate",
 )
 _PHONE_UNSUPPORTED_LANES = ("sfx", "overlays", "visual_blocks", "motion_scenes")
-# The phone compiler has no camera lane (KRI-114 Phase 4), so a device-rendered
-# variant must not advertise the emphasis-zoom control either — authoring one
-# there can only end in a 422 at commit. Mirrors the copilot family gate in
-# `kria_editor_ops._portable_families`.
+# The emphasis-zoom control is closed with them and reopened by `_phone_camera_pulse_capability`
+# (KRI-1997) where Save compiles it; chat reads the same capability map.
 _PHONE_UNSUPPORTED_TOP_LEVEL = (*_PHONE_UNSUPPORTED_LANES, "camera_effects")
 
 
@@ -8312,6 +8310,10 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
             **(capabilities.get("clips") if isinstance(capabilities.get("clips"), dict) else {}),
             "dim": {"editable": True, "reason": None},
         }
+    if _phone_camera_pulse_capability(job, variant):
+        capabilities["camera_effects"] = True
+        if "camera_effects_reason" in capabilities:
+            capabilities["camera_effects_reason"] = None
     if _phone_clip_look_capability(job, variant, capabilities):
         # KRI-1996: Golden Hour on a phone edit's video clips; no other look draws there.
         capabilities["clips"] = {
@@ -8460,6 +8462,20 @@ def _clip_dim_capability(job: Job, variant: dict, capabilities: dict) -> bool:
 
     return _recompiles_clip_rows(job, variant, capabilities) and clip_dim_supported(
         require_client=True
+    )
+
+
+def _phone_camera_pulse_capability(
+    job: Job, variant: dict, *, require_client: bool | None = True
+) -> bool:
+    """KRI-1997: may a phone edit take a zoom pulse or a held zoom-in? The edits whose Save
+    recompiles the lane-free sections (the drawings shape), for the build asking."""
+    from app.services.phone_rollout import phone_camera_pulses_supported  # noqa: PLC0415
+
+    return (
+        variant.get("render_destination") == "device"
+        and phone_camera_pulses_supported(require_client=require_client)
+        and bool(_drawing_capabilities(job, variant)["delete"]["editable"])
     )
 
 
@@ -12221,7 +12237,10 @@ def require_guided_story_editor_commit(
             payload.caption_cues is not None
             or payload.background_music is not None
             or payload.lyrics is not None
-            or payload.camera_effects is not None
+            or (
+                payload.camera_effects is not None
+                and not _phone_camera_pulse_capability(job, variant, require_client=None)
+            )
             or payload.title is not None
             or "carousel_moment" in payload.model_fields_set
         )
@@ -14640,7 +14659,12 @@ def _prepare_editor_commit(
     if payload.camera_effects is not None:
         from app.pipeline.camera_effects import normalize_camera_effects  # noqa: PLC0415
 
-        if variant.get("resolved_archetype") != "subtitled":
+        if _phone_camera_pulse_capability(job, variant, require_client=None):
+            # KRI-1997: no clean base video is needed, Save compiles the pulses into the recipe.
+            validated_camera_effects = normalize_camera_effects(
+                payload.camera_effects, duration_s=visual_block_variant_duration(variant)
+            )
+        elif variant.get("resolved_archetype") != "subtitled":
             if not payload.camera_effects and "camera_effect" not in payload._deleted_kinds:
                 log.debug(
                     "editor_commit_ignored_empty_section",

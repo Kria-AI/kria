@@ -120,7 +120,7 @@ struct NativeVisualPanel: View {
         return cardElement != nil ? [.edit, .animation] : [.edit]
     }
     // Transitions is the one Visuals category deliberately available on
-    // device: unlike cards/motion/camera (not phone-compiled at all),
+    // device: unlike cards/motion (not phone-compiled at all),
     // transitions already are (NativeEditorRenderCompiler maps crossfade/
     // dip_to_black/flash). Hidden entirely -- not shown-disabled -- when the
     // capability is closed or there are fewer than 2 active clips (no
@@ -129,7 +129,10 @@ struct NativeVisualPanel: View {
         session.canEditOperation(["clips.transitions"], section: .timeline) && session.document.clips.count > 1
     }
     private var availableCategories: [Category] {
-        let base: [Category] = session.rendersOnDevice ? [.media] : [.media, .cards, .motion, .camera]
+        // KRI-1997: Camera FX opens on an iPhone edit only while the server says Save can draw it.
+        let base: [Category] = session.rendersOnDevice
+            ? (session.canEdit(.cameraEffects) ? [.media, .camera] : [.media])
+            : [.media, .cards, .motion, .camera]
         return transitionsCategoryAvailable ? base + [.transitions] : base
     }
     // nil falls back to NativeEditorLanePanel's own "Visuals" title. "Add

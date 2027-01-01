@@ -292,6 +292,24 @@ import KriaMediaEngine
         }
     }
 
+    /// KRI-1997: both zoom shapes reach the recipe; a hold is not turned into a pulse or refused.
+    func testZoomPulseAndHeldZoomInReachTheRecipe() throws {
+        let fingerprint = AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100)
+        let source = ResolvedEditorSource(clipIndex: 0, mediaID: "original", asset: MediaAsset(id: "base", relativePath: "base.mov", fingerprint: fingerprint),
+            url: URL(fileURLWithPath: "/fixture/base.mov"))
+        let clip = EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: 0, start: 0, end: 3,
+            trimIn: 0, trimOut: 3, sourceDuration: 3, slotID: "slot")
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let effects = [(CameraEmphasis.pulseEasing, 0.0), (CameraEmphasis.holdEasing, 1.0)].map { easing, start in
+            EditorCameraEffect(id: easing, startS: start, endS: start + 1, effect: CameraEmphasis.token,
+                raw: ["token": .string(CameraEmphasis.token), "intensity": .number(0.05), "easing": .string(easing)])
+        }
+        let items = effects.map { NativeEditorTimelineItem(selection: .init(kind: .cameraEffect, id: $0.id), start: $0.startS, end: $0.endS) }
+        let recipe = try compiler.compile(document: EditorDocument(cameraEffects: effects), clips: [clip], items: items, sources: [0: source]).recipe
+        XCTAssertEqual(recipe.cameraPulses.map(\.easing), [nil, .easeInHold])
+        XCTAssertEqual(recipe.cameraPulses.map(\.start), [0, 1])
+    }
+
     func testStyledLegacyOverlayCompilesZeroAndPositiveFrozenTail() throws {
         let fingerprint = AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100)
         let source = ResolvedEditorSource(clipIndex: 0, mediaID: "original", asset: MediaAsset(id: "base", relativePath: "base.mov", fingerprint: fingerprint),

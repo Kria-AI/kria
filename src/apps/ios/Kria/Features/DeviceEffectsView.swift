@@ -4,10 +4,13 @@ import AVKit
 import KriaMediaEngine
 import Darwin
 import UIKit
+import PhotosUI
+import UniformTypeIdentifiers
 
 /// Account-free physical-device exercise of backend-compiled render recipes.
 struct DeviceEffectsView: View {
     @State private var session = DeviceEffectsSession()
+    @State private var ownClip: PhotosPickerItem?
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -19,6 +22,9 @@ struct DeviceEffectsView: View {
                         ForEach(session.cases) { item in Text(item.id).tag(item.id) }
                     }
                     .disabled(session.busy)
+                    // An ordinary camera clip (sideways, HEVC, HDR) is what Golden Hour and the zooms meet in real edits.
+                    PhotosPicker(selection: $ownClip, matching: .videos) { Text(verbatim: session.footageLabel) }
+                        .disabled(session.busy)
                     HStack {
                         Button("Preview", systemImage: "play.fill") {
                             Task { await session.previewSelected() }
@@ -42,6 +48,10 @@ struct DeviceEffectsView: View {
             }
             .navigationTitle("Device effects")
             .task { await session.load() }
+            .onChange(of: ownClip) { _, item in
+                guard let item else { return }
+                Task { await session.useClip(item) }
+            }
             .onChange(of: session.selection) { _, _ in
                 if !session.busy { Task { await session.previewSelected() } }
             }
@@ -49,6 +59,19 @@ struct DeviceEffectsView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in session.recordLifecycle("will_resign_active") }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in session.recordLifecycle("did_enter_background") }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in session.recordLifecycle("did_become_active") }
+        }
+    }
+}
+
+/// A copy of the picked video that outlives the picker's temporary file.
+private struct PickedClip: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("device-effects-" + UUID().uuidString + "." + received.file.pathExtension)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return PickedClip(url: copy)
         }
     }
 }
@@ -62,6 +85,9 @@ private final class DeviceEffectsSession {
         let font: Font?
         let transition: KriaMediaEngine.Transition.Kind?
         var look: SourceLook? = nil
+        var pulse: CameraPulse? = nil
+        /// A motion scene preset; its photos are drawn on this device.
+        var motionPreset: String? = nil
     }
     let player = AVPlayer()
     var cases: [Case] = []
@@ -69,6 +95,8 @@ private final class DeviceEffectsSession {
     var busy = false
     var status = "Loading compiled effect catalog…"
     var output: URL?
+    private var ownFootage: URL?
+    var footageLabel: String { ownFootage == nil ? "Use a clip from Photos" : "Using your clip. Choose another" }
     private var prepared: (KriaMediaEngine.EditRecipe, [String: URL])?
     private var results: [[String: Any]] = []
     private var activeCase: String?
@@ -171,40 +199,31 @@ private final class DeviceEffectsSession {
                 Case(id: "transition-\($0.rawValue)", layer: nil, font: nil, transition: $0)
             }
             cases.append(Case(id: "look-golden-hour", layer: nil, font: nil, transition: nil, look: .goldenHour))
+            cases.append(Case(id: "camera-pulse", layer: nil, font: nil, transition: nil,
+                              pulse: CameraPulse(id: "pulse", start: 0.5, end: 1.7, intensity: 0.08)))
+            cases.append(Case(id: "camera-zoom-hold", layer: nil, font: nil, transition: nil,
+                              pulse: CameraPulse(id: "hold", start: 0.5, end: 4, intensity: 0.08, easing: .easeInHold)))
+            let inter = cases.first { $0.font?.catalogId == "Inter-Bold.ttf" }?.font
+            for preset in ["card_stack", "film_strip"] {
+                cases.append(Case(id: "motion-" + preset, layer: nil, font: inter, transition: nil, motionPreset: preset))
+            }
             if ProcessInfo.processInfo.arguments.contains("-device-effects-auto") { await testAll() }
             else { await previewSelected() }
         } catch { status = "Catalog failed: \(error)" }
     }
 
     private func recipe(for item: Case) async throws -> (KriaMediaEngine.EditRecipe, [String: URL]) {
-        guard let video = Bundle.main.url(forResource: "montage", withExtension: "mp4") else {
+        guard let video = ownFootage ?? Bundle.main.url(forResource: "montage", withExtension: "mp4") else {
             throw MediaEngineError.missingAsset("montage.mp4")
         }
         var urls = ["footage": video]
-        if item.look != nil {
-            // The first look boundary requires an exact-canvas SDR source. Make
-            // that test input locally from the bundled demo; preparation time
-            // is reported separately from look export time.
-            let normalized = directory.appendingPathComponent("golden-pilot-source-v1.mp4")
-            if !FileManager.default.fileExists(atPath: normalized.path) {
-                let sourceRecipe = KriaMediaEngine.EditRecipe(assets: [MediaAsset(id: "footage", relativePath: "footage")],
-                    tracks: [TimelineTrack(id: "video", kind: .video, clips: [
-                        TimelineClip(id: "prepare", sourceAssetID: "footage", sourceDuration: 3)
-                    ])])
-                // Unbranded: this is an intermediate source that the look
-                // export below re-encodes. Branding it would bake a watermark
-                // into the input and leave an outro in the middle of the cut.
-                _ = try await AVFoundationLocalExporter(stateStore: FileExportStateStore(directory: directory.appendingPathComponent("source-state")), branding: .none)
-                    .export(recipe: sourceRecipe, assetURLs: urls, outputURL: normalized)
-            }
-            urls["footage"] = normalized
-        }
         if let font = item.font {
             guard let url = Bundle.main.url(forResource: font.catalogId, withExtension: nil, subdirectory: "fonts") else {
                 throw MediaEngineError.missingAsset(font.catalogId)
             }
             urls[font.id] = url
         }
+        let motion = try item.motionPreset.map { try motionProgram(preset: $0, fontID: item.font?.id ?? "", urls: &urls) }
         let assets = try urls.map {
             MediaAsset(id: $0.key, relativePath: $0.key,
                        fingerprint: try SHA256Fingerprinter().fingerprint(file: $0.value))
@@ -212,7 +231,7 @@ private final class DeviceEffectsSession {
         let references = try assets.map { asset -> RenderAssetReference in
             guard let fingerprint = asset.fingerprint else { throw MediaEngineError.missingAsset(asset.id) }
             return RenderAssetReference(id: asset.id, fingerprint: try RenderFingerprint(fingerprint),
-                source: asset.id == "footage" ? .original(mediaID: "footage") :
+                source: asset.id != item.font?.id ? .original(mediaID: asset.id) :
                     .library(catalog: .font, catalogID: item.font!.catalogId, generation: fingerprint.hex))
         }
         let overlap = item.transition == nil ? 0.0 : 0.3
@@ -223,9 +242,51 @@ private final class DeviceEffectsSession {
                 TimelineClip(id: "clip-b", sourceAssetID: "footage", sourceDuration: clipDuration,
                              timelineStart: clipDuration - overlap,
                              transition: item.transition.map { KriaMediaEngine.Transition(kind: $0, duration: overlap) }, look: item.look)
-            ])], assetManifest: RenderAssetManifest(assets: references), textLayers: item.layer.map { [$0] } ?? [])
+            ])], assetManifest: RenderAssetManifest(assets: references), textLayers: item.layer.map { [$0] } ?? [],
+            cameraPulses: item.pulse.map { [$0] } ?? [], motionScenes: motion)
         try recipe.validate()
         return (recipe, urls)
+    }
+
+    /// Three numbered photos in the preset, over the first four seconds.
+    private func motionProgram(preset: String, fontID: String, urls: inout [String: URL]) throws -> MotionSceneProgram {
+        var references: [[String: String]] = []
+        for (index, color) in [UIColor.systemRed, .systemGreen, .systemBlue].enumerated() {
+            let id = "photo-\(index)", file = directory.appendingPathComponent(id + ".png")
+            let size = CGSize(width: 900, height: 1200)
+            let image = UIGraphicsImageRenderer(size: size).image { context in
+                color.setFill(); context.fill(CGRect(origin: .zero, size: size))
+                NSString(string: String(index + 1)).draw(at: CGPoint(x: 330, y: 350),
+                    withAttributes: [.font: UIFont.boldSystemFont(ofSize: 400), .foregroundColor: UIColor.white])
+            }
+            guard let data = image.pngData() else { throw MediaEngineError.missingAsset(id) }
+            try data.write(to: file, options: .atomic)
+            urls[id] = file
+            references.append(["asset_id": id])
+        }
+        let instance: [String: Any] = ["id": preset, "preset_id": preset, "preset_version": 2,
+            "start_frame": 0, "end_frame_exclusive": 120, "palette": ["primary": "#30352C", "accent": "#9BCAFF"],
+            "intensity": 0.7, "params": ["assets": references],
+            "motion": ["version": 2, "speed": 1, "easing": "ease-in-out-cubic", "hold_frames": 0]]
+        return MotionSceneProgram(
+            instances: try JSONDecoder().decode([MotionSceneValue].self, from: JSONSerialization.data(withJSONObject: [instance])),
+            runtimeHash: "motion-v6:ck0.40.0:b2556106:2abfa191:creator-blocks-v5-text-appearance", fontAssetID: fontID,
+            imageAssetIDs: Dictionary(uniqueKeysWithValues: references.compactMap { $0["asset_id"] }.map { ($0, $0) }))
+    }
+
+    func useClip(_ item: PhotosPickerItem) async {
+        do {
+            guard let clip = try await item.loadTransferable(type: PickedClip.self) else { throw MediaEngineError.missingAsset("footage") }
+            guard try await AVURLAsset(url: clip.url).load(.duration).seconds >= 3.2 else {
+                status = "Choose a clip of at least 4 seconds"
+                return
+            }
+            ownFootage = clip.url
+        } catch {
+            status = "That clip could not be read: \(error)"
+            return
+        }
+        await previewSelected()
     }
 
     func previewSelected() async {

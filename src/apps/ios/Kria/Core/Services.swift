@@ -1592,7 +1592,8 @@ enum KriaClientProtocolContract {
     /// 80 (KRI-1828): draws the colours of one clip (`grade`, the `clipGrade` capability).
     /// 81 (KRI-1955): draws every caption of a Talking sentence at one size (a build that also names `captionSentenceSize`).
     /// 82 (KRI-1996): draws Golden Hour on any video clip, whatever its size, rotation or codec.
-    static let version = 82
+    /// 83 (KRI-1997): draws a held zoom-in (`camera_pulses[].easing`), not only the pulse.
+    static let version = 83
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build

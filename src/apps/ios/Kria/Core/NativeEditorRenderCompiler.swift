@@ -983,11 +983,12 @@ enum CaptionGuides {
         }
         let cameraPulses = try document.cameraEffects.map { effect -> CameraPulse in
             guard [nil, "semantic_crop_pulse"].contains(effect.raw["token"]?.stringValue),
-                  [nil, "sine_pulse"].contains(effect.raw["easing"]?.stringValue),
+                  [nil, CameraEmphasis.pulseEasing, CameraEmphasis.holdEasing].contains(effect.raw["easing"]?.stringValue),
                   let item = items.first(where: { $0.kind == .cameraEffect && $0.id == effect.id }) else {
                 throw NativeEditorRenderError.unsupportedLane("camera effect")
             }
-            return CameraPulse(id: effect.id, start: item.start, end: item.end, intensity: effect.raw["intensity"]?.numberValue ?? 0.04)
+            return CameraPulse(id: effect.id, start: item.start, end: item.end, intensity: effect.raw["intensity"]?.numberValue ?? 0.04,
+                               easing: effect.raw["easing"]?.stringValue == CameraEmphasis.holdEasing ? .easeInHold : nil)
         }
         var motionProgram: MotionSceneProgram?
         if !document.motionScenes.isEmpty {

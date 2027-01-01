@@ -525,11 +525,16 @@ def test_camera_program_cannot_bypass_device_qualification(monkeypatch):
     plan, sources = fixture()
     recipe = compile_phone_guided_plan(plan, sources)
     recipe.camera_pulses = [CameraPulse(id="pulse", start=0, end=1, intensity=0.04)]
-    monkeypatch.setattr(
-        settings, "phone_render_verified_features", ["cameraEffects", *recipe.required_capabilities]
-    )
+    # The caller mutated the recipe, so `required_capabilities` never names the pulses: the
+    # verified list alone decides (KRI-1997 removed the refusal that ignored it).
+    capabilities = sorted(recipe.required_capabilities)
+    monkeypatch.setattr(settings, "phone_render_verified_features", capabilities)
     with pytest.raises(ValueError, match="Camera effects"):
         validate_phone_pilot_recipe(recipe)
+    monkeypatch.setattr(
+        settings, "phone_render_verified_features", ["cameraEffects", *capabilities]
+    )
+    validate_phone_pilot_recipe(recipe)
 
 
 # -- Default (non-strict) font/effect qualification (2026-09-18) -----------
