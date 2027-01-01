@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.34.0] - 2027-01-01
+
+### Changed
+- fix(review): count all running processes when one exits mid-count (KRI-1534) (#3022) <!-- release-pr: 3022 -->
+
 ## [0.93.33.0] - 2026-12-31
 
 ### Changed
