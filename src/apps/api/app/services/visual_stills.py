@@ -95,6 +95,19 @@ def original(place: Seat, file: transitions._File, short_side: int) -> Image.Ima
         return drawn(studio, place, short_side)
 
 
+def photo(file: transitions._File) -> bytes:
+    """A whole photo of hers, as JPEG, for a model that takes its look. Raises when it cannot be
+    read."""
+    with tempfile.TemporaryDirectory(prefix="visual-still-") as folder:
+        studio = transitions._Studio({"photo": file}, Path(folder), None, looking=True)
+        [frame] = studio.read("photo", [0.0])
+    picture = Image.fromarray(frame)
+    picture.thumbnail((1024, 1024), Image.LANCZOS)
+    out = io.BytesIO()
+    picture.convert("RGB").save(out, format="JPEG", quality=90)
+    return out.getvalue()
+
+
 def url(path: Any) -> str | None:
     """A link to a stored file that works for an hour."""
     if not isinstance(path, str) or not path:

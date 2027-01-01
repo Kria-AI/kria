@@ -41,7 +41,7 @@ from app.services.ai_cost_control import (
     reserve_paid_call,
     settle_paid_call_cost,
 )
-from app.services.frame_inputs import FrameInput, store_frame
+from app.services.frame_inputs import FrameInput, load_frame, store_frame
 from app.services.generated_asset_contracts import ImageRequest
 from app.services.generated_media_consent import (
     has_accepted_current_notice,
@@ -61,7 +61,8 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 STATE_KEY = "visual_previews"
-MAX_FOR_A_VIDEO, MAX_KEPT = 20, 60
+MAX_FOR_A_VIDEO, MAX_KEPT = 20, 120
+_MAX_FOR_LOOKS = 36  # a look has one for every shot, counted apart (row W9)
 _FEATURE = "transition_ideas"  # the ledger's name for the budget of the ideas
 _RESERVED_USD = 0.10  # one came to $0.023 on 2026-12-31
 _LOST_AFTER, _TRIES = timedelta(minutes=3), 2
@@ -75,6 +76,15 @@ _WORDS = (
     "Show the finished change in this one moment. Outside the change it stays the same photo: the "
     "framing, the camera position, every person and every face. The plain grey margins are not "
     "part of the photo, leave them as they are."
+)
+# A second picture, for the shots of one look (`visual_looks.py`).
+_LIKE_A_SHOT = (
+    "\nThe photo to edit is Image 1. Image 2 shows another shot of the same film in the finished "
+    "look. Match its palette, light and texture exactly, and take nothing of its content."
+)
+_LIKE_A_PHOTO = (
+    "\nThe photo to edit is Image 1. Image 2 is a photo that has the look. Give Image 1 its "
+    "palette, light and texture, and take nothing of its content."
 )
 
 
@@ -163,8 +173,16 @@ def want(
     require_generated_media_consent(db.get_one(User, owner_id, populate_existing=True))
     thread = _locked(db, edit.thread.id)
     rows, row = _kept(thread), _kept(thread).get(name)
-    here = sum(other.get("item_id") == str(item_id) for other in rows.values())
-    if not _due(row) or (row is None and here >= MAX_FOR_A_VIDEO):  # another call was first (W2)
+    look_id = wanted.get("look_id")
+    if look_id and _leader(thread, look_id)[1] not in (name, None):
+        db.rollback()  # the one that leads the look comes first (row L2)
+        return {"state": "drawing", "preview_url": None}
+    here = sum(
+        other.get("item_id") == str(item_id) and bool(other.get("look_id")) == bool(look_id)
+        for other in rows.values()
+    )
+    most = _MAX_FOR_LOOKS if look_id else MAX_FOR_A_VIDEO
+    if not _due(row) or (row is None and here >= most):  # another call was first (W2)
         db.rollback()
         return _view(thread, name)
     attempt = (row or {}).get("attempt", 0) + 1
@@ -173,11 +191,27 @@ def want(
         _keep(thread, name, {**row, "state": "failed", "at": now})
     else:
         order = {"item_id": str(item_id), "state": "drawing", "attempt": attempt, "at": now}
+        order |= {"look_id": look_id} if look_id else {}
         _keep(thread, name, order)
     db.commit()
     if attempt <= _TRIES:
         enqueue(owner_id, item_id, wanted_id, attempt)
     return _view(thread, name)
+
+
+def _leader(thread: CreationThread, look_id: str) -> tuple[str | None, str | None]:
+    """The finished preview the others of this look are matched to, or else the ask whose turn it is
+    to be drawn first: the first one the model has not refused (row L2)."""
+    from app.services import visual_looks  # noqa: PLC0415
+
+    rows = _kept(thread)
+    order = visual_looks.in_order(thread, look_id)
+    ready = next((name for name in order if (rows.get(name) or {}).get("state") == "ready"), None)
+    if ready:
+        return ready, None
+    return None, next(
+        (name for name in order if (rows.get(name) or {}).get("state") != "failed"), None
+    )
 
 
 def _due(row: dict[str, Any] | None) -> bool:
@@ -204,7 +238,7 @@ def enqueue(owner_id: uuid.UUID, item_id: uuid.UUID, wanted_id: uuid.UUID, attem
 def draw(owner_id: uuid.UUID, item_id: uuid.UUID, wanted_id: uuid.UUID, attempt: int) -> str:
     """Draws and keeps the ordered picture. A second message or a second try finds the call in the
     ledger and pays nothing, and the picture of the one that paid is kept (row W2)."""
-    from app.services import visual_asks  # noqa: PLC0415
+    from app.services import visual_asks, visual_looks  # noqa: PLC0415
 
     name = str(wanted_id)
     with sync_session() as db:
@@ -221,6 +255,12 @@ def draw(owner_id: uuid.UUID, item_id: uuid.UUID, wanted_id: uuid.UUID, attempt:
         if place is not None:
             plan = edit.job.assembly_plan or {}
             file = transitions._file(db, edit.item, plan, place.media_id)
+        like, like_photo = None, None
+        if look_id := wanted.get("look_id"):
+            leads = _leader(edit.thread, look_id)[0]
+            like = frame(edit.thread, leads) if leads else None
+            if like is None:
+                like_photo = visual_looks.photo(db, edit, look_id)
         db.rollback()  # reading footage and the model hold no connection
     found: dict[str, Any] | None = None
     agreed = True
@@ -230,7 +270,12 @@ def draw(owner_id: uuid.UUID, item_id: uuid.UUID, wanted_id: uuid.UUID, attempt:
             still = visual_stills.original(place, file, min(_PICTURE[place.canvas]))
             agreed = _agreed(owner_id)  # right before it is sent: reading footage takes seconds
             if agreed:
-                answer = _paid(still, place.canvas, wanted["prompt"], name, ctx)
+                words, more = wanted["prompt"], ()
+                if like is not None:
+                    words, more = words + _LIKE_A_SHOT, (load_frame(owner_id, item_id, like),)
+                elif like_photo is not None:
+                    words, more = words + _LIKE_A_PHOTO, (visual_stills.photo(like_photo),)
+                answer = _paid(still, place.canvas, words, name, ctx, more)
                 found = _stored(owner_id, item_id, name, answer, place.canvas)
         except ProviderOutcomeUnknownError:
             return "skipped"  # another message or try has paid: its picture is on the way
@@ -261,7 +306,14 @@ def _agreed(owner_id: uuid.UUID) -> bool:
         return user is not None and has_accepted_current_notice(user)
 
 
-def _paid(still: Image.Image, canvas: str, change: str, name: str, ctx: RunContext) -> bytes:
+def _paid(
+    still: Image.Image,
+    canvas: str,
+    change: str,
+    name: str,
+    ctx: RunContext,
+    more: tuple[bytes, ...] = (),
+) -> bytes:
     """One paid picture, as PNG. ``name`` is the idea's and says nothing of the try, so the ledger
     lets one call through for it."""
     width, height = _SHEET[canvas]
@@ -289,7 +341,7 @@ def _paid(still: Image.Image, canvas: str, change: str, name: str, ctx: RunConte
         raise CostControlUnavailableError("a preview needs an enforced ledger")
     mark_paid_call_started(receipt)
     try:
-        asset = OpenAIGeneratedTransport().edit(request, out.getvalue())
+        asset = OpenAIGeneratedTransport().edit(request, out.getvalue(), *more)
     except ProviderRejected:
         release_paid_call(receipt)
         raise

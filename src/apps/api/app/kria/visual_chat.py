@@ -3,6 +3,8 @@
 The copilot reads the creator's message. Where asks are open (``view``) it may answer with
 ``request_visual {kind, slot_index, request, prompt}``. The model decides what she asked for, on
 which clip and how to say it to the picture model; nothing here reads her words.
+``request_look {title, request, prompt, photo_id?}`` is the same for every shot at once
+(`services/visual_looks.py`), and its card is one ``visual_look_offer`` event.
 
 It travels with the clip offers of `cutaway_chat` (the plan's ``cutaway_actions``, their task and
 their redrive). ``check`` keeps the asks whose clip can take one and says so in the chat's language.
@@ -22,11 +24,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.kria.reply_language import say
 from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, Job
-from app.services import visual_asks
+from app.services import visual_asks, visual_looks
 
 log = structlog.get_logger()
 
 EVENT_TYPE = "visual_offer"
+LOOK_EVENT_TYPE = "visual_look_offer"
 
 
 class AskVisual(BaseModel):
@@ -39,16 +42,28 @@ class AskVisual(BaseModel):
     ask: dict[str, Any]
 
 
+class AskLook(BaseModel):
+    """One look and its asks, as `visual_looks.draft` wrote them."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["visual_look"]
+    offer_id: uuid.UUID
+    cutaway_id: None = None
+    look: dict[str, Any]
+    asks: list[dict[str, Any]]
+
+
 def visible_events(rows: list[Any]) -> list[Any]:
-    """Hide ``visual_offer`` from an app that cannot draw its card."""
+    """Hide the cards an app cannot draw."""
     from app.services.client_protocol import (  # noqa: PLC0415
         CLIP_EDITS_FEATURE,
+        VISUAL_LOOKS_FEATURE,
         current_client_features,
     )
 
-    if CLIP_EDITS_FEATURE in current_client_features():
-        return rows
-    return [row for row in rows if row.event_type != EVENT_TYPE]
+    needs = {EVENT_TYPE: CLIP_EDITS_FEATURE, LOOK_EVENT_TYPE: VISUAL_LOOKS_FEATURE}
+    hidden = {kind for kind, name in needs.items() if name not in current_client_features()}
+    return [row for row in rows if row.event_type not in hidden] if hidden else rows
 
 
 async def view(
@@ -71,13 +86,23 @@ async def view(
         return None
     if scene_host(variant, job) != "montage":
         return None
-    return {
+    section: dict[str, Any] = {
         "asked": [
             {key: ask.get(key) for key in ("kind", "request", "slot_id")}
             for ask in visual_asks.kept_asks(thread.state)
-            if ask.get("item_id") == str(item_id)
+            if ask.get("item_id") == str(item_id) and not ask.get("look_id")
         ][-8:]
     }
+    if visual_looks.available(owner_id, features):
+        section["looks"] = {
+            "photos": await db.run_sync(visual_looks.photos, owner_id, item_id),
+            "asked": [
+                {key: look.get(key) for key in ("title", "request")}
+                for look in visual_looks.kept_looks(thread.state)
+                if look["item_id"] == str(item_id)
+            ][-4:],
+        }
+    return section
 
 
 def _check_sync(
@@ -157,10 +182,57 @@ async def check(
     return actions, list(dict.fromkeys(sentences))
 
 
+def _look_sentence(found: visual_looks.Draft) -> str:
+    shots = len(found.asks)
+    if shots == found.of:
+        told = say(
+            en="I can give every shot this look. Nothing is made until you tap the card.",
+            tr="Her çekime bu görünümü verebilirim. Sen karta dokunana kadar hiçbir şey yapılmaz.",
+        )
+    else:
+        told = say(
+            en="I can give {shots} of your {all} shots this look. Nothing is made until you tap "
+            "the card.",
+            tr="{all} çekimin {shots} tanesine bu görünümü verebilirim. Sen karta dokunana kadar "
+            "hiçbir şey yapılmaz.",
+            shots=str(shots),
+            all=str(found.of),
+        )
+    if not found.partly:
+        return told
+    first = say(
+        en="Shots longer than 5 seconds change for their first 5 seconds.",
+        tr="5 saniyeden uzun çekimlerin ilk 5 saniyesi değişir.",
+    )
+    return f"{told} {first}"
+
+
+async def check_look(
+    *, turn_id: str, owner_id: uuid.UUID, item_id: uuid.UUID, ask: dict[str, Any]
+) -> tuple[list[AskLook], list[str]]:
+    """The look this turn starts and what it says. Only one in a turn."""
+    look_id = uuid.uuid5(uuid.UUID(turn_id), "look")
+    try:
+        found = await asyncio.to_thread(
+            visual_looks.draft,
+            owner_id,
+            item_id,
+            look_id,
+            title=ask["title"],
+            request=trim_at_word(ask["request"], visual_asks.MAX_REQUEST_CHARS),
+            prompt=ask["prompt"],
+            photo_id=ask.get("photo_id"),
+        )
+    except visual_asks.AskRefused as exc:
+        return [], [visual_asks.message(exc.code)]
+    action = AskLook(kind="visual_look", offer_id=look_id, look=found.look, asks=found.asks)
+    return [action], [_look_sentence(found)]
+
+
 async def start(
-    db: AsyncSession, thread_id: uuid.UUID, owner_id: uuid.UUID, action: AskVisual
+    db: AsyncSession, thread_id: uuid.UUID, owner_id: uuid.UUID, action: AskVisual | AskLook
 ) -> str:
-    """The stored ask and its card, together or not at all (row 13)."""
+    """What is stored and its card, together or not at all (row 13)."""
     from app.kria import cutaway_chat  # noqa: PLC0415
     from app.kria.runtime import _append_event  # noqa: PLC0415
 
@@ -171,18 +243,25 @@ async def start(
     if str(action.offer_id) in started:
         await db.rollback()
         return "exists"
+    if isinstance(action, AskLook):
+        state = visual_looks.with_look(thread.state, action.look, action.asks)
+        event, item_id = LOOK_EVENT_TYPE, action.look["item_id"]
+    else:
+        state = visual_asks.with_record(thread.state, action.ask)
+        event, item_id = EVENT_TYPE, action.ask["item_id"]
+    named = "look_id" if event == LOOK_EVENT_TYPE else "ask_id"
     thread.state = {
-        **visual_asks.with_record(thread.state, action.ask),
+        **state,
         cutaway_chat.STARTED_KEY: cutaway_chat._trim_started([*started, str(action.offer_id)]),
     }
     await _append_event(
         db,
         thread,
         role="assistant",
-        event_type=EVENT_TYPE,
+        event_type=event,
         content=None,
-        payload={"v": 1, "item_id": action.ask["item_id"], "ask_id": str(action.offer_id)},
-        client_event_id=f"{EVENT_TYPE}:{action.offer_id}",
+        payload={"v": 1, "item_id": item_id, named: str(action.offer_id)},
+        client_event_id=f"{event}:{action.offer_id}",
     )
     await db.commit()
     return "offered"

@@ -56,6 +56,8 @@ PUNCHLINE_FEATURE = "punchlineClips"
 EFFECT_GROUPS_FEATURE = "effectGroups"
 # A build whose generated-media notice says that a piece of footage may be sent.
 CLIP_EDITS_FEATURE = "clipEdits"
+# A build that draws the card of one look for the whole video (`services/visual_looks.py`).
+VISUAL_LOOKS_FEATURE = "visualLooks"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26

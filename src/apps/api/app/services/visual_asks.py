@@ -61,7 +61,7 @@ from app.services.visual_pool_capacity import VisualsFull
 log = structlog.get_logger(__name__)
 
 STATE_KEY = "visual_asks"
-MAX_KEPT = 30
+MAX_KEPT = 60
 MAX_REQUEST_CHARS = 400
 MAX_PROMPT_CHARS = 1200
 Kind = Literal["change_clip", "new_clip"]
@@ -99,6 +99,10 @@ def message(code: str) -> str:
         "ask_clip_gone": lambda: say(
             en="That clip is no longer in your video, or it shows something else now. Ask again.",
             tr="O klip artık videonda değil ya da başka bir şey gösteriyor. Yeniden iste.",
+        ),
+        "look_photo_gone": lambda: say(
+            en="I can't find that photo in this video's Visuals. Add it again and tell me.",
+            tr="O fotoğrafı bu videonun Görsellerinde bulamıyorum. Yeniden ekleyip söyle.",
         ),
         "ask_changed": lambda: say(
             en="The clip has changed. Check it and tap again.",
@@ -749,19 +753,21 @@ def place(
     _write(db, edit, head, payload, en="Changed a clip with AI", tr="Bir klip YZ ile değiştirildi")
 
 
-def remove(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID) -> None:
-    """The video as it was. The clip stays in her Visuals."""
+def remove(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *ask_ids: uuid.UUID) -> None:
+    """The video as it was, in one revision. The clips stay in her Visuals."""
     edit = _open(db, owner_id, item_id, lock=True)
-    _ask(edit, item_id, ask_id)
+    for ask_id in ask_ids:
+        _ask(edit, item_id, ask_id)
     head = scene_placement._head(db, edit, lock=True)
     base = intro._drafted(edit, head)
-    if not _placed(edit, base, ask_id):
+    gone = {f"{_BLOCK}{ask_id}" for ask_id in ask_ids}
+    rows = _pictures(edit, base)
+    kept = [row for row in rows if row["id"] not in gone]
+    if len(kept) == len(rows):
         db.rollback()
         return
     if intro._busy(db, edit):
         raise AskRefused(BUSY)
-    rows = _pictures(edit, base)
-    kept = [row for row in rows if row["id"] != f"{_BLOCK}{ask_id}"]
     payload = intro._with_lanes(edit, base, visual_blocks=kept)
     _write(db, edit, head, payload, en="Took the AI clip out", tr="YZ klibi çıkarıldı")
 

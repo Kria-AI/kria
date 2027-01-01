@@ -33,6 +33,17 @@ def draw_visual_preview(owner_id: str, item_id: str, wanted_id: str, attempt: in
     return visual_previews.draw(*ids, attempt)
 
 
+# Cuts her footage for fal, like `remake_visual_ask`, and may wait for a picture first.
+@celery_app.task(name="tasks.make_visual_look_shot", soft_time_limit=150, time_limit=180)
+def make_visual_look_shot(
+    owner_id: str, item_id: str, look_id: str, ask_id: str, tap: int, waited: int = 0
+) -> str:
+    from app.services import visual_looks  # noqa: PLC0415
+
+    ids = (uuid.UUID(owner_id), uuid.UUID(item_id), uuid.UUID(look_id), uuid.UUID(ask_id))
+    return visual_looks.make_shot(*ids, tap, waited)
+
+
 # The encode needs the render worker.
 @celery_app.task(
     name="tasks.admit_fal_video_job",

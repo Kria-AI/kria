@@ -2857,6 +2857,8 @@ def build_editor_snapshot(
         # Any picture change over one clip of a Montage (`app.kria.visual_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "visual_ask"]
         snapshot["visual_asks"] = visuals
+        if isinstance(visuals.get("looks"), dict):
+            snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "visual_look"]
     if moments := clip_context.get("effect_groups"):
         # KRI-1819: change one part of a generated moment (`app.kria.effect_group_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "effect_group"]

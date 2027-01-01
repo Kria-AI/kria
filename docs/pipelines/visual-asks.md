@@ -161,6 +161,37 @@ Ideas and asks answer `preview_url` too. `make {estimate_usd, with_preview}` sen
 | W11 | The look at the finished clip judges words about a picture it does not see | It reads her words without them | `test_w11_*` |
 | W12 | Her photo goes to the model without her yes, or after she took it back | Asked for when it is ordered and again right before the model. Nothing is sent, and it can be ordered once she agrees | `test_w12_*` |
 
+### One look for the whole video
+
+"Make my whole video look like an oil painting", or a photo with "make my video feel like this". The copilot
+answers with `request_look {title, request, prompt, photo_id?}` and the chat gets one card
+(`visual_look_offer`). A look (`services/visual_looks.py`) is a group of ordinary `change_clip` asks, one
+for each shot, that share its id. What they have in common is a picture: the first finished preview is sent
+along when the others are drawn. Test of 1 January 2027 on three shots: with it they shared 69% of their
+colours, from the words alone 57%.
+
+- `GET /plan-items/{item_id}/visual-looks/{id}` answers the look with its asks. Like an ask's card, reading it
+  puts finished clips in the video.
+- `POST .../make {estimate_usd}` makes every shot. `POST .../place` puts them back in, `DELETE` takes them all
+  out in one step that Undo takes back.
+- Only for an app that names `visualLooks`, while previews are on.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| L1 | An app that cannot draw the card is offered a look, or its chat shows an unknown event | The operation is not offered and the event is hidden | `test_l1_*` |
+| L2 | The shots do not match | The others are drawn with the first finished preview as a second picture, and wait for it. When the model refuses the first, the next one leads | `test_l2_*` |
+| L3 | A photo of another video or creator is used, or its content comes into the shots | Only photos of this video are offered and accepted. It goes to the first picture only, with words that ask for its palette, light and texture | `test_l3_*` |
+| L4 | Two taps, two phones or a message that comes twice buy twice | One clip for each shot | `test_l4_*` |
+| L5 | She taps before the previews are there | They are drawn first. A shot without one after about 3 minutes is made from the words | `test_l5_*` |
+| L6 | One shot fails or changed meanwhile, and the whole look stops | The others go on. The answer says how many are in, and another tap makes only the missing ones | `test_l6_*` |
+| L7 | A message is lost and the card waits for ever | Reading sends it again after 4 minutes, twice at most, then the shot counts as not made | `test_l7_*` |
+| L8 | Shots Kria cannot change (speed, tilt, her own picture over them) or more than 12 break the look, or are promised | They are left out, and the answer has both numbers | `test_l8_*` |
+| L9 | Taking the look out needs a tap for each shot, or takes out a picture she placed | One step for all of its clips, nothing else | `test_l9_*` |
+| L10 | The price grew since she saw the card | Nothing is bought | `test_l10_*` |
+| L11 | Another creator reads or makes it, or the chat's public state shows the words | Refused, and hidden | `test_l11_*` |
+| L12 | Something is drawn or bought without her yes to the notice | Refused before anything is ordered | `test_l12_*` |
+| L13 | Night becomes day (it did in the test) | The words for the model ask to keep each shot's time of day and weather | prompt, not tested |
+
 ### On the iPhone
 
 `Core/VisualAsk.swift` (routes, chat events, coordinator) and `Features/VisualAskCard.swift`. The
