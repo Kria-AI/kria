@@ -15,6 +15,29 @@ jobs:
       - run: nohup xcrun simctl list devices available -j > "$RUNNER_TEMP/devices" 2>&1 < /dev/null &
       - uses: actions/checkout@v4
       - run: |
+          set -euxo pipefail
+          date -u
           nohup env KRIA_IOS_TEST_MODE=boot bash scripts/ios/verify.sh > "$RUNNER_TEMP/boot" 2>&1 < /dev/null &
-          KRIA_IOS_TEST_MODE=isolated bash scripts/ios/verify.sh
+          dev=$(xcrun simctl list devices available -j | python3 -c 'import sys,json;print(next(d["udid"] for r,ds in reversed(list(json.load(sys.stdin)["devices"].items())) if "iOS" in r for d in ds if d["name"].startswith("iPhone")))')
+          date -u
+          d="$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer"
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          tmp=$(mktemp -d $RUNNER_TEMP/kria-logic.XXXXXX)
+          echo "$tmp"
+          testdir=$tmp/KriaTests.xctest
+          mkdir "$testdir"
+          names=(Core/PasteboardIntake Features/NativeSongAudition Features/IntakeWake Features/LiveBackgroundTuning Features/TeleprompterStopReason)
+          sources=(); tests=()
+          for name in "${names[@]}"; do sources+=("src/apps/ios/Kria/$name.swift"); tests+=("src/apps/ios/Tests/KriaTests/${name##*/}Tests.swift"); done
+          args=(-sdk "$sdk" -target "$(uname -m)-apple-ios18.0-simulator" -swift-version 6 -DDEV_AUTH -DDEBUG -Onone -parse-as-library -F "$d/Library/Frameworks" -I "$d/usr/lib" -L "$d/usr/lib" -module-cache-path "$tmp/ModuleCache")
+          xcrun swiftc "${args[@]}" -enable-testing -module-name Kria -emit-module -emit-module-path "$tmp/Kria.swiftmodule" -emit-object -whole-module-optimization "${sources[@]}" -o "$tmp/Kria.o"
+          xcrun swiftc "${args[@]}" -module-name KriaTests -I "$tmp" -Xlinker -bundle -framework XCTest "$tmp/Kria.o" "${tests[@]}" -o "$testdir/KriaTests"
+          python3 - "$testdir" <<'PY'
+          import plistlib,sys
+          with open(sys.argv[1]+"/Info.plist","wb") as f: plistlib.dump(dict(CFBundleIdentifier="local.kria.tests",CFBundleExecutable="KriaTests",CFBundleName="KriaTests",CFBundlePackageType="BNDL",CFBundleVersion="1",CFBundleShortVersionString="1.0"),f)
+          PY
+          date -u
+          xcrun simctl bootstatus "$dev" -b > "$tmp/boot.log" 2>&1
+          date -u
+          SIMCTL_CHILD_DYLD_FRAMEWORK_PATH="$d/Library/Frameworks:$d/Library/PrivateFrameworks" SIMCTL_CHILD_DYLD_LIBRARY_PATH="$d/usr/lib" xcrun simctl spawn "$dev" "$d/Library/Xcode/Agents/xctest" "$testdir"
       - run: python3 -m unittest discover -s scripts/ios/tests -p test_swift_helper_scope.py
