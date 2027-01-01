@@ -61329,6 +61329,246 @@
           }
         }
       }
+    },
+    "Clips added" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Clips hinzugefügt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Klipler eklendi"
+          }
+        }
+      }
+    },
+    "Making your clips…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Clips werden erstellt…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kliplerin oluşturuluyor…"
+          }
+        }
+      }
+    },
+    "%lld of %lld shots done." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$lld von %2$lld Einstellungen fertig."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%2$lld çekimden %1$lld tanesi hazır."
+          }
+        }
+      }
+    },
+    "All shots have this look. Your cuts, titles and music are the same." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alle Einstellungen haben diesen Look. Deine Schnitte, Titel und Musik sind gleich geblieben."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tüm çekimlerde bu görünüm var. Kesmelerin, başlıkların ve müziğin aynı."
+          }
+        }
+      }
+    },
+    "%lld of %lld shots have this look. Your cuts, titles and music are the same." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$lld von %2$lld Einstellungen haben diesen Look. Deine Schnitte, Titel und Musik sind gleich geblieben."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%2$lld çekimden %1$lld tanesinde bu görünüm var. Kesmelerin, başlıkların ve müziğin aynı."
+          }
+        }
+      }
+    },
+    "Your originals are back. These clips are still here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Originale sind zurück. Diese Clips bleiben hier."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Orijinallerin geri geldi. Bu klipler burada duruyor."
+          }
+        }
+      }
+    },
+    "All %lld shots. Your cuts, titles and music stay the same." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alle %lld Einstellungen. Deine Schnitte, Titel und Musik bleiben gleich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld çekimin tümü. Kesmelerin, başlıkların ve müziğin aynı kalır."
+          }
+        }
+      }
+    },
+    "%lld of %lld shots. Your cuts, titles and music stay the same." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$lld von %2$lld Einstellungen. Deine Schnitte, Titel und Musik bleiben gleich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%2$lld çekimden %1$lld tanesi. Kesmelerin, başlıkların ve müziğin aynı kalır."
+          }
+        }
+      }
+    },
+    "Couldn’t make these clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Clips konnten nicht erstellt werden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu klipler oluşturulamadı"
+          }
+        }
+      }
+    },
+    "Make the missing clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fehlende Clips erstellen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Eksik klipleri oluştur"
+          }
+        }
+      }
+    },
+    "Put originals back" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Originale zurückholen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Orijinalleri geri koy"
+          }
+        }
+      }
+    },
+    "Use these clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Clips verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu klipleri kullan"
+          }
+        }
+      }
+    },
+    "Make all %lld clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alle %lld Clips erstellen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld klibin tümünü oluştur"
+          }
+        }
+      }
+    },
+    "Your new clips above the originals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine neuen Clips über den Originalen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yeni kliplerin, orijinallerin üstünde"
+          }
+        }
+      }
+    },
+    "Previews above the originals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vorschauen über den Originalen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Önizlemeler, orijinallerin üstünde"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

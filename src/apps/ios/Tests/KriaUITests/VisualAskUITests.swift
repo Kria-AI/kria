@@ -137,6 +137,51 @@ final class VisualAskUITests: XCTestCase {
         wait(for: element(app, "visual-ask-state"), "label CONTAINS %@", "Added")
     }
 
+    /// One tap for every shot, a shot that failed made by a second tap, and one tap for all of her originals.
+    func testK1K4K6OneLookForTheWholeVideo() {
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK": "0", "KRIA_CHAT_VISUAL_LOOK": "1"], first: "visual-look-make")
+        XCTAssertEqual(make.label, "Make all 5 clips")
+        XCTAssertEqual(element(app, "visual-look-title").label, "Late summer film")
+        XCTAssertFalse(element(app, "visual-look-card").staticTexts.containing(NSPredicate(format: "label CONTAINS '$'")).firstMatch.exists, "no price on the screen")
+        let state = element(app, "visual-look-state")
+        XCTAssertEqual(state.label, "All 5 shots. Your cuts, titles and music stay the same.")
+        // The offline previews are there at the second read.
+        sleep(5)
+        shot(app, "visual-look-offer")
+        make.doubleTap()
+        wait(for: state, "label CONTAINS %@", "of 5 shots done")
+        shot(app, "visual-look-making")
+        wait(for: state, "label CONTAINS %@", "4 of 5 shots have this look")
+        XCTAssertEqual(make.label, "Make the missing clips")
+        reveal(make, in: app)
+        shot(app, "visual-look-one-missing")
+        make.tap()
+        wait(for: state, "label CONTAINS %@", "All shots have this look")
+        XCTAssertFalse(make.exists)
+        let remove = app.buttons["visual-look-remove"]
+        reveal(remove, in: app)
+        shot(app, "visual-look-added")
+        remove.tap()
+        wait(for: state, "label CONTAINS %@", "Your originals are back")
+        shot(app, "visual-look-originals-back")
+        app.buttons["visual-look-place"].tap()
+        wait(for: state, "label CONTAINS %@", "All shots have this look")
+    }
+
+    func testK7TheLargestGermanTextKeepsTheLookOnTheScreen() {
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK": "0", "KRIA_CHAT_VISUAL_LOOK": "1", "KRIA_CHAT_VISUAL_LOOK_TITLE": "Filmlook aus dem Spätsommer"],
+                                   language: "de", largestText: true, first: "visual-look-make")
+        XCTAssertTrue(app.frame.contains(make.frame), "the button is not cut off")
+        sleep(5)
+        shot(app, "visual-look-offer-de-largest")
+        make.tap()
+        let remove = app.buttons["visual-look-remove"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 30))
+        reveal(remove, in: app)
+        XCTAssertTrue(app.frame.contains(remove.frame), "\(remove) is not cut off")
+        shot(app, "visual-look-added-de-largest")
+    }
+
     func testP10TheLargestGermanTextKeepsEveryActionOnTheCard() {
         let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK_REQUEST": "Lass es in dieser Aufnahme schneien und mach das Licht der Straßenlaternen wärmer",
                                     "KRIA_CHAT_VISUAL_IDEAS": "none"],

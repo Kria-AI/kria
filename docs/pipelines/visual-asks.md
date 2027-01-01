@@ -241,3 +241,16 @@ A picture is ordered when its idea is on the screen.
 | X5 | "Make clip" waits for the picture, or a picture that does not open leaves a hole | The button always works; her own shot stays behind it | `testP2P7*` |
 | X6 | Dragging the handle opens the project list, or VoiceOver cannot compare | The drag stays on the picture, and it can be adjusted by swipe | `testP3*` (screen test) |
 | X7 | German at the largest text covers the picture | The words on it stop growing | `testP10*` (screen test) |
+
+One look (`Core/VisualLook.swift`, `Features/VisualLookCard.swift`) is one card with up to three shots: the change above the
+shot as it is. The app that draws it names `visualLooks`.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| K1 | Two taps, a lost answer or another price buys twice, or for more than she saw | One order for the price the app read; after no answer it reads and never buys by itself | `testK1*` |
+| K2 | Without a connection the card waits for ever | As for one ask: about a minute of silence, then "Check again" | `testK2*` |
+| K3 | Clips go in one by one and the editor shows the old video | The editor reads the video each time their number changes | `testK1*`, `testK3*` |
+| K4 | One shot fails | The card says how many shots have the look, and one tap makes the missing ones | `testK1K4K6*` (screen test) |
+| K5 | Something is bought without her yes, or unsaved edits are lost | Her yes and a Save come first; "Not now" is no error | `testK5*` |
+| K6 | An unknown state or a broken event sells something or leaves a hole | Nothing is for sale, no card is drawn | `testK6*` |
+| K7 | German at the largest text pushes the buttons off the card | Every button can be reached; the words on the pictures stop growing | `testK7*` (screen test) |
