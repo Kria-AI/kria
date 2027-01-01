@@ -704,6 +704,7 @@
     "I made it {possible:g} seconds instead of {wanted:g}.": "Ich habe es {possible:g} Sekunden lang gemacht statt {wanted:g}.",
     "I made that change in the editor. Part of your request needs a fresh edit, not an in-place tweak: tell me to redo it and I'll re-plan around your full request.": "Ich habe diese Änderung im Editor gemacht. Ein Teil deiner Anfrage braucht einen neuen Edit statt einer direkten Anpassung: Sag mir, dass ich es neu machen soll, dann plane ich alles passend zu deiner ganzen Anfrage neu.",
     "I marked the {label} on a frame.": "Ich habe {label} auf einem Bild markiert.",
+    "I matched your clips to {start}–{end} of your song.": "Ich habe deine Clips dem Teil {start}–{end} deines Songs zugeordnet.",
     "I matched {by_lyrics} take by your singing.": "Ich habe {by_lyrics} Take anhand deines Gesangs zugeordnet.",
     "I matched {by_lyrics} takes by your singing.": "Ich habe {by_lyrics} Takes anhand deines Gesangs zugeordnet.",
     "I matched {clip} to your sentences by their words, the meaning check was unavailable": "Ich habe {clip} über die Wörter deinen Sätzen zugeordnet, die Prüfung nach Sinn war nicht verfügbar",

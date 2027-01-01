@@ -128,11 +128,14 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # one paragraph reproduces all four previous digests (0b589351… / e3c34289… /
 # 7c9f2a13… / 4cb9d146…). Neither lane gate changed. Main after #2974 did not
 # change these prompts.
+# KRI-1971: Talking manifests are taught the typed `voice_kept` fact (`VOICE_KEPT_BRIEF_SENTENCE`).
+# With VOICE_KEPT_ASK_ENABLED=false all four prompts keep the previous digests (79213c55… /
+# 74248e22… / dbe35d11… / 521b0a6b…).
 MAIN_PROMPT_SHA = {
-    "neither": "79213c5554b234acfc1090422ca66fab095550ac20ebfb260834b190b2bcc95a",
-    (True, True): "74248e22e2eb2dd73e67f43484c1a2b9ab726a5499a2beb509b96798ecdb5164",
-    (True, False): "dbe35d11f3c100301f3786f3d4e92ad32e13f16a50da0e6daf14493f346c52ef",
-    (False, True): "521b0a6bb70e7b87641b84d9219e2c6d1427a978635b21a2a9cdc26e3ca427fe",
+    "neither": "4d01d9efc1115e5451741988b02435c63327edc017594b5151dc008e4257fa7a",
+    (True, True): "4e5ac676a5a708bca4a6d68dbe11e41d3a92a7423de89c7c93a19f0f63dd7de5",
+    (True, False): "2646acabcc026bbb029c1d9389f5687e3712e4675b349c9f2e3965fd58e93e38",
+    (False, True): "02d2e671f4eadefb5785dddd31aa895d72df9cd25ed3b78e32ed85b413b67149",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

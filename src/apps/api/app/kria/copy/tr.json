@@ -799,6 +799,7 @@
     "I made it {possible:g} seconds instead of {wanted:g}.": "{wanted:g} saniye yerine {possible:g} saniyelik yaptım.",
     "I made that change in the editor. Part of your request needs a fresh edit, not an in-place tweak: tell me to redo it and I'll re-plan around your full request.": "Bu değişikliği editörde yaptım. İsteğinin bir kısmı yerinde bir ayar değil, yeni bir düzenleme gerektiriyor: baştan yapmamı söylersen tüm isteğine göre planı yeniden kurarım.",
     "I marked the {label} on a frame.": "{label} bir karede işaretledim.",
+    "I matched your clips to {start}–{end} of your song.": "Kliplerini şarkının {start}–{end} arasıyla eşleştirdim.",
     "I matched {by_lyrics} take by your singing.": "{by_lyrics} çekimi söylediğin sözlere göre eşleştirdim.",
     "I matched {by_lyrics} takes by your singing.": "{by_lyrics} çekimi söylediğin sözlere göre eşleştirdim.",
     "I matched {clip} to your sentences by their words, the meaning check was unavailable": "{clip} klibini cümlelerinle kelimelerinden eşledim, anlam kontrolü çalışmadı",

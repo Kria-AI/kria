@@ -26,7 +26,7 @@ from pydantic import (
     model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
-from pydantic_core import PydanticKnownError
+from pydantic_core import PydanticKnownError, ValidationError
 
 from app.agents._schemas.edit_format import EditFormat, RenderProgram
 from app.agents._schemas.reaction_beats import (
@@ -326,6 +326,15 @@ AudioStrategy = Literal["licensed_music", "original_audio", "voiceover", "user_s
 # music bed; "lipsync" = the song is the master clock and takes are placed by
 # song time.
 SongSyncMode = Literal["background", "lipsync"]
+
+
+class SongPart(BaseModel):
+    """KRI-1979: the stretch of the uploaded song the creator chose in chat, in seconds."""
+
+    start_s: float = Field(ge=0, allow_inf_nan=False)
+    end_s: float = Field(ge=0, allow_inf_nan=False)
+
+
 # KRI-479: how a creator-named camera-audio source is used under a montage.
 # "continuous" = ONE clip's voice plays straight through the whole edit while the
 # other clips are the (silent) picture; "excerpts" = chosen lines from the
@@ -638,6 +647,9 @@ class CreativeStrategy(_CreatorModel):
     # (per-take song placement) and is cleared wherever a model-authored
     # strategy enters (`MainCreatorAgent.parse`).
     song_sync: SkipJsonSchema[SongSyncMode | None] = Field(default=None)
+    # KRI-1979: MODEL-authored like `song_sync`. Read once by the planner's song gate, which
+    # checks it against the creator's own clock times, then cleared: never stored or rendered.
+    song_part: SkipJsonSchema[SongPart | None] = Field(default=None)
     resolved_song_takes: SkipJsonSchema[list[dict[str, Any]] | None] = Field(
         default=None, max_length=MAX_CREATOR_MEDIA_REFS
     )
@@ -713,6 +725,15 @@ class CreativeStrategy(_CreatorModel):
             return "background"
         return None
 
+    @field_validator("song_part", mode="before")
+    @classmethod
+    def _coerce_song_part(cls, value: object) -> object:
+        """A malformed part reads as unset (KRI-129: repair, never reject)."""
+        try:
+            return None if value is None else SongPart.model_validate(value)
+        except ValidationError:
+            return None
+
     @model_validator(mode="before")
     @classmethod
     def _read_legacy_labels(cls, value: Any) -> Any:
@@ -751,6 +772,7 @@ class CreativeStrategy(_CreatorModel):
             "background_media",
             "timed_cards",
             "song_sync",
+            "song_part",
             "resolved_song_takes",
             "song_captions",
             "voice_mode",

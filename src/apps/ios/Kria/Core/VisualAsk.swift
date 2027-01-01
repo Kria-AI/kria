@@ -29,8 +29,9 @@ struct VisualAsk: Decodable, Equatable, Sendable, Identifiable {
     var shot: Int? = nil
     /// What will be seen, for an idea of Kria's.
     var line: String? = nil
-    /// Links that work for an hour: the shot as the video shows it, the finished clip and its first picture.
+    /// Links that work for an hour: the shot as the video shows it, the change drawn on it, the finished clip and its first picture.
     var stillURL: String? = nil
+    var previewURL: String? = nil
     var clipURL: String? = nil
     var posterURL: String? = nil
     /// Where in the finished clip the change starts.
@@ -38,7 +39,7 @@ struct VisualAsk: Decodable, Equatable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id = "ask_id", kind, request, state, start = "start_s", length = "covers_s", estimateUSD = "estimate_usd", code, message
-        case slotID = "slot_id", shot, line, stillURL = "still_url", clipURL = "clip_url", posterURL = "poster_url", trim = "trim_s"
+        case slotID = "slot_id", shot, line, stillURL = "still_url", previewURL = "preview_url", clipURL = "clip_url", posterURL = "poster_url", trim = "trim_s"
     }
 
     var changesHerClip: Bool { kind == "change_clip" }
@@ -78,7 +79,8 @@ struct VisualOffer: Equatable, Sendable, Identifiable {
 protocol VisualAskClient: Sendable {
     func visualAsk(itemID: String, askID: String) async throws -> VisualAsk
     /// Buys the clip for `estimateUSD`. The server makes one clip however often it is sent, until that one fails.
-    func makeVisualAsk(itemID: String, askID: String, estimateUSD: String) async throws -> VisualAsk
+    /// `withPreview`: the clip follows the picture she saw.
+    func makeVisualAsk(itemID: String, askID: String, estimateUSD: String, withPreview: Bool) async throws -> VisualAsk
     /// Also over a newer version: she tapped this one.
     func placeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk
     func removeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk
@@ -88,7 +90,7 @@ protocol VisualAskClient: Sendable {
 
 extension KriaAPIClient {
     func visualAsk(itemID: String, askID: String) async throws -> VisualAsk { throw APIError.unsupported }
-    func makeVisualAsk(itemID: String, askID: String, estimateUSD: String) async throws -> VisualAsk { throw APIError.unsupported }
+    func makeVisualAsk(itemID: String, askID: String, estimateUSD: String, withPreview: Bool) async throws -> VisualAsk { throw APIError.unsupported }
     func placeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { throw APIError.unsupported }
     func removeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { throw APIError.unsupported }
     func visualAsks(itemID: String) async throws -> [VisualAsk] { throw APIError.unsupported }
@@ -96,8 +98,11 @@ extension KriaAPIClient {
 
 extension KriaAPI {
     func visualAsk(itemID: String, askID: String) async throws -> VisualAsk { try await sendVisualAsk(itemID, askID, "GET") }
-    func makeVisualAsk(itemID: String, askID: String, estimateUSD: String) async throws -> VisualAsk {
-        try await sendVisualAsk(itemID, askID + "/make", "POST", ["estimate_usd": .string(estimateUSD)])
+    func makeVisualAsk(itemID: String, askID: String, estimateUSD: String, withPreview: Bool) async throws -> VisualAsk {
+        var body: [String: JSONValue] = ["estimate_usd": .string(estimateUSD)]
+        // A server without previews refuses the key.
+        if withPreview { body["with_preview"] = .bool(true) }
+        return try await sendVisualAsk(itemID, askID + "/make", "POST", body)
     }
     func placeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { try await sendVisualAsk(itemID, askID + "/place", "POST", ["replace": .bool(true)]) }
     func removeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { try await sendVisualAsk(itemID, askID, "DELETE") }
@@ -136,6 +141,9 @@ extension KriaAPI {
     @Published private var unchecked: Set<String> = []
     /// Oldest first.
     @Published private var order: [String] = []
+
+    /// The pictures shown before a clip is made. The ideas use them too.
+    let previews = VisualPreviews()
 
     private var edit: Edit?
     private var shown: Set<String> = []
@@ -221,6 +229,8 @@ extension KriaAPI {
     /// Buys the clip for the price on her button.
     func make(_ id: String) {
         guard let ask = asks[id], ask.canBeMade, let estimate = ask.estimateUSD else { return }
+        // What was on the screen when she tapped, not what arrives later.
+        let withPreview = previews.isSeen(id)
         run(id, .making) { [weak self] edit in
             switch await edit.consent() {
             case .granted: break
@@ -230,7 +240,7 @@ extension KriaAPI {
             }
             guard await edit.settle() else { throw CutawayProblem.unreachable }
             try Task.checkCancellation()
-            let next = try await edit.client.makeVisualAsk(itemID: edit.itemID, askID: id, estimateUSD: estimate)
+            let next = try await edit.client.makeVisualAsk(itemID: edit.itemID, askID: id, estimateUSD: estimate, withPreview: withPreview)
             await self?.take(next, edit)
         }
     }

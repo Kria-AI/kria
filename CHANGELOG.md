@@ -2,6 +2,51 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.33.0] - 2026-12-31
+
+### Changed
+- ci(ios): build independent XCTest suites on the simulator against verified main inputs (#3018) <!-- release-pr: 3018 -->
+
+## [0.93.32.0] - 2026-12-31
+
+### Changed
+- feat(visuals): a preview picture before a clip is made (KRI-1830) (#3004) <!-- release-pr: 3004 -->
+
+## [0.93.31.0] - 2026-12-31
+
+### Fixed
+- fix(kria): the part of the song typed in the chat is used, not asked for (KRI-1979) (#3017) <!-- release-pr: 3017 -->
+
+## [0.93.30.0] - 2026-12-31
+
+### Changed
+- ci: size API jobs by impacted tests and recorded durations (#3011) <!-- release-pr: 3011 -->
+
+## [0.93.29.0] - 2026-12-31
+
+### Fixed
+- fix(kria): "zoom in on each line that starts with ..." is not a trim (KRI-1970) (#3016) <!-- release-pr: 3016 -->
+
+## [0.93.28.0] - 2026-12-31
+
+### Fixed
+- fix(kria): "Keep my voice" on a Talking video is judged by the sound it plays (KRI-1971) (#3015) <!-- release-pr: 3015 -->
+
+## [0.93.27.0] - 2026-12-31
+
+### Fixed
+- fix(kria): a Talking video made from every clip is never "can't do this" (KRI-1969) (#3008) <!-- release-pr: 3008 -->
+
+## [0.93.26.0] - 2026-12-31
+
+### Changed
+- feat(ios): Select a whole Photos album for upload (KRI-1981) (#3003) <!-- release-pr: 3003 -->
+
+## [0.93.25.0] - 2026-12-31
+
+### Changed
+- ci: flag it when PR checks are slower than 20 minutes (#3010) <!-- release-pr: 3010 -->
+
 ## [0.93.24.0] - 2026-12-31
 
 ### Changed

@@ -836,6 +836,9 @@ class Settings(BaseSettings):
     # once more, which fal charges again (`services/visual_checks.py`). Off = shown as fal made it.
     # The look is paid from AI_OPENAI_TRANSITION_IDEAS_BUDGET_USD; at 0 nobody looks.
     visual_checks_enabled: bool = True
+    # A picture of the change before its clip is made (`services/visual_previews.py`), about two
+    # cents each from the same budget. Off = the card shows the creator's own shot.
+    visual_previews_enabled: bool = True
     # KRI-1817: a generated moment is saved as a group of separately editable layers
     # (`services/effect_groups.py`, docs/pipelines/video-groups.md). Per-account JSON list of ids,
     # ["*"] admits every account. Off = no group is made or changed; groups already in an edit stay
@@ -1669,6 +1672,10 @@ class Settings(BaseSettings):
     # `fly secrets set SONG_FILMING_RANGE_ENABLED=false` + restart (api + worker): the capability
     # drops, the setter 404s and any stored range is ignored (the whole song is matched, as before).
     song_filming_range_enabled: bool = True
+    # KRI-1979: "time stamp is from 1:19 to 1:30" typed in the chat answers "which part of the song
+    # did you film?" before it is asked, when the clips really fit there. Rollback:
+    # SONG_RANGE_FROM_MESSAGE_ENABLED=false + restart (api + worker): the card is shown again.
+    song_range_from_message_enabled: bool = True
     # KRI-569: "add captions" on a creator-song montage shows the song's lyrics as the
     # standard caption lane (same style/font/text controls as narration captions); without
     # a song the chat asks for it instead of failing the render. Kill switch:
@@ -1941,11 +1948,25 @@ class Settings(BaseSettings):
     # Default TRUE. False: the ask is read exactly as before. Rollback: `fly secrets set
     # VOICE_ONLY_ASK_ENABLED=false --app nova-video` + restart (api + worker).
     voice_only_ask_enabled: bool = True
+    # KRI-1971: "Keep my voice" (the typed `voice_kept` fact, taught to the Main Creator on a
+    # Talking edit) and "keep the original sound" (`source_unchanged`) are judged on a phone
+    # Talking edit by whether the take really plays with its sound
+    # (`brief_checks._check_take_sound`). Before, no checker owned them there, so the creator read
+    # "A Talking video can't do this" about a video that holds their voice. Default TRUE. False:
+    # byte-identical (prompt included). Rollback: `fly secrets set VOICE_KEPT_ASK_ENABLED=false
+    # --app nova-video` + restart (api + worker).
+    voice_kept_ask_enabled: bool = True
+    # KRI-1970: "zoom in on each line that starts with “X”" names a spoken line, not where the
+    # video starts. On a Talking edit it is said plainly ("can't") and the rest is made. False:
+    # it is read as a start line again. Rollback: SPOKEN_LINE_EFFECTS_ENABLED=false + restart.
+    spoken_line_effects_enabled: bool = True
     # KRI-1488: a `select` row with no typed fact and no quoted words ("Use my talking video."
     # filed on its own, Çiğdem S1 2026-11-15) is met when the edit is made from the ONE video the
     # creator attached (`brief_checks._check_single_take_pointer`). Before, a phone Talking draft
     # answered "A Talking video can't do this", held the draft and listed the row as left out.
-    # Several videos or a quoted word keep today's verdict. Default TRUE. False: byte-identical.
+    # Several videos or a quoted word keep today's verdict. KRI-1969: also a row that asks for every
+    # clip (`{"all": true}`) on a Talking edit, judged by the clips the finished video plays
+    # (`_talking_every_clip`). Default TRUE. False: byte-identical.
     # Rollback: `fly secrets set SINGLE_TAKE_POINTER_ASK_ENABLED=false --app nova-video` + restart
     # (api + worker).
     single_take_pointer_ask_enabled: bool = True

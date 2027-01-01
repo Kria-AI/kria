@@ -261,11 +261,8 @@ jobs:
     timeout-minutes: 80
     strategy:
       # Every shard must finish so the stable test-api gate aggregates failures.
-      # Keep this list equal to SHARD_COUNT in scripts/ci/api-tests.py
-      # (test_api_tests.py fails otherwise).
       fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+      matrix: ${{ fromJSON(needs.changes.outputs.api_matrix) }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -338,6 +335,8 @@ jobs:
           python -m alembic upgrade head
       - name: Run API test shard with timing reports
         env:
+          NOVA_API_FOCUSED: ${{ matrix.focused }}
+          NOVA_API_FILES: ${{ matrix.files }}
           NOVA_REQUIRE_POSTGRES_TESTS: "1"
           # One database per xdist worker (tests/_worker_database.py). Set the repository
           # variable CI_API_DB_PER_WORKER to "on" to use it; anything else is the shared one.
@@ -814,6 +813,8 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false' && '0' || '1' }}
       - name: Prepare native result directories
         run: mkdir -p test-results/kri-559 test-results/ios
       - name: Set up Xcode
@@ -826,11 +827,27 @@ jobs:
         run: |
           nohup env KRIA_IOS_TEST_MODE=boot bash scripts/ios/verify.sh \
             > test-results/ios/early-boot.log 2>&1 &
+      - name: Verify unchanged app coverage before selecting standalone XCTest
+        id: isolated
+        if: >-
+          github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
+          matrix.leg == 'unit' && needs.changes.outputs.ios == 'true' &&
+          needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey == 'false' &&
+          vars.CI_MAC_SELECTION != 'full' && vars.CI_IOS_UNITS != 'full'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/ios/focused_units.py plan
+      - name: Compile isolated Swift sources and run their XCTest suites on iPhone
+        if: steps.isolated.outputs.run == 'true'
+        env:
+          KRIA_IOS_TEST_MODE: isolated
+        run: bash scripts/ios/verify.sh
       - name: Install XcodeGen
-        if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'
+        if: steps.isolated.outputs.run != 'true' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true')
         run: brew install xcodegen
       - name: Identify Xcode cache
-        if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'
+        if: steps.isolated.outputs.run != 'true' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true')
         id: xcode-cache
         run: |
           echo "image=${ImageVersion:?Hosted runner image version is required for SDK caches}" >> "$GITHUB_OUTPUT"
@@ -840,14 +857,14 @@ jobs:
       # runners ("couldn't finish within 120 seconds", KRI-1379). The index lookup is
       # instant and names the same files (project.yml, Package.resolved, Package.swift).
       - name: Hash Xcode cache inputs
-        if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'
+        if: steps.isolated.outputs.run != 'true' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true')
         id: xcode-inputs
         run: |
           git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
           test -s "$RUNNER_TEMP/xcode-inputs" || { echo "No Xcode cache inputs found" >&2; exit 1; }
           echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - name: Restore Xcode build data
-        if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'
+        if: steps.isolated.outputs.run != 'true' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true')
         id: build-cache
         uses: actions/cache/restore@v4
         with:
@@ -862,7 +879,7 @@ jobs:
           restore-keys: |
             ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
       - name: Build iPhone app and run selected unit tests
-        if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'
+        if: steps.isolated.outputs.run != 'true' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true')
         env:
           KRIA_IOS_TEST_MODE: ${{ github.event_name == 'pull_request' && needs.changes.outputs.ios == 'true' && needs.changes.outputs.ios_ui == 'false' && needs.changes.outputs.journey_needs_native == 'false' && 'unit' || 'prepare-ui' }}
           # Only the unit leg executes the unit suite; the other legs compile
@@ -878,7 +895,7 @@ jobs:
           KRIA_RESTORE_INPUT_TIMES: '1'
         run: bash scripts/ios/verify.sh
       - name: Every compiled screen string is in the String Catalog
-        if: matrix.leg == 'unit' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true')
+        if: steps.isolated.outputs.run != 'true' && (matrix.leg == 'unit' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.journey_needs_native == 'true'))
         run: python3 scripts/ios/localization.py built src/apps/ios/.derived-data
       # PR runs restore main's Xcode cache but never save their own. A PR
       # cache (~0.9 GB per push) is only usable by later pushes to the same PR,

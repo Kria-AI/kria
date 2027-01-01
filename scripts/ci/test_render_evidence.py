@@ -211,6 +211,18 @@ class SlowProofSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse({moment, language, align} & runs(path))
 
+    def test_u4_code_the_caption_and_moment_proofs_reach_unnamed_runs_them(self):
+        # #3007's triggers: these proofs read these inputs without naming the path or type.
+        for path in (
+            "src/apps/ios/Kria/Core/SavedMoment.swift",
+            "src/apps/ios/Kria/Features/MomentPanel.swift",
+            "src/apps/ios/Tests/KriaTests/InkBounds.swift",
+            "tests/fixtures/caption-glyph-parity/script_fallback_faces.json",
+            "src/apps/api/assets/fonts/font-registry.json",
+        ):
+            self.assertTrue((ROOT / path).is_file(), path)
+            self.assertEqual(render_evidence.selection([path])[0], "all", path)
+
     def test_a_string_catalog_runs_only_proofs_that_read_localized_strings(self):
         with SyntheticTree() as tree:
             self.assertEqual(tree.runs("src/apps/ios/Kria/Resources/Localizable.xcstrings"), {self.PROOF})
