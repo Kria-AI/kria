@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.35.0] - 2027-01-01
+
+### Changed
+- fix(ci): fail closed on unverified iPhone baseline inputs (KRI-1534) (#3021) <!-- release-pr: 3021 -->
+
 ## [0.93.34.0] - 2027-01-01
 
 ### Changed
