@@ -1,0 +1,113 @@
+{
+  "agent": "nova.edit.copilot",
+  "prompt_version": "2027-01-01-v160",
+  "input": {
+    "utterance": "How many clips are in this video?",
+    "prior_turns": [],
+    "variant_snapshot": {
+      "allowed_op_families": [
+        "text",
+        "clip",
+        "style"
+      ],
+      "editor_ops_version": 2,
+      "slots": [
+        {
+          "media_id": "m1",
+          "media_kind": "video",
+          "output_start_s": 0.0,
+          "output_end_s": 3.0,
+          "duration_s": 3.0,
+          "in_s": 0,
+          "source_duration_s": 12
+        },
+        {
+          "media_id": "m2",
+          "media_kind": "video",
+          "output_start_s": 3.0,
+          "output_end_s": 6.0,
+          "duration_s": 3.0,
+          "in_s": 0,
+          "source_duration_s": 12
+        },
+        {
+          "media_id": "m3",
+          "media_kind": "video",
+          "output_start_s": 6.0,
+          "output_end_s": 9.0,
+          "duration_s": 3.0,
+          "in_s": 0,
+          "source_duration_s": 12
+        },
+        {
+          "media_id": "m4",
+          "media_kind": "video",
+          "output_start_s": 9.0,
+          "output_end_s": 12.0,
+          "duration_s": 3.0,
+          "in_s": 0,
+          "source_duration_s": 12
+        },
+        {
+          "media_id": "m5",
+          "media_kind": "video",
+          "output_start_s": 12.0,
+          "output_end_s": 15.0,
+          "duration_s": 3.0,
+          "in_s": 0,
+          "source_duration_s": 12
+        },
+        {
+          "media_id": "m6",
+          "media_kind": "video",
+          "output_start_s": 15.0,
+          "output_end_s": 18.0,
+          "duration_s": 3.0,
+          "in_s": 0,
+          "source_duration_s": 12
+        },
+        {
+          "media_id": "m7",
+          "media_kind": "video",
+          "output_start_s": 18.0,
+          "output_end_s": 21.0,
+          "duration_s": 3.0,
+          "in_s": 0,
+          "source_duration_s": 12
+        }
+      ],
+      "text_bars": [
+        {
+          "text": "ollantaytambo",
+          "start_s": 0,
+          "end_s": 3,
+          "size_px": 64
+        }
+      ],
+      "total_duration_s": 21,
+      "max_duration_s": 120
+    }
+  },
+  "raw_text": "{\"intent\": \"describe\", \"ops\": [], \"confidence\": 1.0, \"reply\": \"There are 7 clips in this video.\", \"suggestions\": [], \"needs_clarification\": false, \"clarification_context\": null, \"pending_actions\": [], \"unmet_requests\": [], \"claimed_ops\": []}",
+  "output": {
+    "intent": "describe",
+    "ops": [],
+    "confidence": 1.0,
+    "reply": "There are 7 clips in this video.",
+    "suggestions": [],
+    "needs_clarification": false
+  },
+  "meta": {
+    "source": "KRI-1972 variant; the draft is made up",
+    "case": "a question about the video is answered, not asked back",
+    "capability_contract": {
+      "intent": "describe",
+      "needs_clarification": false,
+      "reply_contains": [
+        "7"
+      ]
+    },
+    "recorded": "live run 1 of 3 on 2027-01-01, gemini-3.1-pro-preview; whitespace compacted"
+  },
+  "prompt_sha": "7737687c21a21355"
+}
