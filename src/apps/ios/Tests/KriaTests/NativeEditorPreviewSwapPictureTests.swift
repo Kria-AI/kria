@@ -3,6 +3,7 @@ import Combine
 import SwiftUI
 import XCTest
 import KriaMediaEngine
+import os
 @testable import Kria
 
 /// KRI-1927. On an iPhone 14 (TestFlight 2273) the editor's canvas went black for 0.2 s every time an edit rebuilt the preview:
@@ -806,7 +807,8 @@ import KriaMediaEngine
 
     /// The rebuild starts before the seek of the Play tap has landed.
     func testPlayWhileAnHDRClipIsConvertedKeepsThePictureUntilTheVideoPlaysFromIt() async throws {
-        let (canvas, copy, old) = try await saveAnHDRClipNotConvertedYet()
+        // At a twelfth of the time it takes this test longer than a 2 s clip plays, and then it has rightly stopped at its end.
+        let (canvas, copy, old) = try await saveAnHDRClipNotConvertedYet(length: 8)
         defer { canvas.close() }
         let session = canvas.session
         let compositor = try LateCompositor(besides: old), seeks = try SlowSeeks(by: .milliseconds(300))
@@ -1784,6 +1786,102 @@ import KriaMediaEngine
         XCTAssertNotEqual(player.rate, 0, "setup: it does play")
     }
 
+    /// KRI-1989: the video stands at a later second, yellow and high, and the creator has gone back to an earlier one, green
+    /// and low. The player says the tapped second as soon as it is sent there, long before it shows it.
+    func testPlayAfterGoingBackNeverShowsWhereTheVideoStood() async throws {
+        for (second, later) in [(1, 8), (5.6, 6.05)] {
+            let (canvas, _) = try await openCanvasGoingBack(to: second, from: later)
+            defer { canvas.close() }
+            let session = canvas.session
+            let compositor = try LateCompositor()
+            defer { compositor.end() }
+
+            session.togglePlayback()
+            var seen = await canvas.pictures(for: .milliseconds(1200)) { compositor.held > 0 }
+            XCTAssertGreaterThan(compositor.held, 0, "setup: its frame is late")
+            XCTAssertEqual(seen, [.red], "back to \(second): the picture stays until the video has drawn its second")
+            compositor.draws(after: .milliseconds(0))
+            seen = await canvas.pictures(for: .milliseconds(150)) { canvas.picture() != .red || session.previewStalled }
+            XCTAssertFalse(session.previewStalled, "back to \(second)")
+            XCTAssertTrue(session.isPlaying)
+            // From 5.6 it is soon at the yellow part by itself.
+            if second == 1 { XCTAssertEqual(seen, [.red, .green]) } else { XCTAssertNotEqual(seen.last, .red) }
+        }
+    }
+
+    /// The player already plays from the later second when its seek gets through.
+    func testPlayAfterGoingBackIsNotHeardFromWhereTheVideoStood() async throws {
+        let (canvas, ears) = try await openCanvasGoingBack(to: 1, from: 8)
+        defer { canvas.close() }
+        let session = canvas.session
+        let seeks = try SlowSeeks(by: .milliseconds(0))
+        defer { seeks.end() }
+
+        seeks.holds = true
+        session.togglePlayback()
+        let wrong = await until { ears.played.contains(.high) }
+        XCTAssertTrue(wrong, "setup: it plays from where it stood")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(ears.heard, [])
+        seeks.release()
+        let seen = await canvas.pictures(for: .milliseconds(300)) { ears.heard.contains(.low) && canvas.picture() == .green }
+        XCTAssertEqual(ears.heard, [.low], "\(ears.heardFrom ?? -1)")
+        XCTAssertEqual(seen, [.red, .green])
+        XCTAssertEqual(try XCTUnwrap(ears.unmutedAt), 1, accuracy: 0.15, "its first sound is not cut")
+    }
+
+    /// AVPlayer can leave the seek's completion out: what is drawn has to do.
+    func testPlayAfterGoingBackUncoversTheVideoWithoutASeekReport() async throws {
+        let (canvas, _) = try await openCanvasGoingBack(to: 1, from: 8)
+        defer { canvas.close() }
+        let session = canvas.session
+        let seeks = try SlowSeeks(by: .milliseconds(0), reports: false)
+        defer { seeks.end() }
+
+        session.togglePlayback()
+        let seen = await canvas.pictures(for: .milliseconds(150)) { canvas.picture() != .red || session.previewStalled }
+        XCTAssertFalse(session.previewStalled)
+        XCTAssertEqual(seen, [.red, .green])
+        XCTAssertTrue(session.isPlaying)
+    }
+
+    /// The server's video has no compositor to say what it has drawn: only its clock, and that says the tapped second at once.
+    func testPlayAfterGoingBackInAFinishedVideoIsNotHeardFromWhereItStood() async throws {
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
+                                          operations: LocalEditorOperations(), initialPlaybackURL: try await Self.takeWithSound(yellowFrom: 6))
+        let canvas = Canvas(session: session)
+        defer { canvas.close() }
+        let player = try XCTUnwrap(session.player)
+        let ready = await until { session.canDisplayCurrentPlayer && player.currentItem?.status == .readyToPlay && session.playbackDuration > 9 }
+        XCTAssertTrue(ready, "setup")
+        await player.seek(to: CMTime(seconds: 8, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        let ears = Ears(session), seeks = try SlowSeeks(by: .milliseconds(0))
+        defer { seeks.end() }
+        seeks.finished = player
+
+        seeks.holds = true
+        session.seek(to: 1)
+        session.togglePlayback()
+        let wrong = await until { ears.played.contains(.high) }
+        XCTAssertTrue(wrong, "setup: it plays from where it stood")
+        try await Task.sleep(for: .milliseconds(200))
+        seeks.release()
+        let heard = await until { ears.heard.contains(.low) }
+        XCTAssertTrue(heard)
+        XCTAssertEqual(ears.heard, [.low], "\(ears.heardFrom ?? -1)")
+        XCTAssertEqual(try XCTUnwrap(ears.unmutedAt), 1, accuracy: 0.3)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(ears.unmutedWhen), try XCTUnwrap(seeks.landedWhen), "muted until it is there")
+    }
+
+    private func openCanvasGoingBack(to second: TimeInterval, from later: TimeInterval) async throws -> (Canvas, Ears) {
+        let canvas = try await openCanvas(pausedAt: second, take: Self.takeWithSound(yellowFrom: 6), muted: false)
+        let player = try XCTUnwrap(canvas.session.player)
+        await player.seek(to: CMTime(seconds: later, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        let stands = await until { canvas.session.sourcePreview?.lastDrawnSecond.map { abs($0 - later) < 0.1 } ?? false }
+        guard stands else { throw NotReady(description: "it stands at \(player.currentTime().seconds)") }
+        return (canvas, Ears(canvas.session))
+    }
+
     func testASeekThePlayerNeverReportsIsHeardOnceItsSecondIsDrawn() async throws {
         let (canvas, ears) = try await openCanvasWithSound(pausedAt: 4)
         defer { canvas.close() }
@@ -2101,8 +2199,8 @@ import KriaMediaEngine
     }
 
     /// The Save's video has just landed over a newer text edit, and its clip has to be converted first.
-    private func saveAnHDRClipNotConvertedYet() async throws -> (canvas: Canvas, copy: URL, old: AVPlayer) {
-        let (canvas, server, published) = try await openASavedEdit(savedClip: "other", converted: false)
+    private func saveAnHDRClipNotConvertedYet(length: Double = 2) async throws -> (canvas: Canvas, copy: URL, old: AVPlayer) {
+        let (canvas, server, published) = try await openASavedEdit(savedClip: "other", converted: false, length: length)
         do {
             let session = canvas.session, old = try XCTUnwrap(session.player)
             let copy = try XCTUnwrap(NativeEditorSessionTests.savedClipCopy)
@@ -2193,10 +2291,11 @@ import KriaMediaEngine
     }
 
     private static var takeWithSoundFile: URL?
+    private static var takeWithALaterPartAndSoundFile: URL?
     /// The same take with a low tone before second 2.5 and a high one after it, both far too quiet to be heard in a room.
-    private static func takeWithSound() async throws -> URL {
-        if let takeWithSoundFile { return takeWithSoundFile }
-        let picture = AVURLAsset(url: try await take()), folder = FileManager.default.temporaryDirectory
+    private static func takeWithSound(yellowFrom later: Double? = nil) async throws -> URL {
+        if let made = later == nil ? takeWithSoundFile : takeWithALaterPartAndSoundFile { return made }
+        let picture = AVURLAsset(url: try await take(yellowFrom: later)), folder = FileManager.default.temporaryDirectory
         let both = AVMutableComposition(), sound = AVURLAsset(url: try tones())
         for (asset, type) in [(picture, AVMediaType.video), (sound, .audio)] {
             let track = try Self.unwrapped(await asset.loadTracks(withMediaType: type).first)
@@ -2206,7 +2305,7 @@ import KriaMediaEngine
         let url = folder.appendingPathComponent("swap-take-sound-\(UUID().uuidString).mov")
         let export = try XCTUnwrap(AVAssetExportSession(asset: both, presetName: AVAssetExportPresetPassthrough))
         try await export.export(to: url, as: .mov)
-        takeWithSoundFile = url
+        if later == nil { takeWithSoundFile = url } else { takeWithALaterPartAndSoundFile = url }
         return url
     }
     private static func tones() throws -> URL {
@@ -2227,9 +2326,10 @@ import KriaMediaEngine
     private static func unwrapped<Value>(_ value: Value?) throws -> Value { try XCTUnwrap(value) }
 
     private static var takeFile: URL?
+    private static var takeWithALaterPartFile: URL?
     /// Blue for its first 0.4 s, then green: the new player's second 0 can be told from the second the creator is on.
-    private static func take() async throws -> URL {
-        if let takeFile { return takeFile }
+    private static func take(yellowFrom later: Double? = nil) async throws -> URL {
+        if let made = later == nil ? takeFile : takeWithALaterPartFile { return made }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("swap-take-\(UUID().uuidString).mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -2249,7 +2349,7 @@ import KriaMediaEngine
             let context = try XCTUnwrap(CGContext(data: CVPixelBufferGetBaseAddress(pixels), width: 90, height: 160, bitsPerComponent: 8,
                 bytesPerRow: CVPixelBufferGetBytesPerRow(pixels), space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue))
-            context.setFillColor((index < 12 ? UIColor.blue : UIColor.green).cgColor)
+            context.setFillColor((index < 12 ? UIColor.blue : Double(index) / 30 >= later ?? .infinity ? .yellow : .green).cgColor)
             context.fill(CGRect(x: 0, y: 0, width: 90, height: 160))
             CVPixelBufferUnlockBaseAddress(pixels, [])
             XCTAssertTrue(adaptor.append(pixels, withPresentationTime: CMTime(value: Int64(index), timescale: 30)))
@@ -2257,7 +2357,7 @@ import KriaMediaEngine
         input.markAsFinished()
         await writer.finishWriting()
         XCTAssertEqual(writer.status, .completed)
-        takeFile = url
+        if later == nil { takeFile = url } else { takeWithALaterPartFile = url }
         return url
     }
 }
@@ -2524,8 +2624,9 @@ private enum Picture: String, CustomStringConvertible {
     /// How loud each track was that could be heard; 1 is its file's own level.
     var levels: [Double] { taps.compactMap { $0.all.last(where: \.heard).map { Double($0.loudness) } } }
     var muted: Bool { orders?.muted ?? false }
-    /// Where the player was when it was told to be heard again.
+    /// Where the player was when it was told to be heard again, and the time it was then.
     var unmutedAt: Double? { orders?.unmutedAt }
+    var unmutedWhen: TimeInterval? { orders?.unmutedWhen }
 
     init(_ session: NativeEditorSession) {
         watch = session.$player.sink { [weak self] player in MainActor.assumeIsolated { self?.listen(to: player) } }
@@ -2535,10 +2636,12 @@ private enum Picture: String, CustomStringConvertible {
     private func listen(to player: AVPlayer?) {
         // Only the player that is there now is listened to.
         taps = []
-        guard let player, let item = player.currentItem, let edit = item.asset as? AVComposition else { return }
+        guard let player, let item = player.currentItem else { return }
+        let sounds = (item.asset as? AVComposition)?.tracks(withMediaType: .audio)
+            ?? item.tracks.compactMap(\.assetTrack).filter { $0.mediaType == .audio }
         orders = MuteOrders.of(player)
         let mix = AVMutableAudioMix(), levels = item.audioMix?.inputParameters ?? []
-        mix.inputParameters = edit.tracks(withMediaType: .audio).map { track in
+        mix.inputParameters = sounds.map { track in
             let tap = Tap()
             tap.player = player
             tap.orders = orders
@@ -2559,6 +2662,8 @@ private nonisolated final class MuteOrders: @unchecked Sendable {
     private var told: (muted: Bool, unmutedAt: Double?)
     var muted: Bool { lock.withLock { told.muted } }
     var unmutedAt: Double? { lock.withLock { told.unmutedAt } }
+    private var when: TimeInterval?
+    var unmutedWhen: TimeInterval? { lock.withLock { when } }
     private init(_ muted: Bool) { told = (muted, nil) }
 
     nonisolated(unsafe) private static var key = 0
@@ -2570,7 +2675,10 @@ private nonisolated final class MuteOrders: @unchecked Sendable {
             real(player, set, muted)
             guard let orders = objc_getAssociatedObject(player, &key) as? MuteOrders else { return }
             let second = player.currentTime().seconds
-            orders.lock.withLock { orders.told = (muted, muted ? orders.told.unmutedAt : second) }
+            orders.lock.withLock {
+                orders.told = (muted, muted ? orders.told.unmutedAt : second)
+                if !muted { orders.when = CACurrentMediaTime() }
+            }
         }
         method_setImplementation(method, imp_implementationWithBlock(noted))
     }()
@@ -2641,6 +2749,10 @@ private nonisolated final class MuteOrders: @unchecked Sendable {
     /// A finished video has no composition to know it by.
     fileprivate weak var finished: AVPlayer?
     fileprivate(set) var landed = 0, lost = 0
+    /// When the last one landed, noted as soon as the player says so.
+    private nonisolated let latest = OSAllocatedUnfairLock<TimeInterval?>(initialState: nil)
+    var landedWhen: TimeInterval? { latest.withLock { $0 } }
+    fileprivate nonisolated func lands() { latest.withLock { $0 = CACurrentMediaTime() } }
 
     init(by delay: DispatchTimeInterval, reports: Bool = true, loses: Int = 0, fails: Int = 0) throws {
         self.delay = delay
@@ -2696,7 +2808,7 @@ private extension AVPlayer {
             // The test is over: nobody waits for it, and another one may be counting by now.
             guard SlowSeeks.current === slow else { return }
             slowSeek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter) { finished in
-                if finished { Task { @MainActor in slow.landed += 1 } }
+                if finished { slow.lands(); Task { @MainActor in slow.landed += 1 } }
                 if slow.reports { completionHandler(finished) }
             }
         }

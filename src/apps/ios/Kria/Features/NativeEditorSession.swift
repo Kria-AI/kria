@@ -719,7 +719,7 @@ enum EditorOpenIntent { case warm, open }
     private var finishedRenderPlayer: AVPlayer?
     /// Whether the finished video shows the document currently loaded, not one that predates a save still catching up.
     private var finishedRenderIsCurrent: Bool { finishedRender?.generation == document.revision.baseGeneration }
-    private var sourcePreview: LivePreviewComposition? {
+    private(set) var sourcePreview: LivePreviewComposition? {
         didSet {
             guard sourcePreview !== oldValue else { return }
             sourcePreviewMediaGeneration = nil
@@ -2280,7 +2280,7 @@ enum EditorOpenIntent { case warm, open }
                 // A finished video cannot say what it draws, and without a canvas nothing is drawn: then its clock has to do.
                 let second = onCanvas ? drawing?.lastDrawnSecond
                     : drawing == nil || waited > .milliseconds(500) ? player.currentTime().seconds : nil
-                if !reported, let second, second.isFinite, !self.isFromBeforeTheSeek(second) {
+                if !reported, let second, second.isFinite, !self.isFromBeforeTheSeek(second), drawing != nil || self.finishedVideoMovesOn(at: second) {
                     let awaited = self.awaitedPreviewFrame.flatMap {
                         $0.ticket == self.currentPreviewWork && $0.player === player && !$0.frameProduced ? $0 : nil
                     }
@@ -2347,11 +2347,23 @@ enum EditorOpenIntent { case warm, open }
     /// has to be there too: frames are drawn ahead of the one on the screen.
     private func isFromBeforeTheSeek(_ second: Double) -> Bool {
         guard playbackHandoffInFlight, let target = playbackSeekTarget else { return false }
-        guard !playbackSeekLanded else { return second < target - 0.05 }
         let shown = player?.currentTime().seconds ?? second
+        // Going back, the clock says the target at once and the last frame is past it, so neither tells that the player still
+        // shows where it stood, even after the seek has landed (KRI-1989). A slow one can skip every frame up to there: then it
+        // has to have played and drawn on past it. Without a canvas nothing is drawn.
+        if canvasLayer != nil, let sourcePreview, sourcePreview.preview.playerItem === player?.currentItem,
+           let stood = sourcePreview.stoodBackFrom,
+           !playbackSeekLanded || min(shown, sourcePreview.lastDrawnSecond ?? 0) <= stood { return true }
+        guard !playbackSeekLanded else { return second < target - 0.05 }
         // Decode-ahead can exceed half a second. Only the playback clock can tell us
         // that the player is still beyond a backwards seek, not its queued future frames.
         return !shown.isFinite || min(second, shown) < target - 0.05 || shown > target + 0.5
+    }
+    /// The clock of a finished video says the target as soon as it is sent there, and goes on only once it is there.
+    private func finishedVideoMovesOn(at second: Double) -> Bool {
+        guard canvasLayer != nil, playbackHandoffInFlight, !playbackSeekLanded, let target = playbackSeekTarget else { return true }
+        // Read a moment ago, it can still be from before the seek when the clock already says the target.
+        return second <= target + 0.5 && second >= min(target + 2.0 / 30, max(0, playbackDuration - 1.0 / 30))
     }
     private func playedFrameWasDrawn() {
         playedFrameDrawn = true
@@ -7131,6 +7143,7 @@ enum EditorOpenIntent { case warm, open }
         playedFrameDrawn = false
         layerDrewDuringHandoff = false
         playbackCover = scrubPreviewFrame
+        if let sourcePreview, sourcePreview.preview.playerItem === player.currentItem { sourcePreview.playbackSeeks(to: target) }
         sendPlaybackSeek(player, to: target)
     }
     private func sendPlaybackSeek(_ player: AVPlayer, to target: TimeInterval) {

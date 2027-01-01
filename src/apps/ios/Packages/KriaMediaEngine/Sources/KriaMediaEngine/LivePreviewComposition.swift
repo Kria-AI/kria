@@ -271,6 +271,10 @@ public struct LivePreviewExportSnapshot: Sendable {
     public var lastDrawnSecond: Double? {
         playbackCompositor?.playbackFrameReceipt.lastSecond(of: playbackRevision)
     }
+    /// Its player is sent to `second`. Until it has drawn a frame from there, `stoodBackFrom` is the later second it stood at:
+    /// that is what it still shows.
+    public func playbackSeeks(to second: Double) { playbackCompositor?.playbackFrameReceipt.seeks(to: second) }
+    public var stoodBackFrom: Double? { playbackCompositor?.playbackFrameReceipt.stoodAt }
     /// What draws for this composition's own player. Kept once it is known: should the item stop naming it, the player's clock
     /// would be all there is, and that runs ahead of frames that take long to draw (KRI-1939).
     private var playbackCompositor: RecipeVideoCompositor? {

@@ -322,11 +322,21 @@ final class PreviewPlaybackFrameReceipt: @unchecked Sendable {
     private let lock = NSLock()
     private var pending: (revision: UUID?, callback: @Sendable (Double) -> Void)?
     private var drawn: (revision: UUID?, second: Double)?
+    private var goneBack: (arrival: Range<Double>, stood: Double)?
 
     /// The second of the last frame drawn as `revision`.
     func lastSecond(of revision: UUID?) -> Double? {
         lock.withLock { drawn.flatMap { $0.revision == revision ? $0.second : nil } }
     }
+    /// The player is sent to `second`. When that is back, frames from where it stood can still come, a few out of order, and
+    /// are later than the ones from there. Four frames away or less the two look the same and cannot be told apart.
+    func seeks(to second: Double) {
+        lock.withLock {
+            goneBack = drawn.flatMap { $0.second > second + 0.15 ? (second - 0.05 ..< max(second + 0.15, $0.second - 0.2), $0.second) : nil }
+        }
+    }
+    /// The second it stood at, until it has drawn a frame from before that.
+    var stoodAt: Double? { lock.withLock { goneBack?.stood } }
     func arm(revision: UUID?, callback: @escaping @Sendable (Double) -> Void) {
         lock.lock(); pending = (revision, callback); lock.unlock()
     }
@@ -334,6 +344,7 @@ final class PreviewPlaybackFrameReceipt: @unchecked Sendable {
     func complete(revision: UUID?, at time: Double) {
         lock.lock()
         drawn = (revision, time)
+        if goneBack?.arrival.contains(time) == true { goneBack = nil }
         guard let pending, pending.revision == revision else { lock.unlock(); return }
         self.pending = nil
         lock.unlock()
