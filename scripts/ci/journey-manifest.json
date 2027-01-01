@@ -5131,6 +5131,7 @@
         "src/apps/api/prompts/visual_ideas.txt",
         "src/apps/api/tests/evals/test_visual_ideas_evals.py",
         "src/apps/api/tests/kria/test_visual_ideas_postgres.py",
+        "src/apps/api/app/pipeline/face_sampler_worker.py",
         "src/apps/api/app/routes/visual_asks.py",
         "src/apps/api/app/services/visual_asks.py",
         "src/apps/api/app/services/visual_graphics.py",
