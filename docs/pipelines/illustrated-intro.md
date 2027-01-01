@@ -152,3 +152,4 @@ tests: the nightly and a manual CI run of the branch do (journey `kri-1828-illus
 - **P12.** An app or an account that cannot make an intro sees a way to one.
 - **P13.** The picked opening stays over the editor's video after the panel is closed, or once a clip is on its way.
 - **P14.** "Make opening" makes another opening than the one that is marked and shown.
+- **P15.** Another opening is picked, and its title shows over the picture of the one before while its own is read.

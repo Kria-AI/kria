@@ -21,21 +21,34 @@ struct FramePoint: Hashable, Sendable {
     }
 }
 
+/// The picture a view has, and the point it is of. A view that moves to another point never shows the picture of the one
+/// before while the new one is read.
+@MainActor @Observable final class FramePicture {
+    private var loaded: (point: FramePoint, image: UIImage)?
+
+    func image(of point: FramePoint?) -> UIImage? { loaded.flatMap { $0.point == point ? $0.image : nil } }
+
+    /// An answer that comes after the view went on is dropped with its task.
+    func load(_ point: FramePoint?, read: @MainActor (FramePoint) async -> UIImage?) async {
+        guard let point else { return loaded = nil }
+        guard loaded?.point != point else { return }
+        let image = await read(point)
+        guard !Task.isCancelled else { return }
+        loaded = image.map { (point, $0) }
+    }
+}
+
 /// The picture at `point`, filling its frame. Grey while it is read and when it cannot be.
 struct FrameStill: View {
     let point: FramePoint?
-    @State private var image: UIImage?
+    @State private var picture = FramePicture()
 
     var body: some View {
         KriaColor.softZinc
-            .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+            .overlay { if let image = picture.image(of: point) { Image(uiImage: image).resizable().scaledToFill() } }
             .clipped()
             .accessibilityHidden(true)
-            .task(id: point) {
-                guard let point else { return image = nil }
-                let next = await point.image(maxPixel: 480)
-                if !Task.isCancelled { image = next }
-            }
+            .task(id: point) { await picture.load(point) { await $0.image(maxPixel: 480) } }
     }
 }
 

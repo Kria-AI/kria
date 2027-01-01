@@ -288,11 +288,11 @@ private struct IntroFrame: View {
     let source: IllustratedIntroSource?
     let shot: IllustratedIntroIdea.Shot
     let canvasAspect: Double
-    @State private var frame: UIImage?
+    @State private var frame = FramePicture()
 
     private var point: FramePoint? { source.map { FramePoint(url: $0.url, time: shot.sourceS) } }
     private var shown: UIImage? {
-        guard let picture = frame?.cgImage, picture.width > 0, picture.height > 0 else { return nil }
+        guard let picture = frame.image(of: point)?.cgImage, picture.width > 0, picture.height > 0 else { return nil }
         let size = CGSize(width: picture.width, height: picture.height)
         let part = IllustratedIntroFraming.window(size: size, canvasAspect: canvasAspect, zoom: shot.zoom, centerX: shot.centerX, centerY: shot.centerY)
         return picture.cropping(to: CGRect(x: part.minX * size.width, y: part.minY * size.height, width: part.width * size.width, height: part.height * size.height))
@@ -304,10 +304,7 @@ private struct IntroFrame: View {
             .overlay { if let shown { Image(uiImage: shown).resizable().scaledToFill() } }
             .clipped()
             .accessibilityHidden(true)
-            .task(id: point) {
-                let next = await point?.image(maxPixel: 1080)
-                if !Task.isCancelled { frame = next }
-            }
+            .task(id: point) { await frame.load(point) { await $0.image(maxPixel: 1080) } }
     }
 }
 
