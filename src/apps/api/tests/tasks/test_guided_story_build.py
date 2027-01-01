@@ -2354,3 +2354,56 @@ def test_concurrent_first_delivery_uses_one_pinned_execution_plan(monkeypatch) -
     persisted = shared_job.assembly_plan["guided_story_execution_plan"]
     assert results[0][0] == results[1][0] == persisted
     assert persisted["candidate"] in {"delivery_0", "delivery_1"}
+
+
+def test_a_corner_block_is_not_redrawn_as_clip_labels(monkeypatch) -> None:
+    """KRI-1967: the planner pins both lines, so the confirmed strategy's label intents for
+    the same words must not add them to the clip a second time."""
+    from tests.pipeline.test_unified_montage import (
+        _CORNER_LOWER,
+        _CORNER_UPPER,
+        _corner_brief,
+        _corner_plan,
+        _label_intent,
+    )
+
+    plan = _corner_plan(_corner_brief())
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        content_plan_item_id=None,
+        status="processing",
+        assembly_plan={"guided_edit": plan.guided_edit()},
+        all_candidates={
+            "creator_request": f"{_CORNER_UPPER}, and under it {_CORNER_LOWER}",
+            "creator_strategy": {
+                "resolved_clip_intents": [
+                    _label_intent("i1", _CORNER_UPPER, ["c0"]),
+                    _label_intent("i2", _CORNER_LOWER, ["c0"]),
+                ]
+            },
+        },
+    )
+
+    class _Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def get(self, _model, _pk, **_kwargs):
+            return job
+
+        def commit(self):
+            return None
+
+    monkeypatch.setattr(gb, "_sync_session", lambda: _Session())
+    monkeypatch.setattr(gb.settings, "clip_intents_enabled", True)
+
+    execution, _track = gb._guided_execution_plan(
+        str(job.id), plan.guided_edit(), emit_decided=False
+    )
+
+    rows = [*execution["text_elements"], *(execution.get("context_label_text_elements") or [])]
+    assert [row["text"] for row in rows] == [_CORNER_UPPER, _CORNER_LOWER]

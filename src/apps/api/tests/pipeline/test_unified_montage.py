@@ -9,9 +9,13 @@ from pathlib import Path
 
 import pytest
 
+from app.agents.edit_copilot import EditCopilotAgent
+from app.config import settings
 from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.brief_checks import (
     build_receipts,
+    check_requirement,
+    plan_facts_from_editor_payload,
     plan_facts_from_unified_montage,
 )
 from app.pipeline.guided_story import (
@@ -22,16 +26,27 @@ from app.pipeline.guided_story import (
     validate_guided_snapshot,
     validate_proposal_compiles,
 )
+from app.pipeline.text_stack_layout import measure_text_block
 from app.pipeline.unified_montage import (
     BriefView,
     UnifiedClip,
     brief_view,
     min_display_s,
+    montage_title,
     plan_unified_montage,
     skia_font_covers,
     title_from_facts,
 )
 from app.schemas.edit_proposal import EditProposalSnapshot
+from app.services.creation_text_composition import (
+    compose_creation_text,
+    snapshot_copy_constraints,
+)
+from app.services.phone_text_styling import (
+    approval_text_policy,
+    phone_text_policy_scope,
+    style_rows,
+)
 
 T0 = datetime(2026, 9, 20, 7, 0, tzinfo=UTC)
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -998,3 +1013,329 @@ def test_an_untitled_montage_never_prints_the_internal_montage_label():
                 leaks.append((lane, compiler_version))
     assert compiled_lanes == set(expected["title_lanes"])
     assert leaks == []
+
+
+# ── KRI-1967: one corner block asked with seconds ────────────────────────────
+_CORNER_UPPER = "Cristo Redentor"
+_CORNER_LOWER = "Rio de Janeiro, Brasil"
+
+
+def _corner_line(req_id: str, literal: str, **facts) -> BriefRequirement:
+    return BriefRequirement(id=req_id, kind="text", scope="global", literal=literal, facts=facts)
+
+
+def _corner_brief(
+    upper: dict | None = None, lower: dict | None = None, extra: tuple = ()
+) -> CreativeBrief:
+    """The KRI-1967 production brief: typed facts only, titles turned off."""
+    window = {"start_s": 5, "end_s": 9, "position": "top_left", "stack_id": "location"}
+    return CreativeBrief(
+        version=1,
+        requirements=[
+            _corner_line(
+                "r5",
+                _CORNER_UPPER,
+                **(upper if upper is not None else {**window, "heading_level": 1}),
+            ),
+            _corner_line(
+                "r6",
+                _CORNER_LOWER,
+                **(
+                    lower
+                    if lower is not None
+                    else {**window, "heading_level": 2, "below_text": _CORNER_UPPER}
+                ),
+            ),
+            BriefRequirement(id="r1", kind="timing", scope="global", facts={"duration_s": 9}),
+            BriefRequirement(id="r7", kind="text", scope="title", facts={"title": "off"}),
+            BriefRequirement(id="r8", kind="text", scope="global", facts={"closing_title": "off"}),
+            *extra,
+        ],
+    )
+
+
+def _label_intent(intent_id: str, text: str, media_ids: list[str]) -> dict:
+    """The clip-intent planner's filing of one line: a label with her words on the clip."""
+    return {
+        "intent_id": intent_id,
+        "op": "label",
+        "attribute": text,
+        "creator_text": text,
+        "status": "resolved",
+        "assignments": [
+            {"media_id": m, "value": text, "grounding": "creator_text"} for m in media_ids
+        ],
+    }
+
+
+def _corner_plan(brief: CreativeBrief, *, clips: int = 1, strategy: dict | None = None):
+    media = [f"c{i}" for i in range(clips)]
+    return plan_unified_montage(
+        [clip(i, duration=12.0) for i in range(clips)],
+        brief_view(brief),
+        strategy={
+            "target_duration_s": 9,
+            "preserve_source_audio": True,
+            "resolved_clip_intents": [
+                _label_intent("i1", _CORNER_UPPER, media),
+                _label_intent("i2", _CORNER_LOWER, media),
+            ],
+            **(strategy or {}),
+        },
+        clip_intents_enabled=True,
+        font_covers=skia_font_covers,
+    )
+
+
+def _drawn(plan) -> list[dict]:
+    compiled = compile_execution_plan(plan.guided_edit(), track=None)
+    return [
+        *compiled["text_elements"],
+        *(compiled.get("context_label_text_elements") or []),
+    ]
+
+
+def _box(row: dict) -> tuple[float, float]:
+    half = measure_text_block(row)["height"] / 1920 / 2
+    return row["y_frac"] - half, row["y_frac"] + half
+
+
+def _one_block(rows: list[dict], *, window=(5.0, 9.0)) -> tuple[dict, dict]:
+    assert sorted(row["text"].replace("\n", " ") for row in rows) == sorted(
+        [_CORNER_UPPER, _CORNER_LOWER]
+    ), [(row["id"], row["text"]) for row in rows]
+    upper, lower = sorted(rows, key=lambda row: row["y_frac"])
+    assert upper["text"].replace("\n", " ") == _CORNER_UPPER
+    for key in ("x_frac", "font_family", "color", "alignment"):
+        assert upper[key] == lower[key], key
+    assert upper["alignment"] == "left"
+    for row in (upper, lower):
+        assert (row["start_s"], row["end_s"]) == pytest.approx(window)
+    gap_px = (_box(lower)[0] - _box(upper)[1]) * 1920
+    assert gap_px >= 8, gap_px
+    return upper, lower
+
+
+def _styled(plan, rows: list[dict]) -> list[dict]:
+    """The phone's styling pass under the policy a job approved now is stamped with."""
+    settings.phone_text_styling_enabled, before = True, settings.phone_text_styling_enabled
+    policy = approval_text_policy({"target_duration_s": 9})
+    settings.phone_text_styling_enabled = before
+    assert policy is not None
+    with phone_text_policy_scope(policy):
+        return style_rows(rows, policy)
+
+
+@pytest.mark.parametrize("clips", [1, 3])
+def test_a_timed_corner_block_is_drawn_as_one_block(clips):
+    brief = _corner_brief()
+    plan = _corner_plan(brief, clips=clips)
+    rows = _drawn(plan)
+    _one_block(rows)
+    _one_block(_styled(plan, rows))
+    assert plan.snapshot.duration_s == pytest.approx(9.0)
+    assert plan.snapshot.opening_title is None
+    assert not plan.snapshot.clip_labels
+    assert not plan.dropped_label_clip_ids
+    assert [row for row in plan.intent_outcomes if row["status"] != "met"] == []
+
+
+def test_the_brief_check_meets_the_corner_block():
+    brief = _corner_brief()
+    plan = _corner_plan(brief)
+    facts = plan_facts_from_editor_payload({"text_elements": _styled(plan, _drawn(plan))})
+    for req in brief.live()[:2]:
+        assert check_requirement(req, facts).status == "met", req.literal
+
+
+def test_two_lines_not_asked_as_a_block_stay_clip_labels():
+    # Negative control: her words with no typed corner or window are the planner's labels.
+    plan = _corner_plan(_corner_brief(upper={}, lower={}))
+    assert not plan.snapshot.pinned_texts
+    assert [label.text for label in plan.snapshot.clip_labels] == [_CORNER_UPPER]
+
+
+def test_a_three_line_block_keeps_its_reading_order():
+    window = {"start_s": 5, "end_s": 9, "position": "top_left", "stack_id": "location"}
+    third = _corner_line("r9", "Brasil 2026", **window, heading_level=3)
+    plan = _corner_plan(_corner_brief(extra=(third,)))
+    rows = _styled(plan, _drawn(plan))
+    ordered = sorted(rows, key=lambda row: row["y_frac"])
+    assert [row["text"].replace("\n", " ") for row in ordered] == [
+        _CORNER_UPPER,
+        _CORNER_LOWER,
+        "Brasil 2026",
+    ]
+    assert len({(row["x_frac"], row["font_family"], row["color"]) for row in rows}) == 1
+    for above, below in zip(ordered, ordered[1:]):
+        assert _box(below)[0] - _box(above)[1] > 0
+
+
+def test_lines_joined_by_below_text_alone_share_the_corner_and_window():
+    plan = _corner_plan(
+        _corner_brief(
+            upper={"start_s": 5, "end_s": 9, "position": "top_left"},
+            lower={"below_text": _CORNER_UPPER},
+        )
+    )
+    _one_block(_drawn(plan))
+    assert len({pin.stack_id for pin in plan.snapshot.pinned_texts}) == 1
+
+
+def test_a_block_without_seconds_covers_the_whole_video():
+    # The same one-label-per-clip fault: without seconds the second line was lost too.
+    block = {"position": "top_left", "stack_id": "location"}
+    plan = _corner_plan(_corner_brief(upper=block, lower=block))
+    _one_block(_drawn(plan), window=(0.0, plan.snapshot.duration_s))
+
+
+@pytest.mark.parametrize("corner", ["top_right", "bottom_left", "bottom_right"])
+def test_a_block_in_another_corner_is_still_one_block(corner):
+    block = {"start_s": 5, "end_s": 9, "position": corner, "stack_id": "location"}
+    plan = _corner_plan(
+        _corner_brief(upper={**block, "heading_level": 1}, lower={**block, "heading_level": 2})
+    )
+    upper, lower = sorted(_styled(plan, _drawn(plan)), key=lambda row: row["y_frac"])
+    assert upper["text"].replace("\n", " ") == _CORNER_UPPER
+    assert upper["x_frac"] == lower["x_frac"]
+    assert upper["alignment"] == lower["alignment"] == corner.rsplit("_", 1)[1]
+    assert _box(lower)[0] - _box(upper)[1] > 0
+
+
+def test_turkish_lines_make_one_block():
+    window = {"start_s": 5, "end_s": 9, "position": "top_left", "stack_id": "konum bloğu"}
+    media = ["c0"]
+    plan = _corner_plan(
+        CreativeBrief(
+            version=1,
+            requirements=[
+                _corner_line("r1", "Kız Kulesi", **window),
+                _corner_line("r2", "İstanbul, Türkiye", **window),
+            ],
+        ),
+        strategy={
+            "resolved_clip_intents": [
+                _label_intent("i1", "Kız Kulesi", media),
+                _label_intent("i2", "İstanbul, Türkiye", media),
+            ]
+        },
+    )
+    rows = sorted(_drawn(plan), key=lambda row: row["y_frac"])
+    assert [row["text"] for row in rows] == ["Kız Kulesi", "İstanbul, Türkiye"]
+    assert rows[0]["x_frac"] == rows[1]["x_frac"]
+
+
+def test_confirmed_pins_are_completed_not_doubled():
+    confirmed = [
+        {"text": _CORNER_LOWER, "corner": "top_left", "start_s": 5, "end_s": 9},
+        {"text": _CORNER_UPPER, "corner": "top_left", "start_s": 5, "end_s": 9},
+    ]
+    plan = _corner_plan(_corner_brief(), strategy={"pinned_texts": confirmed})
+    assert [pin.text for pin in plan.snapshot.pinned_texts] == [_CORNER_UPPER, _CORNER_LOWER]
+    _one_block(_drawn(plan))
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        # Seconds past the end of the 9 s edit, and a layer too short to read.
+        _corner_brief(
+            upper={"start_s": 20, "end_s": 24, "position": "top_left", "stack_id": "l"},
+            lower={"stack_id": "l"},
+        ),
+        _corner_brief(
+            upper={"start_s": 5, "end_s": 5.1, "position": "top_left", "stack_id": "l"},
+            lower={"stack_id": "l"},
+        ),
+        # The middle is not a corner; one unfit line leaves the whole block.
+        _corner_brief(
+            upper={"start_s": 5, "end_s": 9, "position": "top_left", "stack_id": "l"},
+            lower={"start_s": 5, "end_s": 9, "position": "middle", "stack_id": "l"},
+        ),
+        _corner_brief(
+            upper={"closing": True, "position": "top_left", "start_s": 5},
+            lower={"closing": True, "position": "top_left", "start_s": 5},
+        ),
+    ],
+)
+def test_a_block_that_cannot_be_pinned_keeps_todays_path(brief):
+    plan = _corner_plan(brief)
+    assert not plan.snapshot.pinned_texts
+    assert plan.snapshot.clip_labels
+
+
+def test_a_block_that_would_pass_the_pin_limit_is_not_split():
+    confirmed = [{"text": f"Pin {i}", "corner": "bottom_left"} for i in range(3)]
+    plan = _corner_plan(_corner_brief(), strategy={"pinned_texts": confirmed})
+    assert [pin.text for pin in plan.snapshot.pinned_texts] == ["Pin 0", "Pin 1", "Pin 2"]
+    assert plan.snapshot.clip_labels
+
+
+def test_a_timed_line_for_one_clip_is_still_that_clips_label():
+    brief = CreativeBrief(
+        version=1,
+        requirements=[
+            BriefRequirement(
+                id="r1",
+                kind="text",
+                scope="clip:c1",
+                literal="The bridge",
+                facts={"position": "top_left", "start_s": 5, "end_s": 9},
+            )
+        ],
+    )
+    plan = _corner_plan(
+        brief,
+        clips=3,
+        strategy={"resolved_clip_intents": [_label_intent("i1", "The bridge", ["c1"])]},
+    )
+    assert not plan.snapshot.pinned_texts
+    assert [(x.media_id, x.text) for x in plan.snapshot.clip_labels] == [("c1", "The bridge")]
+
+
+def test_a_withdrawn_line_leaves_the_rest_of_the_block():
+    brief = _corner_brief()
+    brief.requirements[1] = brief.requirements[1].model_copy(update={"status": "superseded"})
+    plan = _corner_plan(brief)
+    assert [row["text"] for row in _drawn(plan)] == [_CORNER_UPPER]
+
+
+def test_the_approval_title_question_sees_no_title_in_a_corner_block():
+    strategy = {"resolved_clip_intents": [_label_intent("i1", _CORNER_UPPER, ["c0"])]}
+    assert montage_title(strategy, _corner_brief()) is None
+
+
+_CORNER_REQUEST = (
+    "Make a montage with this one clip. Make it 9 seconds. Keep the clip’s own sound. "
+    "On the top left, write “Cristo Redentor” from 5s to 9s, and under it "
+    "“Rio de Janeiro, Brasil”, also from 5s to 9s. No opening title and no closing text."
+)
+
+
+def test_the_creation_text_step_sees_the_block_and_adds_nothing(monkeypatch):
+    brief = _corner_brief()
+    plan = _corner_plan(brief)
+    seen = []
+
+    def run(self, input, *, ctx=None):
+        seen.append(input)
+        answer = {"intent": "describe", "ops": [], "confidence": 1.0, "reply": "ok"}
+        return self.parse(json.dumps(answer), input)
+
+    monkeypatch.setattr(EditCopilotAgent, "run", run)
+    drops: list = []
+    composed = compose_creation_text(
+        plan.snapshot,
+        creator_request=_CORNER_REQUEST,
+        copy_constraints=snapshot_copy_constraints(plan.snapshot),
+        text_requirements=brief.live(),
+        drops=drops,
+    )
+    assert seen, "the composer is asked, and must see both lines already there"
+    assert [row["text"] for row in seen[0].variant_snapshot["text_bars"]] == [
+        _CORNER_UPPER,
+        _CORNER_LOWER,
+    ]
+    assert [drop for drop in drops if drop.reason == "hierarchy_unmet"] == []
+    plan.snapshot = composed
+    _one_block(_drawn(plan))

@@ -44,8 +44,10 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import wraps
 from typing import Any
 
+import structlog
 from pydantic import ValidationError
 
 from app.config import settings
@@ -99,7 +101,14 @@ from app.pipeline.hidden_parts import (
     unsettled_hidden_parts,
     usable_s,
 )
-from app.pipeline.pinned_text import MIN_PIN_WINDOW_S, drawable_pins, pins_from_strategy
+from app.pipeline.pinned_text import (
+    MIN_PIN_WINDOW_S,
+    corner_blocks_from_requirements,
+    corner_text_key,
+    drawable_pins,
+    pins_from_strategy,
+    with_corner_blocks,
+)
 from app.pipeline.story_direction import story_floor_for
 from app.schemas.clip_intents import PLACEHOLDER_LABEL_TEXT
 from app.schemas.edit_proposal import (
@@ -175,6 +184,8 @@ from app.services.story_parts import (
     theme_of,
 )
 from app.text_fold import loose_words
+
+log = structlog.get_logger()
 
 FPS = 30
 # The reading-time rule: 0.8s to notice the text plus 60ms per character,
@@ -346,6 +357,9 @@ class BriefView:
     # intents are re-derived from the whole thread every turn and never learn of the
     # withdrawal, so `_without_withdrawn_texts` leaves those words out of the plan.
     withdrawn_texts: frozenset[str] = frozenset()
+    # KRI-1967: corner blocks the brief's typed facts describe (position, seconds, stack),
+    # planned as pins (`_with_corner_block`), never as one-per-clip labels.
+    corner_blocks: tuple[tuple[PinnedText, ...], ...] = ()
     # A creator's global placement rule for Visuals-pool photos. ``overlay`` keeps images
     # off the primary montage timeline and hands their exact pins to the phone card lane.
     # ``sequence`` preserves the established full-frame Visual behavior.
@@ -543,6 +557,9 @@ def brief_view(brief: Any, *, after_opening_texts: tuple[Any, ...] = ()) -> Brie
         curved_labels=curved_labels,
         curved_texts=frozenset(curved_texts),
         withdrawn_texts=frozenset(withdrawn_texts),
+        corner_blocks=corner_blocks_from_requirements(
+            req for req in live if req.id not in anchored_ids
+        ),
         photo_placement=photo_placement_of(brief),
         photo_overlay_hold_s=photo_overlay_hold_of(brief),
         photo_own_requirements=tuple(
@@ -2150,6 +2167,67 @@ def _song_line_dicts(lines: Sequence[Any] | None) -> list[dict[str, float]]:
     return rows
 
 
+def _with_corner_block(
+    strategy: Mapping[str, Any], view: BriefView
+) -> tuple[Mapping[str, Any], BriefView, list[PinnedText], list[PinnedText]]:
+    """(strategy, view, pins, block pins) with each corner block planned as pins (KRI-1967).
+
+    The block's words then leave the other text paths: the clip-intent planner files each line
+    as a label (which prints one per clip, so the second line was lost), and a ``text/global``
+    literal would otherwise be read as the opening title. Words the brief also asks for on a
+    named clip keep their label.
+    """
+    pins, carried = with_corner_blocks(_pinned_texts(strategy), view.corner_blocks)
+    if not carried:
+        return strategy, view, pins, carried
+    words = {corner_text_key(pin.text) for pin in carried}
+    on_clips = {corner_text_key(text) for text in view.clip_literals.values()}
+    strategy = _without_withdrawn_texts(
+        strategy,
+        frozenset(
+            _text_key(pin.text) for pin in carried if corner_text_key(pin.text) not in on_clips
+        ),
+    )
+    view = replace(
+        view,
+        global_literals=tuple(
+            row for row in view.global_literals if corner_text_key(row[0]) not in words
+        ),
+        global_literal=None
+        if corner_text_key(view.global_literal) in words
+        else view.global_literal,
+    )
+    return strategy, view, pins, carried
+
+
+def _corner_blocks_drawn_or_dropped(plan_fn: Callable[..., UnifiedMontagePlan]):
+    """Plan again without the corner blocks when the finished edit can't draw all their seconds.
+
+    The block is decided before the edit's length is. Seconds that start past the end (or leave
+    less than a readable layer) would draw nothing and lose the words, so that edit keeps the
+    ordinary text path instead.
+    """
+
+    @wraps(plan_fn)
+    def planned(clips, view: BriefView | None = None, **options: Any) -> UnifiedMontagePlan:
+        plan = plan_fn(clips, view, **options)
+        if view is None or not view.corner_blocks:
+            return plan
+        _pins, carried = with_corner_blocks(
+            _pinned_texts(options.get("strategy") or {}), view.corner_blocks
+        )
+        timed = [pin for pin in carried if pin.clip is None]
+        if len(drawable_pins(timed, plan.snapshot.duration_s, [])) == len(timed):
+            return plan
+        log.warning(
+            "unified_montage_corner_block_outside_edit", duration_s=plan.snapshot.duration_s
+        )
+        return plan_fn(clips, replace(view, corner_blocks=()), **options)
+
+    return planned
+
+
+@_corner_blocks_drawn_or_dropped
 def plan_unified_montage(
     clips: Sequence[UnifiedClip],
     view: BriefView | None = None,
@@ -2293,6 +2371,7 @@ def plan_unified_montage(
                 if not isinstance(row, Mapping) or row.get("op") not in {"caption", "label"}
             ],
         }
+    strategy, view, pins, block_pins = _with_corner_block(strategy, view)
     # The planner's pace sets how long a clip is held when nothing else does (a creator
     # length, a label's reading time and an approved window all still win). None keeps the
     # constants below byte for byte (silence, or ``PACE_DRIVES_CUTS_ENABLED`` off).
@@ -2651,7 +2730,6 @@ def plan_unified_montage(
         [label.text for label in labels.values() if label.provenance == "creator"],
     )
     closing = _nfc(strategy.get("closing_title")) or None
-    pins = _pinned_texts(strategy)
     title, title_source, pins = _whole_video_title_pin(strategy, view, title, title_source, pins)
     requested_font = strategy.get("font_family")
     requested_font = requested_font if isinstance(requested_font, str) and requested_font else None
@@ -4516,7 +4594,7 @@ def _whole_video_title_pin(
     same_words = [pin for pin in pins if fold_text(_nfc(pin.text)) == key]
     if any(pin.is_whole_video for pin in same_words):
         return None, "none", pins
-    if same_words:
+    if same_words or len(pins) >= MAX_CREATOR_PINNED_TEXTS:
         return title, title_source, pins
     corner = _POSITION_CORNERS.get(normalize_label_position(position) or "", "top_center")
     if corner == "middle_center" and not settings.clip_text_tiktok_look_enabled:
@@ -5035,6 +5113,7 @@ def montage_title(strategy: Mapping[str, Any], brief: Any) -> str | None:
     """
     view = brief_view(brief)
     strategy = _without_withdrawn_texts(strategy, view.withdrawn_texts)
+    strategy, view, _pins, _block = _with_corner_block(strategy, view)
     intents = _intent_labels(strategy, True).values()
     creator_labels = [
         *view.clip_literals.values(),
