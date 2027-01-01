@@ -85,8 +85,13 @@ def baseline(ci, base, check=built_on_main):
         return None
     # These two new files drive the PR-only check and never enter the app.
     policy = {"scripts/ios/focused_units.py", "scripts/ios/tests/test_focused_units.py"}
-    if set(changed(run["head_sha"], base, *ci["IOS_NATIVE_INPUTS"])) - policy:
-        return None
+    # Classify the entire diff, including parity fixtures and unclassified
+    # shared paths. A pathspec of IOS_NATIVE_INPUTS misses both categories.
+    for path in changed(run["head_sha"], base):
+        if path not in policy and ci["native_input"](path) and not ci["release_only"](
+            path, run["head_sha"], base
+        ):
+            return None
     return run["id"]
 
 
