@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import time
 import uuid
 
@@ -441,8 +442,10 @@ def test_linux_process_output_is_capped():
 def test_a_busy_user_with_many_processes_still_gets_its_frames(local_video):
     assert evidence._resource_limits_supported(), "Requires non-root Linux hard-limit qualification"
     basis, _, _ = local_video
-    idle = [subprocess.Popen(["sleep", "120"]) for _ in range(140)]
+    idle = []
     try:
+        for _ in range(140):
+            idle.append(subprocess.Popen(["sleep", "120"]))
         result = evidence.obtain_render_review_evidence(
             basis, limits=evidence.EvidenceLimits(frame_count=2)
         )
@@ -453,6 +456,36 @@ def test_a_busy_user_with_many_processes_still_gets_its_frames(local_video):
             child.wait()
     assert result.status == "ready", result.reason
     assert len(result.bundle.frames) == 2
+
+
+def test_a_process_that_exits_while_being_counted_does_not_lower_the_process_limit():
+    """One vanished process used to end the count, so a busy user got no frames."""
+    assert evidence._resource_limits_supported(), "Requires non-root Linux hard-limit qualification"
+    # 1000 single-task processes: one exits before its owner is read, one before its
+    # tasks are, and one belongs to somebody else. The other 997 must all count.
+    synthetic_proc = """
+import os, types
+def listdir(path):
+    if path == "/proc":
+        return ["self", *map(str, range(1, 1001))]
+    if path == "/proc/2/task":
+        raise FileNotFoundError(path)
+    return [path.split("/")[2]]
+def stat(path):
+    if path == "/proc/1":
+        raise FileNotFoundError(path)
+    return types.SimpleNamespace(st_uid=os.geteuid() + (path == "/proc/3"))
+os.listdir, os.stat = listdir, stat
+"""
+    limit = subprocess.run(
+        [sys.executable, "-I", "-c", synthetic_proc + evidence._LIMITED_DECODER]
+        + ["/bin/bash", "-c", "ulimit -u"],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=20,
+    ).stdout
+    assert int(limit) == 997 + 64
 
 
 def test_linux_decoder_memory_allocation_is_refused():

@@ -38,7 +38,15 @@ VISUAL_IDEAS_PROMPT_SOURCES: tuple[str, ...] = (
 PROMPT_VERSION = prompt_fingerprint("vi", VISUAL_IDEAS_PROMPT_SOURCES)
 SCHEMA_VERSION = 1
 MAX_OUTPUT_TOKENS = 6_000
-MAX_SHOTS, MAX_IDEAS = 12, 6
+MAX_SHOTS, MAX_IDEAS, MAX_FOR_ONE = 12, 6, 3
+_FOCUS = {
+    False: "The creator left the choice of the shots to you.",
+    True: (
+        "The creator picked this one shot. Give 3 ideas for it that are clearly different from "
+        "each other, so that there is a choice. Give fewer when the shot does "
+        "not hold three good ones."
+    ),
+}
 MIN_PROMPT_CHARS, MAX_PROMPT_CHARS = 60, 900
 _LANGUAGES = {"en": "English", "tr": "Turkish", "de": "German"}
 _ENDING = {
@@ -70,6 +78,13 @@ class VisualIdeasInput(BaseModel):
     about: list[str] = Field(default_factory=list, max_length=4)
     wish: str = Field(default="", max_length=MAX_WISH_CHARS)
     earlier: list[str] = Field(default_factory=list, max_length=12)
+    unwanted: list[str] = Field(default_factory=list, max_length=12)
+    # The creator picked the one shot, so it gets several ideas.
+    one_shot: bool = False
+
+    @property
+    def most(self) -> int:
+        return MAX_FOR_ONE if self.one_shot else MAX_IDEAS
 
 
 class WrittenVisual(BaseModel):
@@ -128,7 +143,10 @@ def render_visual_prompt(input: VisualIdeasInput) -> str:  # noqa: A002
         about_json=json.dumps(input.about, ensure_ascii=False),
         wish_json=json.dumps(input.wish, ensure_ascii=False),
         earlier_json=json.dumps(input.earlier, ensure_ascii=False),
-        max_ideas=str(MAX_IDEAS),
+        unwanted_json=json.dumps(input.unwanted, ensure_ascii=False),
+        focus=_FOCUS[input.one_shot],
+        max_ideas=str(input.most),
+        each_for="all for this shot" if input.one_shot else "each for a different shot",
     )
 
 
@@ -167,14 +185,18 @@ def parse_reply(raw_text: str, input: VisualIdeasInput) -> VisualIdeasOutput:  #
     can = {shot.shot_id: shot.can for shot in input.shots}
     ideas: dict[str, WrittenVisual] = {}
     for written in reply.ideas:
-        if written.shot_id in ideas or written.kind not in can.get(written.shot_id, ()):
+        # One idea for a shot, or several with their own names for the one she picked.
+        named = written.title.casefold() if input.one_shot else written.shot_id
+        if named in ideas or written.kind not in can.get(written.shot_id, ()):
             continue
         idea = _usable(written)
         if idea is not None:
-            ideas[idea.shot_id] = idea
+            ideas[named] = idea
     if reply.ideas and not ideas:
         raise InvalidReply("no idea can be used")
-    return VisualIdeasOutput(schema_version=SCHEMA_VERSION, ideas=list(ideas.values())[:MAX_IDEAS])
+    return VisualIdeasOutput(
+        schema_version=SCHEMA_VERSION, ideas=list(ideas.values())[: input.most]
+    )
 
 
 def _usd_per_1k(**usage: int) -> float:

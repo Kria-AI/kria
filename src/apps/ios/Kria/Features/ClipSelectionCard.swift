@@ -685,8 +685,9 @@ struct ClipPreviewPage: View {
 @MainActor final class LoopingPlayer {
     let player = AVQueuePlayer()
     private var looper: AVPlayerLooper?
-    init(url: URL) {
+    /// `range` is the part to repeat, inside the file; without one the whole file repeats.
+    init(url: URL, range: CMTimeRange = .invalid) {
         player.isMuted = true
-        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url), timeRange: range)
     }
 }

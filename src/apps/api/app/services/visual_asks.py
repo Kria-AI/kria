@@ -28,7 +28,7 @@ from app.agents._runtime import RunContext
 from app.config import settings
 from app.database import sync_session
 from app.kria.reply_language import say
-from app.models import GeneratedMediaOperation
+from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.pipeline import boundary_pictures
 from app.services import (
     clip_inputs,
@@ -38,6 +38,8 @@ from app.services import (
     scene_placement,
     transitions,
     visual_checks,
+    visual_previews,
+    visual_stills,
 )
 from app.services import effect_group_takes as takes
 from app.services import illustrated_intro as intro
@@ -50,6 +52,7 @@ from app.services.fal_video_jobs import (
     quote_video_job,
     submit_video_job,
 )
+from app.services.frame_inputs import FrameInput
 from app.services.generated_scenes import scene_clips_available
 from app.services.reference_frames import Framing, ReferenceFrameError
 from app.services.scene_placement import BUSY, Editable
@@ -98,8 +101,8 @@ def message(code: str) -> str:
             tr="O klip artık videonda değil ya da başka bir şey gösteriyor. Yeniden iste.",
         ),
         "ask_changed": lambda: say(
-            en="The clip or the price has changed. Check it and tap again.",
-            tr="Klip ya da fiyat değişti. Kontrol edip yeniden dokun.",
+            en="The clip has changed. Check it and tap again.",
+            tr="Klip değişti. Kontrol edip yeniden dokun.",
         ),
         "ask_no_room": lambda: say(
             en="Another picture already plays over that clip. Move it or take it out first.",
@@ -265,25 +268,38 @@ def _open(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, lock: bool) -
         raise AskRefused("ask_not_found") from None
 
 
-def check(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, slot_id: str, kind: Kind) -> Seat:
-    """The clip an ask from chat is about, or why it cannot be changed. Buys nothing."""
+def check(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, slot_id: str, kind: Kind
+) -> tuple[Seat, str | None]:
+    """The clip an ask from chat is about and its picture, or why it cannot be changed. Buys
+    nothing."""
     edit = _open(db, owner_id, item_id, lock=False)
     base = _opened(db, edit)
     place = seat(edit, base.projected, slot_id, kind)
     _in_the_way(edit, base, place)
-    return place
+    file = transitions._file(db, edit.item, edit.job.assembly_plan or {}, place.media_id)
+    db.rollback()  # reading footage holds no connection
+    return place, visual_stills.of_shot(owner_id, item_id, place, file)
 
 
 # ── What is kept ────────────────────────────────────────────────────────────────
 
 
 def record(
-    ask_id: uuid.UUID, item_id: uuid.UUID, kind: Kind, request: str, prompt: str, place: Seat
+    ask_id: uuid.UUID,
+    item_id: uuid.UUID,
+    kind: Kind,
+    request: str,
+    prompt: str,
+    place: Seat,
+    *,
+    line: str = "",
+    still: str | None = None,
 ) -> dict[str, Any]:
     return {
         **{"ask_id": str(ask_id), "item_id": str(item_id), "kind": kind},
         **{"request": request, "prompt": prompt, "slot_id": place.slot_id},
-        "footage": place.footage,
+        **{"footage": place.footage, "line": line, "still": still},
     }
 
 
@@ -372,9 +388,10 @@ def make(
     ask_id: uuid.UUID,
     *,
     estimate_usd: Decimal,
+    with_preview: bool = False,
 ) -> None:
     """Buy the clip she saw the price of. A tap while one is made, or once one is finished, buys
-    nothing (row 3)."""
+    nothing (row 3). ``with_preview``: she saw the preview, so the clip follows it (row W3)."""
     edit = _open(db, owner_id, item_id, lock=False)
     ask = _ask(edit, item_id, ask_id)
     kind: Kind = ask["kind"]
@@ -394,20 +411,25 @@ def make(
     file = transitions._file(db, edit.item, edit.job.assembly_plan or {}, place.media_id)
     if kind == "change_clip" and file is None:
         raise AskRefused("ask_clip_unusable")
+    preview = visual_previews.frame(edit.thread, str(ask_id)) if with_preview else None
     ctx = RunContext(creator_id=str(owner_id), plan_item_id=str(item_id), job_id=str(edit.job.id))
     db.rollback()  # reading footage holds no lock and no connection
     source, trim_s = None, 0.0
     if kind == "change_clip":
         source, trim_s = _piece(owner_id, item_id, file, place, seconds)
     payload = {
-        **{"prompt": ask["prompt"], "duration": seconds, "resolution": "720p"},
+        **{"prompt": _words(ask["prompt"], preview), "duration": seconds, "resolution": "720p"},
         **{"aspect_ratio": ratio, "audio": False},
     }
     facts = {
         **{"ask_id": str(ask_id), "request": ask["request"], "trim_s": trim_s},
         **{"covers_s": covers(place), "seat": asdict(place)},
     }
-    _buy(db, ctx, kind, payload, source, facts, nth=len(tried))
+    _buy(db, ctx, kind, payload, source, facts, nth=len(tried), preview=preview)
+
+
+def _words(prompt: str, preview: FrameInput | None) -> str:
+    return f"{visual_checks.FOLLOWS}{prompt}" if preview else prompt
 
 
 def _buy(
@@ -419,10 +441,11 @@ def _buy(
     facts: dict[str, Any],
     *,
     nth: int,
+    preview: FrameInput | None = None,
 ) -> None:
     """``nth``: how many takes there were, so two taps, or a message that comes twice, are one."""
     try:
-        quoted = quote_video_job(_MODEL[kind], payload, source=source)
+        quoted = quote_video_job(_MODEL[kind], payload, source=source, reference=preview)
         submit_video_job(
             db,
             owner_id=uuid.UUID(ctx.creator_id),
@@ -433,6 +456,7 @@ def _buy(
             approved_digest=quoted.approved_digest,
             ctx=ctx,
             source=source,
+            reference=preview,
             metadata={_FACTS: facts},
         )
     except VisualsFull:
@@ -456,8 +480,10 @@ def remake(operation_id: uuid.UUID) -> str:
         if tried[-1].id != take.id:
             return "skipped"
         payload = {**metadata["payload"]}
-        payload["prompt"] = visual_checks.again(take) or payload["prompt"]
-        kept = metadata.get("source")
+        kept, followed = metadata.get("source"), metadata.get("reference")
+        preview = FrameInput(**followed) if followed else None
+        if better := visual_checks.again(take):
+            payload["prompt"] = _words(better, preview)
         try:
             if not enabled_for(owner_id):
                 raise AskRefused("ask_unavailable")
@@ -473,7 +499,7 @@ def remake(operation_id: uuid.UUID) -> str:
             db.rollback()  # sending footage holds no lock
             source = clip_inputs.ClipInput(**kept) if kept else None
             facts = {**facts, "remake_of": str(operation_id)}
-            _buy(db, ctx, ask["kind"], payload, source, facts, nth=len(tried))
+            _buy(db, ctx, ask["kind"], payload, source, facts, nth=len(tried), preview=preview)
         except (AskRefused, GroupRefused, scene_placement.PlacementRefused, HTTPException) as exc:
             db.rollback()
             log.warning(
@@ -574,12 +600,15 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
     edit = _open(db, owner_id, item_id, lock=False)
     ask = _ask(edit, item_id, ask_id)
     tried = _takes(db, owner_id, item_id, ask_id)
-    take, state = _seen(tried) if tried else (None, "offered")
+    take, state = _shown(tried)
     code = None
     if state == "making" and visual_checks.message_was_lost(take):
         visual_checks.enqueue_remake(take)
-    not_good = state == "ready" and visual_checks.faults(take) > 0
-    if state == "ready" and not not_good and not take.request_metadata.get("placed"):
+    if (
+        state == "ready"
+        and not visual_checks.faults(take)
+        and not take.request_metadata.get("placed")
+    ):
         try:
             place(db, owner_id, item_id, ask_id, by_itself=True)
         except AskRefused as exc:
@@ -587,7 +616,38 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
             code = exc.code
         edit = _open(db, owner_id, item_id, lock=False)
         take = db.get(GeneratedMediaOperation, take.id, populate_existing=True)
-    base = _opened(db, edit)
+    return _view(db, edit, _opened(db, edit), ask, take, state, code)
+
+
+def versions(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Every ask of this video, oldest first. Only reads: nothing is placed here (row V2)."""
+    edit = _open(db, owner_id, item_id, lock=False)
+    asks = [ask for ask in kept_asks(edit.thread.state) if ask.get("item_id") == str(item_id)]
+    if not asks:
+        return []
+    base, answers = _opened(db, edit), []
+    for ask in asks:
+        take, state = _shown(_takes(db, owner_id, item_id, uuid.UUID(ask["ask_id"])))
+        answers.append(_view(db, edit, base, ask, take, state, None))
+    return answers
+
+
+def _shown(tried: list[GeneratedMediaOperation]) -> tuple[GeneratedMediaOperation | None, str]:
+    return _seen(tried) if tried else (None, "offered")
+
+
+def _view(
+    db: Session,
+    edit: Editable,
+    base: Any,
+    ask: dict[str, Any],
+    take: GeneratedMediaOperation | None,
+    state: str,
+    code: str | None,
+) -> dict[str, Any]:
+    ask_id = uuid.UUID(ask["ask_id"])
+    not_good = state == "ready" and visual_checks.faults(take) > 0
+    asset = db.get(PlanItemAsset, take.asset_id) if state == "ready" and take.asset_id else None
     try:
         now = seat(edit, base.projected, ask["slot_id"], ask["kind"])
         if now.footage != ask["footage"]:
@@ -609,7 +669,19 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
         "seconds": _seconds(now, ask["kind"]) if now else None,
         "estimate_usd": str(_price(now, ask["kind"])) if now else None,
         **{"state": state, "code": code},
+        **{"slot_id": ask["slot_id"], "shot": shot_number(edit, base.projected, ask["slot_id"])},
+        **{"line": ask.get("line") or "", "still_url": visual_stills.url(ask.get("still"))},
+        "preview_url": visual_previews.url(edit.thread, str(ask_id)),
+        "clip_url": visual_stills.url(asset.gcs_path) if asset else None,
+        "poster_url": visual_stills.url(asset.preview_gcs_path) if asset else None,
+        "trim_s": float(take.request_metadata[_FACTS]["trim_s"]) if asset else None,
     }
+
+
+def shot_number(edit: Editable, shown: dict[str, Any], slot_id: str) -> int | None:
+    """The clip's number in the video, from 1."""
+    order = [slot.slot_id for slot in scene_clips.timeline(edit.job, shown)]
+    return order.index(slot_id) + 1 if slot_id in order else None
 
 
 def place(
@@ -619,10 +691,12 @@ def place(
     ask_id: uuid.UUID,
     *,
     by_itself: bool = False,
+    replace: bool = False,
 ) -> None:
     """The finished clip over its clip, in one draft revision that Undo takes back. An ask older
     than the ``visual-`` block already over that clip is refused (row 9). ``by_itself``: nobody
-    tapped, so a refusal for that reason still finishes automatic placement (rows 7 and 8)."""
+    tapped, so a refusal for that reason still finishes automatic placement (rows 7 and 8).
+    ``replace``: she picked this version, so it may also replace a newer one (row V3)."""
     edit = _open(db, owner_id, item_id, lock=False)
     tried = _takes(db, owner_id, item_id, ask_id)
     if not tried or _seen(tried)[1] != "ready":
@@ -651,7 +725,7 @@ def place(
         raise AskRefused("ask_clip_gone")
     facts = take.request_metadata[_FACTS]
     replaced = {row["id"] for row in _in_the_way(edit, base, now)}
-    if _newer_over(edit, replaced, ask):
+    if not replace and _newer_over(edit, replaced, ask):
         if by_itself:
             take.request_metadata = {**take.request_metadata, "placed": True}
             db.commit()

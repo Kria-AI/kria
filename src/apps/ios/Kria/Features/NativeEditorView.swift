@@ -19,6 +19,16 @@ struct NativeEditorView: View {
     /// The chat's generated clips. Nil when the editor was opened without its chat; it then reads them itself.
     private let cutaways: CutawayCoordinator?
     @StateObject private var ownCutaways = CutawayCoordinator()
+    /// The chat's, when it opened the editor.
+    private let chatIdeas: VisualIdeasCoordinator?
+    private let chatAsks: VisualAskCoordinator?
+    @StateObject private var ownIdeas = VisualIdeasCoordinator()
+    @StateObject private var ownAsks = VisualAskCoordinator()
+    @State private var offersAIVisuals = false
+    /// The idea the open shot was entered with.
+    @State private var openedIdea: VisualIdea?
+    private var visualIdeas: VisualIdeasCoordinator { chatIdeas ?? ownIdeas }
+    private var visualAsks: VisualAskCoordinator { chatAsks ?? ownAsks }
     @State private var moments = SavedMomentCoordinator()
     @State private var intro = IllustratedIntroCoordinator()
     @State private var cutEffects = CutEffectCoordinator()
@@ -106,12 +116,16 @@ struct NativeEditorView: View {
         conversation: (() -> AnyView)? = nil,
         sceneSets: SceneSetCoordinator? = nil,
         cutaways: CutawayCoordinator? = nil,
+        visualIdeas: VisualIdeasCoordinator? = nil,
+        visualAsks: VisualAskCoordinator? = nil,
         onBack: @escaping () -> Void
     ) {
         self.project = project
         self.libraryJobID = libraryJobID
         self.sceneSets = sceneSets
         self.cutaways = cutaways
+        chatIdeas = visualIdeas
+        chatAsks = visualAsks
         self.onBack = onBack
         self.conversation = conversation
         self.conversationAcceptedID = conversationAcceptedID
@@ -216,6 +230,13 @@ struct NativeEditorView: View {
             guard wanted else { return }
             changePanel(to: .visuals)
             session.select(nil)
+        }
+        .onReceive(visualIdeas.$isOffered) { offersAIVisuals = $0 }
+        .task(id: session.visualItemID) { await loadOwnVisuals() }
+        .onChange(of: session.shotToChange != nil && session.loadState == .loaded, initial: true) { _, wanted in
+            guard wanted, let slotID = session.shotToChange else { return }
+            session.shotToChange = nil
+            if session.document.clips.contains(where: { $0.id == slotID && !$0.removed }) { openShot(slotID) }
         }
         // A tall panel is a per-session choice: opening a tool later must
         // never start out covering the preview.
@@ -557,11 +578,16 @@ struct NativeEditorView: View {
                         NativeDrawingTransformLayer(session: session, id: selection.id)
                     }
                 }
+                .overlay { shotCompare }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 5)
                 .overlay(alignment: .bottom) {
                     if session.pendingText == nil, !lineEditing {
-                        HStack(alignment: .bottom, spacing: 0) {
+                        HStack(alignment: .bottom, spacing: 8) {
+                            if showsVisualHint, !showsContext {
+                                VisualHintPill(session: session, suggestions: visualIdeas, previews: visualAsks.previews) { openShot($0.slotID, idea: $0) }
+                                    .padding(.leading, 12)
+                            }
                             Spacer(minLength: 8)
                             if conversation != nil {
                                 KriaAIButton(
@@ -780,6 +806,7 @@ struct NativeEditorView: View {
                                     onTilt: { inspector = .tilt(selection) },
                                     onDim: { inspector = .dim(selection) },
                                     onRange: { inspector = .sourceWindow(selection) },
+                                    onChangeWithAI: changeableShot(selection).map { slotID in { openShot(slotID) } },
                                     onTransition: { openClipPanel(.transition) }
                                 )
                                     .transition(panelTransition)
@@ -899,7 +926,8 @@ struct NativeEditorView: View {
             NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets,
                               cutaways: cutaways ?? ownCutaways,
                               openIntro: intro.isOffered ? { changePanel(to: .intro) } : nil,
-                              cutEffects: cutEffects, loadCutEffects: loadCutEffects) { changePanel(to: nil) }
+                              cutEffects: cutEffects, loadCutEffects: loadCutEffects,
+                              suggestions: offersAIVisuals ? visualIdeas : nil, previews: visualAsks.previews, openIdea: { openShot($0.slotID, idea: $0) }) { changePanel(to: nil) }
                 .task(id: session.visualItemID) { await loadOwnCutaways() }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
@@ -938,9 +966,53 @@ struct NativeEditorView: View {
         case .intro:
             IllustratedIntroPanel(session: session, intro: intro,
                                   openParts: { changePanel(to: .moment($0)) }) { changePanel(to: nil) }
+        case .shotAI(let slotID):
+            VisualShotPanel(session: session, suggestions: visualIdeas, asks: visualAsks, slotID: slotID, opened: openedIdea) { changePanel(to: nil) }.id(slotID)
         case nil:
             EmptyView()
         }
+    }
+
+    @ViewBuilder private var shotCompare: some View {
+        if case .intro = panel { IntroOpeningPreview(session: session, intro: intro) }
+        if case .shotAI = panel { VisualShotCompare(suggestions: visualIdeas, previews: visualAsks.previews) }
+    }
+
+    private var showsVisualHint: Bool {
+        offersAIVisuals && !panelIsOpen && drawMode == nil && session.selection == nil && !session.isShowingPreviousPreview
+    }
+
+    private func changeableShot(_ selection: EditorSelection) -> String? {
+        guard offersAIVisuals, !session.isSceneClip(selection) else { return nil }
+        return session.sourceWindowSlot(for: selection)?.slot.id
+    }
+
+    private func openShot(_ slotID: String, idea: VisualIdea? = nil) {
+        openedIdea = idea
+        // The preview stands on the shot the panel is about.
+        if session.selection == nil, let clip = session.timelineClips.first(where: { $0.slotID == slotID }) { session.seek(to: clip.start) }
+        changePanel(to: .shotAI(slotID))
+    }
+
+    /// The two of an editor that was opened without the chat.
+    private func loadOwnVisuals() async {
+        guard chatIdeas == nil else { return }
+        #if DEBUG
+        if let server = VisualIdeasUITestFixture.editorServer(session) {
+            ownAsks.configure(client: server, itemID: "fixture", consent: { .granted }, draftChanged: {})
+            ownAsks.previews.configure(client: server, itemID: "fixture")
+            return ownIdeas.configure(client: server, itemID: "fixture", settle: { true })
+        }
+        #endif
+        guard let itemID = session.visualItemID else { return ownIdeas.clear() }
+        guard let offered = try? await model.api.creationCapabilities(), offered.visualIdeasEnabled, !Task.isCancelled else { return }
+        while session.loadState != .loaded, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        guard !Task.isCancelled, session.canHaveCutEffects else { return }
+        ownAsks.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                          settle: { [weak session] in await session?.settleForVisuals() ?? false },
+                          draftChanged: { [weak session] in await session?.synchronizePromptRevision() })
+        if offered.visualPreviewsEnabled { ownAsks.previews.configure(client: model.api, itemID: itemID) }
+        ownIdeas.configure(client: model.api, itemID: itemID, settle: { [weak session] in await session?.settleForVisuals() ?? false })
     }
 
     private func openOwnTool(_ row: EditorSelection) {
@@ -974,7 +1046,7 @@ struct NativeEditorView: View {
             // An empty draft returns nil and the pending-text observer closes the panel.
             if let selection = session.finishTextCreation() { textCreated(selection) }
         case .text: textEditingDone()
-        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles, .music, .carousel, .backgroundBar, .clip, .moment, .intro: changePanel(to: nil)
+        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles, .music, .carousel, .backgroundBar, .clip, .moment, .intro, .shotAI: changePanel(to: nil)
         case .speaker:
             if session.selection?.kind == .speaker { session.select(nil, seekToStart: false) }
             changePanel(to: nil)

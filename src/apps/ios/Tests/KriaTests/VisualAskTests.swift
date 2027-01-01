@@ -71,6 +71,19 @@ import XCTest
         XCTAssertEqual(asks.ask(Self.id)?.canBeMade, true)
     }
 
+    func testX2ThePictureIsSentOnlyWhenSheSawIt() async {
+        for seen in [true, false] {
+            let client = FakeVisualAskClient(reads: [Self.ask("offered")], makes: [.success(Self.ask("placed"))])
+            let asks = await shown(client)
+            if seen { asks.previews.saw(Self.id) }
+            asks.make(Self.id)
+            // Drawn after her tap.
+            asks.previews.saw(Self.id)
+            await asks.waitForIdle()
+            XCTAssertEqual(client.calls[1], seen ? "make 0.60 with preview" : "make 0.60")
+        }
+    }
+
     func testP3AChangedPriceIsShownAndWaitsForANewTap() async {
         let changed = APIError.conflict(detail: ConflictDetail("The price has changed.", code: "ask_changed"))
         let client = FakeVisualAskClient(reads: [Self.ask("offered"), Self.ask("offered", price: "0.80")],
@@ -136,7 +149,30 @@ import XCTest
         await asks.waitForIdle()
         asks.place(Self.id)
         await asks.waitForIdle()
-        XCTAssertEqual(client.calls, ["read", "draft", "remove", "draft", "place", "draft"])
+        XCTAssertEqual(client.calls, ["read", "draft", "remove", "draft", "list", "place", "draft", "list"])
+    }
+
+    func testD5NothingIsMadeOrMovedWhileUnsavedEditsCannotBeStored() async {
+        let client = FakeVisualAskClient(reads: [Self.ask("offered")])
+        let asks = VisualAskCoordinator(pollDelay: .milliseconds(1))
+        asks.configure(client: client, itemID: "item", consent: { .granted }, settle: { false }, draftChanged: {})
+        asks.show(Self.id)
+        await asks.waitForIdle()
+        asks.make(Self.id)
+        await asks.waitForIdle()
+        asks.place(Self.id)
+        await asks.waitForIdle()
+        XCTAssertFalse(client.calls.contains { $0.hasPrefix("make") || $0 == "place" })
+        XCTAssertEqual(asks.problem(Self.id), CutawayProblem.unreachable.message)
+    }
+
+    func testD8AnOlderServersAnswerStillMakesACard() {
+        let old = Self.ask("placed")
+        XCTAssertNil(old.stillURL)
+        XCTAssertNil(old.slotID)
+        XCTAssertEqual(VisualText.place(old), "0:02 to 0:05")
+        XCTAssertTrue(Self.ask("ready", code: "ask_not_good").cameOutBadly)
+        XCTAssertFalse(Self.ask("ready", code: "ask_no_room").cameOutBadly)
     }
 
     func testP8AnUnknownStateSellsNothingAndDoesNotSpin() {
@@ -160,6 +196,7 @@ private final class FakeVisualAskClient: VisualAskClient, @unchecked Sendable {
     private var recorded: [String] = []
     private var reads: [VisualAsk], makes: [Result<VisualAsk, Error>], moves: [Result<VisualAsk, Error>], failures: Int
     private let error: Error
+    var listed: [VisualAsk] = []
 
     /// `failures`: how many reads fail after the first one.
     init(reads: [VisualAsk], makes: [Result<VisualAsk, Error>] = [], moves: [Result<VisualAsk, Error>] = [], failures: Int = 0,
@@ -177,13 +214,16 @@ private final class FakeVisualAskClient: VisualAskClient, @unchecked Sendable {
             return reads.count > 1 ? reads.removeFirst() : reads[0]
         }
     }
-    func makeVisualAsk(itemID: String, askID: String, estimateUSD: String) async throws -> VisualAsk {
-        try lock.withLock { recorded.append("make \(estimateUSD)"); return try makes.removeFirst().get() }
+    func makeVisualAsk(itemID: String, askID: String, estimateUSD: String, withPreview: Bool) async throws -> VisualAsk {
+        try lock.withLock { recorded.append("make \(estimateUSD)\(withPreview ? " with preview" : "")"); return try makes.removeFirst().get() }
     }
     func placeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk {
         try lock.withLock { recorded.append("place"); return try moves.removeFirst().get() }
     }
     func removeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk {
         try lock.withLock { recorded.append("remove"); return try moves.removeFirst().get() }
+    }
+    func visualAsks(itemID: String) async throws -> [VisualAsk] {
+        lock.withLock { recorded.append("list"); return listed }
     }
 }

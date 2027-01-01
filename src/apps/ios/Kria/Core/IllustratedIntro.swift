@@ -26,7 +26,7 @@ struct IllustratedIntroAnswer: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey { case intro, canMake = "can_make" }
 }
 
-/// An opening that Kria wrote after looking at the video, or the creator's own, with its price.
+/// An opening that Kria wrote after looking at the video, or the creator's own. The estimate goes back with the order and is not shown.
 struct IllustratedIntroIdea: Decodable, Equatable, Sendable, Identifiable {
     /// The moment of the creator's footage it starts on, and how close.
     struct Shot: Decodable, Equatable, Sendable {
@@ -51,8 +51,8 @@ struct IllustratedIntroIdea: Decodable, Equatable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey { case id, name, line, title, subtitle, start, seconds, estimateUSD = "estimate_usd" }
 
-    /// nil: the server's price is not a number, and then nothing is offered for sale.
-    var price: String? { Double(estimateUSD).flatMap { $0.isFinite && $0 >= 0 ? SceneCardText.price($0) : nil } }
+    /// The server's estimate is no number: then nothing could be ordered with it.
+    var canMake: Bool { Double(estimateUSD).map { $0.isFinite && $0 >= 0 } ?? false }
 }
 
 struct IllustratedIntroIdeas: Decodable, Equatable, Sendable {
@@ -119,7 +119,7 @@ protocol IllustratedIntroClient: Sendable {
     func intro(itemID: String) async throws -> IllustratedIntroAnswer
     /// Buys no clip. It may take most of a minute, because the video is looked at.
     func introIdeas(itemID: String, wish: String, another: Bool) async throws -> IllustratedIntroIdeas
-    /// Buys the clip of `idea` for its price. `tap` names the tap, so sending it again finds what it ordered.
+    /// Orders the clip of `idea`. `tap` names the tap, so sending it again finds what it ordered.
     func makeIntro(itemID: String, _ idea: IllustratedIntroIdea, tap: UUID) async throws -> IllustratedIntroMade
     func introTake(itemID: String, takeID: String) async throws -> IllustratedIntroTake
     func placeIntro(itemID: String, _ order: IllustratedIntroOrder) async throws -> IllustratedIntroAnswer
@@ -190,6 +190,8 @@ extension KriaAPI {
     private(set) var ideas: IllustratedIntroIdeas?
     private(set) var order: IllustratedIntroOrder?
     private(set) var orderState: IllustratedIntroTake.State?
+    /// The opening picked in the panel, which the editor shows over its own picture.
+    var shown: IllustratedIntroIdea?
 
     /// Taps on an idea that got no answer. The next tap on it is the same one.
     @ObservationIgnored private var taps: [String: UUID] = [:]
@@ -214,7 +216,7 @@ extension KriaAPI {
 
     func clear() {
         poll?.cancel()
-        (edit, answer, step, problem, ideas, taps, order, orderState, poll) = (nil, nil, nil, nil, nil, [:], nil, nil, nil)
+        (edit, answer, step, problem, ideas, taps, order, orderState, shown, poll) = (nil, nil, nil, nil, nil, [:], nil, nil, nil, nil)
         generation += 1
     }
 
@@ -249,7 +251,7 @@ extension KriaAPI {
         return answered
     }
 
-    /// Orders the clip of `idea` for the price on its card. A clip the creator already has for it is used.
+    /// Orders the clip of `idea`, for no more than the server's own estimate. A clip the creator already has for it is used.
     func make(_ idea: IllustratedIntroIdea) async {
         await run(.ordering(idea.id)) { edit, isCurrent in
             switch await edit.consent() {

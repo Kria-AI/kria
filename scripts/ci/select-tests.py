@@ -103,7 +103,9 @@ JOURNEY_PREFIXES = (
 
 # CI-visible corpus: a mapped change must execute its incident's fixture-backed
 # tests. Broad journey inputs without a mapping block the stable required check.
-JOURNEYS = journey_registry.journeys()
+# Routing uses manifest fields only. The registry check validates markers
+# and the execution commands resolve them against the current test tree.
+JOURNEYS = journey_registry.manifest_rows()
 JOURNEY_POLICY_PATHS = (
     ".github/workflows/ci.yml",
     ".github/workflows/ci-changes.yml",
@@ -713,8 +715,12 @@ def is_ancestor(commit, head):
 
 
 def last_green_push(head):
-    """The newest completed, green push run of ios.yml on main whose commit is
-    an ancestor of `head`, or None.
+    """Most recent successful main push, even if the native job was unnecessary."""
+    return next(green_pushes(head), None)
+
+
+def green_pushes(head):
+    """Successful ios.yml pushes on the ancestry of head, newest first.
 
     Every field is checked here, not trusted to the API's filters: a
     cancelled, failed, running, manual or nightly run never proves the push
@@ -734,8 +740,7 @@ def last_green_push(head):
             and FULL_SHA.fullmatch(run["head_sha"])
             and is_ancestor(run["head_sha"], head)
         ):
-            return run
-    return None
+            yield run
 
 
 def unfinished_release():

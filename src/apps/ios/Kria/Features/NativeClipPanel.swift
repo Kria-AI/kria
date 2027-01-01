@@ -162,22 +162,22 @@ struct NativeClipPanel: View {
             caption(rangeBlocked)
         }
         if let cropBlocked, session.serverOffersClipCrop { caption(cropBlocked) }
-        if let reason = session.addClipUnavailableReason, isSplitMember { caption(reason) }
+        if let reason = session.addClipUnavailableReason, isSplitMember, !session.canReplaceTimelineMedia { caption(reason) }
         errorLine(session.splitScreenActionError, id: "native-editor-split-error")
         errorLine(session.addClipError, id: "native-editor-split-source-error")
     }
 
-    /// A clip inside a split swaps its footage through the Gallery | Saved picker; any other clip picks from the footage already in the edit.
+    /// A recap or split clip swaps its footage through the Gallery | Saved picker; any other clip picks from the footage already in the edit.
     @ViewBuilder private var replaceTile: some View {
         let choices = session.splitScreenSourceChoices
         NativeEditorTile(
             title: String(localized: "Replace"), systemImage: "arrow.triangle.2.circlepath", identifier: "native-editor-split-replace",
             accessibilityLabel: String(localized: "Replace footage")
         ) {
-            if isSplitMember { showsReplaceSheet = true } else { choosesReplacement = true }
+            if isSplitMember || session.isLocalRecap { showsReplaceSheet = true } else { choosesReplacement = true }
         }
-        .disabled(isSplitMember
-            ? ((!session.canAddTimelineMedia && choices.isEmpty) || session.isAddingClip)
+        .disabled(isSplitMember || session.isLocalRecap
+            ? ((!session.canReplaceTimelineMedia && choices.isEmpty) || session.isAddingClip)
             : choices.isEmpty)
     }
 

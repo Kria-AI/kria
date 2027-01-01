@@ -8,7 +8,8 @@ import XCTest
 /// picture, or whitespace/oversize text becomes an empty or huge text element.
 @MainActor
 final class PasteboardIntakeTests: XCTestCase {
-    private func transparentPNG() throws -> Data {
+    // Share only the immutable bytes. Each paste still uses a fresh provider and file.
+    private static let transparentPNG: Data? = {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20))
         let image = renderer.image { context in
             UIColor.clear.setFill()
@@ -16,19 +17,21 @@ final class PasteboardIntakeTests: XCTestCase {
             UIColor.red.setFill()
             context.fill(CGRect(x: 10, y: 10, width: 10, height: 10))
         }
-        return try XCTUnwrap(image.pngData())
-    }
+        return image.pngData()
+    }()
 
     private func provider(png data: Data) -> NSItemProvider {
         NSItemProvider(item: data as NSData, typeIdentifier: UTType.png.identifier)
     }
 
     func testTransparentPNGStaysAPNGWithItsAlpha() async throws {
-        let content = await PasteboardIntake.load(from: [provider(png: try transparentPNG())])
+        let original = try XCTUnwrap(Self.transparentPNG)
+        let content = await PasteboardIntake.load(from: [provider(png: original)])
         guard case .image(let url) = content else { return XCTFail("Expected an image, got \(String(describing: content))") }
         defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertEqual(url.pathExtension.lowercased(), "png")
         let data = try Data(contentsOf: url)
+        XCTAssertEqual(data, original, "A re-encoded PNG could have the same signature but lose the original bytes")
         XCTAssertEqual(Array(data.prefix(4)), [0x89, 0x50, 0x4E, 0x47], "still PNG bytes, not a JPEG re-encode")
         let cg = try XCTUnwrap(UIImage(data: data)?.cgImage)
         XCTAssertNotEqual(cg.alphaInfo, .none)
@@ -37,7 +40,7 @@ final class PasteboardIntakeTests: XCTestCase {
     }
 
     func testTheSamePictureAlwaysGetsTheSameFilename() async throws {
-        let data = try transparentPNG()
+        let data = try XCTUnwrap(Self.transparentPNG)
         var names: [String] = []
         for _ in 0..<2 {
             guard case .image(let url) = await PasteboardIntake.load(from: [provider(png: data)]) else { return XCTFail("Expected an image") }
@@ -50,7 +53,7 @@ final class PasteboardIntakeTests: XCTestCase {
 
     func testImageWinsWhenStravaAlsoPutsTheRunSummaryOnTheClipboard() async throws {
         let text = NSItemProvider(object: "5.2 km in 28:14" as NSString)
-        let content = await PasteboardIntake.load(from: [text, provider(png: try transparentPNG())])
+        let content = await PasteboardIntake.load(from: [text, provider(png: try XCTUnwrap(Self.transparentPNG))])
         guard case .image(let url) = content else { return XCTFail("Image must beat text, got \(String(describing: content))") }
         try? FileManager.default.removeItem(at: url)
     }
