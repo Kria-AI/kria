@@ -271,8 +271,11 @@ Every intent must contain:
   and candidate-hint wording is never valid provenance. For an `order` intent the quote
   must itself tell the editor to arrange clips ("put the Porto clips first", "start with
   ...", "in this order: ..."). Words that only tell where the creator went or what they
-  did ("we got to Porto first and filmed a few of these") are never an order quote: when
-  nothing better can be quoted, leave the order intent out, even if a candidate hint has it.
+  did ("we got to Porto first and filmed a few of these", "we hiked, then swam, then had
+  dinner") are never an order quote: when nothing better can be quoted, leave the order
+  intent out, even if a candidate hint has it. This is about `order` only. A group still
+  quotes the words that ask for the grouping ("group the clips by activity"), one intent
+  per named value, all with that same quote.
 - creator_text only when it is exact creator-written on-screen caption copy;
   never author it yourself.
 
