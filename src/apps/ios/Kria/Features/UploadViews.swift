@@ -1254,3 +1254,35 @@ struct UploadSourcesDetents: ViewModifier {
         }
     }
 }
+
+// KRI-1981 follow-up (review of 7fcef1df1), red-control stubs with today's behaviour: a picker whose sheet has closed
+// still writes its callbacks, and every tick and untick reaches the ledger at once, so Cancel cannot put back an
+// earlier clip that was unticked.
+extension ContinuousPickerSelection {
+    /// The sheet is closing (Cancel, Done, a rebuild or teardown): later callbacks are no longer the creator choosing.
+    mutating func close() {}
+}
+
+/// What one change of the picker's selection does to the ledger while the sheet is open, and what closing it does.
+struct PhotoPickerVisit: Equatable, Sendable {
+    struct Changes: Equatable, Sendable {
+        /// Start these, in the order picked.
+        var add: [String]
+        /// Let these go now. The view still skips any that Photos can no longer show.
+        var remove: [String]
+        /// Chosen for now: their failure lines, with Retry, stay.
+        var kept: Set<String>
+
+        var isEmpty: Bool { add.isEmpty && remove.isEmpty }
+    }
+
+    /// The sheet opened on `ledger`, the identifiers the ledger held then.
+    mutating func open(ledger: [String]) {}
+    /// The sheet closed, by Done, Cancel or a switch to another source.
+    mutating func close() {}
+
+    func changes(selection: [String], ledger: [String]) -> Changes {
+        let diff = PhotoSelectionDiff(current: selection, known: ledger)
+        return Changes(add: diff.added, remove: diff.removed, kept: Set(selection))
+    }
+}

@@ -41,16 +41,30 @@ import XCTest
     // 11. A single-slot picker (limit 1, no preselection is passed) stops replacing its clip, or an empty first
     //     callback drops it.
     // 12. New picks stop uploading in the order chosen, or a picker that honours the preselection behaves differently.
+    // Review of 7fcef1df1 (Tadic, 22:40):
+    // 13. An incomplete callback, then a complete one, reads as the untick of a clip only the incomplete one showed.
+    // 14. The creator's deliberate last untick (one clip, then `[]`) stops working.
+    // 15. A `[]` that Cancel or a teardown delivers reads as that last untick, or any callback after Cancel, Done or a
+    //     teardown changes the selection (Cancel has put the opening selection back).
+    // 16. Cancel after picks or unticks restores only the count: the ledger has already let an earlier clip go (upload
+    //     cancelled or detached, Retry tile pruned) and Cancel picks it again as a new upload. Ledger level:
+    //     `BackgroundUploadRetryTests`, "KRI-1981 Cancel puts the ledger back".
 
     private let earlier = ["e1", "e2", "e3", "e4", "e5", "e6"]
 
     /// One visit: Kria's selection starts at the preselection (or `current`) and takes each outcome, as the
-    /// coordinator writes it back.
-    private func visit(_ callbacks: [[String?]], preselected: [String], current: [String]? = nil,
-                       limit: Int = 10) -> [ContinuousPickerSelection.Outcome] {
+    /// coordinator writes it back. `closesBefore`: the sheet closes before that callback arrives, by Cancel, which puts
+    /// the opening selection back, or (`cancelled: false`) by Done or a teardown, which leave it as it is.
+    private func visit(_ callbacks: [[String?]], preselected: [String], current: [String]? = nil, limit: Int = 10,
+                       closesBefore closing: Int? = nil, cancelled: Bool = true) -> [ContinuousPickerSelection.Outcome] {
         var picker = ContinuousPickerSelection(preselected: preselected, limit: limit)
-        var selection = current ?? preselected
-        return callbacks.map { returned in
+        let opening = current ?? preselected
+        var selection = opening
+        return callbacks.enumerated().map { index, returned in
+            if index == closing {
+                picker.close()
+                if cancelled { selection = opening }
+            }
             let outcome = picker.receive(returned, current: selection)
             selection = outcome.selection
             return outcome
@@ -132,6 +146,34 @@ import XCTest
         XCTAssertEqual(visit([earlier + ["new"], laterShort], preselected: earlier).last?.selection, earlier + ["new"])
         let firstShort: [String?] = unidentified + without("e1", earlier).map(Optional.some)
         XCTAssertEqual(visit([firstShort], preselected: earlier).last?.selection, earlier)
+    }
+
+    /// Tadic (22:40): a removal needs two complete callbacks in a row. An incomplete one breaks the chain, so the next
+    /// complete one cannot drop a clip it did not also see completely before.
+    func testAnIncompleteCallbackIsNoEvidenceForTheNextCompleteOne() {
+        let three = ["A", "B", "C"]
+        XCTAssertEqual(visit([["A", "B", nil], ["A"]], preselected: three).last?.selection, three,
+                       "B was only ever in an incomplete callback")
+        XCTAssertEqual(visit([["A", "B", nil], ["A"], []], preselected: three).last?.selection, ["B", "C"],
+                       "two complete callbacks in a row: A was unticked")
+        let gap: [String?] = [nil] + without("e1", earlier).map(Optional.some) + ["new"]
+        XCTAssertEqual(visit([earlier + ["new"], gap, without("e1", earlier) + ["new"]], preselected: earlier).last?.selection,
+                       earlier + ["new"], "the callback before the drop was incomplete")
+    }
+
+    /// Tadic (22:40): `[]` after a callback of one clip is the creator unticking that last clip, but only while the
+    /// sheet is open. Apple's cancel delivers `[]` too, and after Kria's Cancel, Done or a teardown no callback changes
+    /// the selection: Cancel has put the opening selection back.
+    func testAnEmptyCallbackIsTheLastUntickOnlyWhileTheSheetIsOpen() {
+        XCTAssertEqual(visit([["e2"], []], preselected: earlier).last?.selection, without("e2", earlier), "open: the last untick")
+        XCTAssertEqual(visit([["new"], []], preselected: earlier).last?.selection, earlier)
+        XCTAssertEqual(visit([["e2"], []], preselected: earlier, closesBefore: 1).last?.selection, earlier, "after Cancel")
+        XCTAssertEqual(visit([["new"], []], preselected: earlier, closesBefore: 1).last?.selection, earlier,
+                       "after Cancel, which put the opening selection back")
+        XCTAssertEqual(visit([["new"], []], preselected: earlier, closesBefore: 1, cancelled: false).last?.selection,
+                       earlier + ["new"], "after Done or a teardown")
+        XCTAssertEqual(visit([["new"], ["new", "late"]], preselected: earlier, closesBefore: 1, cancelled: false).last?.selection,
+                       earlier + ["new"], "nothing is added once the sheet has closed either")
     }
 
     func testNewPicksStopAtTheRolesLimitCountingTheClipsKept() {
