@@ -872,6 +872,8 @@ private struct UploadPhotosPicker: UIViewControllerRepresentable {
     let limit: Int
     let filter: PHPickerFilter
     let initialIDs: [String]
+    /// Apple takes no preselection with a limit of 1.
+    private var preselected: [String] { limit > 1 ? initialIDs : [] }
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration(photoLibrary: .shared())
@@ -879,7 +881,7 @@ private struct UploadPhotosPicker: UIViewControllerRepresentable {
         config.selectionLimit = limit
         config.selection = .continuousAndOrdered
         config.disabledCapabilities = [.selectionActions]
-        if limit > 1 { config.preselectedAssetIdentifiers = initialIDs }
+        config.preselectedAssetIdentifiers = preselected
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = context.coordinator
         return picker
@@ -887,17 +889,29 @@ private struct UploadPhotosPicker: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(selection: $selection, picks: ContinuousPickerSelection(preselected: preselected, limit: limit))
+    }
 
-    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+    @MainActor final class Coordinator: NSObject, PHPickerViewControllerDelegate {
         let selection: Binding<[PhotosPickerItem]>
+        /// This picker's callbacks so far. A rebuilt picker (an album chosen) starts its own.
+        var picks: ContinuousPickerSelection
 
-        init(selection: Binding<[PhotosPickerItem]>) { self.selection = selection }
+        init(selection: Binding<[PhotosPickerItem]>, picks: ContinuousPickerSelection) {
+            self.selection = selection
+            self.picks = picks
+        }
 
+        /// KRI-1981: never the callback's list as is. iOS 26.1-26.3 draw the earlier clips unchecked and leave them
+        /// out, and taking the list detached them all (`ContinuousPickerSelection`).
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            selection.wrappedValue = results.compactMap { result in
-                result.assetIdentifier.map { PhotosPickerItem(itemIdentifier: $0) }
-            }
+            let current = selection.wrappedValue
+            let outcome = picks.receive(results.map(\.assetIdentifier), current: current.compactMap(\.itemIdentifier))
+            let items = Dictionary(current.compactMap { item in item.itemIdentifier.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
+            selection.wrappedValue = outcome.selection.map { items[$0] ?? PhotosPickerItem(itemIdentifier: $0) }
+            // After the write, so a callback this may send reads the new selection. The count never included them.
+            if !outcome.refused.isEmpty { picker.deselectAssets(withIdentifiers: outcome.refused) }
         }
     }
 }
@@ -1134,7 +1148,20 @@ struct ClipSelectionCapacity: Equatable, Sendable {
 }
 
 /// KRI-1981 follow-up: what one callback of Apple's continuous picker means for the clips Kria already counts.
-/// Red-control stub: this is today's reading, where the callback's list simply becomes the selection.
+///
+/// The picker runs out of process: the app never sees which cells are checked, only each callback's whole list, one
+/// callback per change (`.continuousAndOrdered`). A reopened picker gets the earlier clips as
+/// `preselectedAssetIdentifiers`, and iOS 26.1-26.3 ignore that list: on hosted CI (26.2) six earlier clips were drawn
+/// unchecked and the first new tap returned only itself, which read as six unticks. So a clip missing from a callback
+/// is not by itself an untick. A clip Kria counts leaves only on proof that the picker held it and let it go:
+/// - an earlier callback of this picker returned it, and this one drops exactly that clip and adds nothing; or
+/// - this is the first callback, and it is the preselection, in its order, less exactly that clip, with two or more
+///   left. A picker that drew nothing returns one clip after one tap, so this is the creator unticking a clip the
+///   picker drew as checked.
+/// Anything else keeps every clip: a callback that drops several at once, an empty first callback, a result without an
+/// identifier, or a first callback that fits both readings (two earlier clips, one returned). New picks fill up to
+/// `limit` in total, counting the clips kept; the rest are refused, for the picker to deselect. With a limit of 1 the
+/// picker gets no preselection and is one slot, so a pick replaces the clip there.
 struct ContinuousPickerSelection: Equatable, Sendable {
     struct Outcome: Equatable, Sendable {
         /// Kria's selection after the callback.
@@ -1145,7 +1172,12 @@ struct ContinuousPickerSelection: Equatable, Sendable {
 
     /// The identifiers passed to the picker as `preselectedAssetIdentifiers` (none when `limit` is 1).
     let preselected: [String]
-    var limit: Int
+    /// The picker's own `selectionLimit`: what the creator saw they could choose when it opened.
+    let limit: Int
+    /// What the last callback returned; nil before the first.
+    private var held: [String]?
+    /// Picks refused last time, which the picker may still show: dropping one is not the creator's untick.
+    private var refusedLastTime: Set<String> = []
 
     init(preselected: [String], limit: Int) {
         self.preselected = preselected
@@ -1155,7 +1187,26 @@ struct ContinuousPickerSelection: Equatable, Sendable {
     /// `returned`: the callback's asset identifiers, in its order (nil for a result without one). `current`: Kria's
     /// selection when the callback arrives.
     mutating func receive(_ returned: [String?], current: [String]) -> Outcome {
-        Outcome(selection: returned.compactMap { $0 })
+        let ids = returned.compactMap { $0 }
+        let returnedSet = Set(ids)
+        let complete = !returned.contains(nil)
+        var unticked: String?
+        if complete, let held {
+            let dropped = held.filter { !returnedSet.contains($0) && !refusedLastTime.contains($0) }
+            if dropped.count == 1, returnedSet.isSubset(of: Set(held)) { unticked = dropped[0] }
+        } else if complete {
+            let missing = preselected.filter { !returnedSet.contains($0) }
+            if missing.count == 1, ids.count >= 2, ids == preselected.filter({ $0 != missing[0] }) { unticked = missing[0] }
+        }
+        let before = held ?? []
+        held = complete ? ids : before + ids.filter { !before.contains($0) }
+        var selection = current.filter { $0 != unticked }
+        var refused: [String] = []
+        for id in ids where !selection.contains(id) {
+            if limit <= 1 { selection = [id] } else if selection.count < limit { selection.append(id) } else { refused.append(id) }
+        }
+        refusedLastTime = Set(refused)
+        return Outcome(selection: selection, refused: refused)
     }
 }
 
