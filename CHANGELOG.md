@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.50.0] - 2027-01-01
+
+### Changed
+- feat: one look for the whole video, asked for in chat (KRI-1830) (#3032) <!-- release-pr: 3032 -->
+
 ## [0.93.49.0] - 2027-01-01
 
 ### Changed
