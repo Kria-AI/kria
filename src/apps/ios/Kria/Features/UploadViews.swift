@@ -1133,6 +1133,32 @@ struct ClipSelectionCapacity: Equatable, Sendable {
     }
 }
 
+/// KRI-1981 follow-up: what one callback of Apple's continuous picker means for the clips Kria already counts.
+/// Red-control stub: this is today's reading, where the callback's list simply becomes the selection.
+struct ContinuousPickerSelection: Equatable, Sendable {
+    struct Outcome: Equatable, Sendable {
+        /// Kria's selection after the callback.
+        var selection: [String]
+        /// New picks that do not fit under `limit`; the picker must be told to deselect them.
+        var refused: [String] = []
+    }
+
+    /// The identifiers passed to the picker as `preselectedAssetIdentifiers` (none when `limit` is 1).
+    let preselected: [String]
+    var limit: Int
+
+    init(preselected: [String], limit: Int) {
+        self.preselected = preselected
+        self.limit = limit
+    }
+
+    /// `returned`: the callback's asset identifiers, in its order (nil for a result without one). `current`: Kria's
+    /// selection when the callback arrives.
+    mutating func receive(_ returned: [String?], current: [String]) -> Outcome {
+        Outcome(selection: returned.compactMap { $0 })
+    }
+}
+
 struct ImportedMedia: Transferable {
     let url: URL
     static var transferRepresentation: some TransferRepresentation {

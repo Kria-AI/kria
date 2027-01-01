@@ -735,11 +735,39 @@ final class CreationUITests: XCTestCase {
         collections.tap()
         XCTAssertTrue(album.waitForExistence(timeout: 10))
         album.tap()
-        XCTAssertTrue(eventually { videos.count == 3 && videos.allElementsBoundByIndex.allSatisfy(\.isSelected) })
-        let proof = XCTAttachment(screenshot: app.screenshot())
-        proof.name = "Apple Photos album with all three videos selected"
-        proof.lifetime = .keepAlways
-        add(proof)
+        XCTAssertTrue(eventually { videos.count == 3 })
+        func keep(_ name: String) {
+            let proof = XCTAttachment(screenshot: app.screenshot())
+            proof.name = name
+            proof.lifetime = .keepAlways
+            add(proof)
+        }
+        // Taps until Apple draws the cell `checked`, then holds Kria's count at `expected` for three seconds: a
+        // callback read the wrong way changes the count just after Apple's cell has changed.
+        func toggle(_ cell: XCUIElement, checked: Bool, expected: String) {
+            app.tapPickerImage(cell)
+            if !eventually(timeout: 6, { cell.isSelected == checked }) {
+                cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            XCTAssertTrue(eventually(timeout: 10) { cell.isSelected == checked }, "Apple's cell checked: \(cell.isSelected)")
+            XCTAssertTrue(eventually(timeout: 10) { count.label.hasPrefix(expected) }, count.label)
+            XCTAssertFalse(eventually(timeout: 3) { !count.label.hasPrefix(expected) }, "Kria's count left \(expected): \(count.label)")
+        }
+        // KRI-1981: Apple draws the album as chosen only where it honours `preselectedAssetIdentifiers`. iOS 26.1-26.3
+        // ignore it (hosted CI, 26.2: no cell checked while Kria counts three), so there a tap must not drop the others.
+        let second = videos.element(boundBy: 1)
+        if eventually(timeout: 5, { videos.allElementsBoundByIndex.allSatisfy(\.isSelected) }) {
+            keep("Apple Photos album with all three videos selected")
+            // Tadic: the creator's first action unticks a clip the picker drew as checked, and it leaves.
+            toggle(second, checked: false, expected: "2 of")
+        } else {
+            XCTAssertEqual(videos.allElementsBoundByIndex.filter(\.isSelected).count, 0, "Apple draws all of the preselection or none")
+            keep("Apple Photos album drawn without its preselection")
+            toggle(second, checked: true, expected: "3 of")
+            // Returned, then dropped: a real untick still removes it.
+            toggle(second, checked: false, expected: "2 of")
+        }
+        toggle(second, checked: true, expected: "3 of")
         app.buttons["photos-picker-done"].tap()
         let reachedUpload = app.staticTexts["The data couldn\u{2019}t be read because it isn\u{2019}t in the correct format."]
         XCTAssertTrue(reachedUpload.waitForExistence(timeout: 25), app.debugDescription)
