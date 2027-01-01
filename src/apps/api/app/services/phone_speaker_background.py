@@ -28,6 +28,9 @@ from app.models import PlanItemAsset
 from app.services.phone_sources import PHONE_VISUALS_FIELD
 from app.services.phone_subtitled_editor import pinned_visual
 
+# Photos one Save may pin for its motion scenes: three full film strips.
+MAX_MOTION_PHOTOS = 24
+
 # Creator-facing words for each refusal of a chat edit that sets a background (S18): an
 # honest "couldn't" with the reason, in both reply languages (a test pins that every code
 # the Save validator and the pin raise is here). Shared by the v1 copilot edit and the v2
@@ -360,6 +363,31 @@ def backdrop_pin_requests(job: Any, variant_id: str, payload: Any) -> list[str]:
     return ids
 
 
+def motion_pin_requests(job: Any, variant_id: str, payload: Any) -> list[str]:
+    """Pool photos a Save that SETS motion scenes needs pinned first (KRI-1997). Empty while the
+    gate is closed or on a cloud edit, whose Save validates them on its own."""
+    scenes = getattr(payload, "motion_scenes", None)
+    if not scenes:
+        return []
+    from app.pipeline.phone_recipe_shared import PHONE_MOTION_PRESETS  # noqa: PLC0415
+    from app.routes.generative_jobs import (  # noqa: PLC0415
+        _find_variant,
+        _phone_motion_scene_capability,
+    )
+
+    if not _phone_motion_scene_capability(job, _find_variant(job, variant_id) or {}):
+        return []
+    ids: dict[str, None] = {}
+    for scene in scenes:
+        params = scene.get("params") if scene.get("preset_id") in PHONE_MOTION_PRESETS else None
+        refs = params.get("assets") if isinstance(params, dict) else None
+        for ref in refs if isinstance(refs, list) else []:
+            if isinstance(ref, dict) and isinstance(ref.get("asset_id"), str):
+                ids[ref["asset_id"]] = None
+    # The schema's own ceiling is refused by the validator; never download past it here.
+    return list(ids)[:MAX_MOTION_PHOTOS]
+
+
 async def pin_background_for_commit(
     db: AsyncSession, job: Any, variant_id: str, payload: Any, *, plan_item_id: uuid.UUID
 ) -> None:
@@ -380,6 +408,16 @@ async def pin_background_for_commit(
             kind=None,
             not_in_pool="clip_backdrop_media_not_in_pool",
             unavailable="clip_backdrop_media_unreadable",
+        )
+    for media_id in motion_pin_requests(job, variant_id, payload):
+        await pin_pool_visual_for_background(
+            db,
+            job,
+            plan_item_id=plan_item_id,
+            media_id=media_id,
+            kind="image",
+            not_in_pool="motion_asset_unavailable",
+            unavailable="motion_asset_unavailable",
         )
     from app.services.generated_overlay_pool import (  # noqa: PLC0415
         pin_generated_overlays_for_commit,
@@ -408,6 +446,16 @@ def pin_background_for_commit_sync(
             kind=None,
             not_in_pool="clip_backdrop_media_not_in_pool",
             unavailable="clip_backdrop_media_unreadable",
+        )
+    for media_id in motion_pin_requests(job, variant_id, payload):
+        pin_pool_visual_for_background_sync(
+            db,
+            job,
+            plan_item_id=plan_item_id,
+            media_id=media_id,
+            kind="image",
+            not_in_pool="motion_asset_unavailable",
+            unavailable="motion_asset_unavailable",
         )
     from app.services.generated_overlay_pool import (  # noqa: PLC0415
         pin_generated_overlays_for_commit_sync,

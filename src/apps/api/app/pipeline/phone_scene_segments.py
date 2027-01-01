@@ -274,6 +274,7 @@ def unrippled_lanes(
     clip_tilts: object = None,
     visual_blocks: object = (),
     camera_effects: object = (),
+    motion_scenes: object = (),
     timed_cards: object = (),
 ) -> list[str]:
     """The lanes this edit carries that a scene pause cannot move yet (see the module doc)."""
@@ -285,6 +286,7 @@ def unrippled_lanes(
         "clip_tilts": bool(clip_tilts),
         "visual_blocks": bool(visual_blocks),
         "camera_effects": bool(camera_effects),
+        "motion_scenes": bool(motion_scenes),
         "timed_cards": bool(timed_cards),
     }
     return [name for name, present in named.items() if present]

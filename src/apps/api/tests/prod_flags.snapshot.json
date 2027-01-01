@@ -1193,13 +1193,13 @@
       "source": "fly-digest:2026-12-19",
       "value": true
     },
-    "phone_caption_row_budget_enabled": {
-      "source": "default",
-      "value": true
-    },
     "phone_camera_pulses_enabled": {
       "source": "default",
       "value": false
+    },
+    "phone_caption_row_budget_enabled": {
+      "source": "default",
+      "value": true
     },
     "phone_caption_shape_enabled": {
       "source": "fly-digest:2026-12-19",
@@ -1236,6 +1236,10 @@
     "phone_guided_text_face_placement_enabled": {
       "source": "fly-digest:2026-12-19",
       "value": true
+    },
+    "phone_motion_scenes_enabled": {
+      "source": "default",
+      "value": false
     },
     "phone_narrated_caption_edits_enabled": {
       "source": "default",

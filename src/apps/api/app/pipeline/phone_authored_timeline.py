@@ -289,7 +289,7 @@ def compile_phone_authored_timeline(
         cursor = split_duration
     register_backdrop_visuals(clips, visuals=visuals, assets=assets, manifest=manifest)
     presentation = render_presentation(variant, cursor)
-    for key in ("carousel_moment", "motion_scenes", "custom_effects"):
+    for key in ("carousel_moment", "custom_effects"):
         if presentation.get(key):
             raise ValueError(f"authored phone {key} is not phone-qualified")
     canvas = canvas_for_orientation(variant.get("orientation"))

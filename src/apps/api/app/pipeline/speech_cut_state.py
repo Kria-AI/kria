@@ -790,6 +790,51 @@ def project_canvas_background(
     return result
 
 
+_MOTION_FPS = 30
+_MOTION_MAX_FRAMES = 240
+
+
+def motion_rows_in_seconds(rows: Sequence[dict]) -> list[dict]:
+    """Motion scenes are timed in 30 fps frames; the speech clock only moves rows in seconds."""
+    return [
+        {
+            **row,
+            "start_s": _round_time(row["start_frame"] / _MOTION_FPS),
+            "end_s": _round_time(row["end_frame_exclusive"] / _MOTION_FPS),
+        }
+        if isinstance(row.get("start_frame"), int)
+        and isinstance(row.get("end_frame_exclusive"), int)
+        else row
+        for row in rows
+    ]
+
+
+def motion_rows_in_frames(rows: Sequence[dict]) -> list[dict]:
+    """The inverse, after a projection. A scene over a cut comes back in parts; parts that still
+    touch are one scene again (its animation must not restart), and a part the new order moved
+    away is dropped."""
+    whole: dict[str, dict] = {}
+    out: list[dict] = []
+    for row in rows:
+        if "start_s" not in row:
+            out.append(row)
+            continue
+        scene_id = str(row.get("id")).split("-part-")[0]
+        prior = whole.get(scene_id)
+        if prior is None:
+            whole[scene_id] = prior = {**row, "id": scene_id}
+            out.append(prior)
+        elif row["start_s"] - prior["end_s"] <= 2 / _MOTION_FPS:
+            prior["end_s"] = max(prior["end_s"], row["end_s"])
+    for row in out:
+        if "start_s" in row:
+            start = round(row.pop("start_s") * _MOTION_FPS)
+            end = max(start + 1, round(row.pop("end_s") * _MOTION_FPS))
+            row["start_frame"] = start
+            row["end_frame_exclusive"] = min(end, start + _MOTION_MAX_FRAMES)
+    return out
+
+
 def _record_segment_id(record: dict) -> str | None:
     return record.get("segment_id") or (record.get("source_params") or {}).get("segment_id")
 
@@ -991,6 +1036,8 @@ def initial_speech_timing_basis(variant: dict, slots: Sequence[dict]) -> dict:
             records = canonical_caption_rows(records)
         elif field == "text_elements":
             records = authored_speech_texts(records)
+        elif field == "motion_scenes":
+            records = motion_rows_in_seconds(records)
         basis[field] = [speech_basis_entry(record, slots) for record in records]
     if "text_elements" in basis:
         basis["text_elements"] = [

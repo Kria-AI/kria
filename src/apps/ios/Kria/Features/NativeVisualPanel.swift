@@ -129,9 +129,9 @@ struct NativeVisualPanel: View {
         session.canEditOperation(["clips.transitions"], section: .timeline) && session.document.clips.count > 1
     }
     private var availableCategories: [Category] {
-        // KRI-1997: Camera FX opens on an iPhone edit only while the server says Save can draw it.
+        // KRI-1997: Motion and Camera FX open on an iPhone edit only while the server says Save can draw them.
         let base: [Category] = session.rendersOnDevice
-            ? (session.canEdit(.cameraEffects) ? [.media, .camera] : [.media])
+            ? [.media] + (session.canEdit(.motionScenes) ? [.motion] : []) + (session.canEdit(.cameraEffects) ? [.camera] : [])
             : [.media, .cards, .motion, .camera]
         return transitionsCategoryAvailable ? base + [.transitions] : base
     }
