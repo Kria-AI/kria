@@ -40,3 +40,21 @@ clients belong in the full path.
 - At base 7c2c914569, the history check found the successful native build and
   compiled string steps in [run 53020323838](https://github.com/Kria-AI/kria/actions/runs/53020323838).
   The infrastructure diff itself requires full CI.
+
+### Baseline coverage follow-up (#3018)
+
+The baseline-to-current-main comparison must classify the complete Git diff,
+not only paths beginning with `IOS_NATIVE_INPUTS`. The existing native-input
+classifier also includes top-level API parity fixtures and unknown shared
+paths. Only the two explicitly harmless PR runner files and version-only
+metadata changes may be excluded from that classifier. A missing/invalid Git
+diff or missing baseline still falls back to full verification.
+
+Real temporary Git histories reproduce the old false eligibility on added and
+deleted top-level parity fixtures and unknown shared files (four failures before
+the fix). The same checks pass with full-diff classification. The tests cover
+additions, edits and removals, an ordinary native source as a negative control,
+docs and runner-only changes as positive controls, and distinguish a root
+package version-only update from a dependency update. This proves routing,
+not hosted run time or any app behavior. A hosted isolated test-only canary and
+mixed-change fallback remain necessary to measure the seven-minute target.

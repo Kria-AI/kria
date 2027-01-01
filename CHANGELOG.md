@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.37.0] - 2027-01-01
+
+### Changed
+- test(ios): synchronize intake wake and cancellation without fixed delays (#3024) <!-- release-pr: 3024 -->
+
+## [0.93.36.0] - 2027-01-01
+
+### Changed
+- feat(visuals): transitions and the opening as pictures, without prices (KRI-1830) (#3019) <!-- release-pr: 3019 -->
+
+## [0.93.35.0] - 2027-01-01
+
+### Changed
+- fix(ci): fail closed on unverified iPhone baseline inputs (KRI-1534) (#3021) <!-- release-pr: 3021 -->
+
 ## [0.93.34.0] - 2027-01-01
 
 ### Changed

@@ -674,7 +674,7 @@ struct NativeVisualPanel: View {
             }
         }
         if let openIntro {
-            NativeEditorDestinationRow(title: String(localized: "Illustrated intro"), identifier: "native-editor-open-intro") {
+            NativeEditorDestinationRow(title: String(localized: "Opening"), identifier: "native-editor-open-intro") {
                 adding = false
                 openIntro()
             }

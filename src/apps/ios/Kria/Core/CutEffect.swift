@@ -56,6 +56,9 @@ struct CutEffect: Decodable, Equatable, Sendable, Identifiable {
 
     /// The version as the server says it may play now.
     func usable(_ take: String?) -> Take? { takes.first { $0.id == take && $0.canChoose && $0.assetID != nil } }
+
+    /// The version in the video now. nil: the normal cut plays.
+    var playing: Take? { bypassed ? nil : usable(activeTakeID) }
 }
 
 struct VideoLoop: Decodable, Equatable, Sendable {
@@ -87,7 +90,7 @@ enum CutEffectWish {
     static func isEmpty(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
-/// What Kria wrote after looking at the shots, for one cut or the loop, with the price of one version.
+/// What Kria wrote after looking at the shots, for one cut or the loop. The estimate goes back with the order and is not shown.
 struct CutEffectIdea: Decodable, Equatable, Sendable, Identifiable {
     let id: String
     let kind: String
@@ -103,6 +106,8 @@ struct CutEffectIdea: Decodable, Equatable, Sendable, Identifiable {
         case id, kind, title, line, leftSlotID = "left_slot_id", rightSlotID = "right_slot_id", cutS = "cut_s", seconds, estimateUSD = "estimate_usd"
     }
 
+    /// The server's estimate is no number: then nothing could be ordered with it.
+    var canMake: Bool { Double(estimateUSD).map { $0.isFinite && $0 >= 0 } ?? false }
     var place: CutEffectPlace { kind == "loop" ? .loop : .cut(left: leftSlotID, right: rightSlotID) }
 }
 
@@ -179,7 +184,7 @@ protocol CutEffectClient: Sendable {
     func videoLoop(itemID: String) async throws -> VideoLoop
     /// Buys no clip. It may take most of a minute, because the shots are looked at.
     func cutEffectIdeas(itemID: String, _ question: CutEffectQuestion) async throws -> CutEffectIdeas
-    /// Buys one version of `idea` for its price. `tap` names the tap, so sending it again finds what it ordered.
+    /// Orders one version of `idea`. `tap` names the tap, so sending it again finds what it ordered.
     func makeCutEffect(itemID: String, _ idea: CutEffectIdea, tap: UUID) async throws
     func moveCutEffect(itemID: String, _ move: CutEffectMove) async throws -> CutEffectAnswer
 }

@@ -5313,8 +5313,8 @@
   ],
   [
    "app/services/illustrated_intro.py",
-   "The video or the price has changed. Check the price again.",
-   "Video ya da fiyat değişti. Fiyatı yeniden kontrol et."
+   "The video has changed. Look at the ideas again.",
+   "Video değişti. Fikirlere yeniden bak."
   ],
   [
    "app/services/illustrated_intro.py",
@@ -6872,6 +6872,11 @@
    "app/services/visual_asks.py",
    "The clip or the price has changed. Check it and tap again.",
    "Klip ya da fiyat değişti. Kontrol edip yeniden dokun."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The video or the price has changed. Check the price again.",
+   "Video ya da fiyat değişti. Fiyatı yeniden kontrol et."
   ]
  ]
 }
