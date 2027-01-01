@@ -112,7 +112,18 @@ jobs:
           CI_PUSH_NATIVE_SELECTION: ${{ inputs.push_native_selection }}
           CI_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ inputs.push_native_selection && github.token || '' }}
-        run: python3 scripts/ci/select-tests.py
+          PROBE_REF: ${{ github.head_ref }}
+        # PROBE ONLY, NEVER MERGE (lean PR gate timing, #3009): a pull request
+        # from codex/lean-gate-probe-* selects for its head's last merged change
+        # alone (the head's first parent is the base), so its legs run exactly
+        # the gate that change would get once the lean gate is on main.
+        run: |
+          if [[ "$CI_EVENT" == pull_request && "$PROBE_REF" == codex/lean-gate-probe-* ]]; then
+            CI_BASE="$(git rev-parse "$CI_HEAD^1")"
+            export CI_BASE
+            echo "Probe: selecting for $CI_BASE..$CI_HEAD only" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 scripts/ci/select-tests.py
       - name: Distribute API tests by measured time
         id: plan
         if: steps.select.outputs.api == 'true'
