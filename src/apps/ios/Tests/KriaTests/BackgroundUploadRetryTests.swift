@@ -1276,8 +1276,13 @@ import UIKit
         XCTAssertTrue(accepted)
         let record = try XCTUnwrap(coordinator.records.first)
         let uploadFile = URL(fileURLWithPath: record.localFilePath)
+        // Reproduce the instant when the background scrub writer has created its cache
+        // beside the original, before it discovers that the fixture isn't a playable video.
+        let cache = projectDirectory.originals.appendingPathComponent(TimelineScrubCopies.folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         let originals = try FileManager.default.contentsOfDirectory(at: projectDirectory.originals, includingPropertiesForKeys: nil)
-        XCTAssertEqual(originals.count, 1)
+            .filter { !($0.hasDirectoryPath && $0.lastPathComponent == TimelineScrubCopies.folderName) }
+        XCTAssertEqual(originals.count, 1, "Unexpected original entries: \(originals.map(\.lastPathComponent))")
         let original = try XCTUnwrap(originals.first)
 
         XCTAssertEqual(fileIdentity(original), exportIdentity, "project original must be the exported bytes, not a copy")
