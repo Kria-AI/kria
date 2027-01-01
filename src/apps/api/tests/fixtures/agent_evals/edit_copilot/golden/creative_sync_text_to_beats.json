@@ -86,5 +86,5 @@
     "source": "hand_authored_golden",
     "case": "beat-sync request copies timings exactly from MUSIC BEAT MARKS"
   },
-  "prompt_sha": "a1f8e6e6052bf961"
+  "prompt_sha": "1fffe034acd84bef"
 }

@@ -113,5 +113,5 @@
     "case": "answer to the vague-longer question resolves to set_total_duration without another question",
     "lane": "copilot-vague-shorter"
   },
-  "prompt_sha": "3902895bb533653f"
+  "prompt_sha": "9b2d1ca8254127fa"
 }

@@ -3921,15 +3921,16 @@ class Settings(BaseSettings):
     # `fly secrets set GLOSSARY_PACING_CURVES_ENABLED=false --app nova-video` + restart
     # api+worker.
     glossary_pacing_curves_enabled: bool = True
-    # Video-editing craft rules. shadow: inject prompt blocks, run validators and
-    # review, log block_default coercions as craft_would_coerce without changing
-    # output. enforce: also coerce unasked speed ramps and flash-white
+    # Video-editing craft rules. shadow: observe only. Run validators and review, log
+    # block_default coercions as craft_would_coerce, and send the same prompts as off.
+    # enforce: also add the prompt blocks and coerce unasked speed ramps and flash-white
     # interstitials. off: byte-identical prompts and plans to the glossary base.
     # Promote default to enforce after 7 days or >= 200 renders per format,
     # whichever is later, if telemetry shows no creator-intent regressions.
     # Rollback: `fly secrets set CRAFT_RULES_MODE=off --app nova-video` + restart
     # api+worker.
     craft_rules_mode: Literal["off", "shadow", "enforce"] = "shadow"
+    # Applies in enforce only; false enforces the coercions with unchanged prompts.
     craft_prompt_blocks_enabled: bool = True
     # Text-explainer unit (prompt fidelity): a planner direction of `text_explainer` or
     # `guided_story` is built as a story on the phone montage route (story beats from

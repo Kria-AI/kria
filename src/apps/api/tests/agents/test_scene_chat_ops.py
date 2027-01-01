@@ -89,13 +89,10 @@ def test_p1_closed_chat_scenes_leave_the_copilot_request_byte_identical(monkeypa
     prompt, tools = _request(snapshot)
     assert _sha(json.dumps(snapshot, sort_keys=True, default=str)) == BEFORE["snapshot"]
     from app.agents._skills import load_skill
-    from app.pipeline.craft_rules import craft_format_for_context, craft_prompt_suffix
     from app.pipeline.glossary import skill_for_context
 
     skill = load_skill(skill_for_context(snapshot))
-    craft = craft_prompt_suffix(("cut_pacing", "transition"), craft_format_for_context(snapshot))
-    assert craft
-    needle = "\n\n" + skill + "\n\n" + craft
+    needle = "\n\n" + skill
     assert needle in prompt
     assert _sha(prompt.replace(needle, "", 1)) == BEFORE["prompt"]
     request = ToolsEditCopilotAgent(None).tool_request(

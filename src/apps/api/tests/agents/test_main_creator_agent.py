@@ -595,17 +595,11 @@ def test_reaction_beats_prompt_section_omitted_when_capability_unavailable() -> 
         clip_facts_note="",
     )
     expected = rules.rstrip("\n") + "\n\n" + turn
-    from app.pipeline.craft_rules import craft_format_for_context, craft_prompt_suffix
     from app.pipeline.glossary import skill_for_context
 
-    craft = craft_prompt_suffix(
-        ("cut_pacing", "title_caption"),
-        craft_format_for_context(manifest=agent_input.capability_manifest),
-    )
     skills = (
         main_creator_module.load_skill(skill_for_context(manifest=agent_input.capability_manifest))
         + "\n\n"
-        + ((craft + "\n\n") if craft else "")
         + main_creator_module.load_skill("edit-story")
         + "\n\n"
         + main_creator_module.load_skill("grounded-hook")

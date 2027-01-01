@@ -1,6 +1,6 @@
 {
   "agent": "nova.compose.sfx_placement",
-  "prompt_version": "2026-12-29-v4",
+  "prompt_version": "2026-11-20-v3",
   "input": {
     "words": [
       {
@@ -133,5 +133,5 @@
     "source": "hand-authored-golden",
     "contract": "a general request places effects only on supplied word marks, at least 1.5s apart, none in the last 0.5s"
   },
-  "prompt_sha": "0030c7b5afdb1f67"
+  "prompt_sha": "ef38f842bd4596f6"
 }

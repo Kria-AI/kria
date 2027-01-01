@@ -187,8 +187,14 @@ def craft_active() -> bool:
     return craft_mode() != "off"
 
 
+def craft_prompts_active() -> bool:
+    """May craft rules change any prompt? Only in enforce: shadow observes, so it must send
+    the same prompts as off."""
+    return craft_mode() == "enforce" and craft_prompt_blocks_enabled()
+
+
 def craft_blocks_active() -> bool:
-    return craft_active() and craft_prompt_blocks_enabled() and craft_rules_available()
+    return craft_prompts_active() and craft_rules_available()
 
 
 def craft_stamp() -> dict[str, Any]:
@@ -366,8 +372,8 @@ _SFX_RULE3_OLD = (
 
 
 def restore_base_prompt(prompt: str, *, kind: str) -> str:
-    """When craft is off, put the glossary-base director/sfx wording back."""
-    if craft_active():
+    """Unless craft prompts are on, put the glossary-base director/sfx wording back."""
+    if craft_prompts_active():
         return prompt
     if kind == "edit_director":
         return prompt.replace(_DIRECTOR_TRANSITION_NEW, _DIRECTOR_TRANSITION_OLD)

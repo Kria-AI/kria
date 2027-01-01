@@ -120,15 +120,19 @@ class MontageReviewAgent(Agent[MontageReviewInput, MontageReviewOutput]):
             ),
             candidate_moments=json.dumps(input.candidate_moments, ensure_ascii=False),
         )
-        from app.pipeline.craft_rules import craft_active, craft_prompt_suffix  # noqa: PLC0415
+        from app.pipeline.craft_rules import (  # noqa: PLC0415
+            craft_prompt_suffix,
+            craft_prompts_active,
+        )
 
-        if not craft_active():
+        if not craft_prompts_active():
             return prompt
         craft = craft_prompt_suffix(("cut_pacing", "review"), "montage")
         extra = (
             "\n\nFor each adjacent pair of proposed cuts, optionally name the join "
             "carrier as one of direction, shape, gesture, sound_lead, rhythm_contrast, "
-            "pause, or none. Include joins in the JSON when you can see the boundary. "
+            "pause, or none. Include joins in the JSON when you can see the boundary: "
+            'each item is {"after_cut_id", "carrier", "note"} for the boundary after that cut. '
             "Old responses without joins remain valid."
         )
         if craft:

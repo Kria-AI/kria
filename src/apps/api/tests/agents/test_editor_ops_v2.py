@@ -69,7 +69,6 @@ def test_prompt_preserves_legacy_contract_and_uses_server_bound_with_marker(monk
 
     baseline = render(plain)
     from app.agents._skills import load_skill
-    from app.pipeline.craft_rules import craft_prompt_suffix
 
     expected = (
         load_prompt(
@@ -82,8 +81,6 @@ def test_prompt_preserves_legacy_contract_and_uses_server_bound_with_marker(monk
         ).rstrip("\n")
         + "\n\n\n"
         + load_skill("design-glossary-montage")
-        + "\n\n"
-        + craft_prompt_suffix(("cut_pacing", "transition"), "montage")
         + "\n\n"
         + load_prompt(
             "edit_copilot_turn",

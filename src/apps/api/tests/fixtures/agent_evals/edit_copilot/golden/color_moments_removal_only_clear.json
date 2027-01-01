@@ -73,5 +73,5 @@
     "case": "closed gate on an edit that still has a moment: the snapshot marks the lane REMOVAL ONLY and taking the moment off survives as one op",
     "lane": "color_moments"
   },
-  "prompt_sha": "162d087a32f0e3fd"
+  "prompt_sha": "19312781bc40ee50"
 }

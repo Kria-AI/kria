@@ -77,7 +77,7 @@ def test_layer2_cache_key_folds_craft_rules_hash(monkeypatch):
 
 
 def test_captured_prompts_contain_only_the_format_blocks(monkeypatch):
-    monkeypatch.setattr(settings, "craft_rules_mode", "shadow")
+    monkeypatch.setattr(settings, "craft_rules_mode", "enforce")
     monkeypatch.setattr(settings, "craft_prompt_blocks_enabled", True)
     cases = [
         ("montage", _manifest(edit_format="montage"), {"edit_format": "montage"}),
@@ -148,12 +148,67 @@ def test_captured_prompts_contain_only_the_format_blocks(monkeypatch):
         )
     )
     assert load_craft_block("cut_pacing", "montage") in review
+    assert "carrier" in review
     director_txt = Path("prompts/edit_director.txt").read_text(encoding="utf-8")
     sfx_txt = Path("prompts/sfx_placement.txt").read_text(encoding="utf-8")
     assert "flash for a sharp reveal" not in director_txt
     assert "never suggest flash or speed ramps unasked" in director_txt
     assert "whooshes on motion or transitions, risers into reveals" not in sfx_txt
     assert "no synthetic whooshes or risers unless the creator asked" in sfx_txt
+
+
+def _every_craft_prompt() -> dict[str, str]:
+    """One rendered prompt for each agent that craft rules can change."""
+    snapshot = {"edit_format": "montage"}
+    cut = {
+        "cut_id": "cut-1",
+        "media_id": "a",
+        "source_start_s": 0,
+        "source_end_s": 1,
+        "output_duration_s": 1,
+    }
+    return {
+        "main_creator": MainCreatorAgent(object()).render_prompt(
+            MainCreatorInput(user_message="cut this", capability_manifest=_manifest())
+        ),
+        "edit_copilot": EditCopilotAgent(object()).rules_prompt(
+            EditCopilotInput(variant_snapshot=snapshot)
+        ),
+        "edit_director": EditDirectorAgent(object()).render_prompt(
+            EditDirectorInput(variant_snapshot=snapshot)
+        ),
+        "slide_post_composer": SlidePostComposerAgent(object()).render_prompt(
+            SlidePostComposerInput(media=[SlidePostMediaItem(id="a", description="a street")])
+        ),
+        "sfx_placement": SfxPlacementAgent(object()).render_prompt(
+            SfxPlacementInput(
+                moments=[{"start_s": 0.0, "end_s": 1.0, "description": "a pan hit"}],
+                effects=[SfxCatalogEffect(effect_id="tick", name="tick")],
+                duration_s=4.0,
+                edit_format="montage",
+            )
+        ),
+        "montage_review": MontageReviewAgent(object()).render_prompt(
+            MontageReviewInput(
+                file_uri="files/a", source_media_id="a", source_duration_s=8, proposed_cuts=[cut]
+            )
+        ),
+    }
+
+
+def test_shadow_sends_the_same_prompts_as_off(monkeypatch):
+    """Shadow only observes. A changed prompt changes what creators get before enforce is on."""
+    monkeypatch.setattr(settings, "craft_prompt_blocks_enabled", True)
+    monkeypatch.setattr(settings, "craft_rules_mode", "off")
+    off = _every_craft_prompt()
+    monkeypatch.setattr(settings, "craft_rules_mode", "shadow")
+    assert _every_craft_prompt() == off
+    assert not any("carrier" in prompt for prompt in off.values())
+    monkeypatch.setattr(settings, "craft_rules_mode", "enforce")
+    enforced = _every_craft_prompt()
+    assert [name for name in off if enforced[name] == off[name]] == []
+    monkeypatch.setattr(settings, "craft_prompt_blocks_enabled", False)
+    assert _every_craft_prompt() == off
 
 
 def test_off_mode_prompts_match_the_glossary_base(monkeypatch):
