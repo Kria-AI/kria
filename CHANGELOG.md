@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.47.0] - 2027-01-01
+
+### Changed
+- ci(ios): the nightly runs seven balanced parts, three at a time, inside the 2-hour limit (KRI-1943) (#3037) <!-- release-pr: 3037 -->
+
 ## [0.93.46.0] - 2027-01-01
 
 ### Changed
