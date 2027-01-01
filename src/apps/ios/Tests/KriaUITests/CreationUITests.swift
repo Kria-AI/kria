@@ -876,36 +876,6 @@ final class CreationUITests: XCTestCase {
     }
 
     /// Limited Photos access keeps the Kria grid of allowed items, plus Add more photos, Files, and Saved uploads.
-    func testLimitedPhotosAccessShowsAllowedGridAndAddMore() {
-        let app = XCUIApplication()
-        app.resetAuthorizationStatus(for: .photos)
-        app.launchArguments = ["-ui-testing-chat", "-ui-testing-photo-library-limited",
-                               "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
-        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
-        app.launchEnvironment["KRIA_CHAT_SAVED_UPLOADS"] = "1"
-        app.launch()
-        createFreshChat(in: app)
-        app.chooseFormat("montage")
-        let seeAll = app.buttons["choose-videos"]
-        XCTAssertTrue(seeAll.waitForExistence(timeout: 5))
-        func allowFullAccess(_ alert: XCUIElement) -> Bool {
-            guard alert.buttons.count == 3 else { return false }
-            alert.buttons.element(boundBy: 1).tap()
-            return true
-        }
-        let monitor = addUIInterruptionMonitor(withDescription: "Photos access", handler: allowFullAccess)
-        defer { removeUIInterruptionMonitor(monitor) }
-        seeAll.tap()
-        XCTAssertTrue(app.waitForLibraryGallery())
-        XCTAssertTrue(app.buttons["gallery-add-more-photos"].waitForExistence(timeout: 8),
-                      "limited access offers Add more photos on the Kria grid")
-        XCTAssertTrue(app.buttons["gallery-tile-0"].waitForExistence(timeout: 8),
-                      "limited access shows the allowed items in the same grid")
-        XCTAssertTrue(app.buttons["gallery-files"].exists)
-        XCTAssertTrue(app.buttons["Saved uploads"].exists || app.descendants(matching: .any)["gallery-segments"].exists)
-        XCTAssertFalse(app.staticTexts["Kria can't see your photos."].exists)
-    }
-
     /// Add more photos must reload the limited grid after the allowed set changes, without closing the sheet.
     /// The UI-test stand-in adds a video and reports it through the same library-change source the picker
     /// completion and Photos observer feed. Failure mode: the grid reloads at tap time, so a photo allowed
@@ -933,8 +903,13 @@ final class CreationUITests: XCTestCase {
         defer { removeUIInterruptionMonitor(monitor) }
         seeAll.tap()
         XCTAssertTrue(app.waitForLibraryGallery())
-        XCTAssertTrue(app.buttons["gallery-add-more-photos"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["gallery-tile-0"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["gallery-add-more-photos"].waitForExistence(timeout: 8),
+                      "limited access offers Add more photos on the Kria grid")
+        XCTAssertTrue(app.buttons["gallery-tile-0"].waitForExistence(timeout: 8),
+                      "limited access shows the allowed items in the same grid")
+        XCTAssertTrue(app.buttons["gallery-files"].exists)
+        XCTAssertTrue(app.buttons["Saved uploads"].exists || app.descendants(matching: .any)["gallery-segments"].exists)
+        XCTAssertFalse(app.staticTexts["Kria can't see your photos."].exists)
         let grid = app.descendants(matching: .any)["gallery-grid"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
         let before = Int(grid.value as? String ?? "") ?? 0
