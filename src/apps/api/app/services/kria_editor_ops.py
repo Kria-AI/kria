@@ -2875,6 +2875,8 @@ def build_editor_snapshot(
         snapshot["visual_asks"] = visuals
         if isinstance(visuals.get("looks"), dict):
             snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "visual_look"]
+        if visuals.get("graphics") is True:
+            snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "visual_graphic"]
     if moments := clip_context.get("effect_groups"):
         # KRI-1819: change one part of a generated moment (`app.kria.effect_group_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "effect_group"]

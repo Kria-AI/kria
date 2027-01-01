@@ -5,6 +5,8 @@ The copilot reads the creator's message. Where asks are open (``view``) it may a
 which clip and how to say it to the picture model; nothing here reads her words.
 ``request_look {title, request, prompt, photo_id?}`` is the same for every shot at once
 (`services/visual_looks.py`), and its card is one ``visual_look_offer`` event.
+The kind ``add_graphic`` is made by Kria itself (`services/visual_graphics.py`): ``start`` also
+starts making it, because nothing is bought.
 
 It travels with the clip offers of `cutaway_chat` (the plan's ``cutaway_actions``, their task and
 their redrive). ``check`` keeps the asks whose clip can take one and says so in the chat's language.
@@ -24,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.kria.reply_language import say
 from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, Job
-from app.services import visual_asks, visual_looks
+from app.services import visual_asks, visual_graphics, visual_looks
 
 log = structlog.get_logger()
 
@@ -57,12 +59,15 @@ def visible_events(rows: list[Any]) -> list[Any]:
     """Hide the cards an app cannot draw."""
     from app.services.client_protocol import (  # noqa: PLC0415
         CLIP_EDITS_FEATURE,
+        VISUAL_GRAPHICS_FEATURE,
         VISUAL_LOOKS_FEATURE,
         current_client_features,
     )
 
     needs = {EVENT_TYPE: CLIP_EDITS_FEATURE, LOOK_EVENT_TYPE: VISUAL_LOOKS_FEATURE}
     hidden = {kind for kind, name in needs.items() if name not in current_client_features()}
+    if VISUAL_GRAPHICS_FEATURE not in current_client_features():
+        rows = [row for row in rows if not visual_graphics.is_graphic(row.payload or {})]
     return [row for row in rows if row.event_type not in hidden] if hidden else rows
 
 
@@ -93,6 +98,8 @@ async def view(
             if ask.get("item_id") == str(item_id) and not ask.get("look_id")
         ][-8:]
     }
+    if visual_graphics.available(owner_id, features):
+        section["graphics"] = True
     if visual_looks.available(owner_id, features):
         section["looks"] = {
             "photos": await db.run_sync(visual_looks.photos, owner_id, item_id),
@@ -105,6 +112,15 @@ async def view(
     return section
 
 
+def _check_graphic(
+    owner_id: uuid.UUID, item_id: uuid.UUID, ask: dict[str, Any]
+) -> tuple[visual_asks.Seat, str | None, float]:
+    from app.database import sync_session  # noqa: PLC0415
+
+    with sync_session() as db:
+        return visual_graphics.check(db, owner_id, item_id, ask)
+
+
 def _check_sync(
     owner_id: uuid.UUID, item_id: uuid.UUID, slot_id: str, kind: visual_asks.Kind
 ) -> tuple[visual_asks.Seat, str | None]:
@@ -115,6 +131,11 @@ def _check_sync(
 
 
 def _sentence(kind: str, place: visual_asks.Seat) -> str:
+    if kind == visual_graphics.KIND:
+        return say(
+            en="I'm making it now. It goes into your video when it's ready.",
+            tr="Şimdi yapıyorum. Hazır olunca videona eklenir.",
+        )
     told = (
         say(
             en="I can make that change on the clip. Nothing is made until you tap the card.",
@@ -152,32 +173,38 @@ async def check(
     seen: set[str] = set()
     for index, ask in enumerate(asks):
         slot_id = str(slots[ask["slot_index"]].get("slot_id") or "")
-        if slot_id in seen:
+        graphic = ask["kind"] == visual_graphics.KIND
+        # Several graphics can play over one clip. It has one AI version only.
+        if slot_id in seen and not graphic:
             continue
-        seen.add(slot_id)
+        if not graphic:
+            seen.add(slot_id)
+        length_s = 0.0
         try:
-            place, still = await asyncio.to_thread(
-                _check_sync, owner_id, item_id, slot_id, ask["kind"]
-            )
+            if graphic:
+                place, still, length_s = await asyncio.to_thread(
+                    _check_graphic, owner_id, item_id, {**ask, "slot_id": slot_id}
+                )
+            else:
+                place, still = await asyncio.to_thread(
+                    _check_sync, owner_id, item_id, slot_id, ask["kind"]
+                )
         except visual_asks.AskRefused as exc:
             sentences.append(visual_asks.message(exc.code))
             continue
         ask_id = uuid.uuid5(uuid.UUID(turn_id), f"visual:{index}")
-        actions.append(
-            AskVisual(
-                kind="visual",
-                offer_id=ask_id,
-                ask=visual_asks.record(
-                    ask_id,
-                    item_id,
-                    ask["kind"],
-                    trim_at_word(ask["request"], visual_asks.MAX_REQUEST_CHARS),
-                    ask["prompt"],
-                    place,
-                    still=still,
-                ),
-            )
+        stored = visual_asks.record(
+            ask_id,
+            item_id,
+            ask["kind"],
+            trim_at_word(ask["request"], visual_asks.MAX_REQUEST_CHARS),
+            ask["prompt"],
+            place,
+            still=still,
         )
+        if graphic:
+            stored = visual_graphics.record(stored, at_s=ask["at_s"], length_s=length_s)
+        actions.append(AskVisual(kind="visual", offer_id=ask_id, ask=stored))
         sentences.append(_sentence(ask["kind"], place))
     return actions, list(dict.fromkeys(sentences))
 
@@ -250,6 +277,7 @@ async def start(
     else:
         state = visual_asks.with_record(thread.state, action.ask)
         event, item_id = EVENT_TYPE, action.ask["item_id"]
+    graphic = event == EVENT_TYPE and visual_graphics.is_graphic(action.ask)
     named = "look_id" if event == LOOK_EVENT_TYPE else "ask_id"
     thread.state = {
         **state,
@@ -261,8 +289,14 @@ async def start(
         role="assistant",
         event_type=event,
         content=None,
-        payload={"v": 1, "item_id": item_id, named: str(action.offer_id)},
+        payload={
+            **{"v": 1, "item_id": item_id, named: str(action.offer_id)},
+            **({"kind": visual_graphics.KIND} if graphic else {}),
+        },
         client_event_id=f"{event}:{action.offer_id}",
     )
     await db.commit()
+    if graphic:
+        ask = action.ask
+        await asyncio.to_thread(visual_graphics.enqueue, owner_id, uuid.UUID(item_id), ask)
     return "offered"

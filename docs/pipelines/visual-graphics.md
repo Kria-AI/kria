@@ -4,7 +4,7 @@ Emir, 1 January 2027: "our main usage isn't going to be with these random style 
 animations, texts, stickers etc". Talking and Voiceover already play see-through scenes as cards. In a
 Montage a scene could only be a clip of its own. This puts one over her shots, asked for in chat.
 
-State: design, nothing built yet.
+State: built (server and iPhone); not tried with the real designer yet.
 
 ## How it works
 

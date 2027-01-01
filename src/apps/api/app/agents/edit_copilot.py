@@ -244,7 +244,11 @@ log = structlog.get_logger()
 # v161: request_look {title, request, prompt, photo_id?} asks for one look over the whole video (ONE
 # LOOK FOR THE WHOLE VIDEO, prompts/edit_copilot_ops/visual_look.txt, and ASKED LOOKS), printed only
 # where the snapshot offers the `visual_look` family, so every other prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v161"
+# v163: request_visual takes the kind add_graphic {at_s?, length_s?}, an animation, words or a
+# sticker over a clip (ANIMATIONS, WORDS AND STICKERS ON TOP,
+# prompts/edit_copilot_ops/visual_graphic.txt), printed only where the snapshot offers the
+# `visual_graphic` family, so every other prompt is byte-identical. v162 is taken by another branch.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v163"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
