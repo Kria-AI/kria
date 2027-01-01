@@ -2224,20 +2224,51 @@ def caption_preview_build(protocol: int | None, features: object = ()) -> Iterat
         _CAPTION_PREVIEW_BUILD.reset(token)
 
 
+# The approving build of a phone Job, for paint gates only. Kept apart from
+# `_CAPTION_PREVIEW_BUILD`, which also picks the one-row grouping rule: a Montage or Voiceover
+# worker compile must know the phone it draws for without changing how its captions are grouped.
+_COMPILE_BUILD: ContextVar[tuple[int | None] | None] = ContextVar(
+    "kria_phone_compile_build", default=None
+)
+
+
+@contextmanager
+def phone_compile_build(protocol: int | None) -> Iterator[None]:
+    """Paint caption layers, inside this block, for the app build ``protocol``."""
+    token = _COMPILE_BUILD.set((protocol,))
+    try:
+        yield
+    finally:
+        _COMPILE_BUILD.reset(token)
+
+
+def _bound_compile_build() -> tuple[int | None] | None:
+    """The build a worker bound (``(None,)`` when that build is unknown); None when unbound."""
+    preview = _CAPTION_PREVIEW_BUILD.get()
+    return (preview[0],) if preview is not None else _COMPILE_BUILD.get()
+
+
 def compile_client_protocol() -> int | None:
     """The app build this compile is for.
 
-    A worker binds that build with ``caption_preview_build``. An HTTP request
-    records it with ``set_client_protocol``. When the preview build is bound,
-    including a bound protocol of ``None``, that value wins and does not fall
-    through to the request protocol. An unknown bound build stays closed.
+    A worker binds that build with ``caption_preview_build`` or ``phone_compile_build``.
+    An HTTP request records it with ``set_client_protocol``. A bound build wins, and a
+    bound ``None`` does not fall through to the request protocol: an unknown build
+    stays closed.
     """
-    bound = _CAPTION_PREVIEW_BUILD.get()
+    bound = _bound_compile_build()
     if bound is not None:
         return bound[0]
     from app.services.client_protocol import current_client_protocol
 
     return current_client_protocol()
+
+
+def bound_build_decodes(minimum: int) -> bool:
+    """May a worker compile use paint that needs app protocol ``minimum``? True when no build
+    is bound (the request gates decide); a bound unknown build stays closed."""
+    bound = _bound_compile_build()
+    return bound is None or (bound[0] is not None and bound[0] >= minimum)
 
 
 def caption_pieces_for(protocol: int | None, features: frozenset[str]) -> bool:

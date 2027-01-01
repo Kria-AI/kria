@@ -965,22 +965,13 @@ def recipe_has_text_designs(recipe: Any) -> bool:
     )
 
 
-def recipe_without_unsupported_karaoke_scrims(recipe: Any) -> Any:
-    """Drop karaoke-line and lyric-line scrims a receiving build below 82 rejects.
+def recipe_without_karaoke_scrims(recipe: Any) -> Any:
+    """``recipe`` without the karaoke-line and lyric-line scrims a build below
+    ``KARAOKE_LYRIC_SCRIM_PROTOCOL`` rejects; ``recipe`` itself when it has none.
 
     ``srgb_blend`` stays, and a static designed scrim stays: protocol 55 already
-    decodes those. Protocol 82 and later keep the pinned recipe unchanged. An
-    unknown receiving protocol stays closed and strips, so a phone never gets a
-    recipe it would refuse as a whole.
+    decodes those.
     """
-    from app.services.client_protocol import (  # noqa: PLC0415
-        KARAOKE_LYRIC_SCRIM_PROTOCOL,
-        current_client_protocol,
-    )
-
-    protocol = current_client_protocol()
-    if protocol is not None and protocol >= KARAOKE_LYRIC_SCRIM_PROTOCOL:
-        return recipe
     layers = list(getattr(recipe, "text_layers", None) or [])
     updated = []
     changed = False
@@ -998,21 +989,37 @@ def recipe_without_unsupported_karaoke_scrims(recipe: Any) -> Any:
     return recipe.model_copy(update={"text_layers": updated})
 
 
-def request_for_receiving_client(request: Any) -> Any:
-    """The pinned request, or a same-revision view with karaoke/lyric scrims stripped.
-
-    The pin itself stays full so a later protocol-82 read still gets the scrim.
-    The returned identity digest matches the recipe this caller receives.
-    """
+def request_without_karaoke_scrims(request: Any) -> Any:
+    """The same-revision view of ``request`` that a build below
+    ``KARAOKE_LYRIC_SCRIM_PROTOCOL`` is given; ``request`` itself when nothing changes."""
     from app.kria.device_render import recipe_digest  # noqa: PLC0415
 
-    recipe = recipe_without_unsupported_karaoke_scrims(request.recipe)
+    recipe = recipe_without_karaoke_scrims(request.recipe)
     if recipe is request.recipe:
         return request
     # Copy the pinned request so recovery and every other field stay. Only the
     # stripped recipe and the digest that names it change.
     identity = request.identity.model_copy(update={"recipe_digest": recipe_digest(recipe)})
     return request.model_copy(update={"identity": identity, "recipe": recipe})
+
+
+def request_for_receiving_client(request: Any) -> Any:
+    """The pinned request as the calling build receives it.
+
+    The pin itself stays full so a later protocol-82 read still gets the scrim. An
+    unknown calling build stays closed and gets the stripped view, so a phone never
+    gets a recipe it would refuse as a whole. Every identity handed to a phone must
+    come from here: the phone matches it against the request it fetched.
+    """
+    from app.services.client_protocol import (  # noqa: PLC0415
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+        current_client_protocol,
+    )
+
+    protocol = current_client_protocol()
+    if protocol is not None and protocol >= KARAOKE_LYRIC_SCRIM_PROTOCOL:
+        return request
+    return request_without_karaoke_scrims(request)
 
 
 def text_designs_update_detail(recipe: Any) -> dict | None:

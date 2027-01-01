@@ -307,15 +307,28 @@ def _stamp_design_paint(layer, overlay: dict, *, layer_id: str, canvas):
         TextScrim,
     )
     from app.pipeline import text_overlay_skia as cloud  # noqa: PLC0415
+    from app.pipeline.phone_captions import (  # noqa: PLC0415
+        bound_build_decodes,
+        compile_client_protocol,
+    )
+    from app.services.client_protocol import (  # noqa: PLC0415
+        INFORMATIVE_TEXT_DESIGNS_PROTOCOL,
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+    )
     from app.services.phone_rollout import text_designs_phone_supported  # noqa: PLC0415
     from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
 
+    hybrid = str(overlay.get("shadow_style") or "").startswith("caption_hybrid_f_")
+    if hybrid and not bound_build_decodes(INFORMATIVE_TEXT_DESIGNS_PROTOCOL):
+        # Every default caption is Treatment F, and no approval stamp gates it the way one gates
+        # a designed row. A worker compiling for a build below 55 would pin `srgb_blend` on an
+        # ordinary caption, and that phone would get "Update Kria" (426) instead of its video.
+        return layer
     if not text_designs_phone_supported():
         # Treatment F captions keep their glyph shadows when the text-designs
         # gate is closed. sRGB blend and the bright scrim still need that gate,
         # but a closed gate is the default caption path, not a designed-row
         # fallback, so it must not emit text_design_phone_fallback.
-        hybrid = str(overlay.get("shadow_style") or "").startswith("caption_hybrid_f_")
         if not hybrid:
             record_pipeline_event(
                 "overlay",
@@ -328,13 +341,9 @@ def _stamp_design_paint(layer, overlay: dict, *, layer_id: str, canvas):
     if not isinstance(scrim, dict):
         return layer
     if layer.effect in {"karaoke-line", "lyric-line"}:
-        from app.pipeline.phone_captions import compile_client_protocol  # noqa: PLC0415
-        from app.services.client_protocol import KARAOKE_LYRIC_SCRIM_PROTOCOL  # noqa: PLC0415
-
         # Builds that already decode textDesigns still reject a scrim on these
-        # effects. The first Talking recipe is compiled in a worker inside
-        # caption_preview_build, which does not set current_client_protocol.
-        # compile_client_protocol reads that bound build, then the request.
+        # effects. A worker binds the Job's build and has no request protocol;
+        # compile_client_protocol reads the bound build, then the request.
         protocol = compile_client_protocol()
         if protocol is None or protocol < KARAOKE_LYRIC_SCRIM_PROTOCOL:
             return layer

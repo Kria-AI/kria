@@ -2425,6 +2425,62 @@ def test_a_stripped_delivery_keeps_every_non_scrim_request_field(fixture, monkey
         clear_request_context()
 
 
+@pytest.mark.parametrize("outcome", ["failed", "stopped"])
+def test_a_report_after_the_app_updates_names_the_view_it_was_given(fixture, monkeypatch, outcome):
+    """The phone fetched the stripped view on protocol 81, updated Kria, then reported on 82.
+    The report names the same pinned revision, so it must not read as superseded."""
+    from app.services.client_protocol import KARAOKE_LYRIC_SCRIM_PROTOCOL, clear_request_context
+
+    monkeypatch.setattr(routes, "_owned_job", AsyncMock(return_value=fixture.job))
+    _karaoke_scrim_recipe(fixture, monkeypatch)
+    try:
+        delivered = _get(fixture, str(KARAOKE_LYRIC_SCRIM_PROTOCOL - 1)).json()["request"][
+            "identity"
+        ]
+        assert delivered != fixture.request.identity.model_dump(mode="json")
+        reason = "export_failed" if outcome == "failed" else "cancelled_by_user"
+        body = {"identity": delivered, "reason_code": reason, "detail": ""}
+        url = f"/me/jobs/{fixture.job.id}/device-render/failures"
+        headers = {"X-Kria-Client-Protocol": str(KARAOKE_LYRIC_SCRIM_PROTOCOL)}
+        reported = fixture.client.post(url, json=body, headers=headers)
+        assert reported.status_code == 200, reported.text
+        stranger = {**body, "identity": {**delivered, "recipe_digest": "0" * 64}}
+        refused = fixture.client.post(url, json=stranger, headers=headers)
+        assert refused.status_code == 409, "any other digest is still superseded"
+    finally:
+        clear_request_context()
+
+
+@pytest.mark.parametrize("below", [True, False], ids=["stripped", "full"])
+@pytest.mark.parametrize("stopped", [False, True], ids=["retry", "resume"])
+def test_a_retry_names_the_request_the_same_phone_fetches_next(
+    fixture, monkeypatch, below, stopped
+):
+    """The iPhone ties the creator's Try again to the identity the retry answers with and starts
+    the render only when its next GET names that same identity (`DeviceRenderUserInitiation`)."""
+    from app.services.client_protocol import KARAOKE_LYRIC_SCRIM_PROTOCOL, clear_request_context
+
+    protocol = str(KARAOKE_LYRIC_SCRIM_PROTOCOL - below)
+    monkeypatch.setattr(routes, "_owned_job", AsyncMock(return_value=fixture.job))
+    _karaoke_scrim_recipe(fixture, monkeypatch)
+    headers = {"X-Kria-Client-Protocol": protocol}
+    base = f"/me/jobs/{fixture.job.id}/device-render"
+    try:
+        fetched = _get(fixture, protocol).json()["request"]["identity"]
+        reason = "cancelled_by_user" if stopped else "export_failed"
+        reported = fixture.client.post(
+            f"{base}/failures",
+            json={"identity": fetched, "reason_code": reason, "detail": ""},
+            headers=headers,
+        )
+        assert reported.status_code == 200, reported.text
+        retried = fixture.client.post(f"{base}/retry", json={"identity": fetched}, headers=headers)
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["identity"] == _get(fixture, protocol).json()["request"]["identity"]
+    finally:
+        clear_request_context()
+
+
 def _text_check(status="failed", visible=True, at=11.89):
     return {
         "kind": "text",

@@ -457,3 +457,49 @@ def test_worker_talking_compile_reads_the_caption_preview_build(monkeypatch):
     finally:
         clear_request_context()
     assert current_client_protocol() is None
+
+
+@pytest.mark.parametrize(
+    ("build", "blended"),
+    [("older", False), ("unknown", False), ("designs", True), ("current", True)],
+)
+@pytest.mark.parametrize("effect", ["static", "karaoke-line"])
+def test_a_worker_never_pins_caption_paint_an_old_build_cannot_decode(
+    monkeypatch, build, blended, effect
+):
+    """Every default caption is Treatment F. A worker that stamps `srgb_blend` on one for a build
+    below 55 locks that creator out of an ordinary video with a 426 (`text_designs_update_detail`).
+    The caption keeps its shadows; only the undecodable keys are left out."""
+    from app.config import settings
+    from app.pipeline.caption_legibility import caption_hybrid_f_scrim
+    from app.pipeline.phone_captions import phone_compile_build
+    from app.services.client_protocol import (
+        INFORMATIVE_TEXT_DESIGNS_PROTOCOL,
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+        clear_request_context,
+    )
+
+    protocol = {
+        "older": INFORMATIVE_TEXT_DESIGNS_PROTOCOL - 1,
+        "unknown": None,
+        "designs": INFORMATIVE_TEXT_DESIGNS_PROTOCOL,
+        "current": KARAOKE_LYRIC_SCRIM_PROTOCOL,
+    }[build]
+
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", ["textDesigns"])
+    clear_request_context()
+    overlay = {
+        **_karaoke_overlay(),
+        "effect": effect,
+        "shadow_style": "caption_hybrid_f_bright",
+        "srgb_blend": True,
+        "scrim": caption_hybrid_f_scrim(0.22),
+        "outline_px": 0,
+    }
+    with phone_compile_build(protocol):
+        layer, _ = compile_text_overlay(overlay, layer_id="caption-0", canvas=Canvas(1080, 1920))
+    assert bool(layer.srgb_blend) is blended
+    if not blended:
+        assert layer.scrim is None
+    assert all(len(run.blur_layers) == 3 for run in layer.runs)
