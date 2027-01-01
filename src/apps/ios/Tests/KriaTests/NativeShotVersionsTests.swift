@@ -152,4 +152,21 @@ final class NativeShotVersionsTests: XCTestCase {
         XCTAssertEqual(session.timelineItems.filter { $0.kind == .visualBlock }.map(\.id), ["photo"])
         XCTAssertEqual(session.shotVersionItem(slotID: try slot(1, in: session))?.start ?? -1, 3, accuracy: 0.001)
     }
+
+    func testS6TheClipShowsTheChangeAlsoWhenOnlyTheFinishedVideoIsThere() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        try Data("made".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let session = try self.session()
+        let id = try slot(1, in: session), finished = URL(fileURLWithPath: "/finished.mp4")
+        XCTAssertTrue(session.showOriginalShot(slotID: id))
+        try session.placeFixtureVersion(id: Self.row, slotID: id, file: file)
+        func pictures() -> [URL] {
+            NativeTimelineContent(session: session, snapshot: nil, rendered: finished, sources: [:], items: session.timelineItems)
+                .pictures[clip(1, in: session)]?.map(\.url) ?? []
+        }
+        XCTAssertEqual(pictures(), [finished, file])
+        XCTAssertTrue(session.showOriginalShot(slotID: id))
+        XCTAssertEqual(pictures(), [finished])
+    }
 }
