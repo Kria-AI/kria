@@ -196,8 +196,8 @@ def refusal(code: str) -> str | None:
             "istediğini anlat. Başlığı sonra değiştirebilirsin.",
         ),
         "intro_quote_changed": lambda: say(
-            en="The video or the price has changed. Check the price again.",
-            tr="Video ya da fiyat değişti. Fiyatı yeniden kontrol et.",
+            en="The video has changed. Look at the ideas again.",
+            tr="Video değişti. Fikirlere yeniden bak.",
         ),
     }.get(code)
     return told() if told else None

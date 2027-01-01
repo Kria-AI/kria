@@ -131,6 +131,7 @@ every version. No answer or sentence names a price any more. `estimate_usd` stay
 | V9 | A photo that does not open is left out and nobody says so | It is named in `skipped`, until it opens or leaves the video | `test_v9_*` |
 | V10 | The app asks for ideas for an account that is closed | `visual_ideas` is false, and nothing is asked | `test_v10_*` |
 | V11 | Another creator reads the versions or dismisses an idea | Refused | `test_v11_*` |
+| V12 | What she did not want in one video is suggested in the next, or another creator's taste counts | The model is told the newest six from her other videos, after those of this one. Undo counts there too, and they are never shown or hidden here | `test_v12_*` |
 
 ### The preview before a clip is made
 
