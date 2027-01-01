@@ -12,6 +12,106 @@
    "Değişiklikleri düzenleyicide incele. Kaydetmeden önce geri alabilirsin."
   ],
   [
+   "app/kria/scene_remake.py",
+   "A scene I made isn't in your video now, so the new version starts without it. It's still in your Visuals.",
+   "Yaptığım bir sahne şu anki videonda yok, o yüzden yeni sürüm de onsuz başlıyor. Hâlâ Görseller'inde duruyor."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "I couldn't put it in",
+   "onu yerleştiremedim"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "I'll keep the scene I made ({names}) over the same words.",
+   "Yaptığım sahneyi ({names}) aynı sözlerin üzerinde tutacağım."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "I'll keep the scenes I made ({names}), each over the same words.",
+   "Yaptığım sahneleri ({names}) kendi sözlerinin üzerinde tutacağım."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "It's still in your Visuals. Choose a time for it there, or leave it out.",
+   "Hâlâ Görseller'inde duruyor. Orada ona bir zaman seç ya da dışarıda bırak."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Some of the scenes I made for this aren't in this video",
+   "Bunun için yaptığım sahnelerin bazıları bu videoda yok"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The scene I made for this isn't in this video",
+   "Bunun için yaptığım sahne bu videoda yok"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The scene I made for this isn't in your video now, so the new one starts without it",
+   "Bunun için yaptığım sahne şu anki videonda yok, o yüzden yenisi de onsuz başlıyor"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The scene I made for this stays over the same words",
+   "Bunun için yaptığım sahne aynı sözlerin üzerinde kalıyor"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "There's no scene for this in your Visuals. You can ask me for it in the finished video",
+   "Bunun için Görseller'inde bir sahne yok. Biten videoda benden isteyebilirsin"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "They're still in your Visuals. Choose a time for them there, or leave them out.",
+   "Hâlâ Görseller'inde duruyorlar. Orada onlara bir zaman seç ya da dışarıda bırak."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "another picture is there now",
+   "şimdi orada başka bir görsel var"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "the video ends before the scene does",
+   "video sahneden önce bitiyor"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "the words it was over aren't in this video",
+   "üzerinde durduğu sözler bu videoda yok"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "I can't keep a scene in this kind of video",
+   "bu tür bir videoda sahneyi koruyamıyorum"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "you say its words a different number of times now, so I couldn't tell where it goes",
+   "sözlerini artık farklı sayıda söylüyorsun, nereye gideceğini anlayamadım"
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "{names} won't be in the new version, but it stays in your Visuals. You can add it again once the video is ready.",
+   "{names} yeni sürümde olmayacak ama Görseller'inde kalıyor. Video hazır olunca yeniden ekleyebilirsin."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "{names} won't be in the new version, but they stay in your Visuals. You can add them again once the video is ready.",
+   "{names} yeni sürümde olmayacak ama Görseller'inde kalıyorlar. Video hazır olunca yeniden ekleyebilirsin."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "“{title}” isn't in the video: you deleted it from your Visuals.",
+   "“{title}” videoda yok: onu Görseller'inden sildin."
+  ],
+  [
+   "app/kria/scene_remake.py",
+   "“{title}” isn't in the video: {why}.",
+   "“{title}” videoda yok: {why}."
+  ],
+  [
    "app/kria/brief_checks.py",
    "Clips left out as you asked: {count}.",
    "İstediğin gibi dışarıda kalan klip: {count}."

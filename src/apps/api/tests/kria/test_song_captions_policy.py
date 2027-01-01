@@ -194,6 +194,7 @@ async def _plan(
             intent_clips=[],
             creator_request=history if history is not None else text,
             raw_creator_request=raw,
+            remake=None,
         ),
         output=SimpleNamespace(action=action),
         brief_request=None,

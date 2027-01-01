@@ -3518,6 +3518,57 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertNil(session.visualError)
     }
 
+    /// KRI-1949 with KRI-1975: the creator chose a time, the connection dropped, and the creator chose another one. The clip is in
+    /// the video once, where the creator last put it.
+    func testAClipPlacedAgainAtAnotherTimeGoesWhereItWasLastPut() async throws {
+        let (session, fake, uploads) = try await Self.phoneVoiceoverSession(mediaOpen: true)
+        defer { _ = uploads }
+        let clip = try XCTUnwrap(fake.visualPool?.first { $0.kind == "video" })
+        fake.registerEditorSourceErrors = [URLError(.networkConnectionLost)]
+        await session.addLibraryVisual(clip, at: 0)
+        XCTAssertEqual(session.pendingEditorImports.map(\.status), ["failed"])
+
+        await session.addLibraryVisual(clip, at: 0.5)
+        XCTAssertEqual(session.document.visualBlocks.map(\.startS), [0.5])
+        XCTAssertEqual(Set(fake.registeredImportIDs).count, 1, "The second tap carried on the same try")
+        XCTAssertTrue(session.pendingEditorImports.isEmpty)
+    }
+
+    /// The same while the first try's Retry is still on its way: the tap starts nothing beside it, and the new time counts.
+    func testAnotherTimeChosenWhileARetryIsOnTheWayIsWhereTheClipLands() async throws {
+        let (session, fake, uploads) = try await Self.phoneVoiceoverSession(mediaOpen: true)
+        defer { _ = uploads }
+        let clip = try XCTUnwrap(fake.visualPool?.first { $0.kind == "video" })
+        let ready = try XCTUnwrap(fake.registerEditorSourceResponses[clip.id])
+        fake.registerEditorSourceErrors = [URLError(.networkConnectionLost)]
+        await session.addLibraryVisual(clip, at: 0)
+        let failed = try XCTUnwrap(session.pendingEditorImports.first)
+        let preparing = EditorSourceRegistrationResponse(importID: ready.importID, status: "preparing", sourceID: ready.sourceID,
+            sourceIndex: nil, source: nil, error: nil, reasonCode: nil, retryable: true)
+        fake.registerEditorSourceResponses[clip.id] = preparing
+        fake.editorSourceResponse = preparing
+        await session.retryPendingEditorImport(failed)
+        let registrations = fake.registeredImportIDs.count
+
+        await session.addLibraryVisual(clip, at: 0.5)
+        XCTAssertEqual(fake.registeredImportIDs.count, registrations)
+        fake.editorSourceResponse = ready
+        for _ in 0..<200 where !session.pendingEditorImports.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(session.document.visualBlocks.map(\.startS), [0.5])
+    }
+
+    /// Retry on the row that failed puts the clip at the time that was chosen for it, wherever the playhead is by then.
+    func testRetryKeepsTheChosenTime() async throws {
+        let (session, fake, uploads) = try await Self.phoneVoiceoverSession(mediaOpen: true)
+        defer { _ = uploads }
+        let clip = try XCTUnwrap(fake.visualPool?.first { $0.kind == "video" })
+        fake.registerEditorSourceErrors = [URLError(.networkConnectionLost)]
+        await session.addLibraryVisual(clip, at: 0.5)
+        await session.retryPendingEditorImport(try XCTUnwrap(session.pendingEditorImports.first))
+        for _ in 0..<200 where !session.pendingEditorImports.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(session.document.visualBlocks.map(\.startS), [0.5])
+    }
+
     /// KRI-287: Visuals → "Add photo or video" on a phone Voiceover edit. The
     /// server opens `phone_editor_media` + `visual_blocks` with the revision the
     /// app registers against; each import is admitted, placed at the playhead,
@@ -3547,6 +3598,18 @@ final class NativeEditorSessionTests: XCTestCase {
         let overlays = recipe.tracks.filter { $0.kind == .overlay }.flatMap(\.clips)
         XCTAssertEqual(overlays.count, 2)
         XCTAssertTrue(overlays.allSatisfy { $0.visualPlacement != nil })
+    }
+
+    /// KRI-1949: a visual goes to the time the creator chose when they tapped, also when the playhead
+    /// moves on while the server still prepares it.
+    func testAVisualGoesToTheTimeItWasAddedAt() async throws {
+        let (session, fake, uploads) = try await Self.phoneVoiceoverSession(mediaOpen: true)
+        defer { _ = uploads }
+        session.currentTime = 0.5
+        fake.onRegisterEditorSource = { session.currentTime = 1.2 }
+        await session.addLibraryVisual(try XCTUnwrap(fake.visualPool?.first { $0.kind == "image" }))
+        XCTAssertNil(session.visualError)
+        XCTAssertEqual(session.document.visualBlocks.map(\.startS), [0.5])
     }
 
     /// KRI-287: reopening a saved Voiceover edit replays its added photo from
@@ -13258,12 +13321,14 @@ final class EditorCommitSpy: KriaAPIClient {
     }
     /// What `registerEditorSource` answers per source id; a missing id fails.
     var registerEditorSourceResponses: [String: EditorSourceRegistrationResponse] = [:]
+    var onRegisterEditorSource: (@MainActor () -> Void)?
     var registeredSourceIDs: [String] = []
     var registeredRevisionNumbers: [Int] = []
     var registeredImportIDs: [UUID] = []
     /// Thrown by the next registrations, one each, after the request was counted: the connection dropped on the way.
     var registerEditorSourceErrors: [Error] = []
     func registerEditorSource(_ target: EditorSourceRegistrationTarget, sourceID: String) async throws -> EditorSourceRegistrationResponse {
+        await onRegisterEditorSource?()
         registeredSourceIDs.append(sourceID)
         registeredRevisionNumbers.append(target.guidedRevisionNumber)
         registeredImportIDs.append(target.clientImportID)

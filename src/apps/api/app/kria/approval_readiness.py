@@ -31,10 +31,12 @@ from app.kria.brief_checks import (
     defers_caption_words_to_phone_render,
     defers_text_to_phone,
     defers_to_narrated_render,
+    is_scene_reason,
     plan_facts_from_editor_payload,
     plan_facts_from_strategy,
     reason_in_every_language,
     said_cant_before_receipt,
+    scene_ask_receipt,
     speaker_background_waits_for_render,
     talking_caption_promise,
     talking_line_effect,
@@ -48,6 +50,7 @@ from app.kria.reply_language import say
 from app.kria.route_disclosure import ask_declines, asks_declined_on_card, draft_route
 from app.kria.strategy_policy import RefusedStrategy, check_strategy_for_runtime_v2
 from app.models import ContentPlan, Persona
+from app.services.carried_scenes import of_draft
 from app.services.choice_questions import SIMPLER_VERSION_REASON
 from app.services.clip_order_ledger import snapshot_order, snapshot_story
 from app.services.clip_order_sequence import stated_anchors
@@ -780,6 +783,7 @@ def assess_readiness(
     order_source_context: OrderReplacementSourceContext | None = None,
     plan_blockers: Sequence[RequirementReceipt] = (),
     recorded_refusals: Collection[str] = (),
+    scene_asks: Mapping[str, str] | None = None,
     adopt_recheck: bool = False,
 ) -> dict[str, Any]:
     """Account for every live ID using existing policy, checkers and contract.
@@ -802,6 +806,11 @@ def assess_readiness(
     (`BriefBinding.recorded_refusal_ids`) so every re-check reads the same ids. One nothing checked
     is declined with that answer ("I still can't do this, as I said earlier"): approvable, as the
     chat already told the creator. A checker's own verdict is never replaced.
+
+    ``scene_asks`` (KRI-1864) are the live asks for a scene Kria makes, with what this draft does
+    with each (`carried_scenes.Carried.states`, pinned on the draft). One nothing checked is
+    approvable with that answer, and so is one the pop-in checker answers by its scene; any other
+    verdict of a checker is never replaced.
 
     KRI-901: ``protected_marks`` says this draft renders on the phone Talking writer for an
     app that shows the mark card (`protected_targets.marks_route`); only then do
@@ -907,6 +916,7 @@ def assess_readiness(
             order_source_context=order_source_context,
             plan_blockers=plan_blockers,
             recorded_refusals=recorded_refusals,
+            scene_asks=scene_asks,
         )
         again = report.get("recheck")
         report["recheck"] = {
@@ -989,6 +999,7 @@ def assess_readiness(
             or narrated_writer
             else None,
             phone_narrated=narrated_writer,
+            scene_asks=scene_asks or {},
         )
     )
     if editor_payload is None and facts.ordering_basis is None:
@@ -1144,7 +1155,16 @@ def assess_readiness(
             else "evidence_missing"
         )
         decline_line = None
-        if req.id in declined and own in {"unverified", "evidence_missing"}:
+        if (
+            req.id in (scene_asks or {})
+            and not proven
+            and not is_story_requirement
+            # As below: only an ask nothing checked, or whose checker read the scene itself.
+            and (not checked or is_scene_reason(receipt.reason))
+        ):
+            own = "unverified" if scene_asks[req.id] == "kept" else "declined"
+            decline_line = scene_ask_receipt(req, scene_asks[req.id]).reason
+        elif req.id in declined and own in {"unverified", "evidence_missing"}:
             # Nothing checked this ask, and the route cannot read it: said plainly, approvable.
             # (A checker's own verdict, e.g. the words are missing, is never hidden by this.)
             own = "declined"
@@ -1714,6 +1734,7 @@ async def assess_saved_document(  # noqa: ANN201
         creator_id=creator_id,
         prepared_research=document.brief_binding.prepared_research,
         recorded_refusals=document.brief_binding.recorded_refusal_ids,
+        scene_asks=of_draft(document).states(),
     )
     if digest(media_identity(snapshot_media(item))) != report["media_digest"]:
         raise ApprovalReadinessError(

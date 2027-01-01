@@ -771,9 +771,18 @@ struct NativeVisualPanel: View {
             if selected, let hint = hint(asset.id), hint.fingerprint == hintFingerprint {
                 Text("\(stamp(session.overlayOutputTime(hint.start))) · “\(hint.quote)”").font(.caption)
             }
-            if let reason = session.visualPlacementReceipt?.unplaced[asset.id] {
-                Text(reasonText(reason)).font(.caption)
-                Button("Choose a time") { picks = [asset.id]; manualAssetID = asset.id; placementError = nil }
+            if let unplaced = session.visualPlacementReceipt?.unplaced, let reason = unplaced[asset.id] {
+                Text(Self.reasonText(reason)).font(.caption)
+                switch Self.nextStep(reason) {
+                case .chooseTime:
+                    Button("Choose a time") { picks = [asset.id]; manualAssetID = asset.id; placementError = nil }
+                        .disabled(placing)
+                case .tryAgain:
+                    // With the others that are still ticked, so each of them keeps its own reason and button.
+                    Button("Try again") { place(picks.intersection(unplaced.keys).union([asset.id])) }
+                        .disabled(placing || session.isAddingVisual)
+                case nil: EmptyView()
+                }
             }
             if asset.retryable == true {
                 Button("Retry") { Task { await session.retryLibraryVisual(asset.id) } }
@@ -782,7 +791,27 @@ struct NativeVisualPanel: View {
         }
     }
 
-    private func reasonText(_ reason: String) -> String {
+    enum NextStep { case chooseTime, tryAgain }
+
+    /// What gets a visual past ``reason``: its own time, or a new try for one that did not open. Nothing here helps
+    /// one that is in the video or gone, or a video that is full.
+    static func nextStep(_ reason: String) -> NextStep? {
+        switch reason {
+        case "full", "already_placed", "unavailable": nil
+        case "prepare_failed": .tryAgain
+        default: .chooseTime
+        }
+    }
+
+    /// What the panel says when none of the visuals was added.
+    static func nothingAdded(_ reasons: Set<String>) -> String {
+        let steps = Set(reasons.map(nextStep))
+        if steps == [.chooseTime] { return String(localized: "Nothing was added. Choose a time for each visual.") }
+        if steps == [nil] { return reasons.sorted().map(reasonText).joined(separator: " · ") }
+        return String(localized: "Couldn’t place these visuals. Try again or choose a time.")
+    }
+
+    private static func reasonText(_ reason: String) -> String {
         switch reason {
         case "no_speech": String(localized: "No timed speech is available.")
         case "occupied": String(localized: "That moment is already occupied.")
@@ -800,18 +829,26 @@ struct NativeVisualPanel: View {
             if let placementError { Text(placementError).font(.caption).foregroundStyle(KriaColor.failureText) }
             let asset = picks.count == 1 ? session.visualLibrary.first { picks.contains($0.id) } : nil
             let reuse = asset.map { placedIDs.contains($0.id) } == true
-            if (asset == nil || manualAssetID != asset?.id) && !reuse && asset?.generatedScene != true { smartPlaceButton }
+            let choosesTime = asset != nil && manualAssetID == asset?.id && !reuse && asset?.generatedScene != true
+            if !choosesTime && !reuse && asset?.generatedScene != true { smartPlaceButton }
+            if choosesTime { VisualStartTime(session: session).disabled(placing || session.isAddingVisual) }
             if let asset {
                 Button {
+                    // Where it was when tapped: the playhead can move on while the visual is prepared.
+                    let time = choosesTime ? VisualStartTime.chosen(session) : session.currentTime
                     Task {
                         guard !placing else { return }
                         placing = true
                         defer { placing = false }
                         let before = Set(placedItems.map(\.selection))
                         if placedIDs.contains(asset.id) || asset.generatedScene == true {
-                            do { try await session.reuseLibraryVisual(asset, at: session.currentTime) }
+                            do { try await session.reuseLibraryVisual(asset, at: time) }
                             catch { placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time."); return }
-                        } else { await session.addLibraryVisual(asset) }
+                        } else {
+                            await session.addLibraryVisual(asset, at: time)
+                            // The library's own error line can be scrolled out of sight.
+                            if choosesTime { placementError = session.visualError }
+                        }
                         if let placed = session.selection, !before.contains(placed), placedItems.contains(where: { $0.selection == placed }) {
                             picks.remove(asset.id)
                             self.manualAssetID = nil
@@ -820,6 +857,7 @@ struct NativeVisualPanel: View {
                     }
                 } label: {
                     if reuse { Label("Duplicate", systemImage: "plus.square.on.square") }
+                    else if choosesTime { Text("Add to video") }
                     else { Text("Place at playhead") }
                 }.frame(minHeight: 44).disabled(placing || session.isAddingVisual).accessibilityIdentifier("visuals-manual-place")
             }
@@ -906,25 +944,37 @@ struct NativeVisualPanel: View {
         variation = VisualVariation(draft: draft, target: target, originalID: asset.id, scope: scope, itemID: itemID)
     }
 
-    private var smartPlaceButton: some View {
-        Button {
-            guard !placing else { return }
-            placing = true
-            placementError = nil
-            let ids = picks
-            let anchors = Dictionary(uniqueKeysWithValues: ids.compactMap { id in hint(id).map { (id, $0.quote) } })
-            Task { @MainActor in
-                defer { placing = false }
-                do {
-                    let receipt = try await session.placeLibrarySelection(ids, anchors: anchors)
-                    picks = Set(receipt.unplaced.keys)
-                    KriaAnnouncements.post(receipt.message, repeatsAfter: 0)
-                    if !receipt.placed.isEmpty { (onPlaced ?? onDone)() }
-                } catch {
-                    placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time.")
+    private func place(_ ids: Set<String>) {
+        guard !placing else { return }
+        placing = true
+        placementError = nil
+        manualAssetID = nil
+        picks = ids
+        let anchors = Dictionary(uniqueKeysWithValues: ids.compactMap { id in hint(id).map { (id, $0.quote) } })
+        Task { @MainActor in
+            defer { placing = false }
+            do {
+                let receipt = try await session.placeLibrarySelection(ids, anchors: anchors)
+                picks = Set(receipt.unplaced.keys)
+                guard !receipt.placed.isEmpty else {
+                    // Each tile says why. One visual gets its start time to choose at once.
+                    let message = Self.nothingAdded(Set(receipt.unplaced.values))
+                    placementError = message
+                    if receipt.unplaced.count == 1, let (id, reason) = receipt.unplaced.first,
+                       Self.nextStep(reason) == .chooseTime { manualAssetID = id }
+                    KriaAnnouncements.post(message, repeatsAfter: 0)
+                    return
                 }
+                KriaAnnouncements.post(receipt.message, repeatsAfter: 0)
+                (onPlaced ?? onDone)()
+            } catch {
+                placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time.")
             }
-        } label: { Text(placing ? String(localized: "Placing…") : String(localized: "Place \(picks.count) in video")) }
+        }
+    }
+
+    private var smartPlaceButton: some View {
+        Button { place(picks) } label: { Text(placing ? String(localized: "Placing…") : String(localized: "Place \(picks.count) in video")) }
             .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true)).disabled(placing || session.isAddingVisual)
             .accessibilityIdentifier("visuals-place")
     }
@@ -1357,5 +1407,46 @@ private struct SceneUseLoader: View {
             failed = true
             session.visualError = String(localized: "Couldn’t change this scene.")
         }
+    }
+}
+
+/// "Choose a time" for a visual (KRI-1949). The playhead is where it goes, so the preview shows the
+/// moment being chosen. Its own view: only it follows the clock.
+private struct VisualStartTime: View {
+    let session: NativeEditorSession
+    @ObservedObject private var clock: NativeEditorPlaybackClock
+
+    init(session: NativeEditorSession) {
+        self.session = session
+        _clock = ObservedObject(wrappedValue: session.playbackClock)
+    }
+
+    /// The latest start leaves the visual a second to be seen.
+    private static func latest(_ session: NativeEditorSession) -> Double { max(0, session.duration - 1) }
+    static func chosen(_ session: NativeEditorSession) -> Double { min(session.currentTime, latest(session)) }
+
+    var body: some View {
+        let latest = Self.latest(session)
+        let time = min(clock.currentTime, latest)
+        VStack(spacing: 2) {
+            HStack {
+                Text("Start time")
+                Spacer()
+                Text(NativeSfxFormat.clock(time)).monospacedDigit()
+            }
+            .font(.caption)
+            .accessibilityHidden(true)
+            Slider(value: Binding(get: { time }, set: { session.scrub(to: $0) }), in: 0...max(latest, 0.01)) { editing in
+                if !editing { session.finishScrubbing() }
+            }
+            .accessibilityLabel("Start time")
+            .accessibilityValue(NativeSfxFormat.clock(time))
+            .accessibilityIdentifier("visuals-start-time")
+            .accessibilityAdjustableAction { direction in
+                session.scrub(to: min(max(0, time + (direction == .increment ? 0.5 : -0.5)), latest))
+                session.finishScrubbing()
+            }
+        }
+        .padding(.top, 8)
     }
 }

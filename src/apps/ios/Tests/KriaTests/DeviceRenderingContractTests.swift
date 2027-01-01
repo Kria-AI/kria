@@ -397,12 +397,13 @@ final class DeviceRenderingContractTests: XCTestCase {
         let visual = CreationVisual(id: "visual-id", kind: "image", status: "ready", sourceFilename: "image.png",
             displayURL: URL(string: "https://example.com/original.png"), previewURL: nil, retryable: nil,
             gcsPath: "users/test/image.png")
-        let placement = PendingEditorSourcePlacement(id: UUID(), target: target, lane: .visual, visual: visual, localDurationS: nil)
+        let placement = PendingEditorSourcePlacement(id: UUID(), target: target, lane: .visual, visual: visual, localDurationS: nil, startS: 2.5)
         let restoredPlacement = try JSONDecoder().decode(PendingEditorSourcePlacement.self, from: JSONEncoder().encode(placement))
         XCTAssertEqual(restoredPlacement.id, placement.id)
         XCTAssertEqual(restoredPlacement.target, target)
         XCTAssertEqual(restoredPlacement.lane, .visual)
         XCTAssertEqual(restoredPlacement.visual?.id, visual.id)
+        XCTAssertEqual(restoredPlacement.startS, 2.5)
     }
 
     @MainActor func testPendingEditorPlacementSurvivesCoordinatorRecreationUntilAcknowledged() async throws {

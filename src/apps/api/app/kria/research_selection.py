@@ -50,6 +50,7 @@ from app.models import (
     PlanItem,
 )
 from app.schemas.research import PreparedResearch
+from app.services.carried_scenes import of_draft
 from app.services.client_protocol import current_client_protocol
 
 STALE = "research_selection_stale"
@@ -365,6 +366,7 @@ async def _readiness(
         creator_id=thread.creator_id,
         prepared_research=research,
         recorded_refusals=binding.recorded_refusal_ids,
+        scene_asks=of_draft(document).states(),
     )
     if not fresh["ready"] or any(
         fresh.get(key) != saved.get(key)

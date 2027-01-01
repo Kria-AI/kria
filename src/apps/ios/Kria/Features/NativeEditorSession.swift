@@ -9657,8 +9657,10 @@ enum EditorOpenIntent { case warm, open }
                 retryable: nil, gcsPath: admittedPath, sourceURL: asset.sourceURL,
                 durationS: sourceDuration(response) ?? asset.durationS, mediaStatus: asset.mediaStatus)
             let maxDuration = admitted.kind == "video" ? admitted.durationS ?? 0 : Self.addedClipDurationS
+            // The creator may have put it somewhere else while this try was on its way.
+            let startS = pendingEditorImports.first { $0.id == placement.id }?.startS ?? placement.startS
             guard maxDuration >= minimumClipDuration,
-                  let window = NativeVisualAuthoring.window(at: currentTime, duration: duration, projection: timelineProjection,
+                  let window = NativeVisualAuthoring.window(at: startS ?? currentTime, duration: duration, projection: timelineProjection,
                     preferred: min(Self.addedClipDurationS, maxDuration)),
                   var block = NativeVisualAuthoring.media(asset: admitted, start: window.start,
                     end: min(window.end, window.start + maxDuration),
@@ -10467,13 +10469,15 @@ enum EditorOpenIntent { case warm, open }
         select(.init(kind: .visualBlock, id: block.id))
     }
 
-    func addLibraryVisual(_ asset: CreationVisual) async {
+    /// `time` is where it goes; the playhead when the creator chose none.
+    func addLibraryVisual(_ asset: CreationVisual, at time: Double? = nil) async {
+        let time = time ?? currentTime
         if rendersOnDevice {
-            await admitDeviceVisual(asset)
+            await admitDeviceVisual(asset, at: time)
             return
         }
         guard canAuthorVisuals, !isAddingVisual, document.visualBlocks.count < 20,
-              let window = NativeVisualAuthoring.window(at: currentTime, duration: duration, projection: timelineProjection,
+              let window = NativeVisualAuthoring.window(at: time, duration: duration, projection: timelineProjection,
                 preferred: min(3, asset.kind == "video" ? asset.durationS ?? 0 : 3)),
               let block = NativeVisualAuthoring.media(asset: asset, start: window.start, end: window.end,
                 z: Int(document.visualBlocks.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0) + 1) else {
@@ -10498,7 +10502,7 @@ enum EditorOpenIntent { case warm, open }
     /// uploader.  Device editing still needs an explicit variant admission
     /// before a media block can reference them; posting it here keeps a pool
     /// upload from changing an approved edit until the creator places it.
-    private func admitDeviceVisual(_ asset: CreationVisual) async {
+    private func admitDeviceVisual(_ asset: CreationVisual, at time: Double) async {
         guard canImportVisuals, !isAddingVisual, document.visualBlocks.count < 20, asset.status == "ready",
               phoneAllowsVisualKind(asset.kind), let target = editorSourceTarget(kind: .visual),
               let api else {
@@ -10506,14 +10510,18 @@ enum EditorOpenIntent { case warm, open }
             return
         }
         // A try that has not landed yet is still this clip's one place in the video: a failed one that Retry can finish,
-        // or one on its way. Placing the clip again carries that try on, so the two never both land (KRI-1975).
+        // or one on its way. Placing the clip again carries that try on, so the two never both land (KRI-1975). It lands
+        // where the creator put it last.
         let unfinished = pendingEditorImports.first { $0.lane == .visual && $0.visual?.id == asset.id && ($0.retryable || $0.status != "failed") }
-        if let unfinished, pendingPlacementIDs.contains(unfinished.id) { return }
+        if let unfinished {
+            mediaUploads?.moveEditorPlacement(unfinished.id, to: time)
+            if pendingPlacementIDs.contains(unfinished.id) { return }
+        }
         isAddingVisual = true
         defer { isAddingVisual = false }
         var importID: UUID?
         do {
-            let placement = unfinished ?? PendingEditorSourcePlacement(id: UUID(), target: target, lane: .visual, visual: asset, localDurationS: nil)
+            let placement = unfinished ?? PendingEditorSourcePlacement(id: UUID(), target: target, lane: .visual, visual: asset, localDurationS: nil, startS: time)
             let target = placement.target
             importID = placement.id
             if unfinished == nil { mediaUploads?.beginEditorPlacement(placement) } else { mediaUploads?.restartEditorPlacement(placement.id) }

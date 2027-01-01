@@ -5,6 +5,113 @@ import XCTest
     func testGermanPlacementWithLargeText() { savedPictures("de") }
     func testTurkishPlacementWithLargeText() { savedPictures("tr") }
 
+    /// KRI-1949: no spoken line matches the picture. "Place in video" said nothing and added nothing,
+    /// and "Choose a time" opened nothing.
+    func testPictureWithoutASpokenLineGetsAChosenTime() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text", "-ui-testing-editor-overlays"]
+        app.launchEnvironment = ["KRIA_OVERLAY_SET": "1", "KRIA_OVERLAY_RESET": "1", "UI_TEST_REDUCE_MOTION": "1"]
+        app.launch()
+        let visuals = app.buttons["native-editor-tool-visuals"]
+        XCTAssertTrue(visuals.waitForExistence(timeout: 20))
+        visuals.tap()
+        let scroll = app.scrollViews["native-editor-visuals-scroll"]
+        let tile = app.buttons["native-editor-add-visual-fixture-set-image-3"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        for _ in 0..<5 where !tile.isHittable { scroll.swipeUp() }
+        tile.tap()
+        app.buttons["visuals-place"].tap()
+
+        // One picture: it says so, and its start time is there to choose at once.
+        XCTAssertTrue(app.staticTexts["Nothing was added. Choose a time for each visual."].waitForExistence(timeout: 10))
+        let start = app.sliders["visuals-start-time"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5) && start.isHittable)
+        XCTAssertFalse(app.buttons["visuals-place"].exists)
+
+        // "Choose a time" on the tile opens the same control.
+        tile.tap()
+        XCTAssertFalse(start.exists)
+        let choose = app.buttons["Choose a time"]
+        for _ in 0..<5 where !choose.isHittable { scroll.swipeUp() }
+        choose.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 5) && start.isHittable)
+        start.adjust(toNormalizedSliderPosition: 0.5)
+        let chosen = start.value as? String
+        XCTAssertNotEqual(chosen, "0:00.0")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Choosing a start time"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["visuals-manual-place"].tap()
+        // The picture opens to edit, and is on the timeline behind it.
+        XCTAssertTrue(app.buttons["native-editor-remove-visual"].waitForExistence(timeout: 15))
+        app.buttons["native-editor-visuals-done"].tap()
+        let block = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'native-editor-timeline-visual_block-'")).firstMatch
+        XCTAssertTrue(block.waitForExistence(timeout: 5), "The picture is in the video")
+        XCTAssertEqual(Self.seconds(block.value), Self.seconds(chosen), accuracy: 0.11, "At the chosen time")
+        let placed = XCTAttachment(screenshot: app.screenshot())
+        placed.name = "Placed at \(chosen ?? "?")"
+        placed.lifetime = .keepAlways
+        add(placed)
+    }
+
+    /// One picture has no spoken line and the other did not open: "Choose a time" was on both, and it does
+    /// nothing for a picture that did not open.
+    func testEachPictureThatWasNotAddedHasTheButtonThatHelpsIt() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text", "-ui-testing-editor-overlays"]
+        app.launchEnvironment = ["KRIA_OVERLAY_SET": "1", "KRIA_OVERLAY_RESET": "1",
+            "KRIA_OVERLAY_REGISTRATION_RECOVERY": "1", "UI_TEST_REDUCE_MOTION": "1"]
+        app.launch()
+        let visuals = app.buttons["native-editor-tool-visuals"]
+        XCTAssertTrue(visuals.waitForExistence(timeout: 20))
+        visuals.tap()
+        let scroll = app.scrollViews["native-editor-visuals-scroll"]
+        for number in 2...3 {
+            let tile = app.buttons["native-editor-add-visual-fixture-set-image-\(number)"]
+            XCTAssertTrue(tile.waitForExistence(timeout: 10))
+            for _ in 0..<5 where !tile.isHittable { scroll.swipeUp() }
+            tile.tap()
+        }
+        app.buttons["visuals-place"].tap()
+
+        XCTAssertTrue(app.staticTexts["Couldn’t open this visual. Try again."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["No matching spoken line."].exists)
+        let choose = app.buttons.matching(NSPredicate(format: "label == 'Choose a time'"))
+        let again = app.buttons.matching(NSPredicate(format: "label == 'Try again'"))
+        XCTAssertEqual(choose.count, 1)
+        XCTAssertEqual(again.count, 1)
+        XCTAssertFalse(app.sliders["visuals-start-time"].exists, "Two pictures: no time is chosen for one of them")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "One picture without a line, one that did not open"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        // The one that did not open is in the video now. The other one still waits for its time.
+        for _ in 0..<5 where !again.firstMatch.isHittable { scroll.swipeUp() }
+        again.firstMatch.tap()
+        let block = app.buttons["native-editor-timeline-visual_block-5E700000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(block.waitForExistence(timeout: 15))
+        visuals.tap()
+        XCTAssertTrue(app.staticTexts["No matching spoken line."].waitForExistence(timeout: 10))
+        XCTAssertEqual(again.count, 0)
+        XCTAssertEqual(choose.count, 1)
+        for _ in 0..<5 where !choose.firstMatch.isHittable { scroll.swipeUp() }
+        choose.firstMatch.tap()
+        XCTAssertTrue(app.sliders["visuals-start-time"].waitForExistence(timeout: 5))
+        app.buttons["visuals-manual-place"].tap()
+        XCTAssertTrue(app.buttons["native-editor-remove-visual"].waitForExistence(timeout: 15))
+        app.buttons["native-editor-visuals-done"].tap()
+        let blocks = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'native-editor-timeline-visual_block-'"))
+        XCTAssertEqual(blocks.count, 2, "Both pictures are in the video")
+    }
+
+    /// "00:02.1 to 00:05.1" or "0:02.1": where it starts.
+    private static func seconds(_ value: Any?) -> Double {
+        let parts = ((value as? String)?.split(separator: " ").first ?? "").split(separator: ":").compactMap { Double($0) }
+        return parts.count == 2 ? parts[0] * 60 + parts[1] : .nan
+    }
+
     private func savedPictures(_ locale: String = "en") {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text", "-ui-testing-editor-overlays"]

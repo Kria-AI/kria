@@ -240,6 +240,7 @@ def assess_readiness_sync(
     protected_regions: Sequence[Mapping[str, Any]] | None = None,
     plan_blockers: Sequence[Any] | None = None,
     recorded_refusals: Sequence[str] | None = None,
+    scene_asks: Mapping[str, str] | None = None,
     editor_payload: Any = None,
     editor_text_diff: Any = None,
     creator_request: str | None = None,
@@ -311,6 +312,7 @@ def assess_readiness_sync(
         ),
         plan_blockers=list(plan_blockers),
         recorded_refusals=list(recorded_refusals),
+        scene_asks=scene_asks,
         adopt_recheck=adopt_recheck,
     )
 

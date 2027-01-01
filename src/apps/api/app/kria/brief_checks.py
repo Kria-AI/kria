@@ -1104,6 +1104,10 @@ class PlanFacts:
     # music" row of the same turn (`voice_only_ask.restated_voice_only_ids`); set by
     # `build_receipts`, which sees the whole brief.
     voice_only_restated: frozenset[str] = frozenset()
+    # KRI-1864: the live asks for a scene Kria makes -> what this draft, or this finished video,
+    # does with it (`carried_scenes.AskState`). Only the pop-in checker reads it: a scene is one
+    # more thing shown at a spoken word, and no other checker's verdict depends on it.
+    scene_asks: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def reaction_beat_count(self) -> int | None:
@@ -8420,6 +8424,18 @@ _VOICEOVER_CUT = "Some pauses or lines were cut from your voiceover, so it doesn
 _NARRATED_ORDER_PLAN = (
     "I'll put the clips you named first or last as you asked, and check it in the finished video"
 )
+# KRI-1864: a live ask for a scene Kria makes, in a new version of the video. No checker reads a
+# scene, so it held the plan as "can't confirm". What becomes of it is known: the scene comes along
+# (a plan the render carries out), or it does not. Each is true of the plan and of the finished
+# video both; where a scene that stays behind is, and what to do, the reply says once
+# (`scene_remake.plan_reply`, `review_note`).
+SCENE_COMES_ALONG = "The scene I made for this stays over the same words"
+SCENE_STAYS_BEHIND = "The scene I made for this isn't in this video"
+SCENES_SOME_STAY_BEHIND = "Some of the scenes I made for this aren't in this video"
+SCENE_OUT = "The scene I made for this isn't in your video now, so the new one starts without it"
+SCENE_NOT_MADE = (
+    "There's no scene for this in your Visuals. You can ask me for it in the finished video"
+)
 # KRI-1235: what a draft promises the render (or the approval card's Clean up speech choice)
 # does with an ask, and says after: never a shortfall to hold the first draft over. Approval
 # readiness approves a checked partial receipt whose reason is only these, each part exact and
@@ -8475,6 +8491,8 @@ RENDER_PROMISE_REASONS: tuple[str, ...] = (
     # Tahini: its whole voiceover and its pinned first / last clips as well.
     _NARRATED_WHOLE_VOICEOVER_PLAN,
     _NARRATED_ORDER_PLAN,
+    # KRI-1864: a scene Kria made comes along to the new version, over its words.
+    SCENE_COMES_ALONG,
 )
 # KRI-793: what a phone Talking draft says about a captions ask naming a language or words
 # to spell: the writer captions everything said in the take (an off-camera voice too), and
@@ -8982,6 +9000,15 @@ _REASON_TR[_ORDER_NOT_PROMISED] = (
 # "have a look" and never a simpler-version offer (format-limit list below, `is_judged`).
 SAID_CANT_BEFORE = "I still can't do this, as I said earlier"
 _REASON_TR[SAID_CANT_BEFORE] = "Bunu hâlâ yapamıyorum, daha önce söylediğim gibi"
+_REASON_TR[SCENE_COMES_ALONG] = "Bunun için yaptığım sahne aynı sözlerin üzerinde kalıyor"
+_REASON_TR[SCENE_STAYS_BEHIND] = "Bunun için yaptığım sahne bu videoda yok"
+_REASON_TR[SCENES_SOME_STAY_BEHIND] = "Bunun için yaptığım sahnelerin bazıları bu videoda yok"
+_REASON_TR[SCENE_OUT] = (
+    "Bunun için yaptığım sahne şu anki videonda yok, o yüzden yenisi de onsuz başlıyor"
+)
+_REASON_TR[SCENE_NOT_MADE] = (
+    "Bunun için Görseller'inde bir sahne yok. Biten videoda benden isteyebilirsin"
+)
 
 
 def _loc(reason: str) -> str:
@@ -9015,6 +9042,17 @@ _TALKING_HONEST_PREFIXES = reasons_in_every_language(_TALKING_HONEST_EN)
 
 
 _SAID_CANT_BEFORE_REASONS = frozenset(reason_in_every_language(SAID_CANT_BEFORE))
+_SCENE_REASONS = frozenset(
+    reasons_in_every_language(
+        (
+            SCENE_COMES_ALONG,
+            SCENES_SOME_STAY_BEHIND,
+            SCENE_STAYS_BEHIND,
+            SCENE_OUT,
+            SCENE_NOT_MADE,
+        )
+    )
+)
 
 
 def is_said_cant_before_reason(reason: object) -> bool:
@@ -9027,6 +9065,68 @@ def said_cant_before_receipt(req: BriefRequirement) -> RequirementReceipt:
     return _receipt(
         req, "not_possible", SAID_CANT_BEFORE, verification="checked", stage="understood"
     )
+
+
+def is_scene_reason(reason: object) -> bool:
+    """True for the reason of an ask answered by what becomes of its scene (KRI-1864)."""
+    return isinstance(reason, str) and reason in _SCENE_REASONS
+
+
+def _word_pairs(text: str) -> set[tuple[str, str]]:
+    words = [word.strip(_WORD_EDGE) for word in _fold(text).split()]
+    return set(zip(words, words[1:], strict=False))
+
+
+def said_at_its_words(
+    req: BriefRequirement, said: Mapping[str, Sequence[str]]
+) -> tuple[frozenset[str], ...] | None:
+    """For an ask for something at spoken words: for each phrase it names, the keys of ``said``
+    whose words have it, heard as the pop-ins hear a word in the take. An ask that names none for
+    certain ("12 gol attım dediğimde ...", no quotes, no recorded trigger) is at the words it
+    repeats, two in a row or more. None for any other ask."""
+    if not _wants_beats(req):
+        return None
+    names = _named_triggers(req)
+    if not names:
+        own = _word_pairs(req.text())
+        return (
+            frozenset(
+                key for key, texts in said.items() if any(own & _word_pairs(text) for text in texts)
+            ),
+        )
+    return tuple(
+        frozenset(key for key, texts in said.items() if any(_take_says(t, name) for t in texts))
+        for name in names
+    )
+
+
+def named_media(req: BriefRequirement, media: Mapping[str, Sequence[str]]) -> frozenset[str] | None:
+    """For an ask whose typed facts say whose picture or clip it is about: the keys of ``media``
+    that are, or lie in, that file. None for an ask that names no file."""
+    if req.scope.startswith("clip:"):
+        named = _named_file(req, [*media, *(file for files in media.values() for file in files)])
+        return frozenset(key for key, files in media.items() if named in (key, *files))
+    # "Match my pictures to what I say": the ones they added, which Kria's scene is not.
+    return frozenset() if _fact_flag(req, "visuals_match_speech") is True else None
+
+
+def scene_ask_receipt(
+    req: BriefRequirement, state: str, *, finished: bool = False
+) -> RequirementReceipt:
+    """``req``, an ask for a scene, in a new version (`carried_scenes.AskState`, KRI-1864) or in
+    the ``finished`` video. One whose scene the creator took out ("out") is no row of the plan
+    or of the finished video (`scene_remake.with_scene_asks`): only the approval's own check
+    reads its reason."""
+    if finished and state == "kept":
+        return _receipt(req, "met", None, verification="checked", stage="checked")
+    status, reason = {
+        "kept": ("partial", SCENE_COMES_ALONG),
+        "some": ("partial", SCENES_SOME_STAY_BEHIND),
+        "stays": ("not_possible", SCENE_STAYS_BEHIND),
+        "out": ("not_possible", SCENE_OUT),
+        "not_made": ("not_possible", SCENE_NOT_MADE),
+    }[state]
+    return _receipt(req, status, reason, verification="checked", stage="understood")
 
 
 # NO_TITLE_REASON is the English text; a receipt written in another language carries its
@@ -9144,6 +9244,11 @@ _FORMAT_LIMIT_EN: tuple[str, ...] = (
     *_SB_FORMAT_LIMITS,
     # KRI-1843 D: an ask the chat already answered "I can't"; a remake has no simpler plan for it.
     SAID_CANT_BEFORE,
+    # KRI-1864: nor for a scene that is made, or added, only in a finished video.
+    SCENE_STAYS_BEHIND,
+    SCENES_SOME_STAY_BEHIND,
+    SCENE_OUT,
+    SCENE_NOT_MADE,
 )
 _FORMAT_LIMIT_REASON_PREFIXES: tuple[str, ...] = (
     *reasons_in_every_language(_FORMAT_LIMIT_EN),
@@ -10284,6 +10389,9 @@ def _unshown_visuals_receipt(req: BriefRequirement, facts: PlanFacts) -> Require
 
 def _check_reaction_beats(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
     """Word-triggered pop-ins and the closing shot, from the repaired strategy."""
+    if req.id in facts.scene_asks and _wants_beats(req) and not _closing_photo_ask(req, facts):
+        # KRI-1864: what they want shown at those words is a scene Kria made for them.
+        return scene_ask_receipt(req, facts.scene_asks[req.id])
     receipt = _check_reaction_beats_core(req, facts)
     unshown = _unshown_visuals_receipt(req, facts)
     return receipt if unshown is None else combine_receipts(receipt, unshown)
@@ -18364,13 +18472,17 @@ def _check_own_voiceover(req: BriefRequirement, facts: PlanFacts) -> Requirement
     return _receipt(req, "met", None, verification="checked", stage="checked")
 
 
-def _own_photo(req: BriefRequirement, evidence: PhotoPlacementEvidence) -> str | None:
-    """The photo of ``evidence`` a ``clip:<photo id>`` requirement names, in the evidence's ids."""
+def _named_file(req: BriefRequirement, ids: Sequence[str]) -> str | None:
+    """The one of ``ids`` a ``clip:<id>`` requirement names."""
     from app.kria.asset_holds import resolve_clip_scope  # noqa: PLC0415
 
-    ids = sorted(evidence.expected)
     token = req.scope.split(":", 1)[1]
     return resolve_clip_scope(token, ids) or resolve_clip_scope(token.removeprefix("asset-"), ids)
+
+
+def _own_photo(req: BriefRequirement, evidence: PhotoPlacementEvidence) -> str | None:
+    """The photo of ``evidence`` a ``clip:<photo id>`` requirement names, in the evidence's ids."""
+    return _named_file(req, sorted(evidence.expected))
 
 
 def _photo_overlay_unavailable(evidence: PhotoPlacementEvidence) -> str:
@@ -19009,6 +19121,9 @@ def is_judged(req: BriefRequirement | None, receipt: RequirementReceipt) -> bool
         return True
     if receipt.status == "not_possible" and is_said_cant_before_reason(receipt.reason):
         # KRI-1843 D: the chat's earlier "I can't" for an ask no checker owns.
+        return True
+    if is_scene_reason(receipt.reason):
+        # KRI-1864: what becomes of a scene Kria made, though no checker owns the ask.
         return True
     if (
         req is not None
@@ -20381,6 +20496,11 @@ __all__ = [
     "InsertClipFact",
     "NO_TITLE_REASON",
     "SAID_CANT_BEFORE",
+    "SCENE_COMES_ALONG",
+    "SCENE_NOT_MADE",
+    "SCENE_OUT",
+    "SCENE_STAYS_BEHIND",
+    "SCENES_SOME_STAY_BEHIND",
     "NARRATED_ALIGNMENT_RECOVERY",
     "RenderBlockRecovery",
     "NARRATED_ALIGNED_BASES",

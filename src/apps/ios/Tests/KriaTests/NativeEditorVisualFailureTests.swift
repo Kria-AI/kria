@@ -77,6 +77,26 @@ import XCTest
         XCTAssertEqual(visual(detail: nil, retryable: false).statusCaption(), "Failed. Choose it again.")
     }
 
+    /// KRI-1949: every reason `visual_library_placement` gives, and the phone's own ``prepare_failed``.
+    func testAVisualThatWasNotPlacedGetsOnlyAButtonThatHelpsIt() {
+        for reason in ["no_match", "no_speech", "timing_unavailable", "occupied"] {
+            XCTAssertEqual(NativeVisualPanel.nextStep(reason), .chooseTime, reason)
+        }
+        XCTAssertEqual(NativeVisualPanel.nextStep("prepare_failed"), .tryAgain)
+        for reason in ["full", "already_placed", "unavailable"] {
+            XCTAssertNil(NativeVisualPanel.nextStep(reason), reason)
+        }
+    }
+
+    /// The line over the buttons offers no more than they do.
+    func testWhenNothingWasAddedTheLineOffersOnlyWhatHelps() {
+        XCTAssertEqual(NativeVisualPanel.nothingAdded(["no_match", "occupied"]), "Nothing was added. Choose a time for each visual.")
+        XCTAssertEqual(NativeVisualPanel.nothingAdded(["no_match", "prepare_failed"]),
+                       "Couldn’t place these visuals. Try again or choose a time.")
+        XCTAssertEqual(NativeVisualPanel.nothingAdded(["full"]), "The video is full.")
+        XCTAssertEqual(NativeVisualPanel.nothingAdded(["already_placed", "full"]), "Already in video · The video is full.")
+    }
+
     func testTileAccessibilityLabelReadsTheWholeCaption() {
         XCTAssertEqual(NativeVisualPanel.assetAccessibilityLabel(visual(status: "ready", code: nil, detail: nil, retryable: false),
                                                                  retryingAutomatically: false), "photo.jpg")
