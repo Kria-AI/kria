@@ -183,7 +183,7 @@ struct VisualShotPanel: View {
 
     /// The version in the editor's own video, which is ahead of the server until the next Save.
     private var shown: String? {
-        guard session.canEditSection(.visualBlocks) else { return versions.last { $0.state == .placed }?.id }
+        guard session.canEdit(.visualBlocks) else { return versions.last { $0.state == .placed }?.id }
         return session.shotVersions[slotID].flatMap { NativeShotVersions.askID($0.id) }
     }
 

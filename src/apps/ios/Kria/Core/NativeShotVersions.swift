@@ -1,4 +1,5 @@
 import Foundation
+import KriaMediaEngine
 
 /// A shot Kria changed with AI. The server keeps the change as a full-screen picture over the shot (`visual-<ask>`), so
 /// her own clip, its sound and its trims stay as they are underneath. The editor shows the two as one clip: the change
@@ -41,7 +42,11 @@ enum NativeShotVersions {
 
     /// The one it starts in and does not play past. Two clips share the seconds of a transition: the later one counts.
     private static func owner(_ block: EditorVisualBlock, _ windows: [Window]) -> Window? {
-        windows.last { $0.start - frame <= block.startS && block.startS < $0.end - frame && block.endS <= $0.end + frame }
+        let starts = block.startS + frame, ends = block.endS - frame
+        return windows.last { window in
+            guard window.start <= starts, starts < window.end else { return false }
+            return ends <= window.end
+        }
     }
 
     /// The change over each clip, by the clip's `slot_id`.
