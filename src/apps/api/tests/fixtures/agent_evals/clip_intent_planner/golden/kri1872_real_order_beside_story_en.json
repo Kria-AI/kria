@@ -52,5 +52,5 @@
     "expect_question": false,
     "recorded": "live run 1 of 3 on 2027-01-01 (asked gemini-2.5-flash, served by gemini-3.5-flash-lite); whitespace compacted"
   },
-  "prompt_sha": "6a584067b4ffd53d"
+  "prompt_sha": "33166de98a30ba08"
 }
