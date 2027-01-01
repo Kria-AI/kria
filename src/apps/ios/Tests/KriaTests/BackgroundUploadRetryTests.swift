@@ -324,6 +324,13 @@ import UIKit
         return result
     }
 
+    /// The creator taps Done or Cancel seconds after picking, not in the same instant. By then any pick the picker
+    /// started has had its reservation answered. Without this pause a started pick is still in its `pickSettle` wait
+    /// when Done runs, so the removal wins the race and a pick reserved too early into a full project goes unseen.
+    private func creatorPauses(_ server: FullProjectServer) async {
+        for work in server.picks { await work.value }
+    }
+
     /// Waits for the selection work the picker started to end, then for an upload it left to attach.
     private func settle(_ server: FullProjectServer, _ coordinator: BackgroundUploadCoordinator) async throws {
         for work in server.picks { await work.value }
@@ -340,6 +347,7 @@ import UIKit
 
         await pickerChanged(to: ["asset-b"], in: &visit, server, coordinator)
         await pickerChanged(to: ["asset-b", "asset-new"], in: &visit, server, coordinator)
+        await creatorPauses(server)
         visit.close()   // Done
         await pickerChanged(to: ["asset-b", "asset-new"], in: &visit, server, coordinator)
         try await settle(server, coordinator)
@@ -361,6 +369,7 @@ import UIKit
 
         await pickerChanged(to: ["asset-b"], in: &visit, server, coordinator)
         await pickerChanged(to: ["asset-b", "asset-new"], in: &visit, server, coordinator)
+        await creatorPauses(server)
         // Cancel: the sheet puts its opening selection back, then closes.
         await pickerChanged(to: opening, in: &visit, server, coordinator)
         visit.close()
@@ -385,6 +394,7 @@ import UIKit
 
         await pickerChanged(to: ["asset-b"], in: &visit, server, coordinator)
         await pickerChanged(to: ["asset-b", "asset-new"], in: &visit, server, coordinator)
+        await creatorPauses(server)
         visit.close()   // Done
         let done = await pickerChanged(to: ["asset-b", "asset-new"], in: &visit, server, coordinator)
         try await settle(server, coordinator)
