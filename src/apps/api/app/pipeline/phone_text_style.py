@@ -772,7 +772,7 @@ def _reading_order(row, positions, frames, canvas, obstacles):
     The first clear corner wins ties. Use one fill across the entire hold, so
     a bright flash or a cut to another background can disqualify a corner.
     """
-    from app.pipeline.phone_text_background import automatic_fill
+    from app.pipeline.phone_text_background import SHARED_FILLS, fill_contrasts
     from app.schemas.text_style_intent import LABEL_ANCHORS
 
     probe = deepcopy(row)
@@ -795,7 +795,8 @@ def _reading_order(row, positions, frames, canvas, obstacles):
         )
         if not trial or not trial.in_frame or any(_overlap(trial.swept, o.box) for o in obstacles):
             continue
-        _, contrast = automatic_fill(measure_box(probe, canvas), frames)
+        contrasts = fill_contrasts(measure_box(probe, canvas), frames)
+        contrast = max((contrasts[color] for color in SHARED_FILLS if contrasts), default=0)
         # Once comfortably readable, keep the writer's rhythm rather than
         # bouncing between equally good corners for a tiny gain in contrast.
         scores[position] = min(7.0, contrast)
@@ -1216,8 +1217,45 @@ def text_style_defaults() -> dict:
             name: {"x": x, "y": y, "alignment": alignment}
             for name, (x, y, alignment) in LABEL_ANCHORS.items()
         },
-        "color_hint": "White, black or gray, whichever reads best on each shot.",
+        "color_hint": "White or black, one for the whole video, with a soft shadow if needed.",
     }
+
+
+def _settle_shared_fill(open_fills: list, rules: dict) -> None:
+    """One white or black for every row of ``open_fills`` ((row, `fill_contrasts`) pairs).
+
+    The fill that leaves fewest rows under `caption_legibility.MIN_CONTRAST` wins, white on a
+    tie. While any row still reads under it, every row gains the soft shadow, so the set looks
+    alike (KRI-1958: a lyric caption never changes half way). Rows with no sample follow the
+    set. A shadow the creator decided about (rule or row) is left as it is.
+    """
+    from app.config import settings
+    from app.pipeline.caption_legibility import MIN_CONTRAST
+    from app.pipeline.phone_text_background import SHARED_FILLS
+    from app.pipeline.phone_title_legibility import (
+        INFORMATIVE_LEGIBILITY_VERSION,
+        LEGIBILITY_PARAM,
+        add_soft_shadow,
+    )
+
+    voters = [contrasts for _row, contrasts in open_fills if contrasts]
+    if not voters:
+        return
+    fill = min(SHARED_FILLS, key=lambda color: sum(c[color] < MIN_CONTRAST for c in voters))
+    shadow = settings.title_legibility_enabled and any(c[fill] < MIN_CONTRAST for c in voters)
+    for row, _contrasts in open_fills:
+        row["color"] = fill
+        if (
+            shadow
+            and not isinstance(row.get("scrim"), dict)
+            and "shadow_enabled" not in rules[text_role(row)]
+            and "shadow_enabled" not in authored_fields(row)
+        ):
+            add_soft_shadow(row, shapes=informative_shapes_active())
+            row["source_params"][LEGIBILITY_PARAM] = {
+                "version": INFORMATIVE_LEGIBILITY_VERSION,
+                "treatment": "shadow",
+            }
 
 
 def resolve_phone_text_style(
@@ -1279,6 +1317,10 @@ def resolve_phone_text_style(
     rules: dict[str, dict[str, Any]] = {}
     for role in {text_role(row) for row in rows}:
         rules[role] = effective_text_rule(preferences, requested, role)
+    from app.services.phone_text_styling import font_is_open, shared_family
+
+    families: dict[str, str] = {}
+    open_texts: dict[str, list[str]] = {}
     for role, wanted in rules.items():
         if not float(wanted.get("stroke_width", 0)).is_integer():
             raise _style_decline("Text outlines use whole pixel widths. Choose a whole number.")
@@ -1339,7 +1381,21 @@ def resolve_phone_text_style(
                 texts,
                 fallback="The eligible fonts cannot draw all of this text. Choose another font.",
             )
-        for row in role_rows:
+        families[role] = family
+        if font_is_open(role, role_rows, wanted):
+            open_texts[role] = texts
+    # One family for the standalone texts, over the agent's picks, the fallback and the
+    # writers' fonts alike.
+    shared = shared_family(
+        {role: families[role] for role in open_texts},
+        open_texts,
+        {font for role in open_texts for font in rules[role].get("excluded_fonts") or []},
+    )
+    if shared:
+        families.update(dict.fromkeys(open_texts, shared))
+    for role, wanted in rules.items():
+        family = families[role]
+        for row in (row for row in rows if text_role(row) == role):
             row["source_params"] = {
                 **(row.get("source_params") or {}),
                 "phone_text_style_version": 1,
@@ -1451,8 +1507,11 @@ def resolve_phone_text_style(
                 reading_frames=frames,
             )
             placed.append(row)
-    from app.pipeline.phone_text_background import automatic_fill, fill_on_box
+    from app.pipeline.phone_text_background import fill_contrasts, fill_on_box
+    from app.pipeline.phone_title_legibility import LEGIBILITY_PARAM, drop_soft_shadow
 
+    # Rows with no asked, authored, designed or boxed colour: the video's automatic colour.
+    open_fills: list[tuple[dict, dict[str, float]]] = []
     scrimmed = _scrimmed_stacks(rows)
     for row in rows:
         authored = authored_fields(row)
@@ -1472,14 +1531,17 @@ def resolve_phone_text_style(
                 scrimmed=isinstance(row.get("scrim"), dict) or stack.get("stack_id") in scrimmed,
             )
             continue
+        if drop_soft_shadow(row):
+            del row["source_params"][LEGIBILITY_PARAM]
         if "color" in rules[text_role(row)] or "color" in authored:
             continue
         box = measure_box(row, canvas) if frames else None  # also settles the row's drawn size
         if row.get("background_color"):
             # The box is behind the letters, so this holds with no footage sample too.
             row["color"] = fill_on_box(row.get("color"), row["background_color"])
-        elif frames:
-            row["color"], _score = automatic_fill(box, frames)
+        else:
+            open_fills.append((row, fill_contrasts(box, frames) if frames else {}))
+    _settle_shared_fill(open_fills, rules)
     from app.services.pipeline_trace import record_pipeline_event
 
     record_pipeline_event(

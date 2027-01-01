@@ -341,3 +341,235 @@ def test_the_creators_own_colour_wins_on_a_box_too(how, sampled):
     frames = _grey(70) if sampled else None
     (styled,) = resolve_phone_text_style([row], background_frames=frames, **rules)
     assert styled["color"] == "#FFFFFF"
+
+
+# --- KRI-1982 / KRI-1958: one automatic colour and one text family per video ------------------
+# The incidents: a montage asked for no colour came out with one label black on a bright pavement
+# and another white, in a second font; a lyric caption turned black half way through a sentence
+# over a night stadium.
+
+_DARK, _BRIGHT = 20, 235
+
+
+def _windows(*levels, step=1.0):
+    """One flat grey sample per window of ``step`` seconds; a pair splits a window top/bottom."""
+    frames = []
+    for index, level in enumerate(levels):
+        if isinstance(level, tuple):
+            pixels = bytes([level[0]]) * (108 * 96) + bytes([level[1]]) * (108 * 96)
+        else:
+            pixels = bytes([level]) * (108 * 192)
+        frames.append({"start_s": index * step, "end_s": (index + 1) * step, "pixels": pixels})
+    return frames
+
+
+def _text(row_id, text, window, *, font="Fraunces", y=0.16, **changes):
+    return {
+        **title(text),
+        "id": row_id,
+        "start_s": float(window),
+        "end_s": float(window + 1),
+        "y_frac": y,
+        "font_family": font,
+        "size_px": 60,
+        "stroke_width": 0,
+        "shadow_enabled": False,
+        **changes,
+    }
+
+
+def _montage_texts():
+    """Title, two clip labels (a writer's own font on each) and the closing line."""
+    return [
+        _text("guided-title", "Our week in Argentina", 0),
+        _text("guided-label-1", "Buenos Aires", 1, font="Montserrat", y=0.7),
+        _text("guided-label-2", "Michelin 2024 ve 2025", 2, font="Montserrat", y=0.7),
+        _text("guided-closing", "See you soon", 3),
+    ]
+
+
+def _lyrics():
+    """One caption, one row per word, as the song writer builds it."""
+    return [
+        _text(f"song-caption-{index}", word, index, font="TikTok Sans Bold", y=0.68)
+        for index, word in enumerate(["I", "follow", "you", "I", "I"])
+    ]
+
+
+def _shadowed(row):
+    return row.get("shadow_enabled") is True
+
+
+def test_a_montage_with_no_asked_colour_gets_one_colour_for_every_text():
+    frames = _windows(_DARK, _BRIGHT, _DARK, _DARK)
+    rows = resolve_phone_text_style(_montage_texts(), background_frames=frames)
+    assert {row["color"] for row in rows} == {"#FFFFFF"}
+    # One label sits on a bright pavement: the whole set takes the soft shadow.
+    assert all(_shadowed(row) and row["shadow_color"] == "#000000" for row in rows)
+
+
+def test_a_montage_on_mostly_bright_footage_is_black_for_every_text():
+    frames = _windows(_BRIGHT, _BRIGHT, _BRIGHT, _DARK)
+    rows = resolve_phone_text_style(_montage_texts(), background_frames=frames)
+    assert {row["color"] for row in rows} == {"#000000"}
+    assert all(_shadowed(row) and row["shadow_color"] == "#FFFFFF" for row in rows)
+
+
+def test_a_lyric_caption_keeps_one_colour_over_a_night_stadium():
+    frames = _windows(_DARK, _DARK, _DARK, _BRIGHT, _BRIGHT)
+    rows = resolve_phone_text_style(_lyrics(), background_frames=frames)
+    assert {row["color"] for row in rows} == {"#FFFFFF"}
+    assert all(map(_shadowed, rows))
+
+
+def test_a_mixed_frame_takes_white_or_black_never_grey():
+    # The same second shows a dark shot and a bright one: mid grey would read better than both.
+    rows = resolve_phone_text_style(
+        [_text("guided-title", "Harbour", 0)],
+        background_frames=[*_windows(_DARK), *_windows(_BRIGHT)],
+    )
+    assert rows[0]["color"] in {"#FFFFFF", "#000000"}
+    assert _shadowed(rows[0])
+
+
+def test_a_tie_is_white_and_a_row_with_no_sample_follows_the_set():
+    rows = [
+        _text("guided-title", "Night", 0),
+        _text("guided-closing", "Day", 1),
+        _text("guided-label-1", "Unsampled", 7, y=0.7, color="#FF0000"),
+    ]
+    styled = resolve_phone_text_style(rows, background_frames=_windows(_DARK, _BRIGHT))
+    assert {row["color"] for row in styled} == {"#FFFFFF"}
+    assert all(map(_shadowed, styled))
+    unsampled = resolve_phone_text_style(rows, background_frames=None)
+    assert [row["color"] for row in unsampled] == ["#FFFFFF", "#FFFFFF", "#FF0000"]
+    assert not any(map(_shadowed, unsampled))
+
+
+def test_a_readable_set_gets_no_shadow():
+    rows = resolve_phone_text_style(
+        _montage_texts(), background_frames=_windows(_DARK, _DARK, _DARK, _DARK)
+    )
+    assert {row["color"] for row in rows} == {"#FFFFFF"}
+    assert not any(map(_shadowed, rows))
+    assert not any("shadow_color" in row for row in rows)
+
+
+def test_a_creator_colour_stays_and_does_not_join_the_set():
+    frames = _windows(_DARK, _BRIGHT, _DARK, _DARK)
+    asked = resolve_phone_text_style(
+        _montage_texts(), requested={"label": {"color": "#FFFF00"}}, background_frames=frames
+    )
+    assert [row["color"] for row in asked] == ["#FFFFFF", "#FFFF00", "#FFFF00", "#FFFFFF"]
+    assert not any(map(_shadowed, asked))
+    rows = _montage_texts()
+    rows[1] = {**rows[1], "color": "#FF0000", "source_params": {"creator_style_fields": ["color"]}}
+    edited = resolve_phone_text_style(rows, background_frames=frames)
+    assert edited[1]["color"] == "#FF0000" and not _shadowed(edited[1])
+
+
+@pytest.mark.parametrize("how", ["preference", "request", "editor"])
+def test_a_shadow_the_creator_decided_about_is_never_added(how):
+    rows, rules = _montage_texts(), {}
+    if how == "editor":
+        rows[1]["source_params"] = {"creator_style_fields": ["shadow_enabled"]}
+    else:
+        key = "preferences" if how == "preference" else "requested"
+        rules = {key: {"label": {"shadow_enabled": False}}}
+    styled = resolve_phone_text_style(
+        rows, background_frames=_windows(_DARK, _BRIGHT, _DARK, _DARK), **rules
+    )
+    assert not _shadowed(styled[1])
+    assert _shadowed(styled[0]) and _shadowed(styled[3])
+
+
+def test_a_second_pass_keeps_or_drops_the_shadow_this_pass_added():
+    mixed = _windows(_DARK, _BRIGHT, _DARK, _DARK)
+    once = resolve_phone_text_style(_montage_texts(), background_frames=mixed)
+    assert resolve_phone_text_style(once, background_frames=mixed) == once
+    # The footage changed (a swapped clip) and every line now reads: the shadow goes.
+    dark = resolve_phone_text_style(once, background_frames=_windows(_DARK, _DARK, _DARK, _DARK))
+    assert not any(map(_shadowed, dark))
+    assert not any("shadow_color" in row or "shadow_opacity" in row for row in dark)
+    assert not any("legibility" in row["source_params"] for row in dark)
+
+
+def test_the_soft_shadow_survives_to_the_overlay_and_needs_no_design_paint():
+    from app.agents._schemas.text_element import TextElement
+    from app.pipeline.generative_overlays import build_overlays_from_text_elements
+
+    (row, *_rest) = resolve_phone_text_style(
+        _montage_texts(), background_frames=_windows(_DARK, _BRIGHT, _DARK, _DARK)
+    )
+    (overlay,) = build_overlays_from_text_elements(
+        [TextElement.model_validate(row)], video_duration_s=4.0, independent_box_alignment=True
+    )
+    assert overlay["shadow_enabled"] is True and overlay["shadow_color"] == "#000000"
+    assert overlay.get("shadow_blur") is None and "scrim" not in overlay
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["picked", "pick-unavailable"])
+def test_title_labels_and_closing_share_one_family(fails):
+    texts = _montage_texts()
+    for row in texts:
+        row.pop("font_family")
+    rows = resolve_phone_text_style(
+        texts,
+        selected_fonts=None if fails else {"title": "Pacifico", "label": "Montserrat"},
+        initial_creation=True,
+    )
+    # "Our week in Argentina" is four words: a script face does not suit it, the label's does.
+    assert len({row["font_family"] for row in rows}) == 1
+    assert rows[0]["font_family"] == ("Instrument Serif Italic" if fails else "Montserrat")
+
+
+def test_a_short_title_keeps_its_script_face_for_the_labels():
+    rows = [_text("guided-title", "Buenos Aires", 0), _text("guided-label-1", "La Boca", 1, y=0.7)]
+    styled = resolve_phone_text_style(
+        rows, selected_fonts={"title": "Pacifico", "label": "Montserrat"}
+    )
+    assert {row["font_family"] for row in styled} == {"Pacifico"}
+
+
+def test_a_title_face_that_cannot_draw_a_label_yields_to_the_labels_face():
+    # Big Curls has no Turkish ş / ğ, so the title's face cannot draw the label.
+    rows = [_text("guided-title", "Istanbul", 0), _text("guided-label-1", "Beşiktaş", 1, y=0.7)]
+    styled = resolve_phone_text_style(
+        rows, selected_fonts={"title": "Big Curls", "label": "Montserrat"}
+    )
+    assert {row["font_family"] for row in styled} == {"Montserrat"}
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"requested": {"label": {"font_family": "Inter"}}},
+        {"preferences": {"label": {"font_family": "Inter"}}},
+        {"preferences": {"label": {"favorite_fonts": ["Inter"]}}},
+    ],
+    ids=["asked", "saved", "favourite"],
+)
+def test_a_role_with_its_own_font_keeps_it(rules):
+    styled = resolve_phone_text_style(
+        _montage_texts(), selected_fonts={"title": "Nunito ExtraBold"}, **rules
+    )
+    assert [row["font_family"] for row in styled] == [
+        "Nunito ExtraBold",
+        "Inter",
+        "Inter",
+        "Nunito ExtraBold",
+    ]
+
+
+def test_captions_and_lyrics_keep_their_own_face():
+    rows = [*_montage_texts(), *_lyrics()]
+    styled = resolve_phone_text_style(
+        rows,
+        selected_fonts={
+            "title": "Nunito ExtraBold",
+            "label": "Montserrat",
+            "lyric": "TikTok Sans Bold",
+        },
+    )
+    assert {row["font_family"] for row in styled[:4]} == {"Nunito ExtraBold"}
+    assert {row["font_family"] for row in styled[4:]} == {"TikTok Sans Bold"}

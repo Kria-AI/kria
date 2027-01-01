@@ -4212,7 +4212,21 @@ An unsupported glyph or impossible requested layout produces a typed `needs_choi
 decline, preserving the creator's wording. The selector has at most two bounded
 20-second calls per generation and falls back to drawable eligible faces.
 
-Outlines/shadows default off on stamped phone generations. Role-specific account
+Outlines/shadows default off on stamped phone generations, for text that reads
+without them.
+
+**One colour and one family per video (KRI-1982, KRI-1958).** Every text with no asked,
+authored, designed or boxed colour (lyric words included) gets one fill per style pass: white
+or black, whichever leaves fewest rows under 4.5:1 on the sampled footage behind each row,
+white on a tie. While any of them still reads under 4.5:1, all of them gain the soft shadow
+(`TITLE_LEGIBILITY_ENABLED`; never over a shadow the creator asked, saved or set), marked
+`source_params.legibility` so the next pass decides again. Title, clip label and pinned texts
+whose font is open share one family: the title's pick, else the label's, else the pin's, that
+draws all of them (a script face only when each is at most three words). Captions, lyrics,
+informative rows and title-look rows keep their own. A pass sees the rows it is given: a
+writer that styles in two calls can still get two colours. Moving a row later re-picks nothing.
+
+Role-specific account
 rules live in existing `text_style_<role>` memory items. Current-video instructions
 win independently, including explicit false/zero. The iPhone account page and chat
 Undo use existing revision/idempotency-protected `/me/memory` operations. Account
