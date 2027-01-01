@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.42.0] - 2027-01-01
+
+### Changed
+- fix(api): keep a paid clip that is larger than fal reports (KRI-1830) (#3029) <!-- release-pr: 3029 -->
+
 ## [0.93.41.0] - 2027-01-01
 
 ### Changed
