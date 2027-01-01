@@ -107,6 +107,7 @@ def choose_for_phone(
     run_agent: AgentRunner,
     taken_at_s: Sequence[float] = (),
     moments: Sequence[Mapping[str, Any]] = (),
+    edit_format: str = "",
 ) -> PhoneSfxChoice:
     """Choose lane rows for ``ask``, or a receipt that says why none were.
 
@@ -139,6 +140,7 @@ def choose_for_phone(
                 pauses=tuple(speech["pauses"]) if speech else (),
                 moments=tuple(dict(m) for m in described),
                 duration_s=float(duration_s),
+                edit_format=edit_format,
             ),
             catalog,
             run_agent=run_agent,

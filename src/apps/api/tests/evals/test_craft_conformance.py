@@ -5,11 +5,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from app.agents._schemas.creator_agent import ResolvedCreatorManifest
 from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
 from app.agents.edit_director import EditDirectorAgent, EditDirectorInput
 from app.agents.main_creator import MAIN_CREATOR_PROMPT_SOURCES, MainCreatorAgent, MainCreatorInput
-from app.agents.montage_reviewer import MontageReviewAgent, MontageReviewInput
+from app.agents.montage_reviewer import (
+    MontageReviewAgent,
+    MontageReviewInput,
+    MontageReviewOutput,
+)
 from app.agents.sfx_placement import SfxCatalogEffect, SfxPlacementAgent, SfxPlacementInput
 from app.agents.slide_post_composer import (
     SlidePostComposerAgent,
@@ -233,21 +239,37 @@ def test_old_montage_review_fixtures_parse_without_joins():
     assert output.joins == []
 
 
-def test_join_failure_feeds_the_single_replan_feedback_path():
-    class _Join:
-        after_cut_id = "cut-1"
-        carrier = "none"
-        note = "no carrier"
+def _review_with_a_bare_join(**overrides):
+    return MontageReviewOutput(
+        overall_score=9,
+        needs_replan=False,
+        cut_reviews=[
+            {
+                "cut_id": "cut-1",
+                "quality_score": 9,
+                "keep": True,
+                "observed_action": "a ferry leaves",
+                "feedback": "clear",
+            }
+        ],
+        summary="joins",
+        joins=[{"after_cut_id": "cut-1", "carrier": "none", "note": "no carrier"}],
+        **overrides,
+    )
 
-    class _Review:
-        needs_replan = False
-        summary = "joins"
-        cut_reviews = []
-        joins = [_Join()]
 
-    feedback = _montage_review_feedback([("src", _Review())])
-    assert "carrier" in feedback
+def test_join_failure_feeds_the_single_replan_feedback_path(monkeypatch):
+    monkeypatch.setattr(settings, "craft_rules_mode", "enforce")
+    feedback = _montage_review_feedback([("src", _review_with_a_bare_join())])
+    assert "no carrier" in feedback
     assert feedback.count("visual reviewer") == 1
+
+
+@pytest.mark.parametrize("mode", ["shadow", "off"])
+def test_a_join_failure_never_replans_outside_enforce(monkeypatch, mode):
+    """Shadow changes no plan, so a bare join must not start the paid second plan."""
+    monkeypatch.setattr(settings, "craft_rules_mode", mode)
+    assert _montage_review_feedback([("src", _review_with_a_bare_join())]) == ""
 
 
 def test_craft_review_fills_steps_from_layer2_results():

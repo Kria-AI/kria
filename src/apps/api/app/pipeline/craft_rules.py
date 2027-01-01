@@ -380,15 +380,6 @@ def craft_prompt_suffix(stages: list[str] | tuple[str, ...], fmt: str) -> str:
     """Blocks for the given stages, or empty when craft prompts are off."""
     if not craft_blocks_active():
         return ""
-    parts = [block for stage in stages if (block := load_craft_block(stage, fmt))]
-    if not parts:
-        return ""
-    log.info(
-        "craft_blocks_injected",
-        craft_format=fmt,
-        craft_blocks_injected=[f"{stage}/{fmt}" for stage in stages],
-        craft_mode=craft_mode(),
-        craft_rules_hash=craft_rules_hash(),
-        craft_rules_version=EXPECTED_VERSION,
-    )
-    return "\n\n".join(parts)
+    # No log line here: prompts are rendered by CLI tools and subprocess workers whose
+    # stdout is parsed. Receipts carry the version, hash and mode (`craft_stamp`).
+    return "\n\n".join(block for stage in stages if (block := load_craft_block(stage, fmt)))

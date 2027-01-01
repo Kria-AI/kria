@@ -69,6 +69,8 @@ class SfxEvidence:
     moments: tuple[Mapping[str, Any], ...] = ()
     beats_s: tuple[float, ...] = ()
     duration_s: float = 0.0
+    # The video's type ("narrated", "subtitled", ...); empty means a montage.
+    edit_format: str = ""
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,7 @@ def choose_sfx(
             ],
             duration_s=evidence.duration_s,
             beats_s=list(evidence.beats_s),
+            edit_format=evidence.edit_format,
             request_text=ask.request_text,
         )
     )

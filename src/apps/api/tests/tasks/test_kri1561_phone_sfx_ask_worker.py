@@ -283,6 +283,7 @@ def test_a_single_speaker_is_not_a_decline(monkeypatch):
     assert job.status == "awaiting_device"
     assert captured["limit"] is None, "a single speaker is not a decline"
     assert payloads, "one speaker places"
+    assert payloads[0].edit_format == "subtitled", "a talking video gets its own sound rules"
 
 
 # --- the Voiceover (narrated) writer ----------------------------------------------------------
@@ -317,6 +318,7 @@ def test_a_general_ask_puts_effects_on_the_voiceover_words(monkeypatch):
     assert sorted(round(c.timeline_start, 2) for c in sfx_track.clips) == [1.5, 6.0]
     (payload,) = payloads
     assert payload.request_text == ASK["request_text"]
+    assert payload.edit_format == "narrated", "a voiceover gets its own sound rules"
     receipt = job.assembly_plan["variants"][0]["phone_sfx_choice_receipt"]
     assert receipt["declined"] is None and len(receipt["placed"]) == 2
 
