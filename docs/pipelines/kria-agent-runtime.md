@@ -1178,6 +1178,10 @@ parsers, clip-intent planning, the planner's order fields, `assess_readiness` an
 plus a variant of the planner answer without `order_by`. On main it reproduces prod's dispositions
 exactly (r1 unverified, r2 needs_choice, r3 evidence_missing).
 
+**A trip told in order is not a clip order (KRI-1872).** The clip-intent model marks each `order`
+with `order_says`: `edit` (where clips go) or `trip` ("I first landed in Salzburg, then Linz").
+The parser drops a `trip` one (`trip_story_dropped`); a missing mark or a filming order keeps it.
+
 ### Filming order with a first / last group (Leverkusen M1 run 2)
 
 "In the order I filmed it, starting with the train ride" hit both gates above with a filming-order
