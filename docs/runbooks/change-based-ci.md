@@ -270,7 +270,8 @@ selector's `native_legs` output starts only the legs whose journeys were
 selected (`LEG_JOURNEYS` in `scripts/ci/select-tests.py`; `test_ci_throughput.py`
 keeps that map and the workflow's step conditions in agreement). One serial
 Mac took 40-55 min per PR (2026-10-23); each leg targets about 20 min.
-On PRs the selector starts only the `unit` leg, alongside a Linux
+On PRs the selector starts only the `unit` leg (and the seeded `recap` leg for
+recap changes, below), alongside a Linux
 mobile-contract job: three Macs per iOS PR saturated the account's five
 concurrent macOS runners (2026-10-27..30: median Mac wait 10-19 min, median PR
 67-87 min). The fixture-driven journeys still replay offline on Linux for every
@@ -614,6 +615,26 @@ and does not yet.
 - First measured 2026-11-21: 115 skips per run in 26 files. 26 of them were
   checks that never ran on pull requests (25 reliability-gate fix-commit tests
   and the copy-catalog codemod test) and one needed an uninstalled package.
+
+### The seeded Year Recap leg (KRI-1991)
+
+`YearRecapUITests` skip on any simulator not named `Kria Recap QA`, and a
+skipped UI test fails its leg. So the class is `journey_only` (journey
+`kri-1991-year-recap-seeded`) and runs only on the `recap` leg of
+`iPhone validation`. That leg creates a new `Kria Recap QA` simulator with the
+build simulator's device type and runtime, installs the app, and fills it with
+`scripts/ios/seed-year-recap.py`, which writes a seed receipt. Then it runs the
+class there. `journey-gate.py verify-tests --seed-receipt` requires the
+receipt, the results' single device to be that simulator, and every test to
+have passed. A skip, a missing seed or another device stays red.
+
+Unlike `creation` and `screens`, `recap` is in `PR_NATIVE_LEGS`. A PR starts it
+when it selects the journey: it changes the recap sources, the test class or
+the seed script, or selects every journey (a CI policy change). Shared chat
+and editor files do not start it. The nightly and manual CI start it with every
+other leg. For a one-Mac proof on a branch, use
+`gh workflow run ios.yml --ref <branch> -f year_recap_lane=true`. It runs the
+same commands (`test_workflow_policy.py` keeps them identical) and gates nothing.
 
 ## When a PR gets a Mac (KRI-1534)
 

@@ -135,7 +135,14 @@ JOURNEY_POLICY_PATHS = (
 # median PR waited 10-19 min for a Mac (p90 ~85) and took 67-87 min overall.
 # The creation and screens legs run in the nightly CI schedule and on manual
 # CI dispatch (run it on a branch for pre-merge native render evidence).
-PR_NATIVE_LEGS = ("unit",)
+#
+# `recap` (KRI-1991) is the exception: YearRecapUITests skip on any simulator
+# not named "Kria Recap QA", so they run only on that leg, on a new simulator
+# of that name filled by scripts/ios/seed-year-recap.py. A PR starts it only
+# when it selects that journey (the recap code, its UI tests or the seed
+# script, or a change that selects every journey), so its tests are proven
+# before merge as well as nightly.
+PR_NATIVE_LEGS = ("unit", "recap")
 LEG_JOURNEYS = {
     "creation": (
         "kri-524-creation",
@@ -153,6 +160,7 @@ LEG_JOURNEYS = {
         "kri-1819-moment-inspector",
         "kri-1828-illustrated-intro",
     ),
+    "recap": ("kri-1991-year-recap-seeded",),
 }
 
 

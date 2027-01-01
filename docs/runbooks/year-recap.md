@@ -94,6 +94,8 @@ xcodebuild test-without-building -project src/apps/ios/Kria.xcodeproj -scheme Kr
   -only-testing:KriaTests/YearRecapJourneyTests
 ```
 
+CI runs `YearRecapUITests` the same way on the `recap` leg of `iPhone validation`, for recap pull requests and every nightly ([change-based CI](change-based-ci.md#the-seeded-year-recap-leg-kri-1991)). It passes `--create-like`, `--install` and `--receipt` to the seed script. The UI tests are in no UI group, because they skip on any other simulator. `YearRecapJourneyTests` still runs only in the unit suite, where its seeded tests skip.
+
 Inspect the editor screenshot and movie in the two test result bundles. Check that quick shots share the same frame, stacked panels remain visible, the edited title survives reopening, and the final highlight precedes the brand outro. Use the physical phone with a large real library for timing and selection quality. The synthetic test cannot establish either.
 
 ### Layout regression check

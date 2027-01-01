@@ -32,6 +32,11 @@ on:
         type: choice
         default: "1"
         options: ["1", "2", "3"]
+      # KRI-1991: run only ci.yml's seeded Year Recap lane (`year-recap-lane` below) on one Mac.
+      year_recap_lane:
+        description: Run only the Year Recap UI tests on their seeded "Kria Recap QA" simulator (one Mac, gates nothing)
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -58,7 +63,7 @@ jobs:
   ios-tests:
     needs: changes
     # A dispatch that names tests to repeat measures them alone (`repeat-tests`).
-    if: needs.changes.outputs.ios == 'true' && !inputs.repeat_tests
+    if: needs.changes.outputs.ios == 'true' && !inputs.repeat_tests && !inputs.year_recap_lane
     # Keep this job id: build-and-test consumes its matrix aggregate as the
     # stable, fail-closed required check. Contracts are portable, so running
     # them on Ubuntu leaves the macOS runner for the native build sooner.
@@ -363,8 +368,97 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # KRI-1991: ci.yml's seeded Year Recap lane alone, on one hosted Mac, for a manual proof. It builds the
+  # app and its UI tests from the warm cache like `ios-tests` (restore only), then runs the same commands as
+  # ci.yml's recap step (test_workflow_policy.py keeps them identical). It gates nothing: PRs and the
+  # nightly get their receipts from ci.yml's `recap` leg.
+  year-recap-lane:
+    if: github.event_name == 'workflow_dispatch' && inputs.year_recap_lane
+    runs-on: macos-15
+    # A warm leg needs about 9 min of setup and 2-12 min to compile; the seed and the four tests ~10 min.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Identify the Xcode cache to restore
+        id: xcode-cache
+        run: |
+          echo "image=${ImageVersion:?Hosted runner image version is required for SDK caches}" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$({ xcode-select -p; xcodebuild -version; } | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Hash the Xcode cache inputs
+        id: xcode-inputs
+        run: |
+          git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
+          test -s "$RUNNER_TEMP/xcode-inputs" || { echo "No Xcode cache inputs found" >&2; exit 1; }
+          echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Xcode build data
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            src/apps/ios/.derived-data/Build
+            src/apps/ios/.derived-data/SourcePackages
+            src/apps/ios/.derived-data/ModuleCache.noindex
+            src/apps/ios/.derived-data/SDKStatCaches.noindex
+            src/apps/ios/.derived-data/CompilationCache.noindex
+          key: ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-${{ github.sha }}
+          restore-keys: |
+            ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
+      - name: Build the app and its UI tests
+        env:
+          KRIA_IOS_TEST_MODE: prepare-ui
+          KRIA_IOS_UNIT_TESTS: "0"
+          KRIA_RESTORE_INPUT_TIMES: "1"
+        run: bash scripts/ios/verify.sh
+      - name: Verify the year recap on its seeded simulator (KRI-1991)
+        working-directory: src/apps/ios
+        run: |
+          mkdir -p ../../../test-results/kri-559/kri-1991
+          xcrun simctl shutdown "$(cat ../../../test-results/ios/simulator-id.txt)" || echo "The build's simulator was not booted"
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          python3 -m venv "$RUNNER_TEMP/recap-seed"
+          "$RUNNER_TEMP/recap-seed/bin/pip" install --quiet pillow==13.0.0
+          "$RUNNER_TEMP/recap-seed/bin/python" ../../../scripts/ios/seed-year-recap.py \
+            --create-like "$(cat ../../../test-results/ios/simulator-id.txt)" \
+            --install .derived-data/Build/Products/Debug-iphonesimulator/Kria.app \
+            --receipt ../../../test-results/kri-559/kri-1991/seed-receipt.json
+          xcodebuild -project Kria.xcodeproj -scheme Kria -skipPackagePluginValidation \
+            -derivedDataPath .derived-data CODE_SIGNING_ALLOWED=NO \
+            -destination "platform=iOS Simulator,name=Kria Recap QA" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 300 \
+            -retry-tests-on-failure -test-iterations 3 \
+            -only-testing:KriaUITests/YearRecapUITests \
+            -resultBundlePath ../../../test-results/kri-559/kri-1991/native.xcresult test-without-building
+          xcrun xcresulttool get test-results tests --path ../../../test-results/kri-559/kri-1991/native.xcresult \
+            > ../../../test-results/kri-559/kri-1991/native-test-results.json
+          python3 ../../../scripts/ci/journey-gate.py verify-tests \
+            --test-results ../../../test-results/kri-559/kri-1991/native-test-results.json \
+            --seed-receipt ../../../test-results/kri-559/kri-1991/seed-receipt.json \
+            --xctest YearRecapUITests/testDeleteThenAddVideoFromPhotos \
+            --xctest YearRecapUITests/testDrawerToNativeRecapEditor \
+            --xctest YearRecapUITests/testSwitchTypeKeepsTheOriginalFormatOnCancel \
+            --xctest YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat
+      - name: Upload the seeded lane's results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: year-recap-lane
+          path: |
+            test-results/kri-559/kri-1991/
+            test-results/ios/
+          retention-days: 7
+          if-no-files-found: ignore
+
   build-and-test:
-    if: always() && !inputs.repeat_tests
+    if: always() && !inputs.repeat_tests && !inputs.year_recap_lane
     needs: [changes, ios-tests]
     runs-on: ubuntu-latest
     # Covers only this gate's own steps (slowest green run 1.1 min).
@@ -386,7 +480,7 @@ jobs:
   # test_nightly_alert.py holds that and the schedule-only condition.
   nightly-alert:
     if: always() && github.event_name == 'schedule'
-    needs: [changes, ios-tests, repeat-tests, build-and-test]
+    needs: [changes, ios-tests, repeat-tests, year-recap-lane, build-and-test]
     runs-on: ubuntu-latest
     # Reads a few job logs and makes three or four API calls.
     timeout-minutes: 10

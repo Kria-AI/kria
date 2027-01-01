@@ -1182,6 +1182,63 @@ class JourneyOnlyUITests(unittest.TestCase):
         problems = ui.journey_only_problems(workflow="")
         self.assertTrue(any("ci.yml" in problem for problem in problems), problems)
 
+    def test_year_recap_runs_only_on_its_seeded_simulator(self):
+        """KRI-1991. YearRecapUITests skip unless the simulator is named "Kria Recap QA", and
+        `verify` counts a skip as not passed, so on an ordinary simulator they turned editor and
+        creation PR legs and the nightly shards red. Failure modes: the class or a method is
+        listed again in any section that schedules tests (`classes`, `also`, `overrides`,
+        `smoke`, or one added later, such as a merge gate), or lands in a group, `full` or a
+        nightly shard; the class leaves `journey_only`; its journey is not needs_native or
+        misses a method, so that method never runs on the seeded simulator."""
+        name = "YearRecapUITests"
+        recap = {
+            test
+            for test in ui.discovered(include_journeys=True)
+            if test.split("/")[1] == name
+        }
+        self.assertTrue(recap, "YearRecapUITests not found")
+
+        def names(value):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    yield key
+                    yield from names(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from names(item)
+            elif isinstance(value, str):
+                yield value
+
+        # Every section but the journey's own entry and the path -> group map.
+        raw = json.loads(ui.MANIFEST.read_text())
+        data = ui.manifest()
+        for where, sections in (("registry", raw), ("manifest", data)):
+            for section, value in sections.items():
+                if section in ("journey_only", "sources"):
+                    continue
+                with self.subTest(where=where, section=section):
+                    self.assertEqual(
+                        sorted(
+                            entry for entry in names(value) if name in entry.split("/")
+                        ),
+                        [],
+                    )
+        full = ui.expected_tests("full")
+        self.assertFalse(recap & full)
+        for index in range(1, ui.MAX_SHARDS + 1):
+            with self.subTest(shard=index):
+                part = ui.shard_tests(full, f"{index}/{ui.MAX_SHARDS}")
+                self.assertFalse(recap & set(part))
+        journey = ui.journey_only().get(name)
+        self.assertTrue(journey, "YearRecapUITests must be journey_only")
+        rows = json.loads((ui.ROOT / "scripts/ci/journey-manifest.json").read_text())
+        row = next(row for row in rows["journeys"] if row["id"] == journey)
+        self.assertIs(row["needs_native"], True)
+        self.assertEqual(
+            {test for test in row["xctests"] if f"/{name}/" in test}, recap
+        )
+        self.assertEqual(ui.journey_only_problems(), [])
+
 
 class FixturesNameNoRealTestTests(unittest.TestCase):
     """`make sync-test-registries` rewrites the self-test .py files but not their

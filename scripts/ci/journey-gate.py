@@ -135,6 +135,36 @@ def require_passed_test(results: Path, target: str = NATIVE_EXPORT_TEST) -> None
     )
 
 
+def require_seeded_device(results: Path, receipt: Path) -> None:
+    """The tests ran on exactly the simulator the seed script filled (KRI-1991).
+
+    seed-year-recap.py writes the receipt only after it created, granted and
+    filled that simulator. No receipt means the seed step did not run or failed;
+    another device in the results means the tests ran somewhere unseeded."""
+    require(
+        receipt.is_file(),
+        f"seed receipt {receipt} is missing: the simulator was not seeded",
+    )
+    seed = load(receipt)
+    simulator = seed.get("simulator")
+    media = seed.get("media")
+    require(
+        isinstance(simulator, str)
+        and simulator
+        and isinstance(media, int)
+        and media > 0,
+        f"seed receipt {receipt} names no simulator with seeded media",
+    )
+    devices = load(results).get("devices")
+    ran_on = {
+        device.get("deviceId") for device in devices or [] if isinstance(device, dict)
+    }
+    require(
+        ran_on == {simulator},
+        f"tests ran on {sorted(map(str, ran_on))}, not on the seeded simulator {simulator}",
+    )
+
+
 def record_native(
     fixture: Path,
     head: str,
@@ -521,6 +551,7 @@ def main() -> None:
     tests_parser = commands.add_parser("verify-tests")
     tests_parser.add_argument("--test-results", type=Path, required=True)
     tests_parser.add_argument("--xctest", action="append", required=True)
+    tests_parser.add_argument("--seed-receipt", type=Path)
     for name in ("seal-bundle", "verify-bundle"):
         command = commands.add_parser(name)
         command.add_argument("--root", type=Path, required=True)
@@ -556,6 +587,8 @@ def main() -> None:
             args.output,
         )
     elif args.command == "verify-tests":
+        if args.seed_receipt:
+            require_seeded_device(args.test_results, args.seed_receipt)
         for xctest in args.xctest:
             require_passed_test(args.test_results, xctest)
     else:
