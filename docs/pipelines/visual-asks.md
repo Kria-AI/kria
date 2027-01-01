@@ -180,7 +180,7 @@ colours, from the words alone 57%.
 | --- | --- | --- | --- |
 | L1 | An app that cannot draw the card is offered a look, or its chat shows an unknown event | The operation is not offered and the event is hidden | `test_l1_*` |
 | L2 | The shots do not match | The others are drawn with the first finished preview as a second picture, and wait for it. When the model refuses the first, the next one leads | `test_l2_*` |
-| L3 | A photo of another video or creator is used, or its content comes into the shots | Only photos of this video are offered and accepted. It goes to the first picture only, with words that ask for its palette, light and texture | `test_l3_*` |
+| L3 | A photo of another video or creator is used, or its content comes into the shots | Only photos of this video are offered and accepted. It goes to the first picture only, with words that ask for its palette, light and texture. A photo she has just sent counts before Kria has looked at it. When it is gone nothing is drawn or bought | `test_l3_*` |
 | L4 | Two taps, two phones or a message that comes twice buy twice | One clip for each shot | `test_l4_*` |
 | L5 | She taps before the previews are there | They are drawn first. A shot without one after about 3 minutes is made from the words | `test_l5_*` |
 | L6 | One shot fails or changed meanwhile, and the whole look stops | The others go on. The answer says how many are in, and another tap makes only the missing ones | `test_l6_*` |

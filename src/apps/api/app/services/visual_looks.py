@@ -78,8 +78,8 @@ def photos(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[dict[st
             PlanItemAsset.user_id == owner_id,
             PlanItemAsset.plan_item_id == item_id,
             PlanItemAsset.kind == "image",
-            PlanItemAsset.status == "ready",
-            PlanItemAsset.content_hash.is_not(None),
+            # One she has just sent is there before Kria has looked at it.
+            PlanItemAsset.status.in_(("queued", "analyzing", "ready")),
             not_a_scene(),
         )
         .order_by(PlanItemAsset.created_at.desc())
@@ -167,12 +167,19 @@ def in_order(thread: CreationThread, look_id: str) -> list[str]:
     return list((_look(thread, look_id) or {}).get("asks") or [])
 
 
+def wants_photo(thread: CreationThread, look_id: str) -> bool:
+    return bool((_look(thread, look_id) or {}).get("photo_id"))
+
+
 def photo(db: Session, edit: Editable, look_id: str) -> transitions._File | None:
     """The photo whose look she wants. None without one, or once it is gone."""
     photo_id = (_look(edit.thread, look_id) or {}).get("photo_id")
-    if not photo_id:
+    row = db.get(PlanItemAsset, uuid.UUID(photo_id)) if photo_id else None
+    if row is None or row.plan_item_id != edit.item.id or row.kind != "image":
         return None
-    return transitions._file(db, edit.item, edit.job.assembly_plan or {}, photo_id)
+    generation = str(row.gcs_generation) if row.gcs_generation else None
+    # An upload has no hash of its own (`routes/plan_items.py`); nothing here compares it.
+    return transitions._File(row.gcs_path, generation, row.content_hash or "", photo=True)
 
 
 # ── Making it ───────────────────────────────────────────────────────────────────
@@ -281,6 +288,13 @@ def make_shot(
                 if drawn["state"] == "drawing":
                     enqueue(owner_id, item_id, look_id, ask_id, tap, waited + 1)
                     return "waits"
+            edit, look = _opened(db, owner_id, item_id, look_id)
+            drawn_like_it = visual_previews.frame(edit.thread, str(ask_id)) is not None
+            if look.get("photo_id") and not drawn_like_it:
+                # The words say "the look of her photo", and only the picture has seen it.
+                gone = photo(db, edit, str(look_id)) is None
+                raise AskRefused("look_photo_gone" if gone else "ask_unavailable")
+            db.rollback()
             row = next(
                 row
                 for row in _view(db, owner_id, item_id, look_id)["asks"]

@@ -7,7 +7,6 @@ the models are fake; the turn, the routes, the ledger, the draft and the Save ar
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -226,9 +225,8 @@ def in_visuals(world: Any, content: bytes) -> str:
         db.add(
             PlanItemAsset(
                 **{"id": asset_id, "plan_item_id": world.edit.item_id, "kind": "image"},
-                **{"user_id": world.edit.user_id, "status": "ready", "media_status": "ready"},
-                **{"gcs_path": path, "gcs_generation": 7},
-                content_hash=hashlib.sha256(content).hexdigest(),
+                **{"user_id": world.edit.user_id, "status": "analyzing", "media_status": "pending"},
+                **{"gcs_path": path, "gcs_generation": 7},  # an upload has no hash
             )
         )
         db.commit()
@@ -263,7 +261,15 @@ def test_l3_a_photo_that_is_gone_is_not_sent(world, chat):
     for ask in look["asks"]:
         ok(preview(world, ask["ask_id"]))
     draw(world)
-    assert all(more == [] for more in world.artist.more)
+    assert world.artist.calls == []
+    # The words speak of a photo nobody has seen: no clip is bought from them.
+    assert ok(tap(world, look["look_id"]))["state"] == "making"
+    for _ in range(3):
+        run(world)
+        draw(world)
+    told = ok(call(world, look["look_id"]))
+    assert told["state"] == "failed" and "photo" in told["asks"][0]["message"]
+    assert world.fake.submits == []
 
 
 def test_l4_two_taps_and_a_message_that_comes_twice_buy_once(world, chat):

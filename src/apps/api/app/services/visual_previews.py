@@ -255,16 +255,18 @@ def draw(owner_id: uuid.UUID, item_id: uuid.UUID, wanted_id: uuid.UUID, attempt:
         if place is not None:
             plan = edit.job.assembly_plan or {}
             file = transitions._file(db, edit.item, plan, place.media_id)
-        like, like_photo = None, None
+        like, like_photo, lost = None, None, False
         if look_id := wanted.get("look_id"):
             leads = _leader(edit.thread, look_id)[0]
             like = frame(edit.thread, leads) if leads else None
             if like is None:
                 like_photo = visual_looks.photo(db, edit, look_id)
+                # Her photo is gone, and the words alone do not say what it looked like.
+                lost = like_photo is None and visual_looks.wants_photo(edit.thread, look_id)
         db.rollback()  # reading footage and the model hold no connection
     found: dict[str, Any] | None = None
     agreed = True
-    if file is not None and enabled() and visual_asks.enabled_for(owner_id):
+    if file is not None and not lost and enabled() and visual_asks.enabled_for(owner_id):
         ctx = RunContext(creator_id=str(owner_id), plan_item_id=str(item_id), job_id=str(job_id))
         try:
             still = visual_stills.original(place, file, min(_PICTURE[place.canvas]))
