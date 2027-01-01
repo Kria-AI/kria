@@ -1156,9 +1156,6 @@ replayed hand-made strategies, not the live clip-intent planner or this gate:
   positionless group with no stated inner order is `ordered_members: false`
   (`order_mode.confirm_unordered_groups`, in `planner.brief_order_fields`), so a model that writes
   null instead lands the same way.
-- **A trip told in order is not a clip order (KRI-1872).** The clip-intent model marks each `order`
-  with `order_says`: `edit` (where clips go) or `trip` ("I first landed in Salzburg, then Linz").
-  The parser drops a `trip` one (`trip_story_dropped`); a missing mark or any `order_by` keeps it.
 - r2 next in line, `evidence_missing`: a strategy draft carried `ordering_choice: "random"` but the
   gate read the order from `strategy.ordering_basis` only. A draft the phone unified montage writer
   renders now commits to `ordering_basis: "random"` (`approval_readiness._planned_order_basis`);
@@ -1180,6 +1177,10 @@ and resolver answers to that exact message (`29-ekim/live_new_thread_t1.json`) t
 parsers, clip-intent planning, the planner's order fields, `assess_readiness` and the choice gate,
 plus a variant of the planner answer without `order_by`. On main it reproduces prod's dispositions
 exactly (r1 unverified, r2 needs_choice, r3 evidence_missing).
+
+**A trip told in order is not a clip order (KRI-1872).** The clip-intent model marks each `order`
+with `order_says`: `edit` (where clips go) or `trip` ("I first landed in Salzburg, then Linz").
+The parser drops a `trip` one (`trip_story_dropped`); a missing mark or any `order_by` keeps it.
 
 ### Filming order with a first / last group (Leverkusen M1 run 2)
 
