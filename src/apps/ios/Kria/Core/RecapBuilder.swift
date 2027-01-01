@@ -76,6 +76,8 @@ enum RecapBuilder {
                      audit: (@Sendable (String, [String: Double]) async -> Void)? = nil,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> RecapDraft {
         let scanStart = ProcessInfo.processInfo.systemUptime
+        RecapDiagnostics.building(true)
+        defer { RecapDiagnostics.building(false) }
         let scope = revision == nil ? selection : revision?.draft.selection
         let assets = try await inventory(year: year, selection: scope)
         let calendar = Calendar(identifier: .gregorian)
@@ -353,6 +355,8 @@ enum RecapBuilder {
         @Sendable func prepare(_ i: Int) async throws -> Prepared? {
             try Task.checkCancellation()
             let pick = picks[i]
+            let began = ProcessInfo.processInfo.systemUptime
+            RecapDiagnostics.record("prepare \(i) \(pick.video ? "video" : "photo") quick=\(quickKeys.contains(pick.key)) sound=\(musicKeys.contains(pick.key)) start")
             if let revision, let prior = revision.previous[pick.key], let asset = revision.draft.media[prior],
                let clip = previous.first(where:{ $0.clipIndex == prior }) {
                 let file = store.folder(revision.draft.id).appending(path:asset.relativePath)
@@ -368,6 +372,7 @@ enum RecapBuilder {
                         continuation.resume(returning: VideoSource(asset: asset))
                     }
                 }
+                RecapDiagnostics.record("prepare \(i) asset=\(source.asset != nil) +\(RecapDiagnostics.since(began))ms")
                 guard let original = source.asset else { return nil }
                 let quick = quickKeys.contains(pick.key)
                 let previous = profile.reference?.featured[pick.key] ?? profile.reference?.accents[pick.key] ?? 0
@@ -376,6 +381,7 @@ enum RecapBuilder {
                 else if let interior = pick.signals.occasionTime, !quick { peak = interior }
                 else if quick { peak = pick.asset.duration / 2 }
                 else { peak = await bestTime(original, duration:pick.asset.duration) }
+                RecapDiagnostics.record("prepare \(i) peak=\(String(format: "%.2f", peak)) of \(String(format: "%.2f", pick.asset.duration))s +\(RecapDiagnostics.since(began))ms")
                 let url = folder.appending(path: UUID().uuidString + ".mov")
                 defer { try? FileManager.default.removeItem(at: url) }
                 guard let export = AVAssetExportSession(asset: original, presetName: AVAssetExportPresetPassthrough) else { return nil }
@@ -386,17 +392,25 @@ enum RecapBuilder {
                 export.timeRange = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600),
                     duration: CMTime(seconds: window, preferredTimescale: 600))
                 do { try await exportRecapMedia(export, to: url, as: .mov) }
-                catch { try Task.checkCancellation(); return nil }
+                catch {
+                    RecapDiagnostics.record("prepare \(i) export failed +\(RecapDiagnostics.since(began))ms: \(error)")
+                    try Task.checkCancellation(); return nil
+                }
+                RecapDiagnostics.record("prepare \(i) exported +\(RecapDiagnostics.since(began))ms")
                 var result = Prepared(asset: try await RecapStore.importFile(url, into: folder), peak: peak - from)
+                RecapDiagnostics.record("prepare \(i) imported +\(RecapDiagnostics.since(began))ms")
                 if musicKeys.contains(pick.key) {
                     let sound = await RecapSoundEvidence.read(url)
                     result.classified = sound.classified
                     result.music = sound.music
                     result.audience = sound.audience
+                    RecapDiagnostics.record("prepare \(i) sound classified=\(sound.classified) music=\(sound.music) audience=\(sound.audience) +\(RecapDiagnostics.since(began))ms")
                 }
                 return result
             } else {
-                guard let bytes = autoreleasepool(invoking: { image(pick.asset, edge: quickKeys.contains(pick.key) ? 1080 : 1440)?.jpegData(compressionQuality: 0.94) }) else { return nil }
+                let decoded = autoreleasepool(invoking: { image(pick.asset, edge: quickKeys.contains(pick.key) ? 1080 : 1440)?.jpegData(compressionQuality: 0.94) })
+                RecapDiagnostics.record("prepare \(i) photo bytes=\(decoded?.count ?? 0) +\(RecapDiagnostics.since(began))ms")
+                guard let bytes = decoded else { return nil }
                 let name = UUID().uuidString
                 let url = folder.appending(path: name + ".jpg")
                 try bytes.write(to: url, options: [.atomic, .completeFileProtection])
@@ -433,9 +447,12 @@ enum RecapBuilder {
             }
         }
         try Task.checkCancellation()
+        RecapDiagnostics.record("prepare done loaded=\(media.count) of \(picks.count); lookups public=\(publicEvents.count) prospects=\(prospects.count) naming=\(namingRequests.count)")
         guard media.count >= 2 else { throw RecapFailure.unavailable }
         let discovered = await publicCalendar + researched
+        RecapDiagnostics.record("lookups calendar=\(discovered.count)")
         let evidence = await listings + results + discovered
+        RecapDiagnostics.record("lookups evidence=\(evidence.count)")
         try Task.checkCancellation()
         var scenes = local.map { scene in
             guard scene.title == nil, !scene.privateOccasion, revision == nil, discovery || handpicked else { return scene }
