@@ -739,6 +739,7 @@ final class CreationUITests: XCTestCase {
         func keep(_ name: String) {
             let proof = XCTAttachment(screenshot: app.screenshot())
             proof.name = name
+            print("KRIPICKER-TEST KRI1981 gallery branch: \(name)")
             proof.lifetime = .keepAlways
             add(proof)
         }

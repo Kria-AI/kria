@@ -741,8 +741,10 @@ def expected_tests(value, root=ROOT):
     unknown = selected - discovered(root)
     if unknown:
         raise ValueError(f"Unknown UI tests selected: {sorted(unknown)}")
+    # PROBE ONLY (codex/probe-picker-ids, never merged): run just the named tests, without smoke.
+    smoke = set() if os.environ.get("KRIA_PROBE_NAMED_ONLY") == "1" else set(data["groups"]["smoke"])
     return (
-        set(data["groups"]["smoke"])
+        smoke
         | (set(data["groups"][group]) | set(data["also"][group]) if group else set())
         | selected
     )
