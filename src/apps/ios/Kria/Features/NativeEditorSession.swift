@@ -14739,7 +14739,7 @@ enum EditorOpenIntent { case warm, open }
         default: return [section.rawValue, sectionCapabilityKey(section)]
         }
     }
-    private func canEditSection(_ section: EditorSection) -> Bool {
+    func canEditSection(_ section: EditorSection) -> Bool {
         if cloudEditorUnavailableMessage != nil { return false }
         if let capability = capability(for: section) { return capability.editable }
         switch section {

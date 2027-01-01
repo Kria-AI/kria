@@ -65,6 +65,10 @@ struct NativeTimelineContent {
             guard let index = clip.sourceClipIndex else { continue }
             let selection = EditorSelection(kind: .clip, id: clip.id.uuidString)
             let compiled = video.first { $0.id == (clip.slotID ?? selection.id) }.flatMap(segment)
+            // A clip changed with AI shows the change, over the seconds it covers.
+            let change = clip.slotID.flatMap(session.shotVersionItem).flatMap { item in
+                placedSource(item, clip: overlays.first { $0.id == "visual-\(item.id)-\(item.id)" })
+            }.map { [$0] } ?? []
             let source: TimelineSourceWindow
             if let compiled, compiled.start == clip.start, abs(compiled.end - clip.end) < 0.001,
                compiled.sourceStart == clip.trimIn, sources[index]?.url == compiled.url || sources[index] == nil {
@@ -74,15 +78,10 @@ struct NativeTimelineContent {
                 source = TimelineSourceWindow(url: url, start: clip.start, end: clip.end, sourceStart: clock.start,
                                               span: clock.end - clock.start, rate: clock.rate)
             } else if let fallback = renderedSegment(clip.start, clip.end) {
-                pictures[selection] = [fallback]
+                pictures[selection] = [fallback] + change
                 continue
             } else { continue }
-            pictures[selection] = [source]
-            // A clip changed with AI shows the change, over the seconds it covers.
-            if let item = clip.slotID.flatMap(session.shotVersionItem) {
-                let played = overlays.first { $0.id == "visual-\(item.id)-\(item.id)" }
-                if let change = placedSource(item, clip: played) { pictures[selection] = [source, change] }
-            }
+            pictures[selection] = [source] + change
             if !clip.muted { original.append(source) }
         }
         for item in items {
