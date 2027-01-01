@@ -2767,7 +2767,7 @@ struct NativeMiniStrip: View {
     /// the panel is open, same as tapping the rail directly).
     private var quickAddMenu: some View {
         VStack(alignment: .leading, spacing: 2) {
-            quickAddRow(String(localized: "Video"), key: "Video", icon: "film", enabled: canAddClip) {
+            quickAddRow(session.isLocalRecap ? String(localized: "Add to end") : String(localized: "Video"), key: "Video", icon: "film", enabled: canAddClip) {
                 closeAddMenu()
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-gameday-add") {

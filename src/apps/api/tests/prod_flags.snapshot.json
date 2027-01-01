@@ -1691,6 +1691,10 @@
       "source": "default",
       "value": true
     },
+    "song_range_from_message_enabled": {
+      "source": "default",
+      "value": true
+    },
     "sound_effects_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
@@ -1808,6 +1812,10 @@
       "value": true
     },
     "spoken_cue_resolver_enabled": {
+      "source": "default",
+      "value": true
+    },
+    "spoken_line_effects_enabled": {
       "source": "default",
       "value": true
     },
@@ -2047,11 +2055,19 @@
       "source": "default",
       "value": true
     },
+    "visual_previews_enabled": {
+      "source": "default",
+      "value": true
+    },
     "visual_talking_takes_enabled": {
       "source": "fly-digest:2026-12-19",
       "value": true
     },
     "voice_dictation_enabled": {
+      "source": "default",
+      "value": true
+    },
+    "voice_kept_ask_enabled": {
       "source": "default",
       "value": true
     },

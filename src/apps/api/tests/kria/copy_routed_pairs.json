@@ -2,6 +2,16 @@
  "note": "KRI-1362/KRI-1408: (file, en, tr) pairs this branch adds (pairs) or stops saying (retired); see test_codemod_kept_every_en_tr_pair. KRI-1408 split sentences with English fragments into whole sentences per case, so German gets whole sentences.",
  "pairs": [
   [
+   "app/services/song_range.py",
+   "I matched your clips to {start}–{end} of your song.",
+   "Kliplerini şarkının {start}–{end} arasıyla eşleştirdim."
+  ],
+  [
+   "app/kria/recap_editor.py",
+   "Review the changes in the editor. You can undo them before saving.",
+   "Değişiklikleri düzenleyicide incele. Kaydetmeden önce geri alabilirsin."
+  ],
+  [
    "app/kria/brief_checks.py",
    "Clips left out as you asked: {count}.",
    "İstediğin gibi dışarıda kalan klip: {count}."
@@ -5303,8 +5313,8 @@
   ],
   [
    "app/services/illustrated_intro.py",
-   "The video or the price has changed. Check the price again.",
-   "Video ya da fiyat değişti. Fiyatı yeniden kontrol et."
+   "The video has changed. Look at the ideas again.",
+   "Video değişti. Fikirlere yeniden bak."
   ],
   [
    "app/services/illustrated_intro.py",
@@ -6862,6 +6872,11 @@
    "app/services/visual_asks.py",
    "The clip or the price has changed. Check it and tap again.",
    "Klip ya da fiyat değişti. Kontrol edip yeniden dokun."
+  ],
+  [
+   "app/services/illustrated_intro.py",
+   "The video or the price has changed. Check the price again.",
+   "Video ya da fiyat değişti. Fiyatı yeniden kontrol et."
   ]
  ]
 }

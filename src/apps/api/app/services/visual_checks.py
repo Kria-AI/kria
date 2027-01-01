@@ -37,6 +37,9 @@ log = structlog.get_logger(__name__)
 
 FACTS = "visual_ask"  # on the paid operation: what it was made for
 FIELD = "look"
+# In front of the words when the video model gets the preview too (`visual_previews.py`). The check
+# does not see that picture (row W11).
+FOLLOWS = "Change Video 1 so that it looks like Image 1: "
 # Looking is paid from the budget of the ideas (`transition_ideas.FEATURE`).
 _FEATURE = "transition_ideas"
 _MAX_CALL_USD = 0.20
@@ -97,7 +100,7 @@ def _look(
     asked = VisualCheckInput(
         kind="new_clip" if before is None else "change_clip",
         request=str(facts.get("request") or "")[:400],
-        prompt=metadata["payload"]["prompt"],
+        prompt=metadata["payload"]["prompt"].removeprefix(FOLLOWS),
         seconds=facts["covers_s"],
     )
     result = invoke_bounded_media_review(

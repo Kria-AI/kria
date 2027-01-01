@@ -15,6 +15,7 @@ Pure: no I/O.
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -284,6 +285,79 @@ def should_ask_song_range(alignment: SongAlignment, take_ids: Sequence[str]) -> 
         if (row := alignment.takes.get(media_id)) is not None and row.status != "confident"
     )
     return weak >= WEAK_TAKES_ASK_MIN
+
+
+# -- The part the creator already typed (KRI-1979) ---------------------------------------------
+
+_CLOCK_TIME = re.compile(r"(?<![\d:.,])(\d{1,2}):([0-5]\d)(?![\d:])")
+
+
+def typed_song_range(events: Events, song_duration_s: float | None, part: Any) -> SongRange | None:
+    """The part of the song the model read as the creator's choice (`CreativeStrategy.song_part`),
+    when one of the creator's messages carries both of its clock times and it fits the song.
+
+    The model decides what the times are about ("use", "don't use", "trim the clip"); this only
+    checks the numbers, so a part nobody typed is never used. A range the creator set, cleared
+    or was asked about later than that message is newer, so nothing is read from before it.
+    """
+    from app.services.choice_questions import CONTENT_KEY, EVENT_TYPE_KEY  # noqa: PLC0415
+
+    if not song_duration_s or part is None:
+        return None
+    found = parse_song_range(part.start_s, part.end_s)
+    if (
+        found is None
+        or found.end_s - found.start_s < MIN_SONG_RANGE_S
+        or found.end_s > song_duration_s + 1.0
+    ):
+        return None
+    for role, payload in reversed(list(events)):
+        row = payload if isinstance(payload, Mapping) else {}
+        if role == "assistant":
+            if row.get(SONG_RANGE_QUESTION_KEY):
+                return None
+            continue
+        if role != "user":
+            continue
+        if row.get(SONG_RANGE_ANSWER_KEY) or row.get(EVENT_TYPE_KEY) == "song_range_set":
+            return None
+        times = {
+            60.0 * int(minutes) + int(seconds)
+            for minutes, seconds in _CLOCK_TIME.findall(str(row.get(CONTENT_KEY) or ""))
+        }
+        if {found.start_s, found.end_s} <= times:
+            return SongRange(found.start_s, min(found.end_s, float(song_duration_s)))
+    return None
+
+
+def range_fits_takes(before: SongAlignment, after: SongAlignment, take_ids: Sequence[str]) -> bool:
+    """Whether the clips agree with a typed range: some clip has a place inside it, and no clip
+    that was placed with confidence loses every place it had. Otherwise the creator is asked
+    as before."""
+    placed = [
+        media_id
+        for media_id in take_ids
+        if (row := after.takes.get(media_id)) is not None and row.candidates_or_legacy()
+    ]
+    return bool(placed) and all(
+        media_id in placed
+        for media_id in take_ids
+        if (row := before.takes.get(media_id)) is not None and row.status == "confident"
+    )
+
+
+def _clock_text(seconds: float) -> str:
+    whole = int(round(seconds))
+    return f"{whole // 60}:{whole % 60:02d}"
+
+
+def typed_song_range_notice(song_range: SongRange) -> str:
+    return say(
+        en="I matched your clips to {start}–{end} of your song.",
+        tr="Kliplerini şarkının {start}–{end} arasıyla eşleştirdim.",
+        start=_clock_text(song_range.start_s),
+        end=_clock_text(song_range.end_s),
+    )
 
 
 def build_song_range_question(

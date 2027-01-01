@@ -505,14 +505,14 @@ final class ChatBlankViewportUITests: XCTestCase {
         XCTAssertTrue(upload.waitForExistence(timeout: 5)); upload.tap()
         let photos = app.buttons["upload-source-photos"]
         XCTAssertTrue(photos.waitForExistence(timeout: 5)); photos.tap()
-        let tile = app.buttons["gallery-tile-0"]
+        let tile = app.pickerVideos.firstMatch
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         let end = Date().addingTimeInterval(40)
         while !tile.exists, Date() < end {
             if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
             Thread.sleep(forTimeInterval: 0.2)
         }
-        XCTAssertTrue(tile.exists, app.debugDescription); tile.tap()
+        XCTAssertTrue(tile.exists, app.debugDescription); app.tapPickerImage(tile)
         app.buttons["photos-picker-done"].tap()
         XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 15), "back in the chat")
     }

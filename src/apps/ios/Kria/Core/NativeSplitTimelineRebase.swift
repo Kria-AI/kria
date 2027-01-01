@@ -24,6 +24,15 @@ enum NativeSplitTimelineRebase {
         return result
     }
 
+    /// An in-place panel edit can change the member IDs without moving a
+    /// single scene boundary. Remapping would round off-frame recap titles.
+    static func keepsSceneTiming(_ previous: EditorDocument, _ next: EditorDocument) -> Bool {
+        let old = units(previous), new = units(next)
+        return old.count == new.count && zip(old, new).allSatisfy { a, b in
+            !a.ids.isDisjoint(with: b.ids) && abs(a.start - b.start) < 0.000001 && abs(a.end - b.end) < 0.000001
+        }
+    }
+
     static func rebase(_ next: inout EditorDocument, from previous: EditorDocument, includesSerialOrder: Bool = false) {
         guard includesSerialOrder || !previous.splitScreenSections.isEmpty || !next.splitScreenSections.isEmpty else { return }
         let serialOnly = previous.splitScreenSections.isEmpty && next.splitScreenSections.isEmpty

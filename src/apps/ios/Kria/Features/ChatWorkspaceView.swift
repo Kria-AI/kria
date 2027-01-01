@@ -25,6 +25,7 @@ struct ChatWorkspaceView: View {
     @State private var drawerMounted = false
     @State private var showsGallery = false
     @State private var showsRecaps = false
+    @State private var pendingRecapEditor: UUID?
     @State private var recapEnabled = false
     @State private var showsAccount = false
     @State private var collectionsEnabled = false
@@ -100,9 +101,12 @@ struct ChatWorkspaceView: View {
             NavigationStack { GalleryView(openProjects: { showsGallery = false; setDrawerOpen(true) }) }
                 .environmentObject(model)
         }
-        .fullScreenCover(isPresented: $showsRecaps) {
-            recapPicker
-        }
+        .fullScreenCover(isPresented: $showsRecaps, onDismiss: {
+            defer { pendingRecapEditor = nil }
+            if let id = pendingRecapEditor, model.recapTarget?.target.context.draft == id {
+                model.recapEditorRequest = id
+            }
+        }) { recapPicker }
         .sheet(isPresented: $showsAccount) {
             NavigationStack { AccountView() }
         }
@@ -113,18 +117,24 @@ struct ChatWorkspaceView: View {
         if recapEnabled {
             action = { context in try await attachRecap(context) }
         } else { action = nil }
-        return YearRecapView(attach: action).task {
+        return YearRecapView(attach: action, openInChat: openSavedRecap).task {
             if let fresh = try? await model.api.creationCapabilities() { recapEnabled = fresh.recapChat == true }
         }
     }
 
     private func attachRecap(_ context: LocalRecapTarget) async throws {
-        let previous = model.selectedProject?.id
-        await model.createProject()
-        guard let project = model.selectedProject, project.id != previous, project.runtimeVersion == 2 else {
-            throw RecapRequest.Problem.chat
+        try await model.connectRecap(context)
+    }
+
+    private func openSavedRecap(_ target: LocalRecapTarget) async throws {
+        guard let id = target.context.draft else { throw RecapRequest.Problem.stale }
+        if !recapEnabled {
+            let capabilities = try await model.api.creationCapabilities()
+            applyCollectionCapabilities(capabilities)
+            guard capabilities.recapChat == true else { throw RecapRequest.Problem.chat }
         }
-        try model.bindRecap(context, thread:project.id)
+        try await attachRecap(target)
+        pendingRecapEditor = id
     }
 
     private func applyCollectionCapabilities(_ capabilities: CreationCapabilities) {
@@ -164,8 +174,7 @@ struct ChatWorkspaceView: View {
                     CreationWorkspaceView(
                         project: project,
                         openProjects: { setDrawerOpen(!showsProjects) },
-                        openAccount: { showsAccount = true },
-                        openRecaps: { showsRecaps = true }
+                        openAccount: { showsAccount = true }
                     )
                     .environmentObject(model.chatDrafts)
                     .id(project.id)
@@ -554,7 +563,6 @@ private struct CreationWorkspaceView: View {
     let project: ProjectSummary
     let openProjects: () -> Void
     let openAccount: () -> Void
-    let openRecaps: () -> Void
 
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var chatDrafts: ChatDraftStore
@@ -630,39 +638,93 @@ private struct CreationWorkspaceView: View {
     /// KRI-306: the creator's pending video-shape pick for the approval / plan on screen.
     @State private var renderShapePick = RenderShapePickerState()
     @State private var approvalNotice: String?
-    @State private var reviewingRecap = false
-    private var recapContext: RecapChatContext? {
+    @State private var reviewingRecap: RecapRequest?
+    @State private var scanningRecap = false
+    private var localTarget: LocalRecapTarget? {
         guard model.recapTarget?.thread == project.id else { return nil }
-        return model.recapTarget?.target.context
+        return model.recapTarget?.target
+    }
+    private var recapContext: RecapChatContext? { localTarget?.context }
+
+    private func openRecaps() {
+        setRecapTarget(.init(context: .init(year: Calendar(identifier: .gregorian).component(.year, from: Date()))))
+    }
+
+    private func setRecapTarget(_ target: LocalRecapTarget?) {
+        do {
+            try model.bindRecap(target, thread: project.id)
+            if target == nil { localEditor = nil }
+            reviewingRecap = nil
+        } catch { failure = ChatFailure(error.localizedDescription, error: error) }
+    }
+
+    private func openRecap(_ draft: RecapDraft, store: RecapStore, present: Bool) throws {
+        let sources = try draft.sources(in: store.folder(draft.id))
+        let session = NativeEditorSession(recap: draft, store: store, sources: sources)
+        try model.bindRecap(.init(context: .init(draft: draft), selection: draft.selection), thread: project.id)
+        let thread = project.id
+        session.recapDidSave = { [weak model] saved in
+            guard let model, model.recapTarget?.thread == thread,
+                  model.recapTarget?.target.context.draft == saved.id else { return }
+            try? model.bindRecap(.init(context: .init(draft: saved), selection: saved.selection), thread: thread)
+        }
+        localEditor = session
+        reviewingRecap = nil
+        isChoosingFormat = false
+        if present { showsResult = true }
+    }
+
+    private func loadRecap(_ id: UUID, present: Bool) {
+        do {
+            guard let owner = auth.localStorageIdentity else { throw RecapFailure.save }
+            let store = try RecapStore(owner: owner)
+            try openRecap(store.read(id), store: store, present: present)
+        } catch { failure = ChatFailure(error.localizedDescription, error: error) }
+    }
+
+    private func reviewRecap(_ plan: RecapRequest) {
+        do {
+            guard let owner = auth.localStorageIdentity, plan.context == recapContext,
+                  !editorSession.hasUnsavedChanges else { throw RecapRequest.Problem.stale }
+            _ = try plan.parent(in: RecapStore(owner: owner))
+            if let edit = plan.edit {
+                try editorSession.applyRecapEdit(edit, expected: plan.context)
+                openEditor()
+            } else {
+                if showsResult { dismissEditor() }
+                reviewingRecap = plan
+                scrollRequest += 1
+            }
+        } catch { failure = ChatFailure(error.localizedDescription, error: error) }
+    }
+
+    @ViewBuilder private var recapStage: some View {
+        if let target = localTarget, target.context.draft == nil || reviewingRecap != nil {
+            YearRecapView(proposal: reviewingRecap, chatSelection: target.selection,
+                onSaved: { loadRecap($0.id, present: true) }, inlineTarget: target,
+                updateTarget: { value in
+                    if reviewingRecap != nil { reviewingRecap = nil } else { setRecapTarget(value) }
+                }, scanning: { scanningRecap = $0 }, editorChat: capabilities?.recapEditor == true)
+                .id(reviewingRecap == nil ? "recap-setup" : "recap-review")
+        }
     }
 
     @ViewBuilder private var recapBar: some View {
-        let plan = RecapRequest.latest(in:events)
         if let target = recapContext {
             HStack {
-                Label { Text(verbatim:String(target.year)) } icon: { Image(systemName:"calendar") }
+                Label { Text(verbatim: String(target.year)) } icon: { Image(systemName: "calendar") }
                 Spacer()
-                if let plan, plan.context == target {
-                    Button("Review recap") { reviewingRecap = true }
-                        .accessibilityIdentifier("review-recap")
-                } else {
-                    Text("Year recap").kriaType(.caption)
+                if let plan = RecapRequest.latest(in: events), plan.context == target, reviewingRecap == nil {
+                    Button(plan.edit == nil ? String(localized: "Review changes") : String(localized: "Apply edits")) { reviewRecap(plan) }.accessibilityIdentifier("review-recap")
+                } else if target.draft != nil && !showsResult && reviewingRecap == nil {
+                    Button("Open editor") { openEditor() }.accessibilityIdentifier("recap-open-editor")
                 }
-                Button {
-                    do { try model.bindRecap(nil, thread:project.id) }
-                    catch { failure = ChatFailure(error.localizedDescription,error:error) }
-                } label: { Image(systemName:"xmark").frame(width:44,height:44) }
-                    .accessibilityLabel("Remove recap from chat")
-            }
-            .padding(.horizontal,16)
-            .fullScreenCover(isPresented:$reviewingRecap) {
-                if let plan {
-                    YearRecapView(proposal: plan, chatSelection: model.recapTarget?.target.selection, onSaved: { draft in
-                        do { try model.bindRecap(.init(context: .init(draft: draft), selection: draft.selection), thread: project.id) }
-                        catch { failure = ChatFailure(error.localizedDescription,error:error) }
-                    })
+                if !showsResult && target.draft != nil {
+                    Button { setRecapTarget(nil) } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Remove recap from chat")
+                        .disabled(scanningRecap || isThinking || isSending || editorSession.hasUnsavedChanges)
                 }
-            }
+            }.padding(.horizontal, 16)
         }
     }
 
@@ -808,7 +870,9 @@ private struct CreationWorkspaceView: View {
     @State private var showsResult = false
     /// Live plan & review: the "Review your video" sheet, opened from the feed's CTA / Change or the project.
     @State private var reviewPresentation: ReviewPlanPresentation?
-    @StateObject private var editorSession: NativeEditorSession
+    @StateObject private var cloudEditor: NativeEditorSession
+    @State private var localEditor: NativeEditorSession?
+    private var editorSession: NativeEditorSession { localEditor ?? cloudEditor }
     @State private var conversationAcceptedID: UUID?
     /// Bumped when "Open editor" is tapped in the editor's own Kria sheet: the editor is already
     /// underneath, so the sheet closes instead.
@@ -831,13 +895,12 @@ private struct CreationWorkspaceView: View {
     /// The image a paid card is making after its tap, found by the id both sides derive (`GeneratedCardEvent`).
     @StateObject private var generatedCards = GeneratedCardTracker()
 
-    init(project: ProjectSummary, openProjects: @escaping () -> Void, openAccount: @escaping () -> Void, openRecaps: @escaping () -> Void) {
+    init(project: ProjectSummary, openProjects: @escaping () -> Void, openAccount: @escaping () -> Void) {
         self.project = project
         self.openProjects = openProjects
         self.openAccount = openAccount
-        self.openRecaps = openRecaps
         _threadRevision = State(initialValue: project.serverRevision)
-        _editorSession = StateObject(wrappedValue: NativeEditorSession(project: project))
+        _cloudEditor = StateObject(wrappedValue: NativeEditorSession(project: project))
     }
 
     private var currentProject: ProjectSummary {
@@ -986,7 +1049,7 @@ private struct CreationWorkspaceView: View {
     private var asksToRead: [String?] { [fullThread?.activePlanItemID, newestVideoEventID] }
     /// The Montage Kria may suggest changes for; nil for every other account, format and build.
     private var visualIdeasItemID: String? {
-        capabilities?.visualIdeasEnabled == true && selectedFormat == .montage && newestVideoEventID != nil ? fullThread?.activePlanItemID : nil
+        recapContext == nil && capabilities?.visualIdeasEnabled == true && selectedFormat == .montage && newestVideoEventID != nil ? fullThread?.activePlanItemID : nil
     }
     private var ideasToRead: [String?] { [visualIdeasItemID, newestVideoEventID, showsVisualIdeas ? "shown" : nil] }
     /// Kria speaks up right after a video. Once the creator writes something else, the ideas wait in Visuals.
@@ -2505,6 +2568,12 @@ private struct CreationWorkspaceView: View {
         // Counted for UI tests: a tap that reached the button, told apart from one that missed it (KRI-1894).
         Perf.event("chat.openEditor")
         // Format still unknown (thread not loaded): no editor entry at all.
+        if let id = recapContext?.draft {
+            if showsResult { editorConversationCloseID = UUID() }
+            else if localEditor == nil { loadRecap(id, present: true) }
+            else { showsResult = true }
+            return
+        }
         guard isFormatKnown else { return }
         // The editor's Kria sheet shows this same chat, so its ready card offers "Open editor" while
         // the editor is already open underneath: close the sheet to land back in it.
@@ -2550,6 +2619,7 @@ private struct CreationWorkspaceView: View {
     /// loaded. A load that fails leaves the editor as it was: the tap opens it the way it always has.
     private func warmEditor() async {
         let plan = editorWarmPlan
+        guard recapContext == nil else { return }
         guard plan.isWarmable, !showsResult else { editorSession.cancelWarm(); return }
         // Let the chat finish drawing and reading before competing with it; a plan that flips back cancels this sleep.
         try? await Task.sleep(for: EditorWarmPlan.settleDelay)
@@ -2987,6 +3057,7 @@ private struct CreationWorkspaceView: View {
         }
         .task {
             model.restoreRecapTarget(project.id)
+            if let id = recapContext?.draft, localEditor == nil { loadRecap(id, present: false) }
             Perf.begin("chat.open", id: project.id.uuidString)
             Perf.begin("chat.toPixels", id: project.id.uuidString)
             Perf.mark("chat.task")
@@ -3210,6 +3281,12 @@ private struct CreationWorkspaceView: View {
 
     var body: some View {
         chat
+            .onChange(of: model.recapEditorRequest, initial: true) { _, request in
+                guard let id = request, model.selectedProject?.id == project.id,
+                      recapContext?.draft == id else { return }
+                model.recapEditorRequest = nil
+                loadRecap(id, present: true)
+            }
             .task(id: editorReturns) { await refreshAfterLeavingTheEditor() }
             // The cover is gone: `refreshAfterLeavingTheEditor` re-reads the suggestions for this return.
             .fullScreenCover(isPresented: $showsResult, onDismiss: { editorReturns += 1 }) { editorCover }
@@ -3220,12 +3297,12 @@ private struct CreationWorkspaceView: View {
         // Chat <-> Editor is a switch, not a page rising from the bottom: the
         // editor cross-dissolves over the chat (see `WorkspaceCrossfade`).
         WorkspaceCrossfade(dismiss: { dismissEditor() }) { close in
-            if isSlidePostProject {
+            if isSlidePostProject && localEditor == nil {
                 // Defensive: never present the video editor for a slide post.
                 Color.clear.onAppear { close() }
             } else {
                 NativeEditorView(
-                    project: currentProject,
+                    project: localEditor?.recapDraft?.project ?? currentProject,
                     sharedSession: editorSession,
                     conversationAcceptedID: conversationAcceptedID,
                     conversationCloseID: editorConversationCloseID,
@@ -3267,17 +3344,18 @@ private struct CreationWorkspaceView: View {
                     }
                 }
             }
-            firstPromptSuggestions
+            if recapContext == nil { firstPromptSuggestions }
+            recapStage
         }
         .accessibilityHidden(projectsDrawerOpen)
         .allowsHitTesting(!projectsDrawerOpen)
         .safeAreaInset(edge: .top, spacing: 0) {
             WorkspaceHeader(
-                project: currentProject,
+                project: model.recapSummary(currentProject),
                 // Local playback remains usable while cloud publication is pending.
-                showsEditorSwitch: hasAccessibleVideo && canOpenVideoEditor,
-                format: selectedFormat,
-                changeFormat: selectedFormat == nil ? nil : { isChoosingFormat = true },
+                showsEditorSwitch: recapContext == nil ? hasAccessibleVideo && canOpenVideoEditor : localEditor != nil,
+                format: recapContext == nil ? selectedFormat : nil,
+                changeFormat: recapContext != nil || selectedFormat == nil ? nil : { isChoosingFormat = true },
                 openProjects: openProjects,
                 openEditor: openEditor,
                 openAccount: openAccount
@@ -3300,7 +3378,7 @@ private struct CreationWorkspaceView: View {
                 ChatComposer(
                     text: promptBinding,
                     isSending: isSending || isActing,
-                    canAttach: canAttachMedia,
+                    canAttach: recapContext == nil && canAttachMedia,
                     canSendWithoutText: sendGate().canSendWithoutText,
                     blocksSubmission: sendBlock.blocks, sendBlock: sendBlock,
                     placeholder: composerPlaceholder,
@@ -3393,10 +3471,11 @@ private struct CreationWorkspaceView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 waitingBar
+                recapBar
                 SheetComposerFocus(focusRequest: editorFocusRequest, blurRequest: editorBlurRequest, hasFocus: $editorComposerHasFocus) { focus in
                     ChatComposer(
                         text: promptBinding, isSending: isSending || isActing,
-                        canAttach: editorSession.canAuthorVisuals, blocksSubmission: sendBlock.blocks, sendBlock: sendBlock,
+                        canAttach: recapContext == nil && editorSession.canAuthorVisuals, blocksSubmission: sendBlock.blocks, sendBlock: sendBlock,
                         placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Add instructions (optional)"),
                         answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
                         cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
@@ -3970,6 +4049,7 @@ private struct CreationWorkspaceView: View {
         if visualIdeasVideo != newestVideoEventID { visualIdeas.clear() }
         visualIdeasVideo = newestVideoEventID
         visualIdeas.configure(client: model.api, itemID: itemID, settle: { [weak editorSession] in await editorSession?.settleForVisuals() ?? true })
+        if capabilities?.visualPreviewsEnabled == true { visualAsks.previews.configure(client: model.api, itemID: itemID) }
         // Only for a video she has just been given: an old chat opens without asking.
         guard showsVisualIdeas, visualIdeas.answer(.video) == nil, visualIdeas.problem(.video) == nil else { return }
         // Not part of this task: a redraw must not cancel a look that has begun.
@@ -4065,8 +4145,22 @@ private struct CreationWorkspaceView: View {
         let composerSend = submittedMessage == nil && clipSelection == nil && songOrder == nil && choiceSelection == nil
             && songRange == nil && suggestion == nil && protectedRegion == nil && momentOrder == nil
         guard selectedFormat != .slides, !isSending, !isActing, !isThinking || (steerNowEnabled && composerSend) else { return }
-        let attachedRecap = composerSend ? recapContext : nil
-        if attachedRecap != nil && (currentProject.runtimeVersion != 2 || pendingUploadCount > 0 || isThinking || editorSession.hasUnsavedChanges) {
+        guard !scanningRecap else { return }
+        var attachedRecap = composerSend ? recapContext : nil
+        if attachedRecap != nil, editorSession.isLocalRecap, editorSession.hasUnsavedChanges {
+            await editorSession.save()
+            attachedRecap = recapContext
+        }
+        if let context = attachedRecap, let id = context.draft {
+            do {
+                guard let owner = auth.localStorageIdentity, let local = localEditor?.recapDraft,
+                      RecapChatContext(draft: local) == context else { throw RecapRequest.Problem.stale }
+                let saved = try RecapStore(owner: owner).read(id)
+                guard RecapChatContext(draft: saved) == context else { throw RecapRequest.Problem.stale }
+                if capabilities?.recapEditor == true { attachedRecap?.timeline = try RecapTimeline(draft: saved) }
+            } catch { failure = ChatFailure(error.localizedDescription, error: error); return }
+        }
+        if attachedRecap != nil && (capabilities?.recapChat != true || currentProject.runtimeVersion != 2 || pendingUploadCount > 0 || isThinking || editorSession.hasUnsavedChanges) {
             failure = ChatFailure(RecapRequest.Problem.chat.localizedDescription,error:RecapRequest.Problem.chat)
             return
         }
@@ -4924,7 +5018,7 @@ private struct CreationWorkspaceView: View {
 
     /// Has the loaded editor read the chat's draft, once Kria has finished answering.
     private func synchronizeEditorIfOwed(carriedDraft: DraftSnapshot? = nil) async {
-        guard editorSyncIsOwed, !isThinking else { return }
+        guard recapContext == nil, editorSyncIsOwed, !isThinking else { return }
         editorSyncIsOwed = false
         await editorSession.synchronizePromptRevision(carriedDraft: carriedDraft)
     }

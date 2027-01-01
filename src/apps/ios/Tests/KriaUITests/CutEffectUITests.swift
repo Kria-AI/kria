@@ -67,6 +67,11 @@ final class CutEffectUITests: XCTestCase {
         button.tap()
     }
 
+    private func waitFor(_ element: XCUIElement, _ state: String) {
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: state), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 20), .completed, "\(element): \(state)")
+    }
+
     private func shot(_ app: XCUIApplication, _ name: String) {
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
@@ -78,14 +83,15 @@ final class CutEffectUITests: XCTestCase {
         }
     }
 
-    /// The ideas are there without a tap or a word typed, and one tap on a price makes a version.
+    /// The ideas are there without a tap or a word typed, and one tap on the button makes a version.
     private func makeVersion(_ app: XCUIApplication, version: Int = 0) {
         XCTAssertTrue(element(app, "cut-effect-idea-0").waitForExistence(timeout: 15))
         if version == 0 {
-            XCTAssertFalse(element(app, "cut-effect-version-0").exists, "nothing is made before a tap on a price")
+            XCTAssertFalse(element(app, "cut-effect-version-0").exists, "nothing is made before a tap")
+            XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$'")).count, 0, "T19: no price")
             shot(app, "cut-effect-ideas")
         }
-        tap("cut-effect-make-0", in: app)
+        tap("cut-effect-make", in: app)
         XCTAssertTrue(element(app, "cut-effect-version-\(version)").waitForExistence(timeout: 10))
     }
 
@@ -100,21 +106,27 @@ final class CutEffectUITests: XCTestCase {
         let app = launch()
         openTransition(app, clip: 0)
         makeVersion(app)
-        let use = element(app, "cut-effect-use")
-        XCTAssertTrue(use.waitForExistence(timeout: 20), "a finished version waits to be used")
+        let version = element(app, "cut-effect-version-0"), normal = element(app, "cut-effect-normal")
+        waitFor(version, "enabled == true")
+        XCTAssertTrue(normal.isSelected, "T7: a finished version waits to be used")
         tap("cut-effect-compare", in: app)
         XCTAssertTrue(element(app, "cut-effect-compare-video").waitForExistence(timeout: 20))
         shot(app, "cut-effect-compare-version")
         app.segmentedControls.buttons["Normal cut"].tap()
-        let normal = NSPredicate(format: "identifier == 'cut-effect-compare-video' AND label == 'Normal cut'")
-        XCTAssertTrue(app.descendants(matching: .any).matching(normal).firstMatch.waitForExistence(timeout: 20))
+        let plain = NSPredicate(format: "identifier == 'cut-effect-compare-video' AND label == 'Normal cut'")
+        XCTAssertTrue(app.descendants(matching: .any).matching(plain).firstMatch.waitForExistence(timeout: 20))
         XCTAssertFalse(element(app, "cut-effect-compare-failed").exists)
         app.buttons["Close"].firstMatch.tap()
-        tap("cut-effect-use", in: app)
-        XCTAssertTrue(use.waitForNonExistence(timeout: 10))
+        tap("cut-effect-version-0", in: app)
+        waitFor(version, "selected == true")
         shot(app, "cut-effect-used")
-        reveal(app.switches["cut-effect-on"].firstMatch, in: app)
-        shot(app, "cut-effect-settings")
+        // T20: the normal cut hides the version, and a tap brings it back.
+        tap("cut-effect-normal", in: app)
+        waitFor(normal, "selected == true")
+        XCTAssertFalse(version.isSelected)
+        tap("cut-effect-version-0", in: app)
+        waitFor(version, "selected == true")
+        XCTAssertFalse(normal.isSelected)
         tap("cut-effect-remove", in: app)
         XCTAssertTrue(element(app, "cut-effect-version-0").waitForNonExistence(timeout: 10))
     }
@@ -131,7 +143,7 @@ final class CutEffectUITests: XCTestCase {
         let app = launch()
         openTransition(app, clip: 2)
         makeVersion(app)
-        XCTAssertTrue(element(app, "cut-effect-use").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "cut-effect-compare").waitForExistence(timeout: 20))
         tap("cut-effect-compare", in: app)
         let video = element(app, "cut-effect-compare-video")
         XCTAssertTrue(video.waitForExistence(timeout: 30))
@@ -150,11 +162,12 @@ final class CutEffectUITests: XCTestCase {
         makeVersion(app)
         let reason = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'The picture jumps in the middle.'")).firstMatch
         XCTAssertTrue(reason.waitForExistence(timeout: 20))
-        XCTAssertFalse(element(app, "cut-effect-use").exists)
+        XCTAssertFalse(element(app, "cut-effect-version-0").isEnabled)
+        XCTAssertFalse(element(app, "cut-effect-compare").exists)
         XCTAssertFalse(element(app, "cut-effect-version-1").exists)
         makeVersion(app, version: 1)
-        XCTAssertTrue(element(app, "cut-effect-use").waitForExistence(timeout: 20))
-        reveal(element(app, "cut-effect-use"), in: app)
+        XCTAssertTrue(element(app, "cut-effect-compare").waitForExistence(timeout: 20))
+        reveal(element(app, "cut-effect-compare"), in: app)
         shot(app, "cut-effect-german-large")
         reveal(element(app, "cut-effect-remove"), in: app)
     }
@@ -169,11 +182,12 @@ final class CutEffectUITests: XCTestCase {
         element(app, "cut-effect-wish").typeText("The sun becomes a coin")
         tap("cut-effect-wish-send", in: app)
         XCTAssertTrue(element(app, "cut-effect-idea-0").waitForExistence(timeout: 15))
-        let inView = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: element(app, "cut-effect-make-0"))
+        let inView = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: element(app, "cut-effect-make"))
         XCTAssertEqual(XCTWaiter.wait(for: [inView], timeout: 5), .completed, "the panel shows the new idea")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'The sun becomes a coin'")).firstMatch.exists)
+        XCTAssertTrue(element(app, "cut-effect-idea-0").isSelected, "T22: her own idea is the one that is made")
         shot(app, "cut-effect-own-idea")
-        tap("cut-effect-make-0", in: app)
+        tap("cut-effect-make", in: app)
         XCTAssertTrue(element(app, "cut-effect-version-0").waitForExistence(timeout: 10))
     }
 }

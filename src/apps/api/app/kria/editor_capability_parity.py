@@ -609,7 +609,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "generated_cut_effects": _g(
         "not_an_edit",
         "cutEffectPlace strandedCutEffects showCutEffects showFixtureCutEffects "
-        "storeForCutEffects settleForVisuals buildCutEffectPreview",
+        "storeForCutEffects settleForVisuals buildCutEffectPreview cutSides",
         reason="Which generated transition or loop plays, its preview, and storing the edit first.",
     ),
     # ----------------------------------------------------------- not an edit

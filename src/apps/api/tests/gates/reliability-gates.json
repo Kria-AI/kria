@@ -765,6 +765,9 @@
         "tests/services/test_creator_render_contract.py",
         "tests/tasks/test_speech_cleanup_analysis.py",
         "tests/kria/test_talking_receipts_kri980_981_748.py",
+        "tests/kria/test_kri1969_every_clip_talking.py",
+        "tests/kria/test_kri1970_effect_on_spoken_lines.py",
+        "tests/kria/test_kri1971_keep_my_voice.py",
         "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_four_takes_keep_speech_on_the_native_clock",
         "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_four_takes_refuse_a_native_clock_outside_registration_tolerance",
         "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_long_talking_recipe_keeps_the_last_spoken_word",
@@ -1859,7 +1862,8 @@
         "tests/kria/test_turn_auto_continue_postgres.py",
         "tests/kria/test_planner.py::test_pending_vision_is_not_reported_as_a_match_failure",
         "tests/kria/test_planner_analysis_recovery.py",
-        "tests/kria/test_planner_song_order.py::test_alignment_missing_returns_the_song_pending_reply"
+        "tests/kria/test_planner_song_order.py::test_alignment_missing_returns_the_song_pending_reply",
+        "tests/kria/test_kri1979_typed_song_part.py"
       ],
       "harness": "real_with_db",
       "kill_switch": null,
