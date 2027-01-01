@@ -14,7 +14,7 @@ Failure modes, written before the code:
    or the full fact set, or rejects the shared window as an overlap.
 8. A call site ignores the design: the guided proposal, the preview and its approved render, or
    follow-up chat; or a render with no stamp is reshaped by the flag alone.
-9. A design writes more rows than approval (12 texts) or the editor (16 ops) holds, and the
+9. A design writes more rows than approval (12 texts) or the editor (48 ops) holds, and the
    preview or the render crashes instead of fitting or refusing.
 10. A design places text where legacy refuses it: over a spoken edit with no speech timing, or
    in a first clip the creator's own text protects, so B1 is offered a window it must fill and
@@ -1060,7 +1060,9 @@ def test_a_guide_on_more_clips_than_approval_holds_still_covers_every_clip(monke
 
 
 def test_more_replaced_text_than_one_edit_holds_is_refused_not_a_crash(monkeypatch):
-    """Twelve lines that each replace her text on their clip are 24 ops, over the editor's 16."""
+    """Twelve lines that each replace her text on their clip are 24 ops; an editor
+    that holds 16 refuses them."""
+    monkeypatch.setattr(researched_text, "MAX_EDITOR_OPS", 16)
     snapshot = _snapshot()
     base = snapshot["slots"]
     snapshot["slots"] = [

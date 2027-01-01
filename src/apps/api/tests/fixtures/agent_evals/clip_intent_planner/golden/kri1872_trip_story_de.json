@@ -1,0 +1,30 @@
+{
+  "agent": "nova.plan.clip_intent_planner",
+  "prompt_version": "2027-01-01-order-says-edit-or-trip",
+  "input": {
+    "creator_request": "Schnelle Wechsel zwischen den Bildern. Ich bin zuerst in Salzburg gelandet und habe dort ein paar davon gemacht, bevor ich zum Spiel nach Linz gefahren bin",
+    "latest_user_message": "Schnelle Wechsel zwischen den Bildern. Ich bin zuerst in Salzburg gelandet und habe dort ein paar davon gemacht, bevor ich zum Spiel nach Linz gefahren bin",
+    "generated_brief": "Creative brief v0 (everything the creator has asked for, still in force):\n- [r1] [pace/global] Schnelle Wechsel zwischen den Bildern\nLatest message: Schnelle Wechsel zwischen den Bildern. Ich bin zuerst in Salzburg gelandet und habe dort ein paar davon gemacht, bevor ich zum Spiel nach Linz gefahren bin",
+    "candidate_intents": null,
+    "available_clip_count": 14,
+    "clip_facts": true,
+    "reply_language": "de",
+    "clip_exclusions": true
+  },
+  "raw_text": "{\"intents\":[],\"question\":null}",
+  "output": {
+    "intents": [],
+    "question": null
+  },
+  "meta": {
+    "source": "KRI-1872 variant in German",
+    "expect_intents": [],
+    "expect_any": false,
+    "expect_absent_ops": [
+      "order"
+    ],
+    "expect_question": false,
+    "recorded": "live run 1 of 8 on 2027-01-01 (asked gemini-2.5-flash, served by gemini-3.5-flash-lite); whitespace compacted"
+  },
+  "prompt_sha": "cd9da2467ca5041e"
+}
