@@ -1,6 +1,6 @@
 {
   "agent": "nova.plan.clip_intent_planner",
-  "prompt_version": "2027-01-01-trip-story-not-order",
+  "prompt_version": "2027-01-01-order-says-edit-or-trip",
   "input": {
     "creator_request": "Fast switch between images. I landed in Linz and went to Salzburg after the game, but put the Salzburg pictures first",
     "latest_user_message": "Fast switch between images. I landed in Linz and went to Salzburg after the game, but put the Salzburg pictures first",
@@ -52,5 +52,5 @@
     "expect_question": false,
     "recorded": "live run 1 of 3 on 2027-01-01 (asked gemini-2.5-flash, served by gemini-3.5-flash-lite); whitespace compacted"
   },
-  "prompt_sha": "cbe0faa1a88fe7ae"
+  "prompt_sha": "dc3d2ffee2e0b87b"
 }

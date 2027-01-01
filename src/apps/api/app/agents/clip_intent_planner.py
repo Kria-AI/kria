@@ -1202,6 +1202,8 @@ def _silent_non_clip_drop(data: dict[str, Any], *, exclusions: bool = False) -> 
     in the Creative Brief, which the Main Creator and the caption steps read.
     ``order_mode_dropped`` (29 Ekim): an ``order`` whose ``order_by`` is a random / any order
     is the brief's order requirement, never a clip sequence.
+    ``trip_story_dropped`` (KRI-1872): an ``order`` the model itself marked as the creator
+    telling the trip, not asking where clips go.
     ``exclusions`` (KRI-667): ``_repair_exclusion`` already settled every exclusion,
     so an ``exclude`` here is a real op.
     """
@@ -1215,6 +1217,10 @@ def _silent_non_clip_drop(data: dict[str, Any], *, exclusions: bool = False) -> 
         # choose one. A random / any order is the brief's `order` requirement (facts.key), which
         # the planner shuffles by its stored seed; it is never a clip sequence.
         return "order_mode_dropped"
+    if op == "order" and data.get("order_says") == "trip" and data.get("order_by") is None:
+        # KRI-1872: "I first landed in Salzburg, then Linz for the match" is what happened.
+        # The model reads the meaning; a filming/route order is always about the edit.
+        return "trip_story_dropped"
     if not exclusions and isinstance(op, str) and op.strip().casefold() in _EXCLUSION_OPS:
         return "exclusion_dropped"
     if not exclusions and op == "include" and _is_exclusion_ask(quote_text):
@@ -1459,7 +1465,7 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
         # KRI-1122: the prompt's operation cap ($max_intents) is 40, not 16.
         # KRI-1872: "I first landed in Salzburg ..., before going to Linz" tells the trip; only
         # words about where clips go in the edit are an `order`.
-        prompt_version="2027-01-01-trip-story-not-order",
+        prompt_version="2027-01-01-order-says-edit-or-trip",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
@@ -1711,6 +1717,7 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
         if silent_reason is not None:
             notes.append(silent_reason)
             return None
+        data.pop("order_says", None)  # KRI-1872: settled above, never part of the intent
         op = data.get("op")
         if not isinstance(op, str) or op not in _CLIP_OPS:
             # Leverkusen M2: an op the schema doesn't have ("trim_start", "highlight", none

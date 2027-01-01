@@ -1,6 +1,6 @@
 {
   "agent": "nova.plan.clip_intent_planner",
-  "prompt_version": "2027-01-01-trip-story-not-order",
+  "prompt_version": "2027-01-01-order-says-edit-or-trip",
   "input": {
     "creator_request": "Fotoğraflar arasında hızlı geçiş olsun. Önce Salzburg'a indim, bu fotoğrafların bazılarını orada çektim, sonra maç için Linz'e gittim",
     "latest_user_message": "Fotoğraflar arasında hızlı geçiş olsun. Önce Salzburg'a indim, bu fotoğrafların bazılarını orada çektim, sonra maç için Linz'e gittim",
@@ -26,5 +26,5 @@
     "expect_question": false,
     "recorded": "live run 1 of 3 on 2027-01-01 (asked gemini-2.5-flash, served by gemini-3.5-flash-lite); whitespace compacted"
   },
-  "prompt_sha": "44ba6f096ef2299c"
+  "prompt_sha": "1391e1d6b8815de9"
 }

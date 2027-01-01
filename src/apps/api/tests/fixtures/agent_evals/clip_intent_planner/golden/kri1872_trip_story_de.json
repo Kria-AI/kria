@@ -1,6 +1,6 @@
 {
   "agent": "nova.plan.clip_intent_planner",
-  "prompt_version": "2027-01-01-trip-story-not-order",
+  "prompt_version": "2027-01-01-order-says-edit-or-trip",
   "input": {
     "creator_request": "Schnelle Wechsel zwischen den Bildern. Ich bin zuerst in Salzburg gelandet und habe dort ein paar davon gemacht, bevor ich zum Spiel nach Linz gefahren bin",
     "latest_user_message": "Schnelle Wechsel zwischen den Bildern. Ich bin zuerst in Salzburg gelandet und habe dort ein paar davon gemacht, bevor ich zum Spiel nach Linz gefahren bin",
@@ -26,5 +26,5 @@
     "expect_question": false,
     "recorded": "live run 1 of 3 on 2027-01-01 (asked gemini-2.5-flash, served by gemini-3.5-flash-lite); whitespace compacted"
   },
-  "prompt_sha": "cb4f8d8490ad02f7"
+  "prompt_sha": "92df21b15ec5f6a1"
 }

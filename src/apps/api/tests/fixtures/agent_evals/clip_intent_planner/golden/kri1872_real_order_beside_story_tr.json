@@ -1,6 +1,6 @@
 {
   "agent": "nova.plan.clip_intent_planner",
-  "prompt_version": "2027-01-01-trip-story-not-order",
+  "prompt_version": "2027-01-01-order-says-edit-or-trip",
   "input": {
     "creator_request": "Hızlı geçiş olsun. Maçtan sonra Salzburg'a gittim ama önce Salzburg fotoğraflarını göster",
     "latest_user_message": "Hızlı geçiş olsun. Maçtan sonra Salzburg'a gittim ama önce Salzburg fotoğraflarını göster",
@@ -52,5 +52,5 @@
     "expect_question": false,
     "recorded": "live run 1 of 3 on 2027-01-01 (asked gemini-2.5-flash, served by gemini-3.5-flash-lite); whitespace compacted"
   },
-  "prompt_sha": "498acafbe46e8895"
+  "prompt_sha": "012ba9c7c48e6bc0"
 }

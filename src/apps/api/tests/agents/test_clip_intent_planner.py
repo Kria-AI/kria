@@ -2555,6 +2555,19 @@ def _without_hide_part(prompt: str) -> str:
     return prompt
 
 
+def _without_trip_story(prompt: str) -> str:
+    """KRI-1872 taught every rendering, kill switch or not, that a told trip is no order."""
+    for start, end in (
+        ("; a hint may have mistaken a trip story", " for an order"),
+        ('Words such as "first", "then"', 'kliplerini koy" asks).\n'),
+        ("- order_says, only on order", 'filmed a few of these").\n'),
+        (',"order_says":', '"edit|trip|null"'),
+    ):
+        at = prompt.index(start)
+        prompt = prompt[:at] + prompt[prompt.index(end, at) + len(end) :]
+    return prompt
+
+
 def _with_cap_16(prompt: str) -> str:
     """KRI-1122 raised the operation cap the prompt states; the baseline said 16."""
     from app.schemas.clip_intents import MAX_CLIP_INTENTS
@@ -2567,7 +2580,7 @@ def _with_cap_16(prompt: str) -> str:
 def test_kri993_kill_switch_off_prompt_is_byte_identical_to_before() -> None:
     import hashlib
 
-    off = _with_cap_16(_without_hide_part(_agent().render_prompt(_input())))
+    off = _with_cap_16(_without_trip_story(_without_hide_part(_agent().render_prompt(_input()))))
     start = off.index(_29EKIM_START)
     end = off.index(_29EKIM_END, start) + len(_29EKIM_END)
     before_29ekim = off[:start] + "\n" + off[end:]
@@ -2578,3 +2591,58 @@ def test_kri993_on_prompt_keeps_a_blank_line_around_the_scope_paragraph() -> Non
     on = _agent().render_prompt(ClipIntentPlannerInput(creator_request="x", clip_exclusions=True))
     assert "\n\nAn edit limited to a subject" in on
     assert "`exclusive` is false on every other intent.\n\nShowing a clip when" in on
+
+
+# KRI-1872. Ways "the model says what an order quote means" could go wrong:
+# 1. a trip told in order still arranges the clips, or asks the creator something;
+# 2. a real order beside the story is lost with it;
+# 3. an answer without the field (older recordings, a forgetful model) loses an order;
+# 4. a filming / route order, always about the edit, is dropped on a wrong mark;
+# 5. the field leaks into the intent, or touches another operation.
+_TRIP = (
+    "Fast switch between images. I first landed in Salzburg and took some of these pictures "
+    "before going to Linz for the game. Put the match clips first."
+)
+
+
+def _trip_order(intent_id: str, quote: str, **extra: object) -> dict:
+    return {
+        "intent_id": intent_id,
+        "op": "order",
+        "attribute": "clips",
+        "position": "first",
+        "source_quote": quote,
+        **extra,
+    }
+
+
+def test_trip_story_order_is_dropped_and_the_real_order_kept() -> None:
+    story = _trip_order("i1", "I first landed in Salzburg", order_says="trip")
+    real = _trip_order("i2", "Put the match clips first", order_says="edit")
+    out = _agent().parse(
+        json.dumps({"intents": [story, real], "question": None}),
+        ClipIntentPlannerInput(creator_request=_TRIP),
+    )
+    assert [intent.source_quote for intent in out.intents] == ["Put the match clips first"]
+    assert out.silent_drops == {"trip_story_dropped": 1}
+    assert out.salvage_question is None and out.question is None
+    assert "order_says" not in out.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {},
+        {"order_says": None},
+        {"order_says": "something else"},
+        {"order_says": "trip", "order_by": "capture_time", "position": None},
+        {"order_says": "trip", "op": "include", "position": None},
+    ],
+)
+def test_only_an_order_marked_as_the_trip_is_dropped(extra: dict) -> None:
+    out = _agent().parse(
+        json.dumps({"intents": [_trip_order("i1", "Put the match clips first", **extra)]}),
+        ClipIntentPlannerInput(creator_request=_TRIP, clip_facts=True),
+    )
+    assert len(out.intents) == 1
+    assert out.silent_drops == {}
