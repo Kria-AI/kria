@@ -204,6 +204,7 @@ NEVER_IN_SCOPE = frozenset(
         # KRI-1822: a clip offer starts work outside the draft, never a section edit.
         "request_cutaway",
         "request_visual",
+        "request_look",
         "request_joke",
         # KRI-1819: the moment's record belongs to no section, so a scoped commit would drop it.
         "patch_group_child",

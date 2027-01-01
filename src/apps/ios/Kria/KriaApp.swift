@@ -86,7 +86,7 @@ import UserNotifications
             let api = ChatUITestTransport.api()
             // With an expired fixture session the account is "signed in", so its profile read must hit the fixture too.
             let auth = AuthStore(tokenStore: ChatUITestTokenStore(), api: PerfFixture.expiredToken ? api : nil,
-                                 consentClient: CutawayUITestFixture.isEnabled || VisualAskUITestFixture.isEnabled || VisualIdeasUITestFixture.isInChat ? CutawayUITestFixture.Consented() : nil)
+                                 consentClient: CutawayUITestFixture.isEnabled || VisualAskUITestFixture.isEnabled || VisualLookUITestFixture.isEnabled || VisualIdeasUITestFixture.isInChat ? CutawayUITestFixture.Consented() : nil)
             _auth = StateObject(wrappedValue: auth)
             let model = AppModel(api: api, cache: CacheRepository(context: container.mainContext), renderOwner: { [weak auth] in auth?.localStorageIdentity }, uploadSessionConfiguration: ChatUITestTransport.uploadSessionConfiguration())
             if PerfFixture.uploadTicks { model.uploads.startProgressTicksForTesting() }

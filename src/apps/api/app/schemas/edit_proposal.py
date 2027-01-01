@@ -1734,6 +1734,8 @@ def recognize_image_layout(text: str) -> BeatLayout | None:
 # Guided-edit snapshots must preserve the complete deduplicated set so a
 # Main Creator-confirmed plan never fails after the product has accepted it.
 MAX_EDIT_PROPOSAL_MEDIA = 150
+# What one editor revision may name: those, and the AI versions she made of their shots.
+MAX_EDITOR_SOURCES = 600
 GUIDED_STORY_MIN_MOMENT_S = 1.4
 MAIN_CREATOR_FAIL_CLOSED = "main_creator_fail_closed"
 _UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"

@@ -168,6 +168,17 @@ def faults(take: GeneratedMediaOperation) -> int:
     return len(_note(take).get("faults") or ())
 
 
+def of_parts(takes: list[GeneratedMediaOperation]) -> dict[str, Any]:
+    """The note of a clip that was joined from ``takes``, each of which was looked at."""
+    notes = [note for take in takes if (note := _note(take))]
+    if not notes:
+        return {}
+    found = [fault for note in notes for fault in note.get("faults") or ()]
+    verdicts = {note["verdict"] for note in notes}
+    verdict = next((v for v in ("bad", "unverified") if v in verdicts), "good")
+    return {FIELD: {"verdict": verdict, "faults": found, "version": PROMPT_VERSION}}
+
+
 def again(take: GeneratedMediaOperation) -> str | None:
     return _note(take).get("again") or None
 
