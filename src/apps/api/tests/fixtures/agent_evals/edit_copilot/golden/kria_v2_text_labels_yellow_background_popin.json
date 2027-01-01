@@ -239,5 +239,5 @@
     "case": "labels_yellow_background_popin; v138 (KRI-1702): a pop-in ask is answered with Fade, hand-adjusted, not live rerecorded",
     "lane": "kria_v2_text"
   },
-  "prompt_sha": "ffd83f850de42ed2"
+  "prompt_sha": "06f92bb80ce6c632"
 }

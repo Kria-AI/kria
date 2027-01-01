@@ -177,6 +177,29 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
                 condition = self.workflow.split(f"- name: {step}", 1)[1]
                 self.assertIn(first, condition.split("\n", 2)[1])
 
+    def test_the_nightly_starts_seven_parts_three_at_a_time_within_two_hours(self):
+        """Emir approved seven nightly jobs (2027-01-01) with max-parallel unchanged at 3. Ways it can go wrong: the
+        selector asks for seven and the workflow has no seven-leg matrix, so the fallback runs one leg; the matrix
+        starts legs that are not 1/7..7/7; the Linux contracts leg moves ahead of the Macs; the cap is raised to
+        finish sooner; the 120-minute limit is raised instead of the suite split."""
+        import re
+        import sys
+
+        sys.path.insert(0, str(WORKFLOW.parents[2] / "scripts/ios"))
+        import ui_tests
+
+        count = ui_tests.shard_count("full")
+        self.assertEqual(count, 7)
+        legs = self.matrices()[count]
+        self.assertEqual(
+            legs,
+            [{"lane": "native", "runner": "macos-15", "shard": f"{i}/7"} for i in range(1, 8)]
+            + [{"lane": "contracts", "runner": "ubuntu-latest"}],
+        )
+        job = self.workflow.split("\n  ios-tests:\n", 1)[1].split("\n  repeat-tests:\n", 1)[0]
+        self.assertEqual(re.findall(r"^      max-parallel: (.+)$", job, re.M), ["3"])
+        self.assertIn("    timeout-minutes: ${{ matrix.shard && 120 || 75 }}\n", job)
+
     def test_full_regression_never_holds_more_than_three_macs(self):
         """The plan gives five hosted Macs at once. On 2026-11-21 the nightly legs
         and main's own lane kept all of them busy for 65 minutes and two PRs
