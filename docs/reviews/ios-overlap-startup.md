@@ -31,3 +31,17 @@ verified build 53100318199. Require the exact PR head as second parent and
 the recorded base as an ancestor of the tested base. Apply the existing
 allowlist and full baseline check against that tested parent. A mismatch,
 a mixed PR or insufficient history retains the full build.
+
+## Upload regression
+
+The [first run](https://github.com/Kria-AI/kria/actions/runs/53110414865)
+failed the same originals count as #3018. The hosted log contained only the
+count. Locally, placing TimelineScrubCopies.folderName beside the original
+as the detached writer does reproduced the failure in 3/3 runs. The directory
+listing was one MP4 and .scrub-copies. The revised check ignores only that
+directory. With a deliberate duplicate.mp4 it failed 2/2 runs. With the
+directory and one original it passed 20/20 runs. The inode, link count,
+staged file and queue assertions are unchanged.
+
+Use the guarded simulator with KRIA_IOS_TEST_MODE=repeat and
+KRIA_IOS_REPEAT_TESTS=KriaTests/BackgroundUploadRetryTests/testEnqueueWritesACloudClipToDiskOnce.
