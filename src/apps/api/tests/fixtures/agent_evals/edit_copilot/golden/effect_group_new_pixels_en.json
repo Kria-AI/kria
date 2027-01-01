@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-01-v162",
+  "prompt_version": "2027-01-01-v164",
   "input": {
     "utterance": "make the background of the opening a night scene",
     "prior_turns": [],

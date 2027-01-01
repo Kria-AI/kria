@@ -27231,6 +27231,54 @@
         }
       }
     },
+    "Take it out" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Herausnehmen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Çıkar"
+          }
+        }
+      }
+    },
+    "Animation added" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Animation hinzugefügt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Animasyon eklendi"
+          }
+        }
+      }
+    },
+    "This animation is not in your video now." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Animation ist gerade nicht in deinem Video."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu animasyon şu anda videonda değil."
+          }
+        }
+      }
+    },
     "Making your image…" : {
       "localizations" : {
         "de" : {

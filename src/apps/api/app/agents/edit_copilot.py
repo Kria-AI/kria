@@ -245,7 +245,11 @@ log = structlog.get_logger()
 # LOOK FOR THE WHOLE VIDEO, prompts/edit_copilot_ops/visual_look.txt, and ASKED LOOKS), printed only
 # where the snapshot offers the `visual_look` family, so every other prompt is byte-identical.
 # v162: a chat edit holds up to 48 operations (was 16): MAX OPS and the font rule's bound.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v162"
+# v164 (v163 is taken by another branch): request_visual takes the kind add_graphic {at_s?,
+# length_s?}, an animation, words or a sticker over a clip (ANIMATIONS, WORDS AND STICKERS ON TOP,
+# prompts/edit_copilot_ops/visual_graphic.txt), printed only where the snapshot offers the
+# `visual_graphic` family, so every other prompt is byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v164"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

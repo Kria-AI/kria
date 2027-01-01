@@ -5,9 +5,11 @@ import Foundation
 /// the price must be the one the app read, one clip per ask, placed by the first read after it is finished.
 /// `KRIA_CHAT_VISUAL_ASK_PRICE=1`: the price changes once, as she taps. `KRIA_CHAT_VISUAL_ASK_REQUEST`: her words.
 /// `KRIA_CHAT_VISUAL_ASK_BAD=1`: the clip came out badly twice, so it waits for "Use anyway".
+/// `KRIA_CHAT_VISUAL_ASK_GRAPHIC=1`: an animation on top instead. It is being made already, fails once and has no price.
 enum VisualAskUITestFixture {
     fileprivate static var environment: [String: String] { ProcessInfo.processInfo.environment }
     static var isEnabled: Bool { environment["KRIA_CHAT_VISUAL_ASK"] == "1" }
+    private static var isGraphic: Bool { environment["KRIA_CHAT_VISUAL_ASK_GRAPHIC"] == "1" }
     static let askID = "5b0f6f0e-7c1a-4d43-9b2e-8f2f6f1a7c11"
     static let bad = "Kria checked this clip twice and it still doesn’t show what you asked for."
 
@@ -15,7 +17,7 @@ enum VisualAskUITestFixture {
 
     static func offerIfVideoReady(thread: inout [String: Any], itemID: String) -> [String: Any]? {
         guard (thread["job"] as? [String: Any])?["status"] as? String == "ready" else { return nil }
-        if isEnabled, thread["visual_ask_fixture"] == nil { thread["visual_ask_fixture"] = ["state": "offered", "price": "0.60", "polls": 0] }
+        if isEnabled, thread["visual_ask_fixture"] == nil { thread["visual_ask_fixture"] = ["state": isGraphic ? "making" : "offered", "price": isGraphic ? "0" : "0.60", "polls": 0] }
         guard var ask = thread["visual_ask_fixture"] as? [String: Any], ask["posted"] == nil else { return nil }
         ask["posted"] = true
         thread["visual_ask_fixture"] = ask
@@ -33,13 +35,17 @@ enum VisualAskUITestFixture {
             guard sent["estimate_usd"] as? String == ask["price"] as? String else {
                 return refuse("ask_changed", "The clip has changed. Check it and tap again.")
             }
-            if state == "offered" { ask["state"] = "making" }
+            if state == "offered" || state == "failed" { ask["state"] = "making" }
         case ("POST", "place"?): if state == "removed" || state == "ready" { ask["state"] = "placed" }
         case ("DELETE", nil): if state == "placed" { ask["state"] = "removed" }
         case ("GET", nil):
             if state == "making" {
                 let polls = (ask["polls"] as? Int ?? 0) + 1
                 ask["polls"] = polls
+                if isGraphic, polls == 2 {
+                    ask["state"] = "failed"
+                    return (200, view(ask))
+                }
                 if polls >= 2 { ask["state"] = environment["KRIA_CHAT_VISUAL_ASK_BAD"] == "1" ? "ready" : "placed" }
             }
         default: return (404, ["detail": "Not Found"])
@@ -47,8 +53,16 @@ enum VisualAskUITestFixture {
         return (200, view(ask))
     }
 
+    private static func graphic(_ state: String) -> [String: Any] {
+        ["ask_id": askID, "kind": "add_graphic", "request": environment["KRIA_CHAT_VISUAL_ASK_REQUEST"] ?? "A hand drawn sun in the corner",
+         "start_s": 2.0, "covers_s": 3.0, "state": state, "code": state == "failed" ? "graphic_failed" : NSNull(),
+         "message": state == "failed" ? "This animation could not be made. You can try again." : NSNull(),
+         "slot_id": "slot-2", "shot": 2, "line": "", "still_url": picture("trulli-street")]
+    }
+
     static func view(_ ask: [String: Any]) -> [String: Any] {
         let state = ask["state"] as? String ?? "offered"
+        if isGraphic { return graphic(state) }
         let isMade = ["ready", "placed", "removed"].contains(state)
         return ["ask_id": askID, "kind": "change_clip", "request": ask["request"] ?? environment["KRIA_CHAT_VISUAL_ASK_REQUEST"] ?? "Make it snow in this shot",
                 "start_s": ask["start_s"] ?? 2.0, "covers_s": 3.0, "seconds": 3, "estimate_usd": ask["price"] ?? "0.60", "state": state,

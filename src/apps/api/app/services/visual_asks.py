@@ -77,7 +77,7 @@ STATE_KEY = "visual_asks"
 MAX_KEPT = 400  # a look has one for every shot
 MAX_REQUEST_CHARS = 400
 MAX_PROMPT_CHARS = 1200
-Kind = Literal["change_clip", "new_clip"]
+Kind = Literal["change_clip", "new_clip", "add_graphic"]
 _NAMESPACE = uuid.UUID("5d0b0f43-7f0b-5a86-9b2f-1c3a5e6d2f10")
 _FACTS = visual_checks.FACTS
 _BLOCK = "visual-"
@@ -140,6 +140,22 @@ def message(code: str) -> str:
         "idea_gone": lambda: say(
             en="This shot changed since the idea was written. Ask for new ideas.",
             tr="Bu fikir yazıldığından beri çekim değişti. Yeni fikirler iste.",
+        ),
+        "graphic_failed": lambda: say(
+            en="This animation could not be made. You can try again.",
+            tr="Bu animasyon yapılamadı. Yeniden deneyebilirsin.",
+        ),
+        "graphic_limit": lambda: say(
+            en="You've reached today's limit for new animations. Try again tomorrow.",
+            tr="Bugünkü yeni animasyon sınırına ulaştın. Yarın yeniden dene.",
+        ),
+        "graphic_portrait_only": lambda: say(
+            en="Animations only work in vertical videos for now.",
+            tr="Animasyonlar şimdilik yalnızca dikey videolarda çalışıyor.",
+        ),
+        "graphics_full": lambda: say(
+            en="There are too many pictures and animations in this video. Take one out first.",
+            tr="Bu videoda çok fazla görsel ve animasyon var. Önce birini çıkar.",
         ),
         "ask_failed": lambda: say(
             en="This clip could not be made. You can try again.",
@@ -285,11 +301,15 @@ def _pictures(edit: Editable, base: Any) -> list[dict[str, Any]]:
 
 def _in_the_way(edit: Editable, base: Any, place: Seat) -> list[dict[str, Any]]:
     """The pictures over the seconds it needs. Only an earlier ask's may be replaced (row 9)."""
+    from app.services import visual_graphics  # noqa: PLC0415
+
     end = place.start_s + covers(place)
     over = [
         row
         for row in _pictures(edit, base)
-        if float(row["start_s"]) < end - 1e-6 and float(row["end_s"]) > place.start_s + 1e-6
+        if float(row["start_s"]) < end - 1e-6
+        and float(row["end_s"]) > place.start_s + 1e-6
+        and not visual_graphics.is_row(row.get("id"))  # it plays on top (row G3)
     ]
     if any(not str(row.get("id")).startswith(_BLOCK) for row in over):
         raise AskRefused("ask_no_room")
@@ -426,9 +446,14 @@ def make(
     """Buy the clip she saw the price of. A tap while one is made, or once one is finished, buys
     nothing (row 3). ``with_preview``: she saw the preview, so the clip follows it (row W3). A long
     clip is ordered here and made in the worker (rows N1 to N9)."""
+    from app.services import visual_graphics  # noqa: PLC0415
+
     edit = _open(db, owner_id, item_id, lock=False)
     ask = _ask(edit, item_id, ask_id)
     kind: Kind = ask["kind"]
+    if visual_graphics.is_graphic(ask):
+        visual_graphics.again(db, owner_id, item_id, ask)
+        return
     tried = _takes(db, owner_id, item_id, ask_id)
     if _shown(ask, tried)[1] not in ("offered", "failed"):
         return
@@ -945,8 +970,12 @@ def _joined(
 
 def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID) -> dict[str, Any]:
     """The ask as her card shows it. The first read after its clip is finished places it (row 8)."""
+    from app.services import visual_graphics  # noqa: PLC0415
+
     edit = _open(db, owner_id, item_id, lock=False)
     ask = _ask(edit, item_id, ask_id)
+    if visual_graphics.is_graphic(ask):
+        return visual_graphics.read(db, edit, owner_id, item_id, ask)
     tried = _takes(db, owner_id, item_id, ask_id)
     take, state = _shown(ask, tried)
     code = None
@@ -968,9 +997,16 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
 
 
 def versions(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[dict[str, Any]]:
-    """Every ask of this video, oldest first. Only reads: nothing is placed here (row V2)."""
+    """Every version of a clip of this video, oldest first. Only reads: nothing is placed here
+    (row V2). A graphic is no version of a clip (row G10)."""
+    from app.services import visual_graphics  # noqa: PLC0415
+
     edit = _open(db, owner_id, item_id, lock=False)
-    asks = [ask for ask in kept_asks(edit.thread.state) if ask.get("item_id") == str(item_id)]
+    asks = [
+        ask
+        for ask in kept_asks(edit.thread.state)
+        if ask.get("item_id") == str(item_id) and not visual_graphics.is_graphic(ask)
+    ]
     if not asks:
         return []
     base, answers = _opened(db, edit), []
@@ -1057,7 +1093,12 @@ def place(
     than the ``visual-`` block already over that clip is refused (row 9). ``by_itself``: nobody
     tapped, so a refusal for that reason still finishes automatic placement (rows 7 and 8).
     ``replace``: she picked this version, so it may also replace a newer one (row V3)."""
+    from app.services import visual_graphics  # noqa: PLC0415
+
     edit = _open(db, owner_id, item_id, lock=False)
+    if visual_graphics.is_graphic(_ask(edit, item_id, ask_id)):
+        visual_graphics.place(db, owner_id, item_id, ask_id)
+        return
     tried = _takes(db, owner_id, item_id, ask_id)
     chosen, state = _shown(_ask(edit, item_id, ask_id), tried)
     if state != "ready":
@@ -1111,6 +1152,8 @@ def place(
 
 def remove(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *ask_ids: uuid.UUID) -> None:
     """The video as it was, in one revision. The clips stay in her Visuals."""
+    from app.services import visual_graphics  # noqa: PLC0415
+
     edit = _open(db, owner_id, item_id, lock=True)
     for ask_id in ask_ids:
         _ask(edit, item_id, ask_id)
@@ -1118,7 +1161,12 @@ def remove(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *ask_ids: uuid.
     base = intro._drafted(edit, head)
     gone = {str(ask_id) for ask_id in ask_ids}
     rows = _pictures(edit, base)
-    kept = [row for row in rows if shot_versions.ask_of(row["id"]) not in gone]
+    kept = [
+        row
+        for row in rows
+        if shot_versions.ask_of(row["id"]) not in gone
+        and not str(row["id"]).startswith(tuple(f"{visual_graphics.ROW}{name}" for name in gone))
+    ]
     if len(kept) == len(rows):
         db.rollback()
         return

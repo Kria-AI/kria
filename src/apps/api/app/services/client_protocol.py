@@ -60,6 +60,8 @@ CLIP_EDITS_FEATURE = "clipEdits"
 LONG_CLIP_EDITS_FEATURE = "longClipEdits"
 # A build that draws the card of one look for the whole video (`services/visual_looks.py`).
 VISUAL_LOOKS_FEATURE = "visualLooks"
+# A build that plays a see-through scene in the Visuals lane (`services/visual_graphics.py`).
+VISUAL_GRAPHICS_FEATURE = "visualGraphics"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26

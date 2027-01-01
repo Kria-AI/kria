@@ -97,6 +97,31 @@ final class VisualAskUITests: XCTestCase {
         wait(for: state, "label CONTAINS %@", "Added")
     }
 
+    /// An animation on top (docs/pipelines/visual-graphics.md): it starts by itself, names no price, and can be tried again,
+    /// taken out and put back.
+    func testG6G11AnAnimationMakesItselfAndCanBeTakenOut() {
+        let (app, again) = openCard(["KRIA_CHAT_VISUAL_ASK_GRAPHIC": "1", "KRIA_CHAT_VISUAL_IDEAS": "none"])
+        let state = element(app, "visual-ask-state"), card = element(app, "visual-ask-card")
+        XCTAssertTrue(card.staticTexts["A hand drawn sun in the corner"].exists)
+        XCTAssertEqual(again.label, "Try again")
+        XCTAssertFalse(card.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "$")).firstMatch.exists)
+        shot(app, "visual-graphic-failed")
+        again.tap()
+        wait(for: state, "label CONTAINS %@", "Making your animation")
+        shot(app, "visual-graphic-making")
+        wait(for: state, "label CONTAINS %@", "Added at 0:02")
+        let remove = app.buttons["visual-ask-remove"]
+        reveal(remove, in: app)
+        XCTAssertEqual(remove.label, "Take it out")
+        shot(app, "visual-graphic-added")
+        remove.tap()
+        wait(for: state, "label CONTAINS %@", "not in your video now")
+        let place = app.buttons["visual-ask-place"]
+        XCTAssertEqual(place.label, "Add to video")
+        place.tap()
+        wait(for: state, "label CONTAINS %@", "Added at 0:02")
+    }
+
     /// Her own words: the terms change once, and the clip comes out badly twice, so it waits for her.
     func testP3AChangedPriceWaitsForANewTap() {
         let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK_PRICE": "1", "KRIA_CHAT_VISUAL_ASK_BAD": "1", "KRIA_CHAT_VISUAL_IDEAS": "none"])
