@@ -62,6 +62,8 @@ LONG_CLIP_EDITS_FEATURE = "longClipEdits"
 VISUAL_LOOKS_FEATURE = "visualLooks"
 # The app shows a changed clip in a Talking or Voiceover edit, where it is a group of its own.
 SPOKEN_CLIP_EDITS_FEATURE = "spokenClipEdits"
+# A build that plays a see-through scene in the Visuals lane (`services/visual_graphics.py`).
+VISUAL_GRAPHICS_FEATURE = "visualGraphics"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26

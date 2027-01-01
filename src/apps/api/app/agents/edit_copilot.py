@@ -245,10 +245,14 @@ log = structlog.get_logger()
 # LOOK FOR THE WHOLE VIDEO, prompts/edit_copilot_ops/visual_look.txt, and ASKED LOOKS), printed only
 # where the snapshot offers the `visual_look` family, so every other prompt is byte-identical.
 # v162: a chat edit holds up to 48 operations (was 16): MAX OPS and the font rule's bound.
-# v163: a Talking or Voiceover edit takes picture changes and looks too (PICTURE CHANGES IN THIS
+# v164: request_visual takes the kind add_graphic {at_s?,
+# length_s?}, an animation, words or a sticker over a clip (ANIMATIONS, WORDS AND STICKERS ON TOP,
+# prompts/edit_copilot_ops/visual_graphic.txt), printed only where the snapshot offers the
+# `visual_graphic` family, so every other prompt is byte-identical.
+# v165: a Talking or Voiceover edit takes picture changes and looks too (PICTURE CHANGES IN THIS
 # VIDEO, `_SPOKEN_PICTURE_CHANGES`), printed only where the snapshot says ``parts``, so every other
 # prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v163"
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v165"
 _SPOKEN_PICTURE_CHANGES = """
 PICTURE CHANGES IN THIS VIDEO (someone speaks in it; this wins over what is said for a Montage):
 - request_visual has kind "change_clip" only. Something she did not film uses another operation.

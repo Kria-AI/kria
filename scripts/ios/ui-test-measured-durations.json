@@ -745,6 +745,7 @@
   "KriaUITests/TeleprompterUITests/testScriptIsSavedAndCameraFailureKeepsItEditable": 31.4,
   "KriaUITests/TeleprompterUITests/testWindowBackgroundAndDimensionsSurviveReopening": 63.2,
   "KriaUITests/TeleprompterUITests/testWindowHandlesDoNotPauseOrScrollTheScript": 35.2,
+  "KriaUITests/VisualAskUITests/testG6G11AnAnimationMakesItselfAndCanBeTakenOut": 26.1,
   "KriaUITests/VisualAskUITests/testK1K4K6OneLookForTheWholeVideo": 37.9,
   "KriaUITests/VisualAskUITests/testK7TheLargestGermanTextKeepsTheLookOnTheScreen": 34.5,
   "KriaUITests/VisualAskUITests/testP10TheLargestGermanTextKeepsEveryActionOnTheCard": 31.4,

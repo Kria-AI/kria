@@ -9588,7 +9588,10 @@ def _native_editor_assets(
             }
         )
     from app.agents._schemas.media_overlay import validate_overlay_gcs_path  # noqa: PLC0415
-    from app.services.generated_scenes import require_scene_alpha_client  # noqa: PLC0415
+    from app.services.generated_scenes import (  # noqa: PLC0415
+        require_scene_alpha_client,
+        require_visual_graphics_client,
+    )
     from app.services.phone_sources import SCENE_ALPHA_SUFFIX  # noqa: PLC0415
 
     # The phone compositor draws a picture's alpha itself. `media_overlay_alpha_enabled`
@@ -9690,6 +9693,7 @@ def _native_editor_assets(
                     "source_url": url,
                 }
             )
+    require_visual_graphics_client(rows(variant.get("visual_blocks")))
     for block in rows(variant.get("visual_blocks")):
         if not isinstance(block, dict) or not isinstance(block.get("id"), str):
             continue
@@ -9717,6 +9721,7 @@ def _native_editor_assets(
                     "kind": "visual_block",
                     "media_id": "visual-" + hashlib.sha256(path.encode()).hexdigest(),
                     "source_url": url,
+                    **({"preserve_alpha": True} if path.endswith(SCENE_ALPHA_SUFFIX) else {}),
                 }
             )
     return assets
@@ -12334,10 +12339,14 @@ def prepare_editor_commit(
                 update={"guided_revision_number": int(revision["revision_number"])}
             )
     if variant is not None:
-        from app.services.generated_scenes import require_scene_alpha_client
+        from app.services.generated_scenes import (
+            require_scene_alpha_client,
+            require_visual_graphics_client,
+        )
         from app.services.split_screen_editor import require_split_screen_commit
 
         require_scene_alpha_client(payload.media_overlays)
+        require_visual_graphics_client(visual_block_rows(payload.visual_blocks or []))
         require_split_screen_commit(variant, payload)
         _require_render_affecting_mutation_allowed(
             job, variant, allow_authored=payload.editor_state_version in (1, 2)

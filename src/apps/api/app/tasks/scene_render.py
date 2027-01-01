@@ -47,6 +47,21 @@ def render_generated_scene(self, operation_id: str) -> str:
     return run_scene_render(uuid.UUID(operation_id), retry=self.retry)
 
 
+# The design of an animation over a Montage. It waits for a model, and its render comes here next.
+# Its limit is how long `visual_graphics` waits before it takes a message for lost.
+@celery_app.task(
+    name="tasks.make_visual_graphic",
+    queue=SCENE_RENDER_QUEUE,
+    soft_time_limit=330,
+    time_limit=360,
+)
+def make_visual_graphic(owner_id: str, item_id: str, ask_id: str, number: int) -> str:
+    from app.services import visual_graphics  # noqa: PLC0415
+
+    ids = (uuid.UUID(owner_id), uuid.UUID(item_id), uuid.UUID(ask_id))
+    return visual_graphics.make(*ids, number)
+
+
 def run_scene_render(operation_id: uuid.UUID, *, retry=None, render=render_scene) -> str:
     with sync_session() as db:
         claim = scenes.claim_scene(db, operation_id)
