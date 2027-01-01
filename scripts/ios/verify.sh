@@ -24,7 +24,7 @@ if [[ "$MODE" == "repeat" ]]; then
   REPEAT_IDS="${KRIA_IOS_REPEAT_TESTS:-}"
   set -f  # split on commas and spaces, never expand a name as a file pattern
   for test_id in ${REPEAT_IDS//,/ }; do
-    if [[ ! "$test_id" =~ ^KriaTests/[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?$ ]]; then
+    if [[ ! "$test_id" =~ ^Kria(UI)?Tests/[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?$ ]]; then
       echo "Not a unit test id (KriaTests/<Class>[/<method>]): '$test_id'" >&2; exit 2
     fi
     REPEAT_FILTERS+=("-only-testing:$test_id")
@@ -335,7 +335,7 @@ trap 'kill "$BOOT_PID" 2>/dev/null || true; wait "$BOOT_PID" 2>/dev/null || true
 # targets. prepare-ui builds the full scheme once for the following UI step.
 BUILD_TEST_ARGS=("${COMMON_ARGS[@]}" -destination "$DESTINATION")
 RUN_TEST_ARGS=("${COMMON_ARGS[@]}" -destination "$DESTINATION" -parallel-testing-enabled NO)
-if [[ "$MODE" == "unit" || "$MODE" == "repeat" ]]; then
+if [[ "$MODE" == "unit" ]]; then
   BUILD_TEST_ARGS+=(-skip-testing:KriaUITests)
 fi
 RUN_TEST_ARGS+=(-skip-testing:KriaUITests)
@@ -384,11 +384,11 @@ if [[ "$MODE" == "repeat" ]]; then
 import re, statistics, sys
 log, selected = sys.argv[1], [arg.removeprefix("-only-testing:") for arg in sys.argv[2:]]
 runs = {}
-pattern = re.compile(r"Test Case '-\[KriaTests\.(\w+) (\w+)\]' (passed|failed) \((\d+(?:\.\d+)?) seconds\)")
+pattern = re.compile(r"Test Case '-\[(Kria(?:UI)?Tests)\.(\w+) (\w+)\]' (passed|failed) \((\d+(?:\.\d+)?) seconds\)")
 for line in open(log, errors="replace"):
     match = pattern.search(line)
     if match:
-        runs.setdefault(f"KriaTests/{match[1]}/{match[2]}", []).append((match[3] == "passed", float(match[4])))
+        runs.setdefault(f"{match[1]}/{match[2]}/{match[3]}", []).append((match[4] == "passed", float(match[5])))
 print("## Repeated unit tests\n")
 missing = False
 for test in selected:
