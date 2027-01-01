@@ -133,8 +133,8 @@ def message(code: str) -> str:
             tr="O klibin üzerinde zaten başka bir görsel var. Önce onu taşı ya da çıkar.",
         ),
         "ask_clip_unusable": lambda: say(
-            en="Kria can't change this clip. Tilt, split screen, cards and a replaced background "
-            "don't work with this yet.",
+            en="Kria can't change this clip. Tilted clips, cards, split screen and a replaced "
+            "background don't work with this yet.",
             tr="Kria bu klibi değiştiremiyor. Eğilmiş, bölünmüş ekranda ya da kart olan ve arka "
             "planı değişmiş kliplerle bu henüz çalışmıyor.",
         ),
