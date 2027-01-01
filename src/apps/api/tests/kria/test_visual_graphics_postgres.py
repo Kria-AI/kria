@@ -167,7 +167,7 @@ def test_g2_an_app_that_cannot_play_it_is_not_offered_it_and_cannot_open_the_edi
     with pytest.raises(AssertionError, match="Update Kria to play animations"):
         save(world)
     rig()
-    assert "add_graphic" not in sc.copilot_saw(rig.rig)
+    assert "ANIMATIONS, WORDS" not in sc.copilot_saw(rig.rig)
     assert ask_id
 
 
