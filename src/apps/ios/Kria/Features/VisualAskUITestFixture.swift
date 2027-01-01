@@ -76,6 +76,11 @@ enum VisualIdeasUITestFixture {
                 "slot_id": slot, "start_s": start, "shot": shot, "asked": false, "still_url": VisualAskUITestFixture.picture(one.picture)]
     }
 
+    /// Drawn at the second read. The picture is another place, so a screenshot shows which one it is.
+    static func preview(reads: Int) -> [String: Any] {
+        ["state": reads == 0 ? "drawing" : "ready", "preview_url": reads == 0 ? NSNull() : VisualAskUITestFixture.picture("lisbon") as Any]
+    }
+
     static func respond(path: [String], body: [String: Any], thread: inout [String: Any]) -> (Int, Any) {
         guard isInChat else { return (404, ["detail": "Not Found"]) }
         var gone = thread["visual_ideas_gone"] as? [String] ?? []
@@ -108,13 +113,14 @@ enum VisualIdeasUITestFixture {
     }
 
     /// Ideas for the editor's own shots, and versions that are finished at the second read.
-    final class EditorServer: VisualIdeasClient, VisualAskClient, @unchecked Sendable {
+    final class EditorServer: VisualIdeasClient, VisualAskClient, VisualPreviewClient, @unchecked Sendable {
         private struct Version { let id: String, slot: String, title: String, line: String; var state: String; var polls = 0 }
         private let lock = NSLock()
         private let clips: [(slot: String, start: Double)]
         private var versions: [Version] = []
         private var gone: Set<String> = []
         private var wishes: [[String: Any]] = []
+        private var previewReads: [String: Int] = [:]
 
         init(clips: [(slot: String, start: Double)]) { self.clips = clips }
 
@@ -179,7 +185,13 @@ enum VisualIdeasUITestFixture {
         func visualAsk(itemID: String, askID: String) async throws -> VisualAsk {
             try change(askID) { if $0.state == "making" { $0.polls += 1; if $0.polls >= 2 { $0.state = "placed" } } }
         }
-        func makeVisualAsk(itemID: String, askID: String, estimateUSD: String) async throws -> VisualAsk { try change(askID) { if $0.state == "offered" { $0.state = "making" } } }
+        func makeVisualAsk(itemID: String, askID: String, estimateUSD: String, withPreview: Bool) async throws -> VisualAsk { try change(askID) { if $0.state == "offered" { $0.state = "making" } } }
+        func visualPreview(itemID: String, id: String) async throws -> VisualPreview {
+            try lock.withLock {
+                previewReads[id, default: -1] += 1
+                return try decode(VisualIdeasUITestFixture.preview(reads: previewReads[id] ?? 0))
+            }
+        }
         func placeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { try change(askID) { $0.state = "placed" } }
         func removeVisualAsk(itemID: String, askID: String) async throws -> VisualAsk { try change(askID) { $0.state = "removed" } }
     }

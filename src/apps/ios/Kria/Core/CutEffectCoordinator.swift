@@ -1,7 +1,7 @@
 import Foundation
 
 /// Drives the generated transitions and the loop of one edit. The server's answers are the state. One request is on its way
-/// at a time, and only `make` can lead to a paid clip: it sends the price on the card and the name of the tap, so sending it
+/// at a time, and only `make` can lead to a paid clip: it sends the server's estimate and the name of the tap, so sending it
 /// again finds the same version.
 @MainActor @Observable final class CutEffectCoordinator {
     struct Edit {
@@ -173,7 +173,19 @@ import Foundation
         await move(.choosing(take), .choose(place, id: id, take: take))
     }
 
-    /// Buys one version of `idea` for the price on its card. `screen` is where the creator tapped it.
+    /// The picture the creator tapped: a version, or nil for the normal cut. The normal cut only hides the version, so
+    /// tapping that one again brings it back.
+    func show(_ take: String?, at place: CutEffectPlace) async {
+        guard let effect = effect(at: place) else { return }
+        guard let take else {
+            if effect.playing != nil { await change(place, ["bypassed": .bool(true)]) }
+            return
+        }
+        if effect.activeTakeID != take { await choose(place, take: take) }
+        if problem == nil, self.effect(at: place)?.bypassed == true { await change(place, ["bypassed": .bool(false)]) }
+    }
+
+    /// Orders one version of `idea`, for no more than the server's own estimate. `screen` is where the creator tapped it.
     func make(_ idea: CutEffectIdea, from screen: CutEffectPlace?) async {
         await run(.making(idea.id), screen, settles: true) { edit, started in
             guard try await self.agreed(edit), started == self.generation else { return }

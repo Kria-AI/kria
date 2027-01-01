@@ -217,13 +217,62 @@ class ApiTestShardTests(unittest.TestCase):
         workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
         job = workflow[workflow.index("\n  test-api-suite:") :]
         job = job[: job.index("\n    steps:")]
-        matrix = re.search(r"^\s+shard: \[([0-9, ]+)\]$", job, re.MULTILINE)
-        self.assertIsNotNone(matrix, "test-api-suite must list its shards")
-        self.assertEqual(
-            [int(value) for value in matrix.group(1).split(",")],
-            list(range(api_tests.SHARD_COUNT)),
-        )
+        self.assertIn("matrix: ${{ fromJSON(needs.changes.outputs.api_matrix) }}", job)
+        self.assertIn("NOVA_API_FILES: ${{ matrix.files }}", workflow)
+        self.assertEqual(api_tests.full_matrix(), {"shard": list(range(api_tests.SHARD_COUNT))})
         self.assertIn("fail-fast: false", job)
+
+    # A deleted test, fixture, mixed diff, empty diff or unknown path must
+    # never narrow coverage. A missing or malformed leg must not pass silently.
+    def test_impact_boundaries(self):
+        files = {Path("tests/test_one.py")}
+        for paths in ([], ["src/apps/api/tests/test_deleted.py"],
+                      ["src/apps/api/tests/conftest.py"], ["src/apps/ios/Kria/Generated/X.swift"],
+                      ["src/apps/api/tests/test_one.py", "src/apps/api/app/routes/x.py"]):
+            self.assertIsNone(api_tests.focus_paths(paths, files))
+        self.assertEqual(api_tests.focus_paths(["src/apps/api/tests/test_one.py"], files), files)
+        self.assertEqual(api_tests.focus_paths(["src/apps/ios/Kria/Features/X.swift"], files), set())
+
+    def test_swift_scope_keeps_native_readers_alongside_review_notes(self):
+        paths = ["src/apps/ios/Kria/Core/Editor.swift",
+                 "src/apps/ios/Kria/DesignSystem/Button.swift",
+                 "src/apps/ios/Tests/KriaUITests/EditorUITests.swift",
+                 "docs/reviews/editor.md"]
+        self.assertEqual(api_tests.focus_paths(paths, set()), set())
+        for extra in ["src/apps/ios/Tests/Fixtures/a.json", "src/apps/ios/project.yml",
+                      "src/apps/ios/Packages/KriaMediaEngine/Engine.swift", "unknown.md"]:
+            self.assertIsNone(api_tests.focus_paths(paths + [extra], set()))
+        self.assertIsNone(api_tests.focus_paths(["docs/reviews/editor.md"], set()))
+
+    def test_untrusted_coverage_stays_full(self):
+        for extra in ({"CI_EVENT": "push"}, {"CI_API_SELECTION": "full"},
+                      {"COVERAGE": "gap"}, {"COVERAGE": "covered", "IDS": ""}):
+            env = dict(CI_EVENT="pull_request", CI_BASE="base", CI_HEAD="head")
+            self.assertEqual(api_tests.api_matrix(None, {**env, **extra}), api_tests.full_matrix())
+
+    def test_leaf_plan_includes_indirect_readers_and_falls_back_for_shared_helpers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            files = [Path(f"tests/test_{i}.py") for i in range(4)]
+            for path, text in zip(files, ("", "import test_0", "from tests import test_1", "")):
+                (root / path).write_text(text)
+            def plan():
+                return api_tests.focus_files(root, set(files), {files[0]}, set())
+            self.assertEqual(plan(), set(files[:3]))
+            (root / "tests/conftest.py").write_text("from tests import test_2")
+            self.assertEqual(plan(), set(files))
+
+    def test_focused_legs_are_complete_and_disjoint(self):
+        files = [Path(f"tests/test_{i}.py") for i in range(12)]
+        for weight, count in [(1, 1), (1000, api_tests.SHARD_COUNT)]:
+            matrix = api_tests.focus_matrix(files, {str(f): weight for f in files})
+            self.assertEqual([row["shard"] for row in matrix["include"]], list(range(count)))
+            groups = [api_tests.decode_files(row["files"], set(files)) for row in matrix["include"]]
+            self.assertCountEqual([f for group in groups for f in group], files)
+        for value in ("[]", '["../test.py"]', '["tests/test_0.py","tests/test_0.py"]'):
+            with self.assertRaises(ValueError):
+                api_tests.decode_files(value, set(files))
 
     def test_real_suite_shards_carry_about_the_same_measured_time(self):
         """Mode 7 on the real suite and the checked-in timings."""

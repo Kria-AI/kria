@@ -6,7 +6,7 @@ project (``thread.state["visual_ideas"]``) and turns the idea the creator picks 
 one text, the wish. When Kria cannot look, their own words are the request.
 
 Looking is paid from the budget of `transition_ideas.py` (`AI_OPENAI_TRANSITION_IDEAS_BUDGET_USD`,
-0 by default) and never orders a clip. The failure list is rows I1 to I11 and V1 to V11 of
+0 by default) and never orders a clip. The failure list is rows I1 to I11 and V1 to V12 of
 docs/pipelines/visual-asks.md.
 """
 
@@ -53,7 +53,7 @@ from app.config import settings
 from app.kria.reply_language import thread_reply_language
 from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, CreationThreadEvent
-from app.services import scene_clips, transitions, visual_asks, visual_stills
+from app.services import scene_clips, transitions, visual_asks, visual_previews, visual_stills
 from app.services.bounded_media_review import MediaReviewRequest, invoke_bounded_media_review
 from app.services.intro_ideas import _about
 from app.services.scene_placement import Editable
@@ -65,6 +65,7 @@ log = structlog.get_logger(__name__)
 
 STATE_KEY = "visual_ideas"
 MAX_KEPT, MAX_PAID_LOOKS, MAX_SHOWN = 24, 15, 6
+_VIDEOS, _FROM_OTHERS = 20, 6  # her newest other videos, and how much of their "Not for me"
 OFFER_EVENT = "visual_offer"
 TIMEOUT_S = 40.0
 # A change nobody has the time to see is not worth an idea.
@@ -192,6 +193,23 @@ def _keep(
 def _unopened(kept: dict[str, Any], tried: dict[str, bool]) -> list[str]:
     before = [name for name in kept.get("unopened") or [] if name not in tried]
     return [*before, *(name for name, failed in tried.items() if failed)][-MAX_KEPT:]
+
+
+def _unwanted_elsewhere(db: Session, owner_id: uuid.UUID, thread_id: uuid.UUID) -> list[str]:
+    """What she did not want in her other videos, the newest first (row V12)."""
+    ideas = CreationThread.state[STATE_KEY]["ideas"]
+    rows = db.scalars(
+        select(ideas)
+        .where(
+            CreationThread.creator_id == owner_id,
+            CreationThread.id != thread_id,
+            ideas.contains([{"unwanted": True}]),
+        )
+        .order_by(CreationThread.updated_at.desc())
+        .limit(_VIDEOS)
+    )
+    told = [_told(idea) for kept in rows for idea in kept if idea.get("unwanted")]
+    return told[:_FROM_OTHERS]
 
 
 def _new(
@@ -338,6 +356,7 @@ def _view(video: _Video, idea: dict[str, Any]) -> dict[str, Any]:
         **{"start_s": place.start_s, "covers_s": visual_asks.covers(place)},
         **{"asked": idea["id"] in video.asked, "shot": shot.number},
         "still_url": visual_stills.url(idea.get("still")),
+        "preview_url": visual_previews.url(video.edit.thread, idea["id"]),
     }
 
 
@@ -366,6 +385,7 @@ def ideas(
     enough = bool(known) if slot_id is None else len(found) >= MAX_FOR_ONE
     if wish or another or (not enough and seen_as not in kept["looked"]):
         thread_id = video.edit.thread.id
+        elsewhere = _unwanted_elsewhere(db, owner_id, thread_id)
         written: list[dict[str, Any]] = []
         looked, unopened = None, {}
         if settings.ai_openai_transition_ideas_budget_usd <= 0:
@@ -386,7 +406,7 @@ def ideas(
                 drawn,
                 wish=wish,
                 earlier=[] if wish else [_told(idea) for idea in found],
-                unwanted=told,
+                unwanted=[*told, *elsewhere],
                 attempt=kept["paid"],
                 one_shot=slot_id is not None,
             )

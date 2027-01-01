@@ -25,7 +25,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -68,7 +68,7 @@ from app.services.fal_transport import (
     FalTransportError,
     UntrustedUrl,
 )
-from app.services.frame_inputs import FrameInputs, FrameRefused, load_frame
+from app.services.frame_inputs import FrameInput, FrameInputs, FrameRefused, load_frame
 from app.services.generated_media import get_generated_operation, owned_item
 from app.services.generated_media_consent import (
     ConsentedCreator,
@@ -236,11 +236,12 @@ def quote_video_job(
     payload: dict[str, Any],
     frames: FrameInputs | None = None,
     source: ClipInput | None = None,
+    reference: FrameInput | None = None,
 ) -> VideoQuote:
     """The price and the digest a creator's tap approves. Refuses what has no known price.
 
-    Image-to-video needs ``frames``, a change of footage its ``source``. ``payload`` never holds a
-    link to either.
+    Image-to-video needs ``frames``, a change of footage its ``source``. ``reference``: a picture
+    the changed footage has to look like, which costs nothing. ``payload`` holds no link.
     """
     rate = USD_PER_SECOND.get(model, {}).get(str(payload.get("resolution")))
     seconds, prompt = payload.get("duration"), payload.get("prompt")
@@ -257,6 +258,7 @@ def quote_video_job(
         or (frames is not None and seconds not in _TWO_FRAME_SECONDS)
         or (source is not None) != (model == HAPPY_WAN_EDIT)
         or (source is not None and (seconds not in _EDIT_SECONDS or seconds != source.seconds))
+        or (reference is not None and source is None)
     ):
         raise VideoJobRefused("unpriced", "This is not a request we have a price for")
     asked = {"model": model, "payload": payload}
@@ -271,6 +273,8 @@ def quote_video_job(
         asked["frames"] = frames.identity()
     if source is not None:
         asked["source"] = source.identity()
+    if reference is not None:
+        asked["reference"] = reference.identity()
     price_version = CURRENT_PRICE_VERSION[model]
     estimate = rate * seconds
     if estimate > Decimal(str(settings.ai_fal_max_request_usd)):
@@ -334,6 +338,7 @@ def submit_video_job(
     metadata: dict[str, Any] | None = None,
     frames: FrameInputs | None = None,
     source: ClipInput | None = None,
+    reference: FrameInput | None = None,
     client: httpx.Client | None = None,
 ) -> GeneratedMediaOperation:
     """Send one approved take to fal, or return the take this key already names. ``metadata`` is
@@ -346,9 +351,9 @@ def submit_video_job(
     """
     needs_files, files = frames is not None or source is not None, None
     if needs_files and find_take(db, owner_id=owner_id, take_key=take_key) is None:
-        _check_approval(quote_video_job(model, payload, frames, source), approved_digest)
+        _check_approval(quote_video_job(model, payload, frames, source, reference), approved_digest)
         db.commit()  # reading storage holds no connection
-        files = _load_files(owner_id, item_id, frames, source)
+        files = _load_files(owner_id, item_id, frames, source, reference)
     # `app.db_locks`: the user before the post. ``key_share`` lets foreign-key checks through.
     user = db.get(User, owner_id, with_for_update={"key_share": True}, populate_existing=True)
     if db.get(PlanItem, item_id, with_for_update={"key_share": True}) is None:
@@ -364,7 +369,7 @@ def submit_video_job(
         if (existing.plan_item_id, existing.approved_digest) != (item_id, approved_digest):
             raise VideoJobRefused("take_conflict", "This take was approved for another request")
         return existing
-    quote = quote_video_job(model, payload, frames, source)
+    quote = quote_video_job(model, payload, frames, source, reference)
     _check_approval(quote, approved_digest)
     if needs_files and files is None:  # deleted since we looked
         raise VideoJobRefused("operation_removed", "The edit this take was for is gone")
@@ -383,6 +388,7 @@ def submit_video_job(
             "input_digest": quote.input_digest,
             **({"frames": frames.as_json()} if frames is not None else {}),
             **({"source": source.as_json()} if source is not None else {}),
+            **({"reference": asdict(reference)} if reference is not None else {}),
         },
         capability="video",
         state="pending",
@@ -413,7 +419,7 @@ def submit_video_job(
             raise CostControlUnavailableError("a fal job needs an enforced ledger")
     except TerminalError as exc:
         return _end_unsent(db, operation_id, exc)
-    links: dict[str, str] = {}
+    links: dict[str, Any] = {}
     if files is not None:
         db.commit()  # `operation.id` opened a transaction, and an upload is slow
         try:
@@ -470,6 +476,9 @@ def _check_approval(quote: VideoQuote, approved_digest: str) -> None:
         raise VideoJobRefused("digest_mismatch", "The approval does not match this request")
 
 
+_REFERENCES = "reference_image_urls"
+
+
 class _File(NamedTuple):
     name: str
     mime: str
@@ -481,6 +490,7 @@ def _load_files(
     item_id: uuid.UUID,
     frames: FrameInputs | None,
     source: ClipInput | None,
+    reference: FrameInput | None,
 ) -> dict[str, _File]:
     """The checked bytes by the field of the request that gets their link."""
     files: dict[str, _File] = {}
@@ -495,6 +505,10 @@ def _load_files(
             files["video_url"] = _File(
                 "clip.mp4", "video/mp4", load_clip(owner_id, item_id, source)
             )
+        if reference is not None:
+            files[_REFERENCES] = _File(
+                "reference.png", "image/png", load_frame(owner_id, item_id, reference)
+            )
     except (FrameRefused, ClipRefused) as exc:
         raise VideoJobRefused(exc.code, str(exc)) from exc
     return files
@@ -502,14 +516,17 @@ def _load_files(
 
 def _upload_files(
     creator: ConsentedCreator, files: dict[str, _File], client: httpx.Client | None
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Private uploads, each named by a signed link that the model's own servers can open."""
-    return {
+    links: dict[str, Any] = {
         field: fal_transport.upload_input(
             creator, *file, deadline_s=_FRAME_UPLOAD_S, client=client
         ).file_url
         for field, file in files.items()
     }
+    if _REFERENCES in links:
+        links[_REFERENCES] = [links[_REFERENCES]]  # the one field that takes a list
+    return links
 
 
 def _keep_answer(operation_id: uuid.UUID, write: Callable[[Session], None]) -> None:

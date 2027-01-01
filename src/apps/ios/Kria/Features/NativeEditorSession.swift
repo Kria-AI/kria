@@ -1952,6 +1952,20 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
+    /// What is on screen right before and right after this cut, or at the end and the start of the video for the loop.
+    func cutSides(at place: CutEffectPlace) -> CutSides {
+        let played = timelineClips.sorted { $0.start < $1.start }
+        let (left, right): (EditorClip?, EditorClip?) = switch place {
+        case .cut(let left, let right): (played.first { $0.slotID == left }, played.first { $0.slotID == right })
+        case .loop: (played.last, played.first)
+        }
+        func point(_ clip: EditorClip?, _ time: (EditorClip) -> Double) -> FramePoint? {
+            guard let clip, let index = clip.sourceClipIndex, let source = resolvedSources?[index] else { return nil }
+            return FramePoint(url: source.url, time: time(clip))
+        }
+        return CutSides(before: point(left) { max($0.trimIn, $0.trimOut - 1 / PlacedCutEffect.fps) }, after: point(right, \.trimIn))
+    }
+
     /// The server refused the moments as sent: its own are taken, in Undo and Redo too, so the next Save goes through.
     private func adoptServerEffectGroups() async {
         guard let api, let jobID, let variantKey else { return }

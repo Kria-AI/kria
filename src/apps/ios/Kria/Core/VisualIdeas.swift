@@ -16,9 +16,11 @@ struct VisualIdea: Decodable, Equatable, Sendable, Identifiable {
     let isAsked: Bool
     /// The shot as the video shows it. The link works for an hour.
     let stillURL: String?
+    /// The change on it, once that picture is drawn.
+    var previewURL: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, line, why, slotID = "slot_id", start = "start_s", shot, isAsked = "asked", stillURL = "still_url"
+        case id, title, line, why, slotID = "slot_id", start = "start_s", shot, isAsked = "asked", stillURL = "still_url", previewURL = "preview_url"
     }
 }
 
@@ -89,6 +91,9 @@ extension KriaAPI {
     /// Ideas she closed in the editor. They stay in Visuals.
     @Published private var closedHints: Set<String> = []
 
+    /// The idea chosen in the open shot panel: the editor shows it next to her own shot.
+    @Published var compared: VisualIdea?
+
     /// Ideas she took: each is an ask now.
     private(set) var taken: Set<String> = []
     @Published private(set) var isOffered = false
@@ -106,6 +111,7 @@ extension KriaAPI {
     func clear() {
         generation += 1
         (edit, found, looking, problems, picking, sentAway, closedHints, taken) = (nil, [:], [], [:], nil, nil, [], [])
+        if compared != nil { compared = nil }
         if isOffered { isOffered = false }
     }
 

@@ -56,11 +56,17 @@ def user_tasks():
     uid = os.geteuid()
     total = 0
     try:
-        for entry in os.scandir("/proc"):
-            if entry.name.isdigit() and entry.stat().st_uid == uid:
-                total += len(os.listdir("/proc/" + entry.name + "/task"))
+        names = os.listdir("/proc")
     except OSError:
-        pass
+        return 0
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            if os.stat("/proc/" + name).st_uid == uid:
+                total += len(os.listdir("/proc/" + name + "/task"))
+        except OSError:
+            continue  # It exited while being counted. The others still count.
     return total
 limits = (
     (resource.RLIMIT_AS, 1024 * 1024 * 1024),

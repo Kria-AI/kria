@@ -50,6 +50,9 @@ struct VisualShotPanel: View {
             await asks.load()
             if versions.isEmpty, opened == nil { await look() }
         }
+        // The editor shows the chosen idea over its own picture.
+        .onChange(of: showsVersions ? nil : idea, initial: true) { _, now in suggestions.compared = now }
+        .onDisappear { if suggestions.compared?.slotID == slotID { suggestions.compared = nil } }
         .onChange(of: makesNew) { _, now in
             if now, ideas.isEmpty { Task { await look() } }
         }
@@ -79,7 +82,7 @@ struct VisualShotPanel: View {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(ideas) { one in
                         Button { chosen = one.id } label: {
-                            VisualTile(title: one.title, link: one.stillURL, width: 111, height: 130, radius: 14, isSelected: one.id == idea?.id)
+                            VisualTile(title: one.title, link: one.stillURL, preview: .init(previews: asks.previews, idea: one), width: 111, height: 130, radius: 14, isSelected: one.id == idea?.id)
                         }
                         .buttonStyle(KriaControlPressStyle())
                         .accessibilityAddTraits(one.id == idea?.id ? .isSelected : [])
@@ -91,7 +94,7 @@ struct VisualShotPanel: View {
             .scrollClipDisabled()
         }
         if let idea {
-            // Every picture is her own shot, so the words say what would change.
+            // Not every idea has a picture, so the words say what would change.
             VStack(alignment: .leading, spacing: 2) {
                 Text(idea.line).kriaType(.body).foregroundStyle(KriaColor.ink)
                 if !idea.why.isEmpty { Text(idea.why).kriaType(.label).foregroundStyle(KriaColor.mutedInk) }
@@ -154,7 +157,7 @@ struct VisualShotPanel: View {
                 .accessibilityIdentifier("visual-version-original")
                 ForEach(versions) { version in
                     Button { tap(version) } label: {
-                        VisualTile(title: version.request, link: version.posterURL ?? version.stillURL, width: 88, height: 112, radius: 12,
+                        VisualTile(title: version.request, link: version.posterURL ?? version.previewURL ?? version.stillURL, width: 88, height: 112, radius: 12,
                                    isSelected: version.id == placed?.id, isBusy: version.isOnItsWay || asks.step(version.id) != nil)
                     }
                     .buttonStyle(KriaControlPressStyle())
@@ -220,8 +223,14 @@ struct VisualShotPanel: View {
 
 /// A picture with its name under it.
 struct VisualTile: View {
+    struct Preview {
+        let previews: VisualPreviews
+        let idea: VisualIdea
+    }
+
     let title: String
     var link: String? = nil
+    var preview: Preview? = nil
     var symbol: String? = nil
     var note: String? = nil
     let width: CGFloat
@@ -229,35 +238,15 @@ struct VisualTile: View {
     let radius: CGFloat
     var isSelected = false
     var isBusy = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    /// Large text needs room for a whole word.
-    private var fullWidth: CGFloat { typeSize.isAccessibilitySize ? max(width * 2, 220) : width }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Group {
-                if let symbol {
-                    KriaColor.fill.overlay { Image(systemName: symbol).font(.system(size: 20, weight: .semibold)).foregroundStyle(KriaColor.ink) }
-                } else { VisualStill(link: link) }
-            }
-            .opacity(isBusy ? 0.5 : 1)
-            .overlay { if isBusy { KriaActivity(size: 18) } }
-            .frame(width: fullWidth, height: height)
-            .visualPicture(radius: radius)
-            .overlay {
-                if isSelected { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(KriaColor.sky, lineWidth: 3) }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).kriaType(.label).foregroundStyle(KriaColor.ink).lineLimit(3)
-                if let note { Text(note).kriaType(.caption).foregroundStyle(KriaColor.mutedInk) }
-            }
-            .multilineTextAlignment(.leading)
-            .frame(width: fullWidth, alignment: .leading)
+        PictureTile(title: title, note: note, width: width, height: height, radius: radius, isSelected: isSelected, isBusy: isBusy) {
+            if let symbol {
+                KriaColor.fill.overlay { Image(systemName: symbol).font(.system(size: 20, weight: .semibold)).foregroundStyle(KriaColor.ink) }
+            } else if let preview {
+                VisualPreviewStill(previews: preview.previews, id: preview.idea.id, known: preview.idea.previewURL, still: link)
+            } else { VisualStill(link: link) }
         }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(isBusy ? String(localized: "Making") : "")
     }
 }
 
@@ -265,11 +254,12 @@ struct VisualTile: View {
 struct VisualHintPill: View {
     @ObservedObject var session: NativeEditorSession
     @ObservedObject var suggestions: VisualIdeasCoordinator
+    @ObservedObject var previews: VisualPreviews
     @ObservedObject private var clock: NativeEditorPlaybackClock
     let open: (VisualIdea) -> Void
 
-    init(session: NativeEditorSession, suggestions: VisualIdeasCoordinator, open: @escaping (VisualIdea) -> Void) {
-        (self.session, self.suggestions, self.open) = (session, suggestions, open)
+    init(session: NativeEditorSession, suggestions: VisualIdeasCoordinator, previews: VisualPreviews, open: @escaping (VisualIdea) -> Void) {
+        (self.session, self.suggestions, self.previews, self.open) = (session, suggestions, previews, open)
         _clock = ObservedObject(wrappedValue: session.playbackClock)
     }
 
@@ -282,13 +272,13 @@ struct VisualHintPill: View {
     var body: some View {
         if let idea {
             HStack(spacing: 10) {
-                VisualStill(link: idea.stillURL).frame(width: 44, height: 58).visualPicture(radius: 10)
+                VisualPreviewStill(previews: previews, id: idea.id, known: idea.previewURL, still: idea.stillURL).frame(width: 44, height: 58).visualPicture(radius: 10)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(idea.title).kriaType(.label).foregroundStyle(KriaColor.ink).lineLimit(2)
                     Text("Idea for this shot").kriaType(.caption).foregroundStyle(KriaColor.mutedInk).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Button("See idea") { open(idea) }
+                Button(previews.isSeen(idea.id) ? String(localized: "Preview") : String(localized: "See idea")) { open(idea) }
                     .buttonStyle(KriaButtonStyle(role: .primary, size: .medium))
                     .accessibilityIdentifier("visual-hint-open")
                 Button { suggestions.closeHint(idea) } label: {
@@ -313,6 +303,7 @@ struct VisualHintPill: View {
 /// The top of Visuals (Figma screens 9 and 19): ask for anything, or take one of Kria's ideas.
 struct VisualIdeasShelf: View {
     @ObservedObject var suggestions: VisualIdeasCoordinator
+    let previews: VisualPreviews
     let open: (VisualIdea) -> Void
     @State private var wish = ""
 
@@ -335,7 +326,7 @@ struct VisualIdeasShelf: View {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(ideas) { idea in
                             Button { open(idea) } label: {
-                                VisualTile(title: idea.title, link: idea.stillURL, note: VisualText.place(idea), width: 128, height: 136, radius: 14)
+                                VisualTile(title: idea.title, link: idea.stillURL, preview: .init(previews: previews, idea: idea), note: VisualText.place(idea), width: 128, height: 136, radius: 14)
                             }
                             .buttonStyle(KriaControlPressStyle())
                             .accessibilityIdentifier("visuals-idea")

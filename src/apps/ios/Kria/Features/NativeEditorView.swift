@@ -578,13 +578,14 @@ struct NativeEditorView: View {
                         NativeDrawingTransformLayer(session: session, id: selection.id)
                     }
                 }
+                .overlay { shotCompare }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 5)
                 .overlay(alignment: .bottom) {
                     if session.pendingText == nil, !lineEditing {
                         HStack(alignment: .bottom, spacing: 8) {
                             if showsVisualHint, !showsContext {
-                                VisualHintPill(session: session, suggestions: visualIdeas) { openShot($0.slotID, idea: $0) }
+                                VisualHintPill(session: session, suggestions: visualIdeas, previews: visualAsks.previews) { openShot($0.slotID, idea: $0) }
                                     .padding(.leading, 12)
                             }
                             Spacer(minLength: 8)
@@ -926,7 +927,7 @@ struct NativeEditorView: View {
                               cutaways: cutaways ?? ownCutaways,
                               openIntro: intro.isOffered ? { changePanel(to: .intro) } : nil,
                               cutEffects: cutEffects, loadCutEffects: loadCutEffects,
-                              suggestions: offersAIVisuals ? visualIdeas : nil, openIdea: { openShot($0.slotID, idea: $0) }) { changePanel(to: nil) }
+                              suggestions: offersAIVisuals ? visualIdeas : nil, previews: visualAsks.previews, openIdea: { openShot($0.slotID, idea: $0) }) { changePanel(to: nil) }
                 .task(id: session.visualItemID) { await loadOwnCutaways() }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
@@ -972,6 +973,11 @@ struct NativeEditorView: View {
         }
     }
 
+    @ViewBuilder private var shotCompare: some View {
+        if case .intro = panel { IntroOpeningPreview(session: session, intro: intro) }
+        if case .shotAI = panel { VisualShotCompare(suggestions: visualIdeas, previews: visualAsks.previews) }
+    }
+
     private var showsVisualHint: Bool {
         offersAIVisuals && !panelIsOpen && drawMode == nil && session.selection == nil && !session.isShowingPreviousPreview
     }
@@ -994,16 +1000,18 @@ struct NativeEditorView: View {
         #if DEBUG
         if let server = VisualIdeasUITestFixture.editorServer(session) {
             ownAsks.configure(client: server, itemID: "fixture", consent: { .granted }, draftChanged: {})
+            ownAsks.previews.configure(client: server, itemID: "fixture")
             return ownIdeas.configure(client: server, itemID: "fixture", settle: { true })
         }
         #endif
         guard let itemID = session.visualItemID else { return ownIdeas.clear() }
-        guard (try? await model.api.creationCapabilities())?.visualIdeasEnabled == true, !Task.isCancelled else { return }
+        guard let offered = try? await model.api.creationCapabilities(), offered.visualIdeasEnabled, !Task.isCancelled else { return }
         while session.loadState != .loaded, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
         guard !Task.isCancelled, session.canHaveCutEffects else { return }
         ownAsks.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
                           settle: { [weak session] in await session?.settleForVisuals() ?? false },
                           draftChanged: { [weak session] in await session?.synchronizePromptRevision() })
+        if offered.visualPreviewsEnabled { ownAsks.previews.configure(client: model.api, itemID: itemID) }
         ownIdeas.configure(client: model.api, itemID: itemID, settle: { [weak session] in await session?.settleForVisuals() ?? false })
     }
 
