@@ -83,6 +83,44 @@ def make_phone_copy(
     subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
 
 
+def join_clips(
+    clips: list[tuple[Path, int, int]], target: Path, canvas: Canvas = PORTRAIT, *, fade: int
+) -> None:
+    """One clip from phone copies, each given as its file, its first frame that counts and how many
+    do. Neighbours share ``fade`` frames, in which the one turns into the other. Each part is
+    encoded on its own, so that a long one never has more than two files open."""
+    parts = []
+    for n, (clip, first, count) in enumerate(clips):
+        skip = fade if n else 0  # the part before has shown them
+        begin, length = first + skip, count - skip
+        graph = f"[0:v]trim=start_frame={begin}:end_frame={begin + length},setpts=PTS-STARTPTS"
+        inputs = ["-i", str(clip)]
+        if n + 1 < len(clips):
+            other, at, _ = clips[n + 1]
+            inputs += ["-i", str(other)]
+            graph += (
+                f"[a];[1:v]trim=start_frame={at}:end_frame={at + fade},setpts=PTS-STARTPTS[b];"
+                f"[a][b]xfade=duration={fade / SCENE_FPS:.9f}"
+                f":offset={(length - fade) / SCENE_FPS:.9f}"
+            )
+        part = target.with_name(f"{target.stem}-part-{n}.mp4")
+        command = [
+            *("ffmpeg", "-y", "-v", "error", *inputs),
+            *("-filter_complex", f"{graph},fps={SCENE_FPS},format=yuv420p[v]", "-map", "[v]"),
+            *("-an", "-frames:v", str(length)),
+            *_encoding_args(str(part), preset="fast", crf="18", include_audio=False, canvas=canvas),
+        ]
+        subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
+        parts.append(part)
+    listed = target.with_suffix(".txt")
+    listed.write_text("".join(f"file '{part}'\n" for part in parts))
+    command = [
+        *("ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listed)),
+        *("-map", "0:v:0", "-c", "copy", "-movflags", "+faststart", str(target)),
+    ]
+    subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
+
+
 def _between_first_and_last(source: Path) -> float:
     command = [
         *("ffprobe", "-v", "error", "-select_streams", "v:0"),

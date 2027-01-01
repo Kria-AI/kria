@@ -53,3 +53,30 @@ def make_visual_look_shot(
 )
 def admit_fal_video_job(operation_id: str) -> str:
     return jobs.admit_video_job(uuid.UUID(operation_id))
+
+
+# One part of a clip longer than one request. Cutting it is work for the render worker too.
+@celery_app.task(
+    name="tasks.make_visual_ask_piece",
+    queue=SCENE_RENDER_QUEUE,
+    soft_time_limit=240,
+    time_limit=270,
+)
+def make_visual_ask_piece(owner_id: str, item_id: str, ask_id: str, tap: int, number: int) -> str:
+    from app.services import visual_asks  # noqa: PLC0415
+
+    ids = (uuid.UUID(owner_id), uuid.UUID(item_id), uuid.UUID(ask_id))
+    return visual_asks.make_piece(*ids, tap, number)
+
+
+# Encodes the whole shot: about as long as it plays, and the longest video has four minutes.
+@celery_app.task(
+    name="tasks.join_visual_ask",
+    queue=SCENE_RENDER_QUEUE,
+    soft_time_limit=1500,
+    time_limit=1560,
+)
+def join_visual_ask(owner_id: str, item_id: str, ask_id: str, tap: int) -> str:
+    from app.services import visual_asks  # noqa: PLC0415
+
+    return visual_asks.join(uuid.UUID(owner_id), uuid.UUID(item_id), uuid.UUID(ask_id), tap)

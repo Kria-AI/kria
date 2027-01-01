@@ -9,10 +9,10 @@ both number the pieces of a cut alike. Rows S1 to S4 of docs/pipelines/visual-as
 from __future__ import annotations
 
 import copy
-import re
 from typing import Any
 
-_ROW = re.compile(r"^visual-([0-9a-fA-F-]{36})(?:~\d+)?$")
+from app.agents._schemas.visual_block import SHOT_VERSION_ROW
+
 _FRAME_S = 1 / 30
 # A shorter picture is refused (MIN_MEDIA_DURATION_S).
 _SHORTEST_S = 0.1
@@ -20,7 +20,7 @@ _SHORTEST_S = 0.1
 
 def ask_of(row_id: Any) -> str | None:
     """The ask a picture belongs to. The second piece of a cut is ``visual-<ask>~2``."""
-    found = _ROW.match(str(row_id))
+    found = SHOT_VERSION_ROW.match(str(row_id))
     return found.group(1) if found else None
 
 

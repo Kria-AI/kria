@@ -201,8 +201,9 @@ def _look_sentence(found: visual_looks.Draft) -> str:
     if not found.partly:
         return told
     first = say(
-        en="Shots longer than 5 seconds change for their first 5 seconds.",
-        tr="5 saniyeden uzun çekimlerin ilk 5 saniyesi değişir.",
+        en="Shots longer than 5 seconds change for their first 5 seconds. Update Kria to change "
+        "all of them.",
+        tr="5 saniyeden uzun çekimlerin ilk 5 saniyesi değişir. Tamamı için Kria'yı güncelle.",
     )
     return f"{told} {first}"
 

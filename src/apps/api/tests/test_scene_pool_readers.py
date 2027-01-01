@@ -66,6 +66,7 @@ READERS: dict[str, Skips | Accepts] = {
     ),
     # KRI-1830: the photos whose look a whole video can take.
     "app/services/visual_looks.py::photos": Skips("only photos she added herself"),
+    "app/services/visual_looks.py::_text_scenes": Accepts("a look leaves the drawn scenes alone"),
     "app/routes/creation_threads.py::_device_ready_visual_count": Skips(
         "Visuals a post can be built from"
     ),

@@ -9,6 +9,7 @@ not be made. The numbers here are rows L1 to L13 of docs/pipelines/visual-asks.m
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -26,7 +27,6 @@ from app.services import (
     scene_placement,
     transitions,
     visual_asks,
-    visual_checks,
     visual_previews,
     visual_stills,
 )
@@ -42,9 +42,10 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 STATE_KEY = "visual_looks"
-MAX_KEPT, MAX_SHOTS, MAX_PHOTOS, SHOWN = 6, 12, 8, 3
+MAX_KEPT, MAX_PHOTOS, SHOWN = 6, 8, 3
 _KIND = "change_clip"
-# A shot waits this often, this long, for its picture, and a lost message is sent again this often.
+# A shot waits this often, this long, for its picture once it is being drawn. A message is lost when
+# nothing of the look moved for a while, and is sent again this often.
 _WAIT_S, _WAITS = 10, 18
 _LOST_AFTER, _SENDS = timedelta(minutes=4), 3
 
@@ -67,7 +68,7 @@ class Draft:
     look: dict[str, Any]
     asks: list[dict[str, Any]]
     of: int  # shots in the video
-    partly: int  # shots longer than a clip can be
+    partly: int  # shots that are longer than her notice lets us send
 
 
 def photos(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[dict[str, Any]]:
@@ -108,10 +109,13 @@ def draft(
             raise AskRefused("look_photo_gone")
         base = visual_asks._opened(db, edit)
         slots = scene_clips.timeline(edit.job, base.projected)
+        texts = _text_scenes(db, scene_clips.scene_sources(base.projected))
         seats = []
         for slot in slots:
             try:
                 place = visual_asks.seat(edit, base.projected, slot.slot_id, _KIND)
+                if place.media_id in texts:  # a model would garble its words
+                    continue
                 visual_asks._in_the_way(edit, base, place)
             except AskRefused:
                 continue
@@ -119,7 +123,6 @@ def draft(
             file = transitions._file(db, edit.item, plan, place.media_id)
             if file is not None and visual_asks.covers(place) > 0:
                 seats.append((place, file))
-        seats = seats[:MAX_SHOTS]
         if not seats:
             raise AskRefused("ask_clip_unusable")
         db.expunge_all()
@@ -142,6 +145,13 @@ def draft(
     }
     partly = sum(place.length_s - visual_asks.covers(place) > 0.1 for place, _ in seats)
     return Draft(look, asks, len(slots), partly)
+
+
+def _text_scenes(db: Session, made: Iterable[str]) -> set[str]:
+    """Those of the clips Kria ``made`` that are drawn scenes, not generated video."""
+    ids = [uuid.UUID(media_id) for media_id in made]
+    rows = db.scalars(select(PlanItemAsset).where(PlanItemAsset.id.in_(ids))) if ids else ()
+    return {str(row.id) for row in rows if not (row.analysis or {}).get("cutaway")}
 
 
 def with_look(
@@ -286,7 +296,9 @@ def make_shot(
                 drawn = visual_previews.want(db, owner_id, item_id, ask_id)
                 db.rollback()
                 if drawn["state"] == "drawing":
-                    enqueue(owner_id, item_id, look_id, ask_id, tap, waited + 1)
+                    # Waiting for its turn does not count: a long video has many pictures.
+                    step = 0 if drawn.get("queued") else 1
+                    enqueue(owner_id, item_id, look_id, ask_id, tap, max(1, waited + step))
                     return "waits"
             edit, look = _opened(db, owner_id, item_id, look_id)
             drawn_like_it = visual_previews.frame(edit.thread, str(ask_id)) is not None
@@ -336,7 +348,7 @@ def _view(
         if ask_id not in kept:
             continue
         found = visual_asks._takes(db, owner_id, item_id, uuid.UUID(ask_id))
-        take, state = visual_asks._shown(found)
+        take, state = visual_asks._shown(kept[ask_id], found)
         row = visual_asks._view(db, edit, base, kept[ask_id], take, state, None)
         # Bought by this tap once there is a take of it that has not failed.
         on_its_way = look["tap"] > 0 and ask_id not in refused
@@ -393,9 +405,10 @@ def read(
             answer = visual_asks.read(db, owner_id, item_id, uuid.UUID(row["ask_id"]))
             told[row["ask_id"]] = answer["code"]
         elif row["state"] == "making":
-            tried = visual_asks._takes(db, owner_id, item_id, uuid.UUID(row["ask_id"]))
-            if tried and visual_checks.message_was_lost(tried[-1]):
-                visual_checks.enqueue_remake(tried[-1])
+            edit = visual_asks._open(db, owner_id, item_id, lock=False)
+            ask_id = uuid.UUID(row["ask_id"])
+            tried = visual_asks._takes(db, owner_id, item_id, ask_id)
+            visual_asks.nudge(db, edit, visual_asks._ask(edit, item_id, ask_id), tried)
     if told:
         db.rollback()
         view = _view(db, owner_id, item_id, look_id, told)
@@ -411,7 +424,9 @@ def _send_again(
         return
     edit, look = _opened(db, owner_id, item_id, look_id)
     now, sends = datetime.now(UTC), look.get("sends") or 1
-    if now - datetime.fromisoformat(look["sent_at"]) < _LOST_AFTER:
+    moved = [datetime.fromisoformat(look["sent_at"]), visual_asks._last_order(db, item_id)]
+    moved.append(visual_previews.last_drawn(edit.thread, str(look_id)))
+    if now - max(at for at in moved if at) < _LOST_AFTER:
         return
     thread_id, tap = edit.thread.id, look["tap"]
     db.rollback()

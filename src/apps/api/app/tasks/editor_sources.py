@@ -24,7 +24,7 @@ from app.models import (
     TemporaryMediaUpload,
 )
 from app.pipeline.probe import ProbeError, probe_video
-from app.schemas.edit_proposal import MAX_EDIT_PROPOSAL_MEDIA
+from app.schemas.edit_proposal import MAX_EDITOR_SOURCES
 from app.services.job_storage_paths import project_media_reference_lock_key
 from app.services.phone_editor_sources import (
     EDITOR_SOURCES_FIELD,
@@ -317,7 +317,7 @@ def _admit(
             index for index, row in enumerate(catalog) if row["media_id"] == source["media_id"]
         )
     else:
-        if len(catalog) >= MAX_EDIT_PROPOSAL_MEDIA:
+        if len(catalog) >= MAX_EDITOR_SOURCES:
             raise AdmissionError("editor_source_limit")
         index = len(catalog)
     prior = next(

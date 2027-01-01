@@ -500,7 +500,9 @@ def inspect_scene_video(path: Path, doc: dict[str, Any]) -> SceneVideo:
     return video
 
 
-def inspect_full_screen_video(path: Path, canvas: Canvas = PORTRAIT) -> SceneVideo:
+def inspect_full_screen_video(
+    path: Path, canvas: Canvas = PORTRAIT, *, max_bytes: int = MAX_SCENE_BYTES
+) -> SceneVideo:
     """Refuse a file the phone could not compose, so a bad one fails here and never at bind.
 
     The bind-time checks (`probed_phone_video`) run on these exact bytes, plus what a
@@ -510,7 +512,7 @@ def inspect_full_screen_video(path: Path, canvas: Canvas = PORTRAIT) -> SceneVid
     from app.services.phone_visuals import probed_phone_video  # noqa: PLC0415
 
     size = path.stat().st_size
-    if not 0 < size <= MAX_SCENE_BYTES:
+    if not 0 < size <= max_bytes:
         raise ValueError("scene video size is out of bounds")
     facts = probed_phone_video(path)
     if (facts["width"], facts["height"], facts["orientation_degrees"]) != (

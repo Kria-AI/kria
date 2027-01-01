@@ -51795,18 +51795,18 @@
         }
       }
     },
-    "To make AI clips and music, fal (US) receives your prompt and up to two still frames. If you ask Kria to change a clip, fal also receives up to five seconds of it, without sound. fal passes these to Alibaba (Happy Wan video model). ElevenLabs receives music prompts only." : {
+    "To make AI clips and music, fal (US) receives your prompt and up to two still frames. If you ask Kria to change a clip, fal also receives the part of it that your video shows, without sound. fal passes these to Alibaba (Happy Wan video model). ElevenLabs receives music prompts only." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Für KI-Clips und Musik erhält fal (USA) deinen Prompt und bis zu zwei Standbilder. Wenn du Kria bittest, einen Clip zu verändern, erhält fal auch bis zu fünf Sekunden davon, ohne Ton. fal leitet dies an Alibaba (Videomodell Happy Wan) weiter. ElevenLabs erhält nur Musik-Prompts."
+            "value" : "Für KI-Clips und Musik erhält fal (USA) deinen Prompt und bis zu zwei Standbilder. Wenn du Kria bittest, einen Clip zu verändern, erhält fal auch den Teil davon, der in deinem Video zu sehen ist, ohne Ton. fal leitet dies an Alibaba (Videomodell Happy Wan) weiter. ElevenLabs erhält nur Musik-Prompts."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Yapay zekâ klipleri ve müzik için fal (ABD) istemini ve en fazla iki durağan kareyi alır. Kria’dan bir klibi değiştirmesini istersen fal o klibin en fazla beş saniyesini de sessiz olarak alır. fal bunları Alibaba’ya (Happy Wan video modeli) iletir. ElevenLabs yalnızca müzik istemlerini alır."
+            "value" : "Yapay zekâ klipleri ve müzik için fal (ABD) istemini ve en fazla iki durağan kareyi alır. Kria’dan bir klibi değiştirmesini istersen fal o klibin videonda görünen bölümünü de sessiz olarak alır. fal bunları Alibaba’ya (Happy Wan video modeli) iletir. ElevenLabs yalnızca müzik istemlerini alır."
           }
         }
       }

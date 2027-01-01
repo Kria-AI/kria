@@ -22,6 +22,13 @@ enum NativeShotVersions {
         block.kind == "media" && askID(block.id) != nil && block.raw["display_mode"]?.stringValue != "overlay"
     }
 
+    /// How many more visuals of her own fit: the server takes twenty and does not count the AI versions of her clips.
+    static func room(_ document: EditorDocument) -> Int {
+        max(0, 20 - document.visualBlocks.filter { askID($0.id) == nil }.count)
+    }
+
+    static func hasRoom(_ document: EditorDocument) -> Bool { room(document) > 0 }
+
     private typealias Window = (slot: EditorTimelineSlot, index: Int, start: Double, end: Double)
 
     private static func windows(_ document: EditorDocument) -> [Window] {
