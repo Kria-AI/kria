@@ -2660,6 +2660,7 @@ enum EditorSaveError: Error, LocalizedError, Equatable, Sendable {
             "clip_backdrop_media_not_in_pool": String(localized: "That photo or video isn’t in this video’s Visuals any more. Choose another background or reset the tilt, then save again. Your edits are still here."),
             "clip_backdrop_media_unavailable": String(localized: "A photo or video behind a clip isn’t available right now. Choose another background or reset the tilt, then save again. Your edits are still here."),
             "clip_dim_unavailable": String(localized: "Dim isn’t available right now. Remove the dim on that clip and save again. Your edits are still here."),
+            "clip_look_unavailable": String(localized: "Golden Hour isn’t available right now. Remove the look from that clip and save again. Your edits are still here."),
             "clip_tilt_unavailable": String(localized: "Tilt isn’t available right now. Reset the tilt on that clip and save again. Your edits are still here."),
             "clip_tilt_zoom_unavailable": String(localized: "Zoom isn’t available right now. Set the zoom back to 1x on that clip and save again. Your edits are still here."),
             "transitions_disabled": String(localized: "Transitions aren’t available right now. Set the clip to a cut and save again. Your edits are still here."),

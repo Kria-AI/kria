@@ -21532,6 +21532,22 @@
         }
       }
     },
+    "Golden Hour isn’t available right now. Remove the look from that clip and save again. Your edits are still here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Goldene Stunde ist gerade nicht verfügbar. Entferne den Look bei diesem Clip und speichere erneut. Deine Änderungen sind noch da."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Altın Saat şu anda kullanılamıyor. O klipteki görünümü kaldırıp tekrar kaydet. Düzenlemelerin hâlâ burada."
+          }
+        }
+      }
+    },
     "Golden Hour works on video clips, not photos." : {
       "localizations" : {
         "de" : {
