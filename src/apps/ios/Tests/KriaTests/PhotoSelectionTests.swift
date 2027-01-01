@@ -49,6 +49,14 @@ import XCTest
     // 16. Cancel after picks or unticks restores only the count: the ledger has already let an earlier clip go (upload
     //     cancelled or detached, Retry tile pruned) and Cancel picks it again as a new upload. Ledger level:
     //     `BackgroundUploadRetryTests`, "KRI-1981 Cancel puts the ledger back".
+    // Review of 331bee8a3 (Tadic, 23:18), at the role's limit: untick an attached clip, pick its replacement, then Done.
+    // 17. The replacement starts at once and its reservation reaches a project the unticked clip still fills (it is
+    //     only let go at Done), so the server refuses it; or it is reserved before that clip's removal is confirmed.
+    // 18. It starts although that clip's removal was refused, or it stays chosen and a later re-diff starts it.
+    // 19. Cancel leaves it started, or has touched the original clip.
+    // 20. A pick that fits still waits: this visit's picks stop starting at once when the project has room.
+    // 21. A re-diff while the removal runs starts it a second time, or hands it to a second removal run.
+    //     Ledger level (17-19): `BackgroundUploadRetryTests`, "KRI-1981 a replacement at the limit".
 
     private let earlier = ["e1", "e2", "e3", "e4", "e5", "e6"]
 
@@ -203,6 +211,38 @@ import XCTest
     func testASingleSlotPickReplacesTheClipThere() {
         XCTAssertEqual(visit([["new"]], preselected: [], current: ["old"], limit: 1).last?.selection, ["new"])
         XCTAssertEqual(visit([[]], preselected: [], current: ["old"], limit: 1).last?.selection, ["old"])
+    }
+
+    /// Tadic (23:18): at the role's limit an unticked earlier clip keeps its place until Done, so a pick that needs that
+    /// place waits for it rather than send a reservation the full project refuses. Picks that fit start at once.
+    func testAPickPastTheRoomWaitsForThePlaceAnUntickedEarlierClipHolds() {
+        let opening = ["e1", "e2"]
+        var visit = PhotoPickerVisit()
+        visit.open(ledger: opening)
+        let full = visit.changes(selection: ["e2", "new"], ledger: opening, room: 0)
+        XCTAssertEqual(full.add, [], "nothing is sent while e1 still holds its place")
+        XCTAssertEqual(full.remove, [], "e1 waits for Done")
+        XCTAssertEqual(full.afterRemovals, [], "the sheet is open: the pick waits, ticked")
+        XCTAssertEqual(full.kept, ["e1", "e2", "new"])
+        XCTAssertEqual(visit.changes(selection: ["e2", "new"], ledger: opening, room: 1).add, ["new"], "room for it: it starts now")
+        XCTAssertEqual(visit.changes(selection: ["e2", "new", "more"], ledger: opening, room: 0).add, ["more"],
+                       "one place is held, so only one pick waits; one past it starts, and the server answers it, as before")
+        XCTAssertTrue(visit.changes(selection: opening, ledger: opening, room: 0).isEmpty, "Cancel: nothing waits or starts")
+
+        visit.close()   // Done
+        let done = visit.changes(selection: ["e2", "new"], ledger: opening, room: 0)
+        XCTAssertEqual(done.remove, ["e1"])
+        XCTAssertEqual(done.add, [])
+        XCTAssertEqual(done.afterRemovals, ["new"], "it starts in e1's place once e1 is out")
+
+        // While that removal runs, a re-diff neither starts the pick nor hands it to a second run.
+        visit.handOver(done.afterRemovals)
+        let during = visit.changes(selection: ["e2", "new"], ledger: opening, room: 0)
+        XCTAssertEqual(during.add, [])
+        XCTAssertEqual(during.afterRemovals, [])
+        XCTAssertEqual(during.kept, ["e2", "new"])
+        visit.release(done.afterRemovals)
+        XCTAssertEqual(visit.changes(selection: ["e2", "new"], ledger: opening, room: 0).afterRemovals, ["new"])
     }
 
     // MARK: ledger reconciliation
