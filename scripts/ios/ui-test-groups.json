@@ -106,6 +106,7 @@
     "CreationUITests/testOpenEditorInsideTheEditorsKriaSheetWithKeyboardOpenReturnsToTheEditor": "editor",
     "CreationUITests/testOpenEditorTappedAsSoonAsItShowsOpensTheEditor": "editor",
     "CreationUITests/testTheEditorHasNoImproveButtonAndItsChatSheetOffersTheSuggestionChips": "editor",
+    "CutEffectUITests/testTheWholeVideosIdeasShowTheirCuts": "editor",
     "DesignPickerUITests/testFourDesignsRenderOnThePhoneThePickRendersAndHerHeadingColourSticks": "editor",
     "OverlayChatUITests/testLetKriaDecideFromTheEditorsOwnChatSheetClosesItOntoTheEditor": "editor",
     "OverlayChatUITests/testLetKriaDecideInTheChatCardOpensTheEditorsLetKriaChoose": "editor",
