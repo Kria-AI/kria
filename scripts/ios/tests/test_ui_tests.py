@@ -528,7 +528,7 @@ class UISelectionTests(unittest.TestCase):
         inventory = ui.discovered()
         durations = ui.load_durations()
         self.assertTrue(all(float(value) > 0 for value in durations.values()))
-        for count in range(1, 5):
+        for count in range(1, ui.MAX_SHARDS + 1):
             parts = [
                 ui.shard_tests(inventory, f"{i}/{count}") for i in range(1, count + 1)
             ]
@@ -558,7 +558,8 @@ class UISelectionTests(unittest.TestCase):
         rename = f"{PROJECTS[0].cls}/{PROJECTS[0].methods[0]}"
         for value in ("smoke", *ui.FOCUSED, f"smoke,editor,{rename}"):
             expected = ui.expected_tests(value)
-            for count in range(1, ui.MAX_SHARDS + 1):
+            # shard_count never starts more legs than tests (smoke has five).
+            for count in range(1, min(ui.MAX_SHARDS, len(expected)) + 1):
                 parts = [
                     ui.shard_tests(expected, f"{i}/{count}")
                     for i in range(1, count + 1)
@@ -591,11 +592,15 @@ class UISelectionTests(unittest.TestCase):
             (target, 1),
             (target + 1, 2),
             (2 * target + 1, min(3, ui.MAX_SHARDS)),
-            (100 * target, ui.MAX_SHARDS),
+            (100 * target, min(len(smoke), ui.MAX_SHARDS)),
         ):
             durations = {test: seconds / len(smoke) for test in smoke}
             with self.subTest(seconds=seconds):
                 self.assertEqual(ui.shard_count("smoke", durations=durations), legs)
+        # A long selection with enough tests stops at MAX_SHARDS.
+        editor = sorted(ui.expected_tests("smoke,editor"))
+        durations = {test: 100 * target / len(editor) for test in editor}
+        self.assertEqual(ui.shard_count("smoke,editor", durations=durations), ui.MAX_SHARDS)
         # Never more legs than tests: every leg must have a non-empty part.
         pair = set(smoke[:2])
         durations = {test: 100.0 * target for test in pair}
@@ -738,6 +743,39 @@ class ShardOverheadTests(unittest.TestCase):
         workflow = (ui.ROOT / ".github/workflows/ios.yml").read_text()
         timeout = int(re.search(r"timeout-minutes: \$\{\{ matrix\.shard && (\d+) \|\|", workflow)[1])
         self.assertLessEqual(max(planned), timeout * 60, planned)
+
+    # The same nightly legs, 2026-12-15..12-31 (75 legs, docs/reviews/kri-1943-ui-test-capacity.md), at their 90th
+    # percentile: job start to the UI step, minutes after it, and UI step minutes per recorded minute (retries and
+    # cut legs included). The review stacks all three on one leg.
+    NIGHTLY_SHARD_ONE_TAIL_BEFORE_UI = 60.7 * 60
+    NIGHTLY_OTHER_SHARDS_TAIL_BEFORE_UI = 17.0 * 60
+    NIGHTLY_TAIL_AFTER_UI = 1.1 * 60
+    NIGHTLY_TAIL_PACE = 1.23
+    # Emir approved seven nightly jobs on standard hosted runners (2027-01-01); more Mac time is a new decision.
+    NIGHTLY_APPROVED_SHARDS = 7
+
+    def test_the_nightlys_seven_parts_each_fit_their_job_at_the_measured_tail(self):
+        """Ways the nightly can still lose tests to the 2-hour limit: five parts of 104 recorded min, 147 min each at
+        the tail; a planner that splits the suite into more parts than the workflow starts, or fewer; shard 1 planned
+        without its unit suite; a test in no part or in two; the limit raised instead of the suite split; a part that
+        fits the median but not a slow Mac."""
+        tests, durations = ui.expected_tests("full"), ui.load_durations()
+        count = ui.shard_count("full")
+        parts = [ui.shard_tests(tests, f"{i}/{count}", durations) for i in range(1, count + 1)]
+        self.assertEqual(set().union(*parts), tests)
+        self.assertEqual(sum(map(len, parts)), len(tests), "every test in exactly one part")
+        workflow = (ui.ROOT / ".github/workflows/ios.yml").read_text()
+        timeout = int(re.search(r"timeout-minutes: \$\{\{ matrix\.shard && (\d+) \|\|", workflow)[1])
+        self.assertEqual(timeout, 120, "the nightly's limit stays at two hours")
+        tail = [
+            (self.NIGHTLY_SHARD_ONE_TAIL_BEFORE_UI if i == 0 else self.NIGHTLY_OTHER_SHARDS_TAIL_BEFORE_UI)
+            + self.NIGHTLY_TAIL_PACE * sum(ui.weights(part, durations).values())
+            + self.NIGHTLY_TAIL_AFTER_UI
+            for i, part in enumerate(parts)
+        ]
+        self.assertLessEqual(max(tail), timeout * 60, [round(t / 60, 1) for t in tail])
+        self.assertEqual(count, self.NIGHTLY_APPROVED_SHARDS)
+        self.assertEqual(ui.MAX_SHARDS, self.NIGHTLY_APPROVED_SHARDS, "a manual full run gets the same seven")
 
     def test_shards_without_unit_work_balance_every_leg(self):
         # PR UI legs run no unit tests, so no leg reserves time for them.

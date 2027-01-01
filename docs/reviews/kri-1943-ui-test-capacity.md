@@ -218,7 +218,19 @@ minute, (a) would add about $16 a month ($33 at the tail) and (c) about $32 ($67
 
 **Recommendation: seven parts.** It is the only option with room at the tail (10 min, 15 from 12-22), it finishes on
 about 90% of nights, and it keeps `max-parallel: 3`. Six parts fit at the median but have no room at the tail (-5.2 min; +0.5 from 12-22), and
-the unit-only leg is worse than six parts for the same added Mac. Seven parts would need `ui_tests.MAX_SHARDS = 7` and
-a seven-part matrix in `ios.yml` (`parse_shard` already accepts up to nine). Until that is decided the limits stay as
-they are, and the nightly alert names the tests a cut part did not finish. Re-measure after a week of nightlies on
-#3030: its plan shortens part 1 and lengthens parts 2 to 5, and the model has both overrunning on most nights.
+the unit-only leg is worse than six parts for the same added Mac.
+
+**Decided (2027-01-01).** Emir approved seven jobs on standard hosted runners, `max-parallel` still 3.
+`ui_tests.MAX_SHARDS` is 7 and `ios.yml` has six- and seven-leg matrices, so every count the selector can return has
+one; the 120-minute limit and the 44 min unit allowance are unchanged. The seven parts on main, recorded and at the
+tail (90th-percentile startup, 1.23 pace, tail):
+
+| Part | 1 (+ unit) | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Recorded UI | 30.5 | 74.7 | 74.7 | 74.5 | 74.7 | 74.5 | 74.5 |
+| Job at the tail | 99.4 | 109.9 | 110.0 | 109.8 | 109.9 | 109.8 | 109.8 |
+| Margin to 120 | 20.6 | 10.1 | 10.0 | 10.2 | 10.1 | 10.2 | 10.2 |
+
+`test_the_nightlys_seven_parts_each_fit_their_job_at_the_measured_tail` checks this on every change: about 8 recorded
+minutes more a part (some 57 min of UI tests in all) turn it red, which needs the next decision. Re-measure after a
+week of seven-part nightlies; the nightly alert names the tests a cut part did not finish.
