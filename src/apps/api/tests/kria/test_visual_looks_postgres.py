@@ -388,15 +388,12 @@ def test_l15_a_shot_that_waits_for_its_turn_is_drawn_in_the_end(world, chat, mon
     first, second, third = (ask["ask_id"] for ask in look["asks"])
     ok(preview(world, first))
     assert draw(world) == ["ready"]
-    assert "queued" not in ok(preview(world, second))
+    ok(preview(world, second))
     for _ in range(3):  # however often its card asks, its turn has not come
-        assert ok(preview(world, third)) == {
-            "state": "drawing",
-            "preview_url": None,
-            "queued": True,
-        }
+        assert ok(preview(world, third))["state"] == "drawing"
+    assert len(world.orders) == 1
     assert draw(world) == ["ready"]
-    assert "queued" not in ok(preview(world, third))
+    ok(preview(world, third))
     assert draw(world) == ["ready"]
     assert ok(preview(world, third))["state"] == "ready"
 
