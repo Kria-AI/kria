@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.kria_editor_ops import (
+    MAX_EDITOR_OPS,
     KriaEditorOpError,
     build_editor_snapshot,
     compile_editor_ops,
@@ -241,7 +242,7 @@ def test_reviewed_speech_cut_is_a_separate_revision_fenced_draft() -> None:
     ("ops", "message"),
     [
         ([], "No safe draft change"),
-        ([{"op": "set_title", "title": "New title"}] * 17, "at most 16"),
+        ([{"op": "set_title", "title": "New title"}] * (MAX_EDITOR_OPS + 1), "at most 48"),
         ([{"op": "edit_text", "bar_index": True, "text": "New hook"}], "Text changed"),
         (
             [{"op": "patch_text_style", "bar_index": 0, "patch": {"unsupported": 1}}],

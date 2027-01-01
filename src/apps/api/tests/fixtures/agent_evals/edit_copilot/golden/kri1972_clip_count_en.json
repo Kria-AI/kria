@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-01-v161",
+  "prompt_version": "2027-01-01-v162",
   "input": {
     "utterance": "How many clips are in this video?",
     "prior_turns": [],
@@ -109,5 +109,5 @@
     },
     "recorded": "live run 1 of 3 on 2027-01-01, gemini-3.1-pro-preview; whitespace compacted"
   },
-  "prompt_sha": "7737687c21a21355"
+  "prompt_sha": "53a6dba93ad3e1ce"
 }
