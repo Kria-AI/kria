@@ -82,6 +82,8 @@ struct FootagePickerView: View {
     @State private var showablePreselectedCount = 0
     @State private var selectionMessage: String?
     @State private var photosPickerHasNewFootage = false
+    /// KRI-1981: while the library picker is open, clips the ledger held when it opened wait for Done to be let go.
+    @State private var pickerVisit = PhotoPickerVisit()
 
     init(
         projectID: UUID,
@@ -329,6 +331,12 @@ struct FootagePickerView: View {
             onCompletion: importFiles,
             onCancellation: launchedSourceCancelled
         )
+        .onChange(of: showingPhotosPicker) { _, showing in
+            // Done lets go the clips unticked during the visit; after Cancel the selection is the opening one again.
+            guard !showing, pickerVisit.isOpen else { return }
+            pickerVisit.close()
+            reconcile(photoItems)
+        }
         .sheet(isPresented: $showingSavedUploads, onDismiss: {
             let chose = savedUploadsAdded || savedUploadsToPhotos
             if savedUploadsAdded { savedUploadsAdded = false; onSelectionCompleted?() }
@@ -508,6 +516,7 @@ struct FootagePickerView: View {
         // Seed with what is already chosen, so those clips render as selected and can't be re-picked.
         // Only assets the library can still show: seeding one it can't resolve would have the picker
         // drop it, and that must not be able to look like the user un-choosing it.
+        if libraryAuthorized, montagePhotos == nil { pickerVisit.open(ledger: preselectedIdentifiers) }
         photoItems = libraryAuthorized && montagePhotos == nil ? Self.resolvable(preselectedIdentifiers).map { PhotosPickerItem(itemIdentifier: $0) } : []
         // The first time access is granted, the picker modifier below swaps to the library-backed
         // variant. Presenting in the same pass as that swap can silently fail to present, so give the
@@ -545,16 +554,17 @@ struct FootagePickerView: View {
     /// it must not touch presentation state, which fights the picker sheet that is still open.
     private func reconcile(_ items: [PhotosPickerItem]) {
         guard libraryAuthorized else { importUnidentified(items); return }
-        // A failed clip stays ticked in the picker. Its error line goes when the user un-ticks it.
-        uploads.pruneSelectionFailures(projectID: projectID, role: role, itemID: itemID, chosen: Set(items.compactMap(\.itemIdentifier)))
         // Diff against what the coordinator already knows, never against `@State`: `.id(role)`
         // resets `@State`, and a seeded selection would then read as "everything is new" and
-        // upload every clip again.
-        let diff = PhotoSelectionDiff(current: items.compactMap(\.itemIdentifier), known: preselectedIdentifiers)
-        guard !diff.isEmpty else { return }
-        if reportsPickerSelection, !diff.added.isEmpty { photosPickerHasNewFootage = true }
+        // upload every clip again. KRI-1981: a clip the ledger held when the sheet opened, un-ticked
+        // while it is open, waits for Done (`PhotoPickerVisit`), so Cancel leaves it as it was.
+        let changes = pickerVisit.changes(selection: items.compactMap(\.itemIdentifier), ledger: preselectedIdentifiers)
+        // A failed clip stays ticked in the picker. Its error line goes when the user un-ticks it.
+        uploads.pruneSelectionFailures(projectID: projectID, role: role, itemID: itemID, chosen: changes.kept)
+        guard !changes.isEmpty else { return }
+        if reportsPickerSelection, !changes.add.isEmpty { photosPickerHasNewFootage = true }
         let byIdentifier = Dictionary(items.compactMap { item in item.itemIdentifier.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
-        for identifier in diff.added {
+        for identifier in changes.add {
             guard let item = byIdentifier[identifier] else { continue }
             uploads.select(.init(assetIdentifier: identifier, projectID: projectID, role: role, purpose: uploadPurpose, itemID: itemID, limit: limit, attachedMediaIDs: attachedMediaIDs)) {
                 // Gallery picks have no item provider (KRI-282 regression): PhotoItemFileLoader reads them from Photos.
@@ -564,8 +574,8 @@ struct FootagePickerView: View {
         // Only what the library can still show can have been un-ticked. Anything else was dropped by the
         // picker (a deleted photo, an over-limit seed), which must never be treated as the user's
         // decision: it would remove the clip from the project.
-        let removable = Set(Self.resolvable(diff.removed))
-        for identifier in diff.removed where removable.contains(identifier) { Task { await unchoose(identifier) } }
+        let removable = Set(Self.resolvable(changes.remove))
+        for identifier in changes.remove where removable.contains(identifier) { Task { await unchoose(identifier) } }
     }
 
     private func unchoose(_ identifier: String) async {
@@ -889,6 +899,11 @@ private struct UploadPhotosPicker: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
 
+    /// An album rebuild (`.id`) or the sheet's teardown: a late callback from this picker must not change the selection.
+    static func dismantleUIViewController(_ controller: PHPickerViewController, coordinator: Coordinator) {
+        coordinator.picks.close()
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(selection: $selection, picks: ContinuousPickerSelection(preselected: preselected, limit: limit))
     }
@@ -906,12 +921,29 @@ private struct UploadPhotosPicker: UIViewControllerRepresentable {
         /// KRI-1981: never the callback's list as is. iOS 26.1-26.3 draw the earlier clips unchecked and leave them
         /// out, and taking the list detached them all (`ContinuousPickerSelection`).
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            // Cancel and Done dismiss the sheet; Apple's cancel delivers `[]`. Neither is the creator choosing.
+            if !Self.isShowing(picker) { picks.close() }
             let current = selection.wrappedValue
-            let outcome = picks.receive(results.map(\.assetIdentifier), current: current.compactMap(\.itemIdentifier))
-            let items = Dictionary(current.compactMap { item in item.itemIdentifier.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
-            selection.wrappedValue = outcome.selection.map { items[$0] ?? PhotosPickerItem(itemIdentifier: $0) }
+            let currentIDs = current.compactMap(\.itemIdentifier)
+            let outcome = picks.receive(results.map(\.assetIdentifier), current: currentIDs)
+            if outcome.selection != currentIDs {
+                let items = Dictionary(current.compactMap { item in item.itemIdentifier.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
+                selection.wrappedValue = outcome.selection.map { items[$0] ?? PhotosPickerItem(itemIdentifier: $0) }
+            }
             // After the write, so a callback this may send reads the new selection. The count never included them.
             if !outcome.refused.isEmpty { picker.deselectAssets(withIdentifiers: outcome.refused) }
+        }
+
+        /// On screen and not on its way out. The sheet is presented, so its dismissal shows as `isBeingDismissed` on
+        /// the topmost parent; an album rebuild removes the picker from its parent.
+        private static func isShowing(_ picker: PHPickerViewController) -> Bool {
+            guard picker.viewIfLoaded?.window != nil else { return false }
+            var controller: UIViewController? = picker
+            while let current = controller {
+                if current.isBeingDismissed || current.isMovingFromParent { return false }
+                controller = current.parent
+            }
+            return true
         }
     }
 }
@@ -1158,8 +1190,12 @@ struct ClipSelectionCapacity: Equatable, Sendable {
 /// - this is the first callback, and it is the preselection, in its order, less exactly that clip, with two or more
 ///   left. A picker that drew nothing returns one clip after one tap, so this is the creator unticking a clip the
 ///   picker drew as checked.
-/// Anything else keeps every clip: a callback that drops several at once, an empty first callback, a result without an
-/// identifier, or a first callback that fits both readings (two earlier clips, one returned). New picks fill up to
+/// Only complete callbacks count (every result has an identifier), and the first reading needs the callback before it
+/// complete as well: an incomplete callback breaks the chain, so the next one cannot drop a clip it did not also see
+/// completely before. `[]` is the untick of a last single clip only. Anything else keeps every clip: a callback that
+/// drops several at once, an empty first callback, or a first callback that fits both readings (two earlier clips, one
+/// returned). Once the sheet is closing (`close()`: Cancel, Done, a rebuild or teardown) no callback changes anything;
+/// Apple's cancel delivers `[]` as well, and Cancel has already put the opening selection back. New picks fill up to
 /// `limit` in total, counting the clips kept; the rest are refused, for the picker to deselect. With a limit of 1 the
 /// picker gets no preselection and is one slot, so a pick replaces the clip there.
 struct ContinuousPickerSelection: Equatable, Sendable {
@@ -1174,8 +1210,10 @@ struct ContinuousPickerSelection: Equatable, Sendable {
     let preselected: [String]
     /// The picker's own `selectionLimit`: what the creator saw they could choose when it opened.
     let limit: Int
-    /// What the last callback returned; nil before the first.
+    /// What the last callback returned, if it was complete; nil before the first and after an incomplete one.
     private var held: [String]?
+    private var started = false
+    private var closed = false
     /// Picks refused last time, which the picker may still show: dropping one is not the creator's untick.
     private var refusedLastTime: Set<String> = []
 
@@ -1187,19 +1225,20 @@ struct ContinuousPickerSelection: Equatable, Sendable {
     /// `returned`: the callback's asset identifiers, in its order (nil for a result without one). `current`: Kria's
     /// selection when the callback arrives.
     mutating func receive(_ returned: [String?], current: [String]) -> Outcome {
+        guard !closed else { return Outcome(selection: current) }
         let ids = returned.compactMap { $0 }
         let returnedSet = Set(ids)
         let complete = !returned.contains(nil)
         var unticked: String?
         if complete, let held {
             let dropped = held.filter { !returnedSet.contains($0) && !refusedLastTime.contains($0) }
-            if dropped.count == 1, returnedSet.isSubset(of: Set(held)) { unticked = dropped[0] }
-        } else if complete {
+            if dropped.count == 1, returnedSet.isSubset(of: Set(held)), !ids.isEmpty || held.count == 1 { unticked = dropped[0] }
+        } else if complete, !started {
             let missing = preselected.filter { !returnedSet.contains($0) }
             if missing.count == 1, ids.count >= 2, ids == preselected.filter({ $0 != missing[0] }) { unticked = missing[0] }
         }
-        let before = held ?? []
-        held = complete ? ids : before + ids.filter { !before.contains($0) }
+        started = true
+        held = complete ? ids : nil
         var selection = current.filter { $0 != unticked }
         var refused: [String] = []
         for id in ids where !selection.contains(id) {
@@ -1207,6 +1246,42 @@ struct ContinuousPickerSelection: Equatable, Sendable {
         }
         refusedLastTime = Set(refused)
         return Outcome(selection: selection, refused: refused)
+    }
+
+    /// The sheet is closing (Cancel, Done, a rebuild or teardown): later callbacks are no longer the creator choosing.
+    mutating func close() { closed = true }
+}
+
+/// KRI-1981 (review of 7fcef1df1): what one change of the picker's selection does to the ledger. While the sheet is
+/// open, a clip the ledger held when it opened is let go only when the sheet closes by Done. An untick that reached the
+/// ledger at once cancelled or detached that upload and pruned its Retry line, so Cancel, which puts the opening
+/// selection back, could only pick it again as a new upload. Clips picked during the visit start and leave at once.
+struct PhotoPickerVisit: Equatable, Sendable {
+    struct Changes: Equatable, Sendable {
+        /// Start these, in the order picked.
+        var add: [String]
+        /// Let these go now. The view still skips any that Photos can no longer show.
+        var remove: [String]
+        /// Chosen for now: their failure lines, with Retry, stay.
+        var kept: Set<String>
+
+        var isEmpty: Bool { add.isEmpty && remove.isEmpty }
+    }
+
+    /// The ledger's identifiers when the sheet opened; nil while it is closed.
+    private(set) var opening: Set<String>?
+
+    var isOpen: Bool { opening != nil }
+
+    /// The sheet opened on `ledger`, the identifiers the ledger held then.
+    mutating func open(ledger: [String]) { opening = Set(ledger) }
+    /// The sheet closed, by Done, Cancel or a switch to another source.
+    mutating func close() { opening = nil }
+
+    func changes(selection: [String], ledger: [String]) -> Changes {
+        let diff = PhotoSelectionDiff(current: selection, known: ledger)
+        let waiting = Set(diff.removed.filter { opening?.contains($0) == true })
+        return Changes(add: diff.added, remove: diff.removed.filter { !waiting.contains($0) }, kept: Set(selection).union(waiting))
     }
 }
 

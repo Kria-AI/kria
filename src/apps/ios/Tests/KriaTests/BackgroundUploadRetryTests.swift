@@ -147,6 +147,74 @@ import UIKit
         XCTAssertFalse(FileManager.default.fileExists(atPath: record.localFilePath))
     }
 
+    // MARK: KRI-1981 Cancel puts the ledger back
+
+    /// What `FootagePickerView.reconcile` does with one change of the picker's selection, against the real ledger. A new
+    /// pick loads slowly here, so an untick or Cancel catches it before anything is sent.
+    private func pickerChanged(to selection: [String], in visit: PhotoPickerVisit, _ server: FlakyServer, _ coordinator: BackgroundUploadCoordinator) async {
+        let changes = visit.changes(selection: selection, ledger: coordinator.preselectedIdentifiers(projectID: server.projectID, role: .clip, attachedMediaIDs: []))
+        coordinator.pruneSelectionFailures(projectID: server.projectID, role: .clip, itemID: nil, chosen: changes.kept)
+        for identifier in changes.add {
+            coordinator.select(.init(assetIdentifier: identifier, projectID: server.projectID, role: .clip, purpose: .analysisProxy,
+                                     itemID: nil, limit: nil, attachedMediaIDs: [])) {
+                try await Task.sleep(for: .seconds(30))
+                throw CancellationError()
+            }
+        }
+        for identifier in changes.remove {
+            _ = await coordinator.deselect(assetIdentifier: identifier, projectID: server.projectID, role: .clip, itemID: nil)
+        }
+    }
+
+    /// Tadic (22:40): Cancel restores the ledger as it was when the sheet opened, not only the count. An earlier clip
+    /// whose upload failed (it waits for Retry) is unticked, another clip is picked, then Cancel. An untick that reached
+    /// the ledger at once would cancel that upload and prune its Retry line, and Cancel could only pick it again as a
+    /// new upload.
+    func testCancelAfterUntickingAnEarlierClipAndPickingAnotherPutsTheLedgerBack() async throws {
+        let (server, launch) = flakyServer()
+        let coordinator = launch()
+        let kept = try await pickVideo(server, in: coordinator)
+        let earlier = try XCTUnwrap(kept, "an earlier clip that waits for Retry")
+        let ledgerAtOpen = coordinator.photoSelections[server.projectID.uuidString]
+        let failuresAtOpen = coordinator.failures
+        XCTAssertEqual(failuresAtOpen.map(\.cause), [.uploadFailed])
+        let opening = coordinator.preselectedIdentifiers(projectID: server.projectID, role: .clip, attachedMediaIDs: [])
+        XCTAssertEqual(opening, ["asset-1"])
+        var visit = PhotoPickerVisit()
+        visit.open(ledger: opening)
+
+        await pickerChanged(to: [], in: visit, server, coordinator)
+        XCTAssertEqual(coordinator.failures, failuresAtOpen, "the unticked clip keeps its Retry line while the sheet is open")
+        await pickerChanged(to: ["asset-new"], in: visit, server, coordinator)
+        // Cancel: the sheet puts its opening selection back, then closes.
+        await pickerChanged(to: opening, in: visit, server, coordinator)
+        visit.close()
+        await pickerChanged(to: opening, in: visit, server, coordinator)
+
+        XCTAssertEqual(coordinator.photoSelections[server.projectID.uuidString], ledgerAtOpen, "the ledger is as it was when the sheet opened")
+        XCTAssertEqual(coordinator.failures, failuresAtOpen, "the earlier clip still offers Retry")
+        XCTAssertEqual(coordinator.records.map(\.id), [earlier.id])
+        XCTAssertEqual(coordinator.records.first?.offersRetry, true)
+    }
+
+    /// The control: Done after the same untick lets the earlier clip go, as an untick always has.
+    func testDoneAfterUntickingAnEarlierClipLetsItGo() async throws {
+        let (server, launch) = flakyServer()
+        let coordinator = launch()
+        let kept = try await pickVideo(server, in: coordinator)
+        _ = try XCTUnwrap(kept)
+        var visit = PhotoPickerVisit()
+        visit.open(ledger: coordinator.preselectedIdentifiers(projectID: server.projectID, role: .clip, attachedMediaIDs: []))
+
+        await pickerChanged(to: [], in: visit, server, coordinator)
+        visit.close()
+        await pickerChanged(to: [], in: visit, server, coordinator)
+
+        XCTAssertNil(ledger(server, coordinator))
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertTrue(coordinator.records.isEmpty)
+    }
+
     /// A camera take, a recording and an editor source are kept by their own screen, which offers its own way back.
     func testACallerThatKeepsItsOwnFileIsStillToldNo() async throws {
         let (server, launch) = flakyServer()
