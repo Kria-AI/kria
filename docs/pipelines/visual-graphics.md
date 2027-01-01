@@ -36,3 +36,4 @@ State: built (server and iPhone); not tried with the real designer yet.
 | G10 | It is folded into the clip as its AI version, or "Use original" removes it | It has its own bar | `testG10*` |
 | G11 | The render fails, or her limit for today is reached | The card says which, and another tap tries again | `test_g11_*` |
 | G12 | The switch is off | The chat model is told nothing new, and its prompt is byte-identical | `test_g12_*` |
+| G13 | The same message reaches two workers at once, and both pay for a design before either asks for a render | One worker claims the design first (`_claim`), under the thread's lock. The other leaves. A claim ends with its design, or after the longest time a worker may run | `test_g13_*` |

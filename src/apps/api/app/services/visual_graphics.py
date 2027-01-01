@@ -122,7 +122,8 @@ def record(ask: dict[str, Any], *, at_s: float, length_s: float) -> dict[str, An
 
 
 def _try(number: int) -> dict[str, Any]:
-    return {"try": number, "step": "first", "sends": 1, "at": datetime.now(UTC).isoformat()}
+    now = datetime.now(UTC).isoformat()
+    return {"try": number, "step": "first", "sends": 1, "at": now, "claimed": None}
 
 
 # ── Making ──────────────────────────────────────────────────────────────────────
@@ -194,18 +195,35 @@ def _mark(
     return written
 
 
+def _old(graphic: dict[str, Any], key: str) -> bool:
+    """Whether a worker that began, or a message that was sent, at ``key`` can no longer be busy."""
+    at = graphic.get(key)
+    return at is None or datetime.now(UTC) - datetime.fromisoformat(at) >= _LOST_AFTER
+
+
+def _claim(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask: dict[str, Any]
+) -> dict[str, Any] | None:
+    """One worker for one design, before anything is paid for (row G13). None for every other
+    delivery, until a worker that began has run out of time. It waits on the thread's lock, and
+    `_mark` writes only over the state that was read."""
+    if not _old(ask["graphic"], "claimed"):
+        return None
+    return _mark(db, owner_id, item_id, ask, claimed=datetime.now(UTC).isoformat())
+
+
 def _nudge(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask: dict[str, Any]) -> None:
     """Sends what was lost, and a graphic that Kria looked at and turned down, once more."""
     told = ask["graphic"]
     again = bool(_renders(db, owner_id, item_id, ask)) and told["step"] == "first"
-    now = datetime.now(UTC)
-    if not again and now - datetime.fromisoformat(told["at"]) < _LOST_AFTER:
+    if not again and not (_old(told, "at") and _old(told, "claimed")):
         return
     if not again and told["sends"] >= _SENDS:
         _mark(db, owner_id, item_id, ask, failed="graphic_failed")
         return
     step = {"step": "again", "sends": 1} if again else {"sends": told["sends"] + 1}
-    written = _mark(db, owner_id, item_id, ask, **step, at=now.isoformat())
+    step |= {"at": datetime.now(UTC).isoformat(), "claimed": None}
+    written = _mark(db, owner_id, item_id, ask, **step)
     if written is not None:
         enqueue(owner_id, item_id, written)
 
@@ -221,7 +239,7 @@ def again(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask: dict[str, A
 
 def make(owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID, number: int) -> str:
     """The worker's part: the design and its render. A message that comes twice finds the render
-    of the first (row G5)."""
+    of the first (row G5), or its claim while that one is being designed (row G13)."""
     from app.kria import scene_backend  # noqa: PLC0415
 
     backend = scene_backend.backend()
@@ -235,8 +253,11 @@ def make(owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID, number: int
             return "old"
         if not _state(ask, _renders(db, owner_id, item_id, ask))[1]:
             return "nothing_to_do"
+        if (ask := _claim(db, owner_id, item_id, ask)) is None:
+            return "being_made"
         code = None
         try:
+            edit = visual_asks._open(db, owner_id, item_id, lock=False)
             start, length = _window(edit, visual_asks._opened(db, edit).projected, ask)
             looks = _looks(db, edit, start, length)
         except AskRefused as exc:

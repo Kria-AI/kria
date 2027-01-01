@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -230,6 +232,86 @@ def test_g5_a_lost_message_is_sent_again_and_gives_up_after_three(world, rig):
     stored(world, ask_id, at=long_ago)
     shown = ok(call(world, ask_id))
     assert (shown["state"], shown["code"], rig.sent) == ("failed", "graphic_failed", [])
+
+
+def _deliveries(message: list[Any]) -> list[str]:
+    """The same message on two workers at once: both read the ask before either goes on."""
+    both, read = threading.Barrier(2, timeout=30), visual_graphics._state
+
+    def state(ask: Any, renders: Any) -> Any:
+        found = read(ask, renders)
+        both.wait()
+        return found
+
+    with pytest.MonkeyPatch.context() as patch, ThreadPoolExecutor(2) as pool:
+        patch.setattr(visual_graphics, "_state", state)
+        runs = [pool.submit(scene_render.make_visual_graphic.run, *message) for _ in range(2)]
+        return sorted(run.result(60) for run in runs)
+
+
+def test_g13_two_workers_with_one_message_pay_for_one_design(world, rig):
+    [ask_id] = asked(world, rig, SUN)
+    [message] = rig.sent
+    rig.sent.clear()
+    assert _deliveries(message) == ["being_made", "making"]
+    assert len(world.edit.replay.designer_payloads) == 1
+    assert len(scenes.operations(world.edit)) == 1
+    render(world)
+    assert ok(call(world, ask_id))["state"] == "placed"
+
+
+def test_g13_a_message_that_comes_while_the_model_draws_pays_nothing(world, rig):
+    asked(world, rig, SUN)
+    [message] = rig.sent
+    late = []
+    world.edit.replay.on_design = lambda _payload: late.append(
+        scene_render.make_visual_graphic.run(*message)
+    )
+    assert work(rig) == ["making"]
+    assert late == ["being_made"]
+    assert len(world.edit.replay.designer_payloads) == len(scenes.operations(world.edit)) == 1
+
+
+def test_g13_the_design_made_again_is_paid_for_once_too(world, rig):
+    world.edit.replay.remakes[SUN["prompt"]] = answer("Another sunrise")
+    [ask_id] = asked(world, rig, SUN)
+    work(rig)
+    render(world, ink_renderer("blank", "ok"))
+    ok(call(world, ask_id))
+    [message] = rig.sent
+    assert _deliveries(message) == ["being_made", "making"]
+    assert len(world.edit.replay.designer_payloads) == 2  # the first and the one made again
+    assert len(scenes.operations(world.edit)) == 2
+
+
+def test_g13_a_worker_that_died_while_drawing_is_followed_by_one_other(world, rig):
+    class Died(BaseException):
+        """What no code of the worker can catch."""
+
+    def dies(_payload: Any) -> None:
+        raise Died
+
+    [ask_id] = asked(world, rig, SUN)
+    [message] = rig.sent
+    world.edit.replay.on_design = dies
+    with pytest.raises(Died):
+        work(rig)
+    world.edit.replay.on_design = None
+    # The broker brings the message back at once: the first may still be drawing.
+    assert scene_render.make_visual_graphic.run(*message) == "being_made"
+    long_ago = (datetime.now(UTC) - timedelta(minutes=7)).isoformat()
+    # The message was sent long ago, but its worker began only now: it is not lost yet.
+    stored(world, ask_id, at=long_ago)
+    assert ok(call(world, ask_id))["state"] == "making" and rig.sent == []
+    stored(world, ask_id, claimed=long_ago)
+    ok(call(world, ask_id)), ok(call(world, ask_id))
+    [again] = rig.sent
+    rig.sent.clear()
+    assert _deliveries(again) == ["being_made", "making"]
+    render(world)
+    assert ok(call(world, ask_id))["state"] == "placed"
+    assert len(world.edit.replay.designer_payloads) == 2
+    assert len(scenes.operations(world.edit)) == 1
 
 
 def test_g6_she_takes_it_out_and_it_stays_out(world, rig):
