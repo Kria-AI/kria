@@ -5503,8 +5503,8 @@
   ],
   [
    "app/services/visual_asks.py",
-   "Kria can't change this clip. Tilted clips and cards don't work with this yet.",
-   "Kria bu klibi değiştiremiyor. Eğilmiş klipler ve kartlarla bu henüz çalışmıyor."
+   "Kria can't change this clip. Tilted clips, cards, split screen and a replaced background don't work with this yet.",
+   "Kria bu klibi değiştiremiyor. Eğilmiş, bölünmüş ekranda ya da kart olan ve arka planı değişmiş kliplerle bu henüz çalışmıyor."
   ],
   [
    "app/services/visual_asks.py",
