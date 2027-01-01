@@ -1221,13 +1221,18 @@ def text_style_defaults() -> dict:
     }
 
 
+# WCAG's floor for large text, which every on-screen text is.
+_LARGE_TEXT_CONTRAST = 3.0
+
+
 def _settle_shared_fill(open_fills: list, rules: dict) -> None:
     """One white or black for every row of ``open_fills`` ((row, `fill_contrasts`) pairs).
 
-    The fill that leaves fewest rows under `caption_legibility.MIN_CONTRAST` wins, white on a
-    tie. While any row still reads under it, every row gains the soft shadow, so the set looks
-    alike (KRI-1958: a lyric caption never changes half way). Rows with no sample follow the
-    set. A shadow the creator decided about (rule or row) is left as it is.
+    The fill that leaves fewest rows under `caption_legibility.MIN_CONTRAST` wins; on a tie, the
+    one that leaves fewest under the large-text floor, then white. While any row still reads
+    under the first, every row gains the soft shadow, so the set looks alike (KRI-1958: a lyric
+    caption never changes half way). Rows with no sample follow the set. A shadow the creator
+    decided about (rule or row) is left as it is.
     """
     from app.config import settings
     from app.pipeline.caption_legibility import MIN_CONTRAST
@@ -1241,7 +1246,12 @@ def _settle_shared_fill(open_fills: list, rules: dict) -> None:
     voters = [contrasts for _row, contrasts in open_fills if contrasts]
     if not voters:
         return
-    fill = min(SHARED_FILLS, key=lambda color: sum(c[color] < MIN_CONTRAST for c in voters))
+    fill = min(
+        SHARED_FILLS,
+        key=lambda color: [
+            sum(c[color] < floor for c in voters) for floor in (MIN_CONTRAST, _LARGE_TEXT_CONTRAST)
+        ],
+    )
     shadow = settings.title_legibility_enabled and any(c[fill] < MIN_CONTRAST for c in voters)
     for row, _contrasts in open_fills:
         row["color"] = fill

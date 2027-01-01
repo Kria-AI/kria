@@ -446,6 +446,16 @@ def test_a_tie_is_white_and_a_row_with_no_sample_follows_the_set():
     assert not any(map(_shadowed, unsampled))
 
 
+def test_a_tie_between_two_weak_fills_goes_to_the_one_that_still_reads():
+    # Neither fill reaches 4.5:1 over this hold, but black keeps about 4:1 and white about 1:1.
+    rows = resolve_phone_text_style(
+        [_text("guided-title", "Harbour", 0)],
+        background_frames=[*_windows(107), *_windows(_BRIGHT)],
+    )
+    assert rows[0]["color"] == "#000000"
+    assert _shadowed(rows[0]) and rows[0]["shadow_color"] == "#FFFFFF"
+
+
 def test_a_readable_set_gets_no_shadow():
     rows = resolve_phone_text_style(
         _montage_texts(), background_frames=_windows(_DARK, _DARK, _DARK, _DARK)
