@@ -264,22 +264,15 @@ log = structlog.get_logger()
 # LOOKS), printed only where the snapshot offers the `visual_look` family, so every other prompt is
 # byte-identical.
 # v162 combines the glossary skill and main's whole-video look.
-# v163 appends the format craft cut_pacing and transition blocks (enforce only).
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v163"
+# v162 on main (KRI-1995): a chat edit holds up to 48 operations (was 16): MAX OPS and the font
+# rule's bound.
+# v163 combines the glossary skill and main's 48 operations.
+# v164 appends the format craft cut_pacing and transition blocks (enforce only).
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v164"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
-# A single creator request may legitimately rename and restyle many distinct
-# text bars. Keep it bounded, but large enough for a full player roster.
-_MAX_OPS = 48
-
-
-def _operation_limit(snapshot: dict) -> int:
-    # Legacy browser proposals have their own client contract. Server-v2 drafts
-    # must advertise and parse the same bound as the registry and compiler.
-    return MAX_EDITOR_OPS if snapshot.get("editor_ops_version") == 2 else _MAX_OPS
-
-
+_MAX_OPS = MAX_EDITOR_OPS
 _MAX_UTTERANCE_CHARS = 12_000
 _GUIDED_TIMELINE_MAX_SLOTS = EDITOR_MAX_TIMELINE_SLOTS
 # Renderer-side guard only — the producer (snapshot.ts COPILOT_BEAT_MARKS_MAX)
@@ -5021,7 +5014,7 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             prior_turns=_format_prior_turns(input.prior_turns),
             original_request_block=_original_request_block(input.original_request),
             snapshot=_format_snapshot(input.variant_snapshot),
-            max_ops=_operation_limit(input.variant_snapshot),
+            max_ops=_MAX_OPS,
         )
 
     def parse(self, raw_text: str, input: EditCopilotInput) -> EditCopilotOutput:  # noqa: A002
@@ -5141,7 +5134,7 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
 
         ops: list[dict] = []
         kept_ops = list(repair.kept_ops) if repair is not None else []
-        max_ops = _operation_limit(input.variant_snapshot) - sum(
+        max_ops = _MAX_OPS - sum(
             str(op.get("op")) not in (_BULK_OPS | {"replace_caption_text"}) for op in kept_ops
         )
         ordinary_op_count = 0

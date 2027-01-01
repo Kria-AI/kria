@@ -79,5 +79,5 @@
     "case": "relative ask after a tilt: rotation_delta_deg adds to the card's own angle, never rotation_deg",
     "lane": "overlay_tilt"
   },
-  "prompt_sha": "57905e4705473024"
+  "prompt_sha": "3b0a597f57d7de03"
 }

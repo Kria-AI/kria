@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-01-v163",
+  "prompt_version": "2027-01-01-v164",
   "input": {
     "utterance": "Bu videoda kaç klip var?",
     "prior_turns": [],
@@ -93,5 +93,5 @@
     },
     "recorded": "live run 1 of 3 on 2027-01-01, gemini-3.1-pro-preview; whitespace compacted"
   },
-  "prompt_sha": "6999cfd774f62d0a"
+  "prompt_sha": "9e440f73bf923429"
 }
