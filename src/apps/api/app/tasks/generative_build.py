@@ -9001,6 +9001,8 @@ def _run_phone_unified_montage_job(
                 # KRI-881: sourced wording the creator approved, replayed without a new search.
                 prepared_research=_approved_research(snapshot),
                 drops=text_drops,
+                # The parts research writes over: the order's, else the footage's
+                # (STORY_PART_RESEARCH_ENABLED or CREATOR_WORDS_TEXT_ENABLED).
                 story_parts=getattr(candidate, "text_parts", ()),
             )
         except CreationTextClarification as asked:

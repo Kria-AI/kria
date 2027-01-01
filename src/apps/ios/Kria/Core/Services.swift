@@ -165,7 +165,7 @@ extension ReviewPlanTransport {
     func decideReviewApproval(threadID: UUID, approvalID: UUID, expectedThreadRevision: Int, expectedDraftRevision: Int, fingerprint: String, expectedOwner: String) async throws { throw APIError.unsupported }
 }
 
-protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, SavedMomentClient, IllustratedIntroClient, CutEffectClient, GeneratedMediaConsentClient, Sendable {
+protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, SavedMomentClient, IllustratedIntroClient, CutEffectClient, VisualAskClient, VisualIdeasClient, VisualPreviewClient, GeneratedMediaConsentClient, Sendable {
     func editorialTaste() async throws -> EditorialTasteProfile
     func saveEditorialTaste(_ body: EditorialTasteWrite) async throws -> EditorialTasteProfile
     func forgetEditorialTaste(revision: Int, eventID: String) async throws -> EditorialTasteProfile
@@ -252,6 +252,7 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func generatedMedia(itemID: String, operationID: String) async throws -> GeneratedMediaOperation
     func retryGeneratedMediaStorage(itemID: String, operationID: String) async throws -> GeneratedMediaOperation
     func acceptGeneratedMedia(itemID: String, operationID: String, body: GeneratedMediaAcceptance) async throws -> GeneratedMediaOperation
+    func recapEvent(_ query: RecapEventQuery) async throws -> RecapEventMatch
     func creationCapabilities() async throws -> CreationCapabilities
     /// KRI-640: the last capabilities read for this session if it is at most `maxAge` seconds old, else nil. Never touches the network.
     func recentCreationCapabilities(maxAge: TimeInterval) async -> CreationCapabilities?
@@ -569,7 +570,7 @@ extension KriaAPIClient {
 
     func submitTurn(threadID: UUID, request: SubmitTurnRequest) async throws -> TurnAccepted {
         // A conformer that only knows the field-by-field overloads would drop the order and report success.
-        guard request.clipOrderOps == nil, request.researchSelection == nil else { throw APIError.unsupported }
+        guard request.clipOrderOps == nil, request.researchSelection == nil, request.recap == nil else { throw APIError.unsupported }
         return try await submitTurn(threadID: threadID, message: request.message, expectedRevision: request.expectedThreadRevision, clientEventID: request.clientEventID, editorState: request.editorState, clipSelection: request.clipSelection, songOrder: request.songOrder, choiceSelection: request.choiceSelection, songRange: request.songRange, suggestion: request.suggestion, protectedRegion: request.protectedRegion, momentOrder: request.momentOrder)
     }
     func submitTurn(threadID: UUID, message: String, expectedRevision: Int, clientEventID: String) async throws -> TurnAccepted {
@@ -616,6 +617,7 @@ extension KriaAPIClient {
         try await submitTurn(threadID: threadID, message: message, expectedRevision: expectedRevision, clientEventID: clientEventID, editorState: editorState, clipSelection: clipSelection, songOrder: songOrder, choiceSelection: choiceSelection, songRange: songRange, suggestion: suggestion, protectedRegion: protectedRegion)
     }
 
+    func recapEvent(_ query: RecapEventQuery) async throws -> RecapEventMatch { throw APIError.unsupported }
     func creationCapabilities() async throws -> CreationCapabilities { throw APIError.unsupported }
     func recentCreationCapabilities(maxAge: TimeInterval) async -> CreationCapabilities? { nil }
     func lastKnownCreationCapabilities() async -> CreationCapabilities? { nil }
@@ -1596,9 +1598,10 @@ enum KriaClientProtocolContract {
     /// `sceneClips` (KRI-1741): this editor plays a generated scene as a clip of a Montage and locks it, and the chat can ask
     /// for one. The server offers it only to a build at `scene_clips_min_client_protocol`.
     /// `effectGroups` (KRI-1817): this editor keeps the generated moments it reads and sends them back with every Save.
+    /// `clipEdits`: the chat's card for a picture change she asked for, and the notice that says a piece of her clip is sent.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
                                      "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces",
-                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups", "punchlineClips", "captionSentenceSize"]
+                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups", "punchlineClips", "captionSentenceSize", "clipEdits"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -1905,6 +1908,10 @@ struct KriaAPI: KriaAPIClient {
     }
     func acceptGeneratedMedia(itemID: String, operationID: String, body: GeneratedMediaAcceptance) async throws -> GeneratedMediaOperation {
         try await request(path: "plan-items/\(itemID)/generated-media/\(operationID)/accept", method: "POST", bodyData: JSONEncoder().encode(body), decode: GeneratedMediaOperation.self)
+    }
+    func recapEvent(_ query: RecapEventQuery) async throws -> RecapEventMatch {
+        try await request(path: "creation-threads/recap-events", method: "POST",
+                          bodyData: JSONEncoder().encode(query), decode: RecapEventMatch.self, timeoutInterval: 16)
     }
     func creationCapabilities() async throws -> CreationCapabilities {
         try await capabilitiesCache.fetch(owner: capabilitiesOwner, storageOwner: capabilitiesStorageOwner, currentStorageOwner: { capabilitiesStorageOwner }) {
@@ -2928,10 +2935,11 @@ struct SubmitTurnRequest: Encodable, Sendable {
     /// KRI-1591: the creator's whole clip order from the order card. A turn that carries it makes no model call.
     var clipOrderOps: ClipOrderOps? = nil
     /// CA-6: the sourced facts the creator kept on a research draft. A turn that carries it makes no model call.
+    var recap: RecapChatContext? = nil
     var researchSelection: ResearchSelectionAnswer? = nil
     var frozenBody: Data? = nil
     var outcomeContext: RequestOutcomeContext? = nil
-    enum CodingKeys: String, CodingKey { case message; case clientEventID = "client_event_id"; case expectedThreadRevision = "expected_thread_revision"; case editorState = "editor_state"; case clipSelection = "clip_selection"; case songOrder = "song_order"; case choiceSelection = "choice_selection"; case songRange = "song_range"; case suggestion; case protectedRegion = "protected_region"; case momentOrder = "moment_order"; case clipOrderOps = "clip_order_ops"; case researchSelection = "research_selection"; case outcomeContext = "outcome_context" }
+    enum CodingKeys: String, CodingKey { case message; case clientEventID = "client_event_id"; case expectedThreadRevision = "expected_thread_revision"; case editorState = "editor_state"; case clipSelection = "clip_selection"; case songOrder = "song_order"; case choiceSelection = "choice_selection"; case songRange = "song_range"; case suggestion; case protectedRegion = "protected_region"; case momentOrder = "moment_order"; case clipOrderOps = "clip_order_ops"; case recap; case researchSelection = "research_selection"; case outcomeContext = "outcome_context" }
     func encode(to encoder: Encoder) throws {
         if let frozenBody {
             try JSONDecoder().decode(JSONValue.self, from: frozenBody).encode(to: encoder)
@@ -2949,6 +2957,7 @@ struct SubmitTurnRequest: Encodable, Sendable {
         try c.encodeIfPresent(protectedRegion, forKey: .protectedRegion)
         try c.encodeIfPresent(momentOrder, forKey: .momentOrder)
         try c.encodeIfPresent(clipOrderOps, forKey: .clipOrderOps)
+        try c.encodeIfPresent(recap, forKey: .recap)
         try c.encodeIfPresent(researchSelection, forKey: .researchSelection)
         try c.encodeIfPresent(outcomeContext, forKey: .outcomeContext)
     }

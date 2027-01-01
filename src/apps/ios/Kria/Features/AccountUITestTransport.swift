@@ -41,7 +41,7 @@ private final class AccountUITestURLProtocol: URLProtocol, @unchecked Sendable {
         }
         switch path {
         case "/me/generated-media-consent":
-            deliver(GeneratedMediaConsentFixture.shared.reply(request, mode: mode))
+            deliver(GeneratedMediaConsentFixture.shared.reply(request))
             return
         case "/me/account/delete-request":
             result = mode == "unavailable" ? (503, "{}") : (202, "{\"requested\":true}")
@@ -74,32 +74,14 @@ final class GeneratedMediaConsentFixture: @unchecked Sendable {
     static let shared = GeneratedMediaConsentFixture()
     private let lock = NSLock()
     private var accepted = false
-    private var saveFailures = 0
-    private(set) var posts = 0
-    private(set) var reads = 0
 
-    func reply(_ request: URLRequest, mode: String) -> (Int, String) {
+    func reply(_ request: URLRequest) -> (Int, String) {
         lock.lock(); defer { lock.unlock() }
-        let version = mode == "consent-unknown-version" ? "2099-01-01" : "2026-12-16"
-        func body(_ accepted: Bool) -> String {
-            accepted ? "{\"accepted\":true,\"version\":\"\(version)\",\"accepted_version\":\"\(version)\",\"accepted_at\":\"2026-12-16T10:00:00Z\"}"
-                     : "{\"accepted\":false,\"version\":\"\(version)\",\"accepted_version\":null,\"accepted_at\":null}"
-        }
-        if request.httpMethod == "POST" {
-            posts += 1
-            if mode == "consent-conflict" {
-                return (409, "{\"detail\":{\"code\":\"generated_media_consent_version_mismatch\",\"message\":\"Stale version\"}}")
-            }
-            if mode == "consent-save-fails", saveFailures == 0 { saveFailures += 1; return (503, "{}") }
-            accepted = true
-            return (200, body(true))
-        }
-        reads += 1
-        if mode == "consent-offline" { return (503, "{}") }
-        return (200, body(accepted || mode == "consent-accepted"))
+        if request.httpMethod == "POST" { accepted = true }
+        let version = GeneratedMediaConsentCopy.version
+        return (200, accepted ? "{\"accepted\":true,\"version\":\"\(version)\",\"accepted_version\":\"\(version)\",\"accepted_at\":\"2026-12-16T10:00:00Z\"}"
+                              : "{\"accepted\":false,\"version\":\"\(version)\",\"accepted_version\":null,\"accepted_at\":null}")
     }
-
-    var counts: String { lock.withLock { "reads \(reads) posts \(posts)" } }
 }
 
 final class AccountTextPreferenceFixture: @unchecked Sendable {

@@ -367,6 +367,7 @@ struct FootagePickerView: View {
             limit: mixed ? max(1, remaining) : selectionCapacity.pickerSelectionLimit,
             filter: useVisualTypes ? visualPickerFilter : .videos,
             kinds: useVisualTypes ? visualGalleryKinds : .videos,
+            albumBudget: montagePhotoRemaining.map { MontageFootageBudget(videos: selectionCapacity.remaining, photos: $0) },
             libraryBacked: libraryAuthorized,
             heading: heading,
             offersSaved: libraryEnabled,
@@ -522,9 +523,21 @@ struct FootagePickerView: View {
         let wanted = ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-photo-videos")
             ? (ProcessInfo.processInfo.environment["KRIA_SEED_PHOTO_VIDEO_COUNT"].flatMap(Int.init) ?? 6) : 1
         let existing = PHAsset.fetchAssets(with: .video, options: nil).count
-        guard existing < wanted, let url = KriaBranding.outroURL() else { return }
+        if existing < wanted, let url = KriaBranding.outroURL() {
+            try? await PHPhotoLibrary.shared().performChanges {
+                for _ in existing..<wanted { _ = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url) }
+            }
+        }
+        guard let title = ProcessInfo.processInfo.environment["KRIA_SEED_ALBUM"] else { return }
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.fetchLimit = wanted
+        let videos = PHAsset.fetchAssets(with: .video, options: options)
+        let albums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
+        guard !(0..<albums.count).contains(where: { albums.object(at: $0).localizedTitle == title }) else { return }
         try? await PHPhotoLibrary.shared().performChanges {
-            for _ in existing..<wanted { _ = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url) }
+            let album = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
+            album.addAssets(videos)
         }
     }
 
@@ -782,6 +795,7 @@ private struct FootagePhotosPicker: ViewModifier {
     let limit: Int
     let filter: PHPickerFilter
     let kinds: LibraryMediaKinds
+    let albumBudget: MontageFootageBudget?
     let libraryBacked: Bool
     let heading: String
     let offersSaved: Bool
@@ -811,7 +825,7 @@ private struct FootagePhotosPicker: ViewModifier {
 
     func body(content: Content) -> some View {
         if libraryBacked {
-            content.sheet(isPresented: $isPresented, onDismiss: {
+            content.fullScreenCover(isPresented: $isPresented, onDismiss: {
                 // After the dismissal, not with it: the host closing its own sheet while this one is
                 // still on screen would tear both down mid-animation.
                 var endedEmpty = emptyCloseCancels && !didChooseNewFootage
@@ -827,7 +841,7 @@ private struct FootagePhotosPicker: ViewModifier {
                 else if endedEmpty { onCancelled?() }
             }) {
                 LibraryPhotosPickerSheet(
-                    heading: heading, offersSaved: offersSaved, selection: $selection, limit: limit, filter: filter, kinds: kinds,
+                    heading: heading, offersSaved: offersSaved, selection: $selection, limit: limit, filter: filter, kinds: kinds, albumBudget: albumBudget,
                     onRecord: onRecord.map { record in { afterDismiss = record; isPresented = false } },
                     onSwitch: onSwitch.map { switchTo in { kind in afterDismiss = { switchTo(kind) }; isPresented = false } },
                     cancel: { cancelled = true; isPresented = false }
@@ -853,6 +867,41 @@ private struct FootagePhotosPicker: ViewModifier {
     }
 }
 
+private struct UploadPhotosPicker: UIViewControllerRepresentable {
+    @Binding var selection: [PhotosPickerItem]
+    let limit: Int
+    let filter: PHPickerFilter
+    let initialIDs: [String]
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration(photoLibrary: .shared())
+        config.filter = filter
+        config.selectionLimit = limit
+        config.selection = .continuousAndOrdered
+        config.disabledCapabilities = [.selectionActions]
+        if limit > 1 { config.preselectedAssetIdentifiers = initialIDs }
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let selection: Binding<[PhotosPickerItem]>
+
+        init(selection: Binding<[PhotosPickerItem]>) { self.selection = selection }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            selection.wrappedValue = results.compactMap { result in
+                result.assetIdentifier.map { PhotosPickerItem(itemIdentifier: $0) }
+            }
+        }
+    }
+}
+
 struct LibraryPhotosPickerSheet: View {
     /// Only `.authorized`. `.limited` is deliberately excluded: a library-backed picker under limited
     /// access doesn't reliably show the whole library, and silently hiding footage is worse than
@@ -865,30 +914,36 @@ struct LibraryPhotosPickerSheet: View {
     }
 
     let heading: String
+    var confirmationTitle: String? = nil
+    var confirmationDetail: String? = nil
     let offersSaved: Bool
     @Binding var selection: [PhotosPickerItem]
     let limit: Int
     let filter: PHPickerFilter
     let kinds: LibraryMediaKinds
+    var albumBudget: MontageFootageBudget? = nil
     let onRecord: (() -> Void)?
     let onSwitch: ((FootageSourceKind) -> Void)?
     /// Puts back what was ticked when the sheet opened, then closes without moving the host on.
     let cancel: () -> Void
     let close: (_ filled: Bool) -> Void
-    /// Only for UI tests: the system's inline picker stands in for the Kria gallery.
-    @State private var usesApplePicker = ProcessInfo.processInfo.arguments.contains("-ui-testing-apple-photo-picker")
-    @State private var segment = GallerySegment.photos
+    @State private var albums: [PHAssetCollection] = []
+    @State private var albumMessage: String?
+    // PhotosUI reads preselected identifiers only when the controller is created.
+    private struct AlbumSelection: Identifiable {
+        let id = UUID()
+        let identifiers: [String]
+    }
+
+    @State private var albumSelection: AlbumSelection?
     /// What was ticked when the sheet opened: the baseline Cancel returns to and the primary counts against.
     @State private var opening: [PhotosPickerItem]?
     @Environment(\.dynamicTypeSize) private var typeSize
-
-    private enum GallerySegment: Hashable { case photos, saved }
 
     private var count: Int { selection.compactMap(\.itemIdentifier).count }
     private var openingIDs: Set<String> { Set((opening ?? selection).compactMap(\.itemIdentifier)) }
     private var addedCount: Int { selection.compactMap(\.itemIdentifier).filter { !openingIDs.contains($0) }.count }
     private var removedAny: Bool { openingIDs.contains { id in !selection.contains { $0.itemIdentifier == id } } }
-    private var noun: String { kinds == .videos ? "clip" : "item" }
 
     private var cancelButton: some View {
         Button("Cancel") {
@@ -907,49 +962,127 @@ struct LibraryPhotosPickerSheet: View {
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 4) { cancelButton; title.padding(.horizontal, 12) }
         } else {
-            ZStack {
-                title
-                HStack { cancelButton; Spacer() }
+            // Long translations can collide with Cancel even at standard text sizes.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    cancelButton
+                    Spacer(minLength: 0)
+                    title
+                    Spacer(minLength: 0)
+                    cancelButton.hidden().accessibilityHidden(true)
+                }
+                HStack(spacing: 8) {
+                    cancelButton.fixedSize()
+                    title.fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
             }
         }
     }
 
+    private func selectAlbum(_ album: PHAssetCollection) {
+        let options = PHFetchOptions()
+        options.predicate = NSCompoundPredicate(orPredicateWithSubpredicates: kinds.mediaTypes.map {
+            NSPredicate(format: "mediaType == %d", $0.rawValue)
+        })
+        let assets = PHAsset.fetchAssets(in: album, options: options)
+        guard assets.count > 0 else {
+            albumMessage = String(localized: "No matching items in this album")
+            return
+        }
+        var ids = Set(selection.compactMap(\.itemIdentifier))
+        var items = selection
+        for index in 0..<assets.count {
+            let id = assets.object(at: index).localIdentifier
+            guard ids.insert(id).inserted else { continue }
+            guard items.count < limit else {
+                albumMessage = String(localized: "This album won’t fit. Choose up to \(limit) items in total.")
+                return
+            }
+            items.append(PhotosPickerItem(itemIdentifier: id))
+        }
+        if let albumBudget {
+            var budget = albumBudget
+            let picked = PHAsset.fetchAssets(withLocalIdentifiers: Array(ids), options: nil)
+            for index in 0..<picked.count {
+                guard budget.accept(picked.object(at: index).mediaType == .video ? .clip : .visual) else {
+                    albumMessage = String(localized: "Choose up to \(albumBudget.photos) photos and \(albumBudget.videos) videos.")
+                    return
+                }
+            }
+        }
+        albumMessage = nil
+        albumSelection = AlbumSelection(identifiers: items.compactMap(\.itemIdentifier))
+        selection = items
+    }
+
+    private var albumMenu: some View {
+        Menu {
+            ForEach(albums, id: \.localIdentifier) { album in
+                Button(album.localizedTitle ?? String(localized: "Untitled album")) { selectAlbum(album) }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text("Select album").kriaType(.button)
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+            }
+            .frame(minHeight: 44)
+        }
+        .foregroundStyle(KriaColor.ink)
+        .accessibilityIdentifier("gallery-albums")
+    }
+
+    private func uploadBar(_ switchTo: @escaping (FootageSourceKind) -> Void) -> some View {
+        HStack {
+            cancelButton
+            Spacer(minLength: 4)
+            if albums.isEmpty { title } else { albumMenu }
+            Spacer(minLength: 4)
+            Menu {
+                if let onRecord { Button("Record", systemImage: "video", action: onRecord) }
+                Button("Files", systemImage: "folder") { switchTo(.files) }
+                if offersSaved { Button("Saved uploads", systemImage: "tray") { switchTo(.savedUploads) } }
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.title2).frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel("More")
+            .foregroundStyle(KriaColor.ink)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 52)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 12).frame(minHeight: 56)
-            // The system's inline picker (UI tests only) pulls the sheet under the status bar, where Cancel can't be tapped.
-            .padding(.top, usesApplePicker ? 50 : 0)
-            if onSwitch != nil {
-                HStack(spacing: 8) {
-                    if offersSaved {
-                        KriaSegmentedControl(options: [(String(localized: "Photos"), GallerySegment.photos), (String(localized: "Saved uploads"), .saved)], selection: Binding(
-                            get: { segment },
-                            set: { next in
-                                segment = next
-                                if next == .saved { onSwitch?(.savedUploads) }
-                            }), fillsWidth: true)
-                            .accessibilityIdentifier("gallery-segments")
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                    Button { onSwitch?(.files) } label: { Label("Files", systemImage: "folder") }
-                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium)).accessibilityIdentifier("gallery-files")
-                }
-                .padding(.horizontal, 16).padding(.bottom, 8)
+            if let onSwitch {
+                uploadBar(onSwitch)
+            } else {
+                header.padding(.horizontal, 12).frame(minHeight: 56)
+            }
+            if let albumMessage {
+                Text(albumMessage).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    .accessibilityIdentifier("gallery-limit")
             }
             Group {
-                if usesApplePicker {
-                    PhotosPicker(selection: $selection, maxSelectionCount: limit, selectionBehavior: .continuousAndOrdered,
-                                 matching: filter, photoLibrary: .shared()) { EmptyView() }
-                        .photosPickerStyle(.inline)
+                if onSwitch != nil {
+                    UploadPhotosPicker(selection: $selection, limit: limit, filter: filter,
+                                       initialIDs: albumSelection?.identifiers ?? selection.compactMap(\.itemIdentifier))
+                        .id(albumSelection?.id)
                 } else {
                     LibraryGalleryGrid(selection: $selection, limit: limit, kinds: kinds, onRecord: onRecord)
                 }
             }
-            VStack(spacing: 8) {
-                Text("\(count) of \(limit) selected").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                    .accessibilityIdentifier("gallery-count")
+            let layout = onSwitch == nil || typeSize.isAccessibilitySize || confirmationDetail != nil
+                ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                if let confirmationDetail {
+                    Text(confirmationDetail).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("\(count) of \(limit) selected").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                        .accessibilityIdentifier("gallery-count")
+                        .layoutPriority(1)
+                }
                 // Counts only what this visit added: clips that were already attached when it opened are not "added".
                 let changed = addedCount > 0 || removedAny
                 let primaryTitle: String = {
@@ -957,7 +1090,7 @@ struct LibraryPhotosPickerSheet: View {
                     if removedAny { return String(localized: "Done") }
                     return kinds == .videos ? String(localized: "Choose clips") : String(localized: "Choose items")
                 }()
-                Button(primaryTitle) { close(addedCount > 0 && count >= limit) }
+                Button(confirmationTitle ?? primaryTitle) { close(addedCount > 0 && count >= limit) }
                     .buttonStyle(KriaButtonStyle(role: changed ? .primary : .secondary, fullWidth: true))
                     .disabled(!changed).accessibilityIdentifier("photos-picker-done")
             }
@@ -965,6 +1098,12 @@ struct LibraryPhotosPickerSheet: View {
         }
         .background(KriaColor.paper)
         .onAppear { if opening == nil { opening = selection } }
+        .onChange(of: selection) { albumMessage = nil }
+        .task {
+            guard onSwitch != nil, limit > 1 else { return }
+            let result = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+            albums = (0..<result.count).map { result.object(at: $0) }
+        }
     }
 }
 

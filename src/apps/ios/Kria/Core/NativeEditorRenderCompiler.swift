@@ -414,6 +414,14 @@ enum CaptionGuides {
                 video[video.count - 1].transform.positionX = transform.positionX
                 video[video.count - 1].transform.positionY = transform.positionY
             }
+            // Turning off the strip leaves a single centered photo between
+            // the year halves. Keep the underlying crop and editor scale intact.
+            if authoredSlot?.raw["recap_role"] == .string("opening"),
+               let sectionID = authoredSlot?.splitSectionID,
+               let section = document.splitScreenSections.first(where:{ $0.id == sectionID }),
+               section.presentation == nil {
+                video[video.count-1].transform.scale *= 340.0/1080
+            }
             video[video.count - 1].audioFadeIn = authoredSlot?.raw["audio_fade_in"]?.numberValue
             video[video.count - 1].audioFadeOut = authoredSlot?.raw["audio_fade_out"]?.numberValue
             // KRI-1136: the creator's tilt turns the clip about the canvas centre AFTER the letterbox scale, so a
@@ -875,7 +883,7 @@ enum CaptionGuides {
                 legacyEffect: [.typewriter, .streamIn, .smoothType, .inkReveal].contains(PortableTextLayer.Effect(rawValue: legacy) ?? .none) ? PortableTextLayer.Effect(rawValue: legacy)! : .none,
                 motion: explicitPhases ? nil : try Self.normalizedMotion(effect: legacy, raw: raw["motion"]))
             layout.behindSubject = behindSubject
-            let scrim = try textScrim(raw["scrim"], canvas: canvas)
+            let scrim = try textScrim(raw["scrim"], canvas: canvas, anchor: element.anchor.y)
             let hybridCaption = (raw["shadow_style"]?.stringValue ?? "").hasPrefix("caption_hybrid_f_")
             let srgbBlend: Bool? = scrim != nil || raw["shadow_blur"]?.numberValue != nil || hybridCaption || raw["srgb_blend"] == .bool(true) ? true : nil
             layout.scrim = PortableTextLayer.scrimSupported(effect: layout.effect) ? scrim : nil
@@ -1075,9 +1083,11 @@ enum CaptionGuides {
                                   speechDuckGain: speechWindows.isEmpty ? nil : Self.speechDuckGain),
             assetManifest: RenderAssetManifest(assets: references.values.sorted { $0.id < $1.id }), textLayers: text, cameraPulses: cameraPulses, motionScenes: motionProgram, visualFills: visualFills, speakerBackground: speakerBackground)
         recipe.splitScreenSections = document.splitScreenSections.compactMap { section in
-            guard let index = document.clips.firstIndex(where: { $0.splitSectionID == section.id }),
-                  let window = splitProjection.clipWindows.first(where: { $0.sourceIndex == index }) else { return nil }
-            let start = window.start - document.clips[index].splitOffsetS
+            // Subtracting a delayed first panel’s offset can round the section
+            // start past its zero-offset neighbour and invalidate the recipe.
+            let members = splitProjection.clipWindows.filter { document.clips[$0.sourceIndex].splitSectionID == section.id }
+            guard let window = members.min(by: { $0.start < $1.start }) else { return nil }
+            let start = window.start - document.clips[window.sourceIndex].splitOffsetS
             let blanks = document.clips.compactMap { slot -> SplitScreenBlank? in
                 guard !slot.removed, slot.isBlank, slot.splitSectionID == section.id, let panel = slot.splitPanelIndex,
                       let id = slot.id, let color = slot.blankColor, let length = slot.durationS else { return nil }
@@ -2298,7 +2308,7 @@ enum CaptionGuides {
     /// `portable_text_layout._stamp_design_paint` and `text_overlay.scrim_stops`: transparent at the top, the peak
     /// opacity at `scrimRampFraction` of the span, flat to the canvas bottom.
     nonisolated static let scrimRampFraction = 0.6
-    nonisolated private func textScrim(_ value: JSONValue?, canvas: KriaMediaEngine.Canvas) throws -> TextScrim? {
+    nonisolated private func textScrim(_ value: JSONValue?, canvas: KriaMediaEngine.Canvas, anchor: Double) throws -> TextScrim? {
         guard let spec = value?.objectValue, let topFrac = spec["top_frac"]?.numberValue,
               topFrac.isFinite, (0...0.95).contains(topFrac) else { return nil }
         let bottomFrac = spec["bottom_frac"]?.numberValue ?? 1.0
@@ -2322,6 +2332,20 @@ enum CaptionGuides {
         guard let opacity = spec["opacity"]?.numberValue, opacity.isFinite, opacity > 0, opacity <= 1 else { return nil }
         let clear = try ink(spec["color"], fallback: "#000000", alpha: 0)
         let peak = try ink(spec["color"], fallback: "#000000", alpha: opacity)
+        // Local montage titles can occupy the sky or a middle panel.
+        // Keep the shading local to their anchor when dragged in the editor.
+        if spec["follow_title"] == .bool(true), anchor.isFinite {
+            let height = Double(canvas.height)
+            let center = min(0.92, max(0.08, anchor))
+            let radius = 0.163
+            let lo = max(0, center - radius), hi = min(1, center + radius)
+            return TextScrim(top: lo * height, height: (hi-lo) * height, stops: [
+                TextGradientStop(position:0, color:lo == 0 ? peak : clear),
+                TextGradientStop(position:(center-lo-0.038)/(hi-lo), color:peak),
+                TextGradientStop(position:(center-lo+0.038)/(hi-lo), color:peak),
+                TextGradientStop(position:1, color:hi == 1 ? peak : clear)
+            ])
+        }
         return TextScrim(top: top, height: height, stops: [
             TextGradientStop(position: 0, color: clear),
             TextGradientStop(position: Self.scrimRampFraction, color: peak),

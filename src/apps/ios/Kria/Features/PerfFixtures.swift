@@ -17,6 +17,7 @@ import SwiftUI
 /// | `KRIA_CHAT_LONG_HISTORY`         | `1` = 24 messages (legacy), any other integer = that many, in every chat        |
 /// | `KRIA_CHAT_MIXED_HISTORY`        | a new chat is a Montage chat of mixed row heights: `100` = about 100 events, `first` = clips, no message; `ask` = a short Talking chat ending on an open question (KRI-1846) |
 /// | `KRIA_CHAT_MIXED_EARLY_ASK`      | `1` = that long chat holds an open question twelve replies above its end (KRI-1894) |
+/// | `KRIA_CHAT_MIXED_THOUGHTS`       | `1` = under each request of that long chat, "Thought for 3s" (KRI-1846)         |
 /// | `KRIA_CHAT_MIXED_PLAIN_ASK`      | `1` = the question `ask` ends on is the older kind, with plain options under its text (KRI-1846) |
 /// | `KRIA_CHAT_READS_STALL`          | reads of a reopened chat (KRI-1846): `reopened` = never answered, `after-first` = only its first full read is, `first-drops` = all but that one are |
 /// | `KRIA_CHAT_SAVED_COPY`           | the transcript saved on the phone (KRI-1846): `none` = there is none, `late` = it is read only after the server answered |
@@ -97,6 +98,9 @@ enum PerfFixture {
 
     /// `KRIA_CHAT_MIXED_EARLY_ASK=1` (KRI-1894): the long mixed chat ends on a question still open, twelve replies back.
     static var mixedHistoryAsksEarly: Bool { env["KRIA_CHAT_MIXED_EARLY_ASK"] == "1" }
+
+    /// `KRIA_CHAT_MIXED_THOUGHTS=1` (KRI-1846): each request of the long mixed chat has finished thoughts under it.
+    static var mixedHistoryThinks: Bool { env["KRIA_CHAT_MIXED_THOUGHTS"] == "1" }
 
     // MARK: Latency
 

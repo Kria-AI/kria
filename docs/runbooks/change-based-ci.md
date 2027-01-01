@@ -104,11 +104,21 @@ avoid dependency installation, PostgreSQL/Redis services, five web workers and
 macOS runners. Superseded PR and portable main CI runs are cancelled; a running main iOS
 release lane is never cancelled. Nightly/manual regressions have separate concurrency groups.
 
-API tests run as six shards over the complete non-quality test-file set
-(KRI-1544); every shard feeds the same stable `test-api` gate, so sharding
-changes wall-clock scheduling without reducing coverage. The count lives in
-`scripts/ci/api-tests.py` (`SHARD_COUNT`) and the workflow matrix must list
-exactly those shards.
+Full API runs use six shards over the complete non-quality suite. The selector
+emits the matrix for the required `test-api` gate. Main, nightly, manual,
+backend code, shared fixtures, unknown inputs and journey gaps keep full runs.
+Set the repository variable `CI_API_SELECTION=full` to restore full runs on every
+PR that selects the API.
+
+For PRs confined to API test modules, run changed modules and their transitive
+readers. A shared helper reading a changed module restores full coverage. For
+Swift edits under Features, Core, DesignSystem, KriaTests or KriaUITests, run API
+tests reading native paths and the incident suite. Review Markdown may accompany
+either change. Mixed Swift and Python edits, generated clients, engine changes
+and shared fixture changes retain full coverage. Mac selection is unchanged.
+Both paths include replay evals and every selected journey's API files. The selector budgets 480 measured test seconds per
+runner (120 seconds per worker at four workers), capped at six runners. Queue
+time, provisioning, uneven files and new tests can move wall time above budget.
 
 Files are packed by measured time, longest first into the lightest shard, from
 `scripts/ci/api-test-timings.json` (files of 5 s and more; any other file weighs
@@ -699,9 +709,8 @@ the PR head, row by row:
 
 `.env.example` (in 116 runs) selects the API suite, whose tests read it.
 
-Narrowing which journeys run drops only a test's second execution: every
-journey API test file is also in the API shard set, which every PR that selects
-`api` runs in full (`test_every_journey_api_test_also_runs_in_the_api_shards`).
+Every selected journey's API tests also run in the API shards
+(`test_every_journey_api_test_also_runs_in_the_api_shards`).
 What `journey-offline` adds for a selected journey is its fixture generation
 and evidence steps.
 
@@ -890,6 +899,20 @@ job (`scripts/ci/nightly-alert.py`, built-in `GITHUB_TOKEN`, no secret):
   `Test Case ... failed` lines with no later pass (a test that passed on retry
   is flaky, not failing) and pytest `FAILED`/`ERROR` lines. A log it cannot read
   is named as such; the jobs are still listed.
+- For a red or cancelled native shard of `ios.yml` it also names, as "did not
+  finish", every test that shard owns (its share of the full UI suite and, for
+  shard 1, the slow render proofs) with no pass or fail in its log: a shard cut
+  off by the 2-hour limit, or one that never got a Mac, names all it left. The
+  issue shows the first ones and the `nightly-alert` job summary lists them all.
+  If the list cannot be computed, the issue says so instead of naming none.
+
+A red unit step no longer hides the nightly's UI tests. On `schedule` and
+`workflow_dispatch`, `verify.sh prepare-ui` keeps the build for the UI step
+when only unit tests failed (`KRIA_IOS_UI_AFTER_UNIT_FAILURE=1`); the build step
+stays red, the UI step runs anyway and the job ends red. A build that did not
+compile hands over nothing. PRs and main pushes are unchanged. Shard 1 carries
+the build and every unit test (about 44 min measured on 12-17 to 12-31,
+`ui_tests.UNIT_OVERHEAD_SECONDS`), so the partition gives it that much less UI.
 - The next green scheduled run of the same workflow closes the issue with a
   comment naming that run. Only the newest scheduled run speaks: re-running an
   older night's jobs (which keeps the `schedule` event) changes nothing.
@@ -913,10 +936,35 @@ anything:
 GITHUB_REPOSITORY=Kria-AI/kria python3 scripts/ci/nightly-alert.py --dry-run --run-id <run id>
 ```
 
+The "did not finish" lists come from this checkout's shard plan. The scheduled
+job runs on the run's own commit, so they match there; for a dry run of an older
+run, check out that run's commit first.
+
 The guard is `scripts/ci/test_nightly_alert.py`: it lists the ways the alert can
 fail and holds the job's `needs` (every other job, so it runs last), its
 schedule-only condition and its permissions. A new job in either workflow must
 be added to `nightly-alert`'s `needs`.
+
+## When PR checks get slow
+
+The goal is that 9 in 10 pull request runs finish their required checks within
+20 minutes, waiting for a machine included. Once a day
+`.github/workflows/pr-check-time.yml` runs `scripts/ci/pr-check-time.py` over the
+newest 100 finished PR runs of the last 7 days. While the goal is missed, one
+GitHub issue labelled `slow-pr-checks` stays open and its text is rewritten in
+place, without a comment per day. When the goal is met it is closed. It never
+blocks a PR.
+
+The issue names the job the slow runs finished on. If its wait for a machine is
+the larger number, the queue is the problem; otherwise the job itself is. Use
+`ci-baseline.py --phases 150` for the steps inside it.
+
+`LIMIT` and `MAC_LIMIT` in the script are the limits without and with the iPhone
+job. To see the report without changing anything:
+
+```sh
+python3 scripts/ci/pr-check-time.py --dry-run
+```
 
 ## Verification and rollback
 

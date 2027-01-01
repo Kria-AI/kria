@@ -102,10 +102,10 @@ def split_tests(value) -> list[str]:
     return value.split() if isinstance(value, str) else list(value or [])
 
 
-def mark_aliases(tree: ast.Module) -> tuple[set[str], set[str]]:
+def mark_aliases(nodes: list[ast.AST]) -> tuple[set[str], set[str]]:
     """Names bound to `pytest.mark` and to `pytest` by the module's imports."""
     marks, pytests = {"mark"}, {"pytest"}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.ImportFrom) and node.module == "pytest":
             marks.update(a.asname or a.name for a in node.names if a.name == "mark")
         elif isinstance(node, ast.Import):
@@ -166,9 +166,10 @@ def marked_files(root: Path = ROOT):
         except SyntaxError as error:
             raise ValueError(f"{rel}: cannot parse to read its journey marker: {error}")
         inside = module_marks(tree)
-        called = {id(n.func): n for n in ast.walk(tree) if isinstance(n, ast.Call)}
-        aliases = mark_aliases(tree)
-        for node in ast.walk(tree):
+        nodes = list(ast.walk(tree))
+        called = {id(n.func): n for n in nodes if isinstance(n, ast.Call)}
+        aliases = mark_aliases(nodes)
+        for node in nodes:
             if not is_journey_mark(node, aliases):
                 continue
             call = called.get(id(node))
@@ -209,10 +210,14 @@ def journeys(root: Path = ROOT, manifest: Path = MANIFEST) -> list[dict]:
     Trigger `paths` stay exactly as written: deriving them from markers would
     make edits to ~50 more test files select journeys (and Mac legs).
     """
+    return _journeys(marked_files(root), manifest)
+
+
+def _journeys(marks, manifest: Path = MANIFEST) -> list[dict]:
     rows = manifest_rows(manifest)
     by_id = {row["id"]: row for row in rows}
     declared = {}
-    for file, journey_id, _ in marked_files(root):
+    for file, journey_id, _ in marks:
         if journey_id not in by_id:
             raise ValueError(
                 f"{file} declares unknown journey {journey_id!r}; add the journey to "
@@ -233,17 +238,18 @@ def journeys(root: Path = ROOT, manifest: Path = MANIFEST) -> list[dict]:
 
 
 def step_files(step: str, root: Path = ROOT) -> list[str]:
-    files = sorted({file for file, _, name in marked_files(root) if name == step})
+    return _step_files(step, marked_files(root))
+
+
+def _step_files(step: str, marks) -> list[str]:
+    files = sorted({file for file, _, name in marks if name == step})
     if not files:
         raise ValueError(f"no test declares journey step {step!r}")
     return files
 
 
 def api_tests(journey_id: str, root: Path = ROOT) -> list[str]:
-    rows = {row["id"]: row for row in journeys(root)}
-    if journey_id not in rows:
-        raise ValueError(f"unknown journey {journey_id!r}")
-    return split_tests(rows[journey_id].get("api_tests"))
+    return tests_for_ids([journey_id], root)
 
 
 def tests_for_ids(
@@ -256,13 +262,20 @@ def tests_for_ids(
     selected, the later step can skip the overlap: the earlier step already
     failed the job if any of those tests failed.
     """
-    tests = list(
-        dict.fromkeys(
-            test for journey_id in ids for test in api_tests(journey_id, root)
-        )
-    )
+    marks = marked_files(root)
+    rows = {row["id"]: row for row in _journeys(marks)}
+    return _tests_for_ids(ids, rows, marks, skip_step)
+
+
+def _tests_for_ids(ids, rows, marks, skip_step=None) -> list[str]:
+    tests = []
+    for journey_id in ids:
+        if journey_id not in rows:
+            raise ValueError(f"unknown journey {journey_id!r}")
+        tests.extend(split_tests(rows[journey_id].get("api_tests")))
+    tests = list(dict.fromkeys(tests))
     if skip_step:
-        already = set(step_files(skip_step, root))
+        already = set(_step_files(skip_step, marks))
         tests = [test for test in tests if test not in already]
         if not tests:
             raise ValueError(
@@ -281,13 +294,13 @@ def workflow_runs_offline_batch(root: Path = ROOT) -> bool:
     )
 
 
-def offline_keep_files(ids: list[str], root: Path = ROOT) -> set[str]:
+def _offline_keep_files(ids: list[str], rows, marks) -> set[str]:
     """Files a remaining dedicated journey-offline step still runs."""
     selected = set(ids)
     files: set[str] = set()
     for step, journey_id in OFFLINE_KEEP_STEP_JOURNEYS.items():
         if journey_id in selected:
-            files.update(step_files(step, root))
+            files.update(_step_files(step, marks))
     keep_tests = [
         journey_id
         for journey_id in ids
@@ -300,7 +313,7 @@ def offline_keep_files(ids: list[str], root: Path = ROOT) -> set[str]:
             and "kri-492-length-ownership" in selected
             else None
         )
-        files.update(tests_for_ids(keep_tests, root, skip_step=skip))
+        files.update(_tests_for_ids(keep_tests, rows, marks, skip))
     return files
 
 
@@ -314,25 +327,26 @@ def offline_batch_files(ids: list[str], root: Path = ROOT) -> list[str]:
     """
     if not ids:
         raise ValueError("offline-batch needs one journey id list")
-    known = {row["id"] for row in journeys(root)}
-    unknown = [journey_id for journey_id in ids if journey_id not in known]
+    marks = marked_files(root)
+    rows = {row["id"]: row for row in _journeys(marks)}
+    unknown = [journey_id for journey_id in ids if journey_id not in rows]
     if unknown:
         raise ValueError(f"unknown journey {unknown[0]!r}")
     selected = set(ids)
     files: list[str] = []
     seen: set[str] = set()
-    for file, journey_id, step in marked_files(root):
+    for file, journey_id, step in marks:
         if journey_id in selected and step not in OFFLINE_KEEP_STEPS and file not in seen:
             files.append(file)
             seen.add(file)
     for journey_id in ids:
         if journey_id not in OFFLINE_BATCH_TEST_JOURNEYS:
             continue
-        for test in api_tests(journey_id, root):
+        for test in split_tests(rows[journey_id].get("api_tests")):
             if test not in seen:
                 files.append(test)
                 seen.add(test)
-    already = offline_keep_files(ids, root)
+    already = _offline_keep_files(ids, rows, marks)
     return [file for file in files if file not in already]
 
 

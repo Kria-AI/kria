@@ -183,4 +183,67 @@ import KriaMediaEngine
         XCTAssertEqual(session.document, before)
         XCTAssertEqual(session.textBlockPlacements(id: "free"), [])
     }
+
+    /// Regression from #2966 (KRI-1954): until the preview redraws it, a released title is shown where the edit draws it. A
+    /// title is fitted to its room, or breaks into more rows, so that is not always as far as the fingers went.
+    func testAReleasedTitleSettlesOnTheBlockTheEditDraws() throws {
+        struct Release { var name: String; var text: String; var size: Double; var alignment = "center"; var turned = 0.0
+                         var scale = 1.0; var turn = 0.0; var x = 0.5; var toX: Double? }
+        let points = CGSize(width: 360, height: 640)
+        for release in [
+            Release(name: "inside its room", text: "Live text", size: 64, scale: 1.3),
+            Release(name: "already as large as its room", text: "Live text", size: 604, scale: 1.4),
+            Release(name: "smaller, but still larger than its room", text: "Live text", size: 1800, scale: 0.6),
+            Release(name: "smaller again, inside its room", text: "Live text", size: 845.6, scale: 0.2),
+            Release(name: "breaks into more rows", text: "Match day tonight", size: 90, scale: 2),
+            Release(name: "turned and breaks into more rows", text: "Match day tonight", size: 80, alignment: "left", turned: 30, scale: 1.8, turn: 15, x: 0.2),
+            Release(name: "moved to where it has less room", text: "Live text", size: 200, toX: 0.85),
+        ] {
+            let session = try session("""
+            {"id": "title", "text": "\(release.text)", "start_s": 0.0, "end_s": 3.0, "position": "custom", "x_frac": \(release.x),
+             "y_frac": 0.5, "size_px": \(release.size), "font_family": "Inter", "alignment": "\(release.alignment)",
+             "rotation_deg": \(release.turned), "wrap_lines": false, "effect": "none"}
+            """)
+            /// The block's centre on a preview of `points`, turned about the title's place as the preview turns it.
+            func center(of block: CGRect, x: Double, degrees: Double) -> CGPoint {
+                let offset = NativeTextTransformMath.rotate(
+                    CGVector(dx: (block.midX - x) * points.width, dy: (block.midY - 0.5) * points.height), degrees: degrees)
+                return CGPoint(x: x * points.width + offset.dx, y: 0.5 * points.height + offset.dy)
+            }
+            let element = try XCTUnwrap(session.document.textElements.first)
+            let shown = try drawnBlock(session, id: "title"), from = center(of: shown, x: release.x, degrees: release.turned)
+            var live = NativeTextLiveTransform()
+            let baseline = TextTransformBaseline(id: "title", anchor: CGPoint(x: release.x, y: 0.5), sizePx: release.size,
+                                                 widthFrac: 0.84, rotationDeg: release.turned)
+            live.begin(baseline: baseline, bounds: TextTransformBounds(centerX: from.x / points.width, centerY: from.y / points.height,
+                                                                       width: shown.width, height: shown.height))
+            live.resize(current: baseline, scale: release.scale, rotation: release.turn, snapRotation: false)
+            if let x = release.toX { live.move(to: CGPoint(x: x, y: 0.5)) }
+
+            let before = try XCTUnwrap(session.drawnTitleBlock(id: "title"), release.name)
+            if release.scale != 1 { session.transformText(from: element, scale: live.scale, rotationDelta: live.rotation) }
+            if let x = release.toX { session.setTextPosition(id: "title", x: x, y: 0.5) }
+            live.settle(from: before.size, to: try XCTUnwrap(session.drawnTitleBlock(id: "title"), release.name).size)
+
+            let edit = try drawnBlock(session, id: "title"), box = try XCTUnwrap(live.frame(in: points), release.name)
+            let to = center(of: edit, x: release.toX ?? release.x, degrees: release.turned + release.turn)
+            XCTAssertEqual(box.width, edit.width * points.width, accuracy: 0.5, "width: \(release.name)")
+            XCTAssertEqual(box.height, edit.height * points.height, accuracy: 0.5, "height: \(release.name)")
+            XCTAssertEqual(box.midX, to.x, accuracy: 0.5, "across: \(release.name)")
+            XCTAssertEqual(box.midY, to.y, accuracy: 0.5, "down: \(release.name)")
+            // The picture of the title keeps its shape, so it follows the smaller side and never leaves the box.
+            XCTAssertLessThanOrEqual(shown.width * live.scale, edit.width + 0.001, release.name)
+            XCTAssertLessThanOrEqual(shown.height * live.scale, edit.height + 0.001, release.name)
+        }
+    }
+
+    /// Handwriting is drawn by its own layout, which has no room limit, and captions by theirs: neither is settled on a
+    /// block measured for a plain title.
+    func testATitleDrawnByAnotherLayoutIsNotMeasuredAsAPlainOne() throws {
+        let plain = Self.freeJSON
+        XCTAssertNotNil(try session(plain).drawnTitleBlock(id: "free"))
+        XCTAssertNil(try session(plain.replacingOccurrences(of: "\"effect\": \"none\"", with: "\"effect\": \"handwriting\"")).drawnTitleBlock(id: "free"))
+        XCTAssertNil(try session(plain.replacingOccurrences(of: "\"effect\": \"none\"", with: "\"effect\": \"none\", \"source_params\": {\"source\": \"caption_cue\"}")).drawnTitleBlock(id: "free"))
+        XCTAssertNil(try session(plain).drawnTitleBlock(id: "gone"))
+    }
 }

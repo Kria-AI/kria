@@ -70,8 +70,22 @@ _CUE_PATTERNS = (
     re.compile(r"^(?:start|starts|starting|begin|begins|beginning|kick|kicks)$"),
     re.compile(r"^(?:open|opens|opening)$"),
     # Turkish: başla / başlasın / başlat / başlayalım; açılsın / açılmalı
-    re.compile(r"^basla\w*$"),
-    re.compile(r"^(?:acilsin|acilmali|acilacak)$"),
+    re.compile(r"^(?:basla\w*|acilsin|acilmali|acilacak)$"),
+)
+# KRI-1970: "zoom in on each line that starts with “…”" / "“…” ile başlayan her cümlede zoom yap":
+# the cue belongs to a spoken line, so the quote names WHICH line, never where the video starts.
+_LINE_NOUN = re.compile(
+    r"^(?:lines?|sentences?|phrases?|words?|parts?|bits?"
+    r"|(?:cumle|satir|replik|soz|kisim|kism|bolum|yer)\w*)$"
+)
+_RELATIVE = frozenset({"that", "which"})
+_TR_RELATIVE_CUES = frozenset({"baslayan", "baslayanlar", "baslayanlari", "baslayanlarda"})
+# The only words that may stand between a start cue and such a line for the video to start there
+# ("start the video at the line that starts with “…”", "“…” ile başlayan cümleden başlat").
+_START_LINKS = frozenset(
+    {"the", "that", "which", "video", "it", "at", "with", "from", "on", "right", "first", "my"}
+    | {"starts", "starting", "begins", "beginning", "ile", "videoyu", "videoya", "ilk"}
+    | _TR_RELATIVE_CUES
 )
 # "cut everything before “…”", "“…” öncesini kes", "“…” öncesi"
 _BEFORE_CUT = re.compile(
@@ -94,12 +108,64 @@ class OpeningCutAsk:
     requirement_ids: tuple[str, ...]
 
 
-def opening_quote(text: str | None) -> str | None:
-    """The quoted line ``text`` says the video should start at, else None."""
+def _is_cue(word: str) -> bool:
+    return any(pattern.match(word) for pattern in _CUE_PATTERNS)
+
+
+def _line_cues(words: Sequence[str]) -> dict[int, int]:
+    """KRI-1970: each start cue that describes a spoken line, with where its phrase begins:
+    "line that STARTS with", "sentence STARTING with", "ile BAŞLAYAN her cümle". Empty with the
+    switch off (every cue is then about the video, as before)."""
+    from app.config import settings  # noqa: PLC0415
+
+    if not settings.spoken_line_effects_enabled:
+        return {}
+    found: dict[int, int] = {}
+    for i, word in enumerate(words):
+        if word in _TR_RELATIVE_CUES:
+            if any(_LINE_NOUN.match(after) for after in words[i + 1 : i + 4]):
+                found[i] = i
+        elif any(pattern.match(word) for pattern in _CUE_PATTERNS[:2]):  # English word order
+            noun = i - 2 if i and words[i - 1] in _RELATIVE else i - 1
+            if noun >= 0 and _LINE_NOUN.match(words[noun]):
+                found[i] = noun
+    return found
+
+
+def _only_links(between: Iterable[str]) -> bool:
+    return all(word in _START_LINKS or _LINE_NOUN.match(word) for word in between)
+
+
+def _starts_at_line(words: Sequence[str], cue: int, phrase: int, line_cues: Iterable[int]) -> bool:
+    """Whether the video itself is to start at the line this cue describes: a start cue of its
+    own right before it, or "cut everything before" it."""
+    lead = phrase
+    while lead > 0 and words[lead - 1] in _START_LINKS and words[lead - 1] not in _TR_RELATIVE_CUES:
+        lead -= 1
+    if lead > 0 and lead - 1 not in line_cues and _is_cue(words[lead - 1]):
+        return True
+    return _BEFORE_CUT.search(" ".join(words[max(0, lead - 6) : lead]) + " ") is not None
+
+
+def names_spoken_lines(text: str | None) -> bool:
+    """KRI-1970: ``text`` asks for something ON the lines that start with a quote ("zoom in on
+    each line that starts with “…”"), not for the video to start there."""
     raw = str(text or "")
+    if opening_quote(raw) is not None:
+        return False
+    words, holders, _spans = _quote_words(raw)
+    return any(
+        abs(position - cue) - 1 <= _MAX_GAP_WORDS
+        for cue in _line_cues(words)
+        for position in holders.values()
+    )
+
+
+def _quote_words(
+    raw: str,
+) -> tuple[list[str], dict[int, int], Sequence[tuple[int, int, str]]]:
+    """The folded words of ``raw`` with each quote as one word, and where each quote stands."""
     spans = quoted_spans(raw)
-    if not spans:
-        return None
     pieces: list[str] = []
     cursor = 0
     for index, (start, end, _quote) in enumerate(spans):
@@ -114,15 +180,33 @@ def opening_quote(text: str | None) -> str | None:
         for i, word in enumerate(words)
         if (match := _PLACEHOLDER.match(word)) is not None
     }
+    return words, holders, spans
+
+
+def opening_quote(text: str | None) -> str | None:
+    """The quoted line ``text`` says the video should start at, else None."""
+    words, holders, spans = _quote_words(str(text or ""))
+    if not holders:
+        return None
+    line_cues = _line_cues(words)
     best: tuple[int, int] | None = None  # (distance, quote index)
     for i, word in enumerate(words):
-        if not any(pattern.match(word) for pattern in _CUE_PATTERNS) and not _TR_BEFORE.match(word):
+        if not _is_cue(word) and not _TR_BEFORE.match(word):
+            continue
+        if i in line_cues and not _starts_at_line(words, i, line_cues[i], line_cues):
             continue
         for index, position in holders.items():
             gap = abs(position - i) - 1
             if gap > _MAX_GAP_WORDS:
                 continue
             between = words[min(i, position) + 1 : max(i, position)]
+            if i not in line_cues and any(
+                min(i, position) < cue < max(i, position) for cue in line_cues
+            ):
+                # The quote names a line; the video starts there only when nothing else is asked
+                # of it ("“…” ile başlayan cümlede zoom başlat" starts the zoom).
+                if not _only_links(between):
+                    continue
             before_quote = words[max(0, position - 3) : position]
             if _ON_SCREEN_WORDS.intersection(between) or _ON_SCREEN_WORDS.intersection(
                 before_quote

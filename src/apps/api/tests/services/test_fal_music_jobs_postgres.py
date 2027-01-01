@@ -215,6 +215,16 @@ def test_ready_take_retains_owned_audio_and_recipe(world) -> None:
     assert world["fake"].submits[0]["model"] == jobs.ELEVENLABS_MUSIC_V25
 
 
+def test_a_song_larger_than_fal_reports_is_kept(world) -> None:
+    """fal stopped counting the provenance data it adds to its videos (2027-01-01)."""
+    world["fake"].reported_size = 1000
+    payload = _approve(world)
+    _drain(world)
+    world["db"].expire_all()
+    take = world["db"].get(GeneratedMediaOperation, uuid.UUID(payload["take_id"]))
+    assert take.state == "ready"
+
+
 def test_replace_and_undo_make_no_model_call(world) -> None:
     first = _approve(world)
     _drain(world)

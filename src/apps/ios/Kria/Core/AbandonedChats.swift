@@ -176,6 +176,11 @@ struct ChatSendReceipt: Codable, Equatable, Sendable {
     var phase: Phase = .preparing
     /// `held` / `blocked`: the uploads (record ids) this message waits for, fixed when Send was tapped.
     var awaitedUploadIDs: [UUID]? = nil
+    /// `blocked`: the awaited uploads that failed and have not been seen on their way again (KRI-1974). Nil in a receipt
+    /// an older version blocked.
+    var blockedUploadIDs: [UUID]? = nil
+    /// The uploads that had already failed when Send was tapped: sent without them on purpose, so they never hold it.
+    var leftOutUploadIDs: [UUID]? = nil
     var requestBody: Data?
     var turnID: String?
     var responseContext: ChatSendResponseContext?
@@ -183,6 +188,9 @@ struct ChatSendReceipt: Codable, Equatable, Sendable {
     let clientEventID: String
     var expectedRevision: Int
     let afterSequence: Int
+    /// With `afterSequence`, the place of the message's bubble in the chat, so clips chosen before and after it stay on
+    /// their side of it after a relaunch (KRI-1973). Nil in a receipt saved by an older version.
+    var localOrder: Int? = nil
     let draft: String
     let runtimeVersion: Int
 }

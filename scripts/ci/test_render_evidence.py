@@ -112,6 +112,32 @@ class RenderEvidenceTests(unittest.TestCase):
         ):
             self.assertFalse(render_evidence.triggered([path]), path)
 
+    def test_caption_and_moment_proofs_run_only_for_the_code_they_prove(self):
+        """Three more slow proofs: 438, 133 and 97 s medians on PR Macs, 2026-12."""
+        args = render_evidence.skip_args()
+        for test in (
+            "CaptionAnimationTests/testCenterLeftRightAlignEveryCaptionToTheFrameGuidesInPreviewAndExport",
+            "CaptionLanguageTests/testSpokenCaptionsCompileInTheServersFaceForEveryLanguage",
+            "SavedMomentRenderTests/testAnotherPictureLeavesTheMovedTitleInPlaceThroughSaveReopenAndExport",
+        ):
+            self.assertIn(f"-skip-testing:KriaTests/{test}", args)
+        # Only those methods: the rest of each class stays on every PR.
+        for whole in ("CaptionAnimationTests", "CaptionLanguageTests"):
+            self.assertNotIn(whole, render_evidence.TESTS)
+        for path in (
+            "src/apps/ios/Kria/Core/SavedMoment.swift",
+            "src/apps/ios/Kria/Features/MomentPanel.swift",
+            "src/apps/ios/Tests/Fixtures/saved_moments.json",
+            "src/apps/ios/Tests/KriaTests/SavedMomentRenderTests.swift",
+            "src/apps/ios/Tests/KriaTests/ClipDimRenderTests.swift",
+            "src/apps/ios/Tests/KriaTests/CaptionLanguageTests.swift",
+            "src/apps/ios/Tests/KriaTests/InkBounds.swift",
+            "tests/fixtures/caption-glyph-parity/script_fallback_faces.json",
+            "src/apps/api/assets/fonts/font-registry.json",
+        ):
+            self.assertTrue(render_evidence.triggered([path]), path)
+        self.assertFalse(render_evidence.triggered(["src/apps/ios/Kria/Features/MomentOrderCard.swift"]))
+
     def test_only_pull_requests_without_render_changes_skip(self):
         for event in ("push", "schedule", "workflow_dispatch", None):
             self.assertTrue(ci.render_evidence_selection(event, "a", "b"))

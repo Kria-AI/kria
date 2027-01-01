@@ -95,6 +95,7 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
     var removeLabel = String(localized: "Remove visual")
     var removeID = "native-editor-remove-visual"
     var showsHeader = true
+    var backLabel = String(localized: "Back to Visuals")
     /// Scroll-phase changes of the panel's own ScrollView (user drags, deceleration,
     /// idle). Lets a panel react to hand scrolling without a competing DragGesture.
     var onScrollPhase: ((ScrollPhase) -> Void)? = nil
@@ -113,10 +114,12 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
                                     .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
-                            .accessibilityLabel("Back to Visuals")
+                            .accessibilityLabel(backLabel)
                             .accessibilityIdentifier("native-editor-visuals-back")
                         }
+                        // Two lines at most: a long heading gets smaller at the largest text sizes instead of breaking its words.
                         Text(heading ?? title).font(KriaFont.body(connected ? 18 : 15).weight(.semibold))
+                            .lineLimit(2).minimumScaleFactor(0.5)
                         Spacer()
                         if let onAdd {
                             Button(action: onAdd) {

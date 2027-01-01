@@ -296,8 +296,10 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
         var held = receipt
         held.phase = phase
         // A clip that already failed is left out, as Send always did (KRI-211).
+        let failedAtSend = uploads.failedUploadIDs(projectID: projectID)
         held.awaitedUploadIDs = uploads.pendingUploadIDs(projectID: projectID)
-            .subtracting(uploads.failedUploadIDs(projectID: projectID)).sorted { $0.uuidString < $1.uuidString }
+            .subtracting(failedAtSend).sorted { $0.uuidString < $1.uuidString }
+        held.leftOutUploadIDs = failedAtSend.isEmpty ? nil : failedAtSend.sorted { $0.uuidString < $1.uuidString }
         try drafts.setSubmission(held, for: projectID)
         index.insert(projectID)
         reconcile()
@@ -313,6 +315,7 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
         receipt.awaitedUploadIDs = Array(Set(awaited).union(uploads.pendingUploadIDs(projectID: projectID)))
             .sorted { $0.uuidString < $1.uuidString }
         receipt.phase = phase
+        receipt.blockedUploadIDs = nil
         guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID else { return }
         try? drafts.setSubmission(receipt, for: projectID)
         reconcile()
@@ -325,6 +328,7 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
         for id in failed { await uploads.dropFailedUpload(recordID: id) }
         receipt.awaitedUploadIDs = awaited.filter { !failed.contains($0) }
         receipt.phase = phase
+        receipt.blockedUploadIDs = nil
         guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID else { return }
         try? drafts.setSubmission(receipt, for: projectID)
         reconcile()
@@ -521,18 +525,56 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
 
     private func reconcile() {
         for projectID in index {
-            guard let receipt = drafts.submission(for: projectID), receipt.phase.waitsForFootage,
-                  let awaited = receipt.awaitedUploadIDs.map(Set.init) else {
+            guard var receipt = drafts.submission(for: projectID), receipt.phase.waitsForFootage,
+                  var awaited = receipt.awaitedUploadIDs.map(Set.init) else {
                 if !posting.contains(projectID) { index.remove(projectID) }
                 continue
             }
-            if !awaited.isDisjoint(with: uploads.failedUploadIDs(projectID: projectID)) {
-                guard receipt.phase == .held, case .to(let phase)? = ChatSendMachine.step(from: .held, on: .footageFailed) else { continue }
-                var blocked = receipt
-                blocked.phase = phase
-                try? drafts.setSubmission(blocked, for: projectID)
-            } else if receipt.phase == .held, !posting.contains(projectID),
-                      awaited.isDisjoint(with: uploads.pendingUploadIDs(projectID: projectID)),
+            let failed = uploads.failedUploadIDs(projectID: projectID)
+            let pending = uploads.pendingUploadIDs(projectID: projectID)
+            // The clips this message is blocked by: each stays listed until it is seen on its way again. One whose
+            // failure only went away (the picker clears them, a relaunch forgets a clip that never reached the
+            // server) was not sent again, and that message stays for the creator to decide. Once blocked, that is
+            // every clip of this message that is failed, also one added after Send: the message does not go by
+            // itself while a clip the creator put next to it is failed. A clip that had failed before Send was left
+            // out on purpose and never holds it.
+            let failedNow = awaited.intersection(failed)
+            var blockedBy = receipt.blockedUploadIDs.map(Set.init)
+            if blockedBy != nil || !failedNow.isEmpty {
+                blockedBy = (blockedBy ?? []).union(failed.subtracting(receipt.leftOutUploadIDs ?? [])).filter {
+                    failed.contains($0) || !(pending.contains($0) || uploads.containsIntake(recordID: $0))
+                }
+            }
+            let sorted = blockedBy.map { $0.sorted { $0.uuidString < $1.uuidString } }
+            if !failedNow.isEmpty {
+                if receipt.phase == .held {
+                    guard case .to(let phase)? = ChatSendMachine.step(from: .held, on: .footageFailed) else { continue }
+                    receipt.phase = phase
+                } else if receipt.blockedUploadIDs == sorted { continue }
+                receipt.blockedUploadIDs = sorted
+                try? drafts.setSubmission(receipt, for: projectID)
+                continue
+            }
+            if receipt.phase == .blocked {
+                // KRI-1974: every clip that failed was sent again from the footage list, so nothing is left for
+                // "Retry upload" to do. The message waits again, as that button makes it: also for the clips now on
+                // their way. Before, it stayed blocked with every clip ready.
+                guard blockedBy?.isEmpty == true, !posting.contains(projectID),
+                      case .to(let phase)? = ChatSendMachine.step(from: .blocked, on: .retryUpload) else {
+                    if receipt.blockedUploadIDs != sorted {
+                        receipt.blockedUploadIDs = sorted
+                        try? drafts.setSubmission(receipt, for: projectID)
+                    }
+                    continue
+                }
+                awaited.formUnion(pending.subtracting(failed))
+                receipt.phase = phase
+                receipt.blockedUploadIDs = nil
+                receipt.awaitedUploadIDs = awaited.sorted { $0.uuidString < $1.uuidString }
+                guard (try? drafts.setSubmission(receipt, for: projectID)) != nil else { continue }
+            }
+            if receipt.phase == .held, !posting.contains(projectID),
+                      awaited.isDisjoint(with: pending),
                       !awaited.contains(where: uploads.containsIntake) {
                 posting.insert(projectID)
                 work.append(Task { await self.release(projectID) })

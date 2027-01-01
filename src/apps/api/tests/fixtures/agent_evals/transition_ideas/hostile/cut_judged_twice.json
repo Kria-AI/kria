@@ -1,0 +1,22 @@
+{
+  "agent": "nova.compose.transition_ideas",
+  "prompt_version": "ti-b0975e9a2a78",
+  "input": {
+    "language": "en",
+    "pairs": [
+      {
+        "pair_id": "p0",
+        "kind": "cut"
+      }
+    ],
+    "wish": "",
+    "earlier": [],
+    "seconds": 2
+  },
+  "raw_text": "{\"schema_version\": 1, \"pairs\": [{\"pair_id\": \"p0\", \"connects\": true, \"why\": \"Both have one bright light in the sky.\"}, {\"pair_id\": \"p0\", \"connects\": true, \"why\": \"Both have one bright light in the sky.\"}], \"ideas\": [{\"pair_id\": \"p0\", \"title\": \"Sun into floodlights\", \"line\": \"The sun swells and becomes the lights of the stadium.\", \"prompt\": \"A fast push straight up into the low orange sun above the rooftops, handheld live action at dusk. The glow swells until warm white light covers the whole frame and slowly breaks apart into rows of round stadium floodlights. The camera tilts down out of the glare, following the beams, and settles softly on the green pitch and the full stands of the final frame. The stands stay solid.\"}]}",
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "HAND-WRITTEN answer, not recorded model output. p0 twice."
+  },
+  "prompt_sha": "87cb4c81d7094130"
+}

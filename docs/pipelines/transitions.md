@@ -20,7 +20,10 @@ tested on drawn pictures and have **not** been compared with a phone's own frame
 - A camera pulse on one of the two frames is refused (`picture_moving`): it moves the clips and not a
   clip laid over them.
 - A clip uploaded from the phone is on the server only as its analysis copy, 640 px at most, so its
-  picture is enlarged. A clip from Visuals is read from its own file.
+  picture is enlarged. A clip from Visuals is read from its own file, HEIC photos included.
+- A file that is gone is told as `source_missing`, one that does not open as `source_unreadable`. Both are
+  logged as `transition.clip_unavailable` with the clip. A look at the whole video leaves out the cuts
+  beside that clip and keeps the others.
 
 They are kept as one `effect_joins` row for each effect. Deleting the post deletes the row, and its
 trigger queues the files.
@@ -34,6 +37,27 @@ pictures, so expect to tune `CONNECTED` on real clips.
 
 `options` tries four lengths (1, 1.5, 2, 3 s) at three balances and returns the best five. When none
 connects, `recommended` is `plain_cut` and `message` says so. She can still make one.
+
+## Ideas
+
+The creator picks a finished idea or writes one prompt
+([`services/transition_ideas.py`](../../src/apps/api/app/services/transition_ideas.py),
+[`agents/transition_ideas.py`](../../src/apps/api/app/agents/transition_ideas.py)). A vision model gets one
+picture for each cut, the last frame beside the first frame of the next shot, and writes the whole
+request for the video model. The rule behind the tested clips is in its prompt: something real in the
+first shot has to cover the whole frame before the next place shows.
+
+- **Room.** 2 s is tried first, then 1.5, 1, an uneven 2, and 0.7 s for the short shots of a fast recap.
+  A cut with room for none of them is left out.
+- **The whole video** is one look at up to six joins, the loop included. It keeps one idea for each.
+- **A typed prompt** is the idea. It may be a whole prompt. When the model is off, down, says no or answers
+  badly, the creator's own words become the idea, so typing always works.
+- **Kept.** Looks are stored with the thread and found again by the pictures, so an unchanged video is
+  never looked at twice. At most 30 paid looks and 24 kept ones for a video, $0.40 at most each.
+- **Switch.** `AI_OPENAI_TRANSITION_IDEAS_BUDGET_USD`, default 0. At 0 only typed prompts give ideas.
+
+Making an idea checks the price before anything is placed. `tap` names the order, so a repeated tap or
+a lost answer finds the same version.
 
 ## Looking at a take
 
@@ -61,6 +85,8 @@ without the token; 422 a malformed body.
 | Route | Does |
 | --- | --- |
 | `GET ""` | Every transition, its state and its versions |
+| `POST /ideas` `{cut?, loop, wish, another}` | Ideas for one cut, the loop, or the whole video when neither is named. Buys no clip |
+| `POST /ideas/{idea_id}/make` `{tap, estimate_usd}` | Places that effect and orders one version of it |
 | `POST /options` `{left_slot_id, right_slot_id}` | Places on the cut, best first, `recommended`, and starters for the idea |
 | `POST ""` `{left_slot_id, right_slot_id, duration_s, balance}` | Adds one. The plain cut plays until a version is chosen |
 | `GET /{group_id}` | One transition. Poll while `pending` |
@@ -69,6 +95,9 @@ without the token; 422 a malformed body.
 | `POST /{group_id}/quote` `{idea: {detail, opening, reveal}}` | Price, seconds and `digest`. Buys nothing |
 | `POST /{group_id}/takes` `{idea, digest}` | Buys that version once |
 | `POST /{group_id}/takes/{take_id}/choose` | Plays this version, a new or an earlier one |
+
+`options`, `quote` and `takes` with an `idea` of fields are the form of older app builds. The current app
+uses `ideas`.
 
 `digest` covers the two pictures, the prompt, the price and the last version. When any of them moved
 the answer is `quote_changed`. It is also the key of the order, so a repeated tap finds the same

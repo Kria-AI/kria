@@ -38,7 +38,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from app.agents._schemas.creator_agent import CreativeStrategy, ResolvedCreatorManifest
 from app.agents._schemas.creator_policy import MAX_MAIN_CREATOR_SELECTED_MEDIA
@@ -220,6 +220,52 @@ def _turkish_effect(clause: str, match: re.Match[str]) -> Effect | None:
     if _TR_ONLY.search(before) or match.group("suffix").endswith(("den", "dan", "ten", "tan")):
         return "only"
     return None
+
+
+class SkippedWords(NamedTuple):
+    """The words of a skip around the one word it is about (KRI-1950)."""
+
+    # Between the skip verb and the word: "any" in "I don't want any photos".
+    before: list[str]
+    turkish_verb: str
+    behind: list[str]
+
+
+def skipped_words(words: Sequence[str], at: int) -> SkippedWords:
+    """The folded ``words`` of one clause around ``words[at]``, without the verb that skips it."""
+    from app.kria.creator_cues import _negated_strict  # noqa: PLC0415
+
+    lead, behind = " ".join(words[:at]), list(words[at + 1 :])
+    verbs = list(_EN_SKIP.finditer(lead))
+    if _EN_OUT_TAIL.search(f" {' '.join(behind)}"):
+        out = _EN_OUT_VERB.search(lead)
+        if out:
+            verbs, behind = [out], behind[1:]
+    before = lead[verbs[-1].end() :].split() if verbs else lead.split()
+    turkish = behind and (_TR_SKIP.match(behind[0]) or _negated_strict(behind[0]))
+    return SkippedWords(before, behind.pop(0) if turkish else "", behind)
+
+
+def asks_only_for_videos(clause: str) -> bool:
+    """``clause`` says "only videos" and nothing else ("sadece videolar olsun", KRI-1950).
+
+    Behind them only a Turkish verb that asks for them may stand. Anything else may be a second ask,
+    however short it is ("only video except stadium", "sadece video stadyum hariç").
+    """
+    from app.agents.clip_intent_planner import _ends_in_tr_verb  # noqa: PLC0415
+    from app.kria.brief_checks import _GLUED_SUFFIX_RE  # noqa: PLC0415
+    from app.kria.creator_cues import _SFX_WANT_WORDS, _negated_strict  # noqa: PLC0415
+
+    before, video, after = loose_text(clause).partition("video")
+    if not video or not (_EN_ONLY.match(before) or _TR_ONLY.match(before)):
+        return False
+    ending, _, behind = after.partition(" ")
+    if ending.removesuffix("s") and not _GLUED_SUFFIX_RE.fullmatch(ending):
+        return False
+    if not behind:
+        return True
+    asks = behind in _SFX_WANT_WORDS or (" " not in behind and _ends_in_tr_verb([behind]))
+    return asks and not _TR_SKIP.match(behind) and not _negated_strict(behind)
 
 
 def length_asks(text: str) -> list[LengthAsk]:

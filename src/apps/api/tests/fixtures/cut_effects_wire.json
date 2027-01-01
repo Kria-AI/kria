@@ -1,289 +1,183 @@
 {
  "transition": [
   {
-   "name": "options",
+   "name": "ideas of the video",
    "method": "POST",
-   "path": "/transitions/options",
+   "path": "/transitions/ideas",
    "body": {
-    "left_slot_id": "cut-0",
-    "right_slot_id": "cut-1"
+    "wish": "",
+    "another": false
    },
    "status": 200,
    "answer": {
-    "recommended": "transition",
-    "code": "connection",
-    "message": "These two shots look alike enough to connect.",
-    "options": [
+    "code": "ideas",
+    "message": "Kria looked at your shots. Pick an idea, or describe your own.",
+    "ideas": [
      {
-      "duration_s": 3.0,
-      "balance": 0.25,
-      "start_s": 3.2333333333333334,
-      "cut_s": 4.0,
-      "end_s": 6.233333333333333,
-      "first_frame": {
-       "media_id": "clip-0",
-       "source_s": 4.2
-      },
-      "last_frame": {
-       "media_id": "clip-1",
-       "source_s": 3.233333
-      },
-      "connection": {
-       "score": 0.9129,
-       "visual": 0.9762,
-       "coverage": 0.6146,
-       "perspective": 0.9975,
-       "motion": 1.0,
-       "connects": true
-      }
-     },
-     {
-      "duration_s": 3.0,
-      "balance": 0.5,
-      "start_s": 2.5,
-      "cut_s": 4.0,
-      "end_s": 5.5,
-      "first_frame": {
-       "media_id": "clip-0",
-       "source_s": 3.466667
-      },
-      "last_frame": {
-       "media_id": "clip-1",
-       "source_s": 2.5
-      },
-      "connection": {
-       "score": 0.9115,
-       "visual": 0.9723,
-       "coverage": 0.6147,
-       "perspective": 0.9982,
-       "motion": 1.0,
-       "connects": true
-      }
-     },
-     {
-      "duration_s": 3.0,
-      "balance": 0.75,
-      "start_s": 1.7333333333333334,
-      "cut_s": 4.0,
-      "end_s": 4.733333333333333,
-      "first_frame": {
-       "media_id": "clip-0",
-       "source_s": 2.7
-      },
-      "last_frame": {
-       "media_id": "clip-1",
-       "source_s": 1.733333
-      },
-      "connection": {
-       "score": 0.901,
-       "visual": 0.9458,
-       "coverage": 0.6147,
-       "perspective": 0.9989,
-       "motion": 1.0,
-       "connects": true
-      }
-     },
-     {
-      "duration_s": 2.0,
-      "balance": 0.25,
-      "start_s": 3.5,
-      "cut_s": 4.0,
-      "end_s": 5.5,
-      "first_frame": {
-       "media_id": "clip-0",
-       "source_s": 4.466667
-      },
-      "last_frame": {
-       "media_id": "clip-1",
-       "source_s": 2.5
-      },
-      "connection": {
-       "score": 0.8913,
-       "visual": 0.9217,
-       "coverage": 0.6147,
-       "perspective": 0.9982,
-       "motion": 1.0,
-       "connects": true
-      }
-     },
-     {
-      "duration_s": 2.0,
-      "balance": 0.5,
+      "id": "34b3d3d0-a669-48ad-b666-ba27780c023c",
+      "kind": "cut",
+      "title": "Glow 1p00",
+      "line": "The sun turns into the lamp.",
+      "left_slot_id": "cut-0",
+      "right_slot_id": "cut-1",
       "start_s": 3.0,
       "cut_s": 4.0,
       "end_s": 5.0,
-      "first_frame": {
-       "media_id": "clip-0",
-       "source_s": 3.966667
-      },
-      "last_frame": {
-       "media_id": "clip-1",
-       "source_s": 2.0
-      },
-      "connection": {
-       "score": 0.8822,
-       "visual": 0.8993,
-       "coverage": 0.6147,
-       "perspective": 0.9977,
-       "motion": 1.0,
-       "connects": true
-      }
+      "seconds": 2,
+      "estimate_usd": "0.20"
+     },
+     {
+      "id": "bca48b77-0f3c-4bd4-be8d-6bcc0fec712a",
+      "kind": "cut",
+      "title": "Glow 1p10",
+      "line": "The sun turns into the lamp.",
+      "left_slot_id": "cut-1",
+      "right_slot_id": "cut-2",
+      "start_s": 7.0,
+      "cut_s": 8.0,
+      "end_s": 9.0,
+      "seconds": 2,
+      "estimate_usd": "0.20"
+     },
+     {
+      "id": "d8fedc44-bf6e-4cfe-bd4b-676b938abdf4",
+      "kind": "loop",
+      "title": "Glow 1p20",
+      "line": "The sun turns into the lamp.",
+      "left_slot_id": "cut-2",
+      "right_slot_id": "cut-0",
+      "start_s": 10.0,
+      "cut_s": 12.0,
+      "end_s": 12.0,
+      "seconds": 2,
+      "estimate_usd": "0.20"
      }
-    ],
-    "starters": [
-     {
-      "id": "smoke",
-      "detail": "the smoke",
-      "opening": "thick drifting smoke",
-      "reveal": "the next place as the smoke thins"
-     },
-     {
-      "id": "number",
-      "detail": "the number on the shirt",
-      "opening": "its woven fabric",
-      "reveal": "the next place through it"
-     },
-     {
-      "id": "light",
-      "detail": "the round light",
-      "opening": "its warm glow",
-      "reveal": "the next shot out of that glow"
-     },
-     {
-      "id": "gate",
-      "detail": "the opening gate",
-      "opening": "the bright gap",
-      "reveal": "the next place beyond it"
-     },
-     {
-      "id": "water",
-      "detail": "the splashing water",
-      "opening": "rising bubbles",
-      "reveal": "the next place above the surface"
-     }
-    ],
-    "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version."
+    ]
    }
   },
   {
-   "name": "add",
+   "name": "ideas",
    "method": "POST",
-   "path": "/transitions",
+   "path": "/transitions/ideas",
    "body": {
-    "left_slot_id": "cut-0",
-    "right_slot_id": "cut-1",
-    "duration_s": 2,
-    "balance": 0.5
-   },
-   "status": 200,
-   "answer": {
-    "group_id": "cut-790b0306-e37a-4486-b095-2099f68fb5f3",
-    "state": "placeholder",
-    "code": null,
-    "message": null,
-    "needs_review": false,
-    "start_s": 3.0,
-    "cut_s": 4.0,
-    "end_s": 5.0,
-    "left_slot_id": "cut-0",
-    "right_slot_id": "cut-1",
-    "duration_s": 2.0,
-    "balance": 0.5,
-    "bypassed": false,
-    "active_take_id": null,
-    "pending": false,
-    "takes": [],
-    "take_starts_at_s": 0.03333333333333333,
-    "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version."
-   }
-  },
-  {
-   "name": "quote",
-   "method": "POST",
-   "path": "/transitions/cut-790b0306-e37a-4486-b095-2099f68fb5f3/quote",
-   "body": {
-    "idea": {
-     "detail": "the round light",
-     "opening": "its warm glow",
-     "reveal": "the lamp"
+    "wish": "",
+    "another": false,
+    "cut": {
+     "left_slot_id": "cut-0",
+     "right_slot_id": "cut-1"
     }
    },
    "status": 200,
    "answer": {
-    "group_id": "cut-790b0306-e37a-4486-b095-2099f68fb5f3",
-    "digest": "ae67535c187154bb13a7db8df551bbeb8960e251721407954f2d2be5817ae382",
-    "estimate_usd": "0.20",
-    "seconds": 2,
-    "start_s": 3.0,
-    "cut_s": 4.0,
-    "end_s": 5.0,
-    "reuse_take_id": null,
-    "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version."
+    "code": "ideas",
+    "message": "Kria looked at your shots. Pick an idea, or describe your own.",
+    "ideas": [
+     {
+      "id": "34b3d3d0-a669-48ad-b666-ba27780c023c",
+      "kind": "cut",
+      "title": "Glow 1p00",
+      "line": "The sun turns into the lamp.",
+      "left_slot_id": "cut-0",
+      "right_slot_id": "cut-1",
+      "start_s": 3.0,
+      "cut_s": 4.0,
+      "end_s": 5.0,
+      "seconds": 2,
+      "estimate_usd": "0.20"
+     }
+    ]
+   }
+  },
+  {
+   "name": "ideas for words",
+   "method": "POST",
+   "path": "/transitions/ideas",
+   "body": {
+    "wish": "A title",
+    "another": false,
+    "cut": {
+     "left_slot_id": "cut-0",
+     "right_slot_id": "cut-1"
+    }
+   },
+   "status": 409,
+   "answer": {
+    "detail": {
+     "code": "idea_asks_for_words",
+     "message": "Describe only the picture. Add titles and captions in the editor, where you can change them."
+    }
    }
   },
   {
    "name": "make refused",
    "method": "POST",
-   "path": "/transitions/cut-790b0306-e37a-4486-b095-2099f68fb5f3/takes",
+   "path": "/transitions/ideas/34b3d3d0-a669-48ad-b666-ba27780c023c/make",
    "body": {
-    "idea": {
-     "detail": "the round light",
-     "opening": "warm fog",
-     "reveal": "the lamp"
-    },
-    "digest": "ae67535c187154bb13a7db8df551bbeb8960e251721407954f2d2be5817ae382"
+    "tap": "5b0a4f0e-6b43-4d3a-9d15-9d0f0b6f1830",
+    "estimate_usd": "0.01"
    },
    "status": 409,
    "answer": {
     "detail": {
      "code": "quote_changed",
-     "message": "The edit has changed. Check the price again before you make it."
+     "message": "The edit has changed. Look at the ideas again before you make one."
     }
    }
   },
   {
    "name": "make",
    "method": "POST",
-   "path": "/transitions/cut-790b0306-e37a-4486-b095-2099f68fb5f3/takes",
+   "path": "/transitions/ideas/34b3d3d0-a669-48ad-b666-ba27780c023c/make",
    "body": {
-    "idea": {
-     "detail": "the round light",
-     "opening": "its warm glow",
-     "reveal": "the lamp"
-    },
-    "digest": "ae67535c187154bb13a7db8df551bbeb8960e251721407954f2d2be5817ae382"
+    "tap": "5b0a4f0e-6b43-4d3a-9d15-9d0f0b6f1830",
+    "estimate_usd": "0.20"
    },
    "status": 200,
    "answer": {
-    "group_id": "cut-790b0306-e37a-4486-b095-2099f68fb5f3",
-    "state": "placeholder",
-    "code": null,
-    "message": null,
-    "needs_review": false,
-    "start_s": 3.0,
-    "cut_s": 4.0,
-    "end_s": 5.0,
-    "left_slot_id": "cut-0",
-    "right_slot_id": "cut-1",
-    "duration_s": 2.0,
-    "balance": 0.5,
-    "bypassed": false,
-    "active_take_id": null,
-    "pending": true,
-    "takes": [
+    "kind": "cut",
+    "group_id": "cut-371af5ea-4032-41c4-b94f-ed64e5b27e40"
+   }
+  },
+  {
+   "name": "list making",
+   "method": "GET",
+   "path": "/transitions",
+   "body": null,
+   "status": 200,
+   "answer": {
+    "transitions": [
      {
-      "take_id": "7016a670-b1c2-438f-8de4-f781443828c9",
-      "state": "making",
+      "group_id": "cut-371af5ea-4032-41c4-b94f-ed64e5b27e40",
+      "state": "placeholder",
       "code": null,
       "message": null,
-      "reason": null,
-      "can_choose": false,
-      "asset_id": null,
-      "created_at": "2026-12-27T04:19:44.809955Z"
+      "needs_review": false,
+      "start_s": 3.0,
+      "cut_s": 4.0,
+      "end_s": 5.0,
+      "left_slot_id": "cut-0",
+      "right_slot_id": "cut-1",
+      "duration_s": 2.0,
+      "balance": 0.5,
+      "bypassed": false,
+      "active_take_id": null,
+      "pending": true,
+      "takes": [
+       {
+        "take_id": "c990f301-6477-4cf8-9513-2ee6a5360d90",
+        "state": "making",
+        "code": null,
+        "message": null,
+        "reason": null,
+        "can_choose": false,
+        "asset_id": null,
+        "created_at": "2026-12-28T10:49:42.603736Z"
+       }
+      ],
+      "take_starts_at_s": 0.03333333333333333,
+      "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version."
      }
-    ],
-    "take_starts_at_s": 0.03333333333333333,
-    "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version."
+    ]
    }
   },
   {
@@ -295,7 +189,7 @@
    "answer": {
     "transitions": [
      {
-      "group_id": "cut-790b0306-e37a-4486-b095-2099f68fb5f3",
+      "group_id": "cut-371af5ea-4032-41c4-b94f-ed64e5b27e40",
       "state": "placeholder",
       "code": null,
       "message": null,
@@ -312,14 +206,14 @@
       "pending": false,
       "takes": [
        {
-        "take_id": "7016a670-b1c2-438f-8de4-f781443828c9",
+        "take_id": "c990f301-6477-4cf8-9513-2ee6a5360d90",
         "state": "ready",
         "code": "look_over",
         "message": "Kria could not check everything in this version. Look at faces and writing before you use it.",
         "reason": null,
         "can_choose": true,
-        "asset_id": "a5386ec6-b7f8-4a89-9ea7-71c455111163",
-        "created_at": "2026-12-27T04:19:44.809955Z"
+        "asset_id": "8d208f5c-4e78-430d-b418-330d88c82c51",
+        "created_at": "2026-12-28T10:49:42.603736Z"
        }
       ],
       "take_starts_at_s": 0.03333333333333333,
@@ -331,11 +225,11 @@
   {
    "name": "choose",
    "method": "POST",
-   "path": "/transitions/cut-790b0306-e37a-4486-b095-2099f68fb5f3/takes/7016a670-b1c2-438f-8de4-f781443828c9/choose",
+   "path": "/transitions/cut-371af5ea-4032-41c4-b94f-ed64e5b27e40/takes/c990f301-6477-4cf8-9513-2ee6a5360d90/choose",
    "body": null,
    "status": 200,
    "answer": {
-    "group_id": "cut-790b0306-e37a-4486-b095-2099f68fb5f3",
+    "group_id": "cut-371af5ea-4032-41c4-b94f-ed64e5b27e40",
     "state": "playing",
     "code": null,
     "message": null,
@@ -348,18 +242,18 @@
     "duration_s": 2.0,
     "balance": 0.5,
     "bypassed": false,
-    "active_take_id": "7016a670-b1c2-438f-8de4-f781443828c9",
+    "active_take_id": "c990f301-6477-4cf8-9513-2ee6a5360d90",
     "pending": false,
     "takes": [
      {
-      "take_id": "7016a670-b1c2-438f-8de4-f781443828c9",
+      "take_id": "c990f301-6477-4cf8-9513-2ee6a5360d90",
       "state": "ready",
       "code": "look_over",
       "message": "Kria could not check everything in this version. Look at faces and writing before you use it.",
       "reason": null,
       "can_choose": true,
-      "asset_id": "a5386ec6-b7f8-4a89-9ea7-71c455111163",
-      "created_at": "2026-12-27T04:19:44.809955Z"
+      "asset_id": "8d208f5c-4e78-430d-b418-330d88c82c51",
+      "created_at": "2026-12-28T10:49:42.603736Z"
      }
     ],
     "take_starts_at_s": 0.03333333333333333,
@@ -367,39 +261,15 @@
    }
   },
   {
-   "name": "quote again",
-   "method": "POST",
-   "path": "/transitions/cut-790b0306-e37a-4486-b095-2099f68fb5f3/quote",
-   "body": {
-    "idea": {
-     "detail": "the round light",
-     "opening": "its warm glow",
-     "reveal": "the lamp"
-    }
-   },
-   "status": 200,
-   "answer": {
-    "group_id": "cut-790b0306-e37a-4486-b095-2099f68fb5f3",
-    "digest": "52011cd9f4045cd95a9e6bf2c516fa4ef9da227f7325ad83ee9b9c04d6cea8c4",
-    "estimate_usd": "0.00",
-    "seconds": 2,
-    "start_s": 3.0,
-    "cut_s": 4.0,
-    "end_s": 5.0,
-    "reuse_take_id": "7016a670-b1c2-438f-8de4-f781443828c9",
-    "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version."
-   }
-  },
-  {
    "name": "change",
    "method": "POST",
-   "path": "/transitions/cut-790b0306-e37a-4486-b095-2099f68fb5f3",
+   "path": "/transitions/cut-371af5ea-4032-41c4-b94f-ed64e5b27e40",
    "body": {
     "bypassed": true
    },
    "status": 200,
    "answer": {
-    "group_id": "cut-790b0306-e37a-4486-b095-2099f68fb5f3",
+    "group_id": "cut-371af5ea-4032-41c4-b94f-ed64e5b27e40",
     "state": "bypassed",
     "code": null,
     "message": null,
@@ -412,18 +282,18 @@
     "duration_s": 2.0,
     "balance": 0.5,
     "bypassed": true,
-    "active_take_id": "7016a670-b1c2-438f-8de4-f781443828c9",
+    "active_take_id": "c990f301-6477-4cf8-9513-2ee6a5360d90",
     "pending": false,
     "takes": [
      {
-      "take_id": "7016a670-b1c2-438f-8de4-f781443828c9",
+      "take_id": "c990f301-6477-4cf8-9513-2ee6a5360d90",
       "state": "ready",
       "code": "look_over",
       "message": "Kria could not check everything in this version. Look at faces and writing before you use it.",
       "reason": null,
       "can_choose": true,
-      "asset_id": "a5386ec6-b7f8-4a89-9ea7-71c455111163",
-      "created_at": "2026-12-27T04:19:44.809955Z"
+      "asset_id": "8d208f5c-4e78-430d-b418-330d88c82c51",
+      "created_at": "2026-12-28T10:49:42.603736Z"
      }
     ],
     "take_starts_at_s": 0.03333333333333333,
@@ -433,7 +303,7 @@
   {
    "name": "remove",
    "method": "DELETE",
-   "path": "/transitions/cut-790b0306-e37a-4486-b095-2099f68fb5f3",
+   "path": "/transitions/cut-371af5ea-4032-41c4-b94f-ed64e5b27e40",
    "body": null,
    "status": 204,
    "answer": null
@@ -451,252 +321,47 @@
  ],
  "loop": [
   {
-   "name": "options",
+   "name": "ideas",
    "method": "POST",
-   "path": "/loop/options",
-   "body": null,
+   "path": "/transitions/ideas",
+   "body": {
+    "wish": "",
+    "another": false,
+    "loop": true
+   },
    "status": 200,
    "answer": {
-    "recommended": "loop",
-    "code": "connection",
-    "message": "These two shots look alike enough to connect.",
-    "options": [
+    "code": "ideas",
+    "message": "Kria looked at your shots. Pick an idea, or describe your own.",
+    "ideas": [
      {
-      "duration_s": 3.0,
-      "balance": 1.0,
-      "start_s": 9.0,
-      "cut_s": 12.0,
-      "end_s": 12.0,
-      "first_frame": {
-       "media_id": "clip-2",
-       "source_s": 1.966667
-      },
-      "last_frame": {
-       "media_id": "clip-0",
-       "source_s": 1.0
-      },
-      "connection": {
-       "score": 0.8797,
-       "visual": 0.9203,
-       "coverage": 0.5624,
-       "perspective": 0.9955,
-       "motion": 1.0,
-       "connects": true
-      }
-     },
-     {
-      "duration_s": 2.0,
-      "balance": 1.0,
+      "id": "5f7f86e4-a5d6-4904-8c12-8fe5e89f3c94",
+      "kind": "loop",
+      "title": "Glow 1p00",
+      "line": "The sun turns into the lamp.",
+      "left_slot_id": "cut-2",
+      "right_slot_id": "cut-0",
       "start_s": 10.0,
       "cut_s": 12.0,
       "end_s": 12.0,
-      "first_frame": {
-       "media_id": "clip-2",
-       "source_s": 2.966667
-      },
-      "last_frame": {
-       "media_id": "clip-0",
-       "source_s": 1.0
-      },
-      "connection": {
-       "score": 0.8295,
-       "visual": 0.7959,
-       "coverage": 0.5605,
-       "perspective": 0.995,
-       "motion": 1.0,
-       "connects": true
-      }
-     },
-     {
-      "duration_s": 1.5,
-      "balance": 1.0,
-      "start_s": 10.5,
-      "cut_s": 12.0,
-      "end_s": 12.0,
-      "first_frame": {
-       "media_id": "clip-2",
-       "source_s": 3.466667
-      },
-      "last_frame": {
-       "media_id": "clip-0",
-       "source_s": 1.0
-      },
-      "connection": {
-       "score": 0.8087,
-       "visual": 0.7414,
-       "coverage": 0.5614,
-       "perspective": 0.9995,
-       "motion": 1.0,
-       "connects": true
-      }
-     },
-     {
-      "duration_s": 1.0,
-      "balance": 1.0,
-      "start_s": 11.0,
-      "cut_s": 12.0,
-      "end_s": 12.0,
-      "first_frame": {
-       "media_id": "clip-2",
-       "source_s": 3.966667
-      },
-      "last_frame": {
-       "media_id": "clip-0",
-       "source_s": 1.0
-      },
-      "connection": {
-       "score": 0.7872,
-       "visual": 0.689,
-       "coverage": 0.5623,
-       "perspective": 0.9957,
-       "motion": 1.0,
-       "connects": true
-      }
+      "seconds": 2,
+      "estimate_usd": "0.20"
      }
-    ],
-    "starters": [
-     {
-      "id": "light",
-      "detail": "light",
-      "motif": "its warm glow"
-     },
-     {
-      "id": "water",
-      "detail": "water",
-      "motif": "rising bubbles"
-     },
-     {
-      "id": "fabric",
-      "detail": "shirt",
-      "motif": "its woven fabric"
-     },
-     {
-      "id": "sky",
-      "detail": "sky",
-      "motif": "thin drifting clouds"
-     }
-    ],
-    "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version."
-   }
-  },
-  {
-   "name": "add",
-   "method": "POST",
-   "path": "/loop",
-   "body": {
-    "duration_s": 2
-   },
-   "status": 200,
-   "answer": {
-    "loop": {
-     "group_id": "loop-f1437f99-9d4e-4f30-89e5-e757a9219141",
-     "state": "placeholder",
-     "code": null,
-     "message": null,
-     "needs_review": false,
-     "start_s": 10.0,
-     "cut_s": 12.0,
-     "end_s": 12.0,
-     "left_slot_id": "cut-2",
-     "right_slot_id": "cut-0",
-     "duration_s": 2.0,
-     "balance": 1.0,
-     "bypassed": false,
-     "active_take_id": null,
-     "pending": false,
-     "takes": [],
-     "take_starts_at_s": 0.03333333333333333,
-     "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version.",
-     "sound": "as_is"
-    },
-    "opening_closes": false,
-    "has_music": false,
-    "preview": {
-     "passes": 2,
-     "pass_s": 12.0,
-     "wraps_at_s": 12.0,
-     "look_from_s": 9.0,
-     "look_to_s": 14.0
-    }
-   }
-  },
-  {
-   "name": "quote",
-   "method": "POST",
-   "path": "/loop/quote",
-   "body": {
-    "idea": {
-     "detail": "light",
-     "motif": "its warm glow"
-    }
-   },
-   "status": 200,
-   "answer": {
-    "group_id": "loop-f1437f99-9d4e-4f30-89e5-e757a9219141",
-    "digest": "d87c5cb4f9a77b27a600b7e7ec4f8dc5413070986dd46728d1574e6125f647a4",
-    "estimate_usd": "0.20",
-    "seconds": 2,
-    "start_s": 10.0,
-    "cut_s": 12.0,
-    "end_s": 12.0,
-    "reuse_take_id": null,
-    "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version."
+    ]
    }
   },
   {
    "name": "make",
    "method": "POST",
-   "path": "/loop/takes",
+   "path": "/transitions/ideas/5f7f86e4-a5d6-4904-8c12-8fe5e89f3c94/make",
    "body": {
-    "idea": {
-     "detail": "light",
-     "motif": "its warm glow"
-    },
-    "digest": "d87c5cb4f9a77b27a600b7e7ec4f8dc5413070986dd46728d1574e6125f647a4"
+    "tap": "5b0a4f0e-6b43-4d3a-9d15-9d0f0b6f1830",
+    "estimate_usd": "0.20"
    },
    "status": 200,
    "answer": {
-    "loop": {
-     "group_id": "loop-f1437f99-9d4e-4f30-89e5-e757a9219141",
-     "state": "placeholder",
-     "code": null,
-     "message": null,
-     "needs_review": false,
-     "start_s": 10.0,
-     "cut_s": 12.0,
-     "end_s": 12.0,
-     "left_slot_id": "cut-2",
-     "right_slot_id": "cut-0",
-     "duration_s": 2.0,
-     "balance": 1.0,
-     "bypassed": false,
-     "active_take_id": null,
-     "pending": true,
-     "takes": [
-      {
-       "take_id": "c39ab34c-6ac6-4701-9bce-cb90394d84c2",
-       "state": "making",
-       "code": null,
-       "message": null,
-       "reason": null,
-       "can_choose": false,
-       "asset_id": null,
-       "created_at": "2026-12-27T04:19:50.702967Z"
-      }
-     ],
-     "take_starts_at_s": 0.03333333333333333,
-     "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version.",
-     "sound": "as_is"
-    },
-    "opening_closes": false,
-    "has_music": false,
-    "preview": {
-     "passes": 2,
-     "pass_s": 12.0,
-     "wraps_at_s": 12.0,
-     "look_from_s": 9.0,
-     "look_to_s": 14.0
-    }
+    "kind": "loop",
+    "group_id": "loop-8c974951-26c0-4c5f-ac24-9dc787b02aca"
    }
   },
   {
@@ -707,7 +372,7 @@
    "status": 200,
    "answer": {
     "loop": {
-     "group_id": "loop-f1437f99-9d4e-4f30-89e5-e757a9219141",
+     "group_id": "loop-8c974951-26c0-4c5f-ac24-9dc787b02aca",
      "state": "placeholder",
      "code": null,
      "message": null,
@@ -724,14 +389,14 @@
      "pending": false,
      "takes": [
       {
-       "take_id": "c39ab34c-6ac6-4701-9bce-cb90394d84c2",
+       "take_id": "bcf06a21-4d1c-461d-874f-0d3453449257",
        "state": "ready",
        "code": "look_over",
        "message": "Kria could not check everything in this version. Look at faces and writing before you use it.",
        "reason": null,
        "can_choose": true,
-       "asset_id": "fd3c1e8d-b2a3-4507-8023-ce00a722d24c",
-       "created_at": "2026-12-27T04:19:50.702967Z"
+       "asset_id": "9c0c6ed8-07b0-4a71-b206-b5a3fc7fb67b",
+       "created_at": "2026-12-28T10:49:52.580534Z"
       }
      ],
      "take_starts_at_s": 0.03333333333333333,
@@ -752,12 +417,12 @@
   {
    "name": "choose",
    "method": "POST",
-   "path": "/loop/takes/c39ab34c-6ac6-4701-9bce-cb90394d84c2/choose",
+   "path": "/loop/takes/bcf06a21-4d1c-461d-874f-0d3453449257/choose",
    "body": null,
    "status": 200,
    "answer": {
     "loop": {
-     "group_id": "loop-f1437f99-9d4e-4f30-89e5-e757a9219141",
+     "group_id": "loop-8c974951-26c0-4c5f-ac24-9dc787b02aca",
      "state": "playing",
      "code": null,
      "message": null,
@@ -770,18 +435,18 @@
      "duration_s": 2.0,
      "balance": 1.0,
      "bypassed": false,
-     "active_take_id": "c39ab34c-6ac6-4701-9bce-cb90394d84c2",
+     "active_take_id": "bcf06a21-4d1c-461d-874f-0d3453449257",
      "pending": false,
      "takes": [
       {
-       "take_id": "c39ab34c-6ac6-4701-9bce-cb90394d84c2",
+       "take_id": "bcf06a21-4d1c-461d-874f-0d3453449257",
        "state": "ready",
        "code": "look_over",
        "message": "Kria could not check everything in this version. Look at faces and writing before you use it.",
        "reason": null,
        "can_choose": true,
-       "asset_id": "fd3c1e8d-b2a3-4507-8023-ce00a722d24c",
-       "created_at": "2026-12-27T04:19:50.702967Z"
+       "asset_id": "9c0c6ed8-07b0-4a71-b206-b5a3fc7fb67b",
+       "created_at": "2026-12-28T10:49:52.580534Z"
       }
      ],
      "take_starts_at_s": 0.03333333333333333,
@@ -809,7 +474,7 @@
    "status": 200,
    "answer": {
     "loop": {
-     "group_id": "loop-f1437f99-9d4e-4f30-89e5-e757a9219141",
+     "group_id": "loop-8c974951-26c0-4c5f-ac24-9dc787b02aca",
      "state": "playing",
      "code": null,
      "message": null,
@@ -822,18 +487,70 @@
      "duration_s": 2.0,
      "balance": 1.0,
      "bypassed": false,
-     "active_take_id": "c39ab34c-6ac6-4701-9bce-cb90394d84c2",
+     "active_take_id": "bcf06a21-4d1c-461d-874f-0d3453449257",
      "pending": false,
      "takes": [
       {
-       "take_id": "c39ab34c-6ac6-4701-9bce-cb90394d84c2",
+       "take_id": "bcf06a21-4d1c-461d-874f-0d3453449257",
        "state": "ready",
        "code": "look_over",
        "message": "Kria could not check everything in this version. Look at faces and writing before you use it.",
        "reason": null,
        "can_choose": true,
-       "asset_id": "fd3c1e8d-b2a3-4507-8023-ce00a722d24c",
-       "created_at": "2026-12-27T04:19:50.702967Z"
+       "asset_id": "9c0c6ed8-07b0-4a71-b206-b5a3fc7fb67b",
+       "created_at": "2026-12-28T10:49:52.580534Z"
+      }
+     ],
+     "take_starts_at_s": 0.03333333333333333,
+     "note": "The camera movement is part of the clip. You can change its length, place, sound and titles, but a different movement needs a new version.",
+     "sound": "fade"
+    },
+    "opening_closes": false,
+    "has_music": false,
+    "preview": {
+     "passes": 2,
+     "pass_s": 12.0,
+     "wraps_at_s": 12.0,
+     "look_from_s": 9.0,
+     "look_to_s": 14.0
+    }
+   }
+  },
+  {
+   "name": "move",
+   "method": "POST",
+   "path": "/loop",
+   "body": {
+    "duration_s": 2
+   },
+   "status": 200,
+   "answer": {
+    "loop": {
+     "group_id": "loop-8c974951-26c0-4c5f-ac24-9dc787b02aca",
+     "state": "playing",
+     "code": null,
+     "message": null,
+     "needs_review": false,
+     "start_s": 10.0,
+     "cut_s": 12.0,
+     "end_s": 12.0,
+     "left_slot_id": "cut-2",
+     "right_slot_id": "cut-0",
+     "duration_s": 2.0,
+     "balance": 1.0,
+     "bypassed": false,
+     "active_take_id": "bcf06a21-4d1c-461d-874f-0d3453449257",
+     "pending": false,
+     "takes": [
+      {
+       "take_id": "bcf06a21-4d1c-461d-874f-0d3453449257",
+       "state": "ready",
+       "code": "look_over",
+       "message": "Kria could not check everything in this version. Look at faces and writing before you use it.",
+       "reason": null,
+       "can_choose": true,
+       "asset_id": "9c0c6ed8-07b0-4a71-b206-b5a3fc7fb67b",
+       "created_at": "2026-12-28T10:49:52.580534Z"
       }
      ],
      "take_starts_at_s": 0.03333333333333333,

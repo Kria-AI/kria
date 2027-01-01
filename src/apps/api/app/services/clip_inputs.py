@@ -1,0 +1,164 @@
+"""The piece of a creator's own footage that a generated change starts from.
+
+A piece is a silent MP4 in its post's folder, cut to exactly the seconds that are priced and cropped
+as the video shows it. Its identity is the hash of its bytes. Loading proves who owns it and that it
+is still the approved one, before anything is spent. Failure modes: rows 40 to 48 of
+docs/pipelines/generated-media-fal.md.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import tempfile
+import uuid
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+from google.api_core.exceptions import NotFound
+from PIL import Image
+
+from app import storage
+from app.pipeline import boundary_pictures
+from app.services import reference_frames
+from app.services.phone_visuals import _owned_pool_path
+from app.services.reference_frames import Framing, ReferenceFrameError
+
+FPS = 24
+MAX_CLIP_BYTES = 20 * 1024 * 1024
+_SIZES = {"9:16": (720, 1280), "16:9": (1280, 720)}
+_TIMEOUT_S = 90
+_TAGGED = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+_TO_BT709 = f"scale=out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p,{_TAGGED}"
+_ENCODED = (
+    *("-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p"),
+    *("-r", str(FPS), "-colorspace", "bt709", "-color_primaries", "bt709"),
+    *("-color_trc", "bt709", "-map_metadata", "-1", "-movflags", "+faststart"),
+)
+# The last picture may stand for the moment after it, never for a missing piece of footage.
+_MAX_SHORT_S = 0.05
+
+
+class ClipRefused(ValueError):
+    """``code`` is stable for callers."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class ClipInput:
+    path: str
+    generation: str
+    sha256: str
+    seconds: int
+
+    def identity(self) -> dict[str, Any]:
+        """What an approval is for. Where the piece is stored is not part of it."""
+        return {"sha256": self.sha256, "seconds": self.seconds}
+
+    def as_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def cut_clip(
+    footage: Path,
+    target: Path,
+    *,
+    start_s: float,
+    seconds: int,
+    canvas: Literal["9:16", "16:9"],
+    crop: Framing | None = None,
+    needed_s: float | None = None,
+) -> Path:
+    """``seconds`` of ``footage`` from ``start_s``, silent, in SDR and in the video's shape. When
+    only the first ``needed_s`` are ever shown, the footage may end after them, and its last picture
+    stands still for the rest."""
+    try:
+        probed = reference_frames._probe(footage)
+    except ReferenceFrameError as exc:
+        raise ClipRefused("clip_unusable", "The footage cannot be read") from exc
+    times = probed["pts"]
+    step = (times[-1] - times[0]) / max(len(times) - 1, 1)
+    needed_s = seconds if needed_s is None else min(needed_s, seconds)
+    if start_s < 0 or start_s + needed_s > times[-1] - times[0] + step + _MAX_SHORT_S:
+        raise ClipRefused("clip_too_short", "The footage is shorter than the piece")
+    size = reference_frames._upright_size(probed["width"], probed["height"], probed["rotation"])
+    width, height = _SIZES[canvas]
+    filters = [f"fps={FPS}", f"tpad=stop_mode=clone:stop={seconds * FPS}"]
+    if probed["transfer"] in reference_frames._HDR_TRANSFERS:
+        filters.append(reference_frames._HDR_TO_SDR)
+    if cropped := reference_frames._crop_filter(crop, *size):
+        filters.append(cropped)
+    filters += [
+        f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos"
+        ":out_color_matrix=bt709:out_range=tv",
+        f"crop={width}:{height},setsar=1,format=yuv420p",
+        _TAGGED,
+    ]
+    command = [
+        *("ffmpeg", "-y", "-v", "error", "-ss", f"{start_s:.6f}", "-i", str(footage)),
+        *("-map", "0:v:0", "-an", "-vf", ",".join(filters), "-frames:v", str(seconds * FPS)),
+        *(*_ENCODED, str(target)),
+    ]
+    try:
+        subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        raise ClipRefused("clip_unusable", "The footage cannot be cut") from exc
+    return target
+
+
+def still_clip(photo: Path, target: Path, *, seconds: int, canvas: str, crop: Framing) -> Path:
+    """``seconds`` of a photo standing still, upright and cropped as the video shows it."""
+    width, height = _SIZES[canvas]
+    try:
+        picture = boundary_pictures.read_photo(photo)
+        shown = {"canvas": (width, height), "source_crop": asdict(crop)}
+        frame = boundary_pictures.draw(picture, shown, (width, height))
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ClipRefused("clip_unusable", "The photo cannot be read") from exc
+    command = [
+        *("ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"),
+        *("-s", f"{width}x{height}", "-r", str(FPS), "-i", "pipe:0", "-an"),
+        *("-vf", f"loop=loop={seconds * FPS - 1}:size=1:start=0,{_TO_BT709}"),
+        *("-frames:v", str(seconds * FPS), *_ENCODED, str(target)),
+    ]
+    try:
+        subprocess.run(
+            command, input=frame.tobytes(), check=True, capture_output=True, timeout=_TIMEOUT_S
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        raise ClipRefused("clip_unusable", "The photo cannot be used") from exc
+    return target
+
+
+def store_clip(folder: str, local: Path, *, seconds: int) -> ClipInput:
+    """Keep a piece under ``folder``, named by its bytes, so storing it again changes nothing."""
+    content = local.read_bytes()
+    if not 0 < len(content) <= MAX_CLIP_BYTES:
+        raise ClipRefused("clip_unusable", "The piece is too large to send")
+    sha256 = hashlib.sha256(content).hexdigest()
+    path = f"{folder}piece-{sha256}.mp4"
+    metadata = storage.upload_local_file_immutable(str(local), path, "video/mp4")
+    return ClipInput(path, str(metadata.generation), sha256, seconds)
+
+
+def load_clip(owner_id: uuid.UUID, item_id: uuid.UUID, piece: ClipInput) -> bytes:
+    """The approved piece's bytes, or `ClipRefused`."""
+    if not _owned_pool_path(piece.path, f"users/{owner_id}/plan/{item_id}/pool/"):
+        raise ClipRefused("clip_not_owned", "The piece does not belong to this post")
+    try:
+        metadata = storage.object_metadata(piece.path)
+        if str(metadata.generation) != piece.generation or metadata.size > MAX_CLIP_BYTES:
+            raise ClipRefused("clip_changed", "The piece changed after it was approved")
+        with tempfile.TemporaryDirectory(prefix="kria-piece-") as directory:
+            local = Path(directory) / "piece.mp4"
+            storage.download_generation_to_file(piece.path, str(local), generation=piece.generation)
+            content = local.read_bytes()
+    except (FileNotFoundError, NotFound) as exc:
+        raise ClipRefused("clip_missing", "The piece is no longer stored") from exc
+    if hashlib.sha256(content).hexdigest() != piece.sha256:
+        raise ClipRefused("clip_changed", "The piece changed after it was approved")
+    return content

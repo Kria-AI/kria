@@ -122,6 +122,9 @@ final class NativeFontCatalog: @unchecked Sendable {
         return Font(font)
     }
 
+    /// The same for words that are part of a picture: the size stays what it is at every text size.
+    func fixedFont(_ name: String, size: CGFloat) -> Font { ctFont(name, size: size).map { Font($0) } ?? .system(size: size, weight: .bold) }
+
     private func graphicsFont(_ name: String) -> CGFont? {
         lock.lock(); defer { lock.unlock() }
         if let cached = graphicsCache[name] { return cached }

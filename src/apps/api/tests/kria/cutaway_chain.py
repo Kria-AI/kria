@@ -17,7 +17,7 @@ from app.config import settings
 from app.database import sync_engine, sync_session
 from app.kria import scene_backend
 from app.models import GeneratedMediaOperation, Job, PlanItemAsset, User
-from app.services import fal_transport
+from app.services import fal_transport, visual_asks, visual_checks
 from app.services import fal_video_jobs as jobs
 from app.services.client_protocol import clear_request_context
 from app.services.generated_media_consent import GENERATED_MEDIA_CONSENT_VERSION
@@ -99,6 +99,8 @@ class Cutaways:
             kind, operation_id, attempt = self.queue.pop(0)
             if kind == "poll":
                 jobs.poll_video_job(operation_id, attempt=attempt, client=self.fake.client())
+            elif kind == "remake":
+                visual_asks.remake(operation_id)
             else:
                 jobs.admit_video_job(operation_id)
 
@@ -273,6 +275,9 @@ def start(
         lambda op, *, attempt, countdown: world.queue.append(("poll", op, attempt)),
     )
     monkeypatch.setattr(jobs, "enqueue_admission", lambda op: world.queue.append(("admit", op, 0)))
+    monkeypatch.setattr(
+        visual_checks, "enqueue_remake", lambda take: world.queue.append(("remake", take.id, 0))
+    )
     monkeypatch.setattr(jobs, "enqueue_poster", lambda asset_id: None)
     return world
 

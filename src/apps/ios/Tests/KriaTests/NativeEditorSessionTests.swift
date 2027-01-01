@@ -1687,23 +1687,26 @@ final class NativeEditorSessionTests: XCTestCase {
 
     /// A background or lip-sync creator-song edit on a device recipe whose song file is 4s long and whose
     /// bed plays 1s...3s of it; `caps` are the nested `user_song.{volume,window,remove}` editable flags.
-    private func userSongSession(mode: String, caps: [String: Bool], songDuration: Double = 200, videoDuration: Double = 2,
+    /// `song`: its sound, played from its start, the clip it plays over, for how long, and the editor's stills. Without it: two
+    /// silent seconds, over a clip this phone does not have.
+    func userSongSession(mode: String, caps: [String: Bool], songDuration: Double = 200, videoDuration: Double = 2,
                                  originalAudio: Bool = false, savedOriginalLevel: Double? = nil,
                                  pool: NativeEditorSourcePool? = nil, chatSong: JSONValue? = nil,
-                                 talking: Bool = false,
+                                 talking: Bool = false, song tones: (file: Data, clip: URL, length: Double, stills: NativePreviewFrameRenderer)? = nil,
                                  editVariant: ((inout [String: JSONValue]) -> Void)? = nil) async throws -> (NativeEditorSession, EditorCommitSpy, URL) {
         let threadID = UUID(), jobID = UUID()
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
-        addTeardownBlock { try? FileManager.default.removeItem(at: wav) }
-        try Self.silentWAV(seconds: 4).write(to: wav)
+        defer { try? FileManager.default.removeItem(at: wav) }
+        try (tones?.file ?? Self.silentWAV(seconds: 4)).write(to: wav)
+        let songStart: Double = tones == nil ? 1 : 0, songLength = tones?.length ?? 2
         let fingerprint = try SHA256Fingerprinter().fingerprint(file: wav)
         let song = RenderAssetReference(id: "song-item", fingerprint: try RenderFingerprint(fingerprint),
                                         source: .song(planItemID: "item", generation: "3"))
         var recipe = deviceRenderRequest(jobID: jobID, revision: 1, digest: "a").recipe
-        recipe.assets.append(MediaAsset(id: song.id, relativePath: song.id, fingerprint: fingerprint, duration: 4))
+        recipe.assets.append(MediaAsset(id: song.id, relativePath: song.id, fingerprint: fingerprint, duration: songStart + max(3, songLength)))
         // A Talking edit's song is a music-role track under the voice, with no music bed id (KRI-1578).
         recipe.tracks.append(TimelineTrack(id: talking ? "music" : "song", kind: .audio, clips: [
-            TimelineClip(id: "song-bed", sourceAssetID: song.id, sourceStart: 1, sourceDuration: 2, volume: 1)], role: talking ? .music : nil))
+            TimelineClip(id: "song-bed", sourceAssetID: song.id, sourceStart: songStart, sourceDuration: songLength, volume: 1)], role: talking ? .music : nil))
         recipe.audio = talking ? AudioMixRecipe(originalVolume: 1) : AudioMixRecipe(musicAssetID: song.id, originalVolume: 0)
         recipe.assetManifest = RenderAssetManifest(assets: [song])
         let request = DeviceRenderRequest(identity: DeviceRenderIdentity(jobID: jobID, variantID: "variant", recipeRevision: 1,
@@ -1717,10 +1720,14 @@ final class NativeEditorSessionTests: XCTestCase {
         authoritative["music_playback_mode"] = .string("reference_only")
         authoritative["source_audio_preserved"] = .bool(talking)
         authoritative["user_song"] = .object(["title": .string("Midnight Drive"), "mode": .string(mode),
-            "duration_s": .number(songDuration), "window_start_s": .number(1), "window_end_s": .number(3)])
+            "duration_s": .number(songDuration), "window_start_s": .number(songStart), "window_end_s": .number(songStart + songLength)])
         if let savedOriginalLevel {
             authoritative["resolved_archetype"] = .string("guided_story")
             authoritative["original_audio_level"] = .number(savedOriginalLevel)
+        }
+        if tones != nil {
+            authoritative["user_timeline"] = .object(["slots": .array([.object(["slot_id": .string("slot"), "clip_index": .number(0), "in_s": .number(0),
+                "duration_s": .number(videoDuration), "source_duration_s": .number(videoDuration + 0.5), "removed": .bool(false)])])])
         }
         editVariant?(&authoritative)
         authoritative["editor_capabilities"] = .object([
@@ -1740,8 +1747,16 @@ final class NativeEditorSessionTests: XCTestCase {
             authoritativeVariant: authoritative
         )
         fake.sourcePoolResult = pool ?? NativeEditorSourcePool(clips: [], baseGeneration: "generation-1")
+        if let tones {
+            let clip = try await AssetImportCoordinator(project: project).importAsset(from: tones.clip), print = try XCTUnwrap(clip.fingerprint)
+            try SourceAssetStore(project: project).bind(mediaID: "take", original: clip)
+            let original = OriginalMediaDescriptor(sha256: print.hex, byteCount: print.byteCount, durationS: videoDuration + 0.5,
+                width: 90, height: 160, orientationDegrees: 0, hasAudio: true)
+            fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: NativeTimelineSource(
+                mediaID: "take", sourceURL: nil, original: original, localRequired: true))], baseGeneration: "generation-1")
+        }
         fake.deviceRenderResponse = DeviceRenderStatusResponse(phase: "published", request: request, publishedGeneration: "generation-1")
-        let session = NativeEditorSession()
+        let session = NativeEditorSession(previewFrameRenderer: tones?.stills ?? NativePreviewImageRequest.render)
         await session.load(api: fake, threadID: threadID)
         return (session, fake, try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")))
     }
@@ -3408,6 +3423,101 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertTrue(missingTrack.fallbackOffersRetry, "a fresh status read may identify the speaker")
     }
 
+    /// KRI-1975: the connection drops while a clip is placed, and the creator places it again. Before, the second tap
+    /// started a new try beside the failed one, and Retry on the failed row then put the same clip in a second time.
+    func testAClipPlacedAgainAfterALostConnectionIsInTheVideoOnce() async throws {
+        let (session, fake, uploads) = try await Self.phoneVoiceoverSession(mediaOpen: true)
+        defer { _ = uploads }
+        let clip = try XCTUnwrap(fake.visualPool?.first { $0.kind == "video" })
+        fake.registerEditorSourceErrors = [URLError(.networkConnectionLost)]
+
+        await session.addLibraryVisual(clip)
+        XCTAssertTrue(session.document.visualBlocks.isEmpty)
+        XCTAssertNotNil(session.visualError)
+        XCTAssertEqual(session.pendingEditorImports.map(\.status), ["failed"])
+
+        await session.addLibraryVisual(clip)
+        // Whatever is still listed as failed can be retried by the creator, so it is.
+        for stale in session.pendingEditorImports { await session.retryPendingEditorImport(stale) }
+        for _ in 0..<200 where !session.pendingEditorImports.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+
+        XCTAssertEqual(session.document.visualBlocks.map { $0.raw["asset_id"]?.stringValue }, [Self.voiceoverVideoID])
+        XCTAssertNil(session.visualError, "The clip is in the video, so nothing says it couldn't be added")
+        XCTAssertTrue(session.pendingEditorImports.isEmpty)
+        XCTAssertEqual(Set(fake.registeredImportIDs).count, 1, "The second tap carried on the same try")
+
+        // Placing the same clip again on purpose, at another moment of the video, is a new try and a second copy.
+        session.currentTime = 0.5
+        await session.addLibraryVisual(clip)
+        XCTAssertEqual(session.document.visualBlocks.map { $0.raw["asset_id"]?.stringValue }, [Self.voiceoverVideoID, Self.voiceoverVideoID])
+        XCTAssertEqual(Set(fake.registeredImportIDs).count, 2)
+        XCTAssertEqual(Set(session.document.visualBlocks.compactMap { $0.raw["editor_source_placement_id"]?.stringValue }).count, 2)
+        XCTAssertEqual(Set(session.document.visualBlocks.map(\.startS)).count, 2, "The second copy starts at its own time")
+        XCTAssertNil(session.visualError)
+    }
+
+    /// KRI-1975, the server already has it: the registration reached the server and was recorded there, and the
+    /// connection dropped before the app heard that the file is ready. Placing the clip again asks the server about
+    /// that same registration, so the server holds one and the video gets one copy.
+    func testAClipTheServerRecordedBeforeTheConnectionDroppedIsInTheVideoOnce() async throws {
+        let (session, fake, uploads) = try await Self.phoneVoiceoverSession(mediaOpen: true)
+        defer { _ = uploads }
+        let clip = try XCTUnwrap(fake.visualPool?.first { $0.kind == "video" })
+        let ready = try XCTUnwrap(fake.registerEditorSourceResponses[clip.id])
+        // The server answers the registration (recorded, still preparing); the answer to "is it ready?" is lost.
+        fake.registerEditorSourceResponses[clip.id] = EditorSourceRegistrationResponse(importID: ready.importID, status: "preparing",
+            sourceID: ready.sourceID, sourceIndex: nil, source: nil, error: nil, reasonCode: nil, retryable: true)
+        fake.editorSourceLostAnswer = URLError(.networkConnectionLost)
+
+        await session.addLibraryVisual(clip)
+        XCTAssertEqual(fake.registeredImportIDs.count, 1, "The server recorded the registration")
+        XCTAssertTrue(session.document.visualBlocks.isEmpty)
+        XCTAssertNotNil(session.visualError)
+        XCTAssertEqual(session.pendingEditorImports.map(\.status), ["failed"])
+
+        // Back online. The server finished the file meanwhile and answers the same registration with it.
+        fake.editorSourceLostAnswer = nil
+        fake.registerEditorSourceResponses[clip.id] = ready
+        await session.addLibraryVisual(clip)
+        for stale in session.pendingEditorImports { await session.retryPendingEditorImport(stale) }
+        for _ in 0..<200 where !session.pendingEditorImports.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+
+        XCTAssertEqual(Set(fake.registeredImportIDs).count, 1, "The server was asked about the one registration it has, never a second")
+        XCTAssertEqual(session.document.visualBlocks.map { $0.raw["asset_id"]?.stringValue }, [Self.voiceoverVideoID])
+        XCTAssertNil(session.visualError)
+        XCTAssertTrue(session.pendingEditorImports.isEmpty)
+    }
+
+    /// KRI-1975, the other order: Retry on the failed row is still on its way when the creator taps Place for that clip.
+    func testPlacingAClipWhileItsRetryIsOnTheWayAddsItOnce() async throws {
+        let (session, fake, uploads) = try await Self.phoneVoiceoverSession(mediaOpen: true)
+        defer { _ = uploads }
+        let clip = try XCTUnwrap(fake.visualPool?.first { $0.kind == "video" })
+        let ready = try XCTUnwrap(fake.registerEditorSourceResponses[clip.id])
+        fake.registerEditorSourceErrors = [URLError(.networkConnectionLost)]
+        await session.addLibraryVisual(clip)
+        let failed = try XCTUnwrap(session.pendingEditorImports.first)
+        XCTAssertEqual(failed.status, "failed")
+
+        // The server is still preparing the file, so the retry waits.
+        let preparing = EditorSourceRegistrationResponse(importID: ready.importID, status: "preparing", sourceID: ready.sourceID,
+            sourceIndex: nil, source: nil, error: nil, reasonCode: nil, retryable: true)
+        fake.registerEditorSourceResponses[clip.id] = preparing
+        fake.editorSourceResponse = preparing
+        await session.retryPendingEditorImport(failed)
+        XCTAssertEqual(session.pendingEditorImports.map(\.status), ["preparing"])
+        let registrations = fake.registeredImportIDs.count
+
+        await session.addLibraryVisual(clip)
+        XCTAssertEqual(fake.registeredImportIDs.count, registrations, "The tap starts nothing beside the retry")
+        XCTAssertEqual(session.pendingEditorImports.count, 1)
+
+        fake.editorSourceResponse = ready
+        for _ in 0..<200 where !session.pendingEditorImports.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(session.document.visualBlocks.map { $0.raw["asset_id"]?.stringValue }, [Self.voiceoverVideoID])
+        XCTAssertNil(session.visualError)
+    }
+
     /// KRI-287: Visuals → "Add photo or video" on a phone Voiceover edit. The
     /// server opens `phone_editor_media` + `visual_blocks` with the revision the
     /// app registers against; each import is admitted, placed at the playhead,
@@ -4162,30 +4272,67 @@ final class NativeEditorSessionTests: XCTestCase {
     // 4. A Save that swaps a clip rebuilds more than once, or blanks the preview while it rebuilds.
     // 5. With the flag off, anything changes.
 
-    private static let keepTextID = "00000000-0000-4000-8000-000000000100"
+    static let keepTextID = "00000000-0000-4000-8000-000000000100"
+
+    /// Where the editor keeps its converted copy of the last session's saved clip, when that is HDR.
+    static var savedClipCopy: URL?
 
     /// A montage cut of one original on this phone with one text element, saved and published as generation-2. The
     /// source pool after the Save names `savedClip` ("source" is the clip the editor opened with).
     /// `cards`: the edit also has a video card showing the first of these files, and the Save's video shows the second.
-    private static func keepPreviewSession(keep: Bool, savedClip: String = "source", cards: [String] = [])
+    /// `photo`: the edit also shows a photo from Visuals, stored under this name; the Save's video shows `savedPhoto`.
+    /// With none there, the photo is deleted before the Save.
+    /// `sound`: the edit also plays a sound effect. `unreadableCard`: it also has a card whose file cannot be fetched (a
+    /// non-https link fails with no network). `snapshots`: opened the way a tap opens it, for an account that keeps what an
+    /// open read on this phone, there.
+    /// `converted`: without it, the saved clip is as new to this phone as after an install.
+    static func keepPreviewSession(keep: Bool, savedClip: String = "source", converted: Bool = true, length: Double = 2, compactHDR: Bool = false, cards: [String] = [], photo: String? = nil, savedPhoto: String? = nil,
+                                   sound: Bool = false, unreadableCard: Bool = false,
+                                   threadID: UUID = UUID(), jobID: UUID = UUID(), snapshots: EditorOpenSnapshots? = nil,
+                                   previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render)
         async throws -> (session: NativeEditorSession, fake: EditorCommitSpy, published: [String: JSONValue]) {
-        let threadID = UUID(), jobID = UUID()
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
+        let cache = NativePreviewAssetCache(project: project, jobID: jobID)
         var clips: [String: NativeTimelineSource] = [:]
         for (mediaID, name) in [("source", "montage"), ("other", "istanbul")] {
             let bundled = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "mp4"))
             let input = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
-            try FileManager.default.copyItem(at: bundled, to: input)
+            // The canvas is 180x320. Keep real 10-bit HLG, sound and cold conversion while
+            // avoiding simultaneous 4K decoding and screen sampling on hosted simulators.
+            let hdr = compactHDR && mediaID == "other"
+            // The bundled clip is over after 4.6 s.
+            let compact = hdr || (compactHDR && length > 4.6)
+            if compact {
+                try await TimelineBenchmarkMedia.writeVideoWithSound(to: input, clip: hdr ? 1 : 0,
+                    spec: .init(width: 180, height: 320, seconds: length, bitsPerSecond: 450_000, hevc: hdr, hdr: hdr))
+            } else if mediaID == savedClip, !converted {
+                // Its conversion is part of the test, and a GitHub Mac needed over 90 s for the whole clip.
+                let export = try XCTUnwrap(AVAssetExportSession(asset: AVURLAsset(url: bundled), presetName: AVAssetExportPresetPassthrough))
+                export.timeRange = CMTimeRange(start: .zero, duration: CMTime(value: 2, timescale: 1))
+                try await export.export(to: input, as: .mp4)
+            } else {
+                try FileManager.default.copyItem(at: bundled, to: input)
+            }
             defer { try? FileManager.default.removeItem(at: input) }
             let asset = try await AssetImportCoordinator(project: project).importAsset(from: input)
             try SourceAssetStore(project: project).bind(mediaID: mediaID, original: asset)
             let fingerprint = try XCTUnwrap(asset.fingerprint)
             clips[mediaID] = NativeTimelineSource(mediaID: mediaID, sourceURL: nil,
-                original: OriginalMediaDescriptor(sha256: fingerprint.hex, byteCount: fingerprint.byteCount, durationS: 2,
-                    width: 1080, height: 1920, orientationDegrees: 0, hasAudio: true), localRequired: true)
+                original: OriginalMediaDescriptor(sha256: fingerprint.hex, byteCount: fingerprint.byteCount, durationS: length,
+                    width: compact ? 180 : 1080, height: compact ? 320 : 1920, orientationDegrees: 0, hasAudio: true), localRequired: true)
+            // The other clip is HDR. The editor converts such a clip the first time this install shows it: a second here, but
+            // on a GitHub Mac as long as a test waits for its rebuild (KRI-1939). So it is converted before anything is timed.
+            if mediaID == savedClip {
+                let copies = cache.project.root.appendingPathComponent("decoded-sources", isDirectory: true)
+                savedClipCopy = copies.appendingPathComponent("source-proxy-v3-\(fingerprint.hex).mp4")
+                if converted {
+                    _ = try await NativeVP9Source.shared.prepare(project.root.appending(path: asset.relativePath), cacheDirectory: copies)
+                } else {
+                    try? savedClipCopy.map(FileManager.default.removeItem)
+                }
+            }
         }
         var visuals: [CreationVisual] = []
-        let cache = NativePreviewAssetCache(project: project, jobID: jobID)
         for (index, path) in cards.enumerated() {
             let remote = try XCTUnwrap(URL(string: "https://storage.example/scene-\(index).mp4"))
             let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
@@ -4199,11 +4346,50 @@ final class NativeEditorSessionTests: XCTestCase {
             visuals.append(CreationVisual(generatedScene: true, id: "scene-\(index)", kind: "video", status: "ready", sourceFilename: nil,
                 displayURL: remote, previewURL: nil, retryable: nil, sourceGeneration: "7", gcsPath: path, sourceURL: remote, durationS: 6))
         }
-        func cardAssets(_ mediaID: String) -> [NativeEditorAsset] {
-            visuals.first?.sourceURL.map { [NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: mediaID, sourceURL: $0, preserveAlpha: nil)] } ?? []
+        // Each photo is on this phone only for the version that first showed it.
+        for (name, generation, color) in [(photo, "generation-1", UIColor.orange), (savedPhoto == photo ? nil : savedPhoto, "generation-2", .cyan)] {
+            if let name { try await storeKeepPreviewPhoto(name, generation: generation, color: color, in: cache) }
+        }
+        let soundURL = try XCTUnwrap(URL(string: "https://storage.example/sound-effects/pop.wav"))
+        if sound {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+            let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000))
+            silence.frameLength = 8_000
+            try AVAudioFile(forWriting: file, settings: format.settings).write(from: silence)
+            var audio = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: soundURL,
+                response: URLResponse(url: soundURL, mimeType: "audio/wav", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
+            audio.duration = 1
+            try cache.store(audio, for: "audio:generation-1:pop")
+        }
+        func cardAssets(_ mediaID: String, photo: String?) -> [NativeEditorAsset] {
+            var assets = visuals.first?.sourceURL.map { [NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: mediaID, sourceURL: $0, preserveAlpha: nil)] } ?? []
+            if let photo { assets.append(keepPreviewPhotoAsset(photo)) }
+            if sound { assets.append(NativeEditorAsset(id: "pop", kind: "sound_effect", mediaID: "pop", sourceURL: soundURL, preserveAlpha: nil)) }
+            if unreadableCard {
+                assets.append(NativeEditorAsset(id: "broken-card", kind: "media_overlay", mediaID: "broken-media",
+                    sourceURL: URL(string: "http://storage.example/broken.png")!, preserveAlpha: nil))
+            }
+            return assets
         }
         func variant(_ generation: String, text: String) -> [String: JSONValue] {
             var value = baseVariant(generation, text: text)
+            if photo != nil {
+                value["editor_capabilities"] = .object(["timeline": .bool(true), "text_elements": .bool(true), "mix": .bool(false), "visual_blocks": .bool(true)])
+            }
+            if let shown = generation == "generation-1" ? photo : savedPhoto {
+                value["visual_blocks"] = .array([.object(["id": .string("photo"), "kind": .string("media"), "asset_id": .string("photo-asset"),
+                    "src_gcs_path": .string("pool/\(shown)"), "media_kind": .string("image"), "start_s": .number(0.2), "end_s": .number(1.2),
+                    "display_mode": .string("overlay"), "scale": .number(0.4), "x_frac": .number(0.5), "y_frac": .number(0.5), "z": .number(1)])])
+            }
+            if sound {
+                value["sound_effects"] = .array([.object(["id": .string("pop"), "at_s": .number(0.5), "gain": .number(1),
+                    "trim_start_s": .number(0), "trim_end_s": .number(0.5), "duration_s": .number(0.5)])])
+            }
+            if unreadableCard {
+                value["media_overlays"] = .array([.object(["id": .string("broken-card"), "kind": .string("image"), "start_s": .number(0.3),
+                    "end_s": .number(0.7), "x_frac": .number(0.5), "y_frac": .number(0.5), "scale": .number(0.35), "z": .number(2)])])
+            }
             guard let path = generation == "generation-1" ? cards.first : cards.last else { return value }
             value["editor_capabilities"] = .object(["timeline": .bool(true), "text_elements": .bool(true), "mix": .bool(false), "overlays": .bool(true)])
             value["media_overlays"] = .array([.object(["id": .string("card"), "kind": .string("video"), "src_gcs_path": .string(path),
@@ -4214,12 +4400,12 @@ final class NativeEditorSessionTests: XCTestCase {
         func baseVariant(_ generation: String, text: String) -> [String: JSONValue] {
             ["variant_id": .string("variant"), "render_generation_id": .string(generation), "render_status": .string("ready"),
              "render_destination": .string("cloud"), "resolved_archetype": .string("montage"),
-             "output_url": .string("file:///tmp/kria-keep-preview-\(generation).mp4"), "duration_s": .number(2),
+             "output_url": .string("file:///tmp/kria-keep-preview-\(generation).mp4"), "duration_s": .number(length),
              "editor_capabilities": .object(["timeline": .bool(true), "text_elements": .bool(true), "mix": .bool(false)]),
              "user_timeline": .object(["slots": .array([.object(["slot_id": .string("s1"), "clip_index": .number(0),
-                "in_s": .number(0), "duration_s": .number(2), "source_duration_s": .number(2), "removed": .bool(false)])])]),
+                "in_s": .number(0), "duration_s": .number(length), "source_duration_s": .number(length), "removed": .bool(false)])])]),
              "text_elements": .array([.object(["id": .string(keepTextID), "text": .string(text), "start_s": .number(0),
-                "end_s": .number(2), "x_frac": .number(0.5), "y_frac": .number(0.4), "font_family": .string("Inter"),
+                "end_s": .number(length), "x_frac": .number(0.5), "y_frac": .number(0.4), "font_family": .string("Inter"),
                 "size_px": .number(72), "z": .number(1)])])]
         }
         let fake = EditorCommitSpy(
@@ -4230,21 +4416,66 @@ final class NativeEditorSessionTests: XCTestCase {
         )
         fake.cachedCreationCapabilities = CreationCapabilities(formats: [], editorSourceIdentityCache: true, editorKeepPreviewOnSave: keep)
         fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips["source"])], baseGeneration: "generation-1",
-            nativeAssets: cardAssets("card-media"))
+            nativeAssets: cardAssets("card-media", photo: photo))
         if !visuals.isEmpty { fake.visualPool = visuals }
-        let session = NativeEditorSession()
-        await session.load(api: fake, threadID: threadID)
+        let session = NativeEditorSession(previewFrameRenderer: previewFrameRenderer)
+        if let snapshots {
+            fake.mediaLibraryOwner = "creator"
+            fake.cachedCreationCapabilities?.editorDiskFirstOpen = true
+            session.openSnapshots = snapshots
+            await openAsATapDoes(session, fake, threadID: threadID, jobID: jobID)
+        } else {
+            await session.load(api: fake, threadID: threadID)
+        }
         XCTAssertEqual(session.sourcePreviewState, .ready, "setup: the live preview is built")
 
+        let deletesPhoto = photo != nil && savedPhoto == nil
+        if deletesPhoto {
+            let drawn = session.displayedSourcePreviewRecipe?.assets.count
+            session.removeVisualBlock(id: "photo")
+            let gone = await waitUntil(timeout: .seconds(10)) {
+                session.sourcePreviewState == .ready && session.displayedSourcePreviewRecipe?.assets.count != drawn
+            }
+            XCTAssertTrue(gone, "setup: the photo is deleted")
+        }
         session.updateTextContent(id: keepTextID, content: "LISBON NOW")
         fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
-            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false, mediaOverlays: !cards.isEmpty),
+            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false, mediaOverlays: !cards.isEmpty,
+                                           visualBlocks: deletesPhoto),
             revisionNumber: 2, revisionHash: "h2", expectedDuration: nil)
         let published = variant("generation-2", text: "LISBON NOW")
         if cards.isEmpty { fake.authoritativeVariant = published }
         fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips[savedClip])], baseGeneration: "generation-2",
-            nativeAssets: cardAssets("saved-media"))
+            nativeAssets: cardAssets("saved-media", photo: savedPhoto))
         return (session, fake, published)
+    }
+
+    private static func openAsATapDoes(_ session: NativeEditorSession, _ fake: EditorCommitSpy, threadID: UUID, jobID: UUID) async {
+        _ = await session.loadForEditorOpen(project: ProjectSummary(id: threadID, title: "Project", status: .ready, updatedAt: .now, posterURL: nil,
+            outputVariantID: "variant", runtimeVersion: 2, activeJobID: jobID, activePlanItemID: "item"),
+            libraryJobID: nil, api: fake, expectedLifetime: session.editorLifetimeID)
+    }
+
+    private static func keepPreviewPhotoURL(_ name: String) -> URL { URL(string: "https://storage.example/pool/\(name)")! }
+
+    /// Signed anew for every read, as the server does.
+    private static func keepPreviewPhotoAsset(_ name: String) -> NativeEditorAsset {
+        let signed = keepPreviewPhotoURL(name).appending(queryItems: [URLQueryItem(name: "X-Goog-Signature", value: UUID().uuidString)])
+        return NativeEditorAsset(id: "photo:photo", kind: "visual_block", mediaID: name, sourceURL: signed, preserveAlpha: nil)
+    }
+
+    /// The photo is on this phone for that version, as if the Editor had downloaded it.
+    private static func storeKeepPreviewPhoto(_ name: String, generation: String, color: UIColor, in cache: NativePreviewAssetCache) async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 90, height: 160)).image { context in
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 90, height: 160))
+        }.pngData()).write(to: file)
+        let url = keepPreviewPhotoURL(name)
+        var image = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: url,
+            response: URLResponse(url: url, mimeType: "image/png", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
+        image.naturalSize = MediaSize(width: 90, height: 160)
+        try cache.store(image, for: .scoped("media:\(generation):\(name)"))
     }
 
     /// 1, 2: the text-only Save leaves the player, its playback and the preview state alone, and builds nothing.
@@ -4312,6 +4543,258 @@ final class NativeEditorSessionTests: XCTestCase {
             session.sourcePreviewBuildCountForTesting - builds == 1 && session.sourcePreviewState == .ready
         }
         XCTAssertTrue(rebuilt, "flag off: the Save rebuilds the preview (state \(session.sourcePreviewState))")
+    }
+
+    // MARK: KRI-1939 — a text-only Save of an edit that shows a photo
+    //
+    // iPhone 14, 2026-12-27: the edit showed one photo from Visuals and only text was edited. The Save rebuilt the
+    // whole preview, and one frame of that rebuild was an empty "Preparing preview" card.
+    //
+    // Ways this goes wrong (written before the fix):
+    // 1. Any photo, card, scene or sound in the edit counts as changed, so every Save of such an edit rebuilds.
+    // 2. A photo that is another file after the Save, or a new one, keeps the old picture.
+    // 3. A card the preview could not read stays missing after the Save: only a rebuild tries it again.
+    // 4. The kept preview's photo and sound stay filed under the version before the Save, so the next open has to fetch
+    //    them again, and with no connection opens without a preview.
+    // 5. A rebuild that is needed begins with a frame that has no picture: `NativeEditorPreviewSwapPictureTests`, 11.
+    // (6. A newer version made elsewhere is taken over and its rebuild begins with no picture: the same class.)
+    // Added after the review of #2973, written before their fix. While the kept version is being filed on the phone:
+    // 7. a second Save's video arrives. The first one's filing then ends last and puts its older version back: the Editor
+    //    takes the newest preview for another version's, and the next open starts with the older one;
+    // 8. another project is opened in the same session. The filing then writes this project's version into that one, and
+    //    looks for this project's photo among that one's.
+    // Added after the second review, written before the fix. The first Save's filing is still held, and
+    // 9. the second Save's version is filed, then another project is opened. The first filing is let through, because it is
+    //    about a project no longer shown, and puts its older version over the newer one on disk;
+    // 10. the newer version is one that is never opened from the phone (a song, narration), so its older file was removed.
+    //     The first filing brings a file back.
+
+    private func saveAndTakeItsVideo(_ session: NativeEditorSession, _ fake: EditorCommitSpy, _ published: [String: JSONValue],
+                                 line: UInt = #line) async throws -> (builds: Int, samePlayer: Bool) {
+        let player = try XCTUnwrap(session.player), builds = session.sourcePreviewBuildCountForTesting, pools = fake.sourcePoolCallCount
+        await session.save()
+        XCTAssertEqual(session.saveState, .previewPending, "setup: the Save committed and waits for its video", line: line)
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"), line: line)
+        let reread = await waitUntil(timeout: .seconds(10)) { fake.sourcePoolCallCount > pools }
+        XCTAssertTrue(reread, "the Save re-reads the source pool", line: line)
+        try await Task.sleep(for: .milliseconds(500))
+        let ready = await waitUntil(timeout: .seconds(10)) { session.sourcePreviewState == .ready }
+        XCTAssertTrue(ready, "\(session.sourcePreviewState)", line: line)
+        return (session.sourcePreviewBuildCountForTesting - builds, session.player === player)
+    }
+
+    /// 1, 4
+    func testATextOnlySaveOfAnEditWithAPhotoAndASoundKeepsThePreview() async throws {
+        let (session, fake, published) = try await Self.keepPreviewSession(keep: true, photo: "photo.png", savedPhoto: "photo.png", sound: true)
+        let drawn = try XCTUnwrap(session.displayedSourcePreviewRecipe).assets.count
+
+        let save = try await saveAndTakeItsVideo(session, fake, published)
+        XCTAssertEqual(save.builds, 0, "the same clip, photo and sound need no new preview")
+        XCTAssertTrue(save.samePlayer)
+        XCTAssertEqual(session.displayedSourcePreviewRecipe?.assets.count, drawn, "all of them are still in it")
+        XCTAssertEqual(session.document.textElements.map(\.text), ["LISBON NOW"])
+
+        // What a new launch reads for the saved version. Nothing can be downloaded here: `storage.example` does not exist.
+        let jobID = try XCTUnwrap(fake.draftSnapshot.baseJobID.flatMap(UUID.init(uuidString:)))
+        let phone = NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(UUID()), jobID: jobID)
+        XCTAssertNotNil(phone.load("media:generation-2:photo.png"), "the photo is on this phone for the saved version")
+        XCTAssertNotNil(phone.load("audio:generation-2:pop"), "and so is the sound")
+        await session.prepareSourcePreview()
+        XCTAssertEqual(session.sourcePreviewState, .ready, "a later rebuild of the saved version finds them")
+        XCTAssertEqual(session.displayedSourcePreviewRecipe?.assets.count, drawn)
+    }
+
+    /// 2, 3
+    func testASaveThatNeedsAnotherFileStillRebuildsThePreviewOnce() async throws {
+        let cases: [(name: String, photo: String?, savedPhoto: String?, unreadableCard: Bool, builds: Int)] = [
+            ("the photo is another file now", "photo.png", "other.png", false, 1),
+            ("a photo the preview was not built with", nil, "other.png", false, 1),
+            ("a card the preview could not read", nil, nil, true, 1),
+            ("a photo deleted before the Save", "photo.png", nil, false, 0),
+        ]
+        for test in cases {
+            let (session, fake, published) = try await Self.keepPreviewSession(keep: true, photo: test.photo, savedPhoto: test.savedPhoto,
+                                                                               unreadableCard: test.unreadableCard)
+            let save = try await saveAndTakeItsVideo(session, fake, published)
+            XCTAssertEqual(save.builds, test.builds, test.name)
+            XCTAssertEqual(session.document.visualBlocks.count, test.savedPhoto == nil ? 0 : 1, test.name)
+        }
+    }
+
+    /// The first Save's video has arrived and its version is being filed on the phone, held there until
+    /// `fake.resumeLastKnownCapabilities()`.
+    private func saveHeldWhileItIsFiled(_ snapshots: EditorOpenSnapshots, threadID: UUID, jobID: UUID) async throws
+        -> (session: NativeEditorSession, fake: EditorCommitSpy, published: [String: JSONValue]) {
+        let (session, fake, published) = try await Self.keepPreviewSession(keep: true, photo: "photo.png", savedPhoto: "photo.png",
+                                                                           threadID: threadID, jobID: jobID, snapshots: snapshots)
+        let opened = await snapshots.load(owner: "creator", jobID: jobID)
+        XCTAssertEqual(opened?.sourcePool.baseGeneration, "generation-1", "setup: this account keeps what an open read")
+        await session.save()
+        fake.suspendNextLastKnownCapabilities = true
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        let held = await waitUntil(timeout: .seconds(10)) { fake.lastKnownCapabilitiesIsSuspended }
+        XCTAssertTrue(held, "setup: the first Save's version is being filed")
+        return (session, fake, published)
+    }
+
+    /// A second Save, whose video arrives and whose version is filed while the first one's filing is still held.
+    private func saveAgain(_ session: NativeEditorSession, _ fake: EditorCommitSpy, _ published: [String: JSONValue], photo: String,
+                           in phone: NativePreviewAssetCache, _ snapshots: EditorOpenSnapshots, jobID: UUID, _ what: String) async throws {
+        session.updateTextContent(id: Self.keepTextID, content: "LISBON LATER")
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-3",
+            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+            revisionNumber: 3, revisionHash: "h3", expectedDuration: nil)
+        await session.save()
+        var later = published
+        later["render_generation_id"] = .string("generation-3")
+        later["text_elements"] = .array(session.document.textElements.map { .object($0.raw.merging(["text": .string("LISBON LATER")]) { $1 }) })
+        if photo != "photo.png" {
+            try await Self.storeKeepPreviewPhoto(photo, generation: "generation-3", color: .cyan, in: phone)
+            var block = try XCTUnwrap(published["visual_blocks"]?.arrayValue?.first?.objectValue)
+            block["src_gcs_path"] = .string("pool/\(photo)")
+            later["visual_blocks"] = .array([.object(block)])
+        }
+        fake.authoritativeVariant = later
+        let pool = try XCTUnwrap(fake.sourcePoolResult)
+        fake.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "generation-3", nativeAssets: [Self.keepPreviewPhotoAsset(photo)])
+        XCTAssertTrue(session.applyPreviewVariant(later, generation: "generation-3"), what)
+        var newest: EditorOpenSnapshot?
+        for _ in 0..<500 where newest?.sourcePool.baseGeneration != "generation-3" {
+            try await Task.sleep(for: .milliseconds(20))
+            newest = await snapshots.load(owner: "creator", jobID: jobID)
+        }
+        XCTAssertEqual(newest?.sourcePool.baseGeneration, "generation-3", "setup: the second Save's version is filed. \(what)")
+        XCTAssertTrue(fake.lastKnownCapabilitiesIsSuspended, "setup: the first one's filing is still held. \(what)")
+    }
+
+    /// Another project with a photo of its own on this phone, never opened here yet.
+    private func anotherProject(_ snapshots: EditorOpenSnapshots) async throws
+        -> (fake: EditorCommitSpy, threadID: UUID, jobID: UUID, phone: NativePreviewAssetCache) {
+        let threadID = UUID(), jobID = UUID()
+        let phone = NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(threadID), jobID: jobID)
+        let (_, fake, _) = try await Self.keepPreviewSession(keep: true, photo: "theirs.png", savedPhoto: "theirs.png",
+                                                             threadID: threadID, jobID: jobID, snapshots: snapshots)
+        fake.authoritativeVariant?["render_generation_id"] = .string("their-generation")
+        let pool = try XCTUnwrap(fake.sourcePoolResult)
+        fake.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "their-generation", nativeAssets: pool.nativeAssets)
+        await snapshots.remove(owner: "creator", jobID: jobID)
+        try await Self.storeKeepPreviewPhoto("theirs.png", generation: "their-generation", color: .green, in: phone)
+        return (fake, threadID, jobID, phone)
+    }
+
+    /// 7
+    func testASecondSaveIsNotUndoneByTheFilingOfTheFirst() async throws {
+        for newPhoto in [false, true] {
+            let threadID = UUID(), jobID = UUID(), name = newPhoto ? "other.png" : "photo.png"
+            let what = newPhoto ? "the second Save shows another photo" : "the same photo"
+            let snapshots = EditorOpenSnapshots(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+            let phone = NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(threadID), jobID: jobID)
+            let (session, fake, published) = try await saveHeldWhileItIsFiled(snapshots, threadID: threadID, jobID: jobID)
+            let player = try XCTUnwrap(session.player), builds = session.sourcePreviewBuildCountForTesting
+
+            try await saveAgain(session, fake, published, photo: name, in: phone, snapshots, jobID: jobID, what)
+
+            fake.resumeLastKnownCapabilities()
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(session.sourcePreviewGenerationForTesting, "generation-3", what)
+            XCTAssertEqual(session.sourcePreviewState, .ready, what)
+            XCTAssertEqual(session.sourcePreviewBuildCountForTesting - builds, newPhoto ? 1 : 0, what)
+            XCTAssertEqual(session.player === player, !newPhoto, what)
+            XCTAssertEqual(session.document.textElements.map(\.text), ["LISBON LATER"], what)
+            let shown = try XCTUnwrap(phone.load("media:generation-3:\(name)"), "the photo is on this phone for the newest version. \(what)")
+            let files = session.displayedSourcePreviewRecipe?.assets.compactMap(\.fingerprint?.hex) ?? []
+            XCTAssertTrue(files.contains(shown.fingerprint?.hex ?? "none"), "the preview shows the newest photo. \(what): \(files)")
+            let newest = await snapshots.load(owner: "creator", jobID: jobID)
+            XCTAssertEqual(newest?.sourcePool.baseGeneration, "generation-3", "the next open starts with the newest version. \(what)")
+            XCTAssertEqual(newest?.sourcePool.nativeAssets.map(\.mediaID), [name], what)
+        }
+    }
+
+    /// 8
+    func testOpeningAnotherProjectWhileASaveIsFiledKeepsTheTwoApart() async throws {
+        let threadID = UUID(), jobID = UUID()
+        let snapshots = EditorOpenSnapshots(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+        let phone = NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(threadID), jobID: jobID)
+        let other = try await anotherProject(snapshots)
+        let (session, fake, _) = try await saveHeldWhileItIsFiled(snapshots, threadID: threadID, jobID: jobID)
+        await Self.openAsATapDoes(session, other.fake, threadID: other.threadID, jobID: other.jobID)
+        let opened = await waitUntil(timeout: .seconds(10)) { session.sourcePreviewState == .ready }
+        XCTAssertTrue(opened, "setup: the other project is open: \(session.sourcePreviewProgressForTesting)")
+        let player = session.player, builds = session.sourcePreviewBuildCountForTesting
+        fake.resumeLastKnownCapabilities()
+        try await Task.sleep(for: .milliseconds(300))
+
+        XCTAssertEqual(session.sourcePreviewGenerationForTesting, "their-generation", "the other project's preview is still its own")
+        XCTAssertTrue(session.player === player)
+        XCTAssertEqual(session.sourcePreviewBuildCountForTesting, builds)
+        let theirs = try XCTUnwrap(other.phone.load("media:their-generation:theirs.png"))
+        let files = session.displayedSourcePreviewRecipe?.assets.compactMap(\.fingerprint?.hex) ?? []
+        XCTAssertTrue(files.contains(theirs.fingerprint?.hex ?? "none"), "it shows its own photo: \(files)")
+        XCTAssertNotNil(phone.load("media:generation-2:photo.png"), "the saved version has its photo")
+        for generation in ["generation-2", "their-generation"] {
+            XCTAssertNil(other.phone.load("media:\(generation):photo.png"), "none of it is among the other project's files")
+        }
+        let mine = await snapshots.load(owner: "creator", jobID: jobID), their = await snapshots.load(owner: "creator", jobID: other.jobID)
+        XCTAssertEqual(mine?.sourcePool.baseGeneration, "generation-2")
+        XCTAssertEqual(mine?.sourcePool.nativeAssets.map(\.mediaID), ["photo.png"])
+        XCTAssertEqual(their?.sourcePool.baseGeneration, "their-generation")
+        XCTAssertEqual(their?.sourcePool.nativeAssets.map(\.mediaID), ["theirs.png"])
+    }
+
+    /// 9
+    func testTheFirstSavesFilingDoesNotReplaceTheSecondsAfterAnotherProjectIsOpened() async throws {
+        let threadID = UUID(), jobID = UUID()
+        let snapshots = EditorOpenSnapshots(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+        let phone = NativePreviewAssetCache(project: BackgroundUploadCoordinator.projectDirectory(threadID), jobID: jobID)
+        let other = try await anotherProject(snapshots)
+
+        let (session, fake, published) = try await saveHeldWhileItIsFiled(snapshots, threadID: threadID, jobID: jobID)
+        try await saveAgain(session, fake, published, photo: "other.png", in: phone, snapshots, jobID: jobID, "then another project")
+        await Self.openAsATapDoes(session, other.fake, threadID: other.threadID, jobID: other.jobID)
+        let opened = await waitUntil(timeout: .seconds(10)) { session.sourcePreviewState == .ready }
+        XCTAssertTrue(opened, "setup: the other project is open: \(session.sourcePreviewProgressForTesting)")
+        XCTAssertTrue(fake.lastKnownCapabilitiesIsSuspended, "setup: the first Save's filing is still held")
+        fake.resumeLastKnownCapabilities()
+        try await Task.sleep(for: .milliseconds(300))
+
+        let mine = await snapshots.load(owner: "creator", jobID: jobID), their = await snapshots.load(owner: "creator", jobID: other.jobID)
+        XCTAssertEqual(mine?.sourcePool.baseGeneration, "generation-3", "the next open starts with the newest version")
+        XCTAssertEqual(mine?.sourcePool.nativeAssets.map(\.mediaID), ["other.png"])
+        XCTAssertEqual(mine?.variant["render_generation_id"], .string("generation-3"))
+        XCTAssertEqual(their?.sourcePool.baseGeneration, "their-generation")
+        XCTAssertEqual(session.sourcePreviewGenerationForTesting, "their-generation")
+    }
+
+    /// 9, 10: the order in which they were asked for decides, not the one in which they come through.
+    func testAnOlderFilingNeverReplacesANewerOneOrBringsARemovedOneBack() async throws {
+        let snapshots = EditorOpenSnapshots(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+        let jobID = UUID(), first = ContinuousClock.now, second = first.advanced(by: .seconds(1)), third = first.advanced(by: .seconds(2))
+        func version(_ generation: String, of job: UUID) -> EditorOpenSnapshot {
+            EditorOpenSnapshot(jobID: job, threadID: nil, planItemID: "item", variantID: "variant", runtimeVersion: 2, variant: [:],
+                sourcePool: NativeEditorSourcePool(clips: [], baseGeneration: generation, nativeAssets: []), capabilities: nil, deviceRender: nil)
+        }
+        func filed(_ job: UUID, owner: String = "creator") async -> String? { await snapshots.load(owner: owner, jobID: job)?.sourcePool.baseGeneration }
+
+        await snapshots.save(version("generation-3", of: jobID), owner: "creator", asked: second)
+        await snapshots.save(version("generation-2", of: jobID), owner: "creator", asked: first)
+        var mine = await filed(jobID)
+        XCTAssertEqual(mine, "generation-3")
+        await snapshots.remove(owner: "creator", jobID: jobID, asked: first)
+        mine = await filed(jobID)
+        XCTAssertEqual(mine, "generation-3", "nor does an older removal take it away")
+
+        await snapshots.remove(owner: "creator", jobID: jobID, asked: third)
+        await snapshots.save(version("generation-2", of: jobID), owner: "creator", asked: second)
+        mine = await filed(jobID)
+        XCTAssertNil(mine, "the newest version is not kept, so none is")
+
+        let otherJob = UUID()
+        await snapshots.save(version("generation-1", of: otherJob), owner: "creator", asked: first)
+        await snapshots.save(version("generation-1", of: jobID), owner: "someone-else", asked: first)
+        await snapshots.save(version("generation-4", of: jobID), owner: "creator", asked: third.advanced(by: .seconds(1)))
+        let other = await filed(otherJob), theirs = await filed(jobID, owner: "someone-else")
+        mine = await filed(jobID)
+        XCTAssertEqual([other, theirs, mine], ["generation-1", "generation-1", "generation-4"], "each edit of each account has its own order")
     }
 
     // MARK: KRI-1849 — a Save that rebuilds the preview holds its last frame
@@ -12581,6 +13064,8 @@ final class EditorCommitSpy: KriaAPIClient {
     var creationMode: CreationMode?
     /// What `editorSource` polls return (nil ⇒ the default unsupported error).
     var editorSourceError: APIError?
+    /// Thrown by `editorSource` while set: the server has the registration, its answer does not arrive.
+    var editorSourceLostAnswer: Error?
     var editorSourceCalls = 0
     var editorSourceResponse: EditorSourceRegistrationResponse?
     var deviceFetchCount = 0
@@ -12645,7 +13130,18 @@ final class EditorCommitSpy: KriaAPIClient {
     func resumeCachedCapabilities() { cachedCapabilitiesContinuation?.resume(); cachedCapabilitiesContinuation = nil }
     /// The account's saved capabilities (`AccountSnapshots`), answered when this launch has not read any yet.
     var savedCreationCapabilities: CreationCapabilities?
-    func lastKnownCreationCapabilities() async -> CreationCapabilities? { cachedCreationCapabilities ?? savedCreationCapabilities }
+    var suspendNextLastKnownCapabilities = false
+    private(set) var lastKnownCapabilitiesIsSuspended = false
+    private var lastKnownCapabilitiesContinuation: CheckedContinuation<Void, Never>?
+    func resumeLastKnownCapabilities() { lastKnownCapabilitiesContinuation?.resume(); lastKnownCapabilitiesContinuation = nil }
+    func lastKnownCreationCapabilities() async -> CreationCapabilities? {
+        if suspendNextLastKnownCapabilities {
+            suspendNextLastKnownCapabilities = false
+            await withCheckedContinuation { lastKnownCapabilitiesContinuation = $0; lastKnownCapabilitiesIsSuspended = true }
+            lastKnownCapabilitiesIsSuspended = false
+        }
+        return cachedCreationCapabilities ?? savedCreationCapabilities
+    }
     func recentCreationCapabilities(maxAge: TimeInterval) async -> CreationCapabilities? {
         if suspendNextCachedCapabilities {
             suspendNextCachedCapabilities = false
@@ -12753,6 +13249,7 @@ final class EditorCommitSpy: KriaAPIClient {
     }
     func editorSource(itemID: String, variantID: String, importID: UUID) async throws -> EditorSourceRegistrationResponse {
         editorSourceCalls += 1
+        if let editorSourceLostAnswer { throw editorSourceLostAnswer }
         if let editorSourceError { throw editorSourceError }
         guard let editorSourceResponse else { throw APIError.unsupported }
         return editorSourceResponse
@@ -12761,9 +13258,14 @@ final class EditorCommitSpy: KriaAPIClient {
     var registerEditorSourceResponses: [String: EditorSourceRegistrationResponse] = [:]
     var registeredSourceIDs: [String] = []
     var registeredRevisionNumbers: [Int] = []
+    var registeredImportIDs: [UUID] = []
+    /// Thrown by the next registrations, one each, after the request was counted: the connection dropped on the way.
+    var registerEditorSourceErrors: [Error] = []
     func registerEditorSource(_ target: EditorSourceRegistrationTarget, sourceID: String) async throws -> EditorSourceRegistrationResponse {
         registeredSourceIDs.append(sourceID)
         registeredRevisionNumbers.append(target.guidedRevisionNumber)
+        registeredImportIDs.append(target.clientImportID)
+        if !registerEditorSourceErrors.isEmpty { throw registerEditorSourceErrors.removeFirst() }
         guard let response = registerEditorSourceResponses[sourceID] else { throw APIError.unsupported }
         return response
     }

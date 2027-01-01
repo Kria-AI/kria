@@ -657,6 +657,7 @@ class ApiRunnerPathTests(unittest.TestCase):
         self.assertEqual(
             found,
             {
+                ("ci-changes.yml", "select", None),
                 ("ci.yml", "creator-contract-replay", "needs.changes.outputs.api == 'true'"),
                 ("ci.yml", "test-api-suite", "needs.changes.outputs.api == 'true'"),
             },
@@ -699,19 +700,24 @@ class ApiRunnerPathTests(unittest.TestCase):
 
 class JourneyApiTestsTests(unittest.TestCase):
     def test_every_journey_api_test_also_runs_in_the_api_shards(self):
-        """Narrowing which journeys run (KRI-1541) may only drop a test's second
-        execution. Each journey API test file must also be in the API shard set,
-        which every PR that selects `api` runs in full."""
+        """Every selected journey stays in the API shards, even on focused PRs."""
         spec = importlib.util.spec_from_file_location(
             "api_tests_for_journeys", SCRIPT.with_name("api-tests.py")
         )
         api_tests = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(api_tests)
         api_root = SCRIPT.parents[2] / "src/apps/api"
-        sharded = {str(path) for path in api_tests.test_files(api_root)}
+        files = set(api_tests.test_files(api_root))
+        ids = {row["id"] for row in journey_registry.manifest_rows()}
+        sharded = {str(path) for path in api_tests.focus_files(api_root, files, set(), ids)}
+        self.assertLess(len(sharded), len(files))
+        self.assertTrue(any("iphone" in path for path in sharded))
+        for path in files:
+            if ".swift" in (api_root / path).read_text():
+                self.assertIn(str(path), sharded)
         named = {
             test.split("::", 1)[0]
-            for journey in ci.JOURNEYS
+            for journey in journey_registry.journeys()
             for test in (journey.get("api_tests") or "").split()
         }
         self.assertTrue(named, "expected journeys to name API tests")
