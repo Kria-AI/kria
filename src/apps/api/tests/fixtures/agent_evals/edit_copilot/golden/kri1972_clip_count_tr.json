@@ -72,11 +72,11 @@
     },
     "reply_language": "tr"
   },
-  "raw_text": "{\"intent\": \"describe\", \"ops\": [], \"confidence\": 0.97, \"reply\": \"Bu videoda 5 klip var.\", \"suggestions\": [], \"needs_clarification\": false}",
+  "raw_text": "{\"intent\": \"describe\", \"ops\": [], \"confidence\": 1.0, \"reply\": \"Bu videoda 5 klip var.\", \"suggestions\": [], \"needs_clarification\": false, \"clarification_context\": null, \"pending_actions\": [], \"unmet_requests\": [], \"claimed_ops\": []}",
   "output": {
     "intent": "describe",
     "ops": [],
-    "confidence": 0.97,
+    "confidence": 1.0,
     "reply": "Bu videoda 5 klip var.",
     "suggestions": [],
     "needs_clarification": false
@@ -90,7 +90,8 @@
       "reply_contains": [
         "5"
       ]
-    }
+    },
+    "recorded": "live run 1 of 3 on 2027-01-01, gemini-3.1-pro-preview; whitespace compacted"
   },
   "prompt_sha": "05355c99b65f321d"
 }
