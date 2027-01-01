@@ -1,0 +1,47 @@
+{
+  "agent": "nova.plan.clip_intent_planner",
+  "prompt_version": "2027-01-01-trip-story-not-order",
+  "input": {
+    "creator_request": "Hızlı geçiş olsun. Maçtan sonra Salzburg'a gittim ama önce Salzburg fotoğraflarını göster",
+    "latest_user_message": "Hızlı geçiş olsun. Maçtan sonra Salzburg'a gittim ama önce Salzburg fotoğraflarını göster",
+    "generated_brief": "Creative brief v0 (everything the creator has asked for, still in force):\n- [r1] [pace/global] fast\nLatest message: Hızlı geçiş olsun. Maçtan sonra Salzburg'a gittim ama önce Salzburg fotoğraflarını göster",
+    "candidate_intents": null,
+    "available_clip_count": 14,
+    "clip_facts": true,
+    "reply_language": "tr",
+    "clip_exclusions": true
+  },
+  "raw_text": "{\"intents\": [{\"intent_id\": \"o1\", \"op\": \"order\", \"attribute\": \"Salzburg fotoğrafları\", \"label_source\": \"clip\", \"transcript_kind\": null, \"creator_text\": null, \"caption_attribute\": null, \"position\": \"first\", \"placeholder\": false, \"source_quote\": \"önce Salzburg fotoğraflarını göster\"}], \"question\": null}",
+  "output": {
+    "intents": [
+      {
+        "intent_id": "o1",
+        "op": "order",
+        "attribute": "Salzburg fotoğrafları",
+        "label_source": "clip",
+        "transcript_kind": null,
+        "creator_text": null,
+        "caption_attribute": null,
+        "position": "first",
+        "placeholder": false,
+        "source_quote": "önce Salzburg fotoğraflarını göster"
+      }
+    ],
+    "question": null
+  },
+  "meta": {
+    "source": "KRI-1872 control: a real order next to a trip story",
+    "expect_intents": [
+      {
+        "op": "order",
+        "source_quote_keywords": [
+          "Salzburg"
+        ],
+        "position": "first"
+      }
+    ],
+    "expect_any": true,
+    "expect_question": false
+  },
+  "prompt_sha": "e53b6185d449cc64"
+}

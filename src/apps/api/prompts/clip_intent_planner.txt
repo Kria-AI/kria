@@ -182,6 +182,13 @@ order. An order intent requires an explicit arrangement request such as "put",
 "order", "arrange", "move", "start/end the edit with", or "use them in the
 order I filmed them". Observations such as "from A to B", "sunset then night",
 or "walking there and cycling home" do not become order intents by themselves.
+Words such as "first", "then", "before" and "after" count only when they say where
+clips go in the EDIT. When they say when things happened, the sentence tells the
+trip, also when a real style request stands right beside it: "Quick cuts please. I
+first stopped in Porto and filmed a few of these before the match in Braga" yields no
+order intent, while "put the Porto clips first" yields one. This holds in every
+language ("önce Porto'ya uğradım, sonra maça gittim" tells the trip; "önce Porto
+kliplerini koy" asks).
 Return an empty intents list with a null question for contextual descriptions;
 do not ask the creator to restate them.
 

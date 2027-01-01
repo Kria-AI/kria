@@ -1,0 +1,37 @@
+{
+  "agent": "nova.plan.clip_intent_planner",
+  "prompt_version": "2027-01-01-trip-story-not-order",
+  "input": {
+    "creator_request": "Quick cuts between the photos. We got to Vienna first and shot a few of these, then took the train to Graz for the concert",
+    "latest_user_message": "Quick cuts between the photos. We got to Vienna first and shot a few of these, then took the train to Graz for the concert",
+    "generated_brief": "Creative brief v0 (everything the creator has asked for, still in force):\n- [r1] [pace/global] Quick cuts between the photos\nLatest message: Quick cuts between the photos. We got to Vienna first and shot a few of these, then took the train to Graz for the concert",
+    "candidate_intents": [
+      {
+        "intent_id": "i2",
+        "op": "order",
+        "attribute": "Vienna photos",
+        "creator_text": null,
+        "caption_attribute": null,
+        "position": "first"
+      }
+    ],
+    "available_clip_count": 14,
+    "clip_facts": true,
+    "clip_exclusions": true
+  },
+  "raw_text": "{\"intents\":[],\"question\":null}",
+  "output": {
+    "intents": [],
+    "question": null
+  },
+  "meta": {
+    "source": "KRI-1872 variant: another planner hints at the order",
+    "expect_intents": [],
+    "expect_any": false,
+    "expect_absent_ops": [
+      "order"
+    ],
+    "expect_question": false
+  },
+  "prompt_sha": "429affd458aae063"
+}

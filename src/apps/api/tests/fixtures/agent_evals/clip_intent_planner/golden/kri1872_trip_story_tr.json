@@ -1,0 +1,29 @@
+{
+  "agent": "nova.plan.clip_intent_planner",
+  "prompt_version": "2027-01-01-trip-story-not-order",
+  "input": {
+    "creator_request": "Fotoğraflar arasında hızlı geçiş olsun. Önce Salzburg'a indim, bu fotoğrafların bazılarını orada çektim, sonra maç için Linz'e gittim",
+    "latest_user_message": "Fotoğraflar arasında hızlı geçiş olsun. Önce Salzburg'a indim, bu fotoğrafların bazılarını orada çektim, sonra maç için Linz'e gittim",
+    "generated_brief": "Creative brief v0 (everything the creator has asked for, still in force):\n- [r1] [pace/global] Fotoğraflar arasında hızlı geçiş\nLatest message: Fotoğraflar arasında hızlı geçiş olsun. Önce Salzburg'a indim, bu fotoğrafların bazılarını orada çektim, sonra maç için Linz'e gittim",
+    "candidate_intents": null,
+    "available_clip_count": 14,
+    "clip_facts": true,
+    "reply_language": "tr",
+    "clip_exclusions": true
+  },
+  "raw_text": "{\"intents\":[],\"question\":null}",
+  "output": {
+    "intents": [],
+    "question": null
+  },
+  "meta": {
+    "source": "KRI-1872 variant in Turkish",
+    "expect_intents": [],
+    "expect_any": false,
+    "expect_absent_ops": [
+      "order"
+    ],
+    "expect_question": false
+  },
+  "prompt_sha": "bc69718c72f75fce"
+}

@@ -362,7 +362,7 @@ def test_resolver_prompt_gets_the_language_line_only_for_turkish() -> None:
 
 
 def test_prompt_versions_moved_with_the_new_prompt_tail() -> None:
-    assert ClipIntentPlannerAgent.spec.prompt_version == "2026-10-31-cap-40"
+    assert ClipIntentPlannerAgent.spec.prompt_version == "2027-01-01-trip-story-not-order"
     assert ClipRequestResolverAgent.spec.prompt_version == "2026-11-10-cross-language-evidence"
 
 

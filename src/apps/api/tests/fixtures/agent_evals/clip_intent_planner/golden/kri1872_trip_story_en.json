@@ -1,0 +1,28 @@
+{
+  "agent": "nova.plan.clip_intent_planner",
+  "prompt_version": "2027-01-01-trip-story-not-order",
+  "input": {
+    "creator_request": "Fast switch between images I first landed in Salzburg and took some of these pictures before going to Linz for the game",
+    "latest_user_message": "Fast switch between images I first landed in Salzburg and took some of these pictures before going to Linz for the game",
+    "generated_brief": "Creative brief v0 (everything the creator has asked for, still in force):\n- [r1] [pace/global] Fast switch between images\nLatest message: Fast switch between images I first landed in Salzburg and took some of these pictures before going to Linz for the game",
+    "candidate_intents": null,
+    "available_clip_count": 14,
+    "clip_facts": true,
+    "clip_exclusions": true
+  },
+  "raw_text": "{\"intents\":[],\"question\":null}",
+  "output": {
+    "intents": [],
+    "question": null
+  },
+  "meta": {
+    "source": "KRI-1872 production wording; the brief and the clip count are reconstructed",
+    "expect_intents": [],
+    "expect_any": false,
+    "expect_absent_ops": [
+      "order"
+    ],
+    "expect_question": false
+  },
+  "prompt_sha": "b107101e1409f0f5"
+}
