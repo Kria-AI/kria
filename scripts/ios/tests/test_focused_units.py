@@ -53,6 +53,7 @@ class FocusedUnits(unittest.TestCase):
             diff.return_value = ["src/apps/ios/Kria/Core/Intake.swift"]
             self.assertIsNone(units.baseline(ci, "a" * 40, check))
             diff.return_value = []
+            ci["green_pushes"] = lambda head: iter([baseline])
             check.return_value = False
             self.assertIsNone(units.baseline(ci, "a" * 40, check))
 

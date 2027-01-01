@@ -715,8 +715,12 @@ def is_ancestor(commit, head):
 
 
 def last_green_push(head):
-    """The newest completed, green push run of ios.yml on main whose commit is
-    an ancestor of `head`, or None.
+    """Most recent successful main push, even if the native job was unnecessary."""
+    return next(green_pushes(head), None)
+
+
+def green_pushes(head):
+    """Successful ios.yml pushes on the ancestry of head, newest first.
 
     Every field is checked here, not trusted to the API's filters: a
     cancelled, failed, running, manual or nightly run never proves the push
@@ -736,8 +740,7 @@ def last_green_push(head):
             and FULL_SHA.fullmatch(run["head_sha"])
             and is_ancestor(run["head_sha"], head)
         ):
-            return run
-    return None
+            yield run
 
 
 def unfinished_release():

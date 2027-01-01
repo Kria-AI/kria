@@ -81,7 +81,19 @@ def built_on_main(run):
 
 def baseline(ci, base, check=built_on_main):
     run = ci["last_green_push"](base)
-    if not run or not check(run):
+    if not run:
+        return None
+    if not check(run):
+        # A contracts-only push has no simulator evidence. Recheck the full
+        # input diff from the first older proven build, never from the skip.
+        from itertools import islice
+
+        for older in islice(ci["green_pushes"](base), 5):
+            if older["id"] == run["id"] or not check(older):
+                continue
+            if ci["inputs_changed_between"](older["head_sha"], base):
+                return None
+            return older["id"]
         return None
     # These two new files drive the PR-only check and never enter the app.
     policy = {"scripts/ios/focused_units.py", "scripts/ios/tests/test_focused_units.py"}
