@@ -535,7 +535,7 @@ muted until then, so the creator gets the second that was asked for. The test co
 
 | Rounds | Without the fix | With it |
 |---|---|---|
-| The main thread held up, the tapped second not reached by itself | 2 of 20 end the wait too early | 0 of 14 |
+| The main thread held up, and let go while the player was well before or well past the tapped second | 2 of 20 end the wait too early | 0 of 14 |
 | Nothing held up, the test's 0.5 s limit | 0 of 11 | 0 of 6 |
 | Held up until the player has passed the tapped second (29) | 6 of 6 play on from there | not run |
 | Nothing held up, the app's 10 s limit, both seeks lost (29) | 4 of 4 play on from there | not run |
