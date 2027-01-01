@@ -89,6 +89,11 @@ def requested_style(
     resolved = explicit_text_rule(request)
     if captions_off and resolved is not None and resolved[0] == "caption":
         resolved = ("all_text", resolved[1])
+    # KRI-1967: a place or colour is never a title's she refused (the brief's typed fact).
+    if resolved is not None and resolved[0] == "title" and brief is not None:
+        titles = [req.facts["title"] for req in brief.live() if "title" in req.facts]
+        if titles[-1:] == ["off"]:
+            resolved = ("all_text", resolved[1])
     if resolved is not None and resolved[0] != "all_text":
         # Strategy's legacy knobs have no role field. A scoped wording match
         # supplies that missing scope, rather than leaking the ask to every lane.

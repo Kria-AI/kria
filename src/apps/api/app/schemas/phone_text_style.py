@@ -172,6 +172,83 @@ def _subject(part: str, words=_ROLE_WORDS) -> str | None:
     return _OTHER if _OTHER_SUBJECT.search(part) else None
 
 
+# KRI-1982: a colour word right before a noun describes that thing ("the two red plaques",
+# "kırmızı plaketli klip"). It paints text only at the end of a phrase ("title in red") or before
+# a text word, a function word or a painting verb, optionally past type words ("white bold text").
+# Any other word there is the thing it describes. A lost ask is cheap (the plan's own colour still
+# applies); a thing's colour painted on her title is not.
+_MASK_COLOURS = "|".join(words for words, _color in _COLOURS) + (
+    "|green|orange|purple|pink|grey|gray|cyan|turquoise|yeşil|turuncu|mor|pembe|gri"
+)
+# German colour words carry an ending only when they stand before a noun ("die roten Türen").
+_GERMAN_ATTRIBUTIVE = "(?:rot|gelb|weiß|weiss|schwarz|blau|grün)(?:e|en|er|es|em)"
+_TYPE_WORDS = frozenset(
+    "bold italic thin thick heavy small big large huge tiny clean simple plain soft bright neon "
+    "pure pale vivid solid semi sans serif handwritten cursive capital uppercase lowercase all "
+    "caps tiktok style styled colour color colored coloured renkli kalın italik ince küçük büyük "
+    "fette fetten kursive großen kleinen".split()
+)
+_TEXT_NOUN = re.compile(
+    r"texts?|titles?|captions?|subtitles?|labels?|lyrics?|pinned|fonts?|letters?|lettering|words?"
+    r"|writing|typeface|type|heading|ones?|\d+(?:s|sec|px|pt)"
+    r"|(?:yaz[ıi]|altyaz[ıi]|başl[ıi][kğ]|etiket|harf|met[i]?n|font)\w*"
+    r"|(?:schrift|text|titel|untertitel|farbe|beschriftung)\w*|buchstaben"
+)
+# Words that cannot be the thing a colour describes.
+_NOT_A_NOUN = frozenset(
+    "in on at with for from to of over under above below by near like behind across along through "
+    "throughout during until till before after between around and or but so as than while when "
+    "where because if then instead too also only again now please thanks though not no without "
+    "the a an this that these those it its they them i we you my our your every each is are be "
+    "was will would should could can must might may look looks work works "
+    "olsun olsa olmalı olmalıdır olur olsunlar olabilir olacak olmasın yap yapın yapar yapalım "
+    "yapılsın yapabilir yapsana çevir değiştir kullan kullanalım istiyorum istiyoruz kalsın "
+    "gözüksün görünsün dönsün ve ama ile gibi lütfen bir de da değil mi mı mu mü renk rengi "
+    "renginde renkte renkle tonunda olarak "
+    "und mit auf für von aber bitte sein machen statt ist soll".split()
+)
+_NEXT_WORD = re.compile(r"[\s-]*(\w+)")
+# A brief line's typed header, as `kria.brief._render_requirement` writes it (casefolded).
+_BRIEF_LINE = re.compile(r"- \[[^\]]*\] \[(\w+)/([^\]]*)\] ?")
+_TEXT_KINDS = ("text", "style", "text_sequence")
+
+
+def _colour_chain(any_language: bool) -> re.Pattern:
+    """One colour word, or several describing one thing ("red, white and blue")."""
+    names = f"{_MASK_COLOURS}|{_GERMAN_ATTRIBUTIVE}" if any_language else _MASK_COLOURS
+    colour = rf"\b(?:{names})\b"
+    join = r"(?:\s+(?:and|or|ve|und)\s+|\s*[&-]\s*|\s+)"
+    listed = rf"(?:{colour}\s*,\s*(?=(?:{colour}\s*,\s*)*{colour}\s+(?:and|or|ve|und)\s+{colour}))*"
+    return re.compile(rf"{listed}{colour}(?:{join}{colour})*")
+
+
+def _describes_a_thing(after: str) -> bool:
+    """Whether the words ``after`` a colour say it is a thing's, not the text's."""
+    from app.agents._schemas.text_element import _ALLOWED_FONTS
+
+    fonts = tuple(font.casefold() for font in _ALLOWED_FONTS)
+    while True:
+        after = after.lstrip(" \t-")
+        if font := next((f for f in fonts if re.match(rf"{re.escape(f)}(?!\w)", after)), None):
+            after = after[len(font) :]
+            continue
+        found = _NEXT_WORD.match(after)
+        if found is None:
+            return False
+        word = found.group(1)
+        if word not in _TYPE_WORDS:
+            return word not in _NOT_A_NOUN and not _TEXT_NOUN.fullmatch(word)
+        after = after[found.end() :]
+
+
+def mask_thing_colours(text: str, *, any_language: bool = False) -> str:
+    """A casefolded sentence less the colour words that describe things in the footage."""
+    return _colour_chain(any_language).sub(
+        lambda found: " " if _describes_a_thing(found.string[found.end() :]) else found.group(),
+        text,
+    )
+
+
 class TextPart(NamedTuple):
     """One part of a message about on-screen text (`text_scope`)."""
 
@@ -194,18 +271,32 @@ def text_scope(
     follows the last one ("Captions in white. I'd like them in the middle"). A quoted string
     is text. Plain text words after a named role describe that role ("Captions word by word,
     black bold text ...", "Make the title bold. The text should be white"); only plain text
-    named before any role is all text ("Small white text, no captions")."""
+    named before any role is all text ("Small white text, no captions").
+
+    A rendered brief line is read under its own typed header, never the role of the line above:
+    a title line is about the title, another text line about text, the rest about nothing until
+    their words say so (KRI-1982). Colour words that describe things are dropped
+    (`mask_thing_colours`)."""
     scope = []
     carried = named = subject
+    roles = tuple(role for role, _pattern in _ROLE_WORDS)
     words = _ROLE_WORDS_ANY_LANGUAGE if any_language else _ROLE_WORDS
     joins = "and|ve|but|ama|und|aber" if any_language else "and|ve|but|ama"
     text = re.sub(r'"[^"]*"|“[^”]*”', " text ", text)
     sentences = (
-        (line, sentence)
+        (line, header if index == 0 else None, sentence)
         for line, row in enumerate(text.split("\n"))
-        for sentence in re.split(r"[.!?;…]+(?=\s|$)", row)
+        for header in (_BRIEF_LINE.match(row),)
+        for index, sentence in enumerate(
+            re.split(r"[.!?;…]+(?=\s|$)", row[header.end() :] if header else row)
+        )
     )
-    for line, sentence in sentences:
+    for line, header, sentence in sentences:
+        if header is not None:
+            kind_of_line, typed = header.groups()
+            named = typed if typed in roles and kind_of_line in _TEXT_KINDS else None
+            carried = named or (_ALL_TEXT if kind_of_line in _TEXT_KINDS else None)
+        sentence = mask_thing_colours(sentence, any_language=any_language)
         segments = re.split(rf"[,:]|\s(?:{joins})\s", sentence)
         kinds = [_subject(part, words) for part in segments]
         kind = next((k for k in kinds if k), carried)
