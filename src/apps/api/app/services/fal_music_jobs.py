@@ -592,7 +592,8 @@ def _download(
     content = fal_transport.read_private_output(
         creator, audio["url"], client=client, max_bytes=MAX_PROVIDER_AUDIO_BYTES
     )
-    if not content or (isinstance(size, int) and size != len(content)):
+    # fal adds provenance data (C2PA) to the file and does not count it, so only less is a fault.
+    if not content or (isinstance(size, int) and size > len(content)):
         raise UnusableInstrumental(f"fal reports {size} bytes and sent {len(content)}")
     return content
 
