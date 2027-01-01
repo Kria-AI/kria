@@ -139,7 +139,7 @@ final class VisualAskUITests: XCTestCase {
 
     /// One tap for every shot, a shot that failed made by a second tap, and one tap for all of her originals.
     func testK1K4K6OneLookForTheWholeVideo() {
-        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK": "0", "KRIA_CHAT_VISUAL_LOOK": "1"], first: "visual-look-make")
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK": "0", "KRIA_CHAT_VISUAL_IDEAS": "none", "KRIA_CHAT_VISUAL_LOOK": "1"], first: "visual-look-make")
         XCTAssertEqual(make.label, "Make all 5 clips")
         XCTAssertEqual(element(app, "visual-look-title").label, "Late summer film")
         XCTAssertFalse(element(app, "visual-look-card").staticTexts.containing(NSPredicate(format: "label CONTAINS '$'")).firstMatch.exists, "no price on the screen")
@@ -169,11 +169,16 @@ final class VisualAskUITests: XCTestCase {
     }
 
     func testK7TheLargestGermanTextKeepsTheLookOnTheScreen() {
-        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK": "0", "KRIA_CHAT_VISUAL_LOOK": "1", "KRIA_CHAT_VISUAL_LOOK_TITLE": "Filmlook aus dem Spätsommer"],
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK": "0", "KRIA_CHAT_VISUAL_IDEAS": "none", "KRIA_CHAT_VISUAL_LOOK": "1", "KRIA_CHAT_VISUAL_LOOK_TITLE": "Filmlook aus dem Spätsommer"],
                                    language: "de", largestText: true, first: "visual-look-make")
         XCTAssertTrue(app.frame.contains(make.frame), "the button is not cut off")
         sleep(5)
         shot(app, "visual-look-offer-de-largest")
+        // The pictures are just above: one drag without a throw.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.33))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        shot(app, "visual-look-pictures-de-largest")
+        reveal(make, in: app)
         make.tap()
         let remove = app.buttons["visual-look-remove"]
         XCTAssertTrue(remove.waitForExistence(timeout: 30))

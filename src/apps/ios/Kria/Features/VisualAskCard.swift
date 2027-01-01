@@ -142,6 +142,8 @@ struct VisualAskRow: View {
             .accessibilityIdentifier("visual-ask-play")
         } else {
             VisualPreviewStill(previews: asks.previews, id: ask.id, known: ask.previewURL, still: ask.stillURL, orders: false)
+                // As in `VisualLookCard`: one picture, or the shot behind shows through the preview.
+                .compositingGroup()
                 .opacity(ask.isOnItsWay ? 0.6 : 1)
                 .frame(width: 72, height: 108)
                 .visualPicture(radius: 12)

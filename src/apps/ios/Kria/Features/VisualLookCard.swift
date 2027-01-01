@@ -73,6 +73,8 @@ struct VisualLookRow: View {
                     VisualStill(link: ask.posterURL ?? ask.previewURL ?? ask.stillURL)
                 } else {
                     VisualPreviewStill(previews: previews, id: ask.id, known: ask.previewURL, still: ask.stillURL, isLabelled: isFirst)
+                        // As one picture: each layer on its own would let the shot behind show through the preview.
+                        .compositingGroup()
                         .opacity(ask.isOnItsWay ? 0.6 : 1)
                 }
             }
