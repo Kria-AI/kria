@@ -320,7 +320,7 @@ def _take_rows(owner_id: uuid.UUID, item_id: uuid.UUID, groups: list[Group]) -> 
     )
 
 
-def _binding(row: PlanItemAsset, *, wide: bool) -> PhoneVisualBinding | None:
+def _binding(row: PlanItemAsset, *, wide: bool = False) -> PhoneVisualBinding | None:
     """A take's file, from the row the take was admitted with: no bytes are read in a Save."""
     width, height = (CANVAS_H, CANVAS_W) if wide else (CANVAS_W, CANVAS_H)
     try:
