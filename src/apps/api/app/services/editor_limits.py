@@ -12,8 +12,9 @@ from functools import lru_cache
 from pathlib import Path
 
 # One draft bundle holds at most this many operations (`ApplyEditorOpsArguments`
-# enforces the same bound at the tool boundary; imported, never a literal).
-MAX_EDITOR_OPS = 16
+# enforces the same bound at the tool boundary; imported, never a literal). Room to rename and
+# restyle a full player roster in one message.
+MAX_EDITOR_OPS = 48
 
 
 def _source_tree_limits_path(source: Path) -> Path | None:

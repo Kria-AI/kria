@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from app.agents import edit_copilot, editor_ops_v2
@@ -19,16 +21,53 @@ from app.pipeline.prompt_loader import load_prompt
 from app.services import kria_editor_ops as ops_mod
 from app.services.editor_limits import EDITOR_MIN_CLIP_S, MAX_EDITOR_OPS
 from app.services.kria_editor_ops import KriaEditorOpError, compile_editor_ops
-from tests.services.test_kria_editor_ops import _job, _variant
+from tests.services.test_kria_editor_ops import _job, _variant, _variant_with_bars
 
 
 def test_op_cap_is_a_single_shared_constant() -> None:
     from app.kria.registry import ApplyEditorOpsArguments
 
-    assert MAX_EDITOR_OPS == 16
+    assert MAX_EDITOR_OPS == 48
     assert ops_mod.MAX_EDITOR_OPS == MAX_EDITOR_OPS
     limit = ApplyEditorOpsArguments.model_fields["operations"].metadata
     assert any(getattr(m, "max_length", None) == MAX_EDITOR_OPS for m in limit)
+
+
+def test_a_roster_of_renames_survives_parser_planner_and_compiler() -> None:
+    """ "Rename these 20 players": one operation per name, over the old cap of 16."""
+    from app.kria.planner import adapt_editor_action
+    from app.kria.registry import KRIA_TOOLS
+
+    names = [f"Player {index}" for index in range(20)]
+    variant = _variant_with_bars(*(f"Name {index}" for index in range(20)))
+    output = EditCopilotAgent(ModelClient()).parse(
+        json.dumps(
+            {
+                "intent": "edit",
+                "reply": "Renamed the players.",
+                "confidence": 1,
+                "ops": [
+                    {"op": "edit_text", "bar_index": index, "text": name}
+                    for index, name in enumerate(names)
+                ],
+            }
+        ),
+        EditCopilotInput(
+            utterance="Rename the players: " + ", ".join(names),
+            variant_snapshot={
+                "editor_ops_version": 2,
+                "allowed_op_families": ["text"],
+                "text_bars": [{"text": row["text"]} for row in variant["text_elements"]],
+            },
+        ),
+    )
+    plan = adapt_editor_action(reply=output.reply, ops=output.ops)
+    assert plan.mode == "act", plan.response
+    arguments = plan.intents[0].arguments
+    KRIA_TOOLS.get("draft.apply_editor_ops", 1).arguments_model.model_validate(arguments)
+
+    compiled = compile_editor_ops(_job(variant), variant, arguments["operations"])
+    assert [row["text"] for row in compiled.payload.text_elements] == names
 
 
 def test_lane_specs_are_wellformed() -> None:
@@ -93,9 +132,7 @@ def test_prompt_preserves_legacy_contract_and_uses_server_bound_with_marker(monk
         + "\n"
     )
     assert baseline == expected
-    assert render(marked) == baseline.replace("MAX OPS: 48", f"MAX OPS: {MAX_EDITOR_OPS}").replace(
-        "editor_ops_version: 1", "editor_ops_version: 2"
-    )
+    assert render(marked) == baseline.replace("editor_ops_version: 1", "editor_ops_version: 2")
     assert "editor_ops_version: 1" in baseline
     # Empty fragments: even a v2 snapshot appends nothing.
     assert edit_copilot._with_v2_fragments(baseline, marked) == baseline

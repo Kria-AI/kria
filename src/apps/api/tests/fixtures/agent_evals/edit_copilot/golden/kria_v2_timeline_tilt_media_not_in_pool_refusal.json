@@ -140,5 +140,5 @@
     "case": "refusal: the asked id is not in the pool, nothing is applied and the reply does not claim it",
     "lane": "kria_v2_timeline_tilt_media"
   },
-  "prompt_sha": "66f136716f917771"
+  "prompt_sha": "bbd3ecfe4480b2bb"
 }

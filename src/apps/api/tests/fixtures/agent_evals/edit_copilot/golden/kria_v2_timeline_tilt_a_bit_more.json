@@ -136,5 +136,5 @@
     "case": "relative ask after a tilt: the model sends rotation_delta_deg (adds), never rotation_deg (replaces)",
     "lane": "kria_v2_timeline_tilt"
   },
-  "prompt_sha": "69396b8462bb5395"
+  "prompt_sha": "c213cb04087e0362"
 }
