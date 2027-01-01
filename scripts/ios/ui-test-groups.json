@@ -127,6 +127,7 @@
     "CutawayUITests/testP12P13AnotherIdeaForTheSameWordsWaitsForHerYesBesideTheFirst": "editor",
     "CutawayUITests/testP18TheLargestTextInGermanKeepsEveryActionOnTheJokesPageNamed": "editor",
     "CutawayUITests/testTheCouldNotLoadNoteInGermanPutsRetryUnderItsSentence": "editor",
+    "PlacedSceneOpenUITests/testASaveBeforeTheSceneIsReadStillHasIt": "editor",
     "PlacedSceneOpenUITests/testOpenShowsThePlacedSceneAndSaveKeepsItOnce": "editor",
     "SceneChatUITests/testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne": "editor",
     "SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes": "editor",

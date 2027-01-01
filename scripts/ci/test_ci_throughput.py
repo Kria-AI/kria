@@ -341,7 +341,8 @@ class ThroughputTests(unittest.TestCase):
         self.assertFalse(ci.native_validation("push", {"ios"}, True))
         self.assertEqual(ci.selection_details("push", "", "")[2], "smoke")
         self.assertEqual(ci.ui_shards("push", "full"), 1)
-        self.assertEqual(ci.ui_shards("schedule", "full"), 5)
+        # The nightly runs the seven parts Emir approved (2027-01-01).
+        self.assertEqual(ci.ui_shards("schedule", "full"), 7)
 
     def test_abandoned_runner_is_reported_as_infrastructure_and_still_fails(self):
         # KRI-1379: macOS capacity left jobs with no runner ("abandoned"). That is

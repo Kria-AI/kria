@@ -140,5 +140,5 @@
     "case": "reset the zoom only: zoom 1 keeps the angle, tilt null would clear the angle too",
     "lane": "kria_v2_timeline_tilt"
   },
-  "prompt_sha": "8567a5de1d2ce5b4"
+  "prompt_sha": "4482ab8f7bcb7bfe"
 }

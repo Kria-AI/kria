@@ -42,5 +42,5 @@
     "source": "hand_authored_golden",
     "case": "invalid creator block asset fails closed"
   },
-  "prompt_sha": "8a7cd653d550fe13"
+  "prompt_sha": "f9381a7d3e081fcb"
 }

@@ -3863,6 +3863,22 @@
       ]
     },
     {
+      "id": "kri-1932-save-takes-chat-edit",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_save_unread_chat_edit_postgres.py",
+      "xctests": [
+        "KriaTests/UnreadChatEditSaveTests/testASaveBeforeTheChatsEditIsReadHasIt",
+        "KriaTests/UnreadChatEditSaveTests/testWithNoReadGettingThroughNothingIsSaved",
+        "KriaUITests/PlacedSceneOpenUITests/testASaveBeforeTheSceneIsReadStillHasIt"
+      ],
+      "paths": [
+        "src/apps/api/app/services/scene_placement.py",
+        "src/apps/api/tests/kria/test_save_unread_chat_edit_postgres.py",
+        "src/apps/ios/Tests/KriaTests/UnreadChatEditSaveTests.swift",
+        "src/apps/ios/Tests/KriaUITests/PlacedSceneOpenUITests.swift"
+      ]
+    },
+    {
       "id": "kri-1883-queued-editor-state",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri1883_queued_stale_editor_state_postgres.py tests/kria/test_editor_state_turns.py tests/kria/test_editor_state_turns_postgres.py tests/kria/test_steer_now_postgres.py::test_kri1883_steer_hands_over_on_the_committed_head_not_the_stopped_turn",
