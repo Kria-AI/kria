@@ -20,8 +20,13 @@ from app.routes import cutaways as cutaway_routes
 from app.routes.generated_media import _native
 from app.services import visual_asks as asks
 from app.services import visual_ideas as suggested
+from app.services import visual_looks as looks
 from app.services import visual_previews as previews
-from app.services.client_protocol import CLIP_EDITS_FEATURE, current_client_features
+from app.services.client_protocol import (
+    CLIP_EDITS_FEATURE,
+    VISUAL_LOOKS_FEATURE,
+    current_client_features,
+)
 from app.services.effect_group_takes import GroupRefused
 from app.services.generated_media_consent import CONSENT_REQUIRED_CODE
 from app.services.scene_placement import PlacementRefused
@@ -110,6 +115,27 @@ class AskOut(BaseModel):
     trim_s: float | None
 
 
+class LookBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    estimate_usd: Decimal = Field(gt=0, le=50, decimal_places=2)
+
+
+class LookOut(BaseModel):
+    look_id: uuid.UUID
+    title: str
+    request: str
+    state: Literal["offered", "making", "placed", "removed", "failed"]
+    # Shots it can change, and all shots of the video.
+    shots: int
+    of: int
+    placed: int
+    # Shots another tap would make, and their price.
+    missing: int
+    estimate_usd: Decimal | None
+    # The ones for the card come first.
+    asks: list[AskOut]
+
+
 class PreviewOut(BaseModel):
     state: Literal["drawing", "ready", "none"]
     preview_url: str | None
@@ -129,6 +155,7 @@ async def _run(
     *,
     buys: bool = False,
     reads: Callable[[Session], dict[str, Any]] | None = None,
+    feature: str = CLIP_EDITS_FEATURE,
 ) -> dict[str, Any]:
     """Does ``act`` and answers with the ask as it is then, or with ``reads``. Only
     buying and ideas need the switch: a change already made can always be read and taken out."""
@@ -138,7 +165,7 @@ async def _run(
         with sync_session() as db:
             consent = None
             try:
-                if CLIP_EDITS_FEATURE not in current_client_features():
+                if feature not in current_client_features():
                     raise AskRefused("unsupported_client")
                 if buys and not asks.available(user.id):
                     raise AskRefused("ask_unavailable")
@@ -333,3 +360,90 @@ async def dismiss_visual_idea(
         return suggested.kept(db, user.id, item_id)
 
     return await _run(user, item_id, None, native_client, client_protocol, reads=reads)
+
+
+_LOOK = "/{item_id}/visual-looks/{look_id}"
+
+
+async def _look(
+    user: CurrentUser,
+    item_id: uuid.UUID,
+    look_id: uuid.UUID,
+    native_client: bool,
+    client_protocol: int | None,
+    act: Callable[[Session], None] | None = None,
+    *,
+    buys: bool = False,
+) -> dict[str, Any]:
+    """Does ``act`` and answers with the look as it is then."""
+
+    def reads(db: Session) -> dict[str, Any]:
+        found = looks.read(db, user.id, item_id, look_id)
+        with reply_language_for(cutaway_routes._language(db, user.id, item_id)):
+            rows = [
+                {**row, "message": asks.message(row["code"]) if row["code"] else None}
+                for row in found["asks"]
+            ]
+        return {**found, "asks": rows}
+
+    named = {"buys": buys, "reads": reads, "feature": VISUAL_LOOKS_FEATURE}
+    return await _run(user, item_id, None, native_client, client_protocol, act, **named)
+
+
+@router.get(_LOOK)
+async def read_visual_look(
+    item_id: uuid.UUID,
+    look_id: uuid.UUID,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> LookOut:
+    """One look for the whole video. Places its finished clips."""
+    return await _look(user, item_id, look_id, native_client, client_protocol)
+
+
+@router.post(f"{_LOOK}/make")
+async def make_visual_look(
+    item_id: uuid.UUID,
+    look_id: uuid.UUID,
+    body: LookBody,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> LookOut:
+    """Every shot that is not made yet."""
+
+    def act(db: Session) -> None:
+        looks.make(db, user.id, item_id, look_id, estimate_usd=body.estimate_usd)
+
+    return await _look(user, item_id, look_id, native_client, client_protocol, act, buys=True)
+
+
+@router.post(f"{_LOOK}/place")
+async def place_visual_look(
+    item_id: uuid.UUID,
+    look_id: uuid.UUID,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> LookOut:
+    def act(db: Session) -> None:
+        looks.place(db, user.id, item_id, look_id)
+
+    return await _look(user, item_id, look_id, native_client, client_protocol, act)
+
+
+@router.delete(_LOOK)
+async def remove_visual_look(
+    item_id: uuid.UUID,
+    look_id: uuid.UUID,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> LookOut:
+    """All of its clips out of the video, in one step."""
+
+    def act(db: Session) -> None:
+        looks.remove(db, user.id, item_id, look_id)
+
+    return await _look(user, item_id, look_id, native_client, client_protocol, act)

@@ -130,6 +130,7 @@ from app.services import (
     transition_ideas,
     visual_asks,
     visual_ideas,
+    visual_looks,
     visual_previews,
 )
 from app.services.creation_thread_titles import (
@@ -3909,6 +3910,7 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop(visual_asks.STATE_KEY, None)
     public_state.pop(visual_ideas.STATE_KEY, None)
     public_state.pop(visual_previews.STATE_KEY, None)
+    public_state.pop(visual_looks.STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -5051,6 +5053,7 @@ async def list_threads(
                         visual_asks.STATE_KEY,
                         visual_ideas.STATE_KEY,
                         visual_previews.STATE_KEY,
+                        visual_looks.STATE_KEY,
                     }
                 },
                 content_plan_id=str(row.content_plan_id) if row.content_plan_id else None,

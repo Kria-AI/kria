@@ -241,7 +241,10 @@ log = structlog.get_logger()
 # only where the snapshot offers the `visual_ask` family, so every other prompt is byte-identical.
 # v160 (KRI-1972): a question about the video ("how many clips are in this video?") is answered
 # from CURRENT DRAFT, never met with "do you want to know it or change it?".
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v160"
+# v161: request_look {title, request, prompt, photo_id?} asks for one look over the whole video (ONE
+# LOOK FOR THE WHOLE VIDEO, prompts/edit_copilot_ops/visual_look.txt, and ASKED LOOKS), printed only
+# where the snapshot offers the `visual_look` family, so every other prompt is byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v161"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -2577,6 +2580,22 @@ def _format_snapshot(snapshot: dict) -> str:
             )
         if not asked:
             lines.append("(none)")
+        looks = snapshot["visual_asks"].get("looks")
+        if isinstance(looks, dict):
+            lines.append("\nASKED LOOKS (for the whole video, oldest first):")
+            for row in looks.get("asked") or []:
+                lines.append(
+                    f"- title={_field(row.get('title'), max_chars=60)!r} "
+                    f"request={_field(row.get('request'), max_chars=200)!r}"
+                )
+            lines.append("HER PHOTOS IN VISUALS (the newest first; use photo_id exactly as shown):")
+            for row in looks.get("photos") or []:
+                lines.append(
+                    f"- photo_id={_field(row.get('id'), max_chars=80)!r} "
+                    f"shows={_field(row.get('subject'), max_chars=80)!r}"
+                )
+            if not looks.get("photos"):
+                lines.append("(none)")
 
     if isinstance(snapshot.get("cutaways"), dict):
         # KRI-1822: only where chat clips are open (`app.kria.cutaway_chat.view`).

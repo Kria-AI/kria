@@ -1090,6 +1090,12 @@ final class CreationChatFixture: @unchecked Sendable {
             threads[parts[1]]?["visual_ask_fixture"] = ask
             return response(reply.1, status: reply.0)
         }
+        if parts.count >= 4, parts[0] == "plan-items", parts[2] == "visual-looks", var look = threads[parts[1]]?["visual_look_fixture"] as? [String: Any] {
+            let reply = VisualLookUITestFixture.respond(method: request.httpMethod ?? "GET", path: Array(parts.dropFirst(3)), body: body,
+                                                        features: request.value(forHTTPHeaderField: KriaClientProtocolContract.featuresHeader), look: &look)
+            threads[parts[1]]?["visual_look_fixture"] = look
+            return response(reply.1, status: reply.0)
+        }
         if parts.count >= 3, parts[0] == "plan-items", parts[2] == "cutaways", var clip = threads[parts[1]]?["cutaway_fixture"] as? [String: Any] {
             let reply = CutawayUITestFixture.respond(method: request.httpMethod ?? "GET", path: Array(parts.dropFirst(3)), body: body,
                                                      features: request.value(forHTTPHeaderField: KriaClientProtocolContract.featuresHeader), clip: &clip)
@@ -2486,6 +2492,7 @@ final class CreationChatFixture: @unchecked Sendable {
             append("assistant_review", text: "Your cut is ready to review.", payload: ["turn_id": id, "render_generation_id": "gen-1"])
         }
         if let offer = VisualAskUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(VisualOffer.eventType, payload: offer) }
+        if let offer = VisualLookUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(VisualLookOffer.eventType, payload: offer) }
         thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
         if reviewEnabled, parts.count == 3, parts[2] == "plan" {
             // First render still deciding = planning; once the staged feed has finished, the plan is ready to review.

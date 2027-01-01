@@ -72,6 +72,42 @@ final class VisualShotUITests: XCTestCase {
         XCTAssertFalse(hint.exists, "the first shot's idea was taken")
     }
 
+    func testS7AChangedClipIsOneClipAndSwitchesToTheOriginalAndBack() {
+        let app = openEditor()
+        let visuals = app.buttons["native-editor-tool-visuals"]
+        XCTAssertTrue(visuals.waitForExistence(timeout: 30))
+        visuals.tap()
+        let idea = app.buttons["visuals-idea"].firstMatch
+        XCTAssertTrue(idea.waitForExistence(timeout: 10))
+        idea.tap()
+        let make = app.buttons["visual-shot-make"]
+        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        reveal(make, in: app)
+        make.tap()
+        let version = app.buttons["visual-version"].firstMatch
+        XCTAssertTrue(version.waitForExistence(timeout: 10))
+        wait(for: version, "selected == true")
+        app.buttons["native-editor-shot-done"].tap()
+
+        let original = app.buttons["native-editor-shot-original"], changed = app.buttons["native-editor-shot-ai"]
+        let clip = app.descendants(matching: .any).matching(identifier: "native-editor-clip-1").firstMatch
+        if !original.exists {
+            XCTAssertTrue(clip.waitForExistence(timeout: 10))
+            clip.tap()
+        }
+        XCTAssertTrue(original.waitForExistence(timeout: 10))
+        shot(app, "timeline-changed-clip")
+        original.tap()
+        XCTAssertTrue(changed.waitForExistence(timeout: 2), "at once, without the server")
+        shot(app, "timeline-original-clip")
+        app.buttons["native-editor-change-with-ai"].tap()
+        wait(for: app.buttons["visual-version-original"], "selected == true")
+        app.buttons["native-editor-shot-done"].tap()
+        XCTAssertTrue(changed.waitForExistence(timeout: 10))
+        changed.tap()
+        XCTAssertTrue(original.waitForExistence(timeout: 2))
+    }
+
     func testD9TheShotPanelInTheLargestGermanTextReachesItsButton() {
         let app = openEditor(language: "de", largestText: true)
         let visuals = app.buttons["native-editor-tool-visuals"]

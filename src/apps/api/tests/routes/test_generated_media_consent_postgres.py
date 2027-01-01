@@ -12,13 +12,16 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 
 from app.config import settings
-from app.database import AsyncSessionLocal, sync_engine
+from app.database import AsyncSessionLocal, sync_engine, sync_session
 from app.main import app
 from app.models import User
 from app.services.generated_media_consent import (
     FOOTAGE_CONSENT_VERSION,
     GENERATED_MEDIA_CONSENT_VERSION,
+    LONG_FOOTAGE_CONSENT_VERSION,
     ConsentedCreator,
+    longest_footage_s,
+    require_footage_consent,
     require_generated_media_consent,
 )
 
@@ -162,3 +165,21 @@ async def test_fm45_an_app_with_the_footage_notice_accepts_it_and_an_older_app_g
 async def test_unauthenticated_callers_get_no_consent_state() -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await client.get(URL)).status_code == 401
+
+
+async def test_n2_a_yes_to_five_seconds_is_no_yes_to_the_whole_clip(creator_id) -> None:
+    newest = "clipEdits,longClipEdits"
+    await _call("POST", creator_id, {"version": FOOTAGE_CONSENT_VERSION}, "clipEdits")
+    shown = (await _call("GET", creator_id, features=newest)).json()
+    assert (shown["accepted"], shown["version"]) == (False, LONG_FOOTAGE_CONSENT_VERSION)
+    with sync_session() as db:
+        user = db.get(User, creator_id)
+        assert require_footage_consent(user, 5) and longest_footage_s(user) == 5
+        with pytest.raises(HTTPException):
+            require_footage_consent(user, 6)
+    await _call("POST", creator_id, {"version": LONG_FOOTAGE_CONSENT_VERSION}, newest)
+    # An older build on another phone goes on, and its yes does not take the newer one back.
+    await _call("POST", creator_id, {"version": FOOTAGE_CONSENT_VERSION}, "clipEdits")
+    with sync_session() as db:
+        user = db.get(User, creator_id)
+        assert require_footage_consent(user, 60) and longest_footage_s(user) is None

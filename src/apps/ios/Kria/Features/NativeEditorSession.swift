@@ -146,7 +146,7 @@ enum EditorOpenIntent { case warm, open }
     @Published private(set) var document: EditorDocument {
         didSet {
             draftProjectionCache = nil
-            timelineItemsCache = nil
+            timelineItemsCache = nil; listedTimelineItemsCache = nil; shotVersionsCache = nil
             timelineClipsCache = nil
             timelineProjectionCache = nil
             // Assigning an equal document (a reload that found nothing new, a hydrate that changed nothing) changes
@@ -2802,6 +2802,11 @@ enum EditorOpenIntent { case warm, open }
     private var draftProjectionCache: EditorDraft?
     private var activeTimedEdit: ActiveTimedEdit?
     private var timelineItemsCache: [NativeEditorTimelineItem]?
+    private var listedTimelineItemsCache: [NativeEditorTimelineItem]?
+    /// A change with AI is shown as its clip, never as a picture of its own (`NativeShotVersions`).
+    private var shotVersionsCache: [String: EditorVisualBlock]?
+    /// The video just before she put a clip's original back, by clip, so that the change can return without the server.
+    private var setAsideShotVersions: [String: (id: String, document: EditorDocument)] = [:]
     private var timelineClipsCache: [EditorClip]?
     private var timelineProjectionCache: NativeEditorTimelineProjection?
     /// The local timeline is optimistic while the rendered variant and its
@@ -3706,7 +3711,109 @@ enum EditorOpenIntent { case warm, open }
         select(next, seekToStart: false)
     }
 
+    /// What the creator sees and can tap.
     var timelineItems: [NativeEditorTimelineItem] {
+        if let listedTimelineItemsCache { return listedTimelineItemsCache }
+        let inClips = Set(shotVersions.values.map(\.id))
+        let items = inClips.isEmpty ? playedTimelineItems : playedTimelineItems.filter { $0.kind != .visualBlock || !inClips.contains($0.id) }
+        listedTimelineItemsCache = items
+        return items
+    }
+
+    /// The change with AI that plays over each clip, by `slot_id`.
+    var shotVersions: [String: EditorVisualBlock] {
+        if let shotVersionsCache { return shotVersionsCache }
+        let found = NativeShotVersions.bySlot(document)
+        shotVersionsCache = found
+        return found
+    }
+
+    func shotVersionItem(slotID: String) -> NativeEditorTimelineItem? {
+        guard let id = shotVersions[slotID]?.id else { return nil }
+        return playedTimelineItems.first { $0.kind == .visualBlock && $0.id == id }
+    }
+
+    func shotVersion(of selection: EditorSelection?) -> EditorVisualBlock? {
+        shotSlotID(selection).flatMap { shotVersions[$0] }
+    }
+
+    func shotSlotID(_ selection: EditorSelection?) -> String? {
+        guard let selection, selection.kind == .clip else { return nil }
+        return clipSlotIndex(selection.id).flatMap { document.clips[$0].id }
+    }
+
+    /// The change she put aside on this clip, over the clip as it is now. nil: there is none, or its footage is gone.
+    private func documentWithVersionAgain(slotID: String) -> (document: EditorDocument, followed: NativeShotVersions.Followed)? {
+        guard shotVersions[slotID] == nil, let aside = setAsideShotVersions[slotID],
+              let block = aside.document.visualBlocks.first(where: { $0.id == aside.id }),
+              !document.visualBlocks.contains(where: { $0.id == aside.id }) else { return nil }
+        var next = document
+        next.visualBlocks.append(block)
+        let followed = NativeShotVersions.follow(&next, from: aside.document, kept: [aside.id])
+        return NativeShotVersions.bySlot(next)[slotID] == nil ? nil : (next, followed)
+    }
+
+    func canShowShotVersionAgain(_ selection: EditorSelection?) -> Bool {
+        canEditSection(.visualBlocks) && shotSlotID(selection).flatMap(documentWithVersionAgain) != nil
+    }
+
+    /// The row she put aside on this clip.
+    func setAsideShotVersionID(slotID: String) -> String? { documentWithVersionAgain(slotID: slotID) == nil ? nil : setAsideShotVersions[slotID]?.id }
+
+    /// Her own clip again, at once and in one undo step. Nothing is asked of the server.
+    @discardableResult
+    func showOriginalShot(slotID: String) -> Bool {
+        guard canEditSection(.visualBlocks), let block = shotVersions[slotID] else { return false }
+        let before = document
+        // A Save forgets the file of a picture that is gone.
+        if let source = resolvedVisual(block.id) { authoredVisualSources["visual:" + block.id + ":" + block.id] = source }
+        guard transactDocument(sections: [.visualBlocks], { value in
+            value.visualBlocks.removeAll { $0.id == block.id }
+            self.noteRemovedVisual(block.id, in: &value)
+        }) else { return false }
+        setAsideShotVersions[slotID] = (block.id, before)
+        return true
+    }
+
+    /// The change she put aside, back over the clip.
+    @discardableResult
+    func showShotVersionAgain(slotID: String) -> Bool {
+        guard canEditSection(.visualBlocks), let again = documentWithVersionAgain(slotID: slotID), let id = setAsideShotVersions[slotID]?.id else { return false }
+        for (copy, original) in again.followed.copies { authoredVisualSources["visual:" + copy + ":" + copy] = resolvedVisual(original) }
+        guard transactDocument(sections: [.visualBlocks], { value in
+            value.visualBlocks = again.document.visualBlocks
+            value.deletions.removeAll { $0 == EditorDeletion(kind: "visual_block", id: id) }
+        }) else { return false }
+        setAsideShotVersions[slotID] = nil
+        return true
+    }
+
+    #if DEBUG
+    /// What `synchronizePromptRevision` brings after the server placed a version, for the offline editor.
+    func placeFixtureVersion(id: String, slotID: String, file: URL) throws {
+        guard let clip = timelineClips.first(where: { $0.slotID == slotID }), shotVersions[slotID]?.id != id else { return }
+        let asset = MediaAsset(id: id, relativePath: file.lastPathComponent, fingerprint: try SHA256Fingerprinter().fingerprint(file: file), duration: 4)
+        authoredVisualSources["visual:" + id + ":" + id] = ResolvedEditorSource(clipIndex: -1, mediaID: id, asset: asset, url: file)
+        transactDocument(sections: [.visualBlocks]) { value in
+            value.visualBlocks.removeAll { $0.id == self.shotVersions[slotID]?.id }
+            let end = min(clip.end, clip.start + 4)
+            value.visualBlocks.append(EditorVisualBlock(id: id, kind: "media", startS: clip.start, endS: end, raw: [
+                "id": .string(id), "kind": .string("media"), "version": .number(1), "media_kind": .string("video"), "asset_id": .string(id),
+                "src_gcs_path": .string("fixture.mp4"), "source_duration_s": .number(4), "trim_start_s": .number(0), "display_mode": .string("fullscreen"),
+            ]))
+        }
+    }
+    #endif
+
+    /// The server is only told about a row that it has.
+    private func noteRemovedVisual(_ id: String, in value: inout EditorDocument) {
+        let deletion = EditorDeletion(kind: "visual_block", id: id)
+        guard cleanDocument.visualBlocks.contains(where: { $0.id == id }), !value.deletions.contains(deletion) else { return }
+        value.deletions.append(deletion)
+    }
+
+    /// Everything that plays, the changes inside the clips too.
+    private var playedTimelineItems: [NativeEditorTimelineItem] {
         if let timelineItemsCache { return timelineItemsCache }
         timelineProjectionBuildCount += 1
         let projection = timelineProjection
@@ -6798,7 +6905,7 @@ enum EditorOpenIntent { case warm, open }
             }
         }
         var snapshot = baseline
-        var items = timelineItems
+        var items = playedTimelineItems
         let clips = timelineClips
         let cutEffectCards = self.cutEffectCards
         snapshot.mediaOverlays += cutEffectCards.map(\.card)
@@ -8293,6 +8400,7 @@ enum EditorOpenIntent { case warm, open }
         // Later clips ripple by construction (windows are a walk of the slot durations); the
         // per-clip labels must ripple with them, derived from the gesture baseline every update.
         rebaseGuidedLabels(&next, from: active.baseline)
+        if followShotVersions(&next, from: active.baseline) { changedSections.insert(.visualBlocks) }
 
         if next == active.baseline {
             if active.recordedUndo {
@@ -8889,7 +8997,7 @@ enum EditorOpenIntent { case warm, open }
             guard canAuthorVisuals else { return String(localized: "Adding pictures isn’t available for this edit.") }
             // The same limits `addLibraryVisual` / `admitDeviceVisual` enforce after the upload, checked first
             // so a refused picture is never uploaded.
-            if document.visualBlocks.count >= 20 { return String(localized: "This edit already has 20 visuals. Remove one to paste another.") }
+            if !NativeShotVersions.hasRoom(document) { return String(localized: "This edit already has 20 visuals. Remove one to paste another.") }
             if rendersOnDevice, !phoneAllowsVisualKind("image") || editorSourceTarget(kind: .visual) == nil {
                 return String(localized: "Adding pictures isn’t available for this edit on this iPhone.")
             }
@@ -9637,7 +9745,7 @@ enum EditorOpenIntent { case warm, open }
             await sourcePreviewTask?.value
             return
         case .visual:
-            guard canImportVisuals, document.visualBlocks.count < 20,
+            guard canImportVisuals, NativeShotVersions.hasRoom(document),
                   let storedAsset = placement.visual, phoneAllowsVisualKind(storedAsset.kind),
                   let sourceResolver, let api else { throw APIError.invalidResponse }
             guard !document.visualBlocks.contains(where: { $0.raw["editor_source_placement_id"] == .string(placementID) }) else {
@@ -9666,7 +9774,7 @@ enum EditorOpenIntent { case warm, open }
             let source = try await sourceResolver.resolveMedia(id: asset.id, url: originalURL, generation: placement.target.baseGeneration)
             guard editorImportsActive, mediaUploads?.containsEditorPlacement(placement.id) == true,
                   !Task.isCancelled, document.revision.baseGeneration == placement.target.baseGeneration else { return }
-            guard canImportVisuals, document.visualBlocks.count < 20 else { throw APIError.unsupported }
+            guard canImportVisuals, NativeShotVersions.hasRoom(document) else { throw APIError.unsupported }
             guard !document.visualBlocks.contains(where: { $0.raw["editor_source_placement_id"] == .string(placementID) }) else { return }
             block.raw["editor_source_placement_id"] = .string(placementID)
             authoredVisualSources["visual:" + block.id + ":" + block.id] = source
@@ -10210,7 +10318,7 @@ enum EditorOpenIntent { case warm, open }
             _ = try placeOverlayProposals(texts: [proposal], pictures: [], plan: plan)
             return
         }
-        guard canImportVisuals, document.visualBlocks.count < 20 else { throw APIError.unsupported }
+        guard canImportVisuals, NativeShotVersions.hasRoom(document) else { throw APIError.unsupported }
         isAddingVisual = true
         defer { isAddingVisual = false }
         let picture = try await prepareOverlayPicture(proposal, assetID: assetID, plan: plan)
@@ -10349,7 +10457,7 @@ enum EditorOpenIntent { case warm, open }
                       "x_frac": .number(proposal.xFrac), "y_frac": .number(proposal.yFrac), "position": .string("custom"),
                       "max_width_frac": .number(proposal.scale), "wrap_lines": .bool(false), "stroke_width": .number(3), "effect": .string("none")])
         }
-        let room = canAuthorVisuals ? max(0, 20 - document.visualBlocks.count) : 0
+        let room = canAuthorVisuals ? NativeShotVersions.room(document) : 0
         let placed = pictures.filter { $0.proposal.isValid(duration: duration) && !containsOverlayProposal($0.proposal.id) }.prefix(room)
         var z = Int(document.visualBlocks.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0)
         var blocks: [EditorVisualBlock] = []
@@ -10448,7 +10556,7 @@ enum EditorOpenIntent { case warm, open }
             return
         }
         guard !isSaving, !isAddingVisual, canAuthorVisuals,
-              document.visualBlocks.count < 20, let api, let sourceResolver, let url = asset.originalMediaURL,
+              NativeShotVersions.hasRoom(document), let api, let sourceResolver, let url = asset.originalMediaURL,
               let scope = overlayPlanScope, let window = NativeVisualAuthoring.window(at: time, duration: duration,
                 projection: timelineProjection, preferred: min(3, asset.kind == "video" ? asset.durationS ?? 0 : 3)),
               var block = NativeVisualAuthoring.media(asset: asset, start: window.start, end: window.end, z: 0)
@@ -10472,7 +10580,7 @@ enum EditorOpenIntent { case warm, open }
             await admitDeviceVisual(asset)
             return
         }
-        guard canAuthorVisuals, !isAddingVisual, document.visualBlocks.count < 20,
+        guard canAuthorVisuals, !isAddingVisual, NativeShotVersions.hasRoom(document),
               let window = NativeVisualAuthoring.window(at: currentTime, duration: duration, projection: timelineProjection,
                 preferred: min(3, asset.kind == "video" ? asset.durationS ?? 0 : 3)),
               let block = NativeVisualAuthoring.media(asset: asset, start: window.start, end: window.end,
@@ -10499,7 +10607,7 @@ enum EditorOpenIntent { case warm, open }
     /// before a media block can reference them; posting it here keeps a pool
     /// upload from changing an approved edit until the creator places it.
     private func admitDeviceVisual(_ asset: CreationVisual) async {
-        guard canImportVisuals, !isAddingVisual, document.visualBlocks.count < 20, asset.status == "ready",
+        guard canImportVisuals, !isAddingVisual, NativeShotVersions.hasRoom(document), asset.status == "ready",
               phoneAllowsVisualKind(asset.kind), let target = editorSourceTarget(kind: .visual),
               let api else {
             visualError = String(localized: "This visual isn’t available for this edit on this iPhone.")
@@ -10541,7 +10649,7 @@ enum EditorOpenIntent { case warm, open }
     }
 
     @discardableResult func addTextCard(text: String, bold: Bool) -> EditorSelection? {
-        guard canAuthorVisuals, canEditSection(.text), document.visualBlocks.count < 20,
+        guard canAuthorVisuals, canEditSection(.text), NativeShotVersions.hasRoom(document),
               let window = NativeVisualAuthoring.window(at: currentTime, duration: duration, projection: timelineProjection),
               let (block, element) = NativeVisualAuthoring.card(text: text, bold: bold, start: window.start, end: window.end) else {
             visualError = String(localized: "Enter some text and move the playhead inside the edit.")
@@ -13899,16 +14007,36 @@ enum EditorOpenIntent { case warm, open }
         guard next.splitScreenIsValid else { return false }
         if !next.clips.isEmpty { next.editorState = "renderable" }
         guard next != document else { return true }
+        // A change with AI the edit did not touch itself goes where its clip goes.
+        let untouched = Set(document.visualBlocks.filter { next.visualBlocks.contains($0) }.map(\.id))
         NativeSpeechTimelineProjection.acknowledgeCaptionEdits(&next, from: document)
         if !isLocalRecap || !NativeSplitTimelineRebase.keepsSceneTiming(document, next) {
             if rebasesSplitLanes { NativeSplitTimelineRebase.rebase(&next, from: document, includesSerialOrder: rebasesSerialOrder) }
             if rebasesGuidedLabels { rebaseGuidedLabels(&next, from: document) }
         }
-        invalidateDurationSources(for: sections)
+        var touched = sections
+        if touched.contains(.timeline), followShotVersions(&next, from: transactionBaseline ?? document, kept: transactionBaseline == nil ? untouched : nil) {
+            touched.insert(.visualBlocks)
+        }
+        invalidateDurationSources(for: touched)
         if transactionBaseline == nil { appendUndo(document); redoStack.removeAll() }
-        document = next; changedSections.formUnion(sections); refreshDirtyState(); refreshDuration()
+        document = next; changedSections.formUnion(touched); refreshDirtyState(); refreshDuration()
         prunePendingTimelineAdds()
         return true
+    }
+
+    /// Puts the changes with AI back over their own footage after an edit of the clips. True when that moved one.
+    /// A drag counts from where it started, so a change that was trimmed away comes back with the clip. `kept` nil: all.
+    private func followShotVersions(_ next: inout EditorDocument, from previous: EditorDocument, kept: Set<String>? = nil) -> Bool {
+        guard canEditSection(.visualBlocks) else { return false }
+        let followed = NativeShotVersions.follow(&next, from: previous, kept: kept ?? Set(previous.visualBlocks.map(\.id)))
+        for id in followed.removed { noteRemovedVisual(id, in: &next) }
+        for (copy, original) in followed.copies { authoredVisualSources["visual:" + copy + ":" + copy] = resolvedVisual(original) }
+        return followed.isChanged
+    }
+
+    private func resolvedVisual(_ id: String) -> ResolvedEditorSource? {
+        ["visual:" + id + ":" + id, "visual:" + id].lazy.compactMap { self.resolvedMedia[$0] ?? self.authoredVisualSources[$0] }.first
     }
 
     func canEditOperation(_ keys: [String], section: EditorSection) -> Bool {
@@ -15643,7 +15771,7 @@ enum EditorOpenIntent { case warm, open }
         let timelineDuration = timelineProjection.totalDuration
         duration = durationSourcesInvalidated ? timelineDuration : (authoritativeDuration ?? mediaDuration ?? timelineDuration)
         if !duration.isFinite || duration < 0 { duration = max(0, timelineDuration) }
-        timelineItemsCache = nil
+        timelineItemsCache = nil; listedTimelineItemsCache = nil; shotVersionsCache = nil
         // Uses timelineScrubDuration, not playbackDuration: this runs on
         // every timing-gesture sample (updateTrim/updateTimedEdit), and
         // clamping to the stale composition length here would fight
@@ -16290,7 +16418,7 @@ extension NativeEditorSession {
         let projection = NativeEditorInteraction.timelineProjection(slots: snapshot.clips, carousel: snapshot.carouselMoment,
                                                                     splitSections: snapshot.splitScreenSections)
         let clips = projectedClips(snapshot, through: projection)
-        var items = timelineItems.filter { $0.kind != .clip }
+        var items = playedTimelineItems.filter { $0.kind != .clip }
         if let item { items.append(item) }
         let effects = cutEffects ?? cutEffectReading.cards(in: candidate, library: visualLibrary)
         snapshot.mediaOverlays += effects.map(\.card)
@@ -17556,7 +17684,7 @@ extension NativeEditorSession {
 
     /// The still-slot inspector's "Show as overlay".
     func canShowPhotoAsOverlay(slotID: String) -> Bool {
-        guard photoPlacementIdle, document.visualBlocks.count < 20,
+        guard photoPlacementIdle, NativeShotVersions.hasRoom(document),
               let slot = document.clips.first(where: { $0.id == slotID }), !slot.isBlank, isStillSlot(slot) else { return false }
         return Self.photoSlotToOverlayMove(document, slotID: slotID) != nil
     }
