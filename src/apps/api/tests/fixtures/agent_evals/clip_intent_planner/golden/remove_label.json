@@ -40,5 +40,5 @@
     ],
     "case": "Decoy (KRI-667): 'Remove the sport labels' removes text, never clips: no label and no exclude (clip_exclusions on); the pub group stays."
   },
-  "prompt_sha": "c37163a45c8cfc08"
+  "prompt_sha": "unpinned"
 }
