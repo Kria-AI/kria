@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.46.0] - 2027-01-01
+
+### Changed
+- fix(editor): a Save never leaves out a chat edit the Editor has not read (KRI-1932) (#2972) <!-- release-pr: 2972 -->
+
 ## [0.93.45.0] - 2027-01-01
 
 ### Changed

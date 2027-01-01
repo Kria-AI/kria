@@ -1847,6 +1847,19 @@ enum EditorOpenIntent { case warm, open }
     /// Highest chat-draft revision already staged (or deliberately left to the
     /// conflict path) so an undo/discard is not re-applied by the next sync.
     private var appliedChatDraftRevision: Int?
+    /// The newest chat draft this editor has used for the video it holds, whether or not it staged anything (KRI-1932).
+    private var chatDraftRead: EditorChatDraftRead = .unread
+    /// What a Save tells the server it has read. Only a project whose chat has no edits of its own names nothing, as an old
+    /// app does. An editor that cannot read the chat right now still says what it has read: the server knows whether an edit waits.
+    private var chatDraftForSave: EditorChatDraftRead {
+        conversationRuntimeVersion == 2 && threadID != nil ? chatDraftRead : .omitted
+    }
+    /// `head` was used for the video this editor holds. A draft of another cut leaves this video's unread. One of an earlier
+    /// render counts: revisions only grow, so the chat's next edit of this video is newer than it.
+    private func noteChatDraftRead(_ head: DraftSnapshot) {
+        let isOfThisVideo = head.itemID == itemID && head.variantKey == variantKey && head.baseJobID.flatMap(UUID.init) == jobID
+        chatDraftRead = isOfThisVideo ? .read(head.draftRevision) : .unread
+    }
     /// The document exactly as staged from a chat draft, and its lanes. While
     /// the live document still matches it lane-for-lane the only unsaved edits
     /// are the chat's, which the server already holds in its draft head, so
@@ -2015,8 +2028,9 @@ enum EditorOpenIntent { case warm, open }
 
     /// Only an echoed, lifetime-scoped submitted state proves the chat's base. Without one the clean document is
     /// the base; the creator's edits and the chat's both land, the chat's winning any overlap.
+    /// True when the chat's edit replaced some of the creator's.
     private func mergeChatDraft(_ staged: (document: EditorDocument, sections: Set<EditorSection>),
-                                restored: Set<EditorSection>, submitted: SubmittedEditorState?, revision: Int) {
+                                restored: Set<EditorSection>, submitted: SubmittedEditorState?, revision: Int) -> Bool {
         let proven = submitted.flatMap {
             $0.identity == editorOperationIdentity && $0.owner == api?.mediaLibraryOwner && $0.clean == cleanDocument ? $0 : nil
         }
@@ -2038,7 +2052,7 @@ enum EditorOpenIntent { case warm, open }
         } else {
             needsSourceRetry = false
         }
-        applyConverged(ConvergeTarget(base: base, clean: cleanDocument, latest: latest, variant: previewVariant,
+        return applyConverged(ConvergeTarget(base: base, clean: cleanDocument, latest: latest, variant: previewVariant,
             destination: (jobID, variantKey, itemID), isNewVersion: false, forcePreview: needsSourceRetry,
             stagedSections: staged.sections, stagedRevision: revision))
     }
@@ -2060,6 +2074,10 @@ enum EditorOpenIntent { case warm, open }
     private var editorLoadEpoch: UInt64 = 0
     var editorLifetimeID: UInt64 { editorLoadEpoch }
     private var activeSaveAttemptID: UUID?
+    /// A sync replaced some of the creator's edits after Save was tapped, whichever read applied it. Recovery that later
+    /// finds the draft already applied must still wait, and so must a Save that first waits for a clip being added, or it
+    /// would go out over the creator's edit (KRI-1932).
+    private var saveAttemptReplacedCreatorEdits = false
     private struct AdmittedPreview {
         let ticket: NativeEditorPreviewWork
         let player: AVPlayer
@@ -2692,7 +2710,7 @@ enum EditorOpenIntent { case warm, open }
         pendingDeviceRenderGeneration = nil
         playsVersionBeforeStagedEdit = false
         activeSaveAttemptID = nil
-        saveHitNewerVersion = false
+        saveRefusal = nil
         songRemovalAlreadyApplied = false
         userSongRetry = nil
         isSaving = true; isLoadingEditor = true
@@ -3961,6 +3979,7 @@ enum EditorOpenIntent { case warm, open }
             cleanDocument = document; undoStack.removeAll(); redoStack.removeAll(); changedSections.removeAll(); explicitlyDirtySections.removeAll(); pendingRenderRetrySections.removeAll(); hasUnsavedChanges = false; saveState = .idle
             appliedChatDraftRevision = nil; chatStagedDocument = nil; chatStagedSections = []
             itemID = snapshot.itemID; variantKey = requestedVariantKey
+            noteChatDraftRead(snapshot)
             durationSourcesInvalidated = false
             setAuthoritativeDuration(Self.number(authoritativeVariant?["duration_s"]))
             if conversationRuntimeVersion == 2,
@@ -4110,6 +4129,8 @@ enum EditorOpenIntent { case warm, open }
     private enum PromptSyncOutcome {
         /// The chat's edit was read, and its answer was used or brings nothing new.
         case settled
+        /// The answer was used, and it replaced some of the creator's own edits. Undo restores them.
+        case replaced
         /// There was nothing to read: no video or chat is loaded, or this session has stopped reading.
         case notRead
         /// The chat's edit belongs to another video of this project, which loads on its own (`adoptLatestJob`).
@@ -4118,6 +4139,9 @@ enum EditorOpenIntent { case warm, open }
         case superseded
         /// The saved video changed under the read: read again at once.
         case readAgain
+        /// The chat moved on to another cut of this video, and the editor shows that one now. The chat's edit of it is
+        /// still to be read.
+        case otherCut
         /// The editor could not take the answer now (a save, a gesture, text being typed) or the read was cancelled:
         /// read again on the retry schedule.
         case deferred
@@ -4138,12 +4162,20 @@ enum EditorOpenIntent { case warm, open }
         if openFlight != nil || isLoadingEditor, isSaving || loadState != .loaded { syncDroppedByOpen = true }
         // A concurrent save/hydration can change the clean baseline while this
         // suspends; retain the initiating account through every baseline retry.
+        var shown = identity
+        /// For who asked: an answer about another cut than theirs is none of theirs.
+        func answer(_ outcome: PromptSyncOutcome) -> PromptSyncOutcome { shown == identity ? outcome : .superseded }
         for attempt in 0..<3 {
-            let outcome = await runPromptRevisionSync(identity: identity, owner: owner, carriedDraft: attempt == 0 ? carriedDraft : nil)
-            guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
+            let outcome = await runPromptRevisionSync(identity: shown, owner: owner, carriedDraft: attempt == 0 ? carriedDraft : nil)
+            if outcome == .otherCut, editorOperationIdentity.loadEpoch == shown.loadEpoch { shown = editorOperationIdentity }
+            guard editorOperationIdentity == shown, api?.mediaLibraryOwner == owner else { return .superseded }
             switch outcome {
-            case .settled, .notRead, .moved, .superseded, .failed: return outcome
+            case .settled, .replaced, .notRead, .moved, .superseded, .failed: return answer(outcome)
             case .deferred: break
+            case .otherCut:
+                guard !Task.isCancelled else { break }
+                Self.stagingLog.debug("sync moved to another cut: reading its chat edit")
+                continue
             case .readAgain:
                 guard !Task.isCancelled else { break }
                 Self.stagingLog.debug("sync retry attempt=\(attempt + 1, privacy: .public)")
@@ -4153,7 +4185,7 @@ enum EditorOpenIntent { case warm, open }
         }
         Self.stagingLog.debug("sync deferred: reading again shortly")
         scheduleRefreshRetry(retryAfter: nil)
-        return .deferred
+        return answer(.deferred)
     }
 
     /// What asking for a card the chat placed in this video (a made scene, a clip) found.
@@ -4191,7 +4223,7 @@ enum EditorOpenIntent { case warm, open }
             var outcome: PromptSyncOutcome?
             Task { outcome = await synchronizePromptRevision(identity: identity, owner: owner) }
             if let answer = await answer(orWaitUntil: { outcome != nil }) { return answer }
-            if case .settled = outcome { return .absent }
+            if outcome == .settled || outcome == .replaced { return .absent }
         }
         return .unread
     }
@@ -4290,6 +4322,11 @@ enum EditorOpenIntent { case warm, open }
             // authority wins, even when the local document is now clean.
             guard cleanDocument == baseline else { return .readAgain }
             guard transactionBaseline == nil, !isTimingGestureActive else { return .deferred }
+            // Nothing below suspends before the answer is used, and only text being typed or a Save keeps it from being used.
+            // Of a draft of another cut only the cut is used here, not the chat's edit in it: that one is read next.
+            if conversationRuntimeVersion == 2, pendingText == nil, !isSaving {
+                chatDraftRead = sameTarget ? .read(snapshot.draftRevision) : .unread
+            }
             if sameTarget { refreshEditingPermissions(from: variant, document: nextDocument) }
             if !restored.isEmpty, variantUnchanged(variant), pendingText == nil, !isSaving,
                dropRestoredChatSections(restored, revision: snapshot.draftRevision), staged == nil {
@@ -4310,8 +4347,7 @@ enum EditorOpenIntent { case warm, open }
             }
             if let staged, sameTarget, variantUnchanged(variant), pendingText == nil, transactionBaseline == nil, !isTimingGestureActive, !isSaving {
                 let submitted = snapshot.snapshot["client_state_id"]?.stringValue.flatMap { submittedEditorStates[$0] }
-                mergeChatDraft(staged, restored: restored, submitted: submitted, revision: snapshot.draftRevision)
-                return .settled
+                return mergeChatDraft(staged, restored: restored, submitted: submitted, revision: snapshot.draftRevision) ? .replaced : .settled
             }
             let onlyChatStaged = hasOnlyChatStagedChanges
             if onlyChatStaged, staged == nil, sameTarget, variantUnchanged(variant) { return .settled }
@@ -4336,10 +4372,11 @@ enum EditorOpenIntent { case warm, open }
                 if let staged {
                     for section in staged.sections { copy(section, from: staged.document, into: &latest) }
                 }
-                applyConverged(ConvergeTarget(base: cleanDocument, clean: nextDocument, latest: latest, variant: variant,
+                let replaced = applyConverged(ConvergeTarget(base: cleanDocument, clean: nextDocument, latest: latest, variant: variant,
                     destination: (nextJobID, nextVariantKey, snapshot.itemID), forcePreview: !sameTarget,
                     stagedSections: staged?.sections ?? [], stagedRevision: staged == nil ? nil : snapshot.draftRevision))
-                return .settled
+                if conversationRuntimeVersion == 2, !sameTarget { return .otherCut }
+                return replaced ? .replaced : .settled
             }
             if onlyChatStaged, sameTarget, staged == nil {
                 // A newer render with no fresh head under the AI's staged edit: replay that edit on it rather than
@@ -4369,7 +4406,9 @@ enum EditorOpenIntent { case warm, open }
             if let selected, selectionExists(selected) { select(selected, seekToStart: false) }
             else { select(nil) }
             currentTime = min(time, duration)
+            let shown = editorOperationIdentity
             await prepareSourcePreview()
+            if conversationRuntimeVersion == 2, !sameTarget { return editorOperationIdentity == shown ? .otherCut : .superseded }
             return .settled
         } catch {
             if let lost = lost() { return lost }
@@ -4443,7 +4482,10 @@ enum EditorOpenIntent { case warm, open }
         refreshFailureStreak = 0
         refreshRetryTask?.cancel(); refreshRetryTask = nil
         refreshRetryScope = nil
-        if refreshSync == .reconnecting { refreshSync = .idle }
+        switch refreshSync {
+        case .reconnecting, .targetLost: refreshSync = .idle
+        case .idle, .newVersionRendering: break
+        }
     }
 
     private func handleRefreshFailure(_ failure: RefreshFailure) {
@@ -4748,7 +4790,7 @@ enum EditorOpenIntent { case warm, open }
         discardPlaybackForNewJob()
         serverBaseline = nil
         hasUnsavedChanges = false
-        chatStagedDocument = nil; chatStagedSections = []; appliedChatDraftRevision = nil
+        chatStagedDocument = nil; chatStagedSections = []; appliedChatDraftRevision = nil; chatDraftRead = .unread
         loadState = .idle
         saveState = .idle
     }
@@ -5359,9 +5401,10 @@ enum EditorOpenIntent { case warm, open }
             guard editorLoadEpoch == epoch else { return }
             // A chat turn may already have drafted edits for this render:
             // stage them as unsaved. Never let this block opening the editor.
-            appliedChatDraftRevision = nil; chatStagedDocument = nil; chatStagedSections = []
+            appliedChatDraftRevision = nil; chatStagedDocument = nil; chatStagedSections = []; chatDraftRead = .unread
             let draftRead = await draftTask?.result
             guard editorLoadEpoch == epoch else { return }
+            if conversationRuntimeVersion == 2, let head = try? draftRead?.get() { noteChatDraftRead(head) }
             if conversationRuntimeVersion == 2, let head = try? draftRead?.get(),
                head.itemID == resolvedPlanItemID, head.variantKey == resolved.variantID,
                head.baseJobID.flatMap(UUID.init) == editorJobID,
@@ -13179,7 +13222,8 @@ enum EditorOpenIntent { case warm, open }
     private func save(retrying retrySections: Set<EditorSection>) async {
         if isLoadingEditor, retrySections.isEmpty, hasUnsavedChanges { saveRequestedDuringLoad = true; return }
         guard !isSaving, activeSaveAttemptID == nil, finishingUploadCount == 0 else { return }
-        guard await finishPendingAddsBeforeSave(), !isSaving, activeSaveAttemptID == nil else { return }
+        saveAttemptReplacedCreatorEdits = false
+        guard await finishPendingAddsBeforeSave(), !isSaving, activeSaveAttemptID == nil, !saveAttemptReplacedCreatorEdits else { return }
         let attemptID = UUID()
         let identity = editorOperationIdentity
         activeSaveAttemptID = attemptID
@@ -13194,17 +13238,32 @@ enum EditorOpenIntent { case warm, open }
                 }
             }
         }
-        await saveOnce(retrying: retrySections)
-        guard activeSaveAttemptID == attemptID, editorOperationIdentity == identity else { return }
-        if saveHitNewerVersion {
+        // Each kind of refusal is answered once: a server that repeats one has the creator's next Save to answer.
+        var answered: Set<SaveRefusal> = []
+        while true {
+            await saveOnce(retrying: retrySections)
+            guard activeSaveAttemptID == attemptID, editorOperationIdentity == identity else { return }
+            guard let refusal = saveRefusal else { break }
+            saveRefusal = nil
+            guard answered.insert(refusal).inserted else {
+                saveState = .failed(String(localized: "This edit changed again while saving. Your edits are still here on the newest version. Save again to send them."))
+                return
+            }
+            let reload = switch refusal {
             // KRI-935: a newer version was saved elsewhere. Load it with the creator's
             // edits on top and send them once more, without asking them to reload.
-            saveHitNewerVersion = false
-            let reload = await reloadLatestKeepingLocalEdits(saveAttemptID: attemptID)
-            guard activeSaveAttemptID == attemptID, editorOperationIdentity == identity else { return }
+            case .newerVersion: await reloadLatestKeepingLocalEdits(saveAttemptID: attemptID)
+            case .unreadChatEdit: await readChatEditForSave()
+            }
+            guard activeSaveAttemptID == attemptID else { return }
+            guard editorOperationIdentity == identity else {
+                // The chat's draft moved this editor to another cut of the video without a load, which would own the state.
+                if editorLoadEpoch == identity.loadEpoch, !isSaving, saveState == .saving { saveState = .idle }
+                return
+            }
             switch reload {
             case .reloaded, .replaced:
-                if !retrySections.isEmpty {
+                if refusal == .newerVersion, !retrySections.isEmpty {
                     // Consent covered the previous generation's render. A retry
                     // is not a local lane edit and cannot overwrite a newer save.
                     // Keep genuine edits (including edits made in flight) unsaved.
@@ -13212,16 +13271,11 @@ enum EditorOpenIntent { case warm, open }
                     return
                 }
                 // The newest version may already contain everything the creator changed.
-                guard hasUnsavedChanges else { saveState = .saved; return }
+                guard hasUnsavedChanges || !retrySections.isEmpty else { saveState = .saved; return }
                 // Resending now would drop the Undo step that restores what the latest version replaced.
+                // A background sync can apply that replacement while recovery waits, so the attempt remembers it too.
                 if case .replaced = reload { saveState = .idle; return }
-                await saveOnce()
-                guard activeSaveAttemptID == attemptID, editorOperationIdentity == identity else { return }
-                if saveHitNewerVersion {
-                    saveHitNewerVersion = false
-                    saveState = .failed(String(localized: "This edit changed again while saving. Your edits are still here on the newest version. Save again to send them."))
-                    return
-                }
+                if saveAttemptReplacedCreatorEdits { saveState = .idle; return }
             case .superseded:
                 return
             case .deferred:
@@ -13245,7 +13299,7 @@ enum EditorOpenIntent { case warm, open }
         defer { if editorLoadEpoch == saveEditorEpoch { userSongRetry = nil } }
         guard document.splitScreenIsValid else { saveState = .failed(String(localized: "This split-screen layout cannot be saved. Your edits are still here.")); return }
         guard let api, let itemID, let variantKey else { saveState = .failed(String(localized: "Load the project before saving edits.")); return }
-        isSaving = true; saveState = .saving
+        isSaving = true; saveState = .saving; saveRefusal = nil
         let submittedDocument = document
         let journal = EditorSaveHistory(submitted: submittedDocument, limit: historyLimit)
         let saveHistoryID = journal.id
@@ -13266,7 +13320,8 @@ enum EditorOpenIntent { case warm, open }
         let saveDocumentGeneration = document.revision.baseGeneration
         let snapshot = document.encodeSnapshot()
         let payload = Self.object(snapshot["editor_payload"]); let sections = Self.object(payload?["sections"])
-        let request = commitRequest(sections: sections, submittedSections: submittedSections, baseGeneration: payload?["base_generation"]?.stringValue ?? document.revision.baseGeneration)
+        var request = commitRequest(sections: sections, submittedSections: submittedSections, baseGeneration: payload?["base_generation"]?.stringValue ?? document.revision.baseGeneration)
+        request.chatDraft = chatDraftForSave
         do {
             let response = try await api.editorCommit(itemID: itemID, variantID: variantKey, request: request)
             guard saveHistory?.id == saveHistoryID, saveIdentityMatches(editorEpoch: saveEditorEpoch, itemID: saveItemID, jobID: saveJobID, variantKey: saveVariantKey, threadID: saveThreadID, documentGeneration: saveDocumentGeneration) else { return }
@@ -13274,6 +13329,8 @@ enum EditorOpenIntent { case warm, open }
             // retry stays scheduled so the catch-up read still runs.
             refreshFailureStreak = 0
             if refreshSync == .reconnecting { refreshSync = .idle }
+            // The Save is the newest draft of its own video.
+            if let saved = response.draft { noteChatDraftRead(saved) }
 
             let acknowledged = acknowledgedSections(response.sections, submittedSections: submittedSections)
             guard let journal = saveHistory, journal.id == saveHistoryID else { return }
@@ -13441,7 +13498,11 @@ enum EditorOpenIntent { case warm, open }
         } catch let error as APIError where error.isBaselineConflict {
             guard saveHistory?.id == saveHistoryID, saveIdentityMatches(editorEpoch: saveEditorEpoch, itemID: saveItemID, jobID: saveJobID, variantKey: saveVariantKey, threadID: saveThreadID, documentGeneration: saveDocumentGeneration) else { return }
             // `save()` loads the newer version and sends this edit again.
-            saveHitNewerVersion = true
+            saveRefusal = .newerVersion
+        } catch let error as APIError where error == .conflict && error.conflictCode == ConflictDetail.unreadChatEditCode {
+            guard saveHistory?.id == saveHistoryID, saveIdentityMatches(editorEpoch: saveEditorEpoch, itemID: saveItemID, jobID: saveJobID, variantKey: saveVariantKey, threadID: saveThreadID, documentGeneration: saveDocumentGeneration) else { return }
+            // `save()` reads the chat's edit and sends this one again with it.
+            saveRefusal = .unreadChatEdit
         } catch let error as APIError where error == .conflict {
             // Any other 409/412 (`TIMELINE_STALE`, `editor_draft_unavailable`, ...) says nothing about a newer version,
             // so there is nothing to reload: the creator's edits stay and Save stays available.
@@ -13510,8 +13571,41 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
-    /// Whether the last `saveOnce` was refused because a newer version exists.
-    private var saveHitNewerVersion = false
+    /// Why the server refused the last `saveOnce`, when `save()` can answer that and send the edit again.
+    private enum SaveRefusal {
+        /// A newer version of the video was saved elsewhere.
+        case newerVersion
+        /// The chat edited this video and the editor has not read that yet (KRI-1932).
+        case unreadChatEdit
+    }
+    private var saveRefusal: SaveRefusal?
+
+    /// The chat told the creator its edit is in, so a Save without it would lose it for good: the new video leaves that draft
+    /// behind. Read it and put it under the creator's own edits. A read that did not get through is tried again for as long
+    /// as somebody who just tapped Save can be kept waiting.
+    private func readChatEditForSave() async -> LatestReload {
+        let identity = editorOperationIdentity, owner = api?.mediaLibraryOwner
+        let sent = chatDraftRead
+        let quietDeadline = ContinuousClock.now.advanced(by: Self.convergeQuietBound)
+        // The server has just said that an edit waits, so an earlier answer that there is no chat to read is asked for again.
+        promptSyncStopped = false
+        for delay in [Duration.zero] + refreshRetryDelays.prefix(2) {
+            try? await Task.sleep(for: delay)
+            while !isQuietForConverge {
+                guard ContinuousClock.now < quietDeadline, !Task.isCancelled else { return .deferred }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
+            if saveAttemptReplacedCreatorEdits { return .replaced }
+            let outcome = await synchronizePromptRevision(identity: identity, owner: owner)
+            guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return .superseded }
+            if saveAttemptReplacedCreatorEdits || outcome == .replaced { return .replaced }
+            if chatDraftRead != sent { return .reloaded }
+            // A chat that cannot be read any more has a final answer: nothing is saved without its edit.
+            if outcome == .moved || promptSyncStopped || Task.isCancelled { break }
+        }
+        return isQuietForConverge ? .alreadyTried : .deferred
+    }
     /// KRI-935: the server generation a preview conflict already reloaded for. A server
     /// that keeps answering 409 for the same generation ends on the Retry card instead of
     /// reloading forever; Retry clears it.
@@ -13572,6 +13666,7 @@ enum EditorOpenIntent { case warm, open }
             // A chat draft newer than this render is staged on top of it, as on load. Unreadable: it is read again below.
             var staged: (document: EditorDocument, sections: Set<EditorSection>)?
             var stagedRevision: Int?
+            var readHead: DraftSnapshot?
             var unreadDraft: Error?
             if conversationRuntimeVersion == 2, let threadID {
                 do {
@@ -13580,6 +13675,7 @@ enum EditorOpenIntent { case warm, open }
                     let headDraft = head.editorDraft(projectID: editorIdentityProjectID, authoritativeVariant: variant)
                     staged = stagedChatDocument(snapshot: head, draft: headDraft, variant: variant)
                     stagedRevision = staged == nil ? nil : head.draftRevision
+                    readHead = head
                 } catch {
                     guard editorOperationIdentity == identity else { return .superseded }
                     unreadDraft = error
@@ -13600,6 +13696,7 @@ enum EditorOpenIntent { case warm, open }
             let replaced = applyConverged(ConvergeTarget(base: cleanDocument, clean: latestClean, latest: latest, variant: variant,
                 destination: (jobID, variantKey, itemID), forcePreview: fencingPreviewConflict,
                 stagedSections: staged?.sections ?? [], stagedRevision: stagedRevision))
+            if let readHead { noteChatDraftRead(readHead) }
             if let unreadDraft { readChatDraftLater(after: unreadDraft) }
             return replaced ? .replaced : .reloaded
         } catch {
@@ -13837,7 +13934,9 @@ enum EditorOpenIntent { case warm, open }
         if creatorReplayed, converged.replacedCreatorEdits || (target.isNewVersion && converged.document != before) {
             showConvergeNotice(replaced: converged.replacedCreatorEdits, canUndo: pushedUndo)
         }
-        return creatorReplayed && converged.replacedCreatorEdits
+        let replaced = creatorReplayed && converged.replacedCreatorEdits
+        if replaced { saveAttemptReplacedCreatorEdits = true }
+        return replaced
     }
 
     /// KRI-1695: a Narrated edit's documents carry what its preview filled in (clips seeded from the device recipe,

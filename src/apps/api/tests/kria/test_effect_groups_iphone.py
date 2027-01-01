@@ -73,9 +73,10 @@ def pinned() -> dict:
 
 
 def send(world, name: str, **changes):  # noqa: ANN001, ANN003, ANN201, F811
-    """The app's body, with this run's ids and the version of the video that is open now."""
+    """The app's body, with this run's ids and the versions of the video and the draft open now."""
     body = world.names.fill(pinned()["saves"][name])
     body.pop("base_generation")
+    body["chat_draft_revision"] = phone.read(world)["draft_revision"]
     return phone.save(world, **{**body, **changes})
 
 
