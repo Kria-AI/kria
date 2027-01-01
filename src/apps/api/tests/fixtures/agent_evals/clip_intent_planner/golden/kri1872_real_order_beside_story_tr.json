@@ -11,11 +11,11 @@
     "reply_language": "tr",
     "clip_exclusions": true
   },
-  "raw_text": "{\"intents\": [{\"intent_id\": \"o1\", \"op\": \"order\", \"attribute\": \"Salzburg fotoğrafları\", \"label_source\": \"clip\", \"transcript_kind\": null, \"creator_text\": null, \"caption_attribute\": null, \"position\": \"first\", \"placeholder\": false, \"source_quote\": \"önce Salzburg fotoğraflarını göster\"}], \"question\": null}",
+  "raw_text": "{\"intents\": [{\"intent_id\": \"i1\", \"op\": \"order\", \"attribute\": \"Salzburg fotoğrafları\", \"label_source\": \"clip\", \"transcript_kind\": null, \"creator_text\": null, \"caption_attribute\": null, \"position\": \"first\", \"placeholder\": false, \"order_by\": null, \"exclusive\": false, \"requirement_id\": null, \"by_length\": null, \"under_s\": null, \"part_edge\": null, \"part_s\": null, \"part_attribute\": null, \"source_quote\": \"önce Salzburg fotoğraflarını göster\"}], \"question\": null}",
   "output": {
     "intents": [
       {
-        "intent_id": "o1",
+        "intent_id": "i1",
         "op": "order",
         "attribute": "Salzburg fotoğrafları",
         "label_source": "clip",
@@ -24,6 +24,14 @@
         "caption_attribute": null,
         "position": "first",
         "placeholder": false,
+        "order_by": null,
+        "exclusive": false,
+        "requirement_id": null,
+        "by_length": null,
+        "under_s": null,
+        "part_edge": null,
+        "part_s": null,
+        "part_attribute": null,
         "source_quote": "önce Salzburg fotoğraflarını göster"
       }
     ],
@@ -41,7 +49,8 @@
       }
     ],
     "expect_any": true,
-    "expect_question": false
+    "expect_question": false,
+    "recorded": "live run 1 of 3 on 2027-01-01 (asked gemini-2.5-flash, served by gemini-3.5-flash-lite); whitespace compacted"
   },
   "prompt_sha": "6865c4a84367b697"
 }
