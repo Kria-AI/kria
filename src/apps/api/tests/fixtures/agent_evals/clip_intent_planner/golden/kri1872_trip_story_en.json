@@ -23,7 +23,7 @@
       "order"
     ],
     "expect_question": false,
-    "recorded": "live run 1 of 3 on 2027-01-01 (asked gemini-2.5-flash, served by gemini-3.5-flash-lite); whitespace compacted"
+    "recorded": "live run 1 of 8 on 2027-01-01 (asked gemini-2.5-flash, served by gemini-3.5-flash-lite); whitespace compacted"
   },
   "prompt_sha": "1c751002cefa4730"
 }
