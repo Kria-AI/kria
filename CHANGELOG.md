@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.36.0] - 2027-01-01
+
+### Changed
+- feat(visuals): transitions and the opening as pictures, without prices (KRI-1830) (#3019) <!-- release-pr: 3019 -->
+
 ## [0.93.35.0] - 2027-01-01
 
 ### Changed
