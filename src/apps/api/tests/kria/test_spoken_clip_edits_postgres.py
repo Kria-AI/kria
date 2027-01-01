@@ -14,17 +14,28 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 
 from app import storage
 from app.config import settings
 from app.database import sync_session
-from app.models import CreationThread, CreatorAgentSession, Job
+from app.models import (
+    CreationThread,
+    CreatorAgentSession,
+    GeneratedMediaOperation,
+    Job,
+    User,
+)
 from app.pipeline import phone_footage_changes as laid
-from app.services import effect_groups, generated_scenes
-from app.services.generated_media_consent import FOOTAGE_CONSENT_VERSION
+from app.services import effect_groups, generated_scenes, shot_pieces
+from app.services.generated_media_consent import (
+    FOOTAGE_CONSENT_VERSION,
+    LONG_FOOTAGE_CONSENT_VERSION,
+)
 from tests.kria import cutaway_chain
 from tests.kria import cutaway_chat_chain as chain
 from tests.kria import effect_group_chain as phone
+from tests.kria import test_visual_any_length_postgres as long
 from tests.kria.test_illustrated_intro_postgres import footage, ok, refused  # noqa: F401
 from tests.kria.test_visual_asks_postgres import asked, call, cards, consent, finish, rendered, tap
 from tests.services.scene_harness import require_test_database
@@ -66,7 +77,7 @@ def _world(monkeypatch: Any, footage: bytes, host: str) -> Any:
     monkeypatch.setattr(settings, "scene_clips_user_ids", ["*"])
     phone.allow_editing(monkeypatch)
     phone.switch_on(built, monkeypatch)
-    built.features, built.host = BUILD, host
+    built.features, built.host, built.proxy = BUILD, host, footage
     built.store = phone.bucket(monkeypatch)
     phone.stock_photo(built)
     consent(built, FOOTAGE_CONSENT_VERSION)
@@ -77,7 +88,7 @@ def _world(monkeypatch: Any, footage: bytes, host: str) -> Any:
 
     def fetch(path: str, local: str, *, generation: str, **options: Any) -> None:
         if path in proxies:
-            Path(local).write_bytes(footage)
+            Path(local).write_bytes(built.proxy)
         else:
             download(path, local, generation=generation, **options)
 
@@ -465,3 +476,48 @@ def test_kria_has_ideas_for_it_only_on_an_app_that_shows_them(talking, monkeypat
         with pytest.raises(visual_ideas.AskRefused):
             visual_ideas._video(db, *ids)
     assert generated_scenes is not None
+
+
+def test_t14_a_long_recording_is_changed_whole_in_parts_that_meet_in_a_pause(
+    talking, chat, monkeypatch
+):
+    with sync_session() as db:
+        db.get(
+            User, talking.edit.user_id
+        ).generated_media_consent_version = LONG_FOOTAGE_CONSENT_VERSION
+        db.commit()
+    talking.features += ",longClipEdits"
+    monkeypatch.setattr(settings, "ai_manual_qa_max_cost_usd", 50.0)
+    monkeypatch.setattr(settings, "ai_fal_max_request_usd", 3.0)
+    talking.fake._media, talking.proxy, talking.orders = None, long.film(), []
+    for kind in ("piece", "join"):
+        monkeypatch.setattr(
+            shot_pieces,
+            f"enqueue_{kind}",
+            lambda *order, kind=kind: talking.orders.append((kind, order)),
+        )
+    recut(talking, [(0.0, 9.0), (9.6, 20.0)])
+    [ask_id] = asked(talking, chat, SNOW)
+    shown = ok(call(talking, ask_id))
+    length_s = shown["covers_s"]
+    assert length_s > 15
+    assert ok(tap(talking, ask_id))["state"] == "making"
+    done = long.work(talking)
+    assert sorted(set(done)) in (["joined", "made"], ["joined", "made", "waits"])
+    with sync_session() as db:
+        facts = [
+            row.request_metadata["visual_ask"]
+            for row in db.scalars(select(GeneratedMediaOperation))
+            if "piece" in row.request_metadata.get("visual_ask", {})
+        ]
+    starts = sorted(fact["piece"][0] / 30 for fact in facts)
+    assert len(starts) >= 2
+    quiet = facts[0]["seat"]["pauses"]
+    assert 9.3 in quiet  # the middle of what was cut out
+    for start_s in starts[1:]:
+        assert min(abs(start_s + 0.2 - at_s) for at_s in quiet) < 0.04
+    assert ok(call(talking, ask_id))["state"] == "placed"
+    after = save(talking)
+    spans = [(round(c.timeline_start, 2), round(laid.ends(c), 2)) for c in changes(after)]
+    assert spans == [(0.0, 9.0), (9.0, round(after.duration, 2))]
+    in_step(after)

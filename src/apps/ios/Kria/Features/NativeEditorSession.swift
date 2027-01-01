@@ -8958,7 +8958,7 @@ enum EditorOpenIntent { case warm, open }
             guard canAuthorVisuals else { return String(localized: "Adding pictures isn’t available for this edit.") }
             // The same limits `addLibraryVisual` / `admitDeviceVisual` enforce after the upload, checked first
             // so a refused picture is never uploaded.
-            if document.visualBlocks.count >= 20 { return String(localized: "This edit already has 20 visuals. Remove one to paste another.") }
+            if !NativeShotVersions.hasRoom(document) { return String(localized: "This edit already has 20 visuals. Remove one to paste another.") }
             if rendersOnDevice, !phoneAllowsVisualKind("image") || editorSourceTarget(kind: .visual) == nil {
                 return String(localized: "Adding pictures isn’t available for this edit on this iPhone.")
             }
@@ -9706,7 +9706,7 @@ enum EditorOpenIntent { case warm, open }
             await sourcePreviewTask?.value
             return
         case .visual:
-            guard canImportVisuals, document.visualBlocks.count < 20,
+            guard canImportVisuals, NativeShotVersions.hasRoom(document),
                   let storedAsset = placement.visual, phoneAllowsVisualKind(storedAsset.kind),
                   let sourceResolver, let api else { throw APIError.invalidResponse }
             guard !document.visualBlocks.contains(where: { $0.raw["editor_source_placement_id"] == .string(placementID) }) else {
@@ -9735,7 +9735,7 @@ enum EditorOpenIntent { case warm, open }
             let source = try await sourceResolver.resolveMedia(id: asset.id, url: originalURL, generation: placement.target.baseGeneration)
             guard editorImportsActive, mediaUploads?.containsEditorPlacement(placement.id) == true,
                   !Task.isCancelled, document.revision.baseGeneration == placement.target.baseGeneration else { return }
-            guard canImportVisuals, document.visualBlocks.count < 20 else { throw APIError.unsupported }
+            guard canImportVisuals, NativeShotVersions.hasRoom(document) else { throw APIError.unsupported }
             guard !document.visualBlocks.contains(where: { $0.raw["editor_source_placement_id"] == .string(placementID) }) else { return }
             block.raw["editor_source_placement_id"] = .string(placementID)
             authoredVisualSources["visual:" + block.id + ":" + block.id] = source
@@ -10279,7 +10279,7 @@ enum EditorOpenIntent { case warm, open }
             _ = try placeOverlayProposals(texts: [proposal], pictures: [], plan: plan)
             return
         }
-        guard canImportVisuals, document.visualBlocks.count < 20 else { throw APIError.unsupported }
+        guard canImportVisuals, NativeShotVersions.hasRoom(document) else { throw APIError.unsupported }
         isAddingVisual = true
         defer { isAddingVisual = false }
         let picture = try await prepareOverlayPicture(proposal, assetID: assetID, plan: plan)
@@ -10418,7 +10418,7 @@ enum EditorOpenIntent { case warm, open }
                       "x_frac": .number(proposal.xFrac), "y_frac": .number(proposal.yFrac), "position": .string("custom"),
                       "max_width_frac": .number(proposal.scale), "wrap_lines": .bool(false), "stroke_width": .number(3), "effect": .string("none")])
         }
-        let room = canAuthorVisuals ? max(0, 20 - document.visualBlocks.count) : 0
+        let room = canAuthorVisuals ? NativeShotVersions.room(document) : 0
         let placed = pictures.filter { $0.proposal.isValid(duration: duration) && !containsOverlayProposal($0.proposal.id) }.prefix(room)
         var z = Int(document.visualBlocks.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0)
         var blocks: [EditorVisualBlock] = []
@@ -10517,7 +10517,7 @@ enum EditorOpenIntent { case warm, open }
             return
         }
         guard !isSaving, !isAddingVisual, canAuthorVisuals,
-              document.visualBlocks.count < 20, let api, let sourceResolver, let url = asset.originalMediaURL,
+              NativeShotVersions.hasRoom(document), let api, let sourceResolver, let url = asset.originalMediaURL,
               let scope = overlayPlanScope, let window = NativeVisualAuthoring.window(at: time, duration: duration,
                 projection: timelineProjection, preferred: min(3, asset.kind == "video" ? asset.durationS ?? 0 : 3)),
               var block = NativeVisualAuthoring.media(asset: asset, start: window.start, end: window.end, z: 0)
@@ -10541,7 +10541,7 @@ enum EditorOpenIntent { case warm, open }
             await admitDeviceVisual(asset)
             return
         }
-        guard canAuthorVisuals, !isAddingVisual, document.visualBlocks.count < 20,
+        guard canAuthorVisuals, !isAddingVisual, NativeShotVersions.hasRoom(document),
               let window = NativeVisualAuthoring.window(at: currentTime, duration: duration, projection: timelineProjection,
                 preferred: min(3, asset.kind == "video" ? asset.durationS ?? 0 : 3)),
               let block = NativeVisualAuthoring.media(asset: asset, start: window.start, end: window.end,
@@ -10568,7 +10568,7 @@ enum EditorOpenIntent { case warm, open }
     /// before a media block can reference them; posting it here keeps a pool
     /// upload from changing an approved edit until the creator places it.
     private func admitDeviceVisual(_ asset: CreationVisual) async {
-        guard canImportVisuals, !isAddingVisual, document.visualBlocks.count < 20, asset.status == "ready",
+        guard canImportVisuals, !isAddingVisual, NativeShotVersions.hasRoom(document), asset.status == "ready",
               phoneAllowsVisualKind(asset.kind), let target = editorSourceTarget(kind: .visual),
               let api else {
             visualError = String(localized: "This visual isn’t available for this edit on this iPhone.")
@@ -10610,7 +10610,7 @@ enum EditorOpenIntent { case warm, open }
     }
 
     @discardableResult func addTextCard(text: String, bold: Bool) -> EditorSelection? {
-        guard canAuthorVisuals, canEditSection(.text), document.visualBlocks.count < 20,
+        guard canAuthorVisuals, canEditSection(.text), NativeShotVersions.hasRoom(document),
               let window = NativeVisualAuthoring.window(at: currentTime, duration: duration, projection: timelineProjection),
               let (block, element) = NativeVisualAuthoring.card(text: text, bold: bold, start: window.start, end: window.end) else {
             visualError = String(localized: "Enter some text and move the playhead inside the edit.")
@@ -17647,7 +17647,7 @@ extension NativeEditorSession {
 
     /// The still-slot inspector's "Show as overlay".
     func canShowPhotoAsOverlay(slotID: String) -> Bool {
-        guard photoPlacementIdle, document.visualBlocks.count < 20,
+        guard photoPlacementIdle, NativeShotVersions.hasRoom(document),
               let slot = document.clips.first(where: { $0.id == slotID }), !slot.isBlank, isStillSlot(slot) else { return false }
         return Self.photoSlotToOverlayMove(document, slotID: slotID) != nil
     }

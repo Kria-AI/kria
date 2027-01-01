@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from typing import Any
 
 import structlog
@@ -36,6 +37,8 @@ log = structlog.get_logger(__name__)
 HOSTS = ("talking", "voiceover")
 # Two pieces of one recording with no more than this cut out between them are one shot.
 _JOINED_S = 1.0
+# A shorter silence between two words is no place to change from one clip to the next.
+_PAUSE_S = 0.2
 _EPS = 1e-3
 
 
@@ -257,12 +260,55 @@ def part_of(
         start_s, end_s = max(from_s, piece.start_s), min(to_s, piece.end_s)
         if piece.slot_id not in whole.clips or end_s - start_s < _EPS:
             continue
-        rate = (piece.out_s - piece.in_s) / (piece.end_s - piece.start_s)
+        rate = _rate(piece)
         in_s = piece.in_s + (start_s - piece.start_s) * rate
         out_s = piece.in_s + (end_s - piece.start_s) * rate
         found = found or replace(whole, slot_id=piece.slot_id, in_s=in_s, start_s=start_s)
         found = replace(found, out_s=out_s, end_s=end_s)
     return found
+
+
+def pauses(edit: Any, shown: Mapping[str, Any], footage: Stretch) -> tuple[float, ...]:
+    """Where nobody hears a word in ``footage``, in seconds from its start, the middle of each: what
+    was cut out of it, and in a Talking video the silence between two words (row T14)."""
+    recipe = pinned(edit)
+    if recipe is None:
+        return ()
+    pieces = [
+        piece
+        for piece in stretches(recipe, join=False)
+        if piece.media_id == footage.media_id
+        and piece.out_s > footage.in_s
+        and piece.in_s < footage.out_s
+    ]
+    found = [
+        (before.out_s + after.in_s) / 2
+        for before, after in pairwise(pieces)
+        if after.in_s - before.out_s > _EPS
+    ]
+    if edit.host == "talking":  # a voiceover is not spoken in the picture
+        spoken = [
+            (float(word["start_s"]), float(word["end_s"]))
+            for cue in shown.get("caption_cues") or []
+            for word in cue.get("words") or [cue]
+        ]
+        for (_, silent_s), (next_s, _) in pairwise(sorted(spoken)):
+            if next_s - silent_s < _PAUSE_S:
+                continue
+            at_s = (silent_s + next_s) / 2
+            found += [
+                piece.in_s + (at_s - piece.start_s) * _rate(piece)
+                for piece in pieces
+                if piece.start_s < at_s < piece.end_s
+            ]
+    inside = {
+        round(at_s - footage.in_s, 3) for at_s in found if footage.in_s < at_s < footage.out_s
+    }
+    return tuple(sorted(inside))
+
+
+def _rate(piece: Stretch) -> float:
+    return (piece.out_s - piece.in_s) / (piece.end_s - piece.start_s)
 
 
 def still_plays(
@@ -283,7 +329,7 @@ def still_plays(
         if piece.media_id != media_id or not looks_same or to_s - from_s < 0.1:
             continue
         clips += piece.clips
-        rate = (piece.out_s - piece.in_s) / (piece.end_s - piece.start_s)
+        rate = _rate(piece)
         at_s = piece.start_s + (from_s - piece.in_s) / rate
         first = first or replace(piece, in_s=in_s, out_s=out_s, start_s=at_s)
     return first and replace(first, clips=tuple(clips))

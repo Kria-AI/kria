@@ -17,7 +17,7 @@ import pytest
 from app.config import settings
 from app.database import sync_session
 from app.models import CreationThread, PlanItemAsset
-from app.services import visual_asks, visual_looks
+from app.services import visual_asks, visual_looks, visual_previews
 from app.services.client_protocol import set_client_features
 from app.services.generated_media_consent import GENERATED_MEDIA_CONSENT_VERSION
 from app.services.generated_media_transport import ProviderRejected
@@ -380,6 +380,25 @@ def test_l8_long_shots_are_said(world, chat):
     pin(world, durations=(4.0, 7.0, 4.0))
     wanted(world, chat)
     assert "first 5 seconds" in world.said
+
+
+def test_l15_a_shot_that_waits_for_its_turn_is_drawn_in_the_end(world, chat, monkeypatch):
+    monkeypatch.setattr(visual_previews, "_AT_A_TIME", 1)
+    look = ok(call(world, wanted(world, chat)))
+    first, second, third = (ask["ask_id"] for ask in look["asks"])
+    ok(preview(world, first))
+    assert draw(world) == ["ready"]
+    assert "queued" not in ok(preview(world, second))
+    for _ in range(3):  # however often its card asks, its turn has not come
+        assert ok(preview(world, third)) == {
+            "state": "drawing",
+            "preview_url": None,
+            "queued": True,
+        }
+    assert draw(world) == ["ready"]
+    assert "queued" not in ok(preview(world, third))
+    assert draw(world) == ["ready"]
+    assert ok(preview(world, third))["state"] == "ready"
 
 
 def all_in(world: Any, chat: Any) -> str:

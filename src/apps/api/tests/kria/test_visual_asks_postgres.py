@@ -246,7 +246,7 @@ def test_5_the_change_lines_up_with_the_shot(world, chat, tmp_path, in_s, trim_s
     assert clip.source_duration == pytest.approx(1.0, abs=0.04)
 
 
-def test_6_a_long_clip_is_covered_for_what_was_bought(world, chat):
+def test_6_an_older_notice_sends_and_covers_five_seconds(world, chat):
     pin(world, durations=(4.0, 7.0, 4.0))
     turn = chat(SNOW)
     assert "first 5 seconds" in turn["reply"]
@@ -384,7 +384,7 @@ def test_10_a_picture_she_placed_there_is_not_hidden(world, chat, monkeypatch):
 
 @pytest.mark.parametrize(
     "change, says",
-    [({"playback_rate": 2.0}, "can't change this clip"), ({"tilt": {"rotation_deg": 4}}, "tilt")],
+    [({"layout": "supporting_card"}, "cards"), ({"tilt": {"rotation_deg": 4}}, "Tilted")],
 )
 def test_11_a_clip_that_cannot_be_changed_is_said_in_the_reply(
     world, chat, monkeypatch, change, says

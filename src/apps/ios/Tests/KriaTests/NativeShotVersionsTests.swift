@@ -132,6 +132,19 @@ final class NativeShotVersionsTests: XCTestCase {
         XCTAssertFalse(session.document.deletions.contains(EditorDeletion(kind: "visual_block", id: Self.row)))
     }
 
+    func testN9AIVersionsDoNotUseUpHerVisuals() throws {
+        func row(_ id: String) -> JSONValue {
+            .object(["id": .string(id), "kind": .string("media"), "media_kind": .string("image"), "asset_id": .string("own"),
+                     "src_gcs_path": .string("own.jpg"), "start_s": .number(0), "end_s": .number(1),
+                     "display_mode": .string("overlay")])
+        }
+        let versions = (0..<25).map { _ in row("visual-" + UUID().uuidString.lowercased()) }
+        XCTAssertEqual(NativeShotVersions.room(try session(extra: versions).document), 20)
+        let full = try session(extra: versions + (0..<20).map { row("own-\($0)") })
+        XCTAssertEqual(full.document.visualBlocks.count, 46)
+        XCTAssertFalse(NativeShotVersions.hasRoom(full.document))
+    }
+
     func testS6OnlyAChangeThatFitsItsClipIsShownAsTheClip() throws {
         let own: JSONValue = .object(["id": .string("photo"), "kind": .string("media"), "media_kind": .string("image"), "asset_id": .string("own"),
                                       "src_gcs_path": .string("own.jpg"), "start_s": .number(0), "end_s": .number(1), "display_mode": .string("fullscreen")])
