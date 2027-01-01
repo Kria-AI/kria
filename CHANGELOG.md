@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.49.0] - 2027-01-01
+
+### Changed
+- ci(ios): avoid false scope failures on cold Swift startup (KRI-1534) (#3039) <!-- release-pr: 3039 -->
+
 ## [0.93.48.0] - 2027-01-01
 
 ### Fixed
