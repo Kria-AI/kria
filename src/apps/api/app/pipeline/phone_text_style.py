@@ -1156,10 +1156,12 @@ def _fit_least_bad(
         row, original=original, positions=positions, strategy=_RELAXED_FIT, probe=False, **context
     ):
         hit = [o for o in obstacles if _overlap(candidate.swept, o.box)]
+        # Equal coverage keeps the earlier spot. Sub-pixel float noise in the
+        # measured box must not beat the preferred anchor.
         key = (
             not candidate.in_frame,
             max((_sacrifice_rank(o.kind) for o in hit), default=-1),
-            sum(_overlap_area(candidate.swept, o.box) for o in hit),
+            round(sum(_overlap_area(candidate.swept, o.box) for o in hit), 6),
             candidate.order,
         )
         if best is None or key < best[0]:

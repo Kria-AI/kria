@@ -261,9 +261,14 @@ def title_y_clear_of_pins(
     if measure_row is not None:
         from app.pipeline.text_stack_layout import measure_text_block  # noqa: PLC0415
 
-        half_block = (
-            measure_text_block(measure_row, width=canvas.width)["height"] / canvas.height / 2
-        )
+        # The burn wraps a row with no max_width_frac at the caller's width (0.9 for
+        # a narrated title). measure_text_block's own missing-field default is 0.84,
+        # which re-wraps an Inter title the burn keeps on one line and then reports
+        # that the title cannot clear the pin stack.
+        measured = measure_row
+        if measured.get("max_width_frac") is None:
+            measured = {**measure_row, "max_width_frac": max_width_frac}
+        half_block = measure_text_block(measured, width=canvas.width)["height"] / canvas.height / 2
         center = max(default_y, pin_edge + TITLE_PIN_GAP + half_block)
         if center + half_block > 0.90:
             raise ValueError("The opening title does not fit clear of the requested text stack")

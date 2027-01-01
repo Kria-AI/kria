@@ -1237,15 +1237,15 @@ def _narrated_storyboard_look_updates(elem: TextElement) -> dict:
     Storyboard bars are stored with presets: a named ``position``, a
     ``size_class`` and no face. The Skia burn resolves those through
     `text_overlay._POSITION_Y` ("top" 0.15, "bottom" 0.85, "middle" via
-    "center" 0.45, ignoring any x/y fracs), `_FONT_SIZE_MAP` and the
-    registry's "display" face (Playfair Display). Empty when nothing is left
-    to spell out (a bar the creator moved, resized or restyled keeps it).
+    "center" 0.45, ignoring any x/y fracs), `_FONT_SIZE_MAP` and the cloud
+    default face (Inter, shadow off). Empty when nothing is left to spell
+    out (a bar the creator moved, resized or restyled keeps it).
     """
     from app.pipeline.generative_overlays import _DEFAULT_SIZE_CLASS  # noqa: PLC0415
     from app.pipeline.text_overlay import (  # noqa: PLC0415
-        _FONT_REGISTRY,
         _FONT_SIZE_MAP,
         _POSITION_Y,
+        DEFAULT_OVERLAY_FONT,
     )
 
     updates: dict = {}
@@ -1255,9 +1255,12 @@ def _narrated_storyboard_look_updates(elem: TextElement) -> dict:
     if elem.size_px is None:
         updates["size_px"] = float(_FONT_SIZE_MAP[elem.size_class or _DEFAULT_SIZE_CLASS])
     if elem.font_family is None:
-        display_face = (_FONT_REGISTRY.get("style_defaults") or {}).get("display")
-        if display_face in _ALLOWED_FONTS:
-            updates["font_family"] = display_face
+        if DEFAULT_OVERLAY_FONT in _ALLOWED_FONTS:
+            updates["font_family"] = DEFAULT_OVERLAY_FONT
+        # A named default face with no shadow key would turn the historical
+        # shadow back on. The unnamed burn is shadow off.
+        if elem.shadow_enabled is None:
+            updates["shadow_enabled"] = False
     return updates
 
 

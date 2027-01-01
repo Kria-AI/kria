@@ -355,7 +355,14 @@ def test_flag_off_main_creator_prompt_bytes_are_unchanged(monkeypatch) -> None:
     """Failure mode 1: the flag-off prompt is byte-identical to today's."""
     _flag(monkeypatch, False)
     prompt = MainCreatorAgent(None).render_prompt(_prompt_input())  # type: ignore[arg-type]
-    assert hashlib.sha256(prompt.encode()).hexdigest() == PROMPT_GOLDEN_SHA256
+    from app.agents._skills import load_skill
+    from app.pipeline.glossary import skill_for_context
+
+    glossary = load_skill(skill_for_context(manifest=_prompt_input().capability_manifest)) + "\n\n"
+    assert prompt.startswith(glossary)
+    assert (
+        hashlib.sha256(prompt.removeprefix(glossary).encode()).hexdigest() == PROMPT_GOLDEN_SHA256
+    )
 
 
 def test_flag_on_main_creator_prompt_teaches_the_middle_look(monkeypatch) -> None:

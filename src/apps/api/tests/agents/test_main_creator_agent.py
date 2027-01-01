@@ -595,8 +595,12 @@ def test_reaction_beats_prompt_section_omitted_when_capability_unavailable() -> 
         clip_facts_note="",
     )
     expected = rules.rstrip("\n") + "\n\n" + turn
+    from app.pipeline.glossary import skill_for_context
+
     skills = (
-        main_creator_module.load_skill("edit-story")
+        main_creator_module.load_skill(skill_for_context(manifest=agent_input.capability_manifest))
+        + "\n\n"
+        + main_creator_module.load_skill("edit-story")
         + "\n\n"
         + main_creator_module.load_skill("grounded-hook")
         + "\n\n"

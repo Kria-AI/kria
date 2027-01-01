@@ -1460,6 +1460,9 @@ def test_left_anchor_does_not_clip_off_left_edge():
         "position_x_frac": 0.05,
         "position_y_frac": 0.44,
         "text_color": "#FFFFFF",
+        # The clip demonstration was measured on the old wide serif. Inter is
+        # narrower and no longer crosses the left edge when centered.
+        "font_family": "Playfair Display",
     }
     # Center-anchor (old behavior) clips: content starts at x=0.
     center_bbox, _ = _frame_bbox({**base, "text_anchor": "center"})
@@ -2150,8 +2153,9 @@ def test_shadow_profiles_scale_alpha_and_derive_directional_bleed():
     paints = tos._text_shadow_paints("high_visibility", 0.5)
     assert [(paint.getColor() >> 24) & 0xFF for _, paint in paints] == [57, 100]
     assert tos._text_shadow_paints("none", 1.0) == []
-    assert tos._text_shadow_style({}) == "standard"
-    assert tos._text_shadow_style({"shadow_enabled": None}) == "standard"
+    assert tos._text_shadow_style({}) == "none"
+    assert tos._text_shadow_style({"shadow_enabled": None}) == "none"
+    assert tos._text_shadow_style({"font_family": "Playfair Display"}) == "standard"
     assert tos._text_shadow_style({"shadow_enabled": True}) == "standard"
     assert (
         tos._text_shadow_style({"shadow_enabled": True, "shadow_style": "high_visibility"})
@@ -4102,6 +4106,9 @@ def test_both_renderers_honor_text_plate_fields(renderer):
         "text_color": "#FFFFFF",
         "shadow_enabled": False,
         "background_color": "#111111",
+        # Square-corner alpha was measured on Playfair. Inter's plate edge is
+        # antialiased at the corner pixel; the plate fields are what this pins.
+        "font_family": "Playfair Display",
         "start_s": 0.0,
         "end_s": 2.0,
     }

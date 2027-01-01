@@ -139,6 +139,12 @@ class TemplateRecipe:
     has_talking_head: bool = False
     has_voiceover: bool = False
     has_permanent_letterbox: bool = False
+    # Receipt-only glossary stamp. Missing on older cached dicts; filled here.
+    glossary: dict = field(
+        default_factory=lambda: __import__(
+            "app.pipeline.glossary", fromlist=["glossary_stamp"]
+        ).glossary_stamp()
+    )
     # Floor for slot count — when set, consolidate_slots will not merge below
     # this count (snappier pacing for templates that want all the cuts).
     min_slots: int = 0
@@ -792,6 +798,7 @@ def analyze_template(
         has_talking_head=out.has_talking_head,
         has_voiceover=out.has_voiceover,
         has_permanent_letterbox=out.has_permanent_letterbox,
+        glossary=__import__("app.pipeline.glossary", fromlist=["glossary_stamp"]).glossary_stamp(),
     )
 
 

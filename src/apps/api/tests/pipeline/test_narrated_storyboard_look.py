@@ -61,10 +61,11 @@ def test_storyboard_bars_resolve_to_the_cloud_look() -> None:
     assert set(by_text) == {"Match Day Final", "PLAYER 1", "six four"}
     title = by_text["Match Day Final"]
     assert (title.position, title.x_frac, title.y_frac) == ("custom", 0.5, 0.15)
-    assert (title.size_px, title.font_family) == (120.0, "Playfair Display")
+    assert (title.size_px, title.font_family, title.shadow_enabled) == (120.0, "Inter", False)
     player = by_text["PLAYER 1"]
     assert (player.position, player.y_frac, player.size_px) == ("custom", 0.85, 36.0)
-    assert player.font_family == "Playfair Display"
+    assert player.font_family == "Inter"
+    assert player.shadow_enabled is False
     score = by_text["six four"]
     assert (score.y_frac, score.size_px, score.effect) == (0.15, 120.0, "pop-in")
     # Identity, timing and provenance are untouched.

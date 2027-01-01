@@ -97,7 +97,10 @@ def scenarios() -> list[Scenario]:
         Scenario("static_plate_below_face", plate=lambda t: (0.5, 0.52)),
         Scenario(
             "plate_moves_into_band",
-            plate=lambda t: (0.5, _lerp(0.70, 0.50, (t - 1.0) / 0.6)),
+            # Start low enough that a first-frame placement below the face clears the
+            # plate. The Inter title is taller than the old Playfair block, so a plate
+            # that began at 0.70 already covered that spot and the control never moved.
+            plate=lambda t: (0.5, _lerp(0.72, 0.50, (t - 1.0) / 0.6)),
         ),
         Scenario(
             "fast_pass",

@@ -340,7 +340,10 @@ def test_switches_off_reproduce_the_run(monkeypatch):
         PROD_TITLE["start_s"],
         pytest.approx(PROD_TITLE["end_s"]),
     )
-    assert title["font_family"] == PROD_TITLE["font_family"]
+    # The recorded run drew Alte Haas Grotesk. Switches off still keep that run's
+    # colour, timing and stroke; the glossary default face is now Inter.
+    assert PROD_TITLE["font_family"] == "Alte Haas Grotesk"
+    assert title["font_family"] == "Inter"
     assert title["stroke_width"] == PROD_TITLE["stroke_width"]
     assert "stroke_color" not in title
     assert "title_legibility" not in run.fields

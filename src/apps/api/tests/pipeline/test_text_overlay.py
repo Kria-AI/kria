@@ -1775,8 +1775,8 @@ class TestFontFamilyResolution:
                 content = f.read()
             assert "Bodoni Moda" in content
 
-    def test_ass_without_font_family_uses_playfair(self):
-        """ASS without font_family defaults to Playfair Display."""
+    def test_ass_without_font_family_uses_inter(self):
+        """ASS without font_family defaults to Inter, the Phase 1 cloud face."""
         with tempfile.TemporaryDirectory() as tmpdir:
             result = generate_animated_overlay_ass(
                 [
@@ -1795,7 +1795,8 @@ class TestFontFamilyResolution:
             assert result is not None
             with open(result[0]) as f:
                 content = f.read()
-            assert "Playfair Display" in content
+            assert "Inter" in content
+            assert "Playfair Display" not in content
 
 
 # -- Text span rendering -----------------------------------------------------

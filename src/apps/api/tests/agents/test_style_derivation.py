@@ -112,12 +112,12 @@ class TestStyleDerivationParseUnknownSet:
         """If agent returns a set_id not in the catalog, it's coerced to 'default'."""
         raw = _raw({"style_set_id": "does_not_exist"})
         out = _agent().parse(raw, _input())
-        assert out.style.style_set_id == "default"
+        assert out.style.style_set_id == "kria_clean"
 
     def test_empty_set_id_coerced_to_default(self):
         raw = _raw({"style_set_id": ""})
         out = _agent().parse(raw, _input())
-        assert out.style.style_set_id == "default"
+        assert out.style.style_set_id == "kria_clean"
 
     def test_default_always_valid(self):
         """'default' is always a valid set_id even if not in available_sets."""
@@ -295,7 +295,7 @@ class TestStyleDerivationParseBadInput:
         """An empty JSON object is technically valid — all fields default."""
         out = _agent().parse("{}", _input())
         # Unknown set → 'default'.
-        assert out.style.style_set_id == "default"
+        assert out.style.style_set_id == "kria_clean"
         assert out.style.instruction_level == "full"
 
 

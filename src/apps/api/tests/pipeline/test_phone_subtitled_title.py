@@ -271,7 +271,7 @@ def test_the_title_compiles_under_the_captions(monkeypatch):
     assert ids == [f"{TEXT_LAYER_PREFIX}0", "caption-0", "caption-1"]
     title = recipe.text_layers[0]
     assert (title.start, title.end, title.effect) == (0.0, 2.0, "fade-in")
-    assert "font-PlayfairDisplay-Bold.ttf" in {asset.id for asset in recipe.assets}
+    assert "font-Inter-Bold.ttf" in {asset.id for asset in recipe.assets}
     validate_phone_pilot_recipe(recipe)
 
 

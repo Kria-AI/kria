@@ -335,7 +335,9 @@ def _verified(monkeypatch):
     monkeypatch.setattr(settings, "phone_render_verified_features", list(get_args(MediaCapability)))
 
 
-# Four one-line texts with gaps a full-size confirmed text cannot fit in, a smaller one can.
+# One-line texts with gaps a full-size confirmed text cannot fit in, a smaller one can.
+# The rows name no font, so they draw in the Inter default. Four rows left a gap a 64 px
+# Inter line fit into; five rows leave a gap a smaller line can still use.
 CROWD = [
     TextElement(
         id=f"crowd-{index}",
@@ -347,7 +349,7 @@ CROWD = [
         size_px=96,
         max_width_frac=0.9,
     )
-    for index, y in enumerate((0.12, 0.362, 0.604, 0.846))
+    for index, y in enumerate((0.12, 0.28, 0.44, 0.60, 0.76))
 ]
 LONG = "Sabah kahvesi ve simit, sonra vapurla karşıya"
 
@@ -401,7 +403,8 @@ def test_a_size_the_creator_chose_never_shrinks():
     )
     plan, bindings = fixture()
     plan.text_elements = [*CROWD, stray]
-    element = stray.model_copy(update={"position": "custom", "y_frac": 0.5})
+    # Sits on a crowd row, so the chosen 64 px size has no clear spot and must not shrink.
+    element = stray.model_copy(update={"position": "custom", "y_frac": 0.44})
 
     with pytest.raises(CreatorRenderContractError) as refused:
         phone_plan_repair._place_added_contract_text(plan, element)

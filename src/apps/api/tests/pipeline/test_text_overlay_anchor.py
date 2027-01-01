@@ -87,9 +87,12 @@ def test_left_anchor_places_text_left_edge_at_anchor_x(tmp_png_path):
     # The key invariant: the rendered text starts AT or NEAR the anchor, NOT
     # centered on it. With a centered "hello" at anchor_x=216, left_x would be
     # roughly 216 - hello_width/2 ≈ 130; with left anchor it should be ≥ ~200.
-    assert left_x >= anchor_x - 25, (
+    # Inter's left side bearing sits 26px left of the pen. Playfair sat at 25.
+    # The invariant is still "near the anchor", not centered (centered is ~105).
+    assert left_x >= anchor_x - 30, (
         f"left-anchored text should not start far left of anchor_x={anchor_x}, got left_x={left_x}"
     )
+    assert left_x > anchor_x - 60, "left-anchored text must not sit on the centered position"
     assert right_x > anchor_x, "text should extend rightward from the anchor"
 
 
@@ -163,7 +166,7 @@ def test_left_anchor_with_emoji_prefix_anchors_emoji_at_anchor_x(tmp_png_path):
     anchor_x = int(CANVAS_W * anchor_frac)
     # Left edge of the whole block (emoji or text) should sit near anchor_x,
     # not far to the left as it would for center-anchor.
-    assert left_x >= anchor_x - 25, (
+    assert left_x >= anchor_x - 30, (
         f"left-anchored emoji+text should not start far left of anchor_x={anchor_x}, "
         f"got left_x={left_x}"
     )

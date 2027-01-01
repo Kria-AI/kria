@@ -765,6 +765,9 @@ def _build_rows(
         if not face_draws(face.family, run.text):
             raise _Decline("face_cannot_draw_title")
         base = narrated_title_placement(run.text, canvas=canvas, explicit=True)
+        # Intro scenes name their own faces and the high-visibility shadow.
+        # Drop the default shadow-off so those named faces keep the shadow.
+        base.pop("shadow_enabled", None)
         element = TextElement(
             id=title_mod.TALKING_TITLE_ELEMENT_ID
             if index == 0
