@@ -67,7 +67,11 @@ def visible_events(rows: list[Any]) -> list[Any]:
     needs = {EVENT_TYPE: CLIP_EDITS_FEATURE, LOOK_EVENT_TYPE: VISUAL_LOOKS_FEATURE}
     hidden = {kind for kind, name in needs.items() if name not in current_client_features()}
     if VISUAL_GRAPHICS_FEATURE not in current_client_features():
-        rows = [row for row in rows if not visual_graphics.is_graphic(row.payload or {})]
+        rows = [
+            row
+            for row in rows
+            if row.event_type != EVENT_TYPE or not visual_graphics.is_graphic(row.payload or {})
+        ]
     return [row for row in rows if row.event_type not in hidden] if hidden else rows
 
 
