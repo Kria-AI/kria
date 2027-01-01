@@ -245,6 +245,9 @@ CLIP_GRADE_PROTOCOL = 80
 # each over-wide word at its own size (`phone_captions.one_size_per_sentence`).
 CAPTION_SENTENCE_SIZE_PROTOCOL = 81
 
+# KRI-1996: the first build that draws Golden Hour on any video clip, not only an exact-canvas one.
+PHONE_CLIP_LOOK_PROTOCOL = 82
+
 
 def chat_caption_size_max_px() -> int:
     """The largest caption size chat may set for the build that sent the message (KRI-1779).

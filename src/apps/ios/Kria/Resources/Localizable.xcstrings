@@ -5097,6 +5097,22 @@
         }
       }
     },
+    "A tilted clip can’t take a colour look. Straighten it first." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein geneigter Clip kann keinen Farb-Look bekommen. Richte ihn zuerst gerade."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eğik bir klibe renk görünümü verilemez. Önce klibi düzelt."
+          }
+        }
+      }
+    },
     "A video can't run longer than 30 minutes." : {
       "localizations" : {
         "de" : {
@@ -21512,6 +21528,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Altın Saat"
+          }
+        }
+      }
+    },
+    "Golden Hour works on video clips, not photos." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Goldene Stunde funktioniert bei Videoclips, nicht bei Fotos."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altın Saat fotoğraflarda değil, video kliplerde çalışır."
           }
         }
       }

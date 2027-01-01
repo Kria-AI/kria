@@ -7402,9 +7402,8 @@ def _validate_carousel_moment_patch(raw: dict, variant: dict) -> dict:
 _PHONE_EDIT_UNSUPPORTED_REASON = "phone_edit_unsupported"
 # Edits the phone compiler (app/pipeline/phone_guided_plan.py) fails closed on.
 # A device variant never falls back to a cloud render, so advertising one only
-# buys the creator a 422 `unsupported_phone_edit` at Save. Looks are closed
-# entirely for now: golden_hour compiles only on exact-canvas, unrotated
-# sources, which most real phone footage is not.
+# buys the creator a 422 `unsupported_phone_edit` at Save. Looks are closed here
+# and reopened (Golden Hour only) by `_phone_clip_look_capability`.
 _PHONE_UNSUPPORTED_CLIP_OPERATIONS = (
     "add",
     "looks",
@@ -8313,6 +8312,12 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
             **(capabilities.get("clips") if isinstance(capabilities.get("clips"), dict) else {}),
             "dim": {"editable": True, "reason": None},
         }
+    if _phone_clip_look_capability(job, variant, capabilities):
+        # KRI-1996: Golden Hour on a phone edit's video clips; no other look draws there.
+        capabilities["clips"] = {
+            **(capabilities.get("clips") if isinstance(capabilities.get("clips"), dict) else {}),
+            "looks": {"editable": True, "reason": None},
+        }
     range_leaf = _talking_range_capability(job, variant)
     if range_leaf is not None:
         # Present only when ON: every closed-gate payload keeps its exact shape. `timeline`
@@ -8455,6 +8460,29 @@ def _clip_dim_capability(job: Job, variant: dict, capabilities: dict) -> bool:
 
     return _recompiles_clip_rows(job, variant, capabilities) and clip_dim_supported(
         require_client=True
+    )
+
+
+def _compiles_row_looks(variant: dict) -> bool:
+    """Authored and guided / montage Saves compile a row's look; a Voiceover cut's refuses it."""
+    return (
+        variant.get("editor_timeline_mode") == "authored"
+        or variant.get("resolved_archetype") == "guided_story"
+    )
+
+
+def _phone_clip_look_capability(job: Job, variant: dict, capabilities: dict) -> bool:
+    """KRI-1996: may a phone edit's clips take Golden Hour (``editor_capabilities.clips.looks``)?
+
+    The edits whose Save compiles a row's ``look_preset``: authored and guided / montage ones.
+    A Voiceover cut's Save refuses a look, so it stays closed there. Judged on the build asking,
+    like the dim (in a chat worker, the build that sent the message)."""
+    from app.services.phone_rollout import phone_clip_looks_supported  # noqa: PLC0415
+
+    return (
+        _recompiles_clip_rows(job, variant, capabilities)
+        and _compiles_row_looks(variant)
+        and phone_clip_looks_supported(require_client=True)
     )
 
 
@@ -12355,6 +12383,7 @@ def prepare_editor_commit(
         _require_caption_translation_gate(variant, payload)
         _require_clip_tilt_gates(job, variant, payload)
         _require_clip_dim_gates(job, variant, payload)
+        _require_phone_clip_look_gates(job, variant, payload)
     if variant is not None and variant.get("render_destination") == "device":
         from app.services.phone_editor import prepare_phone_editor_commit  # noqa: PLC0415
         from app.services.phone_editor_sources import editor_sources_for_variant
@@ -12562,6 +12591,34 @@ def _require_clip_dim_gates(job: Job, variant: dict, payload: EditorCommitReques
         or not clip_dim_supported(require_client=False)
     ):
         raise HTTPException(422, detail={"code": "clip_dim_unavailable"})
+
+
+def _require_phone_clip_look_gates(job: Job, variant: dict, payload: EditorCommitRequest) -> None:
+    """422 ``clip_look_unavailable`` for a Golden Hour that is new on a phone edit's clip while the
+    gate is closed (KRI-1996). Keeping or removing a stored one is always allowed, and the
+    compilers still refuse every other look."""
+    from app.services.phone_rollout import phone_clip_looks_supported  # noqa: PLC0415
+
+    slots = payload.timeline_slots
+    if (
+        slots is None
+        or variant.get("render_destination") != "device"
+        or not _compiles_row_looks(variant)
+        or phone_clip_looks_supported(require_client=False)
+    ):
+        return
+    stored = {
+        row["slot_id"]: row.get("look_preset") or "none"
+        for row in editor_deletion_timeline(job, variant)
+        if row.get("slot_id")
+    }
+    if any(
+        not slot.removed
+        and slot.look_preset == "golden_hour"
+        and "golden_hour" not in (stored.get(slot.slot_id), stored.get(slot.parent_segment_id))
+        for slot in slots
+    ):
+        raise HTTPException(422, detail={"code": "clip_look_unavailable"})
 
 
 def _tilt_media_asset(tilt: dict[str, Any] | None) -> str | None:
