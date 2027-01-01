@@ -28,6 +28,8 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+import structlog
+
 from app.kria.spoken_text_ask import SPOKEN_TEXT_ELEMENT_PREFIX
 from app.pipeline.title_family import is_asked_title, mark_asked_title, title_family_of
 from app.schemas.guided_edit_revision import MAX_GUIDED_EDITOR_TEXT_ELEMENTS
@@ -45,6 +47,8 @@ from app.services.kria_editor_ops import (
     is_caption_text_bar,
 )
 from app.text_fold import capitalize
+
+log = structlog.get_logger()
 
 MAX_TEXT_CHARS = 500
 MAX_SELECTOR_LIST = 100
@@ -1125,6 +1129,97 @@ def apply_patch(row: dict[str, Any], patch: dict[str, Any]) -> None:
         # draw y_frac first: drop stale ones so the preview matches.
         row.pop("x_frac", None)
         row.pop("y_frac", None)
+
+
+# The height the chat model is taught for "the top" (`prompts/edit_copilot.txt`) and the named one.
+_TAUGHT_TOP_Y = _NAMED_Y["top"]
+_PLACE_KEYS = ("position", "x_frac", "y_frac", "alignment", "size_px", "text", "max_width_frac")
+
+
+def keep_text_clear_of_apps(state: _DraftState, before: list[dict[str, Any]]) -> None:
+    """Texts this turn placed: "the top" goes just below what Reels and TikTok cover; any other
+    spot stays exactly where it was asked, and the reply says when the apps cover it.
+
+    Runs after every op, on the rows as they will be drawn. Only a text whose place, size or
+    words changed is looked at, so an unrelated edit never moves or comments on an old one."""
+    from app.kria.reply_language import say  # noqa: PLC0415
+    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+    from app.pipeline.phone_text_style import measure_box  # noqa: PLC0415
+    from app.pipeline.platform_safe_area import SAFE_TOP, covered_edge  # noqa: PLC0415
+    from app.pipeline.text_stack_layout import row_canvas  # noqa: PLC0415
+
+    def place(row: Mapping[str, Any]) -> tuple[Any, ...]:
+        return tuple(row.get(key) for key in _PLACE_KEYS)
+
+    def spot(row: Mapping[str, Any]) -> tuple[Any, ...]:
+        return row.get("position"), row.get("y_frac")
+
+    def drawn_box(row: Mapping[str, Any]) -> tuple[float, float, float, float]:
+        # On a copy: measuring writes the whole-pixel size it fitted back onto the row.
+        return measure_box(copy.deepcopy(dict(row)), PORTRAIT)
+
+    was = {row.get("id"): row for row in before}
+    covered: dict[str, list[str]] = {}
+    for row in state.text:
+        old = was.get(row.get("id"))
+        if row.get("removed") or is_caption_text_bar(row) or (old and place(old) == place(row)):
+            continue
+        try:
+            if row_canvas(row) != PORTRAIT:
+                continue  # the apps fit a landscape video between their controls
+            named_top = row.get("position") == "top"
+            y = _number(row.get("y_frac"))
+            taught_top = y is not None and math.isclose(y, _TAUGHT_TOP_Y, abs_tol=1e-6)
+            if (named_top or taught_top) and (old is None or spot(old) != spot(row)):
+                drawn = {**row, "position": "custom", "y_frac": 0.5}
+                if drawn.get("x_frac") is None:
+                    # The named spot says a height only: the text keeps its own side.
+                    side = _number((old or {}).get("x_frac"))
+                    drawn["x_frac"] = 0.5 if side is None else side
+                top, bottom = drawn_box(drawn)[1::2]
+                drawn["y_frac"] = round(SAFE_TOP + (bottom - top) / 2, 5)
+                row.update(drawn)
+            edge = covered_edge(drawn_box(row))
+        except Exception:  # noqa: BLE001 - advice about a text never costs the creator the edit
+            log.warning("kria_text_safe_area_unmeasured", text_id=row.get("id"), exc_info=True)
+            continue
+        if edge is not None:
+            covered.setdefault(edge, []).append(" ".join(str(row.get("text") or "").split()))
+
+    def names(texts: list[str]) -> str:
+        short = (text if len(text) <= 40 else text[:39].rstrip() + "…" for text in texts)
+        return ", ".join(f"“{text}”" for text in short)
+
+    if top := covered.get("top"):
+        state.notices.append(
+            say(
+                en="Instagram and TikTok show the account name over {names} there. Ask me to put "
+                "it at the top and I'll place it just below.",
+                tr="Instagram ve TikTok orada {names} yazısının üstüne hesap adını koyuyor. "
+                "“Üste koy” dersen hemen altına yerleştiririm.",
+                names=names(top),
+            )
+        )
+    if bottom := covered.get("bottom"):
+        state.notices.append(
+            say(
+                en="Instagram and TikTok show the account name and description over {names} "
+                "there. A little higher keeps it clear.",
+                tr="Instagram ve TikTok orada {names} yazısının üstüne hesap adını ve açıklamayı "
+                "koyuyor. Biraz yukarısı açıkta kalır.",
+                names=names(bottom),
+            )
+        )
+    if buttons := covered.get("buttons"):
+        state.notices.append(
+            say(
+                en="Instagram and TikTok show their like and share buttons over {names} there. A "
+                "little further left keeps it clear.",
+                tr="Instagram ve TikTok orada {names} yazısının üstüne beğeni ve paylaşma "
+                "düğmelerini koyuyor. Biraz solu açıkta kalır.",
+                names=names(buttons),
+            )
+        )
 
 
 def op_patch_text(state: _DraftState, op: dict[str, Any]) -> None:

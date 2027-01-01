@@ -5248,6 +5248,10 @@ def compile_editor_ops(
         # bar; spell its burned look out again so the draft previews where it burns.
         for row in state.text:
             row.update(narrated_storyboard_row_updates(row))
+        if not preserve_text:
+            from app.services.kria_editor_ops_text import keep_text_clear_of_apps
+
+            keep_text_clear_of_apps(state, initial_text)
 
     changed = state.changed
     if preserve_text and state.text != initial_text:

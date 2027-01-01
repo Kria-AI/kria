@@ -5600,6 +5600,21 @@
    "app/agents/editor_ops_v2/timeline.py",
    "Golden Hour is the only look I can put on clips in this edit.",
    "Bu videoda kliplere yalnızca Altın Saat görünümünü verebiliyorum."
+   ],
+   [
+   "app/services/kria_editor_ops_text.py",
+   "Instagram and TikTok show the account name and description over {names} there. A little higher keeps it clear.",
+   "Instagram ve TikTok orada {names} yazısının üstüne hesap adını ve açıklamayı koyuyor. Biraz yukarısı açıkta kalır."
+  ],
+  [
+   "app/services/kria_editor_ops_text.py",
+   "Instagram and TikTok show the account name over {names} there. Ask me to put it at the top and I'll place it just below.",
+   "Instagram ve TikTok orada {names} yazısının üstüne hesap adını koyuyor. “Üste koy” dersen hemen altına yerleştiririm."
+  ],
+  [
+   "app/services/kria_editor_ops_text.py",
+   "Instagram and TikTok show their like and share buttons over {names} there. A little further left keeps it clear.",
+   "Instagram ve TikTok orada {names} yazısının üstüne beğeni ve paylaşma düğmelerini koyuyor. Biraz solu açıkta kalır."
   ]
  ],
  "retired": [

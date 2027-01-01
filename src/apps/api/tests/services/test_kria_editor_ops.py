@@ -801,7 +801,8 @@ def test_prod_appearance_bundle_parses_and_compiles_end_to_end(monkeypatch) -> N
     for row in saved:
         assert (row["stroke_width"], row["shadow_enabled"]) == (0, False)
         assert (row["font_family"], row["size_px"], row["position"]) == ("Inter", 64.0, "custom")
-        assert (row["x_frac"], row["y_frac"], row["alignment"]) == (0.3, 0.12, "left")
+        # 0.12 is how the chat says "the top": the line starts just below the apps' own (KRI-1994).
+        assert (row["x_frac"], row["y_frac"], row["alignment"]) == (0.3, 0.17005, "left")
 
 
 def test_patch_text_appearance_rejects_a_target_removed_earlier_in_the_bundle() -> None:

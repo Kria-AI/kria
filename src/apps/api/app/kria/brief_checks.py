@@ -12913,7 +12913,7 @@ def _row_at(row: TextStyleRow, x: float, y: float) -> bool | None:
     """Whether a label row sits at an anchor; None when the row does not say where it is."""
     if row.position == "custom" and row.x_frac is not None and row.y_frac is not None:
         return abs(row.x_frac - x) <= 0.06 and abs(row.y_frac - y) <= 0.08
-    named = {0.12: "top", 0.5: "middle", 0.78: "bottom"}.get(y)
+    named = {LABEL_ANCHORS[key][1]: key for key in ("top", "middle", "bottom")}.get(y)
     if row.position in ("top", "middle", "bottom") and named is not None:
         return row.position == named and abs(x - 0.5) <= 0.06
     return None
