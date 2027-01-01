@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-01-v163",
+  "prompt_version": "2027-01-01-v164",
   "input": {
     "utterance": "açılışın arka planını yakınlaştır, başlığa dokunma",
     "prior_turns": [],
