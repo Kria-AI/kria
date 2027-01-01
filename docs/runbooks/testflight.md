@@ -132,7 +132,9 @@ in-app notice before their first generated clip (KRI-1837).
 Data types that now leave the device for generation:
 
 - **Photos or Videos (user content).** Up to two still frames per generated clip,
-  taken from the creator's footage.
+  taken from the creator's footage. When she asks Kria to change a clip (`VISUAL_ASKS_ENABLED`),
+  up to five silent seconds of that clip. The notice of 2026-12-29 says so; the public privacy
+  policy and terms must say so too before the switch goes on.
 - **Other User Content.** The text prompt, for video and for music.
 
 Answers for both types follow how the existing Gemini, OpenAI and Anthropic

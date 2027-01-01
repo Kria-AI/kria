@@ -1,6 +1,28 @@
 import XCTest
 
 @MainActor final class NativeEditorPlaybackAdmissionUITests: XCTestCase {
+    /// The gesture surface over the canvas swallows taps meant for what is under it (KRI-211).
+    func testRetryOnAPreviewWhoseVideoNeverCameTakesATap() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-playback-admission", "-ui-testing-editor-preview-stall"]
+        app.launch()
+        defer { app.terminate() }
+        let run = app.buttons["playback-admission-run"]
+        XCTAssertTrue(run.waitForExistence(timeout: 10))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: run)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed)
+        run.tap()
+        let retry = app.buttons["native-editor-preview-stalled-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["native-editor-preview-stalled"].exists)
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "Preview whose video never came"
+        picture.lifetime = .keepAlways
+        add(picture)
+        retry.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+    }
+
     func testPlayingTitleUpdateSettlesThroughTheRealSurfaceAndCompositor() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-playback-admission"]

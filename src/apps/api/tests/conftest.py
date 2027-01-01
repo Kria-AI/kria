@@ -273,6 +273,27 @@ def exclusive_notification_delivery():
         engine.dispose()
 
 
+@pytest.fixture
+def exclusive_creator_incidents():
+    """Hold one cross-worker lock while a test owns the KRI-1809 incident state.
+
+    That state is every ``creator_incidents`` row and the one ``creator_incident_cursor`` row.
+    The refresh tests replace the cursor, and the dry-run tool's tests need an empty table
+    (the tool refuses otherwise), so two workers in this state on one database would undo each
+    other. Same class and same remedy as ``exclusive_slide_post_delivery`` above (KRI-1545).
+    """
+
+    db_url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+    engine = create_engine(db_url, pool_pre_ping=True)
+    # Once these tests are collected, failure to acquire their lock must fail rather than skip.
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": 2026122101})
+            yield
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture(autouse=True)
 def _fresh_client_request_context() -> None:
     """Start every test outside an HTTP request with no declared client protocol.

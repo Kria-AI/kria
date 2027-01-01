@@ -247,11 +247,17 @@ log = structlog.get_logger()
 # v157 on main (KRI-1928): add_text takes "as_title" (the creator asked for the video's title),
 # so the next request about the title finds the text; TEXT SELECTOR OPS says a step whose
 # selector matches nothing is left out and named when other steps apply.
-# v158 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS,
-# SPOKEN WORDS, the caption step, caption_clips, the no-undo correction rule,
-# joke clips, generated-moment edits, and the title ask.
-# v159 appends the format craft cut_pacing and transition blocks.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-29-v159"
+# v158 combines the glossary skill and the title ask.
+# v158 on main: request_visual {kind, slot_index, request, prompt} asks for any picture change over
+# one clip of a Montage (PICTURE CHANGES WITH AI, prompts/edit_copilot_ops/visual_ask.txt, and ASKED
+# PICTURE CHANGES), printed only where the snapshot offers the `visual_ask` family, so every other
+# prompt is byte-identical.
+# v159 on main: PICTURE CHANGES WITH AI takes photos too (prompts/edit_copilot_ops/visual_ask.txt),
+# printed only where the snapshot offers the `visual_ask` family, so every other prompt is
+# byte-identical.
+# v160 combines the glossary skill and main's picture changes.
+# v161 appends the format craft cut_pacing and transition blocks.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v161"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -2571,6 +2577,22 @@ def _format_snapshot(snapshot: dict) -> str:
                     f"  part child_id={_field(child['child_id'], max_chars=80)!r} "
                     f"role={child['role']} {now or '(nothing to change here)'}{paid}"
                 )
+
+    if isinstance(snapshot.get("visual_asks"), dict):
+        # Only where picture changes are open (`app.kria.visual_chat.view`).
+        lines.append("\nASKED PICTURE CHANGES (what she asked for before, oldest first):")
+        asked = [row for row in snapshot["visual_asks"].get("asked") or [] if isinstance(row, dict)]
+        index_of = {
+            str(slot.get("slot_id")): i for i, slot in enumerate(slots or []) if slot.get("slot_id")
+        }
+        for row in asked:
+            lines.append(
+                f"- kind={_field(row.get('kind'), max_chars=20)} "
+                f"slot_index={index_of.get(str(row.get('slot_id')), 'gone')} "
+                f"request={_field(row.get('request'), max_chars=200)!r}"
+            )
+        if not asked:
+            lines.append("(none)")
 
     if isinstance(snapshot.get("cutaways"), dict):
         # KRI-1822: only where chat clips are open (`app.kria.cutaway_chat.view`).

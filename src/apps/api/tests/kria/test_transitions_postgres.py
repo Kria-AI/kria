@@ -64,6 +64,10 @@ def world(cut_world, monkeypatch):  # noqa: ANN001, ANN201, F811
     fetch = storage.download_generation_to_file
 
     def download(path: str, local: str, *, generation: str) -> None:
+        if path in cut_world.photos:
+            with open(local, "wb") as file:
+                file.write(cut_world.photos[path])
+            return None
         if "analysis-proxy-clip-" not in path:
             return fetch(path, local, generation=generation)
         assert generation == "123"
@@ -73,7 +77,7 @@ def world(cut_world, monkeypatch):  # noqa: ANN001, ANN201, F811
         return None
 
     monkeypatch.setattr(storage, "download_generation_to_file", download)
-    cut_world.kinds = kinds
+    cut_world.kinds, cut_world.photos = kinds, {}
     return cut_world
 
 

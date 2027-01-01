@@ -1099,15 +1099,15 @@
        "start": 0.0,
        "end": 3.0,
        "anchor_x": 64.8,
-       "anchor_y": 1247.0015999999998,
+       "anchor_y": 1238.496,
        "rotation_degrees": 0.0,
        "runs": [
         {
          "text": "the biggest design",
-         "font_asset_id": "font-AlteHaasGrotesk-Bold.ttf",
+         "font_asset_id": "font-Geist-SemiBold.ttf",
          "font_size": 76.0,
          "x": 64.8,
-         "baseline_y": 1224.1020638671873,
+         "baseline_y": 1209.37637109375,
          "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
@@ -1127,10 +1127,10 @@
         },
         {
          "text": "trend right now",
-         "font_asset_id": "font-AlteHaasGrotesk-Bold.ttf",
+         "font_asset_id": "font-Geist-SemiBold.ttf",
          "font_size": 76.0,
          "x": 64.8,
-         "baseline_y": 1328.1020638671873,
+         "baseline_y": 1322.37637109375,
          "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
@@ -1153,7 +1153,7 @@
       }
      ],
      "fonts": {
-      "font-AlteHaasGrotesk-Bold.ttf": "AlteHaasGrotesk-Bold.ttf"
+      "font-Geist-SemiBold.ttf": "Geist-SemiBold.ttf"
      }
     }
    }
@@ -1165,7 +1165,7 @@
    "serif_italic": "{\"canvas\":\"portrait\",\"language\":null}",
    "grotesk_loop": "{\"canvas\":\"portrait\",\"language\":null}",
    "grotesk_pen": "{\"canvas\":\"portrait\",\"language\":null}",
-   "plain": "{\"asked\":{},\"canvas\":\"portrait\",\"language\":null,\"params\":{\"phone_text_style_version\":1},\"row\":{\"alignment\":\"left\",\"color\":\"#FFF8F0\",\"effect\":\"static\",\"font_family\":\"Alte Haas Grotesk\",\"glow_strength\":0,\"highlight_color\":\"#D9FF70\",\"max_width_frac\":0.68,\"position\":\"custom\",\"shadow_enabled\":false,\"shadow_style\":\"standard\",\"size_px\":76,\"stroke_width\":0,\"x_frac\":0.06,\"y_frac\":0.64948}}"
+   "plain": "{\"asked\":{},\"canvas\":\"portrait\",\"language\":null,\"params\":{\"phone_text_style_version\":1},\"row\":{\"alignment\":\"left\",\"color\":\"#FFF8F0\",\"effect\":\"static\",\"font_family\":\"Geist\",\"glow_strength\":0,\"highlight_color\":\"#D9FF70\",\"max_width_frac\":0.68,\"position\":\"custom\",\"shadow_enabled\":false,\"shadow_style\":\"standard\",\"size_px\":76,\"stroke_width\":0,\"x_frac\":0.06,\"y_frac\":0.64505}}"
   }
  },
  "text": "Your video opens with your title. Which look should it have?\n1. Serif + italic\n2. Bold + loop script\n3. Bold + marker\n4. Just the title\nTap an option, or tell me in your own words.",
@@ -1501,8 +1501,8 @@
     "role": "generative_intro",
     "position": "custom",
     "x_frac": 0.06,
-    "y_frac": 0.64948,
-    "font_family": "Alte Haas Grotesk",
+    "y_frac": 0.64505,
+    "font_family": "Geist",
     "size_px": 76,
     "color": "#FFF8F0",
     "highlight_color": "#D9FF70",

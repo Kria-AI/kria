@@ -577,7 +577,8 @@ draft), `add_scene_clip` in `app/agents/editor_ops_v2/scene_segments.py` (the op
   lip-sync song (its takes are pinned to the song), and the guided v2 editor that admits a Visuals
   video (`_phone_editor_media_available`). Without the job it is never a host. A lip-sync song
   montage, a guided story with a voice over it, and the `montage` archetype are not hosts.
-- **Gate.** `GENERATED_SCENES_ENABLED` and `GENERATED_SCENES_USER_IDS` as today, plus a build at
+- **Gate.** `GENERATED_SCENES_ENABLED` and `GENERATED_SCENES_USER_IDS` as today, plus the account's
+  id (or `"*"`) in `SCENE_CLIPS_USER_IDS` (default `[]`: nobody, KRI-1851), and a build at
   `scene_clips_min_client_protocol` (default `999`: no build) that names `sceneClips` in
   `X-Kria-Client-Features` (`generated_scenes.scene_clips_available`). It gates the offer and a new
   make only. A scene already placed keeps its Undo and its Save whatever it says. Closed: opening a

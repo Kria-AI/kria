@@ -21,7 +21,7 @@ enum ProfileFetchState: Equatable, Sendable {
 
 @MainActor final class AuthStore: ObservableObject {
     private static let invalidatedSessionKey = "kria.mobile-session.invalidated"
-    private static let aiConsentVersion = "current2"
+    private static let aiConsentVersion = "current3"
     @Published private(set) var isSignedIn = false
     @Published private(set) var displayName: String?
     // email/linkedProviders/profileState are in-memory only — refetched from
@@ -61,6 +61,7 @@ enum ProfileFetchState: Equatable, Sendable {
         guard let identity = localStorageIdentity else { return }
         try? DeviceRenderIntentPersistence.store.removeAccount(owner: identity)
         try? TeleprompterStore.removeAccount(accountID: identity)
+        try? RecapStore(owner: identity).removeAccount()
         try? MediaLibraryOriginals(owner: identity).removeAccount()
         Task { await TranscriptCache.shared.removeAccount(owner: identity) }
         Task { await AccountSnapshots.shared.removeAccount(owner: identity) }
@@ -75,20 +76,18 @@ enum ProfileFetchState: Equatable, Sendable {
     private var sessionExpiredSubscription: AnyCancellable?
     private var projectDeletedSubscription: AnyCancellable?
     private let consentClient: any GeneratedMediaConsentClient
-    private let consentPresenter: any GeneratedMediaConsentPresenting
-    /// KRI-1837: the server-recorded notice before a generated clip. Built on first use because its owner
-    /// check reads this store; nothing in it outlives an account change.
+    /// KRI-1837: the server's record of the onboarding agreement, read before a generated clip. Built on first use
+    /// because its checks read this store; nothing in it outlives an account change.
     private(set) lazy var generatedMediaConsent = GeneratedMediaConsentGate(
-        client: consentClient, owner: { [weak self] in self?.localStorageIdentity }, presenter: consentPresenter)
+        client: consentClient, owner: { [weak self] in self?.localStorageIdentity },
+        agreedInOnboarding: { [weak self] in self?.hasAIConsent ?? false })
     init(tokenStore: TokenStore = KeychainTokenStore(), api: (any KriaAPIClient)? = nil, defaults: UserDefaults = .standard,
-         prewarmer: SourcePrewarmer = .shared, consentClient: (any GeneratedMediaConsentClient)? = nil,
-         consentPresenter: (any GeneratedMediaConsentPresenting)? = nil) {
+         prewarmer: SourcePrewarmer = .shared, consentClient: (any GeneratedMediaConsentClient)? = nil) {
         self.prewarmer = prewarmer
         self.tokenStore = tokenStore
         let resolvedAPI = api ?? KriaAPI(tokenStore: tokenStore)
         self.api = resolvedAPI
         self.consentClient = consentClient ?? resolvedAPI
-        self.consentPresenter = consentPresenter ?? GeneratedMediaConsentSheetPresenter()
         self.defaults = defaults
         let session = try? tokenStore.read()
         isSignedIn = !defaults.bool(forKey: Self.invalidatedSessionKey) && session != nil
@@ -120,9 +119,11 @@ enum ProfileFetchState: Equatable, Sendable {
         guard isSignedIn, let session = try? tokenStore.read() else { return }
         defaults.set(true, forKey: Self.aiConsentKey(for: session))
         hasAIConsent = true
+        // Recorded now if it can be. If this fails, the first generated clip records it.
+        Task { [generatedMediaConsent] in _ = await generatedMediaConsent.require() }
     }
     /// The one entry point for every generated clip (KRI-1822 calls it): true only once the server holds the
-    /// creator's consent to the generated-media notice. Declining never signs anyone out.
+    /// creator's onboarding consent. It shows nothing.
     func requireGeneratedMediaConsent() async -> Bool { await generatedMediaConsent.require() }
     func signIn(with session: MobileSession, displayName: String?) throws {
         generatedMediaConsent.accountChanged()
@@ -260,6 +261,91 @@ enum WorkspaceDestination: Equatable, Sendable {
 @MainActor final class AppModel: ObservableObject {
     @Published var projects: [ProjectSummary] = []
     @Published var libraryProjects: [ProjectSummary] = []
+    @Published var recapTarget: (thread: UUID, target: LocalRecapTarget)?
+
+    // Issued after the saved-recaps cover dismisses. The selected chat owns
+    // presentation, including when the user reopens the same project.
+    @Published var recapEditorRequest: UUID?
+    private var recapIndex = [UUID: RecapChatContext]()
+
+    func recapSummary(_ project: ProjectSummary) -> ProjectSummary {
+        guard let context = recapIndex[project.id] else { return project }
+        var result = project
+        if !result.hasNamedWorkspaceTitle {
+            result.title = String(localized: "Year recap") + " · " + String(context.year)
+        }
+        if context.draft != nil { result.status = .ready }
+        return result
+    }
+
+    func bindRecap(_ target: LocalRecapTarget?, thread: UUID) throws {
+        guard let owner = localOwner(), owner == projectsOwner, selectedProject?.id == thread else {
+            throw RecapRequest.Problem.chat
+        }
+        try RecapStore(owner:owner).bindChat(thread,to:target)
+        recapIndex[thread] = target?.context
+        recapTarget = target.map { (thread,$0) }
+    }
+
+    /// Reuse the conversation linked to this account and this exact draft.
+    /// A missing page in the project list doesn't mean the thread was deleted.
+    func connectRecap(_ target: LocalRecapTarget) async throws {
+        guard let owner = localOwner(), owner == projectsOwner, !isCreatingProject else {
+            throw RecapRequest.Problem.chat
+        }
+        let store = try RecapStore(owner: owner)
+        let previous = selectedProject?.id
+        if let draft = target.context.draft {
+            let links = recapIndex.filter { $0.value.draft == draft }
+            let ids = links.keys.sorted {
+                if $0 == $1 { return false }
+                if $0 == previous { return true }
+                if $1 == previous { return false }
+                return (links[$0]?.revision ?? 0) > (links[$1]?.revision ?? 0)
+            }
+            for id in ids where !deletedProjectIDs.contains(id) {
+                let existing: ProjectSummary
+                if let cached = projects.first(where: { $0.id == id }) {
+                    existing = cached
+                } else {
+                    do { existing = try await api.project(threadID: id).summary }
+                    catch APIError.requestFailed(status: 404, detail: _) { continue }
+                }
+                guard existing.id == id, existing.runtimeVersion == 2 else { continue }
+                try Task.checkCancellation()
+                guard owner == localOwner(), owner == projectsOwner, selectedProject?.id == previous,
+                      try store.chatTarget(id)?.context.draft == draft,
+                      try RecapChatContext(draft: store.read(draft)) == target.context,
+                      selectProject(existing) else { throw RecapRequest.Problem.stale }
+                try bindRecap(target, thread: id)
+                return
+            }
+        }
+        // An unlinked local draft gets its own conversation. Never attach it
+        // to a different chat that happened to become active during creation.
+        guard let token = beginCreation() else { throw RecapRequest.Problem.chat }
+        let created = await finishCreation(token)
+        guard let created, selectedProject?.id == created, selectedProject?.runtimeVersion == 2,
+              owner == localOwner(), owner == projectsOwner else {
+            if pendingNewChat?.id == token { cancelPendingNewChat() }
+            throw RecapRequest.Problem.chat
+        }
+        try Task.checkCancellation()
+        try bindRecap(target, thread: created)
+    }
+
+    private func hasLocalRecap(_ thread: UUID) -> Bool {
+        guard let owner = projectsOwner, owner == localOwner() else { return false }
+        do { return try RecapStore(owner: owner).chatTarget(thread) != nil }
+        catch { return true }
+    }
+
+    func restoreRecapTarget(_ thread: UUID) {
+        guard let owner = localOwner(), owner == projectsOwner, selectedProject?.id == thread else { return }
+        let target = try? RecapStore(owner:owner).chatTarget(thread)
+        recapIndex[thread] = target?.context
+        recapTarget = target.map { (thread,$0) }
+    }
     @Published var selectedProject: ProjectSummary?
     /// What the workspace shows beside the drawer. Nil until the creator picks something other than the
     /// default: the selected project's chat.
@@ -341,6 +427,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         // known, rows of any other (a sign-out an earlier build left, or rows saved before chats had an owner) go.
         let owner = renderOwner()
         projectsOwner = owner
+        recapIndex = owner.flatMap { try? RecapStore(owner: $0).chatIndex() } ?? [:]
         self.cache = cache?.owned(by: owner)
         if owner != nil { try? self.cache?.removeOtherAccounts() }
         if let cache = self.cache, let cached = try? cache.projects(), !cached.isEmpty {
@@ -476,12 +563,15 @@ enum WorkspaceDestination: Equatable, Sendable {
         let owner = localOwner()
         guard owner != projectsOwner else { return }
         projectsOwner = owner
+        recapIndex = owner.flatMap { try? RecapStore(owner: $0).chatIndex() } ?? [:]
         cache = cache?.owned(by: owner)
         collectionGeneration += 1
         projects = []
         projectsNextCursor = nil
         projectsState = .idle
         selectedProject = nil
+        recapTarget = nil
+        recapEditorRequest = nil
         destination = nil
         createdThreads = [:]
         chatsCreatedThisLaunch = []
@@ -664,13 +754,13 @@ enum WorkspaceDestination: Equatable, Sendable {
     /// Leaves the pending conversation (or its failure) for the chat that was open before.
     func cancelPendingNewChat() { pendingNewChat = nil }
 
-    private func finishCreation(_ token: UUID) async {
+    @discardableResult private func finishCreation(_ token: UUID) async -> UUID? {
         defer { isCreatingProject = false }
         let owner = projectsOwner
         do {
             let thread = try await api.createThread(message: nil)
             // Made for an account that has since signed out: never listed (or saved) as the new account's.
-            guard owner == projectsOwner else { return }
+            guard owner == projectsOwner else { return nil }
             let project = thread.summary
             collectionGeneration += 1
             projects.insert(project, at: 0)
@@ -683,28 +773,30 @@ enum WorkspaceDestination: Equatable, Sendable {
             // choice: the new chat is then cleaned up (unless it holds their text) instead of pulling them back.
             guard pendingNewChat?.id == token else {
                 Task { await discardIfAbandoned(project.id) }
-                return
+                return nil
             }
             createdThreads[project.id] = thread
             chatsCreatedThisLaunch.insert(project.id)
             pendingNewChat = nil
             selectedProject = project
             destination = .chat(project.id)
+            return project.id
         } catch {
             let left = abandonedNewChatDrafts.removeValue(forKey: token)
             guard pendingNewChat?.id == token else {
                 if let left, !left.isEmpty { unsentNewChatDraft = left }
-                return
+                return nil
             }
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-ui-testing-chat") {
                 let project = ProjectSummary(id: TalkBench.fixedProjectID ?? UUID(), title: "Untitled project", status: .draft, updatedAt: .now, posterURL: nil)
                 projects.insert(project, at: 0); pendingNewChat = nil; selectedProject = project; destination = .chat(project.id); projectsState = .loaded
-                return
+                return nil
             }
             #endif
             errorMessage = error.localizedDescription
             pendingNewChat?.failure = error.localizedDescription
+            return nil
         }
     }
     func takeCreatedThread(_ id: UUID) -> CreationThread? { createdThreads.removeValue(forKey: id) }
@@ -820,6 +912,10 @@ enum WorkspaceDestination: Equatable, Sendable {
             }
             throw error
         }
+        if recapIndex.removeValue(forKey: project.id) != nil, let owner = projectsOwner {
+            try? RecapStore(owner: owner).bindChat(project.id, to: nil)
+            if recapTarget?.thread == project.id { recapTarget = nil }
+        }
         deletedProjectIDs.insert(project.id)
         NotificationCenter.default.post(name: .kriaProjectDeleted, object: project.id)
         collectionGeneration += 1
@@ -839,7 +935,8 @@ enum WorkspaceDestination: Equatable, Sendable {
     /// Silently deletes a chat the user walked away from without sending anything, staging media,
     /// or leaving unsent text. Any doubt (fetch failure, conflict, still uploading) keeps the chat.
     func discardIfAbandoned(_ id: UUID) async {
-        guard chatDrafts.submission(for: id) == nil else { return }
+        // A local recap can be created without a single remote user turn.
+        guard chatDrafts.submission(for: id) == nil, !hasLocalRecap(id) else { return }
         guard !deletedProjectIDs.contains(id), !reapingChatIDs.contains(id), !chatKeepers.contains(id),
               let project = projects.first(where: { $0.id == id }), project.status == .draft else { return }
         reapingChatIDs.insert(id)
@@ -854,6 +951,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         // The user may have come back and typed while the thread was loading.
         guard chatDrafts.submission(for: id) == nil,
               chatDrafts.draft(for: id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !hasLocalRecap(id) else { return }
         try? await deleteProject(thread.summary)
         chatDrafts.setDraft("", for: id)
     }

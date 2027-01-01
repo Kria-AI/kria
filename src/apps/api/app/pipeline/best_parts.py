@@ -100,6 +100,35 @@ def _source_fields(source: Any) -> tuple[str, float, Mapping[str, Any]]:
     return media_id, max(0.0, duration or 0.0), analysis
 
 
+def unusable_spans(analysis: Mapping, duration: float) -> list[tuple[float, float]]:
+    spans = []
+    raw = analysis.get("unusable_spans")
+    for span in raw if isinstance(raw, (tuple, list)) else ():
+        if not isinstance(span, Mapping):
+            continue
+        start, end = _number(span.get("start_s")), _number(span.get("end_s"))
+        if start is not None and end is not None and min(duration, end) > max(0, start):
+            spans.append((max(0.0, start), min(duration, end)))
+    return spans
+
+
+def window_priority(energy: float, start: float, end: float, blocked: list[tuple[float, float]]):
+    """Rank ordinary analysis (0–10) after creator directions, then by usable share.
+
+    Overlapping flags count once. If every option is obstructed, keep the best
+    available take rather than silently dropping a requested source.
+    """
+    if energy > 10 or not blocked or end <= start:
+        return (energy > 10, 1.0, energy)
+    clean = _free_spans(
+        end - start,
+        [(max(0, a - start), min(end, b) - start) for a, b in blocked if a < end and b > start],
+        0.0,
+    )
+    share = sum(b - a for a, b in clean) / (end - start)
+    return (False, round(share, 3), energy)
+
+
 def _candidate(source: Any, minimum_duration_s: float = MIN_INCLUDED_PART_S) -> BestPart | None:
     media_id, duration, analysis = _source_fields(source)
     if not media_id or duration < MIN_INCLUDED_PART_S:
@@ -119,9 +148,16 @@ def _candidate(source: Any, minimum_duration_s: float = MIN_INCLUDED_PART_S) -> 
             score = _number(moment.get("energy"))
             candidates.append((score if score is not None else 0.0, start, end))
     if candidates:
-        # Higher energy wins; the earliest valid moment breaks ties deterministically.
-        score, start, end = min(candidates, key=lambda row: (-row[0], row[1], row[2]))
         protected = min(duration, max(MIN_INCLUDED_PART_S, minimum_duration_s))
+        blocked = unusable_spans(analysis, duration)
+
+        def priority(row):
+            energy, start, end = row
+            held_end = min(duration, max(end, start + protected))
+            held_start = min(start, held_end - protected)
+            return (*window_priority(energy, held_start, held_end, blocked), -start, -end)
+
+        score, start, end = max(candidates, key=priority)
         if end - start < protected:
             # Keep the analysed action in view and extend around it when a
             # protected label hold needs more footage than the moment itself.
@@ -501,14 +537,7 @@ def select_moment_windows(
     # the ground, blur). Avoided while any other room is left; absent = no data.
     unusable: dict[str, list[tuple[float, float]]] = {}
     for media_id, duration, analysis in rows:
-        spans = []
-        for span in analysis.get("unusable_spans") or []:
-            if not isinstance(span, Mapping):
-                continue
-            start, end = _number(span.get("start_s")), _number(span.get("end_s"))
-            if start is not None and end is not None and end > start:
-                spans.append((max(0.0, start), min(duration, end)))
-        unusable[media_id] = [(s, e) for s, e in spans if e > s]
+        unusable[media_id] = unusable_spans(analysis, duration)
         moments = []
         for moment in analysis.get("best_moments") or []:
             if not isinstance(moment, Mapping):

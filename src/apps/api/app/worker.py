@@ -132,6 +132,8 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     "tasks.deliver_notification",
     "tasks.reconcile_generated_media",
     "tasks.poll_fal_video_job",
+    "tasks.remake_visual_ask",
+    "tasks.draw_visual_preview",
     "tasks.poll_fal_music_job",
     "tasks.reconcile_export_verifications",
     "app.tasks.request_following.collect",

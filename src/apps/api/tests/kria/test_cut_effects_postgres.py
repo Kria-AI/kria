@@ -103,7 +103,7 @@ def pin(world: Any, durations: tuple[float, ...] = (4.0, 4.0, 4.0), **options: A
         guided = db.get(Job, world.edit.job_id).assembly_plan["guided_edit"]
         item = db.get(PlanItem, world.edit.item_id)
         item.clip_assignments = [
-            {"media_id": row["media_id"], "gcs_path": row["gcs_path"], "kind": "video"}
+            {"media_id": row["media_id"], "gcs_path": row["gcs_path"], "kind": row["kind"]}
             for row in guided["media_identities"]
         ]
         db.commit()

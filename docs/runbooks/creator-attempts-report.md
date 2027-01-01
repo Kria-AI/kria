@@ -257,8 +257,71 @@ person, go through the support code in the app.
 The first run starts 30 days back. Each run reads up to 500 turns and 500 Jobs, oldest change
 first, and the next run picks up where it stopped, so a backlog takes several runs (`caught_up`
 turns true when a run reads less than a full batch). Before turning it on in
-production: a dry run on a copy, then check the first groups against the KRI-1800 report's
-codes (owed, needs Yasin's go-ahead).
+production: the dry run below, then check the first groups against the KRI-1800 report's
+codes. Turning the switch on is a separate go-ahead.
+
+### Dry run before the switch (T6)
+
+`scripts/kria/creator-incidents-dry-run.py` is a rollback-only simulation, not a read-only
+operation: it runs the real refresh, batch after batch until caught up, inside one transaction,
+reads the groups the list would show, prints them as JSON and rolls everything back, on success
+and on any error. No incident row and no cursor is saved. It opens one database connection
+(`application_name` `kria-creator-incidents-dry-run`) and talks to nothing else: no Celery task,
+no Redis, no storage, no HTTP. The switch is forced on inside the script's own process for the
+run only and put back afterwards. `tests/integration/test_creator_incidents_dry_run_cli.py`
+proves each of these on a local Postgres (D1–D17), with a deliberately broken script for each.
+
+It refuses (exit 2, nothing written) when the real refresh could run or already has: the switch
+on in its own environment, the refresh's advisory lock held elsewhere, a cursor row (the real
+task has run once), or any incident row. It holds that same lock for the whole run, so a real
+task switched on meanwhile skips its turn. In its transaction, the statement and idle timeouts
+are 1 minute and the lock timeout is 5 seconds: a slow statement or a lock wait ends the run
+(rolled back) instead of holding the database.
+
+**Its switch check is not the deployed switch.** It reads `CREATOR_INCIDENTS_REFRESH_ENABLED`
+only from the environment of the shell it runs in. The deployed switch is a Fly secret on the
+`light` machines (they run the `maintenance` queue and Beat); the script cannot see it. Before a
+production run, check it there (step 1 below). In the database, a cursor row is the sign the
+real task has already run, and the script refuses then.
+
+`--max-seconds` (default 600, at most 1800) is a hard deadline for the whole run, held inside a
+batch as well as between batches. Past it no further statement runs; before each statement the
+statement and idle timeouts are lowered to the time left, so Postgres itself cuts a statement or
+a pause that would outlast it (at most half a second late). The run is then rolled back, the
+connection closed and the refresh lock released: exit 1 and no report. A batch that could not
+store every row (`errors`, such as a timeout the refresh caught inside its per-row savepoint) or
+did not complete also ends the run with exit 1 and no report: never a caught-up report built on
+missing rows. `--max-runs` (default 100, at most 1000) stops after that many batches with
+`stopped: "max_runs"` and `caught_up: false`, meaning the groups cover only part of the window.
+A limit out of range (zero, negative, not a number) is refused before connecting.
+
+The output is aggregate only: kinds, stages, codes, counts, UTC days, per-batch runtimes and the
+weak-pair share. Never a creator id or support code, chat text, a file name, a failure message
+or a payload; a stored reason that is not a code shows as `other`.
+
+**Production needs its own clearance after review** (Tadic, 2026-12-23): running it against
+production, wiring it to CI or a schedule, exporting live data and changing the switch are each
+separate approvals. Once cleared:
+
+1. Check the deployed switch is off on every machine that could run the refresh:
+   `fly secrets list -a nova-video` shows whether `CREATOR_INCIDENTS_REFRESH_ENABLED` is set at
+   all (not set means off). If it is set, list the `light` machines (they run the `maintenance`
+   queue and Beat) with `fly machines list -a nova-video`, and read it on each one, not just
+   one:
+   `fly ssh console -a nova-video --machine <light-machine-id> -C 'printenv CREATOR_INCIDENTS_REFRESH_ENABLED'`.
+   On anywhere, or unclear: stop here.
+2. Check no deploy is running (`fly status --app nova-video`): the run is one transaction and
+   holds read locks on turns and Jobs until it ends, which would make a migration wait. Until
+   the run ends, start no deploy and change no secret or switch.
+3. `fly proxy 15432:5432 -a nova-db` in its own terminal.
+4. From the repo root, with `DATABASE_URL` pointing at `localhost:15432`:
+   `src/apps/api/.venv/bin/python scripts/kria/creator-incidents-dry-run.py --allow-prod`.
+   Without `--allow-prod` it refuses a non-local database or the proxy port.
+
+Read: `runs[].seconds` and `slowest_run_seconds` against the task's 240 s soft limit (one batch
+is one real run); `pairs.weak_share`, the share of chat-turn and render failures matched only
+by project and code (high means softer counts); `groups` and `seen_once` against the KRI-1800
+report's codes; `unmapped_groups` for codes with no ticket yet.
 
 ### What it cannot see
 

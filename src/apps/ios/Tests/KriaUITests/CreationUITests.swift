@@ -695,6 +695,8 @@ final class CreationUITests: XCTestCase {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .photos)
         app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
+        app.launchEnvironment["KRIA_SEED_ALBUM"] = "Kria test album"
+        app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "3"
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launch()
         createFreshChat(in: app)
@@ -713,51 +715,35 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 3))
         photos.tap()
 
-        let tile0 = app.buttons["gallery-tile-0"], tile1 = app.buttons["gallery-tile-1"], tile2 = app.buttons["gallery-tile-2"]
-        XCTAssertTrue(waitAnsweringPhotosAccess(for: tile0, timeout: 50), app.debugDescription)
-        XCTAssertTrue(tile2.exists)
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["photos-picker-done"], timeout: 30))
+        let collections = app.buttons.matching(NSPredicate(format: "label IN %@", ["Collections", "Albums"])).firstMatch
+        XCTAssertTrue(collections.waitForExistence(timeout: 10))
+        collections.tap()
+        let album = app.buttons["Kria test album"]
+        XCTAssertTrue(album.waitForExistence(timeout: 10))
+        album.tap()
+        XCTAssertTrue(app.navigationBars["Kria test album"].waitForExistence(timeout: 5))
+        let videos = app.pickerVideos
+        XCTAssertTrue(eventually { videos.count == 3 })
+        app.tapPickerImage(videos.firstMatch)
         let count = app.staticTexts["gallery-count"]
-        // The montage gallery has a Files switch; Add stays disabled until something is picked.
-        XCTAssertFalse(app.buttons["gallery-record"].exists)
-        XCTAssertTrue(app.buttons["gallery-files"].exists)
-        XCTAssertFalse(app.buttons["photos-picker-done"].isEnabled)
-        // Slide across three tiles: all selected, numbered in touch order.
-        tile0.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(
-                forDuration: 0.1,
-                thenDragTo: tile2.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
-                withVelocity: .slow,
-                thenHoldForDuration: 0.1
-            )
-        XCTAssertTrue(eventually { count.label.hasPrefix("3 of") }, count.label)
-        XCTAssertEqual(tile1.value as? String, "Selected, 2")
-        // A slide that starts on a selected tile deselects. It moves off at once, as a finger does, and ends one tile
-        // away, still within the first tile's tap reach: that used to end in a tap that put the first tile back
-        // (KRI-1550, every time from a 0.05 s press; at 0.1 s only now and then, on a busy runner).
-        tile1.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(
-                forDuration: 0.05,
-                thenDragTo: tile2.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
-                withVelocity: .slow,
-                thenHoldForDuration: 0.1
-            )
-        XCTAssertTrue(eventually { count.label.hasPrefix("1 of") }, count.label)
-        XCTAssertEqual(tile0.value as? String, "Selected, 1")
-        // Tap toggles one tile; toggling it back leaves only the first tile picked.
-        tile2.tap()
-        XCTAssertTrue(eventually { count.label.hasPrefix("2 of") }, count.label)
-        tile2.tap()
-        XCTAssertTrue(eventually { count.label.hasPrefix("1 of") }, count.label)
+        XCTAssertTrue(eventually { count.label.hasPrefix("1 of") })
+        app.buttons["gallery-albums"].tap()
+        app.buttons["Kria test album"].tap()
+        XCTAssertTrue(eventually { count.exists && count.label.hasPrefix("3 of") })
+        XCTAssertTrue(collections.waitForExistence(timeout: 10))
+        collections.tap()
+        XCTAssertTrue(album.waitForExistence(timeout: 10))
+        album.tap()
+        XCTAssertTrue(eventually { videos.count == 3 && videos.allElementsBoundByIndex.allSatisfy(\.isSelected) })
+        let proof = XCTAttachment(screenshot: app.screenshot())
+        proof.name = "Apple Photos album with all three videos selected"
+        proof.lifetime = .keepAlways
+        add(proof)
         app.buttons["photos-picker-done"].tap()
-
-        // The offline fixture has no upload reservations, so a pick that was READ from Photos fails later, at the
-        // reservation decode, and surfaces that error. A pick the loader could not read never reaches upload,
-        // so that text is absent and the generic "This file couldn't be read" line is shown instead.
         let reachedUpload = app.staticTexts["The data couldn\u{2019}t be read because it isn\u{2019}t in the correct format."]
-        XCTAssertTrue(reachedUpload.waitForExistence(timeout: 25),
-            "The gallery pick must be read from Photos and reach upload\n\(app.debugDescription)")
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This file couldn\u{2019}t be read'")).firstMatch.exists,
-            "A loader failure means the Photos asset could not be read")
+        XCTAssertTrue(reachedUpload.waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This file couldn\u{2019}t be read'")).firstMatch.exists)
     }
 
     /// Cancel in the Kria gallery puts back what was ticked when it opened: a clip ticked this visit is not kept,
@@ -784,10 +770,10 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 3))
         photos.tap()
 
-        let tile0 = app.buttons["gallery-tile-0"]
+        let tile0 = app.pickerVideos.firstMatch
         XCTAssertTrue(waitAnsweringPhotosAccess(for: tile0, timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
-        tile0.tap()
+        app.tapPickerImage(tile0)
         XCTAssertTrue(eventually { count.label.hasPrefix("1 of") }, count.label)
         XCTAssertEqual(app.buttons["photos-picker-done"].label, "Add 1 clip")
         app.buttons["gallery-cancel"].tap()
@@ -836,10 +822,10 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["upload-source-files"].exists)
         photos.tap()
 
-        let tile0 = app.buttons["gallery-tile-0"]
+        let tile0 = app.pickerVideos.firstMatch
         XCTAssertTrue(waitAnsweringPhotosAccess(for: tile0, timeout: 50), "choosing Photos in the tray presents the gallery at once\n\(app.debugDescription)")
         let count = app.staticTexts["gallery-count"]
-        tile0.tap()
+        app.tapPickerImage(tile0)
         XCTAssertTrue(eventually { count.label.hasPrefix("1 of") }, count.label)
         app.buttons["gallery-cancel"].tap()
         XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 10), "Cancel from the tray lands in the chat, not on Add media")
@@ -855,7 +841,7 @@ final class CreationUITests: XCTestCase {
         photos.tap()
         XCTAssertTrue(tile0.waitForExistence(timeout: 20))
         XCTAssertTrue(eventually { count.label.hasPrefix("0 of") }, "the cancelled tick was undone: \(count.label)")
-        tile0.tap()
+        app.tapPickerImage(tile0)
         XCTAssertTrue(eventually { count.label.hasPrefix("1 of") }, count.label)
         let done = app.buttons["photos-picker-done"]
         XCTAssertTrue(done.isEnabled)
@@ -890,15 +876,14 @@ final class CreationUITests: XCTestCase {
         plus.tap()
         app.buttons["attach-upload"].tap()
         app.buttons["upload-source-photos"].tap()
-        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.pickerVideos.firstMatch, timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
         for index in 0..<8 {
-            let tile = app.buttons["gallery-tile-\(index)"]
+            let tile = app.pickerVideos.element(boundBy: index)
             XCTAssertTrue(tile.waitForExistence(timeout: 20))
-            if !tile.isHittable { app.swipeUp() }
-            tile.tap()
+            app.tapPickerImage(tile)
             let expected = "\(index + 1) of"
-            if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), tile.value as? String == "Not selected" {
+            if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), !tile.isSelected {
                 tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             }
             XCTAssertTrue(eventually(timeout: 10) { count.label.hasPrefix(expected) }, count.label)
@@ -1222,6 +1207,71 @@ final class CreationUITests: XCTestCase {
         }
     }
 
+    /// KRI-1973, as reported in a Montage: four clips, a message and two more clips, all without a connection. The clips are
+    /// sent again while the message still waits (held here by its own lost connection, so that it cannot go before the relaunch), and Kria is closed and opened again.
+    /// Failure modes: the waiting message comes back above both batches or below them, so the clips are one strip of six;
+    /// once it has gone, the later clips are above it after the next reopening; the message or a clip is sent or drawn
+    /// twice; the server's footage, which the video is made from, takes over the order of the chat.
+    func testClipsSentAgainStayOnTheirSideOfAMessageThatStillWaitsAfterReopening() {
+        continueAfterFailure = false
+        let app = launchTalkingChatWithFailingUploads(videos: 6, format: "montage", keptAcrossLaunches: UUID().uuidString, fixture: [
+            "KRIA_CHAT_PARTIAL_UPLOADS": "0,1,2,3,4,5", "KRIA_CHAT_FIXTURE_UPLOAD_FAILURE": "states",
+            "KRIA_CHAT_SEND_FAILURE": "offline", "KRIA_CHAT_OFFLINE": "launch",
+        ])
+        var strips = [UploadStrip.Tiles]()
+        func waitForStrips(_ expected: [[Int]], _ step: String) {
+            XCTAssertTrue(eventually(timeout: 90) {
+                strips = UploadStrip.strips(of: app)
+                return strips.map { [$0.attached.count, $0.retryable.count] } == expected
+            }, "\(step): \(strips)")
+        }
+        addVideos(0..<4, in: app)
+        waitForStrips([[0, 4]], "the first batch failed")
+        replaceSubmissionText("Cut the pauses", in: app.textFields["Message Kria"], app: app)
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 30), app.debugDescription)
+        addVideos(4..<6, afresh: true, in: app)
+        waitForStrips([[0, 4], [0, 2]], "the second batch failed")
+        let clips = UploadStrip.clips(of: app)
+
+        // Every clip is sent again, the later batch first, so the server's order is not the chat's. The message still waits.
+        let footage = clips.reversed().flatMap { $0 }
+        for tapped in footage {
+            app.buttons["media-strip-retry-\(tapped)"].tap()
+            XCTAssertTrue(eventually(timeout: 90) { UploadStrip.strips(of: app).contains { $0.attached.contains(UploadStrip.attachedName(of: tapped)) } }, tapped)
+        }
+        waitForStrips([[4, 0], [2, 0]], "every clip sent again")
+        let before = app.settledChatOrder()
+        log("sent again, before closing", before.joined(separator: "\n"), in: app)
+        XCTAssertEqual(before, ["Kria: What are we making?", "You: Let’s make a montage", "4 clips · 4 videos",
+                                "You: Cut the pauses", "2 clips · 2 videos"])
+        XCTAssertEqual(UploadStrip.clips(of: app), clips)
+        XCTAssertEqual(UploadStrip.serverFootage(of: app), footage, "each clip once, in the order it was sent")
+
+        // The chat is saved for reading offline one second after it last changed.
+        Thread.sleep(forTimeInterval: 2)
+        continueAfterFailure = true
+        func reopen(_ step: String, offline: Bool, then replies: [String] = []) {
+            app.reopen(offline: offline)
+            if !replies.isEmpty { XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].firstMatch.waitForExistence(timeout: 30), app.debugDescription) }
+            let after = app.settledChatOrder()
+            log(step, after.joined(separator: "\n"), in: app)
+            XCTAssertEqual(after, before + replies, step)
+            XCTAssertEqual(UploadStrip.clips(of: app), clips, step)
+            // Without a connection the chat has nothing from the server.
+            if !offline { XCTAssertEqual(UploadStrip.serverFootage(of: app), footage, step) }
+        }
+        reopen("reopened without a connection, the message waits", offline: true)
+        reopen("reopened, the message still waits", offline: false)
+        // The message goes. Its place must hold now that the server lists it after all six clips.
+        app.launchEnvironment["KRIA_CHAT_SEND_FAILURE"] = nil
+        app.launchEnvironment["KRIA_CHAT_OFFLINE"] = nil
+        reopen("reopened, the message goes", offline: false, then: ["Kria: Got it. suggestion[none/none]"])
+        Thread.sleep(forTimeInterval: 2)
+        reopen("reopened after the message went, without a connection", offline: true, then: ["Kria: Got it. suggestion[none/none]"])
+        reopen("reopened after the message went", offline: false, then: ["Kria: Got it. suggestion[none/none]"])
+    }
+
     /// KRI-1935: the connection goes while clips are still being prepared. They stay where they are with Retry, also
     /// after Kria was closed, and go on by themselves once Kria is opened again with a connection.
     /// Failure modes: the clips leave the strip, and the notice says they won't be sent; Retry attaches one twice or
@@ -1436,7 +1486,7 @@ final class CreationUITests: XCTestCase {
     /// hand. The third one to fail loses its server ID, so it cannot be resumed. With `keptAcrossLaunches` the phone and
     /// the fake server under that name keep the chat for `XCUIApplication.reopen`, and a message gets a short reply.
     /// `fixture` changes what the fake server does (KRI-1935).
-    private func launchTalkingChatWithFailingUploads(videos: Int, keptAcrossLaunches server: String? = nil,
+    private func launchTalkingChatWithFailingUploads(videos: Int, format: String = "talking_to_camera", keptAcrossLaunches server: String? = nil,
                                                      fixture: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .photos)
@@ -1457,13 +1507,13 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment.merge(fixture) { $1 }
         app.launch()
         createFreshChat(in: app)
-        app.chooseFormat("talking_to_camera")
+        app.chooseFormat(format)
         return app
     }
 
     /// Starts a batch from the composer's + and picks these gallery tiles. Earlier picks stay ticked, so the gallery
-    /// counts on from them.
-    private func addVideos(_ picks: Range<Int>, in app: XCUIApplication) {
+    /// counts on from them. A Montage's gallery starts at none each time (`afresh`).
+    private func addVideos(_ picks: Range<Int>, afresh: Bool = false, in app: XCUIApplication) {
         let monitor = addUIInterruptionMonitor(withDescription: "Photos access") { alert in
             guard alert.buttons.count == 3 else { return false }
             alert.buttons.element(boundBy: 1).tap()
@@ -1475,15 +1525,14 @@ final class CreationUITests: XCTestCase {
         plus.tap()
         app.buttons["attach-upload"].tap()
         app.buttons["upload-source-photos"].tap()
-        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.pickerVideos.firstMatch, timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
         for index in picks {
-            let tile = app.buttons["gallery-tile-\(index)"]
+            let tile = app.pickerVideos.element(boundBy: index)
             XCTAssertTrue(tile.waitForExistence(timeout: 20))
-            if !tile.isHittable { app.swipeUp() }
-            tile.tap()
-            let expected = "\(index + 1) of"
-            if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), tile.value as? String == "Not selected" {
+            app.tapPickerImage(tile)
+            let expected = "\(index + 1 - (afresh ? picks.lowerBound : 0)) of"
+            if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), !tile.isSelected {
                 tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             }
             XCTAssertTrue(eventually(timeout: 10) { count.label.hasPrefix(expected) }, count.label)
@@ -1514,6 +1563,7 @@ final class CreationUITests: XCTestCase {
         // The picks reserve, upload and attach like on the real server, so the pending rows become receipts.
         app.launchEnvironment["KRIA_CHAT_UPLOADS_LAND"] = "1"
         // The reported chat (thread 147eb928) had 15 videos.
+        app.launchEnvironment["KRIA_SEED_ALBUM"] = "Kria fifteen clips"
         let picks = 15
         app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "\(picks)"
         app.launchEnvironment["KRIA_CHAT_MONTAGE_MAX_CLIPS"] = "20"
@@ -1546,15 +1596,12 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 5))
         photos.tap()
 
-        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
+        let selectAlbum = app.buttons["gallery-albums"]
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: selectAlbum, timeout: 50), app.debugDescription)
+        selectAlbum.tap()
+        app.buttons["Kria fifteen clips"].tap()
         let count = app.staticTexts["gallery-count"]
-        for index in 0..<picks {
-            let tile = app.buttons["gallery-tile-\(index)"]
-            XCTAssertTrue(tile.waitForExistence(timeout: 40), app.debugDescription)
-            if !tile.isHittable { app.swipeUp() }
-            tile.tap()
-            XCTAssertTrue(eventually { count.label.hasPrefix("\(index + 1) of") }, count.label)
-        }
+        XCTAssertTrue(eventually { count.label.hasPrefix("\(picks) of") }, count.label)
         app.buttons["photos-picker-done"].tap()
         XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 10), "the pick ends back in the chat")
         let pending = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-upload-'"))
@@ -1634,7 +1681,7 @@ final class CreationUITests: XCTestCase {
     func testLibraryPickerReturnsToChatByDoneAndBySinglePick() {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .photos)
-        app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-apple-photo-picker"]
+        app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video"]
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launchEnvironment["KRIA_CHAT_TALKING_MAX_CLIPS"] = "1"
         app.launch()
@@ -1752,15 +1799,15 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 3))
         photos.tap()
 
-        let tiles = (0..<3).map { app.buttons["gallery-tile-\($0)"] }
+        let tiles = (0..<3).map { app.pickerVideos.element(boundBy: $0) }
         XCTAssertTrue(waitAnsweringPhotosAccess(for: tiles[0], timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
         XCTAssertTrue(eventually { count.label.hasPrefix("0 of 10") }, count.label)
         for (index, tile) in tiles.enumerated() {
-            tile.tap()
+            app.tapPickerImage(tile)
             XCTAssertTrue(eventually { count.label.hasPrefix("\(index + 1) of 10") }, count.label)
         }
-        XCTAssertEqual(tiles[2].value as? String, "Selected, 3")
+        XCTAssertTrue(tiles[2].isSelected)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Talking to camera with three videos picked"
         screenshot.lifetime = .keepAlways

@@ -311,6 +311,25 @@ def candidate_row(track: Any) -> dict[str, Any]:
     return row
 
 
+def recipe_take_sound(recipe: Any) -> tuple[bool, bool] | None:
+    """KRI-1971: ``(the talking take plays with its sound, something else is heard too)`` off a
+    compiled phone Talking recipe; None when it is not one.
+
+    The take is the first clip of the main track. It counts as heard only when every piece of it
+    has a volume and the mix keeps the original sound. Any other clip with a volume (a song, an
+    effect, a cutaway's or an ending clip's own sound) is something else."""
+    tracks = getattr(recipe, "tracks", None) or ()
+    main = next((track for track in tracks if track.id == "subtitled" and track.clips), None)
+    audio = getattr(recipe, "audio", None)
+    if main is None or audio is None:
+        return None
+    take = min(main.clips, key=lambda clip: clip.timeline_start).source_asset_id
+    pieces = [clip for clip in main.clips if clip.source_asset_id == take]
+    others = [clip for track in tracks for clip in track.clips if clip not in pieces]
+    heard = audio.original_volume > 0 and all(clip.volume > 0 for clip in pieces)
+    return heard, bool(audio.mute_windows) or any(clip.volume > 0 for clip in others)
+
+
 def recipe_plays_music(recipe: Any) -> bool:
     """Does this compiled phone recipe play a song (a ``role="music"`` track with clips)?
 

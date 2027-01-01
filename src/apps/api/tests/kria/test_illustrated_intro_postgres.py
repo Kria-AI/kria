@@ -102,17 +102,21 @@ def _world(monkeypatch, footage: bytes, shape: str):  # noqa: ANN001, ANN202
         ),
     )
     monkeypatch.setattr(settings, "scene_clips_min_client_protocol", built.protocol)
+    monkeypatch.setattr(settings, "scene_clips_user_ids", ["*"])
     monkeypatch.setattr(phone, "VARIANT", montage.VARIANT)
     phone.allow_editing(monkeypatch)
     phone.switch_on(built, monkeypatch)
-    built.features = SHOWS_IT
+    built.features, built.photos, built.proxy = SHOWS_IT, {}, None
     store = phone.bucket(monkeypatch)
     download = storage.download_generation_to_file
 
     def fetch(path: str, local: str, *, generation: str, **options: Any) -> None:
         if "analysis-proxy" in path:
             assert generation == "123"
-            Path(local).write_bytes(footage)
+            Path(local).write_bytes(built.proxy or footage)
+            return
+        if path in built.photos:
+            Path(local).write_bytes(built.photos[path])
             return
         download(path, local, generation=generation, **options)
 
@@ -138,7 +142,7 @@ def pin(world: Any, durations: tuple[float, ...] = (4.0, 4.0, 4.0), **options: A
     with sync_session() as db:
         guided = db.get(Job, world.edit.job_id).assembly_plan["guided_edit"]
         db.get(PlanItem, world.edit.item_id).clip_assignments = [
-            {"media_id": row["media_id"], "gcs_path": row["gcs_path"], "kind": "video"}
+            {"media_id": row["media_id"], "gcs_path": row["gcs_path"], "kind": row["kind"]}
             for row in guided["media_identities"]
         ]
         db.commit()
@@ -273,7 +277,16 @@ def words_shown(made: Any) -> set[str]:
 
 
 def said(layer: Any) -> str:
-    return "".join(run.text for run in layer.runs)
+    # A wrapped title is one run per line, and the wrap drops the space at the break.
+    # Join those lines with a space so "Match day" still reads as the words shown.
+    parts: list[str] = []
+    previous_baseline: float | None = None
+    for run in layer.runs:
+        if previous_baseline is not None and run.baseline_y != previous_baseline:
+            parts.append(" ")
+        parts.append(run.text)
+        previous_baseline = run.baseline_y
+    return "".join(parts)
 
 
 # ── The slice test ──────────────────────────────────────────────────────────────
@@ -690,6 +703,9 @@ def test_14_the_app_is_told_when_it_may_offer_an_intro(world, monkeypatch):
     assert told() is True
     with monkeypatch.context() as off:
         off.setattr(settings, "scene_clips_min_client_protocol", world.protocol + 1)
+        assert told() is False
+    with monkeypatch.context() as off:
+        off.setattr(settings, "scene_clips_user_ids", [str(uuid.uuid4())])
         assert told() is False
     with monkeypatch.context() as off:
         off.setattr(settings, "generated_effects_enabled_ids", ["01"])

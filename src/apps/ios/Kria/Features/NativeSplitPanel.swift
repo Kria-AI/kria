@@ -46,8 +46,12 @@ struct NativeSplitPanel: View {
 
     private var heading: String {
         guard let context else { return String(localized: "Split screen") }
+        if session.isLocalRecap, explicitTarget != nil { return String(localized: "Add to this gap") }
+        if session.isYearOpening(context.section) { return String(localized: "Year recap") }
         if let presentation = context.section.presentation {
-            return presentation == .postcards ? String(localized: "Postcards") : String(localized: "Contact sheet reveal")
+            if presentation == .cardDeck || presentation == .photoGrid { return String(localized:"Layout") }
+            if presentation == .postcards { return String(localized:"Postcards") }
+            return presentation == .contactSheetReveal ? String(localized:"Contact sheet reveal") : String(localized:"Split screen")
         }
         if context.section.isCreativeMontageWindow { return String(localized: "Three-way split") }
         guard let panel = explicitTarget ?? fillPanel else { return String(localized: "Split screen") }
@@ -59,8 +63,8 @@ struct NativeSplitPanel: View {
         let selected = session.selectedSplitPanel(in: section.id) ?? 0
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                ForEach(0..<3, id: \.self) { index in
-                    Button(NativeSplitScreenRows.displayTitle(NativeSplitScreenRows.panelTitle(index: index, count: 3))) {
+                ForEach(0..<section.panelCount, id: \.self) { index in
+                    Button(NativeSplitScreenRows.displayTitle(NativeSplitScreenRows.panelTitle(index: index, count: section.panelCount))) {
                         session.selectSplitPanel(sectionID: section.id, panel: index)
                     }
                     .buttonStyle(KriaButtonStyle(role: index == selected ? .primary : .secondary, size: .medium, fullWidth: true))
@@ -74,36 +78,44 @@ struct NativeSplitPanel: View {
                     .accessibilityIdentifier("native-montage-panel-earlier")
                 Spacer()
                 Button("Move later") { session.swapSplitPanels(sectionID: section.id, selected, selected + 1) }
-                    .disabled(selected == 2)
+                    .disabled(selected == section.panelCount - 1)
                     .accessibilityIdentifier("native-montage-panel-later")
             }
             .buttonStyle(.kriaTertiary)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Section timing").kriaType(.label)
-                    Spacer()
-                    Text("\(NativeSfxFormat.clock(context.sectionStart)) to \(NativeSfxFormat.clock(context.sectionStart + section.durationS))")
-                        .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-                        .accessibilityIdentifier("native-montage-section-range")
-                }
-                HStack {
-                    montageBoundaryButton("Earlier start", section: section.id, edge: .start, delta: -0.2, id: "native-montage-start-earlier")
-                    Spacer()
-                    montageBoundaryButton("Later start", section: section.id, edge: .start, delta: 0.2, id: "native-montage-start-later")
-                }
-                HStack {
-                    montageBoundaryButton("Earlier end", section: section.id, edge: .end, delta: -0.2, id: "native-montage-shorten-section")
-                    Spacer()
-                    montageBoundaryButton("Later end", section: section.id, edge: .end, delta: 0.2, id: "native-montage-extend-section")
-                }
+            if section.presentation == .cardDeck || section.presentation == .photoGrid {
+                Toggle("Overlapping cards", isOn: Binding(
+                    get: { section.presentation == .cardDeck },
+                    set: { session.setRecapCards(sectionID:section.id,overlapping:$0) }
+                )).kriaType(.body).accessibilityIdentifier("recap-overlap")
             }
-            .buttonStyle(.kriaTertiary)
+            if !session.isLocalRecap {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Section timing").kriaType(.label)
+                        Spacer()
+                        Text("\(NativeSfxFormat.clock(context.sectionStart)) to \(NativeSfxFormat.clock(context.sectionStart + section.durationS))")
+                            .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                            .accessibilityIdentifier("native-montage-section-range")
+                    }
+                    HStack {
+                        montageBoundaryButton("Earlier start", section: section.id, edge: .start, delta: -0.2, id: "native-montage-start-earlier")
+                        Spacer()
+                        montageBoundaryButton("Later start", section: section.id, edge: .start, delta: 0.2, id: "native-montage-start-later")
+                    }
+                    HStack {
+                        montageBoundaryButton("Earlier end", section: section.id, edge: .end, delta: -0.2, id: "native-montage-shorten-section")
+                        Spacer()
+                        montageBoundaryButton("Later end", section: section.id, edge: .end, delta: 0.2, id: "native-montage-extend-section")
+                    }
+                }
+                .buttonStyle(.kriaTertiary)
+            }
             if section.presentation == .contactSheetReveal {
                 Button("Reveal selected panel") { session.setMontageRevealPanel(sectionID: section.id, panel: selected) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
                     .disabled(section.revealPanel == selected)
                     .accessibilityIdentifier("native-montage-reveal-panel")
-            } else if section.presentation == .postcards {
+            } else if section.presentation == .postcards || section.presentation == .cardDeck {
                 HStack(spacing: 0) {
                     postcardNudge("arrow.left", label: String(localized: "Move postcard left"), section: section.id, panel: selected, x: -0.04, y: 0)
                     postcardNudge("arrow.right", label: String(localized: "Move postcard right"), section: section.id, panel: selected, x: 0.04, y: 0)
@@ -142,7 +154,32 @@ struct NativeSplitPanel: View {
                         .accessibilityIdentifier("native-editor-split-trim-hint")
                 }
                 if let context {
-                    if let panel = explicitTarget ?? fillPanel {
+                    // A tapped gap owns the target. Recap layout controls only
+                    // select existing footage, so they must not intercept Add.
+                    if session.isLocalRecap, let panel = explicitTarget {
+                        if let reason = session.addClipUnavailableReason {
+                            Text(reason).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        } else {
+                            let detail = gapDetail(context, panel: panel)
+                            Text(detail).kriaType(.caption)
+                            NativeSplitMediaPicker(session: session, multi: false, gapDetail: detail, onFinished: onDone) { url in
+                                await session.addSplitPanelClip(sectionID: context.sectionID, panel: panel, fileURL: url)
+                            }
+                            .id(context.sectionID + "-" + String(panel))
+                        }
+                    } else if context.section.presentation == .photoCascade || context.section.presentation == .singlePrint {
+                        Toggle("Overlapping cards", isOn: Binding(
+                            get: { context.section.presentation == .photoCascade },
+                            set: { session.setRecapCascade(sectionID:context.sectionID, enabled:$0) }
+                        )).kriaType(.body).accessibilityIdentifier("recap-cascade")
+                        selectCurrentShot(context)
+                    } else if session.isYearOpening(context.section) {
+                        Toggle("Filmstrip intro", isOn: Binding(
+                            get: { context.section.presentation == .yearReel },
+                            set: { session.setYearReel(sectionID:context.sectionID, enabled:$0) }
+                        )).kriaType(.body).accessibilityIdentifier("recap-filmstrip")
+                        selectCurrentShot(context)
+                    } else if let panel = explicitTarget ?? fillPanel {
                         let explicit = explicitTarget != nil
                         NativeSplitFillView(
                             session: session, context: context, panel: panel,
@@ -179,6 +216,38 @@ struct NativeSplitPanel: View {
         }
         .sheet(isPresented: Binding(get: { montagePreview != nil }, set: { if !$0 { montagePreview = nil } })) {
             if let montagePreview { NativeMontageLayoutPreviewSheet(proposal: montagePreview, session: session) }
+        }
+    }
+
+    private func gapDetail(_ context: NativeSplitContext, panel: Int) -> String {
+        let sideBySide = session.document.clips.contains {
+            $0.splitSectionID == context.sectionID && $0.splitPanelIndex != panel
+        }
+        if sideBySide && context.section.presentation == .yearReel {
+            return String(localized: "Your selection plays in the side window. The filmstrip keeps its timing.")
+        }
+        if sideBySide && context.section.presentation == .singlePrint {
+            return String(localized: "Both shots will appear together on the same background. Videos are trimmed to fit the gap.")
+        }
+        return String(localized: "The clip will fit the gap. Other shots keep their timing.")
+    }
+
+    /// Cards can have a moving shot in either outer lane. Select the latest
+    /// visible arrival instead of assuming that panel 1 contains a photo.
+    @ViewBuilder private func selectCurrentShot(_ context: NativeSplitContext) -> some View {
+        let time = session.currentTime - context.sectionStart
+        let shots = session.document.clips.filter {
+            !$0.removed && !$0.isBlank && $0.splitSectionID == context.sectionID && $0.splitOffsetS <= time
+        }
+        let latest = shots.filter {
+            $0.splitOffsetS + ($0.durationS ?? 0) > time
+                || (context.section.presentation == .photoCascade && $0.raw["source_kind"] == .string("image"))
+        }.max { $0.splitOffsetS < $1.splitOffsetS }
+        if let id = latest?.id {
+            Button("Select current shot") {
+                session.select(.init(kind: .clip, id: id), seekToStart: false)
+                onDone()
+            }.buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
         }
     }
 
@@ -600,6 +669,10 @@ struct NativeSplitMediaPicker: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: NativeEditorSession
     let multi: Bool
+    var gapDetail: String? = nil
+    private var openPhotos: Bool { gapDetail != nil }
+    var replacing = false
+    @State private var openedPhotos = false
     /// Called once a pick (or a whole multi batch) has been added without an error.
     var onFinished: @MainActor () -> Void = {}
     let onAdd: @MainActor (URL) async -> Void
@@ -619,7 +692,7 @@ struct NativeSplitMediaPicker: View {
     private var api: any KriaAPIClient { model.uploads.libraryAPI }
     private var working: Bool { busy || session.isAddingClip }
     private var photoSelectionLimit: Int {
-        multi ? max(0, NativeEditorSession.maxTimelineClips - session.document.clips.count - picked.count) : 1
+        multi ? max(0, session.remainingTimelineClipCapacity - picked.count) : 1
     }
     private var hasLibrary: Bool {
         #if DEBUG
@@ -670,13 +743,17 @@ struct NativeSplitMediaPicker: View {
 
     // MARK: Gallery
 
+    private func choosePhotos() async {
+        galleryPicks = []
+        let full = await LibraryPhotosPickerSheet.hasFullAccess()
+        guard !Task.isCancelled else { return }
+        if full { showsGallery = true }
+        else { showsSystemPicker = true }
+    }
+
     private var gallery: some View {
         Button {
-            Task {
-                galleryPicks = []
-                if await LibraryPhotosPickerSheet.hasFullAccess() { showsGallery = true }
-                else { showsSystemPicker = true }
-            }
+            Task { await choosePhotos() }
         } label: {
             HStack(spacing: 8) {
                 if working { KriaActivity(size: 18) } else { Image(systemName: "photo.on.rectangle.angled") }
@@ -687,9 +764,16 @@ struct NativeSplitMediaPicker: View {
         .buttonStyle(KriaButtonStyle(role: .secondary, size: .large, fullWidth: true))
         .disabled(working || photoSelectionLimit == 0)
         .accessibilityIdentifier("native-editor-split-system-picker")
+        .task {
+            guard openPhotos, !openedPhotos, !working, photoSelectionLimit > 0 else { return }
+            openedPhotos = true
+            await choosePhotos()
+        }
         .sheet(isPresented: $showsGallery) {
             LibraryPhotosPickerSheet(
-                heading: String(localized: "Choose photos and videos"), offersSaved: false,
+                heading: replacing ? String(localized: "Choose replacement") : (openPhotos ? String(localized: "Choose a photo or video") : String(localized: "Choose photos and videos")),
+                confirmationTitle: replacing ? String(localized: "Replace shot") : (openPhotos ? String(localized: "Add to this gap") : nil),
+                confirmationDetail: gapDetail, offersSaved: false,
                 selection: $galleryPicks, limit: photoSelectionLimit, filter: .any(of: [.videos, .images]),
                 kinds: [.images, .videos], onRecord: nil, onSwitch: nil, cancel: { showsGallery = false }
             ) { _ in
@@ -885,20 +969,22 @@ struct NativeSplitReplaceSheet: View {
                     if !session.splitScreenSourceChoices.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("In this edit").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                            HStack(spacing: 8) {
-                                ForEach(session.splitScreenSourceChoices, id: \.clipIndex) { source in
-                                    Button(source.label) {
-                                        session.replaceSelectedClipSource(clipIndex: source.clipIndex)
-                                        dismiss()
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(spacing: 8) {
+                                    ForEach(session.splitScreenSourceChoices, id: \.clipIndex) { source in
+                                        Button(source.label) {
+                                            session.replaceSelectedClipSource(clipIndex: source.clipIndex)
+                                            dismiss()
+                                        }
+                                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+                                        .accessibilityIdentifier("native-editor-split-source-\(source.clipIndex)")
                                     }
-                                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
-                                    .accessibilityIdentifier("native-editor-split-source-\(source.clipIndex)")
                                 }
                             }
                         }
                     }
-                    if session.canAddTimelineMedia {
-                        NativeSplitMediaPicker(session: session, multi: false) { url in
+                    if session.canReplaceTimelineMedia {
+                        NativeSplitMediaPicker(session: session, multi: false, replacing: true) { url in
                             // The session owns the upload, so the sheet can close as soon as a file is chosen.
                             dismiss()
                             await session.addClip(fileURL: url, replacingSlotID: slotID)

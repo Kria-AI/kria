@@ -14,6 +14,8 @@ struct ResearchSelectionCard: View {
     @State private var opened: ResearchPreview.Source?
     /// The server's reason (or the stale notice) is only true for the pick as it was: any tick hides it.
     @State private var pickChanged = false
+    /// Counts the creator's own picks: facts a new list gives back to the card are none.
+    @State private var picks = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(question: ResearchSelectionQuestion, phase: AskPhase<ResearchSelectionLabel.Receipt>, isBusy: Bool = false,
@@ -51,9 +53,10 @@ struct ResearchSelectionCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("research-selection-card")
-        .sensoryFeedback(.selection, trigger: ticked)
+        .keepsChatDraft($ticked, "\(question.selectionID)/facts")
+        .keepsChatDraft($pickChanged, "\(question.selectionID)/facts-changed")
+        .sensoryFeedback(.selection, trigger: picks)
         .onChange(of: phase) { _, _ in pickChanged = false }
-        .onChange(of: ticked) { _, _ in pickChanged = true }
         .sheet(item: $opened) { source in
             ResearchSourceSafariView(url: source.url).ignoresSafeArea()
         }
@@ -112,8 +115,15 @@ struct ResearchSelectionCard: View {
 
     private func toggle(_ id: String) {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-            if ticked.contains(id) { ticked.remove(id) } else { ticked.insert(id) }
+            pick(ticked.symmetricDifference([id]))
         }
+    }
+
+    private func pick(_ facts: Set<String>) {
+        guard facts != ticked else { return }
+        ticked = facts
+        picks += 1
+        pickChanged = true
     }
 
     private var failure: String? {
@@ -165,7 +175,7 @@ struct ResearchSelectionCard: View {
     }
 
     private var pickFacts: some View {
-        Button("Pick facts") { ticked = Set(question.facts.map(\.id)) }
+        Button("Pick facts") { pick(Set(question.facts.map(\.id))) }
             .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium, fullWidth: true))
             .disabled(isBusy || isSending)
             .accessibilityIdentifier("research-selection-pick")

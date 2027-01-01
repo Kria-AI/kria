@@ -124,11 +124,18 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # 4ec8f95f…); no lane gate changed.
 # On-camera captions: restoring just the previous per-clip and voice-mode sections
 # reproduces b031060d / c1726a45 / fabf6131 / 718c030b. Neither lane gate changed.
+# KRI-1934: the shared brief section teaches `restore_earlier_title`. Removing that
+# one paragraph reproduces all four previous digests (0b589351… / e3c34289… /
+# 7c9f2a13… / 4cb9d146…). Neither lane gate changed. Main after #2974 did not
+# change these prompts.
+# KRI-1971: Talking manifests are taught the typed `voice_kept` fact (`VOICE_KEPT_BRIEF_SENTENCE`).
+# With VOICE_KEPT_ASK_ENABLED=false all four prompts keep the previous digests (79213c55… /
+# 74248e22… / dbe35d11… / 521b0a6b…).
 MAIN_PROMPT_SHA = {
-    "neither": "0b5893510f76c9096327f0a92c94e2c4b3f99680bcdbd2c9146c6b4bbd6a2828",
-    (True, True): "e3c34289bbc985c10556b1bda78220fc00471243ef0b22c4f5d70f0ffaef4030",
-    (True, False): "7c9f2a13434c33f84526a87a1c55770b0d72f13178408adf536345e881d745dc",
-    (False, True): "4cb9d14644bc2af491138d599e72bf1380df20d56221addd1762c86f1e169c62",
+    "neither": "4d01d9efc1115e5451741988b02435c63327edc017594b5151dc008e4257fa7a",
+    (True, True): "4e5ac676a5a708bca4a6d68dbe11e41d3a92a7423de89c7c93a19f0f63dd7de5",
+    (True, False): "2646acabcc026bbb029c1d9389f5687e3712e4675b349c9f2e3965fd58e93e38",
+    (False, True): "02d2e671f4eadefb5785dddd31aa895d72df9cd25ed3b78e32ed85b413b67149",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

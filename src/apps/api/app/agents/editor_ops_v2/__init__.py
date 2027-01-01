@@ -95,6 +95,9 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     "cutaway": "cutaway_chat.txt",
     # KRI-1826: a joke idea for a figurative phrase, only where the sending build shows them too.
     "cutaway_joke": "cutaway_joke.txt",
+    # Any picture change over one clip of a Montage, only where asks are open for this account, its
+    # build and this edit (`app.kria.visual_chat.view`).
+    "visual_ask": "visual_ask.txt",
     # KRI-1819: change one part of a generated moment, only where the edit has one and the account
     # and its build have moments (`app.kria.effect_group_chat.view`).
     "effect_group": "effect_groups.txt",

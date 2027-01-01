@@ -328,6 +328,7 @@ def style_rows(
         background_frames=background_frames,
         informative=policy_enabled(policy),
         shapes=shapes_enabled(policy),
+        initial_creation=bool(policy.get("_initial_creation")),
     )
 
 
@@ -600,6 +601,7 @@ def _scoped_generation(function, job_id, snapshot, *args, **kwargs):
     if policy is not None:
         from app.services.phone_sources import PHONE_SOURCES_FIELD
 
+        policy["_initial_creation"] = True
         policy["_source_bindings"] = snapshot.get(PHONE_SOURCES_FIELD) or []
         from app.pipeline.informative_text import policy_enabled
 

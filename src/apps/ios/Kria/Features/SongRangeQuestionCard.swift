@@ -95,6 +95,9 @@ private struct SongRangeActiveCard: View {
         .excludesDrawerGesture()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("song-range-card")
+        .keepsChatDraft($draft, "\(question.questionID)/range")
+        // Of this refusal: one that comes after the card is drawn anew has not been seen (KRI-1846).
+        .keepsChatDraft($problemSeen, "\(question.questionID)/range-problem-seen/\(problem ?? "")")
         .onChange(of: problem) { _, _ in problemSeen = false }
     }
 

@@ -20,6 +20,7 @@ import httpx
 from PIL import Image, ImageOps
 
 FAKE_FAL_KEY = "fake-fal-key"
+_SIGNATURE = "identity=fake-signature"
 
 
 @lru_cache(maxsize=4)
@@ -97,6 +98,24 @@ def fake_two_frame_clip(start: bytes, end: bytes, duration_s: int, size: tuple[i
         return path.read_bytes()
 
 
+def fake_edited_clip(source: Path) -> bytes:
+    """The clip it was sent with its colors turned round, so it is easy to tell apart. As fal
+    answered on 2026-12-29, the last 3 frames are missing: 69 for 3 seconds."""
+    with tempfile.TemporaryDirectory(prefix="fake-fal-") as directory:
+        path = Path(directory) / "clip.mp4"
+        subprocess.run(
+            [
+                *("ffmpeg", "-v", "error", "-i", str(source), "-an"),
+                *("-vf", "reverse,trim=start_frame=3,setpts=PTS-STARTPTS,reverse,negate"),
+                *("-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p"),
+                *("-movflags", "+faststart", str(path)),
+            ],
+            check=True,
+            timeout=60,
+        )
+        return path.read_bytes()
+
+
 def truncated_clip(clip: bytes) -> bytes:
     return clip[: len(clip) * 6 // 10]
 
@@ -117,6 +136,7 @@ class FakeFal:
         # for no answer, or foreign_url.
         self.upload_answers: list[str] = []
         self.polls_before_complete = polls_before_complete
+        self.sign_status = 200
         # accept, drop_response, garbled, foreign_url, unreachable or http_<code>
         self.submit_behaviour = "accept"
         # By kind (see `seen`): runs after fal acted on a call and before its answer lands.
@@ -129,6 +149,7 @@ class FakeFal:
         self.removed: set[str] = set()
         self.fail_with: str | None = None
         self.result_status = 200
+        self.result_headers: dict[str, str] = {}
         # Raw bytes instead of the normal result, and the file link inside the normal one.
         self.result_body: bytes | None = None
         self.file_url: str | None = None
@@ -161,6 +182,9 @@ class FakeFal:
         if asked_music:
             return fake_instrumental(int(asked_music[1]))
         two_frames = re.search(r"fake-(\d+)s-(\d+)x(\d+)-[0-9a-f-]{36}", request_id)
+        edited = re.search(r"fake-edit-[0-9a-f-]{36}", request_id)
+        if edited:
+            return (self._kept / f"{edited[0]}.mp4").read_bytes()
         if two_frames:
             return self._two_frame_clip(two_frames[0], int(two_frames[1]), _size(two_frames))
         return fake_clip(int(asked[1]) if asked else 3)
@@ -178,8 +202,8 @@ class FakeFal:
         return httpx.Client(transport=httpx.MockTransport(self._answer))
 
     def seen(self, kind: str) -> int:
-        """How many submit, status, result, cancel, token, upload_link, upload, download or delete
-        calls it answered."""
+        """How many submit, status, result, cancel, token, upload_link, upload, sign, download or
+        delete calls it answered."""
         return self._seen[kind]
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
@@ -205,6 +229,8 @@ class FakeFal:
         if host == "v3.fal.media":
             content = self._made(path) if self.download_status == 200 else b""
             return self._count("download", httpx.Response(self.download_status, content=content))
+        if host == "api.fal.ai" and path == "/v1/storage/files/sign":
+            return self._count("sign", self._sign(request))
         if host == "api.fal.ai" and request.method == "DELETE":
             code = self.delete_statuses.pop(0) if self.delete_statuses else 200
             return self._count("delete", httpx.Response(code, json={}))
@@ -239,9 +265,19 @@ class FakeFal:
         (self._kept / Path(path).name).write_bytes(request.content)
         return httpx.Response(200)
 
+    def _sign(self, request: httpx.Request) -> httpx.Response:
+        if self.sign_status != 200:
+            return httpx.Response(self.sign_status, json={"error": {"message": "fake"}})
+        assert json.loads(request.content).keys() == {"expiration_seconds"}
+        return httpx.Response(200, json={"signed_url": f"{request.url.params['url']}?{_SIGNATURE}"})
+
     def _uploaded(self, link: object) -> Path | None:
-        """The upload a submit's link names, as only fal's own links open."""
-        host, _, name = str(link).removeprefix("https://").partition("/files/")
+        """The upload a submit's link names. Uploads are private, so an unsigned link opens nothing
+        for the model, as seen live on 2026-12-29."""
+        plain, _, signature = str(link).partition("?")
+        if signature != _SIGNATURE:
+            return None
+        host, _, name = plain.removeprefix("https://").partition("/files/")
         stored = self._kept / name
         known = host == "v3.fal.media" and re.fullmatch(r"upload-[0-9a-f-]{36}", name)
         return stored if known and stored.exists() else None
@@ -265,6 +301,12 @@ class FakeFal:
             request_id = f"fake-{payload['duration']}s-{shape}-{uuid.uuid4()}"
             for end, upload in zip(("start", "end"), pair, strict=True):
                 (self._kept / f"{request_id}.{end}").write_bytes(upload.read_bytes())
+        elif model.endswith("/edit-video"):
+            source = self._uploaded(payload.get("video_url"))
+            if source is None or {"duration", "aspect_ratio"} & payload.keys():
+                return httpx.Response(422, json={"detail": "fake fal cannot read this edit"})
+            request_id = f"fake-edit-{uuid.uuid4()}"
+            (self._kept / f"{request_id}.mp4").write_bytes(fake_edited_clip(source))
         else:
             request_id = f"fake-{payload['duration']}s-{uuid.uuid4()}"
         self.request_ids.append(request_id)
@@ -310,7 +352,7 @@ class FakeFal:
 
     def _result(self, request_id: str) -> httpx.Response:
         if self.result_status != 200:
-            return httpx.Response(self.result_status, json={})
+            return httpx.Response(self.result_status, json={}, headers=self.result_headers)
         if self.result_body is not None:
             return httpx.Response(200, content=self.result_body)
         shape = re.search(r"s-(\d+)x(\d+)-", request_id)
