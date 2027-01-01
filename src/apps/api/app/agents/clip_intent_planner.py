@@ -1325,7 +1325,8 @@ def _silent_caption_drop(data: dict[str, Any]) -> str | None:
     Closed vocabulary: ``style_caption_dropped`` (the target is just the word
     captions/subtitles/text, e.g. "Big readable captions", a whole-video target
     whose quote is only a style ask, or any target whose quote is only "Altyazı ekle") or
-    ``title_caption_dropped`` (a `Title: "..."` line or any other whole-video target). Exact copy on a generic target
+    ``title_caption_dropped`` (a `Title: "..."` line or any other whole-video target). Exact
+    copy on a generic target
     ('add the text "Hello"') is kept: dropping it would silently lose creator words.
     """
     if data.get("op") != "caption":
