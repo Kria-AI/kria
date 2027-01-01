@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-01-v160",
+  "prompt_version": "2027-01-01-v162",
   "input": {
     "utterance": "Bu videoda kaç klip var?",
     "prior_turns": [],

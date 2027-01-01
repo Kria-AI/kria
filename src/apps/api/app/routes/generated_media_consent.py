@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import update
+from sqlalchemy import or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser
@@ -17,9 +17,9 @@ from app.database import get_db
 from app.models import User
 from app.services.generated_media_consent import (
     CONSENT_VERSION_MISMATCH_CODE,
-    FOOTAGE_CONSENT_VERSION,
     accepted_notice,
     notice_shown,
+    notices_from,
 )
 
 router = APIRouter()
@@ -71,8 +71,11 @@ async def accept_generated_media_consent(
             update(User)
             .where(
                 User.id == user.id,
-                # Another request may have accepted the newer notice meanwhile.
-                User.generated_media_consent_version.is_distinct_from(FOOTAGE_CONSENT_VERSION),
+                # Another request may have accepted a newer notice meanwhile.
+                or_(
+                    User.generated_media_consent_version.is_(None),
+                    User.generated_media_consent_version.not_in(notices_from(shown)),
+                ),
             )
             .values(
                 generated_media_consent_version=shown,

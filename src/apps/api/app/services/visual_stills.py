@@ -37,7 +37,7 @@ def drawn(studio: transitions._Studio, place: Seat, short_side: int = SHORT_SIDE
     """The middle of what a change would cover, in the crop the video shows."""
     from app.services.visual_asks import covers  # noqa: PLC0415
 
-    [frame] = studio.read(place.media_id, [place.in_s + covers(place) / 2])
+    [frame] = studio.read(place.media_id, [place.source_s(covers(place) / 2)])
     size = boundary_pictures.size_for(intro._CANVAS[place.canvas], short_side)
     crop = intro._within(place.crop, (frame.shape[1], frame.shape[0]), place.canvas)
     shown = {
@@ -93,6 +93,19 @@ def original(place: Seat, file: transitions._File, short_side: int) -> Image.Ima
     with tempfile.TemporaryDirectory(prefix="visual-still-") as folder:
         studio = transitions._Studio({place.media_id: file}, Path(folder), None)
         return drawn(studio, place, short_side)
+
+
+def photo(file: transitions._File) -> bytes:
+    """A whole photo of hers, as JPEG, for a model that takes its look. Raises when it cannot be
+    read."""
+    with tempfile.TemporaryDirectory(prefix="visual-still-") as folder:
+        studio = transitions._Studio({"photo": file}, Path(folder), None, looking=True)
+        [frame] = studio.read("photo", [0.0])
+    picture = Image.fromarray(frame)
+    picture.thumbnail((1024, 1024), Image.LANCZOS)
+    out = io.BytesIO()
+    picture.convert("RGB").save(out, format="JPEG", quality=90)
+    return out.getvalue()
 
 
 def url(path: Any) -> str | None:

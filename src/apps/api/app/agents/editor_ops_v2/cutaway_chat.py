@@ -12,6 +12,9 @@ over a figurative phrase and ends as she reacts. Offered only where the section 
 ``request_visual {kind, slot_index, request, prompt}`` asks for any picture change over one clip of
 a Montage. Offered only where ``visual_chat.view`` wrote ``snapshot["visual_asks"]``, which opens
 the family ``visual_ask``.
+
+``request_look {title, request, prompt, photo_id?}`` asks for one look over the whole video. Offered
+only where that section also lists ``looks``, which opens the family ``visual_look``.
 """
 
 from __future__ import annotations
@@ -24,11 +27,13 @@ from app.agents.editor_ops_v2 import OpSpec
 FAMILY = "cutaway"
 JOKE_FAMILY = "cutaway_joke"
 VISUAL_FAMILY = "visual_ask"
-SERVER_ACTIONS = frozenset({"request_cutaway", "request_joke", "request_visual"})
+LOOK_FAMILY = "visual_look"
+SERVER_ACTIONS = frozenset({"request_cutaway", "request_joke", "request_visual", "request_look"})
 MAX_QUOTE_CHARS = 300
 MAX_IDEA_CHARS = 300
 MAX_REQUEST_CHARS = 400
 MAX_PROMPT_CHARS = 1200
+MAX_TITLE_CHARS = 40
 VISUAL_KINDS = ("change_clip", "new_clip")
 
 
@@ -122,6 +127,25 @@ def _coerce_request_visual(name: str, payload: dict, snapshot: dict, state: Any)
     return {"kind": kind, "slot_index": index, "request": request, "prompt": prompt}
 
 
+def _coerce_request_look(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None:
+    section = snapshot.get("visual_asks") if isinstance(snapshot, dict) else None
+    looks = section.get("looks") if isinstance(section, dict) else None
+    title = _clean(payload.get("title"), MAX_TITLE_CHARS)
+    request = _clean(payload.get("request"), MAX_REQUEST_CHARS)
+    prompt = _clean(payload.get("prompt"), MAX_PROMPT_CHARS)
+    photo_id = payload.get("photo_id")
+    known = [row["id"] for row in looks["photos"]] if isinstance(looks, dict) else []
+    if (
+        not isinstance(looks, dict)
+        or None in (title, request, prompt)
+        or (photo_id is not None and photo_id not in known)
+    ):
+        state.invalid_value()
+        return None
+    op = {"title": title, "request": request, "prompt": prompt}
+    return {**op, "photo_id": photo_id} if photo_id else op
+
+
 SPECS: list[OpSpec] = [
     OpSpec(
         name="request_cutaway",
@@ -143,6 +167,13 @@ SPECS: list[OpSpec] = [
         fields=frozenset({"kind", "slot_index", "request", "prompt"}),
         family=frozenset({VISUAL_FAMILY}),
         coerce=_coerce_request_visual,
+    ),
+    OpSpec(
+        name="request_look",
+        required=frozenset({"title", "request", "prompt"}),
+        fields=frozenset({"title", "request", "prompt", "photo_id"}),
+        family=frozenset({LOOK_FAMILY}),
+        coerce=_coerce_request_look,
     ),
 ]
 

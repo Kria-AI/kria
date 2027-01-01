@@ -760,7 +760,7 @@ class Settings(BaseSettings):
     # cap applies as well. 0 refuses everything.
     ai_fal_monthly_budget_usd: float = Field(default=100, ge=0, le=1000)
     ai_fal_video_budget_usd: float = Field(default=100, ge=0, le=1000)
-    ai_fal_max_request_usd: float = Field(default=1.0, ge=0, le=10)
+    ai_fal_max_request_usd: float = Field(default=3.0, ge=0, le=10)
     ai_fal_music_budget_usd: float = Field(default=100, ge=0, le=1000)
     # KRI-1834: paid fal takes (video and music together) one account may start per UTC day,
     # counted in the ledger before fal is called. None (the default) = no per-account count, as

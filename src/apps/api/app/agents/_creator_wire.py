@@ -438,6 +438,7 @@ def _copilot_operations(tilt: dict | None = None):
             "orientation",
             "position",
             "phase",
+            "photo_id",
             "preset_id",
             "prompt",
             "quantifier",
