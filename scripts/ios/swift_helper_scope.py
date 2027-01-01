@@ -12,7 +12,7 @@ METHODS = {
 def split_method(source, method):
     tree = subprocess.run(
         ["swiftc", "-frontend", "-dump-parse", "-"], input=source,
-        capture_output=True, timeout=15, check=True,
+        capture_output=True, timeout=60, check=True,  # a cold first start took over 15 s in CI
     ).stdout.decode()
     # Require the immediate body of one type member. Unknown dump formats
     # deliberately leave the change on the full build.
