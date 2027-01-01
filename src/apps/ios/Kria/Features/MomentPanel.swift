@@ -123,7 +123,7 @@ struct MomentPanel: View {
         let versions = MomentVersions(moment: moment, library: session.visualLibrary, sending: moments.sending?.change, isBusy: isBusy,
                                       refresh: { await session.refreshVisualLibrary() }, send: send)
         if let openIntro {
-            Button("Intro settings", action: openIntro)
+            Button("Opening settings", action: openIntro)
                 .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
                 .accessibilityIdentifier("moment-open-intro")
         }

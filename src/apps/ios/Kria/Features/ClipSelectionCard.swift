@@ -38,6 +38,7 @@ struct ClipSelectionCard: View {
 
     var body: some View {
         content
+            .keepsChatDraft($state, "\(question.questionID)/clips")
             // On the wrapper (not the active card) so Done can flip the card to its answered summary while the
             // sheet is still dismissing.
             .sheet(isPresented: $showsPicker) {
@@ -684,8 +685,9 @@ struct ClipPreviewPage: View {
 @MainActor final class LoopingPlayer {
     let player = AVQueuePlayer()
     private var looper: AVPlayerLooper?
-    init(url: URL) {
+    /// `range` is the part to repeat, inside the file; without one the whole file repeats.
+    init(url: URL, range: CMTimeRange = .invalid) {
         player.isMuted = true
-        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url), timeRange: range)
     }
 }

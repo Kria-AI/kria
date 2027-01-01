@@ -11,7 +11,7 @@ import XCTest
     }
 
     private func reveal(_ element: XCUIElement, app: XCUIApplication) {
-        for _ in 0..<12 {
+        for _ in 0..<24 {
             var top = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : app.frame.minY + 60
             var bottom = app.frame.maxY - 50
             // A form row can be reported hittable behind the fixed Save inset.
@@ -446,6 +446,10 @@ import XCTest
 
     func testAcceptingAIConsentEntersWorkspace() {
         let app = launch()
+        // The only place that names who receives footage for AI clips, so it is read before the choice.
+        let clipProviders = app.staticTexts["ai-consent-clip-providers"]
+        XCTAssertTrue(clipProviders.waitForExistence(timeout: 5))
+        for name in ["fal (US)", "Alibaba", "ElevenLabs"] { XCTAssertTrue(clipProviders.label.contains(name), name) }
         let toggle = app.switches["ai-consent-toggle"]
         reveal(toggle, app: app)
         toggle.tap()

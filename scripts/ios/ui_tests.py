@@ -48,8 +48,11 @@ PR_UI_LEGS_SEEN = ((22.5 * 60, 1.25), (29.5 * 60, 1.15))
 # The same for the 80 unit legs since 12-21 that also ran UI tests, both at their
 # slowest together.
 PR_UNIT_LEGS_SEEN = ((88 * 60, 1.3),)
-# Shard 1 of ios.yml also runs the unit suite; PR UI legs pass 0.
-UNIT_OVERHEAD_SECONDS = 7 * 60
+# Shard 1 of ios.yml also runs the unit suite; PR UI legs pass 0. Measured on
+# the nightly, 12-17..12-31: from job start to the UI step, shard 1 took a median
+# 52.1 min (17 legs), the other shards 7.75 (62), so 44 min more. At the old
+# 7 min shard 1 ran past its 120-minute job every night it got a Mac.
+UNIT_OVERHEAD_SECONDS = 44 * 60
 FEATURES = ("creation", "projects", "editor")
 # Accessibility identifiers of the editor's own controls start with this.
 EDITOR_CONTROL = '"native-editor-'
@@ -953,12 +956,16 @@ def load_durations():
     return durations
 
 
-def weights(tests, durations=None):
-    """Recorded seconds per test; tests without a recorded duration weigh the median."""
+def weights(tests, durations=None, *, conservative=False):
+    """Use the median for planning and the hosted time bound for dedicated PR legs."""
     if durations is None:
         durations = load_durations()
     known = sorted(float(value) for value in durations.values())
-    default = known[len(known) // 2] if known else 30.0
+    if known:
+        index = int(0.95 * (len(known) - 1)) if conservative else len(known) // 2
+        default = known[index]
+    else:
+        default = 30.0
     return {test: float(durations.get(test, default)) for test in tests}
 
 
@@ -990,7 +997,10 @@ def shard_tests(tests, spec, durations=None, overhead=UNIT_OVERHEAD_SECONDS):
     evenly. An empty part is an error: it would verify vacuously.
     """
     index, count = parse_shard(spec)
-    weight = weights(tests, durations)
+    # Allocate unmeasured tests at the same 95th percentile the job bound
+    # assumes. Otherwise a leg with more new tests can run out of time even
+    # when the median estimates are equal. Keep the shard count unchanged.
+    weight = weights(tests, durations, conservative=not overhead and count > 1)
     loads, members = [0.0] * count, [[] for _ in range(count)]
     # `overhead` is the unit suite shard 1 also runs. Small focused selections
     # keep their old partition: it would otherwise consume their UI budget.
@@ -1002,6 +1012,29 @@ def shard_tests(tests, spec, durations=None, overhead=UNIT_OVERHEAD_SECONDS):
         members[target].append(test)
     if any(not part for part in members):
         raise ValueError(f"UI shard {spec} selects no tests")
+    # With no unit overhead, the last indivisible test can push one PR
+    # leg over budget even when the total fits. Swap a pair only if it
+    # reduces the gap, keeping coverage and recorded durations unchanged.
+    if not overhead and count > 1:
+        for _ in range(count):
+            heavy = max(range(count), key=loads.__getitem__)
+            light = min(range(count), key=loads.__getitem__)
+            gap = loads[heavy] - loads[light]
+            if gap <= 0 or loads[heavy] <= PR_SHARD_TARGET_SECONDS:
+                break
+            delta, a, b = min(
+                (abs(gap - 2 * (weight[a] - weight[b])), a, b)
+                for a in members[heavy]
+                for b in members[light]
+            )
+            if delta >= gap:
+                break
+            members[heavy].remove(a)
+            members[light].remove(b)
+            members[heavy].append(b)
+            members[light].append(a)
+            loads[heavy] -= weight[a] - weight[b]
+            loads[light] += weight[a] - weight[b]
     return set(members[index - 1])
 
 

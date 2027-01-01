@@ -893,6 +893,18 @@ invent or quote lyrics, and never promise cuts matched to lyrics.
 """.strip("\n")
 
 
+# KRI-1979: appended to the song section while `song_range_from_message_enabled` is on.
+_USER_SONG_PART_SECTION = """
+The part of the song: when the creator says which stretch of the SONG their clips were filmed to
+or should use, as two clock times, set `song_part` inside `strategy` to
+{"start_s": <seconds>, "end_s": <seconds>} (1:19 to 1:30 is 79 and 90), in whatever language
+they say it. Two bare times sent about the song, or in answer to which part it is, count. Keep a
+part they chose earlier until they change or drop it. Leave `song_part` null when the times are a
+part they do NOT want, a trim or place inside a clip, a time in the finished video or a time of
+day, and never work out or guess a part they did not type. Null means they are asked.
+""".strip("\n")
+
+
 # KRI-1093: appended to the song section ONLY when the thread was started from the Lip-sync
 # picker card (`manifest.chosen_format == "lipsync"`) and a song is usable; nothing otherwise.
 _USER_SONG_LIPSYNC_CARD_SECTION = """
@@ -1075,6 +1087,13 @@ title remains authored text. Keep explicit wording, scope and later corrections 
 An explicit ask for NO title, in any language ("no title", "kein Titel", "başlık olmasın"), is
 {"kind": "text", "scope": "title", "literal": null, "description": "<their words>", "facts":
 {"title": "off"}}: never a wish for a title the creator did not word. Only that ask sets it.
+
+When the creator asks to put back an earlier opening title, or to have a title again after it
+was removed ("put the original title back", "eski başlığa dön", "add the title again"), record a
+`text` requirement with `scope`: "title", `literal` null unless they wrote the words out, and
+facts {"restore_earlier_title": true}. Do not set that fact for a colour, size, font, animation,
+or other look change, and do not copy earlier title words into `literal` unless the creator
+wrote them out.
 
 Words shown on screen a piece at a time are NOT captions. When the creator quotes words, or
 says show / display / title / write, and asks for them one word (or phrase) at a time ("show
@@ -1623,11 +1642,40 @@ def with_chosen_videos_brief(section: str) -> str:
     )
 
 
+# KRI-1971: "Keep my voice" on a Talking edit. Untaught, it was filed as a sound ask no checker
+# knows, and the creator read that their voice can't be kept. Main Creator only.
+_BRIEF_VOICE_KEPT_ANCHOR = "not a mute and records no audio_intent."
+VOICE_KEPT_BRIEF_SENTENCE = (
+    '\nKeep the creator\'s own filmed voice, and nothing more about it ("keep my voice", "sesim'
+    ' kalsın", "meine Stimme behalten") => an `audio` requirement with'
+    ' {"audio_intent": "voice_kept"}. Never for a louder, clearer or changed voice, for only the'
+    " voice, or for one named clip or moment."
+)
+
+
+def voice_kept_taught(manifest: Any) -> bool:
+    """KRI-1971: teach the fact only on a Talking manifest, where it is judged, while the switch
+    is on. Every other prompt keeps its bytes."""
+    return (
+        settings.voice_kept_ask_enabled
+        and getattr(manifest, "edit_format", None) in CLIP_INTENT_FREE_EDIT_FORMATS
+    )
+
+
+def with_voice_kept_brief(section: str) -> str:
+    """``section`` with the KRI-1971 sentence after the mute one."""
+    assert section.count(_BRIEF_VOICE_KEPT_ANCHOR) == 1, "brief voice-kept anchor moved"
+    return section.replace(
+        _BRIEF_VOICE_KEPT_ANCHOR, _BRIEF_VOICE_KEPT_ANCHOR + VOICE_KEPT_BRIEF_SENTENCE
+    )
+
+
 def brief_prompt_section(
     insert_clips_open: bool = False,
     full_opening_open: bool = False,
     chosen_videos_open: bool = False,
     photo_placement_open: bool = False,
+    voice_kept_open: bool = False,
 ) -> str:
     section = (
         with_insert_clip_brief(_BRIEF_PROMPT_SECTION)
@@ -1636,6 +1684,8 @@ def brief_prompt_section(
     )
     if chosen_videos_open:
         section = with_chosen_videos_brief(section)
+    if voice_kept_open:
+        section = with_voice_kept_brief(section)
     if settings.brief_long_request_enabled:
         section = with_long_request_cap(section)
     if music_ask_taught():
@@ -2031,6 +2081,7 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                     speaker_full_opening_taught(input.capability_manifest),
                     chosen_videos_taught(input.capability_manifest),
                     photo_placement_open=photo_placement_taught(input.capability_manifest),
+                    voice_kept_open=voice_kept_taught(input.capability_manifest),
                 )
                 if input.brief_enabled
                 else ""
@@ -2043,6 +2094,11 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                 if input.capability_manifest.edit_format == "subtitled"
                 else "\n"
                 + _USER_SONG_PROMPT_SECTION
+                + (
+                    "\n" + _USER_SONG_PART_SECTION
+                    if settings.song_range_from_message_enabled
+                    else ""
+                )
                 + (
                     "\n" + _USER_SONG_LIPSYNC_CARD_SECTION
                     if input.capability_manifest.chosen_format == "lipsync"

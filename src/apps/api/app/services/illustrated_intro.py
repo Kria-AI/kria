@@ -17,7 +17,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -123,6 +123,14 @@ class IntroQuote:
     take_id: uuid.UUID | None
 
 
+class SuggestedIdea(Protocol):
+    """A whole prompt that `intro_ideas` kept, in place of the four parts."""
+
+    version: str
+
+    def prompt(self) -> str: ...
+
+
 # ── Who may, and on what ────────────────────────────────────────────────────────
 
 
@@ -177,9 +185,19 @@ def refusal(code: str) -> str | None:
             en="Another picture already plays at the start. Move it or take it out first.",
             tr="Başlangıçta zaten başka bir görsel var. Önce onu taşı ya da çıkar.",
         ),
+        "intro_idea_gone": lambda: say(
+            en="The video changed since this idea was written. Ask for new ideas.",
+            tr="Bu fikir yazıldığından beri video değişti. Yeni fikirler iste.",
+        ),
+        "intro_idea_asks_for_words": lambda: say(
+            en="Kria draws the picture without words and can't sort your words out right now. "
+            "Describe only what you want to see. You can change the title afterwards.",
+            tr="Kria resmi yazısız çizer ve şu anda yazılarını ayıramıyor. Yalnızca görmek "
+            "istediğini anlat. Başlığı sonra değiştirebilirsin.",
+        ),
         "intro_quote_changed": lambda: say(
-            en="The video or the price has changed. Check the price again.",
-            tr="Video ya da fiyat değişti. Fiyatı yeniden kontrol et.",
+            en="The video has changed. Look at the ideas again.",
+            tr="Video değişti. Fikirlere yeniden bak.",
         ),
     }.get(code)
     return told() if told else None
@@ -384,7 +402,7 @@ def quote(
     *,
     placement: Placement,
     start: Shot,
-    look: Look,
+    look: Look | SuggestedIdea,
 ) -> IntroQuote:
     """The two pictures, kept with the post, and what a take between them costs. Asking again with
     nothing changed is the same pair and the same price."""
@@ -485,7 +503,7 @@ def order(
     *,
     placement: Placement,
     start: Shot,
-    look: Look,
+    look: Look | SuggestedIdea,
     version: int,
     attempt: int,
     approved_digest: str,
@@ -518,7 +536,7 @@ def order(
                 "effect_group": {
                     "effect": EFFECT,
                     "frames": FRAMES,
-                    "prompt_version": PROMPT_VERSION,
+                    "prompt_version": getattr(look, "version", PROMPT_VERSION),
                     "input_sha256": [saved.join.start.pixel_hash, saved.join.end.pixel_hash],
                     "parent_revision": parent,
                     "start": asdict(start),

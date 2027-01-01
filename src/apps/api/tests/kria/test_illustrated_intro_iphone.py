@@ -13,20 +13,21 @@ import os
 
 import pytest
 
+from app.agents import _openai_vision as vision
+from app.config import settings
 from tests.kria import effect_group_chain as phone
 from tests.kria.test_effect_groups_iphone import WIRE
 from tests.kria.test_illustrated_intro_postgres import (  # noqa: F401 - fixtures
-    WORDS,
     ask,
     colors,
     footage,
     intro_clip,
     ok,
     patch,
-    request,
     save,
     world,
 )
+from tests.kria.test_intro_ideas_postgres import Looker
 from tests.services.scene_harness import require_test_database
 
 require_test_database()
@@ -36,8 +37,16 @@ pytestmark = pytest.mark.timeout(150)
 INTRO = WIRE.with_name("illustrated_intro.json")
 
 
-def test_the_intro_answers_what_the_app_was_built_on(colors):
-    world = colors
+TAP = "00000000-0000-4000-8000-000000001828"
+
+
+def test_the_intro_answers_what_the_app_was_built_on(colors, monkeypatch):
+    world, looker = colors, Looker()
+    monkeypatch.setattr(
+        vision.OpenAIVisionClient, "invoke_images", lambda *a, **k: looker.invoke_images(*a, **k)
+    )
+    monkeypatch.setattr(settings, "ai_openai_monthly_budget_usd", 100)
+    monkeypatch.setattr(settings, "ai_openai_transition_ideas_budget_usd", 100)
     steps: dict = {}
     names: dict[str, str] = {}
 
@@ -59,23 +68,23 @@ def test_the_intro_answers_what_the_app_was_built_on(colors):
         group = {"id": group["id"], "version": group["version"], "children": kept}
         steps[name] = {"groups": [group], "clip": clip.id, "grade": clip.grade.model_dump()}
 
-    asked = request("insert")
     act("none", "", method="GET")
-    price = act("quoted", "/quote", asked)
-    names[price["approved_digest"]] = "@digest@"
-    approved = {key: price[key] for key in ("version", "attempt", "approved_digest")}
-    made = act("ordered", "/takes", {**asked, **approved})["take_id"]
+    [idea] = act("ideas", "/ideas", {"wish": "", "another": False})["ideas"]
+    names[idea["id"]] = "@idea@"
+    bought = {"tap": TAP, "estimate_usd": idea["estimate_usd"]}
+    order = act("made", f"/ideas/{idea['id']}/make", bought)
+    order.pop("state")
+    made = order["take_id"]
     names[made] = "@take@"
     act("making", f"/takes/{made}", method="GET")
     world.work()
     phone.posters(world)
     act("ready", f"/takes/{made}", method="GET")
-    order = {"take_id": made, "placement": "insert", "locale": "en", "words": WORDS}
     placed = act("placed", "", order)
     names[placed["intro"]["group_id"]] = "@intro@"
-    act("switched", "/locale", {"locale": "tr"})
+    act("switched", "/locale", {"locale": "en"})
     colored("colored_insert", 0.4)
-    act("moved", "", {**order, "placement": "cover", "locale": "tr", "words": {}})
+    act("moved", "", {**order, "placement": "cover", "words": {}})
     colored("colored_cover", 0.6)
     act("removed", "", method="DELETE")
 

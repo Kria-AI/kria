@@ -89,6 +89,7 @@ from app.kria.select_asks import (
     chosen_video_ids,
     names_chosen_videos,
     only_video_ask,
+    skipped_clip_ids,
 )
 from app.kria.speech_cut_ask import SpeechCutAsk, requirement_speech_cut
 from app.kria.speed_ask import asks_clip_speed
@@ -854,6 +855,14 @@ class PlanFacts:
     attached_photo_ids: tuple[str, ...] = ()
     # Set by `build_receipts` when it took them out: "use all" then says so, never a bare "Done".
     photos_ruled_out: bool = False
+    # KRI-1977: which of `unused_media_ids` a skip of the creator's own names ("don't use the video
+    # with the animals", `select_asks.skipped_clip_ids`): `build_receipts` takes them out too.
+    skipped_media_ids: tuple[str, ...] = ()
+    # Set by `build_receipts`: how many it took out in all, when a skip is one of them.
+    asked_out_media_count: int = 0
+    # KRI-1977: the counts above do not cover everything the creator attached (a finished video
+    # whose approved snapshot does not name the photos): "the rest are all in" is not known.
+    media_use_incomplete: bool = False
     # KRI-1517: a finished phone Voiceover render whose accepted record says its narration is the
     # creator's recorded voiceover file (that writer narrates nothing else), and the language the
     # record heard in it (None = not known). False everywhere else: nothing is claimed.
@@ -864,6 +873,10 @@ class PlanFacts:
     # only the second clip" ask (`_check_chosen_videos`). None = not known: nothing is claimed.
     own_video_ids: tuple[str, ...] | None = None
     used_video_ids: tuple[str, ...] | None = None
+    # KRI-1969: the clips a finished several-clip phone Talking render really plays (as a speaker
+    # or over one), and the ones it found no room for. None = the render kept no such record.
+    talking_played_ids: tuple[str, ...] | None = None
+    talking_unplaced_ids: tuple[str, ...] = ()
     # KRI-547: how a phone Talking render framed a sideways speaker clip for a
     # "vertical / keep my face in frame" ask (`variant["speaker_framing"]`): "face_fill",
     # "letterbox" or "centre_fill", and why. None = no framing receipt (no such ask, a
@@ -1079,6 +1092,10 @@ class PlanFacts:
     # KRI-1562: whether the recipe a phone Talking render pinned plays a song (None = not read),
     # and the worker's record of the song the creator asked for (`talking_music.RECEIPT_FIELD`).
     recipe_music: bool | None = None
+    # KRI-1971: whether the talking take plays with its own sound, and whether nothing else is
+    # heard over it: a Talking plan, or the recipe a finished one pinned. None = not known.
+    take_heard: bool | None = None
+    take_heard_alone: bool | None = None
     talking_music: Mapping[str, Any] | None = None
     # KRI-1561: the worker's record of a general sound-effect ask (`phone_sfx_choice_receipt`:
     # what it placed, or the `SfxLimit` it declined for). None = no ask was served.
@@ -1677,20 +1694,26 @@ def _draft_talking_cards(strategy: Mapping[str, Any], manifest: ResolvedCreatorM
     )
 
 
-def media_use_facts(attached: Sequence[str], used: Iterable[str]) -> dict[str, Any]:
+def media_use_facts(
+    attached: Sequence[str], used: Iterable[str], *, skipped: Collection[str] = ()
+) -> dict[str, Any]:
     """KRI-1515: ``attached_media_count`` / ``unused_media_ids`` for "use all these clips".
 
     ``attached`` are the creator's own clips and photos, ``used`` the media ids the plan or the
     finished timeline holds. Nothing is claimed ({}) without attached media, or when not one
     attached id is used: ids written in another form must never read as "left out all 8".
+    ``skipped`` are the ones the creator asked to leave out (KRI-1977): ``skipped_media_ids``
+    names those that really are.
     """
     own = list(dict.fromkeys(str(media_id) for media_id in attached if media_id))
     taken = {str(media_id) for media_id in used if media_id}
     if not own or not taken.intersection(own):
         return {}
+    unused = tuple(media_id for media_id in own if media_id not in taken)
     return {
         "attached_media_count": len(own),
-        "unused_media_ids": tuple(media_id for media_id in own if media_id not in taken),
+        "unused_media_ids": unused,
+        "skipped_media_ids": tuple(media_id for media_id in unused if media_id in skipped),
     }
 
 
@@ -1727,14 +1750,37 @@ def narrated_media_use_facts(
     return media_use_facts(attached, used)
 
 
-def _draft_media_use(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
+def _draft_media_use(
+    strategy: Mapping[str, Any],
+    manifest: ResolvedCreatorManifest,
+    brief: CreativeBrief | None,
+) -> dict:
     """The creator's clips and photos the strategy leaves out (KRI-1515), as the plan says."""
     own = [m.media_id for m in manifest.media if m.kind in ("video", "image")]
     photos = tuple(dict.fromkeys(m.media_id for m in manifest.media if m.kind == "image"))
     selected = {str(x) for x in strategy.get("selected_media_ids") or []}
     if not selected or strategy.get("media_scope") == "all":
         selected = set(own)
-    return {**media_use_facts(own, selected), "attached_photo_ids": photos}
+    use = media_use_facts(own, selected, skipped=skipped_clip_ids(strategy, brief))
+    return {**use, "attached_photo_ids": photos}
+
+
+def _draft_take_sound(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
+    """KRI-1971: a Talking plan plays the take's own sound, unless every video it uses is known to
+    have none (`has_audio`, the upload probe) or a recorded voiceover replaces it. "Nothing else is
+    heard" is only said of a plan with no music and no placed media or effect."""
+    if strategy.get("edit_format") not in _TALKING_FORMATS:
+        return {}
+    selected = {str(x) for x in strategy.get("selected_media_ids") or []}
+    videos = [m for m in manifest.media if m.kind == "video"]
+    used = [m for m in videos if m.media_id in selected] or videos
+    if not used:
+        return {}
+    audio = strategy.get("audio_strategy")
+    heard = audio != "voiceover" and any(m.has_audio is not False for m in used)
+    placed = ("reaction_beats", "insert_clips", "ending_clip")
+    alone = audio == "original_audio" and not any(strategy.get(key) for key in placed)
+    return {"take_heard": heard, "take_heard_alone": True if alone else None}
 
 
 def _draft_video_use(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
@@ -1962,9 +2008,10 @@ def plan_facts_from_strategy(
         extra["fullscreen_sequence"] = _draft_fullscreen_sequence(strategy, manifest)
         extra["talking_cards_at_render"] = _draft_talking_cards(strategy, manifest)
         extra["video_clip_count"] = _video_clip_count(strategy, manifest)
-        extra.update(_draft_media_use(strategy, manifest))
+        extra.update(_draft_media_use(strategy, manifest, brief))
         extra.update(_draft_video_use(strategy, manifest))
         extra["take_duration_s"] = _selected_video_seconds(strategy, manifest)
+        extra.update(_draft_take_sound(strategy, manifest))
         spoken_cap = manifest.capabilities.get("phone_voiceover_spoken_text")
         extra["phone_voiceover_spoken_text"] = bool(spoken_cap and spoken_cap.available)
     from app.config import settings as _settings  # noqa: PLC0415
@@ -3565,6 +3612,7 @@ def plan_facts_from_phone_variant(variant: Mapping[str, Any] | None) -> PlanFact
     footage = _talking_footage_ids(variant)
     if footage is not None:
         changes["talking_footage_ids"] = footage  # KRI-1150
+    changes.update(_talking_clip_use_facts(variant))
     if changes.get("edit_format") == "subtitled":
         changes["phone_talking"] = True  # KRI-705
         # KRI-841: a finished Talking render says whether it really ended on the video.
@@ -3659,6 +3707,28 @@ def _talking_footage_ids(variant: Mapping[str, Any]) -> tuple[str, ...] | None:
                 )
             )
     return None
+
+
+def _talking_clip_use_facts(variant: Mapping[str, Any]) -> dict[str, Any]:
+    """KRI-1969: which clips a finished several-clip phone Talking render plays, and which it left
+    out for want of room, off its `phone_talking_multi_clip` receipt; {} without one. An ending or
+    a paused-for clip is in neither list, so it is never proven here."""
+    receipt = variant.get("phone_talking_multi_clip")
+    if not isinstance(receipt, Mapping) or not isinstance(receipt.get("speaker_media_ids"), list):
+        return {}
+
+    def ids(key: str) -> list[str]:
+        return [
+            str(row["media_id"])
+            for row in receipt.get(key) or []
+            if isinstance(row, Mapping) and row.get("media_id")
+        ]
+
+    speakers = [str(media_id) for media_id in receipt["speaker_media_ids"]]
+    return {
+        "talking_played_ids": tuple(dict.fromkeys([*speakers, *ids("cutaways")])),
+        "talking_unplaced_ids": tuple(dict.fromkeys(ids("unplaced"))),
+    }
 
 
 # KRI-541: the speech-spined archetypes a phone render records, as the brief's edit format.
@@ -7526,6 +7596,10 @@ NO_SOUND_EFFECTS_INTENT = "no_sound_effects"
 SOUND_EFFECTS_INTENT = "sound_effects"
 
 
+# KRI-1971: "Keep my voice" (taught on a Talking edit, `main_creator.voice_kept_taught`).
+VOICE_KEPT_INTENT = "voice_kept"
+
+
 def _typed_audio_intent(req: BriefRequirement) -> str | None:
     value = req.facts.get("audio_intent") if isinstance(req.facts, Mapping) else None
     return value if isinstance(value, str) else None
@@ -7798,6 +7872,58 @@ def _check_voice_only(req: BriefRequirement, facts: PlanFacts) -> RequirementRec
     """
     receipt = _check_no_music(req, facts)
     return receipt.model_copy(update={"verification": "checked", "stage": "checked"})
+
+
+def _voice_kept_on() -> bool:
+    from app.config import settings  # noqa: PLC0415
+
+    return settings.voice_kept_ask_enabled
+
+
+def asks_voice_kept(req: BriefRequirement) -> bool:
+    """KRI-1971: "Keep my voice" as the brief writer typed it (``audio_intent: voice_kept``, taught
+    on a Talking edit). Only the fact counts, never the words (KRI-667)."""
+    return (
+        _voice_kept_on()
+        and req.kind == "audio"
+        and req.scope == "global"
+        and _typed_audio_intent(req) == VOICE_KEPT_INTENT
+    )
+
+
+def _keeps_take_sound(req: BriefRequirement) -> bool:
+    """KRI-1971: a whole-video ask a Talking edit answers by its own take's sound."""
+    return asks_voice_kept(req) or (
+        _voice_kept_on()
+        and req.kind == "audio"
+        and req.scope == "global"
+        and _typed_audio_intent(req) == "source_unchanged"
+        and not _keeps_named_line_sound(req)
+    )
+
+
+def _check_take_sound(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt | None:
+    """KRI-1971: "Keep my voice" / "keep the original sound" on a Talking edit, by whether the take
+    really plays with its sound (`take_heard`). A song or an effect leaves the voice kept, but not
+    the original sound alone. None when that is not known: nothing is claimed, and never "can't".
+    """
+    if facts.take_heard is None:
+        return None
+    reason = None
+    if not facts.take_heard:
+        reason = _own_sound_off()
+    elif not asks_voice_kept(req):
+        if facts.take_heard_alone is None or facts.engine_noise_reduction is not None:
+            return None
+        if not facts.take_heard_alone:
+            reason = _other_sound_over()
+    return _receipt(
+        req,
+        "partial" if reason else "met",
+        reason,
+        verification="checked",
+        stage="checked",
+    )
 
 
 def _has_duration_target(req: BriefRequirement) -> bool:
@@ -13447,6 +13573,23 @@ def _wants_opening_cut(req: BriefRequirement) -> bool:
     return wants_take_window(req)
 
 
+def talking_line_effect(req: BriefRequirement, facts: PlanFacts) -> bool:
+    """KRI-1970: a phone Talking ask for something on the spoken lines that start with a quote
+    ("zoom in on each line that starts with “…”"). No Talking step does it, and it is never a
+    start line, so it is said plainly and the rest of the video is made."""
+    from app.kria.opening_cut_ask import (  # noqa: PLC0415
+        OPENING_CUT_KINDS,
+        names_spoken_lines,
+    )
+
+    return (
+        facts.phone_talking
+        and req.kind in OPENING_CUT_KINDS
+        and not _wants_opening_cut(req)
+        and names_spoken_lines(req.description)
+    )
+
+
 def _take_window_lines(req: BriefRequirement) -> tuple[str | None, str | None]:
     from app.kria.opening_cut_ask import (  # noqa: PLC0415
         requirement_end_quote,
@@ -17114,6 +17257,20 @@ def _check_light_change(req: BriefRequirement) -> RequirementReceipt:
     return _receipt(req, "not_possible", _LIGHT_UNAVAILABLE)
 
 
+def _own_sound_off() -> str:
+    return say(
+        en="The clips' own sound is off in this video",
+        tr="Bu videoda kliplerin kendi sesi kapalı",
+    )
+
+
+def _other_sound_over() -> str:
+    return say(
+        en="The clips' own sound plays, but other sound plays over it",
+        tr="Kliplerin kendi sesi çalıyor ama üstüne başka bir ses de çalıyor",
+    )
+
+
 def _check_source_sound(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
     if facts.source_audio_kept is None or not facts.rendered_montage:
         return _receipt(req, "partial", _CANT_CHECK_MIX)
@@ -17121,19 +17278,13 @@ def _check_source_sound(req: BriefRequirement, facts: PlanFacts) -> RequirementR
         return _receipt(
             req,
             "partial",
-            say(
-                en="The clips' own sound is off in this video",
-                tr="Bu videoda kliplerin kendi sesi kapalı",
-            ),
+            _own_sound_off(),
         )
     if facts.song_bed or facts.audio_strategy == "voiceover":
         return _receipt(
             req,
             "partial",
-            say(
-                en="The clips' own sound plays, but other sound plays over it",
-                tr="Kliplerin kendi sesi çalıyor ama üstüne başka bir ses de çalıyor",
-            ),
+            _other_sound_over(),
         )
     return _receipt(
         req,
@@ -18141,15 +18292,34 @@ def _check_all_clips_used(req: BriefRequirement, facts: PlanFacts) -> Requiremen
         return None
     missing = len(facts.unused_media_ids)
     if not missing:
-        reason = (
-            say(
+        reason = None
+        if facts.asked_out_media_count and facts.media_use_incomplete:
+            reason = say(
+                en="Clips left out as you asked: {count}.",
+                tr="İstediğin gibi dışarıda kalan klip: {count}.",
+                count=facts.asked_out_media_count,
+            )
+        elif facts.asked_out_media_count:
+            # KRI-1977: with a clip skipped, "Done" alone would say every clip is in.
+            reason = say(
+                en="I left out {count} of your {total} clips, as you asked. The rest are all in.",
+                tr=(
+                    "İstediğin gibi {total} klibinden {count} tanesi dışarıda. "
+                    "Kalanların hepsi var."
+                ),
+                count=facts.asked_out_media_count,
+                total=facts.attached_media_count + facts.asked_out_media_count,
+            )
+        elif facts.photos_ruled_out:
+            reason = say(
                 en="All your videos are in. Your photos are left out, as you asked.",
                 tr="Bütün videoların var. Fotoğrafların istediğin gibi dışarıda.",
             )
-            if facts.photos_ruled_out
-            else None
-        )
         return _receipt(req, "met", reason, verification="checked", stage="checked")
+    return _clips_left_out(req, missing, facts.attached_media_count)
+
+
+def _clips_left_out(req: BriefRequirement, missing: int, total: int) -> RequirementReceipt:
     return _receipt(
         req,
         "partial",
@@ -18157,7 +18327,7 @@ def _check_all_clips_used(req: BriefRequirement, facts: PlanFacts) -> Requiremen
             en="Left out {missing} of your {total} clips",
             tr="{total} klibinden {missing} tanesi dışarıda kaldı",
             missing=missing,
-            total=facts.attached_media_count,
+            total=total,
         ),
         verification="checked",
         stage="checked",
@@ -18886,6 +19056,12 @@ def is_judged(req: BriefRequirement | None, receipt: RequirementReceipt) -> bool
     )
 
 
+def _single_take_pointer_on() -> bool:
+    from app.config import settings  # noqa: PLC0415
+
+    return settings.single_take_pointer_ask_enabled
+
+
 def untyped_select(req: BriefRequirement) -> bool:
     """KRI-1488: a whole-video `select` row that carries no typed fact, no literal, no moment and
     quotes no words: what it selects is in its words alone, which the server does not read
@@ -18919,9 +19095,10 @@ def _check_single_take_pointer(
     count = (
         facts.video_clip_count if facts.video_clip_count is not None else facts.attached_video_count
     )
-    single = count == 1
-    if not single:
-        return None
+    return _uses_your_take(req) if count == 1 else None
+
+
+def _uses_your_take(req: BriefRequirement) -> RequirementReceipt:
     return _receipt(
         req,
         "met",
@@ -18929,6 +19106,39 @@ def _check_single_take_pointer(
         verification="checked",
         stage="checked",
     )
+
+
+def _talking_every_clip(
+    req: BriefRequirement, receipt: RequirementReceipt, facts: PlanFacts
+) -> RequirementReceipt:
+    """KRI-1969: "use all my clips" / "with this one clip" (`is_select_all_requirement`) on a phone
+    Talking edit. Playing every clip is how the format is made (KRI-719), so this is never "A
+    Talking video can't".
+
+    The one video attached, in the edit, is met on the draft and on the finished video alike. A
+    finished video of several is judged by the clips it plays: a clip never sent to the phone or
+    left without room is said, all of them playing is met. Anything the facts do not show (photos
+    beside the video, no record of what was attached or plays) stays unjudged.
+    """
+    own = facts.own_video_ids
+    used = set(facts.used_video_ids or ())
+    if own and len(own) == 1 and not facts.attached_photo_ids:
+        if own[0] in used and facts.video_clip_count in (None, 1):
+            return _uses_your_take(req)
+        return receipt
+    if not facts.rendered_variant:
+        # KRI-1405: the draft plays every clip, each as a speaker or a cutaway.
+        if facts.video_clip_count and _talking_uses_every_clip(facts.video_clip_count):
+            return _receipt(req, "met", None)
+        return receipt
+    if not own:
+        return receipt
+    missing = [m for m in own if m not in used or m in facts.talking_unplaced_ids]
+    if missing:
+        return _clips_left_out(req, len(missing), len(own))
+    if not facts.attached_photo_ids and set(own) <= set(facts.talking_played_ids or ()):
+        return _receipt(req, "met", None, verification="checked", stage="checked")
+    return receipt
 
 
 def _pick_not_told_apart(req: BriefRequirement, facts: PlanFacts) -> bool:
@@ -18985,6 +19195,12 @@ def _talking_honest_receipt(
         return _receipt(req, "partial", _take_window_plan(req, facts.take_window))
     if is_judged(req, receipt):
         return receipt
+    if _keeps_take_sound(req):
+        return _check_take_sound(req, facts) or receipt
+    if talking_line_effect(req, facts):
+        return _receipt(req, "not_possible", _TALKING_NO_SUCH_EDIT)
+    if is_select_all_requirement(req) and _single_take_pointer_on():
+        return _talking_every_clip(req, receipt, facts)
     if is_select_all_requirement(req) and facts.video_clip_count:
         # KRI-1405: "use all five clips" on a Talking edit that plays every clip (each a
         # speaker or a cutaway, KRI-719) is how it is made, never "A Talking video can't".
@@ -19133,19 +19349,23 @@ def build_receipts(
     if any(_keeps_text_off_object(req) for req in requirements):
         # KRI-1475: another requirement keeps text off an object (`_closing_arrow_reason`).
         facts = dataclasses.replace(facts, text_kept_off_object=True)
-    ruled_out = set(facts.attached_photo_ids).intersection(facts.unused_media_ids or ())
-    if (
-        ruled_out
-        and facts.attached_media_count
-        and any(req.live and only_video_ask(req) for req in requirements)
-    ):
-        # KRI-1936: "use all these clips" and "no photos": the photos she ruled out are not left
-        # out of the clips she wants. A video the plan leaves out still counts.
+    unused = set(facts.unused_media_ids or ())
+    ruled_out = (
+        unused.intersection(facts.attached_photo_ids)
+        if any(req.live and only_video_ask(req) for req in requirements)
+        else set()
+    )
+    asked_out = ruled_out | unused.intersection(facts.skipped_media_ids)
+    if asked_out and facts.attached_media_count:
+        # KRI-1936: "use all these clips" and "no photos": the photos the creator ruled out are not
+        # left out of the clips they want. KRI-1977: nor is a clip they asked to leave out. Any
+        # other clip the plan leaves out still counts.
         facts = dataclasses.replace(
             facts,
-            attached_media_count=facts.attached_media_count - len(ruled_out),
-            unused_media_ids=tuple(m for m in facts.unused_media_ids or () if m not in ruled_out),
-            photos_ruled_out=True,
+            attached_media_count=facts.attached_media_count - len(asked_out),
+            unused_media_ids=tuple(m for m in facts.unused_media_ids or () if m not in asked_out),
+            photos_ruled_out=bool(ruled_out),
+            asked_out_media_count=len(asked_out) if asked_out > ruled_out else 0,
         )
     restated = frozenset(
         req.id

@@ -270,6 +270,195 @@ final class ChatBlankViewportUITests: XCTestCase {
         attach(app, "saved transcript read late")
     }
 
+    // MARK: - The safety net (docs/reviews/kri-1846-chat-safety-net.md)
+
+    /// The rows of an open chat go missing while a message is being written (`ChatRowLossFixture` takes them away; the
+    /// cause of the real white chat is not known). They come back by themselves, the words, the keyboard and the focus
+    /// stay, nothing is sent, and the question can still be answered.
+    func testAChatThatLosesItsRowsShowsThemAgainAndKeepsWhatIsBeingWritten() {
+        for loss in ["gone", "counted"] {
+            let app = launch(history: "ask", extra: ["KRIA_CHAT_CHOICE_QUESTION": "1", "KRIA_CHAT_LOSE_ROWS": loss])
+            defer { app.terminate() }
+            guard let field = waitForChat(app) else { return }
+            XCTAssertTrue(bowling(app).waitForExistence(timeout: 10), "precondition: the question is open\n\(app.debugDescription)")
+            field.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the software keyboard comes up")
+            field.typeText("Keep the market")
+            Thread.sleep(forTimeInterval: 1)
+            let before = counters(app)
+
+            loseRows()
+            XCTAssertTrue(wait(app, for: "chat.rowsLost", 1), "precondition (\(loss)): the rows are gone")
+            attach(app, "rows lost, \(loss)")
+            // SwiftUI still counts a row: the chat has to be touched before UIKit is asked.
+            if loss == "counted" { dragUpInTheRoom(app) }
+            XCTAssertTrue(wait(app, for: "chat.listRebuilt", 1), "\(loss): the list is built again")
+            Thread.sleep(forTimeInterval: 1.5)
+            attach(app, "built again, \(loss)")
+
+            XCTAssertEqual(field.value as? String, "Keep the market", "\(loss): the words are still there")
+            if loss == "gone" {
+                XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard is still up")
+                field.typeText(" first")
+                XCTAssertEqual(field.value as? String, "Keep the market first", "and still types into the composer")
+            }
+            guard let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+            XCTAssertGreaterThan(Self.inkFraction(in: app.screenshot().image, region: region), 0.004, "\(loss): rows are drawn")
+            XCTAssertEqual(writes(counters(app)), writes(before), "\(loss): nothing was sent")
+            XCTAssertEqual(delta(app, before, "chat.listRebuilt"), 1, "\(loss): once")
+            XCTAssertEqual(delta(app, before, "chat.scrollViewMade"), 1, "\(loss): with a new scroll view")
+            let send = app.buttons["chat-send-message"]
+            app.otherElements["Conversation history"].swipeDown()
+            XCTAssertTrue(send.exists)
+            answerBowling(app)
+        }
+    }
+
+    /// FM36: the list the safety net builds is the chat's list from then on. The jump to a question it has not drawn yet,
+    /// reading back, "Latest", a send and its reply work in it as in the old one.
+    func testTheListTheSafetyNetBuildsWorksInALongChat() {
+        let app = launch(history: "100", extra: ["KRIA_CHAT_MIXED_EARLY_ASK": "1", "KRIA_CHAT_CHOICE_QUESTION": "1", "KRIA_CHAT_LOSE_ROWS": "gone"])
+        defer { app.terminate() }
+        guard let field = waitForChat(app) else { return }
+        loseRows()
+        XCTAssertTrue(wait(app, for: "chat.listRebuilt", 1), "the list is built again")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(app.buttons["chat-jump-to-latest"].exists, "the chat rests at its end")
+        let before = counters(app)
+        let viewQuestion = app.buttons["chat-answering-question"]
+        XCTAssertTrue(viewQuestion.waitForExistence(timeout: 10), "the open question is offered above the composer")
+        viewQuestion.tap()
+        let question = app.staticTexts["Which title should open the video?"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 5), "the question's row is drawn")
+        Thread.sleep(forTimeInterval: 2)
+        guard let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        XCTAssertTrue(region.insetBy(dx: 0, dy: -8).intersects(question.frame), "the question \(question.frame) rests in the chat \(region)")
+        let latest = app.buttons["chat-jump-to-latest"]
+        XCTAssertTrue(latest.waitForExistence(timeout: 5)); latest.tap()
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 5), "back at the end")
+        var watch = DrawnWatch()
+        sendWithKeyboardUp("Make it shorter and end on the sunset", field: field, app: app, watch: &watch)
+        finish(app, watch: watch, before: before)
+        XCTAssertEqual(delta(app, before, "chat.listRebuilt"), 0, "built once, never again")
+    }
+
+    /// FM48: someone reads further up and the first thing on screen is the "Thought for 3s" under their own message, which is
+    /// above the screen. After the list is built again it is where it was.
+    func testAReaderAtTheThoughtsUnderAMessageStaysThere() {
+        let app = launch(history: "100", extra: ["KRIA_CHAT_MIXED_THOUGHTS": "1", "KRIA_CHAT_LOSE_ROWS": "gone"])
+        defer { app.terminate() }
+        guard waitForChat(app) != nil, let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        let chat = app.otherElements["Conversation history"]
+        chat.swipeDown(); chat.swipeDown()
+        Thread.sleep(forTimeInterval: 1)
+        let thoughts = app.buttons.matching(identifier: "thought-summary-toggle")
+        /// Those on screen, from the top.
+        func onScreen() -> [CGFloat] {
+            thoughts.allElementsBoundByIndex.map(\.frame.minY).filter { region.minY - 10...region.maxY ~= $0 }.sorted()
+        }
+        // The message above them ends 20 pt higher: under the header.
+        let target = region.minY + 2
+        // A scroll view takes the first points of a pull for itself. How many is seen in the pull before.
+        var slop: CGFloat = 10
+        for _ in 0..<6 {
+            guard let first = onScreen().first else { chat.swipeDown(velocity: .slow); Thread.sleep(forTimeInterval: 1); continue }
+            let up = first - target
+            if abs(up) <= 6 { break }
+            // Too short a pull is a tap: first away from there, then back.
+            let by = up < 60 ? -120 : min(up, region.height - 100)
+            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: region.minX + 30, dy: by > 0 ? region.maxY - 30 : region.minY + 30))
+            // Left of the "Latest" pill, slowly, and held at the end, so the chat does not go on by itself.
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -by - (by > 0 ? slop : -slop))),
+                       withVelocity: 150, thenHoldForDuration: 0.3)
+            Thread.sleep(forTimeInterval: 0.7)
+            if by > 0, let now = onScreen().first, abs(first - by - now) < 30 { slop += now - (first - by) }
+        }
+        guard let before = onScreen().first else { return XCTFail("precondition: thoughts on screen\n\(app.debugDescription)") }
+        XCTAssertEqual(before, target, accuracy: 9, "precondition: they are the first thing on screen")
+        XCTAssertTrue(app.buttons["chat-jump-to-latest"].exists, "precondition: further up")
+        attach(app, "reading")
+        loseRows()
+        XCTAssertTrue(wait(app, for: "chat.listRebuilt", 1), "the list is built again")
+        Thread.sleep(forTimeInterval: 2.5)
+        attach(app, "built again")
+        XCTAssertEqual(onScreen().first ?? 0, before, accuracy: 3, "the same thoughts at the same height")
+    }
+
+    /// FM50: a chat about a year recap hides its live stage card, and that card is the only row a new one has. An empty chat
+    /// is not a white one: nothing is reported or built again, and the one new list a chat gets is still there for the
+    /// moment its rows do go missing.
+    func testANewRecapChatIsEmptyNotWhite() {
+        // No seeded messages: every new chat starts with the server's own first two events.
+        let app = launch(history: "", extra: ["KRIA_CHAT_FORMAT_PROMPT": "1", "KRIA_RECAP_CHAT_REPLAY": "1", "KRIA_CHAT_LOSE_ROWS": "gone"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 20), "a painted chat comes first\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 2)
+        let before = counters(app)
+        app.buttons["Open projects"].tap()
+        let recap = app.buttons["year-recap-open"]
+        XCTAssertTrue(recap.waitForExistence(timeout: 10)); recap.tap()
+        let ask = app.buttons["recap-chat"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 10)); ask.tap()
+        XCTAssertTrue(app.buttons["Remove recap from chat"].waitForExistence(timeout: 20), "the recap's chat opens\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 4)
+        attach(app, "new recap chat")
+        guard let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        XCTAssertLessThan(Self.inkFraction(in: app.screenshot().image, region: region), 0.0005, "precondition: the new chat shows nothing")
+        XCTAssertEqual(delta(app, before, "chat.blankViewport"), 0, "an empty chat counted as a blank one")
+        XCTAssertEqual(delta(app, before, "chat.listRebuilt"), 0, "an empty chat was built again")
+
+        send("Make a recap with the video between two photos.", field: app.textFields["Message Kria"], app: app)
+        XCTAssertTrue(app.buttons["review-recap"].waitForExistence(timeout: 20), "the reply lands\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 1)
+        // A list that was built again already would lose nothing below.
+        XCTAssertEqual(delta(app, before, "chat.listRebuilt"), 0, "precondition: still the first list")
+        loseRows()
+        XCTAssertTrue(wait(app, for: "chat.rowsLost", 1), "precondition: the rows are gone")
+        XCTAssertTrue(wait(app, for: "chat.listRebuilt", 1), "the list is built again")
+        Thread.sleep(forTimeInterval: 1.5)
+        attach(app, "built again")
+        guard let room = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        XCTAssertGreaterThan(Self.inkFraction(in: app.screenshot().image, region: room), 0.004, "its rows are drawn")
+
+        // Without the recap the stage card is back and counts again.
+        let blanks = counters(app)
+        app.buttons["Remove recap from chat"].tap()
+        XCTAssertTrue(app.buttons["format-montage"].waitForExistence(timeout: 10), "the stage card is drawn\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(delta(app, blanks, "chat.blankViewport"), 0, "nothing blank about it")
+        XCTAssertEqual(delta(app, before, "chat.listRebuilt"), 1, "built again once")
+    }
+
+    /// Requests that change something on the server.
+    private func writes(_ counters: [String: Int]) -> [String: Int] {
+        counters.filter { $0.key.hasPrefix("net ") && !$0.key.hasPrefix("net GET ") }
+    }
+
+    private func loseRows() {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName("com.kria.app.test.lose-chat-rows" as CFString), nil, nil, true)
+    }
+
+    /// A swipe that begins and ends in the part of the chat a creator can see. `swipeUp` begins near the middle of the
+    /// screen: with the keyboard up that is where "View question" and the composer are, and on an iPhone 14 the chat was
+    /// never touched.
+    private func dragUpInTheRoom(_ app: XCUIApplication) {
+        guard let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        func point(_ part: CGFloat) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: region.midX, dy: region.minY + region.height * part))
+        }
+        point(0.8).press(forDuration: 0.02, thenDragTo: point(0.3))
+    }
+
+    private func wait(_ app: XCUIApplication, for counter: String, _ value: Int) -> Bool {
+        let end = Date().addingTimeInterval(20)
+        while Date() < end {
+            if (counters(app)[counter] ?? 0) >= value { return true }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        return false
+    }
+
     // MARK: - Steps
 
     /// A chat with an open question whose last clip was attached here, so the app keeps that thread (KRI-1846).
@@ -310,14 +499,14 @@ final class ChatBlankViewportUITests: XCTestCase {
         let upload = app.buttons["attach-upload"]
         XCTAssertTrue(upload.waitForExistence(timeout: 5)); upload.tap()
         XCTAssertTrue(app.waitForLibraryGallery())
-        let tile = app.buttons["gallery-tile-0"]
+        let tile = app.pickerVideos.firstMatch
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         let end = Date().addingTimeInterval(40)
         while !tile.exists, Date() < end {
             if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
             Thread.sleep(forTimeInterval: 0.2)
         }
-        XCTAssertTrue(tile.exists, app.debugDescription); tile.tap()
+        XCTAssertTrue(tile.exists, app.debugDescription); app.tapPickerImage(tile)
         app.buttons["photos-picker-done"].tap()
         XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 15), "back in the chat")
     }

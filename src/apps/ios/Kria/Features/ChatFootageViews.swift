@@ -65,12 +65,31 @@ struct FormatReselectStage: View {
     let isBusy: Bool
     /// Why this type can't hold the clips already added (nil when it can). Such a row can't be chosen and says why.
     var unavailableReason: (CreationFormat) -> String? = { _ in nil }
+    var openRecaps: (() -> Void)?
     let select: (CreationFormat) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Choose your video type").kriaType(.heading).foregroundStyle(KriaColor.ink).accessibilityAddTraits(.isHeader)
             Text("Clips you already added stay. A type that can’t hold them says why.").kriaType(.body).foregroundStyle(KriaColor.mutedInk)
+            if let openRecaps {
+                Button(action: openRecaps) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "calendar").font(.system(size: 17))
+                            .frame(width: 40, height: 40).background(KriaColor.paper, in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Year recap").kriaType(.button)
+                            Text("Start a separate recap from Photos.").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(KriaColor.ink).multilineTextAlignment(.leading)
+                    .padding(12).frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+                    .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                }
+                .buttonStyle(.plain).disabled(isBusy)
+                .accessibilityIdentifier("reselect-format-year-recap")
+            }
             ForEach(formats) { format in
                 let isSelected = format == selected
                 let blocked = isSelected ? nil : unavailableReason(format)

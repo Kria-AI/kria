@@ -24,6 +24,8 @@ struct SavedUploadsView: View {
     /// standalone navigation chrome and uses the same sticky Butter Add N clips primary.
     var embeddedInPicker = false
     var onEmbeddedFinished: (() -> Void)? = nil
+    /// Uploads are being attached or repaired: the host keeps its own ways out closed until that ends.
+    var onEmbeddedBusy: ((Bool) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var selectionBudget: Int?
     @State private var localIDs: Set<UUID> = []
@@ -64,6 +66,7 @@ struct SavedUploadsView: View {
     private var busy: Bool { committing || restoring }
     private var filterKind: String? {
         if role.isAudio { return "audio" }
+        if !embeddedInPicker, role == .clip, montagePhotoCapacity == nil { return "video" }
         return kind == "all" ? nil : kind
     }
     private var totalCapacity: Int { capacity + (montagePhotoCapacity ?? 0) }
@@ -97,7 +100,7 @@ struct SavedUploadsView: View {
                 if embeddedInPicker { savedPrimary }
             }
             .background(KriaColor.paper)
-            .navigationTitle(embeddedInPicker ? "" : "Saved uploads")
+            .navigationTitle(embeddedInPicker ? "" : String(localized: "Saved uploads"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(embeddedInPicker ? .hidden : .automatic, for: .navigationBar)
             .modifier(SavedUploadsSearch(enabled: !embeddedInPicker, query: $query))
@@ -138,15 +141,16 @@ struct SavedUploadsView: View {
                 Task { await finishRelink(asset, file: file) }
             }
             .interactiveDismissDisabled(busy)
+            .onChange(of: busy) { _, isBusy in onEmbeddedBusy?(isBusy) }
         }
     }
 
     private var savedFilterPills: some View {
         HStack(spacing: 8) {
-            filterPill("All", tag: "all")
-            filterPill("Photos", tag: "image")
-            filterPill("Videos", tag: "video")
-            filterPill("Audio", tag: "audio")
+            filterPill(String(localized: "All"), tag: "all")
+            filterPill(String(localized: "Photos"), tag: "image")
+            filterPill(String(localized: "Videos"), tag: "video")
+            filterPill(String(localized: "Audio"), tag: "audio")
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16).padding(.bottom, 4)

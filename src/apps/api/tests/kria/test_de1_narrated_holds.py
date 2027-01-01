@@ -601,6 +601,7 @@ def test_the_brief_prompts_teach_the_no_title_fact() -> None:
 
     for section in (_BRIEF_PROMPT_SECTION, _NARROW_BRIEF_SECTION):
         assert '{"title": "off"}' in section
+        assert '{"restore_earlier_title": true}' in section
 
 
 def test_the_recorded_kein_titel_answer_parses_into_a_met_no_title_ask() -> None:

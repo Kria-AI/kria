@@ -359,19 +359,11 @@ import KriaMediaEngine
         let ci = CIImage(cgImage: image, options: [.colorSpace: NSNull()])
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         context.render(ci, toBitmap: &bytes, rowBytes: width * 4, bounds: CGRect(x: 0, y: 0, width: width, height: height), format: .RGBA8, colorSpace: nil)
-        var left = width, right = -1, top = height, bottom = -1
-        for row in 0..<height {
-            for column in 0..<width {
-                let offset = (row * width + column) * 4
-                if bytes[offset] > 200, bytes[offset + 1] > 200, bytes[offset + 2] > 200 {
-                    left = min(left, column); right = max(right, column); top = min(top, row); bottom = max(bottom, row)
-                }
-            }
-        }
-        XCTAssertGreaterThan(right, left, "\(label) drew caption ink")
+        let ink = InkBounds(rgba: bytes, width: width, height: height) { $0 > 200 && $1 > 200 && $2 > 200 }
+        XCTAssertGreaterThan(ink.right, ink.left, "\(label) drew caption ink")
         let half = CIImage(cgImage: image).transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
         try context.writeJPEGRepresentation(of: half, to: jpeg, colorSpace: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)))
         return Frame(cueIndex: cueIndex, label: label, text: text,
-                     ink: Ink(left: Double(left), right: Double(right + 1), top: Double(top), bottom: Double(bottom + 1)))
+                     ink: Ink(left: Double(ink.left), right: Double(ink.right + 1), top: Double(ink.top), bottom: Double(ink.bottom + 1)))
     }
 }

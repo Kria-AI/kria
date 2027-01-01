@@ -2135,6 +2135,16 @@
             "title": "Protected Region Marks",
             "type": "boolean"
           },
+          "recap_chat": {
+            "default": false,
+            "title": "Recap Chat",
+            "type": "boolean"
+          },
+          "recap_editor": {
+            "default": false,
+            "title": "Recap Editor",
+            "type": "boolean"
+          },
           "request_outcome_context": {
             "default": false,
             "title": "Request Outcome Context",
@@ -2264,6 +2274,16 @@
           "text_bend": {
             "default": false,
             "title": "Text Bend",
+            "type": "boolean"
+          },
+          "visual_ideas": {
+            "default": false,
+            "title": "Visual Ideas",
+            "type": "boolean"
+          },
+          "visual_previews": {
+            "default": false,
+            "title": "Visual Previews",
             "type": "boolean"
           },
           "visuals_enabled": {
@@ -11068,6 +11088,331 @@
         "title": "QuestionnaireBody",
         "type": "object"
       },
+      "RecapClip": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "image",
+              "video",
+              "blank"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "length": {
+            "exclusiveMinimum": true,
+            "maximum": 86400,
+            "minimum": 0,
+            "title": "Length",
+            "type": "number"
+          },
+          "look": {
+            "default": null,
+            "enum": [
+              "none",
+              "stadium_diffusion",
+              "olive_film",
+              "smoky_split_tone",
+              "golden_hour",
+              "faded_analog"
+            ],
+            "nullable": true,
+            "title": "Look",
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 86400,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "number"
+          },
+          "overlap": {
+            "default": null,
+            "maximum": 1,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Overlap",
+            "type": "number"
+          },
+          "rate": {
+            "default": 1,
+            "exclusiveMinimum": true,
+            "maximum": 100,
+            "minimum": 0,
+            "title": "Rate",
+            "type": "number"
+          },
+          "source": {
+            "default": null,
+            "exclusiveMinimum": true,
+            "maximum": 86400,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Source",
+            "type": "number"
+          },
+          "start": {
+            "maximum": 86400,
+            "minimum": 0,
+            "title": "Start",
+            "type": "number"
+          },
+          "transition": {
+            "default": null,
+            "enum": [
+              "cut",
+              "crossfade",
+              "dip_to_black",
+              "flash"
+            ],
+            "nullable": true,
+            "title": "Transition",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "length",
+          "offset",
+          "kind"
+        ],
+        "title": "RecapClip",
+        "type": "object"
+      },
+      "RecapContext": {
+        "additionalProperties": false,
+        "description": "An opaque, device-local document reference. No Photos identifiers.",
+        "properties": {
+          "draft": {
+            "default": null,
+            "format": "uuid",
+            "nullable": true,
+            "title": "Draft",
+            "type": "string"
+          },
+          "revision": {
+            "default": null,
+            "exclusiveMinimum": true,
+            "maximum": 253402300799999,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "timeline": {
+            "$ref": "#/components/schemas/RecapTimeline",
+            "default": null,
+            "nullable": true
+          },
+          "year": {
+            "maximum": 9999,
+            "minimum": 1900,
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year"
+        ],
+        "title": "RecapContext",
+        "type": "object"
+      },
+      "RecapEventMatch": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "stadium",
+              "football",
+              "baseball",
+              "Live music",
+              "road race",
+              "Street festival",
+              "Market",
+              "Concert"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "link": {
+            "default": null,
+            "nullable": true,
+            "title": "Link",
+            "type": "string"
+          },
+          "place": {
+            "maxLength": 150,
+            "minLength": 3,
+            "title": "Place",
+            "type": "string"
+          },
+          "site": {
+            "default": null,
+            "nullable": true,
+            "title": "Site",
+            "type": "string"
+          },
+          "time": {
+            "default": null,
+            "nullable": true,
+            "title": "Time",
+            "type": "string"
+          },
+          "title": {
+            "default": null,
+            "nullable": true,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "day",
+          "kind"
+        ],
+        "title": "RecapEventMatch",
+        "type": "object"
+      },
+      "RecapEventQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "stadium",
+              "football",
+              "baseball",
+              "Live music",
+              "road race",
+              "Street festival",
+              "Market",
+              "Concert"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "place": {
+            "maxLength": 150,
+            "minLength": 3,
+            "title": "Place",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "day",
+          "kind"
+        ],
+        "title": "RecapEventQuery",
+        "type": "object"
+      },
+      "RecapTimeline": {
+        "additionalProperties": false,
+        "properties": {
+          "clips": {
+            "items": {
+              "$ref": "#/components/schemas/RecapClip"
+            },
+            "maxItems": 300,
+            "minItems": 1,
+            "title": "Clips",
+            "type": "array"
+          },
+          "titles": {
+            "items": {
+              "$ref": "#/components/schemas/RecapTitle"
+            },
+            "maxItems": 200,
+            "title": "Titles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "clips",
+          "titles"
+        ],
+        "title": "RecapTimeline",
+        "type": "object"
+      },
+      "RecapTitle": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "default": null,
+            "nullable": true,
+            "pattern": "^#[0-9a-fA-F]{6,8}$",
+            "title": "Color",
+            "type": "string"
+          },
+          "end": {
+            "exclusiveMinimum": true,
+            "maximum": 86400,
+            "minimum": 0,
+            "title": "End",
+            "type": "number"
+          },
+          "font": {
+            "default": null,
+            "maxLength": 100,
+            "nullable": true,
+            "title": "Font",
+            "type": "string"
+          },
+          "size": {
+            "default": null,
+            "exclusiveMinimum": true,
+            "maximum": 2000,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Size",
+            "type": "number"
+          },
+          "start": {
+            "maximum": 86400,
+            "minimum": 0,
+            "title": "Start",
+            "type": "number"
+          },
+          "text": {
+            "maxLength": 2000,
+            "title": "Text",
+            "type": "string"
+          },
+          "x": {
+            "default": null,
+            "maximum": 3,
+            "minimum": -2,
+            "nullable": true,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "default": null,
+            "maximum": 3,
+            "minimum": -2,
+            "nullable": true,
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "text",
+          "start",
+          "end"
+        ],
+        "title": "RecapTitle",
+        "type": "object"
+      },
       "RecipeSplitBlank": {
         "additionalProperties": false,
         "description": "A flat-colour block drawn in one panel for one window (protocol 51, `splitBlankPanel`).",
@@ -14609,6 +14954,11 @@
             "default": null,
             "nullable": true
           },
+          "recap": {
+            "$ref": "#/components/schemas/RecapContext",
+            "default": null,
+            "nullable": true
+          },
           "research_selection": {
             "$ref": "#/components/schemas/ResearchSelectionIn",
             "default": null,
@@ -17880,6 +18230,67 @@
           },
           "422": {
             "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "mobileBearer": []
+          }
+        ]
+      }
+    },
+    "/creation-threads/recap-events": {
+      "post": {
+        "operationId": "researchRecapEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecapEventQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecapEventMatch"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "409": {
+            "description": "Revision or identity conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KriaProblemOut"
+                }
+              }
+            },
+            "description": "Web creation is retired"
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KriaProblemOut"
+                }
+              }
+            },
+            "description": "Native client update required"
           }
         },
         "security": [

@@ -48,6 +48,14 @@ public struct SplitScreenBlank: Codable, Equatable, Sendable, Identifiable {
 /// An additive treatment for a three-panel split section. `nil` preserves the legacy stacked-panel rendering.
 public enum SplitScreenPresentation: String, Codable, Equatable, Sendable {
     case postcards
+    case cardDeck = "card_deck"
+    case photoCascade = "photo_cascade"
+    case singlePrint = "single_print"
+    case photoGrid = "photo_grid"
+    case yearReel = "year_reel"
+    /// Two upright sources share a row. The remaining source has the full width.
+    case pairAbove = "pair_above"
+    case pairBelow = "pair_below"
     case contactSheetReveal = "contact_sheet_reveal"
 }
 
@@ -89,7 +97,7 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
     public var presentation: SplitScreenPresentation?
     /// The contact-sheet panel that fills the canvas during the last third of its section.
     public var revealPanel: Int?
-    /// Optional normalized per-panel postcard displacements. Present only for `.postcards`.
+    /// Optional normalized per-panel postcard displacements. Used by postcards and card decks.
     public var panelOffsets: [SplitScreenPanelOffset]?
 
     public init(id: String, start: Double, end: Double, panelWeights: [Double], gutter: Double = 0, backgroundColor: String = "#000000",
@@ -151,6 +159,14 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
         switch presentation {
         case nil:
             guard revealPanel == nil, panelOffsets == nil else { throw RecipeError.invalidTimeline }
+        case .pairAbove, .pairBelow, .yearReel, .photoCascade, .singlePrint:
+            guard panelWeights.count == 3, !collapseEmptyPanels, blanks.isEmpty,
+                  revealPanel == nil, panelOffsets == nil else { throw RecipeError.invalidTimeline }
+        case .cardDeck, .photoGrid:
+            guard !collapseEmptyPanels, blanks.isEmpty, revealPanel == nil,
+                  let offsets = panelOffsets, offsets.count == panelWeights.count,
+                  offsets.allSatisfy({ (-0.25...0.25).contains($0.x) && (-0.25...0.25).contains($0.y) })
+            else { throw RecipeError.invalidTimeline }
         case .postcards:
             guard panelWeights.count == 3, !collapseEmptyPanels, blanks.isEmpty, revealPanel == nil,
                   panelOffsets == nil || panelOffsets?.count == 3,
@@ -164,6 +180,22 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
     /// `activePanels` nil lays out every panel. Otherwise only the listed panels share the canvas, with gutters
     /// only between them, so one active panel fills it. `index` always counts as active.
     public func panelRect(index: Int, canvas: CGRect, activePanels: [Int]? = nil) -> CGRect {
+        if presentation == .pairAbove || presentation == .pairBelow {
+            let atTop = presentation == .pairAbove
+            let single = atTop ? 2 : 0
+            let gap = canvas.height * gutter
+            let pairHeight = (canvas.height - gap) * 0.535
+            let fullHeight = canvas.height - gap - pairHeight
+            if index == single {
+                return CGRect(x: canvas.minX, y: atTop ? canvas.minY : canvas.maxY - fullHeight,
+                              width: canvas.width, height: fullHeight)
+            }
+            // The gap between rows may hold a title. The seam between
+            // upright sources remains a hairline even for a wide title band.
+            let width = (canvas.width - min(gap, canvas.height * 0.004)) / 2
+            return CGRect(x: index == (atTop ? 0 : 1) ? canvas.minX : canvas.maxX - width,
+                          y: atTop ? canvas.maxY - pairHeight : canvas.minY, width: width, height: pairHeight)
+        }
         let shown = activePanels.map { Set($0).union([index]).filter(panelWeights.indices.contains).sorted() } ?? Array(panelWeights.indices)
         let above = shown.filter { $0 < index }
         let gap = canvas.height * gutter
@@ -180,8 +212,16 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
     public func panelRect(index: Int, at time: Double, canvas: CGRect) -> CGRect? {
         guard panelWeights.indices.contains(index) else { return nil }
         switch presentation {
-        case nil:
+        case nil, .pairAbove, .pairBelow:
             return panelRect(index: index, canvas: canvas)
+        case .yearReel:
+            return reelWindow(index, at: time, canvas: canvas)
+        case .photoCascade, .singlePrint:
+            return canvas
+        case .photoGrid:
+            return gridPlacement(index:index,canvas:canvas).contentRect
+        case .cardDeck:
+            return deckPlacement(index:index,canvas:canvas).contentRect
         case .postcards:
             return postcardPlacement(index: index, canvas: canvas).contentRect
         case .contactSheetReveal:
@@ -189,6 +229,138 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
             guard time >= revealStart else { return contactSheetRect(index: index, canvas: canvas) }
             return index == revealPanel ? canvas : nil
         }
+    }
+
+    // The original 75-frame opening uses the same clock for all three
+    // windows and both pieces of type. Retiming a section scales this clock.
+    func reelFrame(_ time: Double) -> Double {
+        (time - start) * 75 / (end - start)
+    }
+
+    static func ease(_ progress: Double) -> Double {
+        let t = min(1, max(0, progress))
+        let a = t*t*t, b = (1-t)*(1-t)*(1-t)
+        return a / (a+b)
+    }
+
+    func reelWindow(_ index: Int, at time: Double, canvas: CGRect) -> CGRect {
+        let f = reelFrame(time)
+        let open = Self.ease((f-3)/13) - Self.ease((f-40)/13)
+        let w = (340 + 660*open).rounded(), h = (164 + 476*open).rounded()
+        let gap = (7 + 11*open).rounded()
+        let a = (w*0.202).rounded(), b = (w*0.066).rounded()
+        let x = [0, a+gap, w-b][index]
+        let width = [a, w-a-b-2*gap, b][index]
+        let sx = canvas.width / 1080, sy = canvas.height / 1920
+        return CGRect(x:canvas.midX + (x-w/2)*sx, y:canvas.midY-h*sy/2,
+                      width:width*sx, height:h*sy).integral
+    }
+
+    /// Deal square-edged prints in alternating columns down the page.
+    /// Source dimensions are resolved after edits, so a replacement never
+    /// inherits the aspect ratio or crop of the previous photo.
+    func cascadeRect(index: Int, count: Int, aspect: CGFloat, canvas: CGRect) -> CGRect {
+        let columns: [CGFloat] = [0.34,0.56,0.71,0.46,0.26,0.60,0.73,0.42,0.28,0.52,0.71,0.40]
+        let spans: [CGFloat] = [0.43,0.39,0.40,0.44,0.36,0.42,0.38,0.46,0.40,0.38,0.41,0.44]
+        let single = presentation == .singlePrint
+        let last = index == count - 1
+        let position = index % columns.count
+        let progress = CGFloat(index) / CGFloat(max(1,count-1))
+        let boost: CGFloat = count < 8 ? 0.075 : 0
+        let width = single ? 0.84 : (last ? 0.51 : spans[position] + boost)
+        let h = single ? 0.68 : (last ? 0.345 : 0.30 + boost * 0.6)
+        let w = min(canvas.width * width * (aspect > 1 && !single ? 1.22 : 1), canvas.height * h * aspect)
+        let height = w / aspect
+        let center = single ? 0.5 : (last ? 0.54 : columns[position])
+        let x = min(canvas.width * 0.94 - w, max(0.06 * canvas.width, canvas.width * center - w/2))
+        let top = single ? 0.46 * canvas.height - height/2
+            : 0.063 * canvas.height + progress * (0.76 * canvas.height - height)
+        return CGRect(x:canvas.minX + x,y:canvas.maxY - top - height,width:w,height:height).integral
+    }
+
+    /// Straight prints share the deck's membership and clock. Turning off
+    /// overlap doesn't discard footage, crops or the saved card positions.
+    func gridPlacement(index: Int, canvas: CGRect) -> PostcardPlacement {
+        let ratios = panelWeights.map { CGFloat(min(2.4, max(0.42, $0))) }
+        let wide = ratios.indices.filter { ratios[$0] > 1 }
+        let aspect = ratios[index]
+        // Solve the entire spread before placing any one item. Every member
+        // in a row shares its outside edge and no source needs to be stretched.
+        let gap = (canvas.width * 0.018).rounded()
+        let maxWidth = canvas.width * 0.91
+        let maxHeight = canvas.height * 0.79
+        let center = canvas.midY - canvas.height * 0.015
+        let rect: CGRect
+        if wide.isEmpty || (ratios.count == 3 && wide.count == 1) {
+            let base = ratios.count == 3 ? (wide.first ?? 2) : nil
+            let pair = ratios.indices.filter { $0 != base }
+            let tallest = pair.map { 1 / ratios[$0] }.max() ?? 1
+            let factor: CGFloat = wide.isEmpty ? 1 : 2
+            let lower = base.map { factor / ratios[$0] } ?? 0
+            let extra = base.map { gap + (factor - 1) * gap / ratios[$0] } ?? 0
+            let heightPerWidth = tallest + lower
+            let columnLimit = (maxWidth - gap) / 2
+            let heightLimit = (maxHeight - extra) / heightPerWidth
+            let width = min(columnLimit, heightLimit).rounded(.down)
+            let top = center + (width * heightPerWidth + extra) / 2
+            if index == base {
+                let w = width * factor + (factor - 1) * gap
+                rect = CGRect(x:canvas.midX-w/2,y:top-width*tallest-gap-w/aspect,width:w,height:w/aspect)
+            } else {
+                let x = index == pair.first ? canvas.midX-gap/2-width : canvas.midX+gap/2
+                rect = CGRect(x:x,y:top-width/aspect,width:width,height:width/aspect)
+            }
+        } else {
+            let total = ratios.reduce(0) { $0 + 1/$1 }
+            let gaps = gap * CGFloat(ratios.count-1)
+            let width = floor(min(maxWidth,(maxHeight-gaps)/total))
+            let top = center + (width*total+gaps)/2
+            let above = ratios.prefix(index).reduce(0) { $0 + width/$1 + gap }
+            rect = CGRect(x:canvas.midX-width/2,y:top-above-width/aspect,width:width,height:width/aspect)
+        }
+        return .init(contentRect:rect,cardRect:rect,rotationDegrees:0)
+    }
+
+    /// A deck uses each panel's source aspect as its weight. Pack prints in
+    /// portrait canvas coordinates, leaving the top margin clear for type.
+    fileprivate func deckPlacement(index: Int, canvas: CGRect) -> PostcardPlacement {
+        let aspects = panelWeights.map { min(2.4, max(0.42, $0)) }
+        let count = aspects.count
+        let offset = panelOffsets?[index] ?? .init(x: 0, y: 0)
+        let ratio = canvas.width / canvas.height
+        // Deal in depth order. Each landing covers the lower part of the
+        // preceding print, keeping the top of the frame visible for faces.
+        let heights = aspects.map { aspect -> Double in
+            let maxWidth = aspect > 1 ? 0.84 : (count == 2 ? 0.76 : 0.71)
+            let maxHeight = count == 2 ? 0.585 : 0.485
+            return min(maxHeight, maxWidth * ratio / aspect)
+        }
+        let height = heights[index]
+        let width = height * aspects[index] / ratio
+        let angle = count == 2 ? (index == 0 ? 6.5 : -5.5) : [6.0,-6.0,3.75][index]
+        // Short landscapes need tighter steps than portraits. Center the
+        // entire stack below the type, including mixed-aspect sequences.
+        var starts = [0.0]
+        var compression = 1.0
+        for i in 1..<count {
+            let step = min(heights[i-1] * 0.455, heights[i] * 0.58)
+            starts.append(starts[i-1] + step)
+            compression = min(compression, (0.80 - heights[i]) / starts[i])
+        }
+        let length = heights.indices.map { starts[$0] * compression + heights[$0] }.max() ?? height
+        let y = 0.465 + length/2 - starts[index] * compression - height/2
+        let tilt = abs(angle) * .pi / 180
+        let halfWidth = (width * cos(tilt) + height / ratio * sin(tilt)) / 2
+        let inset = max(0, 0.476 - halfWidth)
+        let spread = min(inset, count == 2 ? 0.075 : 0.070)
+        let x = 0.5 + (index == 1 ? spread : (index == 0 ? -spread : -spread * 0.60))
+        let center = CGPoint(x:canvas.minX + canvas.width * (x + offset.x),
+                             y:canvas.minY + canvas.height * (y + offset.y))
+        let content = CGRect(x:center.x - width*canvas.width/2, y:center.y - height*canvas.height/2,
+                             width:width*canvas.width, height:height*canvas.height)
+        let edge = canvas.width * 0.010
+        return .init(contentRect:content, cardRect:content.insetBy(dx:-edge,dy:-edge),
+                     rotationDegrees:angle, isDeck:true)
     }
 
     fileprivate func postcardPlacement(index: Int, canvas: CGRect) -> PostcardPlacement {
@@ -212,9 +384,10 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
 
     var renderedBackgroundColor: String {
         switch presentation {
-        case .postcards: return "#FFFFFF"
+        case .cardDeck, .photoGrid, .postcards, .yearReel: return "#FFFFFF"
+        case .photoCascade, .singlePrint: return backgroundColor
         case .contactSheetReveal: return "#101010"
-        case nil: return backgroundColor
+        case nil, .pairAbove, .pairBelow: return backgroundColor
         }
     }
 }
@@ -231,6 +404,7 @@ struct PostcardPlacement: Equatable {
     let contentRect: CGRect
     let cardRect: CGRect
     let rotationDegrees: Double
+    var isDeck = false
 }
 
 extension EditRecipe {
@@ -246,6 +420,21 @@ extension EditRecipe {
     func panelPlacements(membership: SplitScreenMembership, start: Double, end: Double, canvas: CGRect) -> [PanelPlacement] {
         guard let section = splitScreenSections.first(where: { $0.id == membership.sectionID }) else {
             return [.init(start: start, end: end, viewport: nil)]
+        }
+        if section.presentation == .photoCascade || section.presentation == .singlePrint {
+            // Composition resolves the actual print using the oriented source size.
+            return [.init(start:start,end:end,viewport:canvas)]
+        }
+        if section.presentation == .yearReel {
+            return [.init(start:start,end:end,viewport:section.reelWindow(membership.panelIndex,at:start,canvas:canvas))]
+        }
+        if section.presentation == .photoGrid {
+            let cell = section.gridPlacement(index:membership.panelIndex,canvas:canvas)
+            return [.init(start:start,end:end,viewport:cell.contentRect)]
+        }
+        if section.presentation == .cardDeck {
+            let card = section.deckPlacement(index:membership.panelIndex,canvas:canvas)
+            return [.init(start:start,end:end,viewport:card.contentRect,postcard:card)]
         }
         if section.presentation == .postcards {
             let card = section.postcardPlacement(index: membership.panelIndex, canvas: canvas)
@@ -319,6 +508,9 @@ extension EditRecipe {
         for section in sections {
             let members = tracks.flatMap(\.clips).filter { $0.splitScreen?.sectionID == section.id }
             guard !members.isEmpty else { throw RecipeError.invalidTimeline }
+            if section.presentation == .yearReel {
+                guard members.contains(where: { $0.splitScreen?.panelIndex == 1 }) else { throw RecipeError.invalidTimeline }
+            }
             if section.presentation == .contactSheetReveal, let revealPanel = section.revealPanel {
                 let revealStart = section.end - (section.end - section.start) / 3
                 let selected = members.filter { $0.splitScreen?.panelIndex == revealPanel }.sorted { $0.timelineStart < $1.timelineStart }

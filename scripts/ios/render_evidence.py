@@ -36,6 +36,13 @@ TESTS = (
     "RenderedOriginalClockTests",
     "SavedDraftPreviewRangeTests",
     "CaptionAnimationTests/testScopedCaptionsMatchSyntheticPreviewAndExportPixels",
+    # Twelve exports and as many live previews read back at full size: a 438 s
+    # median on PR Macs in December 2026, the slowest unit test.
+    "CaptionAnimationTests/testCenterLeftRightAlignEveryCaptionToTheFrameGuidesInPreviewAndExport",
+    # Compiles 13 languages x 3 families x 3 caption displays, ~130 s.
+    "CaptionLanguageTests/testSpokenCaptionsCompileInTheServersFaceForEveryLanguage",
+    # Exports a 19-second video four times, ~97 s.
+    "SavedMomentRenderTests/testAnotherPictureLeavesTheMovedTitleInPlaceThroughSaveReopenAndExport",
     # KRI-1703: six cases, each a live preview plus two exports (the preview and the server recipe), ~130 s.
     "CaptionAlignmentParityTests",
     # Exports a 92-second source in real time to prove the slide-post
@@ -56,6 +63,9 @@ TRIGGER_PREFIXES = (
     # Slide-post model, media and render code (SlidePost*.swift in both trees).
     "src/apps/ios/Kria/Core/SlidePost",
     "src/apps/ios/Kria/Features/SlidePost",
+    # Saved moments and the panel that edits them (SavedMomentRenderTests).
+    "src/apps/ios/Kria/Core/SavedMoment",
+    "src/apps/ios/Kria/Features/MomentPanel",
     "src/apps/ios/Kria/Resources/",
     "src/apps/ios/project.yml",
     "src/apps/ios/Tests/KriaTests/DurationTextPreservationTests.swift",
@@ -64,10 +74,19 @@ TRIGGER_PREFIXES = (
     "src/apps/ios/Tests/KriaTests/SavedDraftPreviewRangeTests.swift",
     "src/apps/ios/Tests/KriaTests/CaptionAnimationTests.swift",
     "src/apps/ios/Tests/KriaTests/CaptionAlignmentParityTests.swift",
+    "src/apps/ios/Tests/KriaTests/CaptionLanguageTests.swift",
+    "src/apps/ios/Tests/KriaTests/SavedMomentRenderTests.swift",
+    # Shared by the proofs: frame reading for saved moments, ink boxes for captions.
+    "src/apps/ios/Tests/KriaTests/ClipDimRenderTests.swift",
+    "src/apps/ios/Tests/KriaTests/InkBounds.swift",
     "src/apps/ios/Tests/KriaTests/SlidePostVideoRenderTests.swift",
     "src/apps/ios/Tests/Fixtures/DurationTextPreservation.json",
     "src/apps/ios/Tests/Fixtures/ReferenceStyleSave.json",
     "src/apps/ios/Tests/Fixtures/KRI1703CaptionAlignment.json",
+    "src/apps/ios/Tests/Fixtures/saved_moments.json",
+    # The faces the server picks per language, and the fonts bundled into the app.
+    "tests/fixtures/caption-glyph-parity/",
+    "src/apps/api/assets/fonts/",
     # The server half of that proof: its caption guides decide where the saved video draws captions.
     "src/apps/api/app/pipeline/phone_captions.py",
     "src/apps/web/public/fonts/",

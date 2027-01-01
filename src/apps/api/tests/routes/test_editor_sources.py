@@ -178,6 +178,31 @@ async def test_feature_off_does_not_load_item(admission, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_repeated_post_while_preparing_is_the_same_registration(admission):
+    """KRI-1975: the first POST was recorded and its answer never reached the phone.
+
+    The phone sends the same import id again while the file is still being prepared and
+    its lease is live. The server answers for the registration it already has: one
+    record, the same attempt, one prepare job, nothing admitted a second time.
+    """
+    a = admission
+    first, first_response = await post(a)
+    imports = a.variant[EDITOR_SOURCES_FIELD]["imports"]
+    record = copy.deepcopy(imports[str(a.body.client_import_id)])
+
+    again, again_response = await post(a)
+
+    assert first.status == again.status == "preparing"
+    assert first_response.status_code == again_response.status_code == 202
+    assert again.import_id == first.import_id == a.body.client_import_id
+    assert again.source_id == first.source_id
+    assert list(imports) == [str(a.body.client_import_id)]
+    assert imports[str(a.body.client_import_id)] == record
+    assert not a.variant[EDITOR_SOURCES_FIELD].get("sources")
+    a.publish.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_import_id_cannot_be_reused_with_changed_payload(admission):
     await post(admission)
     with pytest.raises(HTTPException) as exc:

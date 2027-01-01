@@ -99,22 +99,26 @@ final class AttachmentFlowUITests: XCTestCase {
             XCTAssertTrue(confirm.exists)
         }
         func tiles(_ label: String) -> XCUIElementQuery {
-            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "gallery-tile-", label))
+            app.images.matching(NSPredicate(format: "label BEGINSWITH %@", label))
         }
         openPhotos()
         XCTAssertFalse(app.buttons["gallery-record"].exists)
         let photo = tiles("Photo").firstMatch
-        XCTAssertTrue(photo.waitForExistence(timeout: 10)); photo.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        app.tapPickerImage(photo)
         cancel.tap()
         XCTAssertTrue(upload.waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["audit-good.png"].exists)
         openPhotos()
         let video = tiles("Video,").firstMatch
-        XCTAssertTrue(video.exists)
-        XCTAssertEqual(photo.value as? String, "Not selected")
-        photo.tap(); video.tap(); tiles("Photo").element(boundBy: 1).tap(); tiles("Video,").element(boundBy: 1).tap()
-        XCTAssertEqual(photo.value as? String, "Selected, 1")
-        XCTAssertEqual(video.value as? String, "Selected, 2")
+        XCTAssertTrue(video.waitForExistence(timeout: 10))
+        XCTAssertFalse(photo.isSelected)
+        app.tapPickerImage(photo)
+        app.tapPickerImage(video)
+        app.tapPickerImage(tiles("Photo").element(boundBy: 1))
+        app.tapPickerImage(tiles("Video,").element(boundBy: 1))
+        XCTAssertTrue(photo.isSelected)
+        XCTAssertTrue(video.isSelected)
         XCTAssertEqual(confirm.label, "Add 4 items")
         capture(app, "04-mixed-gallery-confirmation")
         confirm.tap()
@@ -184,9 +188,10 @@ final class AttachmentFlowUITests: XCTestCase {
             if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
-        let photos = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "gallery-tile-", "Photo"))
+        let photos = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo,'"))
         XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 10))
-        photos.element(boundBy: 0).tap(); photos.element(boundBy: 1).tap()
+        app.tapPickerImage(photos.element(boundBy: 0))
+        app.tapPickerImage(photos.element(boundBy: 1))
         XCTAssertEqual(confirm.label, "Add 2 items")
         confirm.tap()
         let footage = app.scrollViews["attachment-step-footage"]

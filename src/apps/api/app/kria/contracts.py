@@ -100,6 +100,9 @@ class KriaTurnPlan(_KriaModel):
         default=None, exclude_if=lambda value: not value
     )
     # Only the server may attach a project-scoped Visuals review to a reply.
+    recap_plan: SkipJsonSchema[dict[str, Any] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     visual_request: SkipJsonSchema[dict[str, Any] | None] = Field(
         default=None, exclude_if=lambda value: not value
     )

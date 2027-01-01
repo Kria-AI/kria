@@ -424,8 +424,8 @@ struct SlidePostWorkspaceView: View {
     }
     private func tapPending(_ tile: SlidePostPendingTile) {
         guard case .failed(_, let recordID) = tile.phase else { return }
-        // A failed upload resumes from its record; a file that never uploaded has to be chosen again.
-        if let recordID { Task { await model.uploads.retryUpload(recordID: recordID); await refresh() } } else { addMedia() }
+        // A failed upload resumes from its record; a file that never uploaded is explained, and dismissed, in Add media.
+        if let recordID { Task { await model.uploads.retryUpload(recordID: recordID); await refresh() } } else { reviewUploads() }
     }
     /// Dates/places for Kria to sort and label by. Lane B ships the capture metadata; until a slide
     /// asset carries it this stays off, so the notice never appears on a guess.

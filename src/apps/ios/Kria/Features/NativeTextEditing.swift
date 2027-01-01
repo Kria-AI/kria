@@ -47,6 +47,14 @@ extension NativeTextEditing {
     func placeTextBlock(id: String, _ placement: NativeTextBlockPlacement) {}
     func textBlockPlacements(id: String) -> Set<NativeTextBlockPlacement> { [] }
 
+    /// A zero-opacity scrim is invalid in the portable recipe. Remove the
+    /// gradient, leaving shadow, timing, motion and all other paint untouched.
+    func setBackgroundFade(id: String, opacity: Double, template: [String:JSONValue]) {
+        var spec = template
+        spec["opacity"] = .number(min(1, opacity))
+        updateTextRaw(id:id, key:"scrim", value:opacity > 0 ? .object(spec) : nil)
+    }
+
     /// Move the text along one axis; the other stays where the text is drawn,
     /// so a row on a named preset keeps that spot rather than stale fracs.
     func moveText(id: String, x: Double? = nil, y: Double? = nil) {

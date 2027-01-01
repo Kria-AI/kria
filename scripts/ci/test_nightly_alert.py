@@ -34,6 +34,24 @@ written before the code:
     drill on 2026-11-20; the local gh printed the same logs.
 16. Someone re-runs an older nightly: its green attempt closes the issue (or
     its red one comments) although a newer nightly has already run.
+
+A test PRs defer to the nightly must be named when it did not finish there
+(12-17..12-30: shard 1 timed out every night and some shards never got a Mac;
+the issue named only the jobs):
+
+17. A shard is cut off at its time limit, or never gets a Mac, and only the job
+    is named: the tests it never finished stay anonymous.
+18. The list is wrong: a test that did finish (passed or failed) is listed, or a
+    test of that shard is left out. The shard's part must be computed exactly as
+    its own UI step computed it (ui_tests.py with the shard's spec, from the
+    run's checkout).
+19. Shard 1's deferred unit proofs (render_evidence.py, skipped by most PRs) are
+    left out when its unit step is cut off.
+20. A green shard, a job that is not a native shard, or a shard whose every test
+    finished gets a list; or the list cannot be computed and the alert crashes
+    instead of saying so.
+21. Five cut-off shards (~780 tests) make the body too long: the issue lists a
+    capped number per job and the alert job's summary lists them all.
 """
 
 import contextlib
@@ -41,16 +59,21 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import os
 import re
 import subprocess
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().with_name("nightly-alert.py")
 SPEC = importlib.util.spec_from_file_location("nightly_alert", SCRIPT)
 nightly_alert = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(nightly_alert)
 
-WORKFLOWS = SCRIPT.parents[2] / ".github/workflows"
+ROOT = SCRIPT.parents[2]
+WORKFLOWS = ROOT / ".github/workflows"
 REPO = "owner/repo"
 
 # Lines copied from the red 2026-11-19 nightlies (iOS run 44518781625 shard 2/5,
@@ -366,6 +389,120 @@ class IssueTests(unittest.TestCase):
         fake = FakeGh(RED_IOS, logs={2: UI_SHARD_LOG})
         alert(fake, argv=["--dry-run"])
         self.assertEqual(fake.writes, [])
+
+
+def ui_cli_shard(spec):
+    """What the shard's own UI step selects (verify.sh -> ui_tests.py args full)."""
+    env = {**os.environ, "KRIA_IOS_UI_SHARD": spec}
+    env.pop("KRIA_IOS_UI_SHARD_OVERHEAD_SECONDS", None)
+    out = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/ios/ui_tests.py"), "args", "full"],
+        env=env, capture_output=True, text=True, check=True,
+    ).stdout
+    return sorted(line.removeprefix("-only-testing:") for line in out.splitlines())
+
+
+def finished_lines(tests, outcome="passed"):
+    return "".join(
+        f"2026-12-30T01:00:00.0000000Z Test Case '-[{t.replace('/', '.', 1).replace('/', ' ')}]' {outcome} (9.0 seconds).\n"
+        for t in tests
+    )
+
+
+class UnfinishedTestTests(unittest.TestCase):
+    """17-21: the deferred tests a red shard did not finish are named."""
+
+    def setUp(self):
+        self.summary = Path(self.enterContext(tempfile.TemporaryDirectory())) / "summary.md"
+
+    def alert(self, jobs, logs):
+        fake = FakeGh(jobs + [job(9, "nightly-alert", None, status="in_progress")], logs=logs)
+        alert(fake, env={"GITHUB_STEP_SUMMARY": str(self.summary)})
+        (_, body), = fake.write(["issue", "create"])
+        return body, self.summary.read_text()
+
+    def test_a_shard_cut_off_at_its_time_limit_names_every_test_it_did_not_finish(self):  # 17, 18
+        owned = ui_cli_shard("3/5")
+        self.assertEqual(nightly_alert.shard_plan("3/5")[0], set(owned))
+        done, failed, rest = owned[:10], owned[10], owned[11:]
+        log = finished_lines(done) + finished_lines([failed], "failed") + (
+            "2026-12-30T02:00:00.0Z ##[error]The operation was canceled.\n"
+        )
+        body, summary = self.alert(
+            [job(3, "ios-tests (native, macos-15, 3/5)", "cancelled", failed_step="Native UI tests (reuse compiled build)")],
+            {3: log},
+        )
+        self.assertIn(f"{len(rest)} of the {len(owned)} tests this shard owns did not finish", body)
+        self.assertIn(f"`{rest[0]}` (did not finish)", body)
+        self.assertIn(f"`{failed}`", body)
+        for name in done:
+            self.assertNotIn(name, body)
+            self.assertNotIn(name, summary)
+        self.assertNotIn(f"`{failed}` (did not finish)", body + summary)
+        for name in rest:
+            self.assertIn(f"`{name}`", summary)
+        self.assertIn("summary lists them all", body)
+
+    def test_a_shard_that_never_got_a_mac_names_all_its_tests(self):  # 17, 12
+        owned = ui_cli_shard("5/5")
+        body, summary = self.alert([job(5, "ios-tests (native, macos-15, 5/5)", "cancelled")], {})
+        self.assertIn("log could not be read", body)
+        self.assertIn(f"{len(owned)} of the {len(owned)} tests this shard owns did not finish", body)
+        for name in owned:
+            self.assertIn(f"`{name}`", summary)
+
+    def test_shard_one_also_names_its_unfinished_deferred_unit_proofs(self):  # 19
+        owned, proofs = nightly_alert.shard_plan("1/5")
+        self.assertEqual(owned, set(ui_cli_shard("1/5")))
+        spec = importlib.util.spec_from_file_location("render_evidence", ROOT / "scripts/ios/render_evidence.py")
+        render_evidence = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(render_evidence)
+        self.assertEqual(proofs, {f"KriaTests/{name}" for name in render_evidence.TESTS})
+        whole_class = next(name for name in render_evidence.TESTS if "/" not in name)
+        one_case = next(name for name in render_evidence.TESTS if "/" in name)
+        log = (
+            f"2026-12-30T01:00:00.0Z Test Suite '{whole_class}' started at 2026-12-30 01:00:00.000.\n"
+            f"2026-12-30T01:03:00.0Z Test Suite '{whole_class}' passed at 2026-12-30 01:03:00.000.\n"
+            + finished_lines([f"KriaTests/{one_case}"])
+        )
+        body, summary = self.alert(
+            [job(1, "ios-tests (native, macos-15, 1/5)", "cancelled", failed_step="Build and unit tests")], {1: log}
+        )
+        unfinished = sorted(proofs - {f"KriaTests/{whole_class}", f"KriaTests/{one_case}"})
+        self.assertIn(f"{len(owned) + len(unfinished)} of the {len(owned) + len(proofs)} tests", body)
+        for name in unfinished:
+            self.assertIn(f"`{name}`", summary)
+        self.assertNotIn(f"`KriaTests/{whole_class}`", summary)
+        self.assertNotIn(f"`KriaTests/{one_case}`", summary)
+
+    def test_only_red_native_shards_with_unfinished_tests_get_a_list(self):  # 20
+        owned = ui_cli_shard("2/5")
+        log = finished_lines(owned[:-1]) + finished_lines(owned[-1:], "failed")
+        body, summary = self.alert(
+            [
+                job(2, "ios-tests (native, macos-15, 2/5)", "failure", failed_step="Native UI tests (reuse compiled build)"),
+                job(4, "ios-tests (native, macos-15, 4/5)", "success"),
+                job(6, "ios-tests (contracts, ubuntu-latest)", "failure", failed_step="Verify"),
+                job(7, "build-and-test", "failure", failed_step="Require selected iOS tests to pass"),
+            ],
+            {2: log, 6: "", 7: ""},
+        )
+        self.assertIn(f"`{owned[-1]}`", body)
+        self.assertNotIn("did not finish", body + summary)
+
+    def test_a_shard_list_that_cannot_be_computed_is_reported_not_fatal(self):  # 20
+        with mock.patch.object(nightly_alert, "ROOT", Path(self.enterContext(tempfile.TemporaryDirectory()))):
+            body, _ = self.alert([job(3, "ios-tests (native, macos-15, 3/5)", "cancelled")], {})
+        self.assertIn("ios-tests (native, macos-15, 3/5)", body)
+        self.assertIn("could not list the tests this shard owns", body)
+
+    def test_five_cut_off_shards_fit_in_one_issue_and_the_summary_names_all(self):  # 21
+        jobs = [job(n, f"ios-tests (native, macos-15, {n}/5)", "cancelled") for n in range(1, 6)]
+        body, summary = self.alert(jobs, {})
+        self.assertLess(len(body), 65_536)
+        for n in range(1, 6):
+            for name in ui_cli_shard(f"{n}/5"):
+                self.assertIn(f"`{name}`", summary)
 
 
 def workflow_jobs(text):

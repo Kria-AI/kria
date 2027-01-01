@@ -518,12 +518,16 @@ import CoreImage
                 context.render(ci, toBitmap: &bytes, rowBytes: width * 4, bounds: CGRect(x: 0, y: 0, width: width, height: height), format: .RGBA8, colorSpace: nil)
                 try context.writePNGRepresentation(of: ci, to: directory.appendingPathComponent("\(label)-\(name)-\(cue.id).png"), format: .RGBA8, colorSpace: space)
                 let channel = index
+                let other1 = (channel + 1) % 3
+                let other2 = (channel + 2) % 3
                 var left = width, right = -1
                 for row in 0..<height {
                     for column in 0..<width {
                         let offset = (row * width + column) * 4
-                        let others = (0..<3).filter { $0 != channel }.map { bytes[offset + $0] }
-                        if bytes[offset + channel] > 150, others.allSatisfy({ $0 < 100 }) { left = min(left, column); right = max(right, column) }
+                        if bytes[offset + channel] > 150, bytes[offset + other1] < 100, bytes[offset + other2] < 100 {
+                            left = min(left, column)
+                            right = max(right, column)
+                        }
                     }
                 }
                 XCTAssertGreaterThan(right, left, "\(label) \(name) \(cue.id) drew ink")

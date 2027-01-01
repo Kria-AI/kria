@@ -1007,7 +1007,7 @@ def diff_compiled_state(
     ):
         if entry is not None:
             entries.append(entry)
-    for key, value in (state.caption_patch or {}).items():
+    for key, value in _caption_changes(state.caption_patch or {}, variant).items():
         stored = variant.get(
             "captions_enabled"
             if key == "enabled"
@@ -1441,6 +1441,40 @@ _CAPTION_META_WORDS = {
     "highlight_color": ("Changed the caption highlight colour", "Altyazı vurgu rengi değişti"),
     "animation_phases": ("Changed the caption animation", "Altyazı animasyonu değişti"),
 }
+
+
+def _caption_changes(patch: Mapping[str, Any], variant: dict[str, Any]) -> dict[str, Any]:
+    """The caption patch as what changed (KRI-1942).
+
+    The look goes out whole, so it also carries what the unsaved draft already held, and its
+    height can stand next to the lane-wide one. Only new parts count, and one move is one
+    change: the look's height is the one drawn."""
+    from app.services.kria_editor_ops import STAGED_CAPTION_LOOK_KEY  # noqa: PLC0415
+
+    changes = dict(patch)
+    look = changes.get("appearance")
+    if not isinstance(look, Mapping):
+        return changes
+    held = variant.get(STAGED_CAPTION_LOOK_KEY)
+    held = held if isinstance(held, Mapping) else {}
+    new = {key: value for key, value in look.items() if held.get(key) != value}
+    lines, held_lines = new.get("line_overrides"), held.get("line_overrides")
+    if isinstance(lines, Mapping) and isinstance(held_lines, Mapping):
+        new["line_overrides"] = {k: v for k, v in lines.items() if held_lines.get(k) != v}
+        if not new["line_overrides"]:
+            del new["line_overrides"]
+    drawn = look.get("position_y_frac")
+    if drawn is not None and changes.get("y_frac") is not None:
+        if drawn == changes["y_frac"]:
+            new.pop("position_y_frac", None)
+            if not new:
+                del changes["appearance"]
+                return changes
+        else:
+            del changes["y_frac"]
+            new["position_y_frac"] = drawn
+    changes["appearance"] = new or dict(look)
+    return changes
 
 
 def _drawn_caption_y(variant: dict[str, Any]) -> float | None:

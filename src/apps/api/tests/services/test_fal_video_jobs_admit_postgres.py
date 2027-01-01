@@ -226,6 +226,17 @@ def test_malformed_media_is_never_stored_and_settles_at_the_charge(world, clip, 
     assert world.fake.seen("download") == (0 if case == "says_over_the_cap" else 1)
 
 
+def test_a_clip_larger_than_fal_reports_is_kept(world, clip):
+    """Since 2027-01-01 fal adds a C2PA box to the file and reports the size without it. Three paid
+    clips were refused for their 13,602 extra bytes."""
+    box = (13602).to_bytes(4, "big") + b"uuid" + bytes.fromhex("d8fec3d61b0e483c92975828877ec481")
+    world.fake.media = clip + box.ljust(13602, b"\0")
+    world.fake.reported_size = len(clip)
+    op = world.submit()
+    world.drain()
+    _assert_ready(world, op)
+
+
 @pytest.mark.parametrize("seconds, state", [(2.6, "failed"), (2.85, "ready")])
 def test_a_clip_may_be_a_little_shorter_than_asked(world, seconds, state):
     """The two real clips of 3 s had 73 frames, 3.04 s."""

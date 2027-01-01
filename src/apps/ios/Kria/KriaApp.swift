@@ -86,7 +86,7 @@ import UserNotifications
             let api = ChatUITestTransport.api()
             // With an expired fixture session the account is "signed in", so its profile read must hit the fixture too.
             let auth = AuthStore(tokenStore: ChatUITestTokenStore(), api: PerfFixture.expiredToken ? api : nil,
-                                 consentClient: CutawayUITestFixture.isEnabled ? CutawayUITestFixture.Consented() : nil)
+                                 consentClient: CutawayUITestFixture.isEnabled || VisualAskUITestFixture.isEnabled || VisualIdeasUITestFixture.isInChat ? CutawayUITestFixture.Consented() : nil)
             _auth = StateObject(wrappedValue: auth)
             let model = AppModel(api: api, cache: CacheRepository(context: container.mainContext), renderOwner: { [weak auth] in auth?.localStorageIdentity }, uploadSessionConfiguration: ChatUITestTransport.uploadSessionConfiguration())
             if PerfFixture.uploadTicks { model.uploads.startProgressTicksForTesting() }
@@ -225,7 +225,6 @@ struct RootView: View {
             else if ProcessInfo.processInfo.arguments.contains("-ui-testing-saved-uploads") { SavedUploadsUITestHost() }
             else if ProcessInfo.processInfo.arguments.contains("-device-effects") { DeviceEffectsView() }
             else if ProcessInfo.processInfo.arguments.contains("-ui-testing-brand") { BrandPreviewHost() }
-            else if ProcessInfo.processInfo.arguments.contains("-ui-testing-generated-consent") { GeneratedMediaConsentUITestHost() }
             else if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-playback-admission") {
                 NativeEditorPlaybackAdmissionFixture()
             }

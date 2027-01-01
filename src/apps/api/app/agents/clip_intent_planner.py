@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import unicodedata
+from collections.abc import Sequence
 from functools import lru_cache
 from hashlib import sha256
-from typing import Any, ClassVar, Literal, get_args
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -25,9 +27,14 @@ from app.schemas.clip_intents import (
     MAX_CLIP_INTENTS,
     ClipIntent,
     ClipIntentOp,
+    DroppedExclusion,
 )
+from app.schemas.edit_proposal import PHOTO_NOUNS
 from app.services.order_mode import key_order_mode
 from app.text_fold import loose_case
+
+if TYPE_CHECKING:
+    from app.kria.clip_scope import SkippedWords
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _ROLE_MARKERS = re.compile(r"(?i)(^|[\s.;!?])(system|assistant|user|tool|developer)\s*[:>]")
@@ -939,6 +946,94 @@ _TR_IMPERATIVES = frozenset(
 )
 
 
+def _starts_like_a_photo(word: str) -> bool:
+    """A photo noun, or a longer word that starts with one ("photographer"). Not "picnic"."""
+    return any(
+        word.startswith(noun) if len(noun) > 3 else word.removesuffix("s") == noun
+        for noun in PHOTO_NOUNS
+    )
+
+
+def _photo_word(word: str) -> bool:
+    """A photo noun, plural or with a Turkish ending ("photos", "fotoğrafları"). Not "photographer",
+    "fotoğrafçı" or "pho"."""
+    from app.kria.brief_checks import _GLUED_SUFFIX_RE  # noqa: PLC0415
+
+    return any(
+        word.removesuffix("s") == noun
+        or (_starts_like_a_photo(word) and _GLUED_SUFFIX_RE.fullmatch(word.removeprefix(noun)))
+        for noun in PHOTO_NOUNS
+    )
+
+
+def names_only_photos(label: str) -> bool:
+    """Every word of ``label`` says the photos ("photos", "still pictures", "fotoğrafları")."""
+    words = _fold_words(label)
+    return bool(words) and all(_photo_word(word) for word in words)
+
+
+def _parts(text: str) -> list[list[str]]:
+    """The words of ``text`` as written, cut at every mark and joining word."""
+    parts: list[list[str]] = [[]]
+    for word in "".join(c if c.isalnum() or c in " '-" else " - " for c in _norm(text)).split():
+        folded = "".join(_fold_words(word))
+        if not folded or folded in _EN_JOINERS or folded in _TR_JOINERS:
+            parts.append([])
+        else:
+            parts[-1].append(word)
+    return [part for part in parts if part]
+
+
+def _photo_skip(part: list[str]) -> SkippedWords | None:
+    """How ``part`` leaves the photos out, or None when they only describe what it leaves out ("the
+    photo wall", "the clip with the photos", "fotoğraf duvarı olan çekim").
+
+    Turkish has the verb right behind the photos. Without one there, they are what is left out when
+    at most one word leads to them, and nothing follows but on an English plural ("any photos in
+    this video").
+    """
+    from app.kria.clip_scope import skipped_words  # noqa: PLC0415
+
+    words = ["".join(_fold_words(word)) for word in part]
+    found = [at for at, word in enumerate(words) if _starts_like_a_photo(word)]
+    if len(found) != 1 or not _photo_word(words[found[0]]):
+        return None
+    skip = skipped_words(words, found[0])
+    described = len(skip.before) > 1 or (skip.behind and not words[found[0]].endswith("s"))
+    return None if described and not skip.turkish_verb else skip
+
+
+def says_the_photos(label: str, quote: str, asks: Sequence[str]) -> bool:
+    """A "leave this out" row is about the photos and nothing else, by its label AND its quote.
+
+    The label is photo words, beside no word but the ones the quote has around them ("any photos",
+    "fotoğraf kullanımı"). In the quote, each part with a photo word leaves the photos out. Its
+    other parts may be another ask, which the label is not about; without a label there may be none
+    but "only videos". A quote with no photo word the code knows must be one of the "no photos"
+    ``asks``, whole ("Keine Bilder verwenden").
+    """
+    from app.kria.clip_scope import asks_only_for_videos  # noqa: PLC0415
+
+    parts = _parts(quote)
+    named = [part for part in parts if any(map(_starts_like_a_photo, _fold_words(" ".join(part))))]
+    skips = [skip for skip in map(_photo_skip, named) if skip]
+    if len(skips) < len(named):
+        return False
+    videos = [part for part in parts if asks_only_for_videos(" ".join(part))]
+    if not label:
+        alone = all(len(skip.before) < 2 and not skip.behind for skip in skips)
+        return bool(parts) and alone and len(named) + len(videos) == len(parts)
+    around = [word for skip in skips for word in (*skip.before, skip.turkish_verb)]
+    words = _fold_words(label)
+    beside = [word for word in words if not _photo_word(word)]
+    if beside == words or not all(
+        any(_same_root(word, other) for other in around) for word in beside
+    ):
+        return False
+    whole = len(parts) == 1 and _fold_words(quote) in map(_fold_words, asks)
+    return not parts or bool(skips or videos) or whole
+
+
 def _ends_in_tr_verb(words: list[str]) -> bool:
     last = words[-1]
     return last in _TR_IMPERATIVES or last.endswith(_TR_VERB_ENDINGS)
@@ -1005,6 +1100,11 @@ def _same_stem(want: str, have: str) -> bool:
         and len(have) > len(want)
         and have.startswith(want[:-1] + soft)
     )
+
+
+def _same_root(one: str, other: str) -> bool:
+    """``_same_stem``, or two forms of one longer word ("kullanımı" / "kullanma")."""
+    return _same_stem(one, other) or len(os.path.commonprefix([one, other])) >= 5
 
 
 def _exclusion_governs(attribute: str, quote: str) -> bool:
@@ -1075,6 +1175,19 @@ def _repair_exclusion(data: dict[str, Any]) -> str | None:
         data["op"] = "exclude"
         return "exclusion_repaired"
     return None
+
+
+def _dropped_exclusion(data: dict[str, Any], sources: tuple[str, ...]) -> DroppedExclusion:
+    """What an ``exclusion_dropped`` row said, and whether its quote is the creator's own words."""
+    quote = data.get("source_quote")
+    words = _norm(quote) if isinstance(quote, str) else ""
+    attribute = data.get("attribute")
+    return DroppedExclusion(
+        attribute=attribute if isinstance(attribute, str) else "",
+        source_quote=words,
+        quote_is_theirs=bool(words) and any(words in source for source in sources),
+        requirement_id=data.get("requirement_id"),
+    )
 
 
 def _silent_non_clip_drop(data: dict[str, Any], *, exclusions: bool = False) -> str | None:
@@ -1307,6 +1420,10 @@ class ClipIntentPlannerOutput(BaseModel):
     # raises a creator question. KRI-667 also counts `exclusion_repaired` here: an
     # `include` repaired into the `exclude` it asked for (kept, not dropped).
     silent_drops: dict[str, int] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # Parser-authored (KRI-1950): what each `exclusion_dropped` row said.
+    dropped_exclusions: list[DroppedExclusion] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     # Parser-authored previews (like the salvage question's) of asks whose op the schema
     # doesn't have (``unexpressible_op_dropped``, Leverkusen M2). Never a question: the
     # draft names them once (`unexpressed_notice`).
@@ -1467,7 +1584,9 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
         seen_ids: set[str] = set()
         silent: list[str] = []
         unexpressed: list[str] = []
+        dropped_exclusions: list[DroppedExclusion] = []
         for index, raw_intent in enumerate(raw_intents):
+            silent_before = len(silent)
             try:
                 intent = self._build_intent(raw_intent, sources, input, index=index, silent=silent)
             except _IntentUnexpressible:
@@ -1479,6 +1598,8 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
                 failures.append(f"intents[{index}]: {rejected.detail}")
                 continue
             if intent is None:
+                if "exclusion_dropped" in silent[silent_before:]:
+                    dropped_exclusions.append(_dropped_exclusion(raw_intent, sources))
                 continue
             key = (
                 intent.op,
@@ -1536,6 +1657,7 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
                 salvage_question=salvage,
                 salvage_reasons=reasons,
                 silent_drops={reason: silent.count(reason) for reason in sorted(set(silent))},
+                dropped_exclusions=dropped_exclusions,
                 unexpressed=list(dict.fromkeys(unexpressed))[:_UNEXPRESSED_MAX],
             )
         except ValidationError as exc:

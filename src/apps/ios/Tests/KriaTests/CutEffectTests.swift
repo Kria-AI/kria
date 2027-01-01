@@ -8,7 +8,8 @@ final class CutEffectTests: XCTestCase {
     override func tearDown() { NativeEditorURLProtocol.handler = nil; super.tearDown() }
 
     private static let cut = CutEffectPlace.cut(left: "a", right: "b")
-    private static let idea = CutEffectIdea(parts: ["detail": "the tiles", "opening": "a blue tile", "reveal": "the harbour"])
+    private nonisolated static let idea = CutEffectIdea(id: "i1", kind: "cut", title: "Tile into harbour", line: "The tile opens.", leftSlotID: "a", rightSlotID: "b",
+                                            cutS: 10, seconds: 2, estimateUSD: "0.20")
 
     private func decode<T: Decodable>(_ json: String, as type: T.Type = T.self) throws -> T {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
@@ -36,18 +37,13 @@ final class CutEffectTests: XCTestCase {
     /// Each move goes to the route and with the body that docs/pipelines/transitions.md and loops.md name.
     func testEachMoveSendsItsOwnRequest() async throws {
         let api = NativeEditorTestSupport.api()
-        let loopIdea = CutEffectIdea(parts: ["detail": "the sea", "motif": "the sun"])
         let moves: [(CutEffectMove, String, String, String?)] = [
-            (.add(Self.cut, duration: 2, balance: 0.5), "POST", "/transitions", #"{"left_slot_id": "a", "right_slot_id": "b", "duration_s": 2, "balance": 0.5}"#),
             (.change(Self.cut, id: "cut", ["bypassed": .bool(true)]), "POST", "/transitions/cut", #"{"bypassed": true}"#),
             (.remove(Self.cut, id: "cut"), "DELETE", "/transitions/cut", nil),
-            (.make(Self.cut, id: "cut", Self.idea, digest: "d1"), "POST", "/transitions/cut/takes",
-             #"{"idea": {"detail": "the tiles", "opening": "a blue tile", "reveal": "the harbour"}, "digest": "d1"}"#),
             (.choose(Self.cut, id: "cut", take: "t1"), "POST", "/transitions/cut/takes/t1/choose", nil),
-            (.add(.loop, duration: 2, balance: 1), "POST", "/loop", #"{"duration_s": 2}"#),
+            (.moveLoop(duration: 2), "POST", "/loop", #"{"duration_s": 2}"#),
             (.change(.loop, id: "loop", ["sound": .string("fade")]), "POST", "/loop/change", #"{"sound": "fade"}"#),
             (.remove(.loop, id: "loop"), "DELETE", "/loop", nil),
-            (.make(.loop, id: "loop", loopIdea, digest: "d2"), "POST", "/loop/takes", #"{"idea": {"detail": "the sea", "motif": "the sun"}, "digest": "d2"}"#),
             (.choose(.loop, id: "loop", take: "t1"), "POST", "/loop/takes/t1/choose", nil),
         ]
         let cutAnswer = #"{"group_id": "cut", "left_slot_id": "a", "right_slot_id": "b", "duration_s": 2, "balance": 0.5, "bypassed": false, "pending": false, "takes": [], "note": ""}"#
@@ -81,8 +77,11 @@ final class CutEffectTests: XCTestCase {
         var listed: [CutEffect] = []
         var loop = VideoLoop(loop: nil, openingCloses: false, hasMusic: false)
         var off = false
-        var quote = CutEffectQuote(digest: "d1", estimateUSD: "0.42", seconds: 3, reuseTakeID: nil)
-        var quotes = 0, reads = 0
+        var questions: [CutEffectQuestion] = []
+        var found: Result<CutEffectIdeas, Error> = .success(.init(message: "Pick one.", ideas: [CutEffectTests.idea]))
+        var taps: [UUID] = []
+        var sales: [Result<Void, Error>] = []
+        var reads = 0
         var moves: [CutEffectMove] = []
         var outcomes: [Result<CutEffectAnswer, Error>] = []
         var onRead: (@MainActor () async -> Void)?
@@ -98,10 +97,13 @@ final class CutEffectTests: XCTestCase {
             if off { throw APIError.unsupported }
             return loop
         }
-        func cutEffectOptions(itemID: String, _ place: CutEffectPlace) async throws -> CutEffectOptions { throw APIError.unsupported }
-        func quoteCutEffect(itemID: String, _ place: CutEffectPlace, id: String, _ idea: CutEffectIdea) async throws -> CutEffectQuote {
-            quotes += 1
-            return quote
+        func cutEffectIdeas(itemID: String, _ question: CutEffectQuestion) async throws -> CutEffectIdeas {
+            questions.append(question)
+            return try found.get()
+        }
+        func makeCutEffect(itemID: String, _ idea: CutEffectIdea, tap: UUID) async throws {
+            taps.append(tap)
+            try sales.removeFirst().get()
         }
         func moveCutEffect(itemID: String, _ move: CutEffectMove) async throws -> CutEffectAnswer {
             moves.append(move)
@@ -127,60 +129,61 @@ final class CutEffectTests: XCTestCase {
         XCTAssertNil(effects.problem(at: Self.cut))
     }
 
-    /// T3, T5: a price buys nothing, and an approval is only ever for the words it was shown for.
-    func testT3T5OnlyThePriceOnTheScreenIsApproved() async throws {
+    /// T3, T5: the ideas come by themselves and buy nothing. A refused sale is not sent again.
+    func testT3T5IdeasBuyNothingAndARefusedSaleIsNotRepeated() async throws {
         let server = Server()
-        server.listed = [try effect()]
         let effects = await coordinator(server)
-        await effects.make(Self.cut, Self.idea)
-        XCTAssertTrue(server.moves.isEmpty, "no price was shown")
-        await effects.price(Self.cut, CutEffectIdea(parts: ["detail": "the tiles", "opening": " ", "reveal": "x"]))
-        XCTAssertEqual(server.quotes, 0, "an idea with an empty part is not sent")
-        await effects.price(Self.cut, Self.idea)
-        XCTAssertTrue(server.moves.isEmpty)
-        XCTAssertEqual(effects.offer(for: Self.cut, Self.idea)?.estimateUSD, "0.42")
-        var other = Self.idea
-        other.parts["detail"] = "the door"
-        XCTAssertNil(effects.offer(for: Self.cut, other))
-        await effects.make(Self.cut, other)
-        XCTAssertTrue(server.moves.isEmpty)
-        server.outcomes = [.failure(CutawayProblem.refused(code: "quote_changed", message: "Check the price again."))]
-        await effects.make(Self.cut, Self.idea)
-        XCTAssertEqual(server.moves.count, 1, "a refused approval is not sent again")
+        XCTAssertTrue(effects.wantsIdeas(Self.cut))
+        _ = await effects.think(Self.cut)
+        XCTAssertEqual(effects.ideas[Self.cut]?.ideas, [Self.idea])
+        XCTAssertFalse(effects.wantsIdeas(Self.cut), "they are asked for once")
+        XCTAssertEqual(server.questions, [.init(place: Self.cut)])
+        XCTAssertTrue(server.taps.isEmpty)
+        server.sales = [.failure(CutawayProblem.refused(code: "quote_changed", message: "Check the price again."))]
+        await effects.make(Self.idea, from: Self.cut)
+        XCTAssertEqual(server.taps.count, 1)
         XCTAssertEqual(effects.problem(at: Self.cut), "Check the price again.")
-        XCTAssertNil(effects.offer(for: Self.cut, Self.idea), "the refused price is gone")
+        server.sales = [.success(())]
+        await effects.make(Self.idea, from: Self.cut)
+        XCTAssertEqual(Set(server.taps).count, 2, "a tap after a refusal is a new one")
     }
 
-    /// T4: a lost answer repeats the same approval, within a tap and at the next one. Two taps are one approval.
-    func testT4ALostAnswerSendsTheSameDigest() async throws {
+    /// T4: a lost answer repeats the same tap, by itself and at the next tap. Two taps at once are one.
+    func testT4ALostAnswerSendsTheSameTap() async throws {
         let server = Server()
-        server.listed = [try effect()]
         let effects = await coordinator(server)
-        await effects.price(Self.cut, Self.idea)
-        let lost = Result<CutEffectAnswer, Error>.failure(URLError(.timedOut))
-        server.outcomes = [lost, lost, lost]
-        async let first: Void = effects.make(Self.cut, Self.idea)
-        async let second: Void = effects.make(Self.cut, Self.idea)
+        let lost = Result<Void, Error>.failure(URLError(.timedOut))
+        server.sales = [lost, lost, lost]
+        async let first: Void = effects.make(Self.idea, from: Self.cut)
+        async let second: Void = effects.make(Self.idea, from: Self.cut)
         _ = await (first, second)
-        XCTAssertEqual(server.moves.count, 3)
-        XCTAssertNotNil(effects.offer(for: Self.cut, Self.idea), "an approval without an answer is kept")
-        let making = try effect(takes: take("t1", "making", canChoose: false), pending: true)
-        server.outcomes = [.success(.effect(making))]
-        // The read after an approval finds the version too.
-        server.listed = [making]
-        await effects.make(Self.cut, Self.idea)
-        XCTAssertEqual(Set(server.moves.map { move -> String in if case .make(_, _, _, let digest) = move { digest } else { "" } }), ["d1"])
+        XCTAssertEqual(server.taps.count, 3)
+        server.sales = [.success(())]
+        server.listed = [try effect(takes: take("t1", "making", canChoose: false), pending: true)]
+        await effects.make(Self.idea, from: Self.cut)
+        XCTAssertEqual(server.taps.count, 4)
+        XCTAssertEqual(Set(server.taps).count, 1)
         XCTAssertTrue(effects.isMaking)
+    }
+
+    /// T18: a typed prompt is sent as it is, once. A look that failed is not paid for again by itself.
+    func testT18AWishIsSentOnceAndAFailedLookIsNotRepeated() async throws {
+        let server = Server()
+        let effects = await coordinator(server)
+        server.found = .failure(URLError(.timedOut))
+        let answered = await effects.think(Self.cut, wish: "The sun becomes a coin")
+        XCTAssertFalse(answered)
+        XCTAssertEqual(server.questions, [.init(place: Self.cut, wish: "The sun becomes a coin")])
+        XCTAssertFalse(effects.wantsIdeas(Self.cut))
+        XCTAssertNotNil(effects.problem(at: Self.cut))
     }
 
     /// Without her yes to the provider nothing is sent.
     func testWithoutConsentNothingIsBought() async throws {
         let server = Server()
-        server.listed = [try effect()]
         let effects = await coordinator(server, consent: .declined)
-        await effects.price(Self.cut, Self.idea)
-        await effects.make(Self.cut, Self.idea)
-        XCTAssertTrue(server.moves.isEmpty)
+        await effects.make(Self.idea, from: Self.cut)
+        XCTAssertTrue(server.taps.isEmpty)
         XCTAssertNil(effects.problem(at: Self.cut), "not now is not an error")
     }
 
@@ -204,9 +207,11 @@ final class CutEffectTests: XCTestCase {
         server.listed = [try effect(takes: take("t1"))]
         let effects = await coordinator(server, settles: false)
         await effects.choose(Self.cut, take: "t1")
-        await effects.price(Self.cut, Self.idea)
+        await effects.make(Self.idea, from: Self.cut)
+        _ = await effects.think(Self.cut)
         XCTAssertTrue(server.moves.isEmpty)
-        XCTAssertEqual(server.quotes, 0)
+        XCTAssertTrue(server.taps.isEmpty)
+        XCTAssertTrue(server.questions.isEmpty)
         XCTAssertNotNil(effects.problem(at: Self.cut))
     }
 
@@ -218,8 +223,8 @@ final class CutEffectTests: XCTestCase {
         final class Offline: CutEffectClient, @unchecked Sendable {
             func transitions(itemID: String) async throws -> [CutEffect] { throw URLError(.notConnectedToInternet) }
             func videoLoop(itemID: String) async throws -> VideoLoop { throw URLError(.notConnectedToInternet) }
-            func cutEffectOptions(itemID: String, _ place: CutEffectPlace) async throws -> CutEffectOptions { throw APIError.unsupported }
-            func quoteCutEffect(itemID: String, _ place: CutEffectPlace, id: String, _ idea: CutEffectIdea) async throws -> CutEffectQuote { throw APIError.unsupported }
+            func cutEffectIdeas(itemID: String, _ question: CutEffectQuestion) async throws -> CutEffectIdeas { throw APIError.unsupported }
+            func makeCutEffect(itemID: String, _ idea: CutEffectIdea, tap: UUID) async throws { throw APIError.unsupported }
             func moveCutEffect(itemID: String, _ move: CutEffectMove) async throws -> CutEffectAnswer { throw APIError.unsupported }
         }
         effects.configure(.init(client: Offline(), itemID: "item", consent: { .granted }, settle: { true }, draftChanged: {}))

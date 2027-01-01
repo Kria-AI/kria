@@ -119,13 +119,15 @@ extension KriaThoughtSummary {
 /// (and any code in it) stays out of the chat until the creator asks for it.
 struct ThoughtSummaryDisclosure: View {
     let summaries: [KriaThoughtSummary]
+    /// The chat row they are drawn in, when they are (see `chatRowPlace`).
+    var row: String?
     private var visible: [KriaThoughtSummary] {
         summaries.filter { $0.hasText && ($0.status == .streaming || ($0.status == .completed && $0.durationLabel != nil)) }
     }
 
     var body: some View {
         ForEach(visible, id: \.rowID) { summary in
-            ThoughtSummaryRow(summary: summary)
+            ThoughtSummaryRow(summary: summary).chatRowPlace(row, part: summary.rowID)
         }
     }
 }

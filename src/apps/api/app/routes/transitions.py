@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Annotated, Literal, TypeVar
 
 from fastapi import APIRouter, HTTPException
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -19,7 +19,7 @@ from app.config import settings
 from app.database import sync_session
 from app.routes.cutaways import _language, _Route
 from app.routes.generated_media import _native
-from app.services import cut_effects, transitions
+from app.services import cut_effects, transition_ideas, transitions
 from app.services.client_protocol import EFFECT_GROUPS_FEATURE, current_client_features
 from app.services.cut_effects import CutEffectRefused
 from app.services.generated_media_consent import CONSENT_REQUIRED_CODE
@@ -170,6 +170,56 @@ class TransitionsOut(BaseModel):
     transitions: list[TransitionOut]
 
 
+class IdeasBody(_Body):
+    """One cut, the loop, or neither for the whole video. ``wish`` is the creator's own prompt."""
+
+    cut: CutBody | None = None
+    loop: bool = False
+    wish: str = Field(default="", max_length=1000)
+    another: bool = False
+
+    @model_validator(mode="after")
+    def _one_place(self) -> IdeasBody:
+        if self.cut is not None and self.loop:
+            raise ValueError("Name a cut or the loop")
+        return self
+
+    def where(self) -> transition_ideas.Where:
+        if self.cut is not None:
+            return self.cut.left_slot_id, self.cut.right_slot_id
+        return "loop" if self.loop else None
+
+
+class IdeaOut(BaseModel):
+    id: str
+    kind: Literal["cut", "loop"]
+    title: str
+    line: str
+    left_slot_id: str
+    right_slot_id: str
+    start_s: float
+    cut_s: float
+    end_s: float
+    seconds: int
+    estimate_usd: str
+
+
+class IdeasOut(BaseModel):
+    code: str
+    message: str
+    ideas: list[IdeaOut]
+
+
+class MakeBody(_Body):
+    tap: uuid.UUID
+    estimate_usd: str = Field(pattern=r"^[0-9]{1,3}(\.[0-9]{1,4})?$")
+
+
+class MadeOut(BaseModel):
+    kind: Literal["cut", "loop"]
+    group_id: str
+
+
 async def _run(
     user: CurrentUser,
     item_id: uuid.UUID,
@@ -264,6 +314,58 @@ async def transition_options(
         client_protocol,
         lambda db: transitions.transition_options(
             db, user.id, item_id, **body.model_dump(), supported=True
+        ),
+    )
+
+
+@router.post("/{item_id}/transitions/ideas")
+async def read_ideas(
+    item_id: uuid.UUID,
+    body: IdeasBody,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> IdeasOut:
+    """Buys no clip. It may look at the shots, which is slow."""
+    return await _run(
+        user,
+        item_id,
+        native_client,
+        client_protocol,
+        lambda db: transition_ideas.ideas(
+            db,
+            user.id,
+            item_id,
+            where=body.where(),
+            wish=body.wish,
+            another=body.another,
+            supported=True,
+        ),
+    )
+
+
+@router.post("/{item_id}/transitions/ideas/{idea_id}/make")
+async def make_idea(
+    item_id: uuid.UUID,
+    idea_id: uuid.UUID,
+    body: MakeBody,
+    user: CurrentUser,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> MadeOut:
+    return await _run(
+        user,
+        item_id,
+        native_client,
+        client_protocol,
+        lambda db: transition_ideas.make_idea(
+            db,
+            user.id,
+            item_id,
+            str(idea_id),
+            tap=str(body.tap),
+            estimate_usd=body.estimate_usd,
+            supported=True,
         ),
     )
 

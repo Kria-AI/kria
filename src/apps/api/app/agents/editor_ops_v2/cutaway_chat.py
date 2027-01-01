@@ -8,6 +8,10 @@ opened the family ``cutaway`` and wrote ``snapshot["cutaways"]``.
 ``request_joke`` (KRI-1826) takes the same fields and asks for a joke idea: a picture that plays
 over a figurative phrase and ends as she reacts. Offered only where the section also lists
 ``jokes``, which opens the family ``cutaway_joke``, so every other prompt stays as it was.
+
+``request_visual {kind, slot_index, request, prompt}`` asks for any picture change over one clip of
+a Montage. Offered only where ``visual_chat.view`` wrote ``snapshot["visual_asks"]``, which opens
+the family ``visual_ask``.
 """
 
 from __future__ import annotations
@@ -19,9 +23,13 @@ from app.agents.editor_ops_v2 import OpSpec
 
 FAMILY = "cutaway"
 JOKE_FAMILY = "cutaway_joke"
-SERVER_ACTIONS = frozenset({"request_cutaway", "request_joke"})
+VISUAL_FAMILY = "visual_ask"
+SERVER_ACTIONS = frozenset({"request_cutaway", "request_joke", "request_visual"})
 MAX_QUOTE_CHARS = 300
 MAX_IDEA_CHARS = 300
+MAX_REQUEST_CHARS = 400
+MAX_PROMPT_CHARS = 1200
+VISUAL_KINDS = ("change_clip", "new_clip")
 
 
 def offered(snapshot: Any) -> dict[str, Any] | None:
@@ -93,6 +101,27 @@ def _coerce_request_joke(name: str, payload: dict, snapshot: dict, state: Any) -
     return _coerce_request_cutaway(name, payload, snapshot, state)
 
 
+def _coerce_request_visual(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None:
+    slots = snapshot.get("slots") if isinstance(snapshot, dict) else None
+    index = payload.get("slot_index")
+    kind = payload.get("kind")
+    request = _clean(payload.get("request"), MAX_REQUEST_CHARS)
+    prompt = _clean(payload.get("prompt"), MAX_PROMPT_CHARS)
+    if (
+        not isinstance(snapshot.get("visual_asks"), dict)
+        or type(index) is not int
+        or not isinstance(slots, list)
+        or not 0 <= index < len(slots)
+        or slots[index].get("removed")
+        or kind not in VISUAL_KINDS
+        or request is None
+        or prompt is None
+    ):
+        state.invalid_value()
+        return None
+    return {"kind": kind, "slot_index": index, "request": request, "prompt": prompt}
+
+
 SPECS: list[OpSpec] = [
     OpSpec(
         name="request_cutaway",
@@ -107,6 +136,13 @@ SPECS: list[OpSpec] = [
         fields=frozenset({"quote", "said_at_s", "idea"}),
         family=frozenset({JOKE_FAMILY}),
         coerce=_coerce_request_joke,
+    ),
+    OpSpec(
+        name="request_visual",
+        required=frozenset({"kind", "slot_index", "request", "prompt"}),
+        fields=frozenset({"kind", "slot_index", "request", "prompt"}),
+        family=frozenset({VISUAL_FAMILY}),
+        coerce=_coerce_request_visual,
     ),
 ]
 
