@@ -113,7 +113,7 @@ struct EditorSplitScreenSection: Equatable, Sendable, Identifiable {
     var presentation: SplitScreenPresentation?
     /// The panel that becomes full screen in a contact-sheet reveal.
     var revealPanel: Int?
-    /// Per-panel postcard displacement. Only postcards may have these offsets.
+    /// Per-panel postcard displacement. Postcards and card decks support these offsets.
     var panelOffsets: [SplitScreenPanelOffset]?
 
     init(id: String, durationS: Double, panelCount: Int, panelWeights: [Double]? = nil, gutter: Double = 0, backgroundColor: String = "#000000",
@@ -180,6 +180,11 @@ struct EditorSplitScreenSection: Equatable, Sendable, Identifiable {
         switch presentation {
         case nil:
             return revealPanel == nil && panelOffsets == nil
+        case .pairAbove, .pairBelow, .yearReel, .photoCascade, .singlePrint:
+            return panelCount == 3 && !collapseEmptyPanels && revealPanel == nil && panelOffsets == nil
+        case .cardDeck, .photoGrid:
+            return !collapseEmptyPanels && revealPanel == nil && panelOffsets?.count == panelCount
+                && panelOffsets?.allSatisfy(Self.isValid) == true
         case .postcards:
             return panelCount == 3 && !collapseEmptyPanels && revealPanel == nil
                 && panelOffsets?.count == 3 && panelOffsets?.allSatisfy(Self.isValid) == true
@@ -278,9 +283,22 @@ extension EditorDocument {
             let sectionMembers = clips.filter { !$0.removed && $0.splitSectionID == section.id }
             // A section of only blanks has nothing to play.
             guard sectionMembers.contains(where: { !$0.isBlank }) else { return false }
-            if section.presentation != nil {
+            if section.presentation == .yearReel {
                 guard !sectionMembers.contains(where: \.isBlank),
-                      Set(sectionMembers.compactMap(\.splitPanelIndex)) == [0, 1, 2] else { return false }
+                      sectionMembers.contains(where: { $0.splitPanelIndex == 1 }) else { return false }
+            } else if section.presentation == .photoCascade || section.presentation == .singlePrint {
+                guard !sectionMembers.contains(where: \.isBlank) else { return false }
+            } else if section.presentation != nil {
+                guard !sectionMembers.contains(where: \.isBlank) else { return false }
+                let occupied = Set(sectionMembers.compactMap(\.splitPanelIndex))
+                if occupied.count != section.panelCount {
+                    // Only an actual deletion in a recap can leave a designed
+                    // slot empty. A malformed template still fails validation.
+                    let vacant = tombstones.filter {
+                        $0.splitSectionID == section.id && $0.raw["recap_gap"] == .bool(true)
+                    }.compactMap(\.splitPanelIndex)
+                    guard Set(0..<section.panelCount).isSubset(of: occupied.union(vacant)) else { return false }
+                }
             }
             if section.presentation == .contactSheetReveal {
                 guard sectionMembers.contains(where: {
@@ -326,5 +344,72 @@ extension EditorDocument {
                     spans.map(\.start).filter { $0 > local }.min() ?? section.durationS)
         }
         return (spans.map(\.end).max() ?? 0, section.durationS)
+    }
+}
+
+extension EditorDocument {
+    /// Generated layouts require occupied panels. Keep the section's clock and
+    /// surviving slot IDs when the user removes a single shot from a batch.
+    mutating func reflowRecapAfterDeletion(from before: EditorDocument) {
+        let remaining = Set(clips.compactMap(\.id))
+        let affected = Set(before.clips.filter { slot in
+            slot.id.map { !remaining.contains($0) } ?? false
+        }.compactMap(\.splitSectionID))
+        for i in splitScreenSections.indices where affected.contains(splitScreenSections[i].id) {
+            let section = splitScreenSections[i]
+            let members = clips.indices.filter { clips[$0].splitSectionID == section.id && !clips[$0].removed }
+            guard !members.isEmpty, !members.contains(where: { clips[$0].isBlank }) else { continue }
+            let lanes = Set(members.compactMap { clips[$0].splitPanelIndex }).sorted()
+            if section.presentation == .yearReel || section.presentation == .singlePrint {
+                // Fill the deleted exposure with an adjacent still, never
+                // stretching a movie past the end of its available footage.
+                let ordered = members.sorted { clips[$0].splitOffsetS < clips[$1].splitOffsetS }
+                if section.presentation == .yearReel && !lanes.contains(1), let lane = lanes.first {
+                    // If the last center shot goes, promote one side sequence
+                    // so the opening always has a real center.
+                    for index in members where clips[index].splitPanelIndex == lane {
+                        let offset = clips[index].splitOffsetS
+                        clips[index].setSplitMembership(sectionID: section.id, panelIndex: 1, offset: offset)
+                    }
+                }
+                guard lanes.count == 1 else { continue }
+                for (n, index) in ordered.enumerated() where clips[index].raw["source_kind"] == .string("image") {
+                    let start = n == 0 ? 0 : clips[index].splitOffsetS
+                    let end = n + 1 < ordered.count ? clips[ordered[n + 1]].splitOffsetS : section.durationS
+                    clips[index].setSplitMembership(sectionID: section.id, panelIndex: section.presentation == .yearReel ? 1 : lanes[0], offset: start)
+                    clips[index].durationS = end - start
+                }
+                continue
+            }
+            // A missing row remains selectable at its original position.
+            // Retain its entrance and the styling of the remaining panels.
+            for index in tombstones.indices where tombstones[index].splitSectionID == section.id {
+                tombstones[index].raw["recap_gap"] = .bool(true)
+            }
+            guard section.presentation == .contactSheetReveal else { continue }
+            let eligible = members.compactMap { index -> Int? in
+                let clip = clips[index]
+                guard clip.splitOffsetS <= section.durationS * (2 / 3) + 0.000001,
+                      clip.splitOffsetS + (clip.durationS ?? 0) >= section.durationS - 0.000001 else { return nil }
+                return clip.splitPanelIndex
+            }
+            if let fallback = eligible.first {
+                if !eligible.contains(section.revealPanel ?? -1) { splitScreenSections[i].revealPanel = fallback }
+                continue
+            }
+            // No surviving shot covers the reveal. Keep the remaining footage
+            // playable rather than requiring a missing source at export.
+            let single = lanes.count == 1
+            splitScreenSections[i] = EditorSplitScreenSection(
+                id: section.id, durationS: section.durationS, panelCount: single ? 3 : lanes.count,
+                gutter: single ? 0 : section.gutter, backgroundColor: section.backgroundColor,
+                collapseEmptyPanels: !single, presentation: single ? .singlePrint : nil)
+            for index in members {
+                guard let lane = clips[index].splitPanelIndex, let position = lanes.firstIndex(of: lane) else { continue }
+                let offset = clips[index].splitOffsetS
+                clips[index].setSplitMembership(sectionID: section.id, panelIndex: single ? 1 : position, offset: offset)
+                if single { clips[index].raw["media_transform"] = .object(["scale": .number(1)]) }
+            }
+        }
     }
 }

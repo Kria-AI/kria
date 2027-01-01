@@ -223,6 +223,8 @@ struct KriaAnswerStack: View {
     var decide: (() -> Void)?
     /// A failed send offers "Try again", which sends the same answer again; off, the failure says to tap it again.
     var retriesFailedSend = false
+    /// KRI-1846: names this question for `keepsChatDraft`, so an answer that could not be sent keeps its "Try again".
+    var draftKey = ""
     let select: (KriaAnswerOption) -> Void
 
     @State private var tappedID: String?
@@ -285,6 +287,8 @@ struct KriaAnswerStack: View {
                     .accessibilityIdentifier("answer-let-kria-decide")
             }
         }
+        .keepsChatDraft($failedOption, "\(draftKey)/tapped") { _ in !draftKey.isEmpty }
+        .keepsChatDraft($sendFailed, "\(draftKey)/failed") { _ in !draftKey.isEmpty }
         .onChange(of: isSending) { wasSending, nowSending in
             if wasSending, !nowSending, tappedID != nil {
                 sendFailed = true

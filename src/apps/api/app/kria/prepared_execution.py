@@ -95,6 +95,7 @@ _DECISION_FIELDS: dict[str, frozenset[str]] = {
         {
             "audio_strategy",
             "song_sync",
+            "song_part",
             "resolved_song_takes",
             "voice_mode",
             "selected_music_section",

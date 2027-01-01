@@ -19,6 +19,8 @@ on:
         type: boolean
         default: false
     outputs:
+      api_matrix:
+        value: ${{ jobs.select.outputs.api_matrix }}
       api:
         value: ${{ jobs.select.outputs.api }}
       shared_motion:
@@ -61,6 +63,7 @@ jobs:
     # 2026-11-19; without them (ci.yml) the full-history checkout dominates.
     timeout-minutes: 15
     outputs:
+      api_matrix: ${{ steps.plan.outputs.api_matrix }}
       api: ${{ steps.select.outputs.api }}
       shared_motion: ${{ steps.select.outputs.shared_motion }}
       ios: ${{ steps.select.outputs.ios }}
@@ -107,3 +110,14 @@ jobs:
           CI_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ inputs.push_native_selection && github.token || '' }}
         run: python3 scripts/ci/select-tests.py
+      - name: Distribute API tests by measured time
+        id: plan
+        if: steps.select.outputs.api == 'true'
+        env:
+          CI_EVENT: ${{ github.event_name }}
+          CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD: ${{ github.event.pull_request.head.sha }}
+          IDS: ${{ steps.select.outputs.journey_ids }}
+          COVERAGE: ${{ steps.select.outputs.journey_coverage }}
+          CI_API_SELECTION: ${{ vars.CI_API_SELECTION }}
+        run: python3 scripts/ci/api-tests.py matrix

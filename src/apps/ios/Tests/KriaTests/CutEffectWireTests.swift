@@ -59,79 +59,72 @@ final class CutEffectWireTests: XCTestCase {
         }
     }
 
-    func testATransitionFromTheOptionsToItsRemoval() async throws {
+    private let tap = UUID(uuidString: "5b0a4f0e-6b43-4d3a-9d15-9d0f0b6f1830")!
+
+    func testATransitionFromItsIdeaToItsRemoval() async throws {
         try open("transition")
         let api = NativeEditorTestSupport.api()
         let place = CutEffectPlace.cut(left: "cut-0", right: "cut-1")
-        let idea = CutEffectIdea(parts: ["detail": "the round light", "opening": "its warm glow", "reveal": "the lamp"])
-        var other = idea
-        other.parts["opening"] = "warm fog"
 
-        let options = try await step("options") { try await api.cutEffectOptions(itemID: "item", place) }
-        XCTAssertTrue(options.connects)
-        XCTAssertFalse(options.options.isEmpty)
-        XCTAssertFalse(options.starters.isEmpty)
-        XCTAssertTrue(options.starters.allSatisfy { !$0.id.isEmpty && $0.idea.isComplete(place.fields) && $0.idea.parts.count == place.fields.count })
-
-        let added = try effect(try await step("add") { try await api.moveCutEffect(itemID: "item", .add(place, duration: 2, balance: 0.5)) })
-        XCTAssertEqual([added.leftSlotID, added.rightSlotID], ["cut-0", "cut-1"])
-        XCTAssertNil(added.activeTakeID)
-
-        let quote = try await step("quote") { try await api.quoteCutEffect(itemID: "item", place, id: added.id, idea) }
-        XCTAssertEqual(quote.seconds, 2)
-        XCTAssertEqual(quote.estimateUSD, "0.20")
-        XCTAssertNil(quote.reuseTakeID)
-
+        let all = try await step("ideas of the video") { try await api.cutEffectIdeas(itemID: "item", .init()) }
+        XCTAssertTrue(all.ideas.contains { $0.place == place })
+        XCTAssertTrue(all.ideas.contains { $0.place == .loop })
+        XCTAssertFalse(all.message.isEmpty)
+        let found = try await step("ideas") { try await api.cutEffectIdeas(itemID: "item", .init(place: place)) }
+        let idea = try XCTUnwrap(found.ideas.first)
+        XCTAssertEqual(idea.place, place)
+        XCTAssertFalse(idea.title.isEmpty || idea.line.isEmpty)
+        XCTAssertEqual([idea.estimateUSD, String(idea.seconds)], ["0.20", "2"])
         do {
-            _ = try await step("make refused") { try await api.moveCutEffect(itemID: "item", .make(place, id: added.id, other, digest: quote.digest)) }
-            XCTFail("an approval for other words was taken")
+            _ = try await step("ideas for words") { try await api.cutEffectIdeas(itemID: "item", .init(place: place, wish: "A title")) }
+            XCTFail("an idea that asks for lettering was taken")
+        } catch {
+            guard case .refused("idea_asks_for_words", _) = CutawayProblem(error) else { return XCTFail("\(error)") }
+        }
+
+        let cheap = CutEffectIdea(id: idea.id, kind: idea.kind, title: idea.title, line: idea.line, leftSlotID: idea.leftSlotID, rightSlotID: idea.rightSlotID,
+                                  cutS: idea.cutS, seconds: idea.seconds, estimateUSD: "0.01")
+        do {
+            try await step("make refused") { try await api.makeCutEffect(itemID: "item", cheap, tap: tap) }
+            XCTFail("a clip was sold above the price shown")
         } catch {
             guard case .refused("quote_changed", let message) = CutawayProblem(error) else { return XCTFail("\(error)") }
             XCTAssertFalse(message.isEmpty)
         }
+        try await step("make") { try await api.makeCutEffect(itemID: "item", idea, tap: tap) }
 
-        let making = try effect(try await step("make") { try await api.moveCutEffect(itemID: "item", .make(place, id: added.id, idea, digest: quote.digest)) })
+        let listed = try await step("list making") { try await api.transitions(itemID: "item") }
+        let making = try XCTUnwrap(listed.first)
+        XCTAssertEqual([making.leftSlotID, making.rightSlotID], ["cut-0", "cut-1"])
         XCTAssertTrue(making.pending)
         XCTAssertEqual(making.takes.map(\.state), [.making])
         XCTAssertNil(making.usable(making.takes.first?.id))
 
-        let listed = try await step("list") { try await api.transitions(itemID: "item") }
-        let ready = try XCTUnwrap(listed.first)
+        let finished = try await step("list") { try await api.transitions(itemID: "item") }
+        let ready = try XCTUnwrap(finished.first)
         let take = try XCTUnwrap(ready.usable(ready.takes.first?.id))
         XCTAssertFalse(ready.pending)
         XCTAssertNil(ready.activeTakeID, "a finished version waits until it is used")
 
-        let playing = try effect(try await step("choose") { try await api.moveCutEffect(itemID: "item", .choose(place, id: added.id, take: take.id)) })
+        let playing = try effect(try await step("choose") { try await api.moveCutEffect(itemID: "item", .choose(place, id: ready.id, take: take.id)) })
         XCTAssertEqual(playing.activeTakeID, take.id)
-
-        let again = try await step("quote again") { try await api.quoteCutEffect(itemID: "item", place, id: added.id, idea) }
-        XCTAssertEqual(again.reuseTakeID, take.id)
-
-        let off = try effect(try await step("change") { try await api.moveCutEffect(itemID: "item", .change(place, id: added.id, ["bypassed": .bool(true)])) })
+        let off = try effect(try await step("change") { try await api.moveCutEffect(itemID: "item", .change(place, id: ready.id, ["bypassed": .bool(true)])) })
         XCTAssertTrue(off.bypassed)
-
-        let removed = try await step("remove") { try await api.moveCutEffect(itemID: "item", .remove(place, id: added.id)) }
+        let removed = try await step("remove") { try await api.moveCutEffect(itemID: "item", .remove(place, id: ready.id)) }
         XCTAssertEqual(removed, .removed)
         let left = try await step("list empty") { try await api.transitions(itemID: "item") }
         XCTAssertTrue(left.isEmpty)
         XCTAssertTrue(steps.isEmpty)
     }
 
-    func testALoopFromTheOptionsToItsRemoval() async throws {
+    func testALoopFromItsIdeaToItsRemoval() async throws {
         try open("loop")
         let api = NativeEditorTestSupport.api()
-        let idea = CutEffectIdea(parts: ["detail": "light", "motif": "its warm glow"])
 
-        let options = try await step("options") { try await api.cutEffectOptions(itemID: "item", .loop) }
-        XCTAssertTrue(options.connects)
-        XCTAssertFalse(options.starters.isEmpty)
-        XCTAssertTrue(options.starters.allSatisfy { $0.idea.isComplete(CutEffectIdea.loopFields) && $0.idea.parts.count == 2 })
-
-        let added = try effect(try await step("add") { try await api.moveCutEffect(itemID: "item", .add(.loop, duration: 2, balance: 1)) })
-        XCTAssertEqual(added.sound, .asIs)
-        let quote = try await step("quote") { try await api.quoteCutEffect(itemID: "item", .loop, id: added.id, idea) }
-        let making = try effect(try await step("make") { try await api.moveCutEffect(itemID: "item", .make(.loop, id: added.id, idea, digest: quote.digest)) })
-        XCTAssertTrue(making.pending)
+        let found = try await step("ideas") { try await api.cutEffectIdeas(itemID: "item", .init(place: .loop)) }
+        let idea = try XCTUnwrap(found.ideas.first)
+        XCTAssertEqual(idea.place, .loop)
+        try await step("make") { try await api.makeCutEffect(itemID: "item", idea, tap: tap) }
 
         let state = try await step("read") { try await api.videoLoop(itemID: "item") }
         let ready = try XCTUnwrap(state.loop)
@@ -139,22 +132,24 @@ final class CutEffectWireTests: XCTestCase {
         XCTAssertNil(ready.activeTakeID, "a finished version waits until it is used")
         let take = try XCTUnwrap(ready.usable(ready.takes.first?.id))
 
-        let playing = try effect(try await step("choose") { try await api.moveCutEffect(itemID: "item", .choose(.loop, id: added.id, take: take.id)) })
+        let playing = try effect(try await step("choose") { try await api.moveCutEffect(itemID: "item", .choose(.loop, id: ready.id, take: take.id)) })
         XCTAssertEqual(playing.activeTakeID, take.id)
-        let faded = try effect(try await step("change") { try await api.moveCutEffect(itemID: "item", .change(.loop, id: added.id, ["sound": .string("fade")])) })
+        let faded = try effect(try await step("change") { try await api.moveCutEffect(itemID: "item", .change(.loop, id: ready.id, ["sound": .string("fade")])) })
         XCTAssertEqual(faded.sound, .fade)
-        let removed = try await step("remove") { try await api.moveCutEffect(itemID: "item", .remove(.loop, id: added.id)) }
+        let moved = try effect(try await step("move") { try await api.moveCutEffect(itemID: "item", .moveLoop(duration: 2)) })
+        XCTAssertEqual(moved.takes.map(\.id), ready.takes.map(\.id), "the loop keeps its versions")
+        let removed = try await step("remove") { try await api.moveCutEffect(itemID: "item", .remove(.loop, id: ready.id)) }
         guard case .loop(let gone) = removed else { return XCTFail("\(removed)") }
         XCTAssertNil(gone.loop)
         XCTAssertTrue(steps.isEmpty)
     }
 
-    /// T17: the server refuses control characters, joiners and more than 160 code points, so the field never holds them.
+    /// T17: the server refuses control characters, joiners and more than 1000 code points, so the field never holds them.
     func testT17TheFieldHoldsOnlyWordsTheServerTakes() {
-        XCTAssertEqual(CutEffectIdea.typed("the sea\nat night"), "the sea at night")
-        XCTAssertEqual(CutEffectIdea.typed("ışık, Straße, das Meer"), "ışık, Straße, das Meer")
-        XCTAssertEqual(CutEffectIdea.typed("a\u{0}b\u{200B}c"), "abc")
-        XCTAssertFalse(CutEffectIdea.typed("👨‍👩‍👧").unicodeScalars.contains("\u{200D}"))
-        XCTAssertEqual(CutEffectIdea.typed(String(repeating: "👍🏽", count: 100)).unicodeScalars.count, CutEffectIdea.longest)
+        XCTAssertEqual(CutEffectWish.typed("the sea\nat night"), "the sea at night")
+        XCTAssertEqual(CutEffectWish.typed("ışık, Straße, das Meer"), "ışık, Straße, das Meer")
+        XCTAssertEqual(CutEffectWish.typed("a\u{0}b\u{200B}c"), "abc")
+        XCTAssertFalse(CutEffectWish.typed("👨‍👩‍👧").unicodeScalars.contains("\u{200D}"))
+        XCTAssertEqual(CutEffectWish.typed(String(repeating: "👍🏽", count: 700)).unicodeScalars.count, CutEffectWish.longest)
     }
 }

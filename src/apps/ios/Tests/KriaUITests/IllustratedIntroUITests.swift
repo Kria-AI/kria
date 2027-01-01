@@ -18,8 +18,8 @@ final class IllustratedIntroUITests: XCTestCase {
 
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
-    /// Scrolls the panel near its right edge. The sliders of the form start at their lowest value, so a finger on the left
-    /// takes hold of a thumb and the page stays where it is.
+    /// Scrolls the panel near its right edge. A finger on the left could take hold of something
+    /// that moves by itself.
     private func scroll(_ app: XCUIApplication, from: Double, to: Double) {
         app.coordinate(withNormalizedOffset: .init(dx: 0.88, dy: from))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.88, dy: to)), withVelocity: .slow, thenHoldForDuration: 0.2)
@@ -55,7 +55,7 @@ final class IllustratedIntroUITests: XCTestCase {
         let row = app.buttons["native-editor-open-intro"]
         reveal(row, in: app)
         row.tap()
-        XCTAssertTrue(app.buttons["intro-placement-insert"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["intro-make"].waitForExistence(timeout: 10), "ideas are there and nothing had to be filled in")
     }
 
     private func waitUntilSelected(_ element: XCUIElement) {
@@ -63,63 +63,43 @@ final class IllustratedIntroUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
     }
 
-    private func type(_ text: String, into id: String, in app: XCUIApplication) {
-        let field = app.textFields["intro-field-\(id)"]
-        reveal(field, in: app)
-        field.tap()
-        // Return closes the keyboard, so the next field is in reach.
-        field.typeText(text + "\n")
-        XCTAssertEqual(field.value as? String, text)
-    }
-
-    private func fillIn(_ app: XCUIApplication) {
-        let place = app.buttons["intro-placement-insert"]
-        reveal(place, in: app)
-        place.tap()
-        // Capitals first, as the keyboard would make them anyway.
-        for (id, text) in [("object", "The gelato cup"), ("texture", "Melting swirl"), ("medium", "Loose blue ink lines"), ("destination", "A steep street")] {
-            type(text, into: id, in: app)
-        }
-        for (language, title, subtitle) in [("en", "Lisboa", "THE GELATO RUN"), ("tr", "Lizbon", "DONDURMA PEŞİNDE")] {
-            let button = app.buttons["intro-language-\(language)"]
-            reveal(button, in: app, up: language == "tr")
-            button.tap()
-            type(title, into: "title", in: app)
-            type(subtitle, into: "subtitle", in: app)
-        }
-    }
-
-    /// P2, P7, P10: she chooses the place, sees the price before the button that pays, adds the finished clip herself, and
-    /// changes language and place without a price.
-    func testP2P7P10AnIntroIsPricedMadeAddedAndSwitched() {
+    /// P2, P7, P10, P13, P14: ready ideas without a price, one typed idea, a clip that waits until it is added, and a
+    /// change of language and place.
+    func testP2P7P10AnIntroIsPickedMadeAddedAndSwitched() {
         let app = launch()
         openIntro(app)
-        XCTAssertFalse(app.buttons["intro-placement-insert"].isSelected, "no place is chosen for her")
-        XCTAssertFalse(app.buttons["intro-placement-cover"].isSelected)
-        shot(app, "intro-form")
-        let quote = app.buttons["intro-quote"]
-        reveal(quote, in: app)
-        XCTAssertFalse(quote.isEnabled, "nothing to price yet")
-        reveal(app.buttons["intro-placement-insert"], in: app, up: true)
-        fillIn(app)
-        reveal(quote, in: app)
-        XCTAssertTrue(quote.isEnabled)
-        XCTAssertFalse(app.buttons["intro-make"].exists)
-        quote.tap()
-        XCTAssertTrue(element(app, "intro-price").waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields.count + app.textViews.count, 1, "one field for an idea of their own, and no form")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$'")).count, 0, "no price")
+        XCTAssertTrue(app.buttons["intro-idea-0"].isSelected)
+        XCTAssertTrue(element(app, "intro-preview").waitForExistence(timeout: 5), "the opening is shown over the video")
+        shot(app, "intro-ideas")
+        app.buttons["intro-idea-1"].tap()
+        waitUntilSelected(app.buttons["intro-idea-1"])
+        XCTAssertTrue(element(app, "intro-line").label.contains("chalk"), "P14: what is marked is what is made")
+        let wish = element(app, "intro-wish")
+        reveal(wish, in: app)
+        wish.tap()
+        wish.typeText("The tram melts into watercolour")
+        let send = app.buttons["intro-wish-send"]
+        reveal(send, in: app)
+        send.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "The tram melts into watercolour")).firstMatch.waitForExistence(timeout: 10))
         let make = app.buttons["intro-make"]
-        reveal(make, in: app)
-        shot(app, "intro-price")
+        let inView = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: make)
+        XCTAssertEqual(XCTWaiter.wait(for: [inView], timeout: 5), .completed, "the panel shows the new idea")
+        XCTAssertTrue(app.buttons["intro-idea-0"].isSelected, "her own opening is the one that is made")
+        shot(app, "intro-own-idea")
         make.tap()
         let add = app.buttons["intro-place"]
         XCTAssertTrue(add.waitForExistence(timeout: 20), "the clip is finished and waits")
         XCTAssertFalse(app.buttons["intro-remove"].exists, "it is not in the video yet")
+        XCTAssertFalse(element(app, "intro-preview").exists, "P13")
         reveal(add, in: app, up: true)
         shot(app, "intro-ready")
         add.tap()
         XCTAssertTrue(app.buttons["intro-remove"].waitForExistence(timeout: 10))
         let turkish = app.buttons["intro-language-tr"], english = app.buttons["intro-language-en"], over = app.buttons["intro-placement-cover"]
-        XCTAssertTrue(turkish.isSelected, "the language she was writing in")
+        XCTAssertTrue(turkish.isSelected, "the language of the idea")
         reveal(english, in: app)
         english.tap()
         waitUntilSelected(english)
@@ -128,7 +108,6 @@ final class IllustratedIntroUITests: XCTestCase {
         over.tap()
         waitUntilSelected(over)
         XCTAssertTrue(element(app, "intro-ends-elsewhere").waitForExistence(timeout: 5), "the clip was made for the other place")
-        XCTAssertFalse(element(app, "intro-price").exists)
         XCTAssertFalse(app.buttons["intro-make"].exists)
         let remove = app.buttons["intro-remove"]
         reveal(remove, in: app)
@@ -140,8 +119,8 @@ final class IllustratedIntroUITests: XCTestCase {
     func testP11TheLargestTurkishTextKeepsEveryActionReachable() {
         let app = launch(language: "tr", textSize: "accessibility5")
         openIntro(app)
-        shot(app, "intro-form-tr-ax5")
-        for id in ["intro-placement-insert", "intro-placement-cover", "intro-language-tr", "intro-quote"] {
+        shot(app, "intro-ideas-tr-ax5")
+        for id in ["intro-make", "intro-other-ideas"] {
             let button = app.buttons[id]
             reveal(button, in: app)
             XCTAssertFalse(button.label.isEmpty, id)

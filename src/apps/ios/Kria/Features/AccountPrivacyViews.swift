@@ -97,7 +97,7 @@ struct AIConsentView: View {
                         .accessibilityAddTraits(.isHeader)
                         .signInEntrance(.headline, appeared: appeared, reduceMotion: effectiveReduceMotion)
                     VStack(alignment: .leading, spacing: 22) {
-                        Text("Kria uses AI to plan edits and create captions from your instructions and footage.")
+                        Text("Kria uses AI to plan edits, create captions and make clips and music from your instructions and footage.")
                             .font(KriaFont.body(15))
                             .lineSpacing(4)
                             .foregroundStyle(KriaColor.ink)
@@ -105,6 +105,22 @@ struct AIConsentView: View {
                             .font(KriaFont.body(15))
                             .lineSpacing(4)
                             .foregroundStyle(KriaColor.ink)
+                        Text("To make AI clips and music, fal (US) receives your prompt and up to two still frames. If you ask Kria to change a clip, fal also receives up to five seconds of it, without sound. fal passes these to Alibaba (Happy Wan video model). ElevenLabs receives music prompts only.")
+                            .font(KriaFont.body(15))
+                            .lineSpacing(4)
+                            .foregroundStyle(KriaColor.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("ai-consent-clip-providers")
+                        Text("fal keeps no request history and deletes files within an hour. Alibaba and ElevenLabs apply their own retention, which Kria does not control.")
+                            .font(KriaFont.body(15))
+                            .lineSpacing(4)
+                            .foregroundStyle(KriaColor.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Generated clips are labelled as AI-made. You approve each one before it is made.")
+                            .font(KriaFont.body(15))
+                            .lineSpacing(4)
+                            .foregroundStyle(KriaColor.ink)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text("Only selected media is uploaded: originals for cloud editing or smaller copies for analysis.")
                             .font(KriaFont.body(15))
                             .lineSpacing(4)
@@ -143,6 +159,8 @@ struct AIConsentView: View {
                 .frame(maxWidth: 560, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
+            // The page scrolls at every text size, so its text must not show behind the clock.
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 0).background(KriaColor.paper) }
             .background(KriaColor.paper)
             .sheet(isPresented: $showsAccount) { NavigationStack { AccountView() } }
         }

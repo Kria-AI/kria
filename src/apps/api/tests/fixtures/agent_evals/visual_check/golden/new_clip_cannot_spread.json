@@ -1,0 +1,26 @@
+{
+  "agent": "nova.compose.visual_check",
+  "prompt_version": "vc-82f407572da4",
+  "input": {
+    "kind": "new_clip",
+    "request": "A plane lands",
+    "prompt": "A passenger plane lands at golden hour. One continuous shot.",
+    "seconds": 3.0
+  },
+  "raw_text": "{\"schema_version\": 1, \"faults\": [\"spread\", \"spread\"], \"seen\": \"A plane lands.\", \"again\": \"\"}",
+  "output": {
+    "schema_version": 1,
+    "faults": [],
+    "seen": "A plane lands.",
+    "again": ""
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "HAND-WRITTEN answer, not recorded model output. There is no footage it could have spread over.",
+    "expect": {
+      "faults": [],
+      "again": false
+    }
+  },
+  "prompt_sha": "92312a38cb8dcb87"
+}

@@ -2,6 +2,291 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.44.0] - 2027-01-01
+
+### Changed
+- docs(ci): nightly capacity model — six or seven parts, or a unit-only leg, at tail durations (KRI-1943) (#3036) <!-- release-pr: 3036 -->
+
+## [0.93.43.0] - 2027-01-01
+
+### Changed
+- ci(ios): nightly UI tests run after a red unit step, shard 1 fits its time, alert names unfinished tests (KRI-1943) (#3030) <!-- release-pr: 3030 -->
+
+## [0.93.42.0] - 2027-01-01
+
+### Changed
+- fix(api): keep a paid clip that is larger than fal reports (KRI-1830) (#3029) <!-- release-pr: 3029 -->
+
+## [0.93.41.0] - 2027-01-01
+
+### Changed
+- ci(ios): overlap simulator discovery with checkout and compilation (#3028) <!-- release-pr: 3028 -->
+
+## [0.93.40.0] - 2027-01-01
+
+### Changed
+- test(ios): reuse the transparent paste fixture and check every PNG byte (#3027) <!-- release-pr: 3027 -->
+
+## [0.93.39.0] - 2027-01-01
+
+### Changed
+- ci(api): refresh the test times that balance the API runners (KRI-1534) (#3026) <!-- release-pr: 3026 -->
+
+## [0.93.38.0] - 2027-01-01
+
+### Changed
+- ci(ios): find a verified native build after contracts-only pushes (#3025) <!-- release-pr: 3025 -->
+
+## [0.93.37.0] - 2027-01-01
+
+### Changed
+- test(ios): synchronize intake wake and cancellation without fixed delays (#3024) <!-- release-pr: 3024 -->
+
+## [0.93.36.0] - 2027-01-01
+
+### Changed
+- feat(visuals): transitions and the opening as pictures, without prices (KRI-1830) (#3019) <!-- release-pr: 3019 -->
+
+## [0.93.35.0] - 2027-01-01
+
+### Changed
+- fix(ci): fail closed on unverified iPhone baseline inputs (KRI-1534) (#3021) <!-- release-pr: 3021 -->
+
+## [0.93.34.0] - 2027-01-01
+
+### Changed
+- fix(review): count all running processes when one exits mid-count (KRI-1534) (#3022) <!-- release-pr: 3022 -->
+
+## [0.93.33.0] - 2026-12-31
+
+### Changed
+- ci(ios): build independent XCTest suites on the simulator against verified main inputs (#3018) <!-- release-pr: 3018 -->
+
+## [0.93.32.0] - 2026-12-31
+
+### Changed
+- feat(visuals): a preview picture before a clip is made (KRI-1830) (#3004) <!-- release-pr: 3004 -->
+
+## [0.93.31.0] - 2026-12-31
+
+### Fixed
+- fix(kria): the part of the song typed in the chat is used, not asked for (KRI-1979) (#3017) <!-- release-pr: 3017 -->
+
+## [0.93.30.0] - 2026-12-31
+
+### Changed
+- ci: size API jobs by impacted tests and recorded durations (#3011) <!-- release-pr: 3011 -->
+
+## [0.93.29.0] - 2026-12-31
+
+### Fixed
+- fix(kria): "zoom in on each line that starts with ..." is not a trim (KRI-1970) (#3016) <!-- release-pr: 3016 -->
+
+## [0.93.28.0] - 2026-12-31
+
+### Fixed
+- fix(kria): "Keep my voice" on a Talking video is judged by the sound it plays (KRI-1971) (#3015) <!-- release-pr: 3015 -->
+
+## [0.93.27.0] - 2026-12-31
+
+### Fixed
+- fix(kria): a Talking video made from every clip is never "can't do this" (KRI-1969) (#3008) <!-- release-pr: 3008 -->
+
+## [0.93.26.0] - 2026-12-31
+
+### Changed
+- feat(ios): Select a whole Photos album for upload (KRI-1981) (#3003) <!-- release-pr: 3003 -->
+
+## [0.93.25.0] - 2026-12-31
+
+### Changed
+- ci: flag it when PR checks are slower than 20 minutes (#3010) <!-- release-pr: 3010 -->
+
+## [0.93.24.0] - 2026-12-31
+
+### Changed
+- feat(ios): connect new and saved Year Recaps to Kria chat (KRI-1952) (#2990) <!-- release-pr: 2990 -->
+
+## [0.93.23.0] - 2026-12-31
+
+### Changed
+- ci(ios): skip three more slow render proofs on unrelated PRs (#3007) <!-- release-pr: 3007 -->
+
+## [0.93.22.0] - 2026-12-31
+
+### Changed
+- test(ios): speed up caption alignment checks without changing the pixel test (#3006) <!-- release-pr: 3006 -->
+
+## [0.93.21.0] - 2026-12-31
+
+### Changed
+- ci: reduce test discovery time and balance API workers (#3005) <!-- release-pr: 3005 -->
+
+## [0.93.20.0] - 2026-12-31
+
+### Changed
+- fix(ios): Play starts on the picture on screen, never on the video's first second (KRI-1939) (#2985) <!-- release-pr: 2985 -->
+
+## [0.93.19.0] - 2026-12-31
+
+### Changed
+- feat(visuals): AI visuals screens with suggestions, versions and "Not for me" (KRI-1830) (#3001) <!-- release-pr: 3001 -->
+
+## [0.93.18.0] - 2026-12-31
+
+### Fixed
+- fix(kria): a clip the creator asked to leave out no longer holds the plan (KRI-1977) (#3000) <!-- release-pr: 3000 -->
+
+## [0.93.17.0] - 2026-12-31
+
+### Fixed
+- fix(phone): text on its own box takes a colour that reads on the box (KRI-1968) (#3002) <!-- release-pr: 3002 -->
+
+## [0.93.16.0] - 2026-12-31
+
+### Fixed
+- fix(ios): a message blocked by failed clips sends itself once they are sent again (KRI-1974) (#2998) <!-- release-pr: 2998 -->
+
+## [0.93.15.0] - 2026-12-31
+
+### Fixed
+- fix(ios): a clip placed again after a lost connection is in the video once (KRI-1975) (#2997) <!-- release-pr: 2997 -->
+
+## [0.93.14.0] - 2026-12-30
+
+### Fixed
+- fix(ios): clips stay on their side of a waiting message after a relaunch (KRI-1973) (#2999) <!-- release-pr: 2999 -->
+
+## [0.93.13.0] - 2026-12-30
+
+### Changed
+- feat(ios): one AI permission in onboarding, no separate sheet for AI clips (#2992) <!-- release-pr: 2992 -->
+
+## [0.93.12.0] - 2026-12-30
+
+### Changed
+- feat(visual asks): Kria checks a finished clip before the creator sees it, and makes a bad one once more (KRI-1830) (#2996) <!-- release-pr: 2996 -->
+
+## [0.93.11.0] - 2026-12-30
+
+### Changed
+- chore(research): consolidate December weekly TikTok artifact refreshes (KRI-1366) (#2950) <!-- release-pr: 2950 -->
+
+## [0.93.10.0] - 2026-12-30
+
+### Changed
+- feat(api): rollback-only simulation of the creator-incidents refresh (KRI-1809 T6, script + tests only) (#2890) <!-- release-pr: 2890 -->
+
+## [0.93.9.0] - 2026-12-30
+
+### Changed
+- Add ad-hoc OTA iPhone builds for branches and PRs (#2981) <!-- release-pr: 2981 -->
+
+## [0.93.8.0] - 2026-12-30
+
+### Changed
+- feat: Kria suggests several ideas over the whole video, and quick shots can be changed (KRI-1830) (#2995) <!-- release-pr: 2995 -->
+
+## [0.93.7.0] - 2026-12-30
+
+### Changed
+- fix: looks for ideas use a photo's small copy even when it was written again (KRI-1830) (#2994) <!-- release-pr: 2994 -->
+
+## [0.93.6.0] - 2026-12-30
+
+### Fixed
+- fix(ios): build the chat's list again when it draws no rows (KRI-1846) (#2965) <!-- release-pr: 2965 -->
+
+## [0.93.5.0] - 2026-12-30
+
+### Changed
+- fix: looking at a video for ideas no longer uses up the live server (KRI-1830) (#2993) <!-- release-pr: 2993 -->
+
+## [0.93.4.0] - 2026-12-30
+
+### Changed
+- feat: photos in picture changes, and Kria's own ideas for a whole video (KRI-1830) (#2991) <!-- release-pr: 2991 -->
+
+## [0.93.3.0] - 2026-12-30
+
+### Fixed
+- fix(ios): start a second pinch from the title as the edit draws it (KRI-1954) (#2988) <!-- release-pr: 2988 -->
+
+## [0.93.2.0] - 2026-12-30
+
+### Changed
+- fix(transitions): transition ideas work beside iPhone photos (#2987) <!-- release-pr: 2987 -->
+
+## [0.93.1.0] - 2026-12-30
+
+### Changed
+- ci(ios): refresh measured UI test times from hosted runs (KRI-1812) (#2986) <!-- release-pr: 2986 -->
+
+## [0.93.0.0] - 2026-12-30
+
+### Added
+- feat(ios): create editable Year Recaps and group isolated photos (KRI-1952) (#2958) <!-- release-pr: 2958 -->
+
+## [0.92.164.0] - 2026-12-29
+
+### Changed
+- fix(ios): scene prompt field never holds more than 500 characters (KRI-1729) (#2696) <!-- release-pr: 2696 -->
+
+## [0.92.163.0] - 2026-12-29
+
+### Changed
+- feat: ask Kria's chat for any picture change made with fal, and ideas instead of forms (KRI-1830, KRI-1831, KRI-1828) (#2957) <!-- release-pr: 2957 -->
+
+## [0.92.162.0] - 2026-12-29
+
+### Changed
+- test(kria): pin a restore that survives the next remake, and "bigger" as a look change (KRI-1934) (#2983) <!-- release-pr: 2983 -->
+
+## [0.92.161.0] - 2026-12-29
+
+### Changed
+- fix(kria): don't say a "no photos" ask was left undone (KRI-1950) (#2968) <!-- release-pr: 2968 -->
+
+## [0.92.160.0] - 2026-12-29
+
+### Changed
+- fix(kria): a title changed by hand in the editor stays the title (KRI-1934) (#2976) <!-- release-pr: 2976 -->
+
+## [0.92.159.0] - 2026-12-29
+
+### Changed
+- fix(ios): a Save keeps the preview of an edit with a photo, and never shows an empty card (KRI-1939) (#2973) <!-- release-pr: 2973 -->
+
+## [0.92.158.0] - 2026-12-29
+
+### Changed
+- fix(kria): no match text over the parts the facts are not about, no misread sign as proof (KRI-1874) (#2801) <!-- release-pr: 2801 -->
+
+## [0.92.157.0] - 2026-12-29
+
+### Changed
+- fix(api): "move the captions" is no longer refused on an own-song Montage (KRI-1956) (#2974) <!-- release-pr: 2974 -->
+
+## [0.92.156.0] - 2026-12-29
+
+### Fixed
+- fix(chat): a later "move all captions" replaces the older unsaved height (KRI-1942) (#2975) <!-- release-pr: 2975 -->
+
+## [0.92.155.0] - 2026-12-29
+
+### Fixed
+- fix(editor): deleting a clip in a Montage with her own song saves, and the song stays (KRI-1933) (#2971) <!-- release-pr: 2971 -->
+
+## [0.92.154.0] - 2026-12-29
+
+### Fixed
+- fix(api): clip volume and fades now play on a Montage with the creator's own song (#2922) <!-- release-pr: 2922 -->
+
+## [0.92.153.0] - 2026-12-29
+
+### Changed
+- feat(scenes): open Montage scenes and the illustrated intro per account (KRI-1851) (#2956) <!-- release-pr: 2956 -->
+
 ## [0.92.152.0] - 2026-12-29
 
 ### Changed

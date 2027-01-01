@@ -223,10 +223,11 @@ async def _run_chat_cutaway_actions(turn_id: str) -> list[str]:
 
 def enqueue_chat_cutaway_actions(turn_id: object, *, creator_id: object) -> bool:
     """Only the turn's id travels: the task reads the offers from the plan the turn committed."""
+    from app.services import visual_asks  # noqa: PLC0415
     from app.services.cutaways import available  # noqa: PLC0415
 
     try:
-        if not available(creator_id):
+        if not available(creator_id) and not visual_asks.enabled_for(creator_id):
             return False
         run_chat_cutaway_actions.apply_async(
             kwargs={"turn_id": str(turn_id)}, queue="agent-control", expires=ENQUEUE_EXPIRES_S

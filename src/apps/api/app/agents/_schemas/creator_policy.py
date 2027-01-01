@@ -1080,12 +1080,18 @@ def repair_creator_user_song(
     if strategy.audio_strategy != USER_SONG_AUDIO_STRATEGY:
         if (
             strategy.song_sync is None
+            and strategy.song_part is None
             and strategy.resolved_song_takes is None
             and strategy.song_captions is None
         ):
             return strategy, []
         return strategy.model_copy(
-            update={"song_sync": None, "resolved_song_takes": None, "song_captions": None}
+            update={
+                "song_sync": None,
+                "song_part": None,
+                "resolved_song_takes": None,
+                "song_captions": None,
+            }
         ), []
 
     require_user_song(manifest)
@@ -1097,6 +1103,7 @@ def repair_creator_user_song(
             update={
                 "audio_strategy": "original_audio",
                 "song_sync": None,
+                "song_part": None,
                 "resolved_song_takes": None,
                 "song_captions": None,
             }

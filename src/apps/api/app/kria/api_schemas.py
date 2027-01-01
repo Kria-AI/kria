@@ -13,6 +13,7 @@ from app.agents._schemas.visual_block import VisualBlock
 from app.kria.contracts import KriaProblem
 from app.kria.draft_schemas import DraftSnapshotOut as DraftSnapshotOut
 from app.kria.plan_contract import ManualEdit
+from app.pipeline.look_presets import LookPreset
 from app.routes.generative_jobs import EditorCommitRequest, TimelineSlotEdit
 from app.schemas.user_song import SongOrderAnswerIn, SongRangeAnswerIn
 from app.services.choice_questions import ChoiceSelectionIn
@@ -199,7 +200,56 @@ class RequestOutcomeContext(_StrictBody):
         return self
 
 
+class RecapClip(_StrictBody):
+    start: float = Field(ge=0, le=86400)
+    length: float = Field(gt=0, le=86400)
+    offset: float = Field(ge=0, le=86400)
+    source: float | None = Field(default=None, gt=0, le=86400)
+    kind: Literal["image", "video", "blank"]
+    rate: float = Field(default=1, gt=0, le=100)
+    transition: Literal["cut", "crossfade", "dip_to_black", "flash"] | None = None
+    overlap: float | None = Field(default=None, ge=0, le=1)
+    look: LookPreset | None = None
+
+
+class RecapTitle(_StrictBody):
+    text: str = Field(max_length=2000)
+    start: float = Field(ge=0, le=86400)
+    end: float = Field(gt=0, le=86400)
+    size: float | None = Field(default=None, gt=0, le=2000)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6,8}$")
+    font: str | None = Field(default=None, max_length=100)
+    x: float | None = Field(default=None, ge=-2, le=3)
+    y: float | None = Field(default=None, ge=-2, le=3)
+
+
+class RecapTimeline(_StrictBody):
+    clips: list[RecapClip] = Field(min_length=1, max_length=300)
+    titles: list[RecapTitle] = Field(max_length=200)
+
+
+class RecapContext(_StrictBody):
+    """An opaque, device-local document reference. No Photos identifiers."""
+
+    timeline: RecapTimeline | None = None
+    year: int = Field(ge=1900, le=9999, strict=True)
+    draft: uuid.UUID | None = None
+    revision: int | None = Field(default=None, gt=0, le=253402300799999, strict=True)
+
+    @model_validator(mode="after")
+    def _paired(self) -> RecapContext:
+        if self.timeline and (
+            self.draft is None
+            or len(self.timeline.model_dump_json().encode()) > EDITOR_STATE_MAX_BYTES
+        ):
+            raise ValueError("The local editor needs a bounded, saved cut")
+        if (self.draft is None) != (self.revision is None):
+            raise ValueError("A recap draft requires its saved revision")
+        return self
+
+
 class SubmitTurnBody(_StrictBody):
+    recap: RecapContext | None = None
     message: str = Field(min_length=1, max_length=4000)
     client_event_id: str = Field(min_length=1, max_length=160)
     expected_thread_revision: int = Field(ge=0)
@@ -237,6 +287,12 @@ class SubmitTurnBody(_StrictBody):
 
     @model_validator(mode="after")
     def _manual_edits_well_formed(self) -> SubmitTurnBody:
+        if self.recap is not None and any(
+            getattr(self, name) is not None
+            for name in type(self).model_fields
+            if name not in {"recap", "message", "expected_thread_revision", "client_event_id"}
+        ):
+            raise ValueError("A recap is a separate local editing target")
         for edit in self.manual_edits or []:
             if edit.kind == "rewrite_text" and (not edit.target_id or not edit.text):
                 raise ValueError("rewrite_text needs target_id and text")

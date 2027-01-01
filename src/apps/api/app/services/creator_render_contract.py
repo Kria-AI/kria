@@ -899,6 +899,9 @@ FIELD_MATRIX: dict[str, FieldRule] = {
         "upstream_resolved",
         "user_song_planner",
         "song_sync",
+        "song_part",
+        "song_part.start_s",
+        "song_part.end_s",
         "resolved_song_takes[]",
         "song_captions",
     ),
@@ -963,6 +966,8 @@ def field_matrix_for_strategy(strategy: Mapping[str, Any]) -> dict[str, FieldRul
         unused.add("planner_declines[]")
     if not strategy.get("selection_reconciliation"):
         unused.add("selection_reconciliation")
+    if not strategy.get("song_part"):  # KRI-1979: read and cleared before a strategy is stored
+        unused.add("song_part")
     if not any(
         isinstance(intent, Mapping) and intent.get("source_kind") is not None
         for key in ("clip_intents", "resolved_clip_intents")

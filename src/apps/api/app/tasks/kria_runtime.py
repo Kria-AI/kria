@@ -79,6 +79,7 @@ from app.kria.editor_receipts import (
     reply_from_diff,
     reply_from_editor_receipts,
 )
+from app.kria.hand_title import RECORD_KEY as HAND_TITLE_KEY
 from app.kria.intent_review_repair import (
     INTENT_REPAIR_EVENT,
     IntentRepairRefused,
@@ -1044,6 +1045,7 @@ def _complete_response_turn(
                     else {}
                 ),
                 **({"choice_question": plan.choice_question} if plan.choice_question else {}),
+                **({"recap_plan": plan.recap_plan} if plan.recap_plan else {}),
                 **({"visual_request": plan.visual_request} if plan.visual_request else {}),
                 # KRI-901: the "Mark the plate" card.
                 **(
@@ -2427,6 +2429,19 @@ def _head_still_offered(db: Any, draft_id: uuid.UUID) -> bool:
     return status is None or status in {"pending", "approved", "consumed"}
 
 
+def _store_typed_song_part(thread: CreationThread, item: PlanItem, planned: Any) -> None:
+    """KRI-1979: the part of the song this draft was matched to becomes the item's range, as the
+    card's answer does, so the render worker matches the clips the same way. Only for the song it
+    was read against, and never over a range the creator set meanwhile."""
+    from app.services.song_range import apply_song_range, song_range_of  # noqa: PLC0415
+
+    if planned.typed_song_part is None:
+        return
+    part, generation = planned.typed_song_part
+    if item.song_gcs_path and item.song_generation == generation and song_range_of(item) is None:
+        apply_song_range(thread, item, (part.start_s, part.end_s))
+
+
 def _automatic_omission_reason(
     req: BriefRequirement, strategy: Mapping[str, Any], research: Any = None
 ) -> str | None:
@@ -2744,6 +2759,7 @@ def _complete_draft_turn(
             return _Completion(committed=False, requeue_turn_id=str(turn.id))
         # The language the model read this message in, stored with the turn it completes.
         remember_reply_language(thread, planned.conversation_language)
+        _store_typed_song_part(thread, item, planned)
 
         if planned.media_snapshot is not None:
             from app.kria.brief_binding import media_identity, snapshot_media  # noqa: PLC0415
@@ -4913,6 +4929,7 @@ def _complete_draft_turn(
                         if planned.creative_copy_resolution
                         else {}
                     ),
+                    **({HAND_TITLE_KEY: planned.hand_title} if planned.hand_title else {}),
                     **_state_event_fields(state_id, state_trace),
                     **(
                         {"requirement_receipts": requirement_receipts}
@@ -5056,6 +5073,8 @@ def _complete_draft_turn(
                     if planned.creative_copy_resolution
                     else {}
                 ),
+                # KRI-1934: the title she changed by hand, for the next remake.
+                **({HAND_TITLE_KEY: planned.hand_title} if planned.hand_title else {}),
                 "draft_revision": draft.draft_revision,
                 "snapshot_hash": draft.snapshot_hash,
                 **_clip_order_payload(planned.clip_order_entries, turn.id),
@@ -5281,6 +5300,11 @@ async def _plan_with_live_agent(
                     scope=scoped["scope"],
                     manual_edit_count=len(scoped["manual_edits"]),
                 )
+            if snapshot.get("recap"):
+                from app.kria.recap_chat import plan_recap
+
+                with bind_thought_publisher(thought_publisher), model_language_scope():
+                    return await plan_recap(snapshot, user_message, turn_id=str(turn_id))
             if snapshot.get("camera_roll_story"):
                 from app.services.media_collection_preparation import plan_selected_story
 
@@ -6010,6 +6034,26 @@ def _claim(
         source_payload = getattr(source, "payload", None)
         if isinstance(source_payload, dict) and source_payload.get("camera_roll_story"):
             claimed_snapshot["camera_roll_story"] = source_payload["camera_roll_story"]
+        if isinstance(source_payload, dict) and source_payload.get("recap"):
+            claimed_snapshot["recap"] = source_payload["recap"]
+            if source_payload["recap"].get("timeline"):
+                # Read only prior words, never a previous cut or another chat's media.
+                prior = db.execute(
+                    select(CreationThreadEvent.role, CreationThreadEvent.content)
+                    .where(
+                        CreationThreadEvent.thread_id == thread.id,
+                        CreationThreadEvent.sequence < source.sequence,
+                        CreationThreadEvent.role.in_(("user", "assistant")),
+                        CreationThreadEvent.content.is_not(None),
+                    )
+                    .order_by(CreationThreadEvent.sequence.desc())
+                    .limit(12)
+                ).all()
+                claimed_snapshot["recap_history"] = [
+                    {"role": role, "content": content[:1000]}
+                    for role, content in reversed(prior)
+                    if content
+                ]
         claimed_snapshot["source_sequence"] = int(source.sequence)
         live_scope = _scoped_turn_fields(source)
         if live_scope is not None:
@@ -6635,9 +6679,13 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
     # planner.
     pinned_tap = snapshot.get("pinned_suggestion") if snapshot.get("item_id") else None
     try:
-        if pinned_tap is not None or (
-            (settings.main_creator_agent_enabled or snapshot.get("camera_roll_story"))
-            and snapshot.get("item_id")
+        if (
+            snapshot.get("recap")
+            or pinned_tap is not None
+            or (
+                (settings.main_creator_agent_enabled or snapshot.get("camera_roll_story"))
+                and snapshot.get("item_id")
+            )
         ):
             if pinned_tap is not None:
                 with _lease_heartbeat_thread(
@@ -9794,7 +9842,11 @@ def _phone_source_video_count(job: Any) -> int | None:
 def _phone_video_use(job: Any) -> dict[str, Any]:
     """KRI-1523: the creator's own videos (the approved media snapshot, in attach order) and the
     ones a finished phone render was made from (the job's `_phone_sources_v1`), as
-    `own_video_ids` / `used_video_ids`; {} when either is not recorded."""
+    `own_video_ids` / `used_video_ids`; {} when either is not recorded. KRI-1969: with the Visuals
+    attached beside them (the snapshot lists them only when there are any), which "use everything"
+    covers too."""
+    from app.kria.brief_binding import SNAPSHOT_VISUALS_KEY  # noqa: PLC0415
+
     plan = job.assembly_plan or {}
     sources = plan.get("_phone_sources_v1")
     binding = plan.get("creator_brief_binding")
@@ -9822,23 +9874,78 @@ def _phone_video_use(job: Any) -> dict[str, Any]:
     )
     if not own or not set(used) & set(own):
         return {}  # ids written in another form must never read as "left out"
-    return {"own_video_ids": own, "used_video_ids": used}
+    visuals = tuple(
+        str(row["media_id"])
+        for row in snapshot.get(SNAPSHOT_VISUALS_KEY) or []
+        if isinstance(row, dict) and row.get("media_id")
+    )
+    return {
+        "own_video_ids": own,
+        "used_video_ids": used,
+        **({"attached_photo_ids": visuals} if visuals else {}),
+    }
 
 
-def _montage_media_use(binding: Any, job: Any, variant: Mapping[str, Any]) -> dict[str, Any]:
+def _phone_clip_ids(job: Any) -> dict[str, str]:
+    """The phone source id of each clip's file name (the job's `_phone_sources_v1`)."""
+    from app.services.phone_sources import PHONE_SOURCES_FIELD  # noqa: PLC0415
+
+    sources = (job.assembly_plan or {}).get(PHONE_SOURCES_FIELD)
+    return {
+        str(source.get("proxy_path")).rsplit("/", 1)[-1]: str(source.get("media_id"))
+        for source in (sources if isinstance(sources, list) else [])
+        if isinstance(source, Mapping) and source.get("proxy_path") and source.get("media_id")
+    }
+
+
+def _montage_media_use(
+    binding: Any, job: Any, variant: Mapping[str, Any], brief: CreativeBrief | None
+) -> dict[str, Any]:
     """KRI-1515: the clips the creator approved (the binding's media snapshot, else the job's
-    clip list) against every media id the finished timeline plays; {} when unknown."""
+    clip list) against every media id the finished timeline plays, with the ones the creator asked
+    to leave out (KRI-1977); {} when unknown."""
+    from app.kria.brief_binding import SNAPSHOT_VISUALS_KEY  # noqa: PLC0415
     from app.kria.brief_checks import media_use_facts  # noqa: PLC0415
+    from app.kria.select_asks import skipped_clip_ids  # noqa: PLC0415
 
     snapshot = getattr(binding, "media_snapshot", None) or {}
     paths = snapshot.get("clip_paths") or (job.all_candidates or {}).get("clip_paths") or []
     attached = [str(path).rsplit("/", 1)[-1] for path in paths if path]
-    used = [
-        row.get("media_id")
+    timeline = [
+        row
         for row in variant.get("story_timeline") or []
         if isinstance(row, Mapping) and row.get("media_id")
     ]
-    return media_use_facts(attached, used)
+    used = [row["media_id"] for row in timeline]
+    asked = {
+        media_id.rsplit("/", 1)[-1]
+        for media_id in skipped_clip_ids((job.all_candidates or {}).get("creator_strategy"), brief)
+    }
+    ids = _phone_clip_ids(job)
+    skipped = {name for name in attached if name in asked or ids.get(name) in asked}
+    # The photos live in Visuals, not in `clip_paths`. The timeline holds a photo by its bare row
+    # id, a photo shown as a card stands in `phone_timed_cards`, and the snapshot says "asset-<id>".
+    visuals = snapshot.get(SNAPSHOT_VISUALS_KEY)
+    rows = [row for row in visuals or [] if isinstance(row, Mapping) and row.get("media_id")]
+    photos = tuple(str(row["media_id"]) for row in rows if row.get("kind") == "image")
+    cards = [row for row in variant.get("phone_timed_cards") or [] if isinstance(row, Mapping)]
+    shown = {
+        f"asset-{str(row['media_id']).removeprefix('asset-')}"
+        for row in (*timeline, *cards)
+        if row.get("kind") == "image" and row.get("media_id")
+    }
+    use = media_use_facts(
+        [*attached, *photos],
+        [*used, *shown],
+        skipped=skipped | asked.intersection(photos),
+    )
+    if not use:
+        return {}
+    return {
+        **use,
+        "attached_photo_ids": photos,
+        "media_use_incomplete": visuals is None or any(row.get("kind") != "image" for row in rows),
+    }
 
 
 def _narrated_media_use(binding: Any, job: Any, record: Mapping[str, Any]) -> dict[str, Any]:
@@ -9846,7 +9953,6 @@ def _narrated_media_use(binding: Any, job: Any, record: Mapping[str, Any]) -> di
     steps play; never the voiceover file or a clip the creator asked to leave out. {} when
     unknown."""
     from app.kria.brief_checks import narrated_media_use_facts  # noqa: PLC0415
-    from app.services.phone_sources import PHONE_SOURCES_FIELD  # noqa: PLC0415
 
     snapshot = getattr(binding, "media_snapshot", None) or {}
     candidates = job.all_candidates or {}
@@ -9860,18 +9966,12 @@ def _narrated_media_use(binding: Any, job: Any, record: Mapping[str, Any]) -> di
         for assignment in intent.get("assignments") or []
         if isinstance(assignment, Mapping) and assignment.get("media_id")
     ]
-    sources = (job.assembly_plan or {}).get(PHONE_SOURCES_FIELD)
-    media_ids = {
-        str(source.get("proxy_path")).rsplit("/", 1)[-1]: str(source.get("media_id"))
-        for source in (sources if isinstance(sources, list) else [])
-        if isinstance(source, Mapping) and source.get("proxy_path") and source.get("media_id")
-    }
     return narrated_media_use_facts(
         snapshot.get("clip_paths") or candidates.get("clip_paths") or [],
         record,
         voiceover_path=snapshot.get("voiceover_path") or candidates.get("voiceover_gcs_path"),
         excluded=excluded,
-        media_ids_by_clip=media_ids,
+        media_ids_by_clip=_phone_clip_ids(job),
     )
 
 
@@ -10005,7 +10105,10 @@ def _with_recipe_music(job: Job, variant: dict, facts: Any) -> Any:
     drops the bed and keeps the treatment. Only the recipe this variant rendered counts (a later
     Save pins a newer one); without it the facts stand."""
     from app.services.device_render import device_status  # noqa: PLC0415
-    from app.services.talking_music import recipe_plays_music  # noqa: PLC0415
+    from app.services.talking_music import (  # noqa: PLC0415
+        recipe_plays_music,
+        recipe_take_sound,
+    )
 
     variant_id = variant.get("variant_id")
     if not facts.phone_talking or not variant_id:
@@ -10018,6 +10121,9 @@ def _with_recipe_music(job: Job, variant: dict, facts: Any) -> Any:
     if not rendered or rendered not in {status.base_generation, status.published_generation}:
         return facts
     plays = recipe_plays_music(status.request.recipe)
+    heard = recipe_take_sound(status.request.recipe)  # KRI-1971: "keep my voice"
+    if heard is not None:
+        facts = dataclasses.replace(facts, take_heard=heard[0], take_heard_alone=not heard[1])
     return dataclasses.replace(facts, recipe_music=plays, music_in_render=plays)
 
 
@@ -10114,7 +10220,7 @@ def _approved_generation_requirements_reply(
             facts,
             exclusions=exclusion_facts((job.all_candidates or {}).get("creator_strategy"), brief),
             # KRI-1515: "use all these clips" against the clips the creator approved.
-            **_montage_media_use(binding, job, variant),
+            **_montage_media_use(binding, job, variant, brief),
         )
         finished = {f.requirement_id for f in facts.exclusions} | {
             req.id for req in live.values() if only_video_ask(req)

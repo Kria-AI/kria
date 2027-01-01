@@ -1313,6 +1313,7 @@ def compile_phone_narrated_plan(
         required_capabilities=required_capabilities,
     )
     from app.services.phone_text_styling import (
+        caption_spot_is_asked,
         current_phone_text_policy,
         register_generation_timeline,
         restyle_row,
@@ -1328,7 +1329,13 @@ def compile_phone_narrated_plan(
         title_entrance = narrated_title_entrance(strategy, requirements)
     # Tahini run: a readable title takes its top spot first and the captions keep off it;
     # otherwise the captions are styled first and the title finds room around them.
-    title_first = bool(opening_title and opening_title.strip()) and _readable_title()
+    # An explicit caption position cannot move to dodge the title. If the chosen
+    # look fails to fit, measure those captions before placing its plain fallback.
+    title_first = (
+        bool(opening_title and opening_title.strip())
+        and _readable_title()
+        and not caption_spot_is_asked()
+    )
     # KRI-1660: her chat-picked look is fitted clear of the captions, as Talking's title is.
     # KRI-1912: one drawn as its tile does not move, so the captions come after it.
     holds = getattr(intro_look, "holds_its_spot", False)

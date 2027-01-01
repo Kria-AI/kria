@@ -56,6 +56,7 @@ MODEL_HIDDEN = {
     "background_media",
     "timed_cards",
     "song_sync",
+    "song_part",
     "voice_mode",
     "pinned_texts",
     "sfx_ask",

@@ -328,6 +328,7 @@ def _assert_planned_without_photos(chat: Chat, reply) -> None:  # noqa: ANN001
     assert reply.event_type == "draft_applied", reply.content
     assert planner._unapplied_exclusion_notice() not in reply.content
     assert "çıkarmamı istediğini anlayamadım" not in reply.content, reply.content
+    assert "Bütün fotoğrafları çıkardım" not in reply.content, reply.content
     assert not _in_edit(chat, chat.strategy), "photos are in the edit"
     picked = chat.strategy["selected_media_ids"]
     assert chat.strategy["media_scope"] == "selected" and picked, chat.strategy

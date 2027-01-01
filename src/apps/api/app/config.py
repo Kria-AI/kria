@@ -825,6 +825,20 @@ class Settings(BaseSettings):
     # and save. Apply: fly secret + restart api and worker.
     generated_cutaways_enabled: bool = False
     generated_cutaways_user_ids: list[str] = []
+    # A picture change asked for in the chat of a Montage (`services/visual_asks.py`,
+    # docs/pipelines/visual-asks.md). Paid, and sends a piece of her footage to fal, under its own
+    # notice. Needs generated clips for the account too. Per-account JSON list of ids, ["*"] admits
+    # every account. Off = chat never offers one; a change already in an edit still plays and saves.
+    # Apply: fly secret + restart api and worker.
+    visual_asks_enabled: bool = False
+    visual_asks_user_ids: list[str] = []
+    # Kria looks at every finished picture change before the creator sees it, and makes a bad one
+    # once more, which fal charges again (`services/visual_checks.py`). Off = shown as fal made it.
+    # The look is paid from AI_OPENAI_TRANSITION_IDEAS_BUDGET_USD; at 0 nobody looks.
+    visual_checks_enabled: bool = True
+    # A picture of the change before its clip is made (`services/visual_previews.py`), about two
+    # cents each from the same budget. Off = the card shows the creator's own shot.
+    visual_previews_enabled: bool = True
     # KRI-1817: a generated moment is saved as a group of separately editable layers
     # (`services/effect_groups.py`, docs/pipelines/video-groups.md). Per-account JSON list of ids,
     # ["*"] admits every account. Off = no group is made or changed; groups already in an edit stay
@@ -863,6 +877,9 @@ class Settings(BaseSettings):
     # KRI-1718: the scene frame check's monthly capability (`scene_frame_check`), always
     # metered, inside AI_OPENAI_MONTHLY_BUDGET_USD. 0 rejects every reserve, so nothing is checked.
     ai_openai_scene_frame_check_budget_usd: float = Field(default=0, ge=0, le=1000)
+    # KRI-1830: looking at the cuts to write transition ideas (`transition_ideas`), always metered,
+    # inside AI_OPENAI_MONTHLY_BUDGET_USD. 0 looks at nothing: only typed prompts give ideas.
+    ai_openai_transition_ideas_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_openai_image_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_openai_narration_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_anthropic_evaluation_budget_usd: float = Field(default=0, ge=0, le=1000)
@@ -1026,10 +1043,22 @@ class Settings(BaseSettings):
         allowed = {value.strip() for value in self.generated_scenes_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
+    def scene_clips_for(self, user_id: object) -> bool:
+        if user_id is None:
+            return False
+        allowed = {value.strip() for value in self.scene_clips_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     def generated_cutaways_for(self, user_id: object) -> bool:
         if not self.generated_cutaways_enabled or user_id is None:
             return False
         allowed = {value.strip() for value in self.generated_cutaways_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    def visual_asks_for(self, user_id: object) -> bool:
+        if not self.visual_asks_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.visual_asks_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
     def effect_groups_for(self, user_id: object) -> bool:
@@ -1643,6 +1672,10 @@ class Settings(BaseSettings):
     # `fly secrets set SONG_FILMING_RANGE_ENABLED=false` + restart (api + worker): the capability
     # drops, the setter 404s and any stored range is ignored (the whole song is matched, as before).
     song_filming_range_enabled: bool = True
+    # KRI-1979: "time stamp is from 1:19 to 1:30" typed in the chat answers "which part of the song
+    # did you film?" before it is asked, when the clips really fit there. Rollback:
+    # SONG_RANGE_FROM_MESSAGE_ENABLED=false + restart (api + worker): the card is shown again.
+    song_range_from_message_enabled: bool = True
     # KRI-569: "add captions" on a creator-song montage shows the song's lyrics as the
     # standard caption lane (same style/font/text controls as narration captions); without
     # a song the chat asks for it instead of failing the render. Kill switch:
@@ -1915,11 +1948,25 @@ class Settings(BaseSettings):
     # Default TRUE. False: the ask is read exactly as before. Rollback: `fly secrets set
     # VOICE_ONLY_ASK_ENABLED=false --app nova-video` + restart (api + worker).
     voice_only_ask_enabled: bool = True
+    # KRI-1971: "Keep my voice" (the typed `voice_kept` fact, taught to the Main Creator on a
+    # Talking edit) and "keep the original sound" (`source_unchanged`) are judged on a phone
+    # Talking edit by whether the take really plays with its sound
+    # (`brief_checks._check_take_sound`). Before, no checker owned them there, so the creator read
+    # "A Talking video can't do this" about a video that holds their voice. Default TRUE. False:
+    # byte-identical (prompt included). Rollback: `fly secrets set VOICE_KEPT_ASK_ENABLED=false
+    # --app nova-video` + restart (api + worker).
+    voice_kept_ask_enabled: bool = True
+    # KRI-1970: "zoom in on each line that starts with “X”" names a spoken line, not where the
+    # video starts. On a Talking edit it is said plainly ("can't") and the rest is made. False:
+    # it is read as a start line again. Rollback: SPOKEN_LINE_EFFECTS_ENABLED=false + restart.
+    spoken_line_effects_enabled: bool = True
     # KRI-1488: a `select` row with no typed fact and no quoted words ("Use my talking video."
     # filed on its own, Çiğdem S1 2026-11-15) is met when the edit is made from the ONE video the
     # creator attached (`brief_checks._check_single_take_pointer`). Before, a phone Talking draft
     # answered "A Talking video can't do this", held the draft and listed the row as left out.
-    # Several videos or a quoted word keep today's verdict. Default TRUE. False: byte-identical.
+    # Several videos or a quoted word keep today's verdict. KRI-1969: also a row that asks for every
+    # clip (`{"all": true}`) on a Talking edit, judged by the clips the finished video plays
+    # (`_talking_every_clip`). Default TRUE. False: byte-identical.
     # Rollback: `fly secrets set SINGLE_TAKE_POINTER_ASK_ENABLED=false --app nova-video` + restart
     # (api + worker).
     single_take_pointer_ask_enabled: bool = True
@@ -2068,8 +2115,14 @@ class Settings(BaseSettings):
     # length, muted and locked. The iOS change sets it with `scripts/bump-protocol.py scene-clips
     # --config-field scene_clips_min_client_protocol`. Docs: docs/pipelines/generated-scenes.md.
     scene_clips_min_client_protocol: int = 999
+    # KRI-1851: the accounts scene clips and the illustrated intro are open to, among those
+    # GENERATED_SCENES_USER_IDS admits, so they open for one account before the others. JSON list,
+    # ["*"] = each of them, [] = none. Apply: fly secret + restart api and worker.
+    scene_clips_user_ids: list[str] = []
     # The suggestion agent (OpenAI Responses, strict json_schema). A model outside
     # `agents/model_registry.py` is refused at call time, not here.
+    kria_recap_chat_enabled: bool = False
+    kria_recap_event_search_enabled: bool = False
     kria_suggester_model: str = "gpt-6.1-sol"
     # Per-run spend ceiling, and the credit sub-budget (0 = no spend allowed) for the
     # `suggestions` capability in ai_cost_control.py. A budget stop falls back to template cards.
@@ -3767,6 +3820,15 @@ class Settings(BaseSettings):
     # until a live run measures the writer with the parts' facts. Needs STORY_PARTS_TEXT_ENABLED.
     # Apply: fly secret + restart api and worker.
     story_part_research_enabled: bool = False
+    # Text that matches the footage (prod thread b165db1a): the story parts reach the text
+    # whoever set the order (her "I first landed in Salzburg" seats an order), a clip in no part
+    # is judged by what it shows, a part the facts are not about shows her story answer for it
+    # word for word (the opening part as the hook), and a visual quote read only from a garbled
+    # sign is not evidence. No search, no model call. false = none of it, byte-identical. Needs
+    # STORY_PARTS_TEXT_ENABLED. Default false until every API and worker process runs the
+    # ``origin`` field on ``PreparedResearchText`` (``extra="forbid"``); then fly secret true +
+    # restart api and worker. Apply: fly secret + restart api and worker.
+    creator_words_text_enabled: bool = False
     # KRI-1358 (de1): approval readiness reads the same "the phone Voiceover compiler renders
     # this" fact the draft turn reads, so one clip's own sound under the voice is judged on the
     # phone draft instead of refused as "only works in a voiceover edit made on your iPhone".

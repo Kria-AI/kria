@@ -11,7 +11,7 @@ struct RecipeVideoLayer: @unchecked Sendable {
     let image: CIImage?
     var transform: CGAffineTransform
     let start: Double
-    let end: Double
+    var end: Double
     var fadeIn: Double
     /// Set when this layer begins after its clip does: a collapsing split member is one layer per panel layout
     /// (`EditRecipe.panelPlacements`), and its transition runs on across them from the clip's start.
@@ -27,6 +27,13 @@ struct RecipeVideoLayer: @unchecked Sendable {
     var overlayPreserveAlpha: Bool? = nil
     var overlayCenter: CGPoint = .zero
     var panelViewport: CGRect? = nil
+    struct ReelWindow {
+        let section: SplitScreenSection
+        let panel: Int
+        let media: MediaTransform
+    }
+    var reel: ReelWindow?
+    var revealFromReel: Double?
     /// A postcard card wraps the panel source with a white border and rotates the whole card in canvas space.
     var postcard: PostcardPlacement? = nil
     var visualPlacement: VisualMediaPlacement? = nil
@@ -314,13 +321,19 @@ final class RecipeVideoInstruction: NSObject, AVVideoCompositionInstructionProto
 final class PreviewPlaybackFrameReceipt: @unchecked Sendable {
     private let lock = NSLock()
     private var pending: (revision: UUID?, callback: @Sendable (Double) -> Void)?
+    private var drawn: (revision: UUID?, second: Double)?
 
+    /// The second of the last frame drawn as `revision`.
+    func lastSecond(of revision: UUID?) -> Double? {
+        lock.withLock { drawn.flatMap { $0.revision == revision ? $0.second : nil } }
+    }
     func arm(revision: UUID?, callback: @escaping @Sendable (Double) -> Void) {
         lock.lock(); pending = (revision, callback); lock.unlock()
     }
     func cancel() { lock.lock(); pending = nil; lock.unlock() }
     func complete(revision: UUID?, at time: Double) {
         lock.lock()
+        drawn = (revision, time)
         guard let pending, pending.revision == revision else { lock.unlock(); return }
         self.pending = nil
         lock.unlock()
@@ -415,6 +428,23 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             var frame = base
             do { frame = try composeBelowText(belowText, onto: base, instruction: instruction, request: request, time: time, turn: turn, answers: answers) }
             catch { request.finish(with: error); return }
+            if let edge = belowText.compactMap(\.revealFromReel).first, time < edge + 8.0/30 {
+                let canvas = instruction.canvas
+                let age = (time-edge)*30
+                let progress = SplitScreenSection.ease((age+2)/9)
+                let width = canvas.width * (340/1080.0 + (740/1080.0)*progress)
+                let height = canvas.height * (164/1920.0 + (1756/1920.0)*progress)
+                let aperture = CGRect(x:canvas.midX-width/2,y:canvas.midY-height/2,width:width,height:height).integral
+                let white = CIImage(color:.white).cropped(to:canvas)
+                frame = frame.cropped(to:aperture).composited(over:white)
+                let gap = (canvas.width*0.009*(1-progress)).rounded()
+                if age < 6 && gap >= 1 {
+                    for fraction in [0.20,0.91] {
+                        let rect = CGRect(x:aperture.minX+aperture.width*fraction,y:aperture.minY,width:gap,height:aperture.height)
+                        frame = white.cropped(to:rect).composited(over:frame)
+                    }
+                }
+            }
             EngineSignpost.stage("talk.stage.composeBelowText", since: composeStart)
             // Text, drawings and motion keep their frame-order state: from here on frames take turns.
             turn?.beginRest()
@@ -454,7 +484,7 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
                     return scene
                 }
             } catch { request.finish(with: error); return }
-            do { frame = try Self.paintText(activeText, over: frame, canvas: instruction.canvas, time: time, occlusion: occlusion) }
+            do { frame = try Self.paintText(activeText, over: frame, canvas: instruction.canvas, time: time, occlusion: occlusion, reel: belowText.first { $0.reel != nil }?.reel?.section) }
             catch { request.finish(with: error); return }
             for layer in instruction.layers where layer.contains(time) && layer.overlayAboveText {
                 do { frame = try composeVideoLayer(layer, onto: frame, instruction: instruction, request: request, time: time) }
@@ -746,10 +776,21 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
     private func composeVideoLayer(_ layer: RecipeVideoLayer, onto background: CIImage,
                                    instruction: RecipeVideoInstruction, request: AVAsynchronousVideoCompositionRequest,
                                    time: Double) throws -> CIImage {
+        var layer = layer
+        if let reel = layer.reel, let size = layer.naturalSize {
+            let viewport = reel.section.reelWindow(reel.panel,at:time,canvas:instruction.canvas)
+            if reel.section.reelFrame(time) < 3 {
+                return CIImage(color:.black).cropped(to:viewport).composited(over:background)
+            }
+            layer.panelViewport = viewport
+            layer.transform = AVPlayerPreviewComposer.transform(naturalSize:size,preferred:layer.preferredTransform,
+                                                               canvas:viewport.size,media:reel.media)
+        }
         let canvas = layer.panelViewport.map { CGRect(origin: .zero, size: $0.size) } ?? instruction.canvas
         var frame = layer.panelViewport.map { viewport in
             background.transformed(by: CGAffineTransform(translationX: -viewport.minX, y: -viewport.minY)).cropped(to: canvas)
         } ?? background
+        if layer.postcard?.isDeck == true { frame = CIImage(color:.white).cropped(to:canvas) }
         guard var source = try sourceImage(of: layer, request: request) else { return background }
         if let grade = layer.grade { source = grade.image(source) }
         // Clamped BEFORE the transform, on the decoded frame's whole-pixel extent: clamping after it would
@@ -809,6 +850,27 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             if let postcard = layer.postcard {
                 let card = CIImage(color: .white).cropped(to: postcard.cardRect)
                 let angle = postcard.rotationDegrees * .pi / 180
+                if postcard.isDeck {
+                    // A short landing, then a locked frame. The media clock
+                    // continues independently for each previously dealt card.
+                    let t = min(1, max(0, (time - layer.start) / min(0.24, (layer.end - layer.start) * 0.35)))
+                    let remaining = pow(1 - t, 3)
+                    let direction = postcard.rotationDegrees < 0 ? 1.0 : -1.0
+                    let drag = 1 - 0.07 * remaining
+                    let bounds = postcard.cardRect
+                    let placement = CGAffineTransform(
+                        translationX: bounds.midX + direction * instruction.canvas.width * 0.058 * remaining,
+                        y: bounds.midY + instruction.canvas.height * 0.065 * remaining)
+                        .rotated(by: angle + direction * remaining * 0.11)
+                        .scaledBy(x:drag,y:drag)
+                        .translatedBy(x:-bounds.midX,y:-bounds.midY)
+                    let print = panel.composited(over:card).cropped(to:bounds).transformed(by:placement)
+                    let shadow = CIImage(color:CIColor(red:0,green:0,blue:0,alpha:0.19))
+                        .cropped(to:bounds).transformed(by:placement)
+                        .transformed(by:CGAffineTransform(translationX:0,y:-instruction.canvas.width * 0.010))
+                        .applyingGaussianBlur(sigma:instruction.canvas.width * 0.013)
+                    return print.composited(over:shadow).composited(over:background).cropped(to:instruction.canvas)
+                }
                 let rotated = panel.composited(over: card).cropped(to: postcard.cardRect)
                     .transformed(by: CGAffineTransform(translationX: -postcard.cardRect.midX, y: -postcard.cardRect.midY))
                     .transformed(by: CGAffineTransform(rotationAngle: angle))
@@ -854,7 +916,7 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
 
     /// `occlusion`: the canvas-space person mask (1 = subject) for this frame; a layer with
     /// `behindSubject` keeps its alpha only where the mask is 0 (`SubjectOcclusion.apply`). nil paints plain.
-    static func paintText(_ texts: [RecipeTextLayer], over initial: CIImage, canvas: CGRect, time: Double, occlusion: CIImage? = nil) throws -> CIImage {
+    static func paintText(_ texts: [RecipeTextLayer], over initial: CIImage, canvas: CGRect, time: Double, occlusion: CIImage? = nil, reel: SplitScreenSection? = nil) throws -> CIImage {
         var frame = initial
         for text in texts {
             if let layer = text.portable {
@@ -902,6 +964,16 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
                         ]).cropped(to: image.extent)
                     }
                     var placed = image.transformed(by: transform)
+                    if let reel, layer.id.hasPrefix("year-half-"), reel.reelFrame(time) < 57 {
+                        let t = SplitScreenSection.ease((reel.reelFrame(time)-46)/11)
+                        let left = layer.anchorX < canvas.midX
+                        let edge = reel.reelWindow(left ? 0 : 2,at:time,canvas:canvas)
+                        let margin = canvas.width * 10/1080
+                        let clip = left ? CGRect(x:0,y:0,width:edge.minX-margin,height:canvas.height)
+                            : CGRect(x:edge.maxX+margin,y:0,width:canvas.maxX-edge.maxX-margin,height:canvas.height)
+                        let dx = (left ? 1.0 : -1.0) * (1-t) * canvas.width * 120/1080
+                        placed = placed.transformed(by:.init(translationX:dx,y:0)).cropped(to:clip)
+                    }
                     // Text behind people: the multiply happens AFTER placement, in canvas space, where the
                     // mask lives (F1). No mask this frame = plain text, never a missing layer (F3, F13).
                     if layer.behindSubject == true, let occlusion { placed = SubjectOcclusion.apply(to: placed, mask: occlusion) }

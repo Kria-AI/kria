@@ -3415,6 +3415,11 @@ A phone Talking edit now draws it as a second row on the same text lane:
   `closing` check wants it on screen there. Persisted beside the title in
   `text_elements` plus a `closing_title_placement` receipt; the editor edits it
   like any text row.
+- **Colour (KRI-1968).** The style pass (`resolve_phone_text_style`) reads a row
+  with its own `background_color` against that box (`fill_on_box`), never the
+  footage, also when no footage sample was taken: the row's colour stays at
+  4.5:1 or better, else black or white. The creator's own colour wins, on a box
+  too.
 
 Kill switch: `fly secrets set PHONE_SUBTITLED_CLOSING_TITLE_ENABLED=false
 --app nova-video` + restart (api + worker). The planner asks again; closing
@@ -3854,7 +3859,11 @@ lip-sync take's pinned offset are untouched (audio only; `_pinned_song_bed` stil
 song volume). Removing the song drops the level (camera returns at its normal level).
 Capabilities `original_audio` and `clips.audio` are open only when the variant renders on
 the PHONE (`render_destination == "device"`): a cloud render ignores both, so a Save with
-either is `422 original_audio_phone_only`. The iOS preview compiles the same mix
+either is `422 original_audio_phone_only`. A clip's volume and fades (`source_audio_volume`
+0-2, `audio_fade_in`, `audio_fade_out` on the same rows) take the same path under the same
+names, down to the recipe clip's `volume` and fades; a mute wins over the volume and keeps it.
+Unlike `muted`, a row that omits one resets it: the phone's Undo sends the row as it was
+before the edit, without the key. The iOS preview compiles the same mix
 (`NativeEditorRenderCompiler`: camera plays with the song only when `mix.original_level > 0`),
 and the saved level returns to the editor as `variant.original_audio_level`.
 Rolling deploy: API before worker (the worker reads the new plan fields; an older worker

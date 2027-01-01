@@ -487,6 +487,38 @@ class VerifyShellTests(unittest.TestCase):
         )
         self.assertNotEqual(self.run_verify(suite="ui").returncode, 0)
 
+    # The nightly's UI share must not depend on its unit tests (2026-12: shard
+    # 1's unit failures skipped its ~150 UI tests). Ways that can go wrong:
+    # the failed unit phase is reported green so the UI can run (masking); the
+    # opt-in leaks to PRs or main, which still stop at a red unit phase; a
+    # failed build, which has nothing to test, is authorized too; or the
+    # receipt is for a build other than the one the unit phase used.
+    def test_the_nightly_can_run_ui_after_a_failed_unit_phase_which_stays_red(self):
+        after = {"KRIA_IOS_UI_AFTER_UNIT_FAILURE": "1"}
+        failed = self.run_verify("test_failure", suite="prepare-ui", extra_env=after)
+        self.assertEqual(failed.returncode, 25, failed.stderr)
+        self.assertEqual(self.actions, ["build-for-testing", "test-without-building"])
+        self.assertIn("UI tests still run", failed.stderr)
+        ran = self.run_verify(suite="ui")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(self.actions, ["test-without-building"])
+        # Without the opt-in a red unit phase still authorizes nothing.
+        self.assertEqual(self.run_verify("test_failure", suite="prepare-ui").returncode, 25)
+        self.assertNotEqual(self.run_verify(suite="ui").returncode, 0)
+        # A failed build has nothing to test, opt-in or not.
+        self.assertNotEqual(
+            self.run_verify("build_failure", suite="prepare-ui", extra_env=after).returncode, 0
+        )
+        self.assertNotEqual(self.run_verify(suite="ui").returncode, 0)
+        self.assertEqual(self.actions, [])
+        # The receipt still names the build the unit phase used.
+        self.assertEqual(
+            self.run_verify("test_failure", suite="prepare-ui", extra_env=after).returncode, 25
+        )
+        (self.root / "src/apps/ios/source.swift").write_text("let value = 3")
+        self.assertNotEqual(self.run_verify(suite="ui").returncode, 0)
+        self.assertEqual(self.actions, [])
+
     def test_fingerprint_failure_does_not_authorize_ui(self):
         self.assertNotEqual(
             self.run_verify("fingerprint_failure", suite="prepare-ui").returncode, 0

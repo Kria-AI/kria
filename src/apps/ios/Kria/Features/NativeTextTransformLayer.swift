@@ -133,6 +133,8 @@ struct NativeTextLiveTransform {
     private(set) var scale: Double = 1
     private(set) var rotation: Double = 0
     private(set) var translation = CGPoint.zero
+    /// How much wider and taller than `scale` the released block is laid out; 1 while the fingers are down.
+    private(set) var stretch = CGSize(width: 1, height: 1)
 
     var isActive: Bool { baseline != nil }
     var isIdentity: Bool { scale == 1 && rotation == 0 && translation == .zero }
@@ -146,13 +148,14 @@ struct NativeTextLiveTransform {
 
     mutating func reset() {
         baseline = nil; bounds = nil
-        scale = 1; rotation = 0; translation = .zero
+        resetScaleAndRotation()
     }
 
     /// Drops the pinned text only when no gesture is mid-flight (a stale
     /// scrub frame arriving between gestures).
     mutating func resetScaleAndRotation() {
         scale = 1; rotation = 0; translation = .zero
+        stretch = CGSize(width: 1, height: 1)
     }
 
     /// Applies one sample of a resize/rotate against the pinned baseline.
@@ -175,23 +178,37 @@ struct NativeTextLiveTransform {
         translation = CGPoint(x: position.x - origin.x, y: position.y - origin.y)
     }
 
+    /// Replaces the fingers' scale with the size the committed text is laid out at. A text is fitted to its room and may
+    /// break into other rows, so the block (`before` and `after` the edit) does not always grow as far as the fingers went.
+    /// `scale`, which the picture of the text follows, takes the smaller side: that picture keeps its shape inside the block.
+    mutating func settle(from before: CGSize, to after: CGSize) {
+        guard before.width > 0, before.height > 0, after.width > 0, after.height > 0 else { return }
+        let across = after.width / before.width, down = after.height / before.height
+        let smaller = min(across, down)
+        guard smaller.isFinite, max(across, down).isFinite else { return }
+        scale = Double(smaller)
+        stretch = CGSize(width: across / smaller, height: down / smaller)
+    }
+
     /// The text block's centre in canvas points under the live transform.
     func center(in canvas: CGSize) -> CGPoint? {
         guard let baseline, let bounds else { return nil }
         let anchor = baseline.anchor
-        let angle = rotation * .pi / 180
-        let dx = (bounds.centerX - anchor.x) * canvas.width * scale
-        let dy = (bounds.centerY - anchor.y) * canvas.height * scale
-        return CGPoint(x: (anchor.x + translation.x) * canvas.width + dx * cos(angle) - dy * sin(angle),
-                       y: (anchor.y + translation.y) * canvas.height + dx * sin(angle) + dy * cos(angle))
+        // The measured centre is already turned by the baseline: undo that, so a stretch follows the text's own sides.
+        let upright = NativeTextTransformMath.rotate(CGVector(dx: (bounds.centerX - anchor.x) * canvas.width,
+                                                              dy: (bounds.centerY - anchor.y) * canvas.height), degrees: -baseline.rotationDeg)
+        let offset = NativeTextTransformMath.rotate(CGVector(dx: upright.dx * scale * stretch.width, dy: upright.dy * scale * stretch.height),
+                                                    degrees: baseline.rotationDeg + rotation)
+        return CGPoint(x: (anchor.x + translation.x) * canvas.width + offset.dx,
+                       y: (anchor.y + translation.y) * canvas.height + offset.dy)
     }
 
     /// The (unrotated) frame of the block under the live transform; rotate it
     /// by `baseline.rotationDeg + rotation` about its own centre to draw it.
     func frame(in canvas: CGSize) -> CGRect? {
         guard let center = center(in: canvas), let bounds else { return nil }
-        let width = bounds.width * canvas.width * scale
-        let height = bounds.height * canvas.height * scale
+        let width = bounds.width * canvas.width * scale * stretch.width
+        let height = bounds.height * canvas.height * scale * stretch.height
         return CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
     }
 

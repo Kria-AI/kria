@@ -320,13 +320,13 @@ async def get_suggestions(seeded: base.Seeded):  # noqa: ANN201
 # ── The thread's own plan (what a restating tap re-drafts) ───────────────────────────
 
 
-def seed_strategy_draft(seeded: base.Seeded) -> uuid.UUID:
+def seed_strategy_draft(seeded: base.Seeded, **fields: Any) -> uuid.UUID:
     """The strategy draft the current video was made from: the head of the thread's drafts."""
     from app.agents._schemas.creator_agent import CreativeStrategy
     from app.kria.drafts import KriaDraftDocument, canonical_snapshot
     from app.models import CreatorEditDraft
 
-    strategy = CreativeStrategy(rationale="A matcha ritual in three beats.").model_dump(
+    strategy = CreativeStrategy(rationale="A matcha ritual in three beats.", **fields).model_dump(
         mode="json", exclude_none=True
     )
     document = KriaDraftDocument(

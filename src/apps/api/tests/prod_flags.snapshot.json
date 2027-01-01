@@ -309,6 +309,10 @@
       "source": "fly-digest:2026-12-19",
       "value": true
     },
+    "creator_words_text_enabled": {
+      "source": "default",
+      "value": false
+    },
     "credit_quality_review_billing_verified": {
       "source": "default",
       "value": false
@@ -788,6 +792,14 @@
     "kria_question_batch_min_client_protocol": {
       "source": "default",
       "value": 14
+    },
+    "kria_recap_chat_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "kria_recap_event_search_enabled": {
+      "source": "default",
+      "value": false
     },
     "kria_reply_language_enabled": {
       "source": "default",
@@ -1523,6 +1535,10 @@
       "source": "default",
       "value": 999
     },
+    "scene_clips_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "scene_photos_enabled": {
       "source": "fly-digest:2026-12-19",
       "value": true
@@ -1679,6 +1695,10 @@
       "source": "default",
       "value": true
     },
+    "song_range_from_message_enabled": {
+      "source": "default",
+      "value": true
+    },
     "sound_effects_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
@@ -1796,6 +1816,10 @@
       "value": true
     },
     "spoken_cue_resolver_enabled": {
+      "source": "default",
+      "value": true
+    },
+    "spoken_line_effects_enabled": {
       "source": "default",
       "value": true
     },
@@ -2015,6 +2039,14 @@
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
     },
+    "visual_asks_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "visual_asks_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "visual_block_autoplan_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
@@ -2023,11 +2055,23 @@
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
     },
+    "visual_checks_enabled": {
+      "source": "default",
+      "value": true
+    },
+    "visual_previews_enabled": {
+      "source": "default",
+      "value": true
+    },
     "visual_talking_takes_enabled": {
       "source": "fly-digest:2026-12-19",
       "value": true
     },
     "voice_dictation_enabled": {
+      "source": "default",
+      "value": true
+    },
+    "voice_kept_ask_enabled": {
       "source": "default",
       "value": true
     },
