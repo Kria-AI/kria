@@ -558,7 +558,8 @@ class UISelectionTests(unittest.TestCase):
         rename = f"{PROJECTS[0].cls}/{PROJECTS[0].methods[0]}"
         for value in ("smoke", *ui.FOCUSED, f"smoke,editor,{rename}"):
             expected = ui.expected_tests(value)
-            for count in range(1, ui.MAX_SHARDS + 1):
+            # shard_count never starts more legs than tests (smoke has five).
+            for count in range(1, min(ui.MAX_SHARDS, len(expected)) + 1):
                 parts = [
                     ui.shard_tests(expected, f"{i}/{count}")
                     for i in range(1, count + 1)
@@ -591,11 +592,15 @@ class UISelectionTests(unittest.TestCase):
             (target, 1),
             (target + 1, 2),
             (2 * target + 1, min(3, ui.MAX_SHARDS)),
-            (100 * target, ui.MAX_SHARDS),
+            (100 * target, min(len(smoke), ui.MAX_SHARDS)),
         ):
             durations = {test: seconds / len(smoke) for test in smoke}
             with self.subTest(seconds=seconds):
                 self.assertEqual(ui.shard_count("smoke", durations=durations), legs)
+        # A long selection with enough tests stops at MAX_SHARDS.
+        editor = sorted(ui.expected_tests("smoke,editor"))
+        durations = {test: 100 * target / len(editor) for test in editor}
+        self.assertEqual(ui.shard_count("smoke,editor", durations=durations), ui.MAX_SHARDS)
         # Never more legs than tests: every leg must have a non-empty part.
         pair = set(smoke[:2])
         durations = {test: 100.0 * target for test in pair}
