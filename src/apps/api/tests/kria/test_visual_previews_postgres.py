@@ -70,9 +70,7 @@ class Artist:
         self.more: list[list[Image.Image]] = []  # the pictures sent along, for each call
         self.fails: Exception | None = None
 
-    def edit(
-        self, _transport: Any, request: Any, reference: bytes, *more: bytes
-    ) -> GeneratedAsset:
+    def edit(self, _transport: Any, request: Any, reference: bytes, *more: bytes) -> GeneratedAsset:
         sheet = Image.open(io.BytesIO(reference)).convert("RGB")
         self.calls.append((request, sheet))
         self.more.append([Image.open(io.BytesIO(data)).convert("RGB") for data in more])
