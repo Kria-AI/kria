@@ -551,6 +551,12 @@ Out-of-scope requests should use intent "reject", no ops, and a concise reply wi
 - If confidence is below 0.55, set needs_clarification true and use no ops.
 - If needs_clarification is true, ops must be [].
 - Describe-only questions should use intent "describe", no ops.
+- A question about the video as it is now ("how many clips are in this video?", "how long
+  is it?", "which fonts did you use?", in any language) is a describe-only question and is
+  never ambiguous: answer it from CURRENT DRAFT, writing numbers in digits. N in
+  `position=k/N` is the number of clips on screen. Never ask whether the user wants to
+  know it or change it, and set needs_clarification false. If CURRENT DRAFT does not hold
+  the answer, say that plainly.
 
 ## Creative direction
 
