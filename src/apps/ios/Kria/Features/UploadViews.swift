@@ -557,40 +557,64 @@ struct FootagePickerView: View {
         // Diff against what the coordinator already knows, never against `@State`: `.id(role)`
         // resets `@State`, and a seeded selection would then read as "everything is new" and
         // upload every clip again. KRI-1981: a clip the ledger held when the sheet opened, un-ticked
-        // while it is open, waits for Done (`PhotoPickerVisit`), so Cancel leaves it as it was.
-        let changes = pickerVisit.changes(selection: items.compactMap(\.itemIdentifier), ledger: preselectedIdentifiers)
+        // while it is open, waits for Done (`PhotoPickerVisit`), so Cancel leaves it as it was; and a
+        // pick that only fits in its place waits with it.
+        let changes = pickerVisit.changes(selection: items.compactMap(\.itemIdentifier), ledger: preselectedIdentifiers,
+                                          room: selectionCapacity.remaining)
         // A failed clip stays ticked in the picker. Its error line goes when the user un-ticks it.
         uploads.pruneSelectionFailures(projectID: projectID, role: role, itemID: itemID, chosen: changes.kept)
         guard !changes.isEmpty else { return }
-        if reportsPickerSelection, !changes.add.isEmpty { photosPickerHasNewFootage = true }
-        let byIdentifier = Dictionary(items.compactMap { item in item.itemIdentifier.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
-        for identifier in changes.add {
-            guard let item = byIdentifier[identifier] else { continue }
-            uploads.select(.init(assetIdentifier: identifier, projectID: projectID, role: role, purpose: uploadPurpose, itemID: itemID, limit: limit, attachedMediaIDs: attachedMediaIDs)) {
-                // Gallery picks have no item provider (KRI-282 regression): PhotoItemFileLoader reads them from Photos.
-                try await PhotoItemFileLoader().load(item: item, identifier: identifier)
-            }
-        }
+        if reportsPickerSelection, !changes.add.isEmpty || !changes.afterRemovals.isEmpty { photosPickerHasNewFootage = true }
+        for identifier in changes.add { _ = startPick(identifier, in: items) }
         // Only what the library can still show can have been un-ticked. Anything else was dropped by the
         // picker (a deleted photo, an over-limit seed), which must never be treated as the user's
         // decision: it would remove the clip from the project.
         let removable = Set(Self.resolvable(changes.remove))
-        for identifier in changes.remove where removable.contains(identifier) { Task { await unchoose(identifier) } }
+        let removals = changes.remove.filter(removable.contains)
+        guard !changes.afterRemovals.isEmpty else {
+            for identifier in removals { Task { await unchoose([identifier], then: []) } }
+            return
+        }
+        // After Done, the picks waiting for a place start one by one as the clips they replace leave.
+        let waiting = changes.afterRemovals
+        pickerVisit.handOver(waiting)
+        Task {
+            await unchoose(removals, then: waiting)
+            pickerVisit.release(waiting)
+        }
     }
 
-    private func unchoose(_ identifier: String) async {
-        let outcome = await uploads.deselect(assetIdentifier: identifier, projectID: projectID, role: role, itemID: itemID)
-        // The first call for this asset will decide, and re-diffing before it finishes would find the
-        // same removal again and re-issue it in a loop.
-        if outcome == .alreadyInProgress { return }
-        if case .refused(let reason) = outcome {
+    /// Starts uploading one chosen asset. False when it is no longer chosen, or was already on its way.
+    private func startPick(_ identifier: String, in items: [PhotosPickerItem]) -> Bool {
+        guard let item = items.first(where: { $0.itemIdentifier == identifier }) else { return false }
+        return uploads.select(.init(assetIdentifier: identifier, projectID: projectID, role: role, purpose: uploadPurpose, itemID: itemID, limit: limit, attachedMediaIDs: attachedMediaIDs)) {
+            // Gallery picks have no item provider (KRI-282 regression): PhotoItemFileLoader reads them from Photos.
+            try await PhotoItemFileLoader().load(item: item, identifier: identifier)
+        } != nil
+    }
+
+    /// Takes `identifiers` out of the project, one at a time, and starts one of `waiting` in each place that frees.
+    private func unchoose(_ identifiers: [String], then waiting: [String]) async {
+        let result = await uploads.deselect(identifiers, projectID: projectID, role: role, itemID: itemID, thenStart: waiting) {
+            startPick($0, in: photoItems)
+        }
+        for (identifier, outcome) in zip(identifiers, result.outcomes) {
+            guard case .refused(let reason) = outcome else { continue }
             // Put it back: leaving it un-chosen would show a screen that disagrees with the project.
             selectionMessage = reason
             if !photoItems.contains(where: { $0.itemIdentifier == identifier }) {
                 photoItems.append(PhotosPickerItem(itemIdentifier: identifier))
             }
-            return
         }
+        // A pick that got no place stays out: its reservation would reach a project that is still full.
+        if !result.leftOut.isEmpty { photoItems.removeAll { $0.itemIdentifier.map(result.leftOut.contains) == true } }
+        // The first call for an asset decides, and re-diffing before it finishes would find the same removal again and
+        // re-issue it in a loop. A refusal was put back above, and that change re-diffs by itself.
+        let decided = result.outcomes.contains { outcome in
+            if case .refused = outcome { return false }
+            return outcome != .alreadyInProgress
+        }
+        guard decided else { return }
         // The user may have chosen this asset again while the removal was still running (a detach is
         // a network round trip). That change was diffed against a ledger that still contained it, so
         // it looked like no change and nothing was started; the picker would show it selected while
@@ -1256,6 +1280,10 @@ struct ContinuousPickerSelection: Equatable, Sendable {
 /// open, a clip the ledger held when it opened is let go only when the sheet closes by Done. An untick that reached the
 /// ledger at once cancelled or detached that upload and pruned its Retry line, so Cancel, which puts the opening
 /// selection back, could only pick it again as a new upload. Clips picked during the visit start and leave at once.
+///
+/// Review of 331bee8a3: that clip keeps its place in the project until Done, so at the role's limit a new pick that
+/// needs its place waits for it. Started at once, its reservation reached a project the unticked clip still filled, and
+/// the server refused it. A pick waits only for a place such a clip holds; picks that fit the room left start at once.
 struct PhotoPickerVisit: Equatable, Sendable {
     struct Changes: Equatable, Sendable {
         /// Start these, in the order picked.
@@ -1264,12 +1292,18 @@ struct PhotoPickerVisit: Equatable, Sendable {
         var remove: [String]
         /// Chosen for now: their failure lines, with Retry, stay.
         var kept: Set<String>
+        /// Start one of these in each place a removal in `remove` frees, once the removal is confirmed
+        /// (`BackgroundUploadCoordinator.deselect(_:projectID:role:itemID:thenStart:start:)`). Only once the sheet has
+        /// closed: while it is open these picks stay ticked and unsent.
+        var afterRemovals: [String] = []
 
-        var isEmpty: Bool { add.isEmpty && remove.isEmpty }
+        var isEmpty: Bool { add.isEmpty && remove.isEmpty && afterRemovals.isEmpty }
     }
 
     /// The ledger's identifiers when the sheet opened; nil while it is closed.
     private(set) var opening: Set<String>?
+    /// Picks given to a removal run after Done. Nothing else starts them, or gives them to a second run.
+    private(set) var handedOver: Set<String> = []
 
     var isOpen: Bool { opening != nil }
 
@@ -1277,11 +1311,63 @@ struct PhotoPickerVisit: Equatable, Sendable {
     mutating func open(ledger: [String]) { opening = Set(ledger) }
     /// The sheet closed, by Done, Cancel or a switch to another source.
     mutating func close() { opening = nil }
+    /// `afterRemovals` of a change, as its removal run starts.
+    mutating func handOver(_ picks: [String]) { handedOver.formUnion(picks) }
+    /// That run has ended: each pick was started or left out.
+    mutating func release(_ picks: [String]) { handedOver.subtract(picks) }
 
-    func changes(selection: [String], ledger: [String]) -> Changes {
+    /// `room`: how many more clips the project takes now, as `ClipSelectionCapacity.remaining` counts them. It counts
+    /// the clips this visit has unticked but not let go, so a pick past it needs one of their places.
+    func changes(selection: [String], ledger: [String], room: Int = .max) -> Changes {
         let diff = PhotoSelectionDiff(current: selection, known: ledger)
-        let waiting = Set(diff.removed.filter { opening?.contains($0) == true })
-        return Changes(add: diff.added, remove: diff.removed.filter { !waiting.contains($0) }, kept: Set(selection).union(waiting))
+        let held = Set(diff.removed.filter { opening?.contains($0) == true })
+        let remove = diff.removed.filter { !held.contains($0) }
+        let added = diff.added.filter { !handedOver.contains($0) }
+        // While the sheet is open the places are the unticked earlier clips', freed at Done; once it has closed they are
+        // those of the removals that run now. A pick past those places starts as before, and the server answers it.
+        let places = isOpen ? held.count : remove.count
+        let waiting = Array(added.dropFirst(max(0, room)).prefix(places))
+        return Changes(add: added.filter { !waiting.contains($0) }, remove: remove, kept: Set(selection).union(held),
+                       afterRemovals: isOpen ? [] : waiting)
+    }
+}
+
+extension DeselectOutcome {
+    /// The clip left the project, or never reached it: its place is free for another pick (KRI-1981).
+    var freesPlace: Bool {
+        switch self {
+        case .discarded, .cancelledUpload, .detached: true
+        case .refused, .notTracked, .alreadyInProgress: false
+        }
+    }
+}
+
+/// What `BackgroundUploadCoordinator.deselect(_:projectID:role:itemID:thenStart:start:)` did: each removal's outcome,
+/// in order, the picks it started, and the picks it left out because no removal made room for them.
+struct RemovalsThenPicks: Equatable, Sendable {
+    var outcomes: [DeselectOutcome] = []
+    var started: [String] = []
+    var leftOut: [String] = []
+}
+
+extension BackgroundUploadCoordinator {
+    /// KRI-1981 (review of 331bee8a3): Done after unticking clips and picking others that only fit once those are out.
+    /// Takes `removals` out one at a time, each awaited, and after each one that left starts the next of `picks` through
+    /// `start` (false when it is no longer chosen, or already on its way). So a pick never sends its reservation while the
+    /// project is still full, and none starts in the place of a clip whose removal was refused, found nothing to take
+    /// out, or is still being decided by another call: those picks come back as `leftOut`, for the picker to drop.
+    func deselect(_ removals: [String], projectID: UUID, role: CreationMediaRole, itemID: String?,
+                  thenStart picks: [String], start: (String) -> Bool) async -> RemovalsThenPicks {
+        var result = RemovalsThenPicks()
+        var waiting = picks[...]
+        for identifier in removals {
+            let outcome = await deselect(assetIdentifier: identifier, projectID: projectID, role: role, itemID: itemID)
+            result.outcomes.append(outcome)
+            guard outcome.freesPlace, let next = waiting.popFirst() else { continue }
+            if start(next) { result.started.append(next) }
+        }
+        result.leftOut = Array(waiting)
+        return result
     }
 }
 
