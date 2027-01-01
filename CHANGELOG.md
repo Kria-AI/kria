@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.48.0] - 2027-01-01
+
+### Fixed
+- fix(kria): answer "how many clips are in this video?" instead of asking back (KRI-1972) (#3040) <!-- release-pr: 3040 -->
+
 ## [0.93.47.0] - 2027-01-01
 
 ### Changed

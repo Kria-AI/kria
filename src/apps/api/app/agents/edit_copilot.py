@@ -239,13 +239,15 @@ log = structlog.get_logger()
 # prompt is byte-identical.
 # v159: PICTURE CHANGES WITH AI takes photos too (prompts/edit_copilot_ops/visual_ask.txt), printed
 # only where the snapshot offers the `visual_ask` family, so every other prompt is byte-identical.
-# v160: request_look {title, request, prompt, photo_id?} asks for one look over the whole video (ONE
+# v160 (KRI-1972): a question about the video ("how many clips are in this video?") is answered
+# from CURRENT DRAFT, never met with "do you want to know it or change it?".
+# v161: request_look {title, request, prompt, photo_id?} asks for one look over the whole video (ONE
 # LOOK FOR THE WHOLE VIDEO, prompts/edit_copilot_ops/visual_look.txt, and ASKED LOOKS), printed only
 # where the snapshot offers the `visual_look` family, so every other prompt is byte-identical.
-# v161: a Talking or Voiceover edit takes picture changes and looks too (PICTURE CHANGES IN THIS
+# v162: a Talking or Voiceover edit takes picture changes and looks too (PICTURE CHANGES IN THIS
 # VIDEO, `_SPOKEN_PICTURE_CHANGES`), printed only where the snapshot says ``parts``, so every other
 # prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v161"
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v162"
 _SPOKEN_PICTURE_CHANGES = """
 PICTURE CHANGES IN THIS VIDEO (someone speaks in it; this wins over what is said for a Montage):
 - request_visual has kind "change_clip" only. Something she did not film uses another operation.
