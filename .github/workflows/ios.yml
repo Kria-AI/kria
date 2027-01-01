@@ -381,6 +381,21 @@ jobs:
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
+      - name: Pin an iOS 26.0 iPhone (working-preselection control)
+        run: |
+          xcrun simctl list runtimes
+          udid="$(xcrun simctl list devices available -j | /usr/bin/python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          for runtime, devices in d.items():
+              if runtime.endswith("iOS-26-0"):
+                  for dev in devices:
+                      if dev.get("isAvailable") and dev.get("name", "").startswith("iPhone"):
+                          print(dev["udid"]); raise SystemExit(0)
+          raise SystemExit("no iOS 26.0 iPhone simulator on this runner")
+          ')"
+          echo "KRIPICKER-PROBE pinned iOS 26.0 iPhone $udid"
+          echo "KRIA_SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
       - name: Start simulator boot early
         run: |
           mkdir -p test-results/ios
