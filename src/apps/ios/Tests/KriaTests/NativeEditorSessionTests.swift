@@ -6467,7 +6467,7 @@ final class NativeEditorSessionTests: XCTestCase {
             let (refusing, _) = await Self.footageSession(destination: "device", operationsEditable: true, slot: extra)
             let slot = try XCTUnwrap(refusing.document.clips.first)
             XCTAssertNotNil(refusing.phoneLookBlockedReason(for: slot))
-            refusing.setClipLookPreset(clipID: slot.id, preset: "golden_hour")
+            refusing.setClipLookPreset(clipID: try XCTUnwrap(slot.id), preset: "golden_hour")
             XCTAssertFalse(refusing.hasUnsavedChanges)
         }
     }
