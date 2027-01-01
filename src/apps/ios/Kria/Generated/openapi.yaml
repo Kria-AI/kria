@@ -4566,300 +4566,6 @@
         "title": "EditorCommitMusicWindow",
         "type": "object"
       },
-      "EditorCommitRequest": {
-        "description": "One atomic editor Save: every provided section validates first; nothing\npersists unless ALL sections are valid. `base_generation` is the baseline the\nclient loaded (the variant's `render_generation_id`, falling back to\n`render_finished_at` for variants never edited through the editor) \u2014 a moved\nbaseline means another tab/render won and the commit 409s (baseline_conflict).",
-        "properties": {
-          "accepted_suggestion_ids": {
-            "default": null,
-            "items": {
-              "type": "string"
-            },
-            "nullable": true,
-            "title": "Accepted Suggestion Ids",
-            "type": "array"
-          },
-          "background_music": {
-            "$ref": "#/components/schemas/EditorCommitBackgroundMusic",
-            "default": null,
-            "nullable": true
-          },
-          "base_generation": {
-            "default": "",
-            "title": "Base Generation",
-            "type": "string"
-          },
-          "camera_effects": {
-            "default": null,
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "nullable": true,
-            "title": "Camera Effects",
-            "type": "array"
-          },
-          "caption_cues": {
-            "default": null,
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "nullable": true,
-            "title": "Caption Cues",
-            "type": "array"
-          },
-          "caption_meta": {
-            "$ref": "#/components/schemas/EditorCommitCaptionMeta",
-            "default": null,
-            "nullable": true
-          },
-          "carousel_moment": {
-            "$ref": "#/components/schemas/CarouselMomentEditRequest",
-            "default": null,
-            "nullable": true
-          },
-          "color_moments": {
-            "$ref": "#/components/schemas/EditorCommitColorMoments",
-            "default": null,
-            "nullable": true
-          },
-          "copilot_receipt_ids": {
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "maxItems": 8,
-            "title": "Copilot Receipt Ids",
-            "type": "array"
-          },
-          "deletions": {
-            "items": {
-              "$ref": "#/components/schemas/EditorDeletionRequest"
-            },
-            "maxItems": 100,
-            "title": "Deletions",
-            "type": "array"
-          },
-          "drawings": {
-            "default": null,
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "maxItems": 12,
-            "nullable": true,
-            "title": "Drawings",
-            "type": "array"
-          },
-          "editor_state_version": {
-            "default": null,
-            "minimum": 1,
-            "nullable": true,
-            "title": "Editor State Version",
-            "type": "integer"
-          },
-          "effect_groups": {
-            "default": null,
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "nullable": true,
-            "title": "Effect Groups",
-            "type": "array"
-          },
-          "guided_revision": {
-            "additionalProperties": true,
-            "default": null,
-            "nullable": true,
-            "title": "Guided Revision",
-            "type": "object"
-          },
-          "guided_revision_number": {
-            "default": null,
-            "minimum": 1,
-            "nullable": true,
-            "title": "Guided Revision Number",
-            "type": "integer"
-          },
-          "landscape_fit": {
-            "default": null,
-            "enum": [
-              "fit",
-              "fill"
-            ],
-            "nullable": true,
-            "title": "Landscape Fit",
-            "type": "string"
-          },
-          "learning_temporary": {
-            "default": false,
-            "title": "Learning Temporary",
-            "type": "boolean"
-          },
-          "lyrics": {
-            "$ref": "#/components/schemas/LyricsSectionRequest",
-            "default": null,
-            "nullable": true
-          },
-          "media_overlays": {
-            "default": null,
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "maxItems": 100,
-            "nullable": true,
-            "title": "Media Overlays",
-            "type": "array"
-          },
-          "mix": {
-            "$ref": "#/components/schemas/EditorCommitMix",
-            "default": null,
-            "nullable": true
-          },
-          "motion_runtime_hash": {
-            "default": null,
-            "nullable": true,
-            "title": "Motion Runtime Hash",
-            "type": "string"
-          },
-          "motion_scenes": {
-            "default": null,
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "nullable": true,
-            "title": "Motion Scenes",
-            "type": "array"
-          },
-          "music_track_id": {
-            "default": null,
-            "nullable": true,
-            "title": "Music Track Id",
-            "type": "string"
-          },
-          "music_window": {
-            "$ref": "#/components/schemas/EditorCommitMusicWindow",
-            "default": null,
-            "nullable": true
-          },
-          "orientation": {
-            "default": null,
-            "nullable": true,
-            "title": "Orientation",
-            "type": "string"
-          },
-          "phone_timed_cards": {
-            "default": null,
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "maxItems": 100,
-            "nullable": true,
-            "title": "Phone Timed Cards",
-            "type": "array"
-          },
-          "remove_music": {
-            "default": false,
-            "title": "Remove Music",
-            "type": "boolean"
-          },
-          "retry_guided_revision": {
-            "default": false,
-            "title": "Retry Guided Revision",
-            "type": "boolean"
-          },
-          "sound_effects": {
-            "default": null,
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "maxItems": 100,
-            "nullable": true,
-            "title": "Sound Effects",
-            "type": "array"
-          },
-          "speaker_background": {
-            "$ref": "#/components/schemas/EditorCommitSpeakerBackground",
-            "default": null,
-            "nullable": true
-          },
-          "split_screen_sections": {
-            "default": null,
-            "items": {
-              "$ref": "#/components/schemas/SplitScreenSection"
-            },
-            "maxItems": 100,
-            "nullable": true,
-            "title": "Split Screen Sections",
-            "type": "array"
-          },
-          "text_elements": {
-            "default": null,
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "nullable": true,
-            "title": "Text Elements",
-            "type": "array"
-          },
-          "timeline_slots": {
-            "default": null,
-            "items": {
-              "$ref": "#/components/schemas/TimelineSlotEdit"
-            },
-            "nullable": true,
-            "title": "Timeline Slots",
-            "type": "array"
-          },
-          "title": {
-            "default": null,
-            "maxLength": 300,
-            "nullable": true,
-            "title": "Title",
-            "type": "string"
-          },
-          "user_song": {
-            "$ref": "#/components/schemas/EditorCommitUserSong",
-            "default": null,
-            "nullable": true
-          },
-          "visual_blocks": {
-            "default": null,
-            "items": {
-              "discriminator": {
-                "mapping": {
-                  "media": "#/components/schemas/MediaBlock",
-                  "montage": "#/components/schemas/MontageBlock",
-                  "text_card": "#/components/schemas/TextCardBlock"
-                },
-                "propertyName": "kind"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/MontageBlock"
-                },
-                {
-                  "$ref": "#/components/schemas/TextCardBlock"
-                },
-                {
-                  "$ref": "#/components/schemas/MediaBlock"
-                }
-              ]
-            },
-            "nullable": true,
-            "title": "Visual Blocks",
-            "type": "array"
-          }
-        },
-        "title": "EditorCommitRequest",
-        "type": "object"
-      },
       "EditorCommitResponse": {
         "properties": {
           "draft": {
@@ -5329,6 +5035,307 @@
           "id"
         ],
         "title": "EditorDeletionRequest",
+        "type": "object"
+      },
+      "EditorSaveRequest": {
+        "description": "An editor Save: the edit, and the newest chat draft the Editor has read (KRI-1932).",
+        "properties": {
+          "accepted_suggestion_ids": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "title": "Accepted Suggestion Ids",
+            "type": "array"
+          },
+          "background_music": {
+            "$ref": "#/components/schemas/EditorCommitBackgroundMusic",
+            "default": null,
+            "nullable": true
+          },
+          "base_generation": {
+            "default": "",
+            "title": "Base Generation",
+            "type": "string"
+          },
+          "camera_effects": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "nullable": true,
+            "title": "Camera Effects",
+            "type": "array"
+          },
+          "caption_cues": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "nullable": true,
+            "title": "Caption Cues",
+            "type": "array"
+          },
+          "caption_meta": {
+            "$ref": "#/components/schemas/EditorCommitCaptionMeta",
+            "default": null,
+            "nullable": true
+          },
+          "carousel_moment": {
+            "$ref": "#/components/schemas/CarouselMomentEditRequest",
+            "default": null,
+            "nullable": true
+          },
+          "chat_draft_revision": {
+            "default": null,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Chat Draft Revision",
+            "type": "integer"
+          },
+          "color_moments": {
+            "$ref": "#/components/schemas/EditorCommitColorMoments",
+            "default": null,
+            "nullable": true
+          },
+          "copilot_receipt_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Copilot Receipt Ids",
+            "type": "array"
+          },
+          "deletions": {
+            "items": {
+              "$ref": "#/components/schemas/EditorDeletionRequest"
+            },
+            "maxItems": 100,
+            "title": "Deletions",
+            "type": "array"
+          },
+          "drawings": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 12,
+            "nullable": true,
+            "title": "Drawings",
+            "type": "array"
+          },
+          "editor_state_version": {
+            "default": null,
+            "minimum": 1,
+            "nullable": true,
+            "title": "Editor State Version",
+            "type": "integer"
+          },
+          "effect_groups": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "nullable": true,
+            "title": "Effect Groups",
+            "type": "array"
+          },
+          "guided_revision": {
+            "additionalProperties": true,
+            "default": null,
+            "nullable": true,
+            "title": "Guided Revision",
+            "type": "object"
+          },
+          "guided_revision_number": {
+            "default": null,
+            "minimum": 1,
+            "nullable": true,
+            "title": "Guided Revision Number",
+            "type": "integer"
+          },
+          "landscape_fit": {
+            "default": null,
+            "enum": [
+              "fit",
+              "fill"
+            ],
+            "nullable": true,
+            "title": "Landscape Fit",
+            "type": "string"
+          },
+          "learning_temporary": {
+            "default": false,
+            "title": "Learning Temporary",
+            "type": "boolean"
+          },
+          "lyrics": {
+            "$ref": "#/components/schemas/LyricsSectionRequest",
+            "default": null,
+            "nullable": true
+          },
+          "media_overlays": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 100,
+            "nullable": true,
+            "title": "Media Overlays",
+            "type": "array"
+          },
+          "mix": {
+            "$ref": "#/components/schemas/EditorCommitMix",
+            "default": null,
+            "nullable": true
+          },
+          "motion_runtime_hash": {
+            "default": null,
+            "nullable": true,
+            "title": "Motion Runtime Hash",
+            "type": "string"
+          },
+          "motion_scenes": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "nullable": true,
+            "title": "Motion Scenes",
+            "type": "array"
+          },
+          "music_track_id": {
+            "default": null,
+            "nullable": true,
+            "title": "Music Track Id",
+            "type": "string"
+          },
+          "music_window": {
+            "$ref": "#/components/schemas/EditorCommitMusicWindow",
+            "default": null,
+            "nullable": true
+          },
+          "orientation": {
+            "default": null,
+            "nullable": true,
+            "title": "Orientation",
+            "type": "string"
+          },
+          "phone_timed_cards": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 100,
+            "nullable": true,
+            "title": "Phone Timed Cards",
+            "type": "array"
+          },
+          "remove_music": {
+            "default": false,
+            "title": "Remove Music",
+            "type": "boolean"
+          },
+          "retry_guided_revision": {
+            "default": false,
+            "title": "Retry Guided Revision",
+            "type": "boolean"
+          },
+          "sound_effects": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 100,
+            "nullable": true,
+            "title": "Sound Effects",
+            "type": "array"
+          },
+          "speaker_background": {
+            "$ref": "#/components/schemas/EditorCommitSpeakerBackground",
+            "default": null,
+            "nullable": true
+          },
+          "split_screen_sections": {
+            "default": null,
+            "items": {
+              "$ref": "#/components/schemas/SplitScreenSection"
+            },
+            "maxItems": 100,
+            "nullable": true,
+            "title": "Split Screen Sections",
+            "type": "array"
+          },
+          "text_elements": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "nullable": true,
+            "title": "Text Elements",
+            "type": "array"
+          },
+          "timeline_slots": {
+            "default": null,
+            "items": {
+              "$ref": "#/components/schemas/TimelineSlotEdit"
+            },
+            "nullable": true,
+            "title": "Timeline Slots",
+            "type": "array"
+          },
+          "title": {
+            "default": null,
+            "maxLength": 300,
+            "nullable": true,
+            "title": "Title",
+            "type": "string"
+          },
+          "user_song": {
+            "$ref": "#/components/schemas/EditorCommitUserSong",
+            "default": null,
+            "nullable": true
+          },
+          "visual_blocks": {
+            "default": null,
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "media": "#/components/schemas/MediaBlock",
+                  "montage": "#/components/schemas/MontageBlock",
+                  "text_card": "#/components/schemas/TextCardBlock"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/MontageBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/TextCardBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/MediaBlock"
+                }
+              ]
+            },
+            "nullable": true,
+            "title": "Visual Blocks",
+            "type": "array"
+          }
+        },
+        "title": "EditorSaveRequest",
         "type": "object"
       },
       "EditorSourceOut": {
@@ -23111,7 +23118,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EditorCommitRequest"
+                "$ref": "#/components/schemas/EditorSaveRequest"
               }
             }
           },

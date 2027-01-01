@@ -353,6 +353,7 @@
  "saves": {
   "later_version": {
    "base_generation": "g1",
+   "chat_draft_revision": 3,
    "editor_state_version": 2,
    "effect_groups": [
     {
@@ -580,6 +581,7 @@
   },
   "layer_deleted": {
    "base_generation": "g1",
+   "chat_draft_revision": 3,
    "deletions": [
     {
      "id": "@1@",
@@ -823,6 +825,7 @@
   },
   "no_moments": {
    "base_generation": "g1",
+   "chat_draft_revision": 3,
    "editor_state_version": 2,
    "remove_music": false,
    "text_elements": [
@@ -917,6 +920,7 @@
   },
   "title_changed": {
    "base_generation": "g1",
+   "chat_draft_revision": 3,
    "editor_state_version": 2,
    "effect_groups": [
     {

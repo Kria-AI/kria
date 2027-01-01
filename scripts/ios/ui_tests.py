@@ -21,10 +21,12 @@ LEGACY_DURATIONS = Path(__file__).with_name("ui-test-durations.json")
 SHARD_TARGET_SECONDS = 15 * 60
 # Bound fan-out. ios.yml must define a matrix for every count up to this one;
 # ci.yml gives each PR shard its own `ui-<i>` leg next to the unit leg.
-# The full suite records ~261 min of UI time: three legs ran ~90 min each and the
-# nightly shards were cancelled at the 75-minute job limit every night (KRI-1379,
-# e.g. run 43009921809). Five legs are ~54 min of UI + ~9 min of setup each.
-MAX_SHARDS = 5
+# The full suite records ~478 min of UI time (2027-01-01), run at 1.11x (median)
+# to 1.23x (90th percentile) of it on hosted Macs. Five 120-minute legs needed
+# ~124 min each at the median; seven need at most 110 min at the 90th percentile
+# of startup, pace and tail together (docs/reviews/kri-1943-ui-test-capacity.md).
+# Emir approved seven on 2027-01-01; more Mac time is a new decision.
+MAX_SHARDS = 7
 # Pull requests keep the earlier cap: three Macs per PR already saturated the
 # account's five concurrent macOS runners (docs/runbooks/change-based-ci.md), so
 # a five-leg PR would queue behind itself and block main's release lane. Only
