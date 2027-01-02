@@ -314,6 +314,57 @@ def test_g13_a_worker_that_died_while_drawing_is_followed_by_one_other(world, ri
     assert len(scenes.operations(world.edit)) == 1
 
 
+def _dimmed(**more: Any) -> dict[str, Any]:
+    drawn = answer()
+    dim = {"type": "rect", "width": 1080, "height": 1920, "fill": "#000000", "opacity": 0.35}
+    drawn["scene"]["nodes"].insert(0, {"id": "dim", "x": 540, "y": 960, **dim})
+    return drawn | more
+
+
+def _designed(world: Any) -> dict[str, Any]:
+    [operation] = scenes.operations(world.edit)
+    return operation.scene_doc
+
+
+def test_g14_a_graphic_does_not_darken_her_footage(world, rig):
+    """2 Jan 2027: "slow days" came with a dim over the whole shot, which nobody asked for."""
+    world.edit.replay.designs[SUN["prompt"]] = _dimmed()
+    world.edit.replay.remakes[SUN["prompt"]] = answer()
+    asked(world, rig, SUN)
+    assert work(rig) == ["making"]
+    first, second = world.edit.replay.designer_payloads
+    assert "repair" not in first
+    assert [issue["code"] for issue in second["repair"]["issues"]] == ["footage_covered"]
+    assert "dim" not in [node["id"] for node in _designed(world)["nodes"]]
+
+
+def test_g14_a_darker_picture_she_asks_for_is_made(world, rig):
+    words = "Darken the video"
+    ask = {**SUN, "prompt": f"{words} and draw a sun in the corner."}
+    world.edit.replay.designs[ask["prompt"]] = _dimmed(background_request=words)
+    asked(world, rig, ask)
+    assert work(rig) == ["making"]
+    assert len(world.edit.replay.designer_payloads) == 1
+    assert "dim" in [node["id"] for node in _designed(world)["nodes"]]
+
+
+def test_g15_handwriting_and_light_titles_have_their_faces(world, rig):
+    """2 Jan 2027: a light serif became a heavy sans, and handwriting was traced with lines."""
+    drawn = answer("Sunrise", "hello")
+    texts = [node for node in drawn["scene"]["nodes"] if node["type"] == "text"]
+    faces = ["Instrument Serif", "Nothing You Could Do"]
+    for node, face in zip(texts, faces, strict=True):
+        node["font"] = face
+    world.edit.replay.designs[SUN["prompt"]] = drawn
+    asked(world, rig, SUN)
+    assert work(rig) == ["making"]
+    [payload] = world.edit.replay.designer_payloads
+    assert set(faces) <= set(payload["look"]["fonts"])
+    assert not {"styles", "examples"} & payload.keys(), "nothing tells it to design a full screen"
+    shown = [node["font"] for node in _designed(world)["nodes"] if node["type"] == "text"]
+    assert shown == faces
+
+
 def test_g6_she_takes_it_out_and_it_stays_out(world, rig):
     before = save(world)
     pin(world)
