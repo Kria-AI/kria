@@ -9,9 +9,12 @@ both number the pieces of a cut alike. Rows S1 to S4 of docs/pipelines/visual-as
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.agents._schemas.visual_block import SHOT_VERSION_ROW
+
+if TYPE_CHECKING:
+    from app.services.scene_clips import Slot
 
 _FRAME_S = 1 / 30
 # A shorter picture is refused (MIN_MEDIA_DURATION_S).
@@ -42,6 +45,17 @@ def _owner(row: dict[str, Any], segments: list[dict[str, Any]]) -> dict[str, Any
         if opens - _FRAME_S <= start < closes - _FRAME_S and end <= closes + _FRAME_S:
             return segment
     return None
+
+
+def of_another(row: dict[str, Any], clips: list[Slot], slot_id: str) -> bool:
+    """Is it the change of another clip than ``slot_id``? Two clips of a transition share its
+    seconds, so the change of one also lies over the other (row S8)."""
+    segments = [
+        {"id": clip.slot_id, "output_start_s": clip.start_s, "output_end_s": clip.end_s}
+        for clip in clips
+    ]
+    clip = _owner(row, segments) if _is_change(row) else None
+    return clip is not None and clip["id"] != slot_id
 
 
 def _belongs(segment: dict[str, Any], old: dict[str, Any], known: set[str]) -> bool:
