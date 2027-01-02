@@ -8,6 +8,7 @@ turn those measurements into PASS/FAIL. Contract: docs/pipelines/generated-scene
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shutil
@@ -239,6 +240,22 @@ def _prepare_images(doc: SceneDoc, assets: Mapping[str, str], tmpdir: str) -> di
     return images
 
 
+@functools.lru_cache(maxsize=1)
+def _names_alpha_mode() -> bool:
+    """Newer ffmpeg (seen on 8.1) tracks how alpha is stored and its ``unpremultiply`` leaves raw
+    RGBA alone unless the frames are marked premultiplied. 7.1 has no such option and needs none.
+    """
+    return (
+        b"alpha_mode"
+        in subprocess.run(
+            ["ffmpeg", "-hide_banner", "-h", "filter=setparams"],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        ).stdout
+    )
+
+
 def _encode_command(
     width: int, height: int, out_path: str, *, transparent: bool = False
 ) -> list[str]:
@@ -255,9 +272,10 @@ def _encode_command(
     if transparent:
         # CanvasKit writes premultiplied RGBA. The phone applies the mask once, so
         # store straight colour and coverage with the same timestamps in one MP4.
+        marked = "setparams=alpha_mode=premultiplied," if _names_alpha_mode() else ""
         filters = [
             "-filter_complex",
-            f"[0:v]split[c][a];[c]format=gbrap,unpremultiply=inplace=1,{scale}[rgb];"
+            f"[0:v]split[c][a];[c]{marked}format=gbrap,unpremultiply=inplace=1,{scale}[rgb];"
             f"[a]alphaextract,{scale}[mask]",
             "-map",
             "[rgb]",
