@@ -230,9 +230,10 @@ export default function TermsPage() {
             Indemnification).
           </p>
           <p>
-            <strong>Generated clips and music.</strong> When you ask Kria to generate a clip, it sends your prompt and
-            up to two still frames from Your Content, or a prompt for music, to the providers named in §6. You confirm
-            you have the right to send those frames, including the consent of anyone who appears in them.
+            <strong>Generated clips and music.</strong> When you ask Kria to generate or change a clip, it sends your
+            prompt and still frames or silent parts of clips from Your Content, or a prompt for music, to the providers
+            named in §6. You confirm you have the right to send them, including the consent of anyone who appears in
+            them.
           </p>
           <p>
             We do not pre-screen Your Content before you upload it, but we may remove content or suspend accounts
@@ -272,8 +273,9 @@ export default function TermsPage() {
             quality evaluation, not to identify you.
           </p>
           <p>
-            <strong>Generated clips and music.</strong> If you ask Kria to generate a clip or music, we send your
-            prompt and, for video, up to two still frames you approved to fal (US). fal passes your request to the
+            <strong>Generated clips and music.</strong> If you ask Kria to generate or change a clip, or to generate
+            music, we send your prompt to fal (US). For video we also send still frames from your footage and, when you
+            ask to change a clip or photo, the parts your video shows, without sound, and a preview picture. fal passes your request to the
             makers of the models, Alibaba (Happy Wan, video) and ElevenLabs (music). They apply
             their own terms and retention to what they receive. We do not control them. The Privacy Policy lists what
             each one receives. You see a separate notice and accept it before your first generated clip.

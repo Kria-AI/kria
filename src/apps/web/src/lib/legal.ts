@@ -28,8 +28,8 @@ export const GOVERNING_LAW = "England and Wales";
 export const PRIVACY_EMAIL = "usekria@gmail.com";
 export const LEGAL_EMAIL = "usekria@gmail.com";
 
-export const EFFECTIVE_DATE = "December 16, 2026";
-export const PRIVACY_EFFECTIVE_DATE = "December 16, 2026";
+export const EFFECTIVE_DATE = "January 2, 2027";
+export const PRIVACY_EFFECTIVE_DATE = "January 2, 2027";
 
 // Fixed floor for the liability cap. With no billing in the product today,
 // "fees paid in the prior 12 months" evaluates to $0 for every user, which

@@ -104,7 +104,7 @@ export default function PrivacyPage() {
             <div>
               <dt className="text-[11px] uppercase tracking-[0.1em] text-[#a1a1aa]">Where it goes</dt>
               <dd>
-                To Google and OpenAI for media analysis and editing, and to Anthropic for edit chat. If you generate a clip or music, to fal, which passes it
+                To Google and OpenAI for media analysis and editing, and to Anthropic for edit chat. If you generate or change a clip, or generate music, to fal, which passes it
                 to Alibaba or ElevenLabs (§5). We do not sell your data, and we run no analytics or
                 advertising trackers of any kind (§10).
               </dd>
@@ -255,8 +255,8 @@ export default function PrivacyPage() {
                 </tr>
                 <tr>
                   <td className="px-3 py-2 font-medium">OpenAI</td>
-                  <td className="px-3 py-2">Extracted audio, transcripts, instructions and project context</td>
-                  <td className="px-3 py-2">Speech-to-text, caption correction and edit planning</td>
+                  <td className="px-3 py-2">Extracted audio, transcripts, still frames, instructions and project context</td>
+                  <td className="px-3 py-2">Speech-to-text, caption correction, edit planning, visual ideas and preview pictures</td>
                 </tr>
                 <tr>
                   <td className="px-3 py-2 font-medium">Anthropic (Claude)</td>
@@ -265,13 +265,13 @@ export default function PrivacyPage() {
                 </tr>
                 <tr>
                   <td className="px-3 py-2 font-medium">fal (fal.ai, US)</td>
-                  <td className="px-3 py-2">Your text prompt and up to two still frames you approved for each generated clip, or a text prompt for music</td>
-                  <td className="px-3 py-2">Generating short video and music clips, only when you ask for one</td>
+                  <td className="px-3 py-2">Your text prompt and still frames from your footage. If you ask Kria to change a clip or photo: the parts your video shows, without sound, sometimes with up to about two seconds more, and a preview picture. For music, a text prompt only</td>
+                  <td className="px-3 py-2">Generating and changing video clips and generating music, only when you ask for it</td>
                 </tr>
                 <tr>
                   <td className="px-3 py-2 font-medium">Alibaba (Happy Wan video model)</td>
-                  <td className="px-3 py-2">The same prompt and still frames, forwarded by fal</td>
-                  <td className="px-3 py-2">Generating video clips. Alibaba applies its own retention, which we do not control</td>
+                  <td className="px-3 py-2">The same prompt, still frames, silent parts of clips and preview pictures, forwarded by fal</td>
+                  <td className="px-3 py-2">Generating and changing video clips. Alibaba applies its own retention, which we do not control</td>
                 </tr>
                 <tr>
                   <td className="px-3 py-2 font-medium">ElevenLabs</td>
@@ -307,9 +307,11 @@ export default function PrivacyPage() {
             </table>
           </div>
           <p>
-            <strong>Generated clips and music.</strong> Kria sends data to fal only when you ask it to generate a
-            clip or music. Before your first generated clip, Kria shows you a separate notice in the app, and you must
-            accept it before anything is sent. The still frames come from your own footage and may show your face or
+            <strong>Generated clips and music.</strong> Kria sends data to fal only when you ask it to generate or
+            change a clip, or to generate music. When you ask it to change a clip or photo, fal receives the parts
+            your video shows, without sound. Very short parts are sent a little longer, and a short pause you cut out
+            may be included. Before your first generated clip, Kria shows you a separate notice in the app, and you must
+            accept it before anything is sent. The frames and clips come from your own footage and may show your face or
             other people. We set fal not to store request history, and to delete generated files within
             an hour. Those settings cover fal&apos;s own copy only. The video and music models are run by their
             makers, and fal passes your request on to them. Alibaba and ElevenLabs apply their own retention to what
