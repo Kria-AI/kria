@@ -147,6 +147,268 @@ import UIKit
         XCTAssertFalse(FileManager.default.fileExists(atPath: record.localFilePath))
     }
 
+    // MARK: KRI-1981 Cancel puts the ledger back
+
+    /// What `FootagePickerView.reconcile` does with one change of the picker's selection, against the real ledger. A new
+    /// pick loads slowly here, so an untick or Cancel catches it before anything is sent.
+    private func pickerChanged(to selection: [String], in visit: PhotoPickerVisit, _ server: FlakyServer, _ coordinator: BackgroundUploadCoordinator) async {
+        let changes = visit.changes(selection: selection, ledger: coordinator.preselectedIdentifiers(projectID: server.projectID, role: .clip, attachedMediaIDs: []))
+        coordinator.pruneSelectionFailures(projectID: server.projectID, role: .clip, itemID: nil, chosen: changes.kept)
+        for identifier in changes.add {
+            coordinator.select(.init(assetIdentifier: identifier, projectID: server.projectID, role: .clip, purpose: .analysisProxy,
+                                     itemID: nil, limit: nil, attachedMediaIDs: [])) {
+                try await Task.sleep(for: .seconds(30))
+                throw CancellationError()
+            }
+        }
+        for identifier in changes.remove {
+            _ = await coordinator.deselect(assetIdentifier: identifier, projectID: server.projectID, role: .clip, itemID: nil)
+        }
+    }
+
+    /// Tadic (22:40): Cancel restores the ledger as it was when the sheet opened, not only the count. An earlier clip
+    /// whose upload failed (it waits for Retry) is unticked, another clip is picked, then Cancel. An untick that reached
+    /// the ledger at once would cancel that upload and prune its Retry line, and Cancel could only pick it again as a
+    /// new upload.
+    func testCancelAfterUntickingAnEarlierClipAndPickingAnotherPutsTheLedgerBack() async throws {
+        let (server, launch) = flakyServer()
+        let coordinator = launch()
+        let kept = try await pickVideo(server, in: coordinator)
+        let earlier = try XCTUnwrap(kept, "an earlier clip that waits for Retry")
+        let ledgerAtOpen = coordinator.photoSelections[server.projectID.uuidString]
+        let failuresAtOpen = coordinator.failures
+        XCTAssertEqual(failuresAtOpen.map(\.cause), [.uploadFailed])
+        let opening = coordinator.preselectedIdentifiers(projectID: server.projectID, role: .clip, attachedMediaIDs: [])
+        XCTAssertEqual(opening, ["asset-1"])
+        var visit = PhotoPickerVisit()
+        visit.open(ledger: opening)
+
+        await pickerChanged(to: [], in: visit, server, coordinator)
+        XCTAssertEqual(coordinator.failures, failuresAtOpen, "the unticked clip keeps its Retry line while the sheet is open")
+        await pickerChanged(to: ["asset-new"], in: visit, server, coordinator)
+        // Cancel: the sheet puts its opening selection back, then closes.
+        await pickerChanged(to: opening, in: visit, server, coordinator)
+        visit.close()
+        await pickerChanged(to: opening, in: visit, server, coordinator)
+
+        XCTAssertEqual(coordinator.photoSelections[server.projectID.uuidString], ledgerAtOpen, "the ledger is as it was when the sheet opened")
+        XCTAssertEqual(coordinator.failures, failuresAtOpen, "the earlier clip still offers Retry")
+        XCTAssertEqual(coordinator.records.map(\.id), [earlier.id])
+        XCTAssertEqual(coordinator.records.first?.offersRetry, true)
+    }
+
+    /// The control: Done after the same untick lets the earlier clip go, as an untick always has.
+    func testDoneAfterUntickingAnEarlierClipLetsItGo() async throws {
+        let (server, launch) = flakyServer()
+        let coordinator = launch()
+        let kept = try await pickVideo(server, in: coordinator)
+        _ = try XCTUnwrap(kept)
+        var visit = PhotoPickerVisit()
+        visit.open(ledger: coordinator.preselectedIdentifiers(projectID: server.projectID, role: .clip, attachedMediaIDs: []))
+
+        await pickerChanged(to: [], in: visit, server, coordinator)
+        visit.close()
+        await pickerChanged(to: [], in: visit, server, coordinator)
+
+        XCTAssertNil(ledger(server, coordinator))
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertTrue(coordinator.records.isEmpty)
+    }
+
+    // MARK: KRI-1981 a replacement at the limit waits for the clip it replaces
+
+    /// A project at its clip limit, counted as the real routes count it: `upload-urls` and an attach are refused
+    /// (`clip_cap_exceeded`) while `limit` clips are attached, and `remove_media` frees a place, or is refused the way a
+    /// running render refuses it. Reservations, attaches and removals are logged by name, in order; reads and PUTs are
+    /// answered and not logged.
+    @MainActor private final class FullProjectServer {
+        let projectID = UUID()
+        let limit: Int
+        private(set) var attached: [String]
+        private(set) var log: [String] = []
+        var refusesRemoval = false
+        /// The selection work the picker started, so a test can wait for it to end.
+        var picks: [Task<Void, Never>] = []
+        private var revision = 1
+
+        init(limit: Int, attached: [String]) {
+            self.limit = limit
+            self.attached = attached
+            UploadRetryProtocol.handler = { [weak self] transport in
+                guard let self else { return }
+                let request = transport.request
+                let path = request.url?.path ?? ""
+                if request.httpMethod == "PUT" { transport.finish(200, Data()); return }
+                let body = (try? JSONSerialization.jsonObject(with: NativeEditorTestSupport.bodyData(request))) as? [String: Any]
+                if path.hasSuffix("/upload-urls") {
+                    guard self.attached.count < self.limit else {
+                        self.log.append("reserve refused")
+                        transport.finish(400, Data(#"{"detail":"This item is capped at \#(self.limit) clips. You currently have \#(self.attached.count); you can add 0 more."}"#.utf8))
+                        return
+                    }
+                    self.log.append("reserve")
+                    transport.finish(200, Data(#"[{"media_id":"clip-new","upload_url":"https://uploads.test/put","gcs_path":"users/u/clip-new.mp4","content_type":"video/mp4","upload_headers":{}}]"#.utf8))
+                    return
+                }
+                if path.hasSuffix("/media") {
+                    let mediaID = (body?["media"] as? [[String: Any]])?.first?["media_id"] as? String ?? "?"
+                    guard self.attached.count < self.limit else {
+                        self.log.append("attach refused")
+                        transport.finish(409, Data(#"{"detail":"This item is capped at \#(self.limit) clips"}"#.utf8))
+                        return
+                    }
+                    self.log.append("attach \(mediaID)")
+                    self.attached.append(mediaID)
+                    self.revision += 1
+                } else if path.hasSuffix("/actions") {
+                    let mediaID = (body?["payload"] as? [String: Any])?["media_id"] as? String ?? "?"
+                    guard !self.refusesRemoval, let index = self.attached.firstIndex(of: mediaID) else {
+                        self.log.append("remove refused")
+                        transport.finish(409, Data(#"{"detail":"A render is running"}"#.utf8))
+                        return
+                    }
+                    self.log.append("remove \(mediaID)")
+                    self.attached.remove(at: index)
+                    self.revision += 1
+                }
+                let media = self.attached.map { #"{"media_id":"\#($0)","filename":"clip.mov","kind":"video"}"# }.joined(separator: ",")
+                transport.finish(200, Data(#"{"id":"\#(self.projectID.uuidString)","title":"t","status":"draft","revision":\#(self.revision),"runtime_version":2,"updated_at":"2026-09-09T12:00:00Z","events":[],"state":{"media":[\#(media)]}}"#.utf8))
+            }
+        }
+    }
+
+    /// `asset-a` and `asset-b` are attached as `clip-a` and `clip-b`, and the limit is two clips: the project is full.
+    private func fullProject() throws -> (FullProjectServer, BackgroundUploadCoordinator) {
+        let server = FullProjectServer(limit: 2, attached: ["clip-a", "clip-b"])
+        let ledger = [("asset-a", "clip-a"), ("asset-b", "clip-b")].map {
+            PhotoSelectionEntry(assetIdentifier: $0.0, recordID: UUID(), mediaID: $0.1, role: .clip, itemID: nil, boundAt: Date())
+        }
+        let coordinator = try attachChainCoordinator([], projectID: server.projectID, ledger: ledger)
+        coordinator.pickSettle = { _ in }
+        coordinator.pickThumbnails = { _ in AsyncStream { $0.finish() } }
+        return (server, coordinator)
+    }
+
+    private func chosen(_ server: FullProjectServer, _ coordinator: BackgroundUploadCoordinator) -> [String] {
+        coordinator.preselectedIdentifiers(projectID: server.projectID, role: .clip, attachedMediaIDs: Set(server.attached))
+    }
+
+    /// What `FootagePickerView.reconcile` does with one change of the picker's selection, at the project's limit. The
+    /// room left is counted as the view counts it (`ClipSelectionCapacity`), a new pick's file is at hand at once, so
+    /// its reservation is fast, and removals, with the picks that wait for their places, go to the coordinator as the
+    /// view sends them.
+    @discardableResult
+    private func pickerChanged(to selection: [String], in visit: inout PhotoPickerVisit, _ server: FullProjectServer,
+                               _ coordinator: BackgroundUploadCoordinator) async -> RemovalsThenPicks? {
+        let room = ClipSelectionCapacity(maximum: server.limit, existing: server.attached.count + coordinator.records.count,
+                                         reserved: coordinator.reservedCount(projectID: server.projectID, role: .clip)).remaining
+        let changes = visit.changes(selection: selection, ledger: chosen(server, coordinator), room: room)
+        coordinator.pruneSelectionFailures(projectID: server.projectID, role: .clip, itemID: nil, chosen: changes.kept)
+        func start(_ identifier: String) -> Bool {
+            let work = coordinator.select(.init(assetIdentifier: identifier, projectID: server.projectID, role: .clip, purpose: .cloudRenderSource,
+                                                itemID: nil, limit: nil, attachedMediaIDs: Set(server.attached))) {
+                let file = FileManager.default.temporaryDirectory.appending(path: "pick-\(UUID().uuidString).mp4")
+                try Data("clip \(identifier)".utf8).write(to: file)
+                return file
+            }
+            guard let work else { return false }
+            server.picks.append(work)
+            return true
+        }
+        for identifier in changes.add { _ = start(identifier) }
+        guard !changes.remove.isEmpty || !changes.afterRemovals.isEmpty else { return nil }
+        visit.handOver(changes.afterRemovals)
+        let result = await coordinator.deselect(changes.remove, projectID: server.projectID, role: .clip, itemID: nil,
+                                                thenStart: changes.afterRemovals) { selection.contains($0) && start($0) }
+        visit.release(changes.afterRemovals)
+        return result
+    }
+
+    /// The creator taps Done or Cancel seconds after picking, not in the same instant. By then any pick the picker
+    /// started has had its reservation answered. Without this pause a started pick is still in its `pickSettle` wait
+    /// when Done runs, so the removal wins the race and a pick reserved too early into a full project goes unseen.
+    private func creatorPauses(_ server: FullProjectServer) async {
+        for work in server.picks { await work.value }
+    }
+
+    /// Waits for the selection work the picker started to end, then for an upload it left to attach.
+    private func settle(_ server: FullProjectServer, _ coordinator: BackgroundUploadCoordinator) async throws {
+        for work in server.picks { await work.value }
+        for _ in 0..<400 where !coordinator.records.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+    }
+
+    /// Tadic (23:18): at the limit, untick an attached clip, pick its replacement (whose reservation is fast), then Done.
+    /// The unticked clip keeps its place until Done, so the replacement is reserved only once the server has confirmed
+    /// that clip's removal. Reserved any earlier, it reaches a full project, which refuses it.
+    func testAReplacementAtTheLimitIsReservedOnlyOnceTheClipItReplacesIsOut() async throws {
+        let (server, coordinator) = try fullProject()
+        var visit = PhotoPickerVisit()
+        visit.open(ledger: chosen(server, coordinator))
+
+        await pickerChanged(to: ["asset-b"], in: &visit, server, coordinator)
+        await pickerChanged(to: ["asset-b", "asset-new"], in: &visit, server, coordinator)
+        await creatorPauses(server)
+        visit.close()   // Done
+        await pickerChanged(to: ["asset-b", "asset-new"], in: &visit, server, coordinator)
+        try await settle(server, coordinator)
+
+        XCTAssertEqual(server.log, ["remove clip-a", "reserve", "attach clip-new"])
+        XCTAssertEqual(server.attached, ["clip-b", "clip-new"])
+        XCTAssertTrue(coordinator.failures.isEmpty, "\(coordinator.failures.map(\.message))")
+        XCTAssertEqual(chosen(server, coordinator), ["asset-b", "asset-new"])
+    }
+
+    /// The control: Cancel in the same visit leaves the project as it was. Nothing was reserved for the replacement and
+    /// nothing was removed, and the ledger and the records are as they were when the sheet opened.
+    func testCancelAfterPickingAReplacementAtTheLimitLeavesTheProjectAsItWas() async throws {
+        let (server, coordinator) = try fullProject()
+        let ledgerAtOpen = coordinator.photoSelections[server.projectID.uuidString]
+        let opening = chosen(server, coordinator)
+        var visit = PhotoPickerVisit()
+        visit.open(ledger: opening)
+
+        await pickerChanged(to: ["asset-b"], in: &visit, server, coordinator)
+        await pickerChanged(to: ["asset-b", "asset-new"], in: &visit, server, coordinator)
+        await creatorPauses(server)
+        // Cancel: the sheet puts its opening selection back, then closes.
+        await pickerChanged(to: opening, in: &visit, server, coordinator)
+        visit.close()
+        await pickerChanged(to: opening, in: &visit, server, coordinator)
+        try await settle(server, coordinator)
+
+        XCTAssertEqual(server.log, [], "nothing was reserved, removed or attached")
+        XCTAssertEqual(server.attached, ["clip-a", "clip-b"])
+        XCTAssertEqual(coordinator.photoSelections[server.projectID.uuidString], ledgerAtOpen)
+        XCTAssertTrue(coordinator.records.isEmpty)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+    }
+
+    /// Tadic (23:18): the clip the replacement waits for can't be removed (a render is running). Nothing starts in its
+    /// place, and the picker is told to drop the replacement. The clip stays, and the refusal says why.
+    func testAReplacementDoesNotStartWhenTheClipItReplacesCannotBeRemoved() async throws {
+        let (server, coordinator) = try fullProject()
+        server.refusesRemoval = true
+        let ledgerAtOpen = coordinator.photoSelections[server.projectID.uuidString]
+        var visit = PhotoPickerVisit()
+        visit.open(ledger: chosen(server, coordinator))
+
+        await pickerChanged(to: ["asset-b"], in: &visit, server, coordinator)
+        await pickerChanged(to: ["asset-b", "asset-new"], in: &visit, server, coordinator)
+        await creatorPauses(server)
+        visit.close()   // Done
+        let done = await pickerChanged(to: ["asset-b", "asset-new"], in: &visit, server, coordinator)
+        try await settle(server, coordinator)
+
+        XCTAssertEqual(server.log, ["remove refused"], "nothing was reserved for the replacement")
+        XCTAssertEqual(server.attached, ["clip-a", "clip-b"])
+        XCTAssertEqual(done?.outcomes.count, 1)
+        if case .refused? = done?.outcomes.first {} else { XCTFail("the removal is refused: \(String(describing: done?.outcomes))") }
+        XCTAssertEqual(done?.leftOut, ["asset-new"], "the picker drops it")
+        XCTAssertEqual(coordinator.photoSelections[server.projectID.uuidString], ledgerAtOpen)
+        XCTAssertTrue(coordinator.records.isEmpty)
+        XCTAssertTrue(coordinator.failures.isEmpty, "no reservation was sent, so none was refused")
+    }
+
     /// A camera take, a recording and an editor source are kept by their own screen, which offers its own way back.
     func testACallerThatKeepsItsOwnFileIsStillToldNo() async throws {
         let (server, launch) = flakyServer()

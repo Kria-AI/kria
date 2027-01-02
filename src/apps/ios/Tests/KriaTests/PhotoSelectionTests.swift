@@ -18,6 +18,233 @@ import XCTest
                       "seeding the picker with what is already chosen must not look like a change")
     }
 
+    // MARK: Apple's continuous picker (KRI-1981 follow-up)
+
+    // Reopening the upload picker passes the earlier clips as `preselectedAssetIdentifiers`. iOS 26.1-26.3 ignore
+    // that list (hosted CI, iOS 26.2: six earlier clips drawn unchecked; the first new tap returned only that clip, and
+    // all six were detached with their Retry tiles). iOS 26.5 draws and returns them.
+    // Failure modes, written before the fix:
+    // 1. A callback without the earlier clips (preselection ignored) detaches every earlier clip and its Retry tile.
+    // 2. A tap on an earlier clip the picker drew unchecked reads as "only this one" and drops the others.
+    // 3. An empty callback (Apple's cancel delivers one) drops earlier clips.
+    // 4. A callback that drops several clips at once (a glitch, a teardown) detaches them all: one tap changes one cell.
+    // 5. A result without an asset identifier reads as the untick of the clip it may stand for.
+    // 6. A missing item provider reads as an untick (preselected results never carry one): the reading takes
+    //    identifiers only, so a provider cannot reach it.
+    // 7. Kept earlier clips plus new picks pass the role's limit (6, 10, 16, 20), or a pick that did not fit still
+    //    counts, or leaves without the count showing it.
+    // 8. A pick that did not fit, which Apple failed to deselect, hides a later untick or is added past the limit.
+    // 9. A real untick stops working: a clip ticked and unticked in one visit, with the preselection ignored or
+    //    honoured, or (Tadic, 22:02) the creator's first action unticking a clip the picker drew as checked.
+    // 10. The rule that lets a first untick through misfires where the preselection was ignored: with two earlier
+    //     clips, a first tap returning one of them looks exactly like the untick of the other.
+    // 11. A single-slot picker (limit 1, no preselection is passed) stops replacing its clip, or an empty first
+    //     callback drops it.
+    // 12. New picks stop uploading in the order chosen, or a picker that honours the preselection behaves differently.
+    // Review of 7fcef1df1 (Tadic, 22:40):
+    // 13. An incomplete callback, then a complete one, reads as the untick of a clip only the incomplete one showed.
+    // 14. The creator's deliberate last untick (one clip, then `[]`) stops working.
+    // 15. A `[]` that Cancel or a teardown delivers reads as that last untick, or any callback after Cancel, Done or a
+    //     teardown changes the selection (Cancel has put the opening selection back).
+    // 16. Cancel after picks or unticks restores only the count: the ledger has already let an earlier clip go (upload
+    //     cancelled or detached, Retry tile pruned) and Cancel picks it again as a new upload. Ledger level:
+    //     `BackgroundUploadRetryTests`, "KRI-1981 Cancel puts the ledger back".
+    // Review of 331bee8a3 (Tadic, 23:18), at the role's limit: untick an attached clip, pick its replacement, then Done.
+    // 17. The replacement starts at once and its reservation reaches a project the unticked clip still fills (it is
+    //     only let go at Done), so the server refuses it; or it is reserved before that clip's removal is confirmed.
+    // 18. It starts although that clip's removal was refused, or it stays chosen and a later re-diff starts it.
+    // 19. Cancel leaves it started, or has touched the original clip.
+    // 20. A pick that fits still waits: this visit's picks stop starting at once when the project has room.
+    // 21. A re-diff while the removal runs starts it a second time, or hands it to a second removal run.
+    //     Ledger level (17-19): `BackgroundUploadRetryTests`, "KRI-1981 a replacement at the limit".
+
+    private let earlier = ["e1", "e2", "e3", "e4", "e5", "e6"]
+
+    /// One visit: Kria's selection starts at the preselection (or `current`) and takes each outcome, as the
+    /// coordinator writes it back. `closesBefore`: the sheet closes before that callback arrives, by Cancel, which puts
+    /// the opening selection back, or (`cancelled: false`) by Done or a teardown, which leave it as it is.
+    private func visit(_ callbacks: [[String?]], preselected: [String], current: [String]? = nil, limit: Int = 10,
+                       closesBefore closing: Int? = nil, cancelled: Bool = true) -> [ContinuousPickerSelection.Outcome] {
+        var picker = ContinuousPickerSelection(preselected: preselected, limit: limit)
+        let opening = current ?? preselected
+        var selection = opening
+        return callbacks.enumerated().map { index, returned in
+            if index == closing {
+                picker.close()
+                if cancelled { selection = opening }
+            }
+            let outcome = picker.receive(returned, current: selection)
+            selection = outcome.selection
+            return outcome
+        }
+    }
+
+    private func without(_ id: String, _ ids: [String]) -> [String] { ids.filter { $0 != id } }
+
+    func testAPickerThatIgnoresThePreselectionKeepsEveryEarlierClip() {
+        let outcomes = visit([["new"], ["new", "new2"]], preselected: earlier)
+        XCTAssertEqual(outcomes.map(\.selection), [earlier + ["new"], earlier + ["new", "new2"]],
+                       "hosted 26.2 returned only the new clip, and all six earlier clips were detached")
+        XCTAssertEqual(outcomes.map(\.refused), [[], []])
+    }
+
+    /// The working-preselection control (iOS 26.5 returned the preselection, in its order, then each new pick).
+    func testAPickerThatHonoursThePreselectionAddsOnlyTheNewPicks() {
+        let five = Array(earlier.prefix(5))
+        let outcomes = visit([five + ["new"], five + ["new", "new2"]], preselected: five)
+        XCTAssertEqual(outcomes.map(\.selection), [five + ["new"], five + ["new", "new2"]])
+    }
+
+    /// Tadic (22:02): the creator's first action unticks a clip the picker drew as checked. With three or more earlier
+    /// clips the callback is the preselection, in its order, minus that one clip; a picker that drew nothing returns
+    /// one clip after one tap, so this can only be the untick.
+    func testUntickingAClipThePickerDrewAsCheckedFirstRemovesIt() {
+        XCTAssertEqual(visit([without("e3", earlier)], preselected: earlier).last?.selection, without("e3", earlier))
+        let album = ["v0", "v1", "v2"]
+        XCTAssertEqual(visit([["v0", "v2"]], preselected: album).last?.selection, ["v0", "v2"], "the album reopened with three")
+    }
+
+    func testATapOnAnEarlierClipThePickerDrewUncheckedKeepsTheOthers() {
+        let outcomes = visit([["e2"], [], ["e2"]], preselected: earlier)
+        XCTAssertEqual(outcomes[0].selection, earlier, "the tap only shows what was already chosen")
+        XCTAssertEqual(outcomes[1].selection, without("e2", earlier), "returned, then dropped: a real untick")
+        XCTAssertEqual(outcomes[2].selection, without("e2", earlier) + ["e2"])
+        let album = ["v0", "v1", "v2"]
+        XCTAssertEqual(visit([["v1"]], preselected: album).last?.selection, album, "the album reopened with three")
+    }
+
+    /// With two earlier clips, "drawn checked, one unticked" and "drawn unchecked, the other tapped" return the same
+    /// list. Both stay: detaching on a guess is the bug. The creator still sees the true count.
+    func testTwoEarlierClipsWithOneReturnedFirstKeepsBoth() {
+        XCTAssertEqual(visit([["z"]], preselected: ["x", "z"]).last?.selection, ["x", "z"])
+    }
+
+    func testAFirstCallbackThatIsNotThePreselectionLessOneKeepsTheMissingClips() {
+        XCTAssertEqual(visit([["e1", "e3", "e5", "e6"]], preselected: earlier).last?.selection, earlier, "two missing")
+        XCTAssertEqual(visit([["e2", "e1", "e4", "e5", "e6"]], preselected: earlier).last?.selection, earlier,
+                       "not in the preselection's order")
+        XCTAssertEqual(visit([["e1", "e2", "e4", "e5", "e6", "new"]], preselected: earlier).last?.selection, earlier + ["new"],
+                       "one missing and one added is two changes")
+    }
+
+    func testAClipTickedAndUntickedInOneVisitLeaves() {
+        XCTAssertEqual(visit([["new"], []], preselected: earlier).last?.selection, earlier, "preselection ignored")
+        XCTAssertEqual(visit([earlier + ["new"], earlier], preselected: earlier).last?.selection, earlier, "preselection honoured")
+        XCTAssertEqual(visit([earlier + ["new"], without("e1", earlier) + ["new"]], preselected: earlier).last?.selection,
+                       without("e1", earlier) + ["new"], "an earlier clip the picker returned, unticked later")
+    }
+
+    /// Apple's cancel delivers an empty list; so can a glitch. None of it is a tap.
+    func testAnEmptyCallbackNeverDropsEarlierClips() {
+        XCTAssertEqual(visit([[]], preselected: ["only"]).last?.selection, ["only"])
+        XCTAssertEqual(visit([[]], preselected: earlier).last?.selection, earlier)
+        XCTAssertEqual(visit([earlier + ["new"], []], preselected: earlier).last?.selection, earlier + ["new"],
+                       "seven clips cannot leave in one tap")
+    }
+
+    func testACallbackThatDropsSeveralClipsAtOnceKeepsThem() {
+        let outcomes = visit([earlier + ["n1"], ["e3", "e4", "e5", "e6", "n1"], ["e3", "e4", "e5", "e6", "n1", "n2"]],
+                             preselected: earlier)
+        XCTAssertEqual(outcomes.map(\.selection), [earlier + ["n1"], earlier + ["n1"], earlier + ["n1", "n2"]])
+    }
+
+    func testAResultWithoutAnIdentifierIsNoEvidenceOfAnUntick() {
+        let unidentified: [String?] = [nil]
+        let laterShort: [String?] = unidentified + without("e1", earlier).map(Optional.some) + ["new"]
+        XCTAssertEqual(visit([earlier + ["new"], laterShort], preselected: earlier).last?.selection, earlier + ["new"])
+        let firstShort: [String?] = unidentified + without("e1", earlier).map(Optional.some)
+        XCTAssertEqual(visit([firstShort], preselected: earlier).last?.selection, earlier)
+    }
+
+    /// Tadic (22:40): a removal needs two complete callbacks in a row. An incomplete one breaks the chain, so the next
+    /// complete one cannot drop a clip it did not also see completely before.
+    func testAnIncompleteCallbackIsNoEvidenceForTheNextCompleteOne() {
+        let three = ["A", "B", "C"]
+        XCTAssertEqual(visit([["A", "B", nil], ["A"]], preselected: three).last?.selection, three,
+                       "B was only ever in an incomplete callback")
+        XCTAssertEqual(visit([["A", "B", nil], ["A"], []], preselected: three).last?.selection, ["B", "C"],
+                       "two complete callbacks in a row: A was unticked")
+        let gap: [String?] = [nil] + without("e1", earlier).map(Optional.some) + ["new"]
+        XCTAssertEqual(visit([earlier + ["new"], gap, without("e1", earlier) + ["new"]], preselected: earlier).last?.selection,
+                       earlier + ["new"], "the callback before the drop was incomplete")
+    }
+
+    /// Tadic (22:40): `[]` after a callback of one clip is the creator unticking that last clip, but only while the
+    /// sheet is open. Apple's cancel delivers `[]` too, and after Kria's Cancel, Done or a teardown no callback changes
+    /// the selection: Cancel has put the opening selection back.
+    func testAnEmptyCallbackIsTheLastUntickOnlyWhileTheSheetIsOpen() {
+        XCTAssertEqual(visit([["e2"], []], preselected: earlier).last?.selection, without("e2", earlier), "open: the last untick")
+        XCTAssertEqual(visit([["new"], []], preselected: earlier).last?.selection, earlier)
+        XCTAssertEqual(visit([["e2"], []], preselected: earlier, closesBefore: 1).last?.selection, earlier, "after Cancel")
+        XCTAssertEqual(visit([["new"], []], preselected: earlier, closesBefore: 1).last?.selection, earlier,
+                       "after Cancel, which put the opening selection back")
+        XCTAssertEqual(visit([["new"], []], preselected: earlier, closesBefore: 1, cancelled: false).last?.selection,
+                       earlier + ["new"], "after Done or a teardown")
+        XCTAssertEqual(visit([["new"], ["new", "late"]], preselected: earlier, closesBefore: 1, cancelled: false).last?.selection,
+                       earlier + ["new"], "nothing is added once the sheet has closed either")
+    }
+
+    func testNewPicksStopAtTheRolesLimitCountingTheClipsKept() {
+        for limit in [6, 10, 16, 20] {
+            let kept = (1...limit - 2).map { "e\($0)" }
+            let outcomes = visit([["a"], ["a", "b"], ["a", "b", "c"]], preselected: kept, limit: limit)
+            XCTAssertEqual(outcomes.last?.selection, kept + ["a", "b"], "limit \(limit)")
+            XCTAssertEqual(outcomes.map(\.refused), [[], [], ["c"]], "limit \(limit): the picker is told to deselect it")
+            let together = visit([["a", "b", "c"]], preselected: kept, limit: limit).last
+            XCTAssertEqual(together?.selection, kept + ["a", "b"], "limit \(limit), three in one callback")
+            XCTAssertEqual(together?.refused, ["c"])
+        }
+    }
+
+    func testAPickThatDidNotFitDoesNotHideALaterUntick() {
+        let kept = (1...8).map { "e\($0)" }
+        // Apple left "c" checked after being told to deselect it, then the creator unticks "a".
+        let stillShown = visit([["a"], ["a", "b"], ["a", "b", "c"], ["b", "c"]], preselected: kept)
+        XCTAssertEqual(stillShown.map(\.refused), [[], [], ["c"], []])
+        XCTAssertEqual(stillShown.last?.selection, kept + ["b", "c"], "a leaves, and c, still checked, now fits")
+        // Apple did deselect "c" (no callback for it), then the creator unticks "a".
+        let deselected = visit([["a"], ["a", "b"], ["a", "b", "c"], ["b"]], preselected: kept)
+        XCTAssertEqual(deselected.last?.selection, kept + ["b"])
+    }
+
+    /// With a limit of 1 the picker gets no preselection (Apple's rule) and is one slot: a pick replaces the clip there.
+    func testASingleSlotPickReplacesTheClipThere() {
+        XCTAssertEqual(visit([["new"]], preselected: [], current: ["old"], limit: 1).last?.selection, ["new"])
+        XCTAssertEqual(visit([[]], preselected: [], current: ["old"], limit: 1).last?.selection, ["old"])
+    }
+
+    /// Tadic (23:18): at the role's limit an unticked earlier clip keeps its place until Done, so a pick that needs that
+    /// place waits for it rather than send a reservation the full project refuses. Picks that fit start at once.
+    func testAPickPastTheRoomWaitsForThePlaceAnUntickedEarlierClipHolds() {
+        let opening = ["e1", "e2"]
+        var visit = PhotoPickerVisit()
+        visit.open(ledger: opening)
+        let full = visit.changes(selection: ["e2", "new"], ledger: opening, room: 0)
+        XCTAssertEqual(full.add, [], "nothing is sent while e1 still holds its place")
+        XCTAssertEqual(full.remove, [], "e1 waits for Done")
+        XCTAssertEqual(full.afterRemovals, [], "the sheet is open: the pick waits, ticked")
+        XCTAssertEqual(full.kept, ["e1", "e2", "new"])
+        XCTAssertEqual(visit.changes(selection: ["e2", "new"], ledger: opening, room: 1).add, ["new"], "room for it: it starts now")
+        XCTAssertEqual(visit.changes(selection: ["e2", "new", "more"], ledger: opening, room: 0).add, ["more"],
+                       "one place is held, so only one pick waits; one past it starts, and the server answers it, as before")
+        XCTAssertTrue(visit.changes(selection: opening, ledger: opening, room: 0).isEmpty, "Cancel: nothing waits or starts")
+
+        visit.close()   // Done
+        let done = visit.changes(selection: ["e2", "new"], ledger: opening, room: 0)
+        XCTAssertEqual(done.remove, ["e1"])
+        XCTAssertEqual(done.add, [])
+        XCTAssertEqual(done.afterRemovals, ["new"], "it starts in e1's place once e1 is out")
+
+        // While that removal runs, a re-diff neither starts the pick nor hands it to a second run.
+        visit.handOver(done.afterRemovals)
+        let during = visit.changes(selection: ["e2", "new"], ledger: opening, room: 0)
+        XCTAssertEqual(during.add, [])
+        XCTAssertEqual(during.afterRemovals, [])
+        XCTAssertEqual(during.kept, ["e2", "new"])
+        visit.release(done.afterRemovals)
+        XCTAssertEqual(visit.changes(selection: ["e2", "new"], ledger: opening, room: 0).afterRemovals, ["new"])
+    }
+
     // MARK: ledger reconciliation
 
     private func entry(_ id: String, _ mediaID: String?, role: CreationMediaRole = .clip, itemID: String? = nil, boundAt: Date? = nil) -> PhotoSelectionEntry {
