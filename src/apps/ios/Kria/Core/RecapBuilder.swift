@@ -25,61 +25,6 @@ private func exportRecapMedia(_ session: AVAssetExportSession, to url: URL, as t
     guard session.status == .completed else { throw session.error ?? MediaEngineError.exportFailed }
 }
 
-/// Resolves exactly once, with whichever comes first: the work's result, the deadline's fallback or cancellation.
-private final class RecapDeadline<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var waiting: CheckedContinuation<T, Error>?
-    private var outcome: Result<T, Error>?
-
-    @discardableResult func finish(_ result: Result<T, Error>) -> Bool {
-        lock.lock()
-        guard outcome == nil else { lock.unlock(); return false }
-        outcome = result
-        let pending = waiting
-        waiting = nil
-        lock.unlock()
-        pending?.resume(with: result)
-        return true
-    }
-
-    func wait(_ continuation: CheckedContinuation<T, Error>) {
-        lock.lock()
-        guard let outcome else { waiting = continuation; lock.unlock(); return }
-        lock.unlock()
-        continuation.resume(with: outcome)
-    }
-}
-
-/// Runs `work` until `deadline` (system uptime), like `VenueSearch` does for Maps: past it the work is cancelled and
-/// `fallback` returned at once. Past the deadline already, the work does not start. A late result is dropped and
-/// handed to `discard`, so files it wrote do not outlive the build. The deadline fires from a GCD timer, not a Swift
-/// task, so synchronous Photos or Vision work holding the cooperative threads cannot postpone it.
-private func recapBounded<T: Sendable>(until deadline: TimeInterval, fallback: T, debugName: String,
-                                        discard: @escaping @Sendable (T) -> Void = { _ in },
-                                        _ work: @escaping @Sendable () async throws -> T) async throws -> T {
-    let wait = deadline - ProcessInfo.processInfo.systemUptime
-    guard wait > 0 else { RecapDiagnostics.record("deadline: \(debugName) skipped"); return fallback }
-    let race = RecapDeadline<T>()
-    let started = ProcessInfo.processInfo.systemUptime
-    let job = Task {
-        do {
-            let value = try await work()
-            if !race.finish(.success(value)) { discard(value) }
-        } catch { race.finish(.failure(error)) }
-    }
-    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + wait) {
-        guard race.finish(.success(fallback)) else { return }
-        job.cancel()
-        RecapDiagnostics.record("deadline: \(debugName) cut after \(RecapDiagnostics.since(started))ms")
-    }
-    return try await withTaskCancellationHandler {
-        try await withCheckedThrowingContinuation { race.wait($0) }
-    } onCancel: {
-        race.finish(.failure(CancellationError()))
-        job.cancel()
-    }
-}
-
 /// The full library is only read during a user-initiated scan. Scoring and
 /// rendering use local representations and never request a network download.
 enum RecapBuilder {
@@ -388,13 +333,6 @@ enum RecapBuilder {
         let picks = plan.flatMap { $0.items }
         guard !picks.isEmpty else { throw moments.isEmpty ? RecapFailure.unavailable : RecapFailure.empty }
         await audit?("selected", ["picks": Double(picks.count), "proposedVideos": Double(picks.filter(\.video).count)])
-        // Fixed points for the rest of the build, as the second pass has (KRI-1991). Past the first, videos skip the
-        // best-frame search (cut around the middle, as quick shots are) and the sound check. Past the second, a build
-        // that already does without an unavailable original leaves out the items still being prepared. Handpicked and
-        // revision builds need every item and keep waiting. The event lookups have their own timeouts.
-        let extrasDeadline = max(scanStart + 32, ProcessInfo.processInfo.systemUptime + 10)
-        let preparationDeadline = max(scanStart + 44, ProcessInfo.processInfo.systemUptime + 20)
-        let dropsLateItems = revision == nil && !handpicked
         let id = UUID(), folder = store.folder(id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                attributes: [.protectionKey: FileProtectionType.complete])
@@ -442,13 +380,7 @@ enum RecapBuilder {
                 if previous > 0 && previous < pick.asset.duration { peak = previous }
                 else if let interior = pick.signals.occasionTime, !quick { peak = interior }
                 else if quick { peak = pick.asset.duration / 2 }
-                else {
-                    let duration = pick.asset.duration
-                    peak = try await recapBounded(until: extrasDeadline, fallback: duration / 2, debugName: "item \(i) best frame") {
-                        guard let video = source.asset else { return duration / 2 }
-                        return await bestTime(video, duration: duration)
-                    }
-                }
+                else { peak = await bestTime(original, duration:pick.asset.duration) }
                 RecapDiagnostics.record("prepare \(i) peak=\(String(format: "%.2f", peak)) of \(String(format: "%.2f", pick.asset.duration))s +\(RecapDiagnostics.since(began))ms")
                 let url = folder.appending(path: UUID().uuidString + ".mov")
                 defer { try? FileManager.default.removeItem(at: url) }
@@ -468,8 +400,7 @@ enum RecapBuilder {
                 var result = Prepared(asset: try await RecapStore.importFile(url, into: folder), peak: peak - from)
                 RecapDiagnostics.record("prepare \(i) imported +\(RecapDiagnostics.since(began))ms")
                 if musicKeys.contains(pick.key) {
-                    let sound = try await recapBounded(until: extrasDeadline, fallback: (music: false, audience: false, classified: false),
-                                                       debugName: "item \(i) sound") { await RecapSoundEvidence.read(url) }
+                    let sound = await RecapSoundEvidence.read(url)
                     result.classified = sound.classified
                     result.music = sound.music
                     result.audience = sound.audience
@@ -487,12 +418,6 @@ enum RecapBuilder {
                     fingerprint: try SHA256Fingerprinter().fingerprint(file: url)))
             }
         }
-        @Sendable func prepared(_ i: Int) async throws -> Prepared? {
-            guard dropsLateItems else { return try await prepare(i) }
-            return try await recapBounded(until: preparationDeadline, fallback: nil, debugName: "item \(i)", discard: { late in
-                if let late { try? FileManager.default.removeItem(at: folder.appending(path: late.asset.relativePath)) }
-            }) { try await prepare(i) }
-        }
         // Decode photos while the video readers seek. Up to three concurrent short video exports, and only two large images resident per preparation batch.
         // Slot indices come from the plan, never from completion order.
         let movies = picks.indices.filter { picks[$0].video }
@@ -502,14 +427,14 @@ enum RecapBuilder {
             var remaining = [movies.makeIterator(), photos.makeIterator()]
             for kind in remaining.indices {
                 for _ in 0..<(discovery && kind == 0 ? 3 : 2) {
-                    if let i = remaining[kind].next() { tasks.addTask { (i, try await prepared(i)) } }
+                    if let i = remaining[kind].next() { tasks.addTask { (i, try await prepare(i)) } }
                 }
             }
             var attempted = 0
             while let (i, item) = try await tasks.next() {
                 try Task.checkCancellation()
                 let kind = picks[i].video ? 0 : 1
-                if let next = remaining[kind].next() { tasks.addTask { (next, try await prepared(next)) } }
+                if let next = remaining[kind].next() { tasks.addTask { (next, try await prepare(next)) } }
                 if let item {
                     media[i] = item.asset
                     peaks[i] = item.peak
@@ -922,23 +847,45 @@ enum RecapBuilder {
         var winner = duration / 2, high = -Double.infinity
         for fraction in [0.5, 0.22, 0.78] where !Task.isCancelled {
             let time = CMTime(seconds: fraction * duration, preferredTimescale: 600)
-            guard let (frame, actual) = try? await generator.image(at: time) else { continue }
-            let rating = VNCalculateImageAestheticsScoresRequest()
-            guard (try? VNImageRequestHandler(cgImage: frame).perform([rating])) != nil,
-                  let hit = rating.results?.first, !hit.isUtility else { continue }
-            let request = VNDetectFaceRectanglesRequest()
-            let text = VNDetectTextRectanglesRequest()
-            try? VNImageRequestHandler(cgImage:frame).perform([request,text])
-            let faces = Double(min(3, request.results?.count ?? 0))
-            let words = Double(text.results?.count ?? 0)
-            // A good library poster can still open onto a dark frame or a
-            // screen. Judge the exact samples that compete for the cut.
-            let visibility = brightSamples(frame) < 21 ? -2.0 : 0.0
-            let area = (text.results ?? []).reduce(0.0) { $0 + Double($1.boundingBox.width * $1.boundingBox.height) }
-            let score = Double(hit.overallScore) + 0.12 * faces + visibility - min(1.5, words * 0.05 + area * 3)
+            guard let (frame, actual) = try? await generator.image(at: time),
+                  let score = await judgeFrame(frame) else { continue }
             if score > high { high = score; winner = actual.seconds }
         }
         return winner
+    }
+
+    /// Vision's synchronous `perform` blocks its thread until work it hands on finishes. Called straight from the
+    /// preparing tasks, three videos judged at once held every cooperative thread of a three-core simulator and the
+    /// whole-year build stopped there for good, at 0% CPU (KRI-1991, run 53218792101: three threads parked in
+    /// `perform` for 70 s and more). The frames are judged on this queue instead, one at a time, while the preparing
+    /// task waits suspended, so no number of videos can occupy the cooperative pool.
+    private static let frameJudge = DispatchQueue(label: "kria.recap.best-frame", qos: .userInitiated)
+    private struct Frame: @unchecked Sendable { let image: CGImage }
+
+    /// A frame's score as the cut's centre, or nil when Vision rates it a utility shot or cannot rate it.
+    private static func judgeFrame(_ image: CGImage) async -> Double? {
+        let frame = Frame(image: image)
+        return await withCheckedContinuation { continuation in
+            frameJudge.async {
+                continuation.resume(returning: autoreleasepool { frameScore(frame.image) })
+            }
+        }
+    }
+
+    private static func frameScore(_ frame: CGImage) -> Double? {
+        let rating = VNCalculateImageAestheticsScoresRequest()
+        guard (try? VNImageRequestHandler(cgImage: frame).perform([rating])) != nil,
+              let hit = rating.results?.first, !hit.isUtility else { return nil }
+        let request = VNDetectFaceRectanglesRequest()
+        let text = VNDetectTextRectanglesRequest()
+        try? VNImageRequestHandler(cgImage:frame).perform([request,text])
+        let faces = Double(min(3, request.results?.count ?? 0))
+        let words = Double(text.results?.count ?? 0)
+        // A good library poster can still open onto a dark frame or a
+        // screen. Judge the exact samples that compete for the cut.
+        let visibility = brightSamples(frame) < 21 ? -2.0 : 0.0
+        let area = (text.results ?? []).reduce(0.0) { $0 + Double($1.boundingBox.width * $1.boundingBox.height) }
+        return Double(hit.overallScore) + 0.12 * faces + visibility - min(1.5, words * 0.05 + area * 3)
     }
 
     struct Scene: Sendable {
