@@ -198,7 +198,11 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
         )
         job = self.workflow.split("\n  ios-tests:\n", 1)[1].split("\n  repeat-tests:\n", 1)[0]
         self.assertEqual(re.findall(r"^      max-parallel: (.+)$", job, re.M), ["3"])
-        self.assertIn("    timeout-minutes: ${{ matrix.shard && 120 || 75 }}\n", job)
+        self.assertIn(
+            "    timeout-minutes: ${{ matrix.shard && 120 || (github.event_name == 'push' && "
+            "github.ref == 'refs/heads/main' && matrix.lane == 'native') && 120 || 75 }}\n",
+            job,
+        )
 
     def test_full_regression_never_holds_more_than_three_macs(self):
         """The plan gives five hosted Macs at once. On 2026-11-21 the nightly legs

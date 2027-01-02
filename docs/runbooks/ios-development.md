@@ -1046,11 +1046,11 @@ diffs release inputs from the last uploaded commit, so an iOS change in a commit
 that was never released still ships with the next one.
 
 If TestFlight looks stuck, check `gh run list --workflow iOS --branch main`
-first. A `cancelled` build that ran for about 75 minutes (unsharded legs) or 120
-minutes (sharded legs) hit `timeout-minutes` (the 2026-10-12 incident: a serial
-full UI suite outlasted the cap after #1567; KRI-1379: three nightly shards
-were cancelled at ~77 minutes before sharded legs got 120 and five shards),
-and the release can be started by hand with
+first. The native release job on main and sharded regression jobs have a
+120-minute limit. Other unsharded jobs in the same matrix have 75 minutes.
+For a cancelled run, check the job annotations for a timeout and identify
+the last completed step. Confirm the build, unit and smoke tests passed on
+the release commit before dispatching TestFlight manually with
 `gh workflow run testflight.yml --ref main -f head_sha=<main sha>`.
 
 #### Baseline and interpretation
