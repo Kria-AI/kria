@@ -3047,6 +3047,22 @@
         }
       }
     },
+    "%lld of %lld saved uploads" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld von %lld gespeicherten Uploads"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld / %lld kayıtlı yükleme"
+          }
+        }
+      }
+    },
     "%lld of %lld · swipe for the next clip" : {
       "localizations" : {
         "de" : {
@@ -5992,6 +6008,22 @@
         }
       }
     },
+    "Add more photos" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Weitere Fotos hinzufügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Daha fazla fotoğraf ekle"
+          }
+        }
+      }
+    },
     "Add music" : {
       "localizations" : {
         "de" : {
@@ -7452,6 +7484,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Tüm görsellerin videoda."
+          }
+        }
+      }
+    },
+    "Allow access" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zugriff erlauben"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erişime izin ver"
           }
         }
       }
@@ -12567,6 +12615,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Bu videonun hangi bölümünün oynayacağını seç"
+          }
+        }
+      }
+    },
+    "Choose without access" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ohne Zugriff auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erişim olmadan seç"
           }
         }
       }
@@ -23466,6 +23530,22 @@
         }
       }
     },
+    "Kria can't see your photos." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria kann deine Fotos nicht sehen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria fotoğraflarını göremiyor."
+          }
+        }
+      }
+    },
     "Kria can't sort by time or add locations. You can still reorder by hand, or ask for text you write yourself." : {
       "localizations" : {
         "de" : {
@@ -33081,6 +33161,22 @@
         }
       }
     },
+    "Pick a song" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Song wählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Şarkı seç"
+          }
+        }
+      }
+    },
     "Pick a song to play quietly under your voice." : {
       "localizations" : {
         "de" : {
@@ -36178,6 +36274,22 @@
         }
       }
     },
+    "Recent" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zuletzt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Son kullanılanlar"
+          }
+        }
+      }
+    },
     "Recent chats" : {
       "localizations" : {
         "de" : {
@@ -36190,6 +36302,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Son sohbetler"
+          }
+        }
+      }
+    },
+    "Recent clip" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Letzter Clip"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Son klip"
           }
         }
       }
@@ -37072,6 +37200,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ dizisinden kaldır"
+          }
+        }
+      }
+    },
+    "Remove a clip or retry a failed upload" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Einen Clip entfernen oder einen fehlgeschlagenen Upload erneut versuchen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir klibi kaldır veya başarısız yüklemeyi yeniden dene"
           }
         }
       }
@@ -40538,6 +40682,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Güvenli giriş deposu kullanılamıyor."
+          }
+        }
+      }
+    },
+    "See all" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alle anzeigen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tümünü gör"
           }
         }
       }

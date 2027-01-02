@@ -30,6 +30,7 @@ struct SavedMediaGrid<MenuContent: View>: View {
     let tileID: (SavedMediaAsset) -> String
     /// Replaces the footer's count while set (committing, errors, paging).
     let message: String?
+    var showsFooter = true
     let onBlockedTap: (SavedMediaAsset) -> Void
     let onNearEnd: () -> Void
     @ViewBuilder let menu: (SavedMediaAsset) -> MenuContent
@@ -70,10 +71,12 @@ struct SavedMediaGrid<MenuContent: View>: View {
                 }
             }
             .accessibilityIdentifier("saved-uploads-grid")
-            GalleryFooter(
-                text: message ?? limitMessage ?? String(localized: "\(selected.count) of \(limit) selected · slide across to select"),
-                identifier: "saved-uploads-count"
-            )
+            if showsFooter {
+                GalleryFooter(
+                    text: message ?? limitMessage ?? String(localized: "\(selected.count) of \(limit) selected · slide across to select"),
+                    identifier: "saved-uploads-count"
+                )
+            }
         }
         .sensoryFeedback(.selection, trigger: selected.count)
         .sensoryFeedback(.warning, trigger: tapToken)

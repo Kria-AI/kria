@@ -1316,14 +1316,14 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     }
 
     /// UI-test fixture: a record whose upload failed on the way (network), still listed for Retry.
-    func seedFailedUploadForTesting(projectID: UUID) {
+    func seedFailedUploadForTesting(projectID: UUID, role: CreationMediaRole = .clip) {
         let record = UploadRecoveryRecord(
             id: UUID(), projectID: projectID, localFilePath: "/tmp/kria-fixture-failed-upload.mov",
             filename: "fixture.mov", source: .files, purpose: .cloudRenderSource,
-            taskIdentifier: -1, retryCount: 0, uploadFailed: true
+            taskIdentifier: -1, retryCount: 0, mediaRole: role, uploadFailed: true
         )
         records.append(record)
-        recordFailure(id: record.id, projectID: projectID, role: .clip, filename: record.filename,
+        recordFailure(id: record.id, projectID: projectID, role: role, filename: record.filename,
                       message: String(localized: "The network connection was lost."), cause: .uploadFailed)
     }
 

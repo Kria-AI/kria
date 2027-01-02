@@ -135,35 +135,35 @@ enum AttachRoom: Equatable {
 /// What the composer's + offers. A nil closure hides its row; `disabledReason` dims everything and says why.
 struct ChatAttachMenu {
     var disabledReason: String?
-    var offersSaved = false
     /// Slide posts take photos as well as videos.
     var takesPhotos = false
     /// A montage on this iPhone picks photos with its videos in the next sheet.
     var takesMontagePhotos = false
     var room: AttachRoom = .open
     var record: (() -> Void)?
-    var upload: (FootageSourceKind) -> Void
+    /// Opens the library picker (Photos | Saved uploads, plus Files). The picker already names those sources.
+    var upload: () -> Void
     var addScript: (() -> Void)?
     var addVoiceover: (() -> Void)?
     /// Only where the server offers them for this format.
     var addSong: (() -> Void)?
     var addOverlays: (() -> Void)?
-    /// Opens Add media on its clip list. Offered with the limit notice, where a clip can be removed.
+    /// Opens Add media on its clip list, where a clip can be removed or a failed upload retried.
     var manageClips: (() -> Void)?
+    /// True once this edit already holds footage, so Manage clips stays reachable after the strip + opens the picker.
+    var canManageClips = false
 
     fileprivate var existingDetail: String {
         takesMontagePhotos ? String(localized: "Add photos or videos")
             : takesPhotos ? String(localized: "Use existing photos and videos") : String(localized: "Use existing video")
     }
-    fileprivate var sourcesNoun: String { takesPhotos || takesMontagePhotos ? String(localized: "photos and videos") : String(localized: "videos") }
 }
 
 /// The floating tray over the composer (Paper S3.05): Record, Upload, then optional script and voiceover. Upload
-/// swaps the list for "Upload from" so Photos, Saved uploads and Files only appear once Upload is chosen.
+/// opens the library picker, which already has Photos, Saved uploads, and Files.
 struct ChatAttachTray: View {
     let menu: ChatAttachMenu
     let close: () -> Void
-    @State private var choosingSource = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -199,45 +199,38 @@ struct ChatAttachTray: View {
 
     private var rows: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if choosingSource {
-                HStack(spacing: 12) {
-                    Button { choosingSource = false } label: { Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold)) }
-                        .buttonStyle(.kriaIcon).accessibilityLabel("Back").accessibilityIdentifier("attach-tray-back")
-                    Text("Upload from").kriaType(.button).foregroundStyle(KriaColor.ink).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                }
-                UploadSourceRows(noun: menu.sourcesNoun, offersSaved: menu.offersSaved) { kind in close(); menu.upload(kind) }
-            } else {
-                if let record = menu.record {
-                    row("video.fill", String(localized: "Record", comment: "Attach menu: film with the camera"), recordEnabled && menu.room != .open ? String(localized: "Replaces your take") : String(localized: "Film now"), id: "attach-record", isEnabled: recordEnabled) { close(); record() }
-                }
-                row("photo.on.rectangle", String(localized: "Upload", comment: "Attach menu: add existing media"), menu.existingDetail, id: "attach-upload", isEnabled: uploadEnabled) { choosingSource = true }
-                if let addScript = menu.addScript {
-                    row("text.alignleft", String(localized: "Add script"), String(localized: "Shows while you record"), id: "attach-script", isEnabled: recordEnabled) { close(); addScript() }
-                }
-                if let addVoiceover = menu.addVoiceover {
-                    row("mic.fill", String(localized: "Add voiceover"), String(localized: "Record, upload or AI voice"), id: "attach-voiceover") { close(); addVoiceover() }
-                }
-                if let addSong = menu.addSong {
-                    row("music.note", String(localized: "Add song"), String(localized: "Cut to a song or lip-sync"), id: "attach-song") { close(); addSong() }
-                }
-                if let addOverlays = menu.addOverlays {
-                    row("square.on.square", String(localized: "Visuals"), String(localized: "Photos and clips for context"), id: "attach-overlays") { close(); addOverlays() }
-                }
-                if enabled, case let .full(count, _) = menu.room {
-                    // At the most clips there is nothing to add: say so, and offer where a clip can be removed.
-                    Text(String(localized: "You’ve added \(count) clips, the most for this format."))
-                        .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
-                        .accessibilityIdentifier("attach-tray-full")
-                    if let manageClips = menu.manageClips {
-                        row("square.stack", String(localized: "Manage clips"), String(localized: "Remove one to add another"), id: "attach-manage") { close(); manageClips() }
-                    }
-                }
-                if let reason = menu.disabledReason {
-                    Text(reason).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-                        .frame(maxWidth: .infinity).padding(.top, 4).accessibilityIdentifier("attach-tray-reason")
-                }
+            if let record = menu.record {
+                row("video.fill", String(localized: "Record", comment: "Attach menu: film with the camera"), recordEnabled && menu.room != .open ? String(localized: "Replaces your take") : String(localized: "Film now"), id: "attach-record", isEnabled: recordEnabled) { close(); record() }
+            }
+            row("photo.on.rectangle", String(localized: "Upload", comment: "Attach menu: add existing media"), menu.existingDetail, id: "attach-upload", isEnabled: uploadEnabled) { close(); menu.upload() }
+            if let addScript = menu.addScript {
+                row("text.alignleft", String(localized: "Add script"), String(localized: "Shows while you record"), id: "attach-script", isEnabled: recordEnabled) { close(); addScript() }
+            }
+            if let addVoiceover = menu.addVoiceover {
+                row("mic.fill", String(localized: "Add voiceover"), String(localized: "Record, upload or AI voice"), id: "attach-voiceover") { close(); addVoiceover() }
+            }
+            if let addSong = menu.addSong {
+                row("music.note", String(localized: "Pick a song"), String(localized: "Cut to a song or lip-sync"), id: "attach-song") { close(); addSong() }
+            }
+            if let addOverlays = menu.addOverlays {
+                row("square.on.square", String(localized: "Add overlays"), String(localized: "Photos and clips for context"), id: "attach-overlays") { close(); addOverlays() }
+            }
+            if enabled, case let .full(count, _) = menu.room {
+                // At the most clips there is nothing to add: say so, and offer where a clip can be removed.
+                Text(String(localized: "You’ve added \(count) clips, the most for this format."))
+                    .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
+                    .accessibilityIdentifier("attach-tray-full")
+            }
+            if enabled, menu.canManageClips || menu.room != .open, let manageClips = menu.manageClips {
+                let detail = menu.room == .open
+                    ? String(localized: "Remove a clip or retry a failed upload")
+                    : String(localized: "Remove one to add another")
+                row("square.stack", String(localized: "Manage clips"), detail, id: "attach-manage") { close(); manageClips() }
+            }
+            if let reason = menu.disabledReason {
+                Text(reason).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    .frame(maxWidth: .infinity).padding(.top, 4).accessibilityIdentifier("attach-tray-reason")
             }
         }
     }

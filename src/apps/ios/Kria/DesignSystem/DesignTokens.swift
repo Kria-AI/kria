@@ -3,6 +3,8 @@ import SwiftUI
 enum KriaColor {
     static let paper = Color.white
     static let ink = Color(hex: 0x30352C)
+    /// Unchecked gallery-badge fill (`#1C1E1B` at 42% opacity).
+    static let badgeScrim = Color(hex: 0x1C1E1B)
     static let mutedInk = Color(hex: 0x526071)
     static let zinc = Color(hex: 0x677587)
     static let line = Color(hex: 0xCAD2DB)

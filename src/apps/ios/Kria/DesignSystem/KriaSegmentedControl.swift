@@ -6,10 +6,12 @@ import SwiftUI
 ///
 /// `fillsWidth` makes the segments equal and stretches the track (a full-width picker such as video shape).
 /// Otherwise the track hugs its labels, for a control that sits beside a setting's name.
+/// `paperSelection` matches `WorkspaceModeSwitch`: a paper pill with an ink label on the fill track.
 struct KriaSegmentedControl<Value: Hashable>: View {
     let options: [(label: String, value: Value)]
     @Binding var selection: Value
     var fillsWidth = false
+    var paperSelection = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -18,12 +20,17 @@ struct KriaSegmentedControl<Value: Hashable>: View {
                 Button { selection = options[index].value } label: {
                     Text(options[index].label)
                         .kriaType(.button)
-                        .foregroundStyle(selected ? KriaColor.paper : KriaColor.mutedInk)
+                        .foregroundStyle(selected ? (paperSelection ? KriaColor.ink : KriaColor.paper) : KriaColor.mutedInk)
                         .lineLimit(1).fixedSize()
                         .padding(.horizontal, 14)
                         .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 44)
                         .frame(minWidth: 56)
-                        .background(selected ? KriaColor.ink : Color.clear, in: Capsule())
+                        .background(selected ? (paperSelection ? KriaColor.paper : KriaColor.ink) : Color.clear, in: Capsule())
+                        .overlay {
+                            if selected, paperSelection {
+                                Capsule().stroke(KriaColor.ink.opacity(0.08), lineWidth: 1)
+                            }
+                        }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)

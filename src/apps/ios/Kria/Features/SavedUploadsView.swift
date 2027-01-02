@@ -20,6 +20,12 @@ struct SavedUploadsView: View {
     /// Offered on the empty state: close this list and pick from Photos instead. Nil hides the button.
     var onChoosePhotos: (() -> Void)? = nil
     var montagePhotoCapacity: Int? = nil
+    /// The unified picker keeps Photos, Saved uploads, and Files on one sheet. This hides the
+    /// standalone navigation chrome and uses the same sticky Butter Add N clips primary.
+    var embeddedInPicker = false
+    var onEmbeddedFinished: (() -> Void)? = nil
+    /// Uploads are being attached or repaired: the host keeps its own ways out closed until that ends.
+    var onEmbeddedBusy: ((Bool) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var selectionBudget: Int?
     @State private var localIDs: Set<UUID> = []
@@ -60,7 +66,7 @@ struct SavedUploadsView: View {
     private var busy: Bool { committing || restoring }
     private var filterKind: String? {
         if role.isAudio { return "audio" }
-        if role == .clip && montagePhotoCapacity == nil { return "video" }
+        if !embeddedInPicker, role == .clip, montagePhotoCapacity == nil { return "video" }
         return kind == "all" ? nil : kind
     }
     private var totalCapacity: Int { capacity + (montagePhotoCapacity ?? 0) }
@@ -75,7 +81,14 @@ struct SavedUploadsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if role == .visual || montagePhotoCapacity != nil {
+                if embeddedInPicker {
+                    savedFilterPills
+                    Text(String(localized: "\(activeCount) of \(quota) saved uploads"))
+                        .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.bottom, 8)
+                        .accessibilityIdentifier("saved-uploads-quota")
+                } else if role == .visual || montagePhotoCapacity != nil {
                     Picker("Media type", selection: $kind) {
                         Text("All").tag("all")
                         Text("Photos").tag("image")
@@ -84,17 +97,21 @@ struct SavedUploadsView: View {
                 }
                 if let error { errorBar(error) }
                 content
+                if embeddedInPicker { savedPrimary }
             }
             .background(KriaColor.paper)
-            .navigationTitle("Saved uploads")
+            .navigationTitle(embeddedInPicker ? "" : String(localized: "Saved uploads"))
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "Search filenames")
+            .toolbar(embeddedInPicker ? .hidden : .automatic, for: .navigationBar)
+            .modifier(SavedUploadsSearch(enabled: !embeddedInPicker, query: $query))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(busy).accessibilityIdentifier("saved-uploads-cancel")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { Task { await commit() } }.disabled(busy).accessibilityIdentifier("saved-uploads-done")
+                if !embeddedInPicker {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { closeSheet() }.disabled(busy).accessibilityIdentifier("saved-uploads-cancel")
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { Task { await commit() } }.disabled(busy).accessibilityIdentifier("saved-uploads-done")
+                    }
                 }
             }
             .onAppear { if selectionBudget == nil { selectionBudget = totalCapacity } }
@@ -124,7 +141,61 @@ struct SavedUploadsView: View {
                 Task { await finishRelink(asset, file: file) }
             }
             .interactiveDismissDisabled(busy)
+            .onChange(of: busy) { _, isBusy in onEmbeddedBusy?(isBusy) }
         }
+    }
+
+    private var savedFilterPills: some View {
+        HStack(spacing: 8) {
+            filterPill(String(localized: "All"), tag: "all")
+            filterPill(String(localized: "Photos"), tag: "image")
+            filterPill(String(localized: "Videos"), tag: "video")
+            filterPill(String(localized: "Audio"), tag: "audio")
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16).padding(.bottom, 4)
+    }
+
+    private func filterPill(_ title: String, tag: String) -> some View {
+        let on = kind == tag
+        return Button { kind = tag } label: {
+            Text(title)
+                .kriaType(.label)
+                .foregroundStyle(on ? KriaColor.ink : KriaColor.mutedInk)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background(on ? KriaColor.paper : KriaColor.fill, in: Capsule())
+                .overlay {
+                    if on { Capsule().stroke(KriaColor.ink.opacity(0.08), lineWidth: 1) }
+                }
+        }
+        .buttonStyle(.plain)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier("saved-uploads-filter-\(tag)")
+    }
+
+    private var savedPrimary: some View {
+        let count = selected.count
+        let title: String = {
+            if count == 0 { return role == .clip && montagePhotoCapacity == nil ? String(localized: "Choose clips") : String(localized: "Choose items") }
+            if role == .clip && montagePhotoCapacity == nil { return String(localized: "Add \(count) clips") }
+            return String(localized: "Add \(count) items")
+        }()
+        return VStack(spacing: 8) {
+            Text("\(count) of \(budget) selected").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                .accessibilityIdentifier("saved-uploads-count")
+            Button(title) { Task { await commit() } }
+                .buttonStyle(KriaButtonStyle(role: count > 0 ? .primary : .secondary, fullWidth: true))
+                .disabled(busy || count == 0)
+                .accessibilityIdentifier("saved-uploads-done")
+        }
+        .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 12).background(KriaColor.paper)
+    }
+
+    private func closeSheet() {
+        if embeddedInPicker { onEmbeddedFinished?() } else { dismiss() }
     }
 
     @ViewBuilder private var content: some View {
@@ -156,6 +227,7 @@ struct SavedUploadsView: View {
                 state: tileState, detail: detail,
                 tileID: { "saved-upload-tile-\($0.id)" },
                 message: progress ?? notice ?? (loading ? String(localized: "Loading more…") : nil),
+                showsFooter: !embeddedInPicker,
                 onBlockedTap: blockedTap,
                 onNearEnd: loadNextPage
             ) { asset in menu(asset) }
@@ -335,7 +407,12 @@ struct SavedUploadsView: View {
             let attachedIDs = try await attached
             guard loadID == identity, searchIdentity == search, !Task.isCancelled else { return }
             if let attachedIDs { alreadyAttached = attachedIDs; loadedAttached = true }
-            let allowed = page.assets.filter { (role != .visual && montagePhotoCapacity == nil) || $0.kind != "audio" }
+            let allowed = page.assets.filter { asset in
+                if role.isAudio { return asset.kind == "audio" }
+                if kind == "audio" { return asset.kind == "audio" }
+                if role == .visual || montagePhotoCapacity != nil { return asset.kind != "audio" }
+                return true
+            }
             assets = more ? assets + allowed.filter { candidate in !assets.contains { $0.id == candidate.id } } : allowed
             for asset in allowed { pool[asset.id] = asset }
             refreshLocal(allowed)
@@ -353,7 +430,7 @@ struct SavedUploadsView: View {
     /// A failure stops the batch and keeps the rest picked, so Done retries only what is left.
     private func commit() async {
         let ids = selected
-        guard !ids.isEmpty else { dismiss(); return }
+        guard !ids.isEmpty else { closeSheet(); return }
         committing = true; error = nil; notice = nil
         defer { committing = false; progress = nil }
         // The grid displays one total; enforce both server pools when confirming the ordered picks.
@@ -375,7 +452,7 @@ struct SavedUploadsView: View {
             notice = String(localized: "Some picks didn’t fit. This edit has separate limits for photos and videos.")
             return
         }
-        if selected.isEmpty { dismiss() }
+        if selected.isEmpty { closeSheet() }
     }
 
     /// Returns whether the asset is now attached. On failure the tile is flagged for repair and dropped from the
@@ -502,5 +579,14 @@ private actor FetchGate {
     }
     func release() {
         if waiting.isEmpty { running -= 1 } else { waiting.removeFirst().resume() }
+    }
+}
+
+private struct SavedUploadsSearch: ViewModifier {
+    let enabled: Bool
+    @Binding var query: String
+    func body(content: Content) -> some View {
+        if enabled { content.searchable(text: $query, prompt: "Search filenames") }
+        else { content }
     }
 }

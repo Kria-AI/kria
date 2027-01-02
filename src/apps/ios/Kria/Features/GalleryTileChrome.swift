@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The look shared by every selectable media grid (the Photos gallery and the saved-uploads grid): pick-order
-/// number (white on ink) or empty ring top-trailing, video length bottom-trailing, and a sky wash once chosen.
+/// The look shared by every selectable media grid (the Photos gallery, saved uploads, and the recent strip):
+/// pick-order number (paper on ink) or empty ring top-trailing, video length bottom-trailing, a sky wash
+/// and a 2pt sky inset border once chosen.
 struct GalleryTileChrome: ViewModifier {
     /// 1-based pick number; nil when not chosen.
     let number: Int?
@@ -12,14 +13,17 @@ struct GalleryTileChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Wash sits under the badges so the selected numeral stays paper on ink, not slate.
+            .overlay { if number != nil, !isLocked { Rectangle().fill(KriaColor.sky.opacity(0.24)).allowsHitTesting(false) } }
             .overlay(alignment: .bottomTrailing) {
                 if let duration {
                     Text(Self.duration(duration))
-                        .font(KriaFont.body(11).weight(.semibold)).foregroundStyle(Color.white)
+                        .font(KriaFont.body(11).weight(.semibold)).foregroundStyle(KriaColor.paper)
                         // Badges ride on a small thumbnail: past this size they would cover it.
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(KriaColor.ink.opacity(0.7), in: Capsule())
+                        .background(KriaColor.ink.opacity(0.82), in: Capsule())
+                        .overlay(Capsule().stroke(KriaColor.paper.opacity(0.9), lineWidth: 1))
                         .padding(4)
                 }
             }
@@ -27,23 +31,28 @@ struct GalleryTileChrome: ViewModifier {
                 Group {
                     if isLocked {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold)).foregroundStyle(Color.white)
+                            .font(.system(size: 11, weight: .bold)).foregroundStyle(KriaColor.paper)
                             .frame(width: 22, height: 22)
                             .background(KriaColor.mutedInk, in: Circle())
                     } else if let number {
                         Text("\(number)")
-                            .font(KriaFont.body(13).weight(.semibold)).foregroundStyle(Color.white)
+                            .font(KriaFont.body(13).weight(.semibold)).foregroundStyle(KriaColor.paper)
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .frame(minWidth: 24, minHeight: 24).padding(.horizontal, 2)
                             .background(KriaColor.ink, in: Capsule())
                     } else {
-                        Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5).frame(width: 22, height: 22)
-                            .background(Circle().fill(Color.black.opacity(0.15)))
+                        Circle().fill(KriaColor.badgeScrim.opacity(0.42))
+                            .overlay(Circle().stroke(KriaColor.paper, lineWidth: 1.5))
+                            .frame(width: 22, height: 22)
                     }
                 }
                 .padding(5)
             }
-            .overlay { if number != nil, !isLocked { Rectangle().fill(KriaColor.sky.opacity(0.24)).allowsHitTesting(false) } }
+            .overlay {
+                if number != nil, !isLocked {
+                    Rectangle().strokeBorder(KriaColor.sky, lineWidth: 2).allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
     }
 

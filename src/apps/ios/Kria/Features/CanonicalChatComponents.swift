@@ -818,10 +818,13 @@ struct FootageStage: View {
     /// `BackgroundUploadCoordinator.previewVersion`, so thumbnails re-read from disk as they appear.
     var previewVersion = 0
     let progress: UploadProgressStore
-    /// Upload: opens the "Upload from" list.
+    /// Upload: opens the library picker (Photos, Saved uploads, Files).
     let addFootage: () -> Void
+    /// Adds the recent-strip picks with the same Photos loader the gallery uses. Nil keeps See all as the only add path.
+    var addRecentClips: (([String]) -> Void)? = nil
     /// Record: opens the camera. Nil on a surface that cannot film.
     var recordFootage: (() -> Void)?
+    @State private var recentSelection: [String] = []
     /// Opens Add media on its clip list, where clips can be removed. Offered once the edit holds its most clips.
     var manageFootage: (() -> Void)?
     var isBusy = false
@@ -832,6 +835,8 @@ struct FootageStage: View {
     var dismissFailure: (UUID) -> Void = { _ in }
     /// Retries the upload behind a failure that can be retried (`cause.isRetryable`).
     var retryFailure: (UUID) -> Void = { _ in }
+    /// Failure IDs whose tile is the Retry for a clip that never reached the server. The banner drops its button only when every failed clip is in this set.
+    var tileRetryIDs: Set<UUID> = []
     /// Ready photos and videos in the PlanItemAsset Visuals pool.
     var visualCount = 0
 
@@ -909,20 +914,46 @@ struct FootageStage: View {
                 }
             } else if !hasMedia {
                 VStack(alignment: .leading, spacing: 8) {
-                    // A failure notice never sits under the butter lead tile.
-                    KriaSourceRow(options: sourceOptions, leadsWithFirst: talkingLeads && recordFootage != nil && failures.isEmpty)
-                    Text(limitText).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    if recordFootage == nil {
+                        // Upload-only formats: recent clips replace the Upload card. See all opens the picker.
+                        RecentLibraryStrip(takesPhotos: format.usesVisualPool, maximumClipCount: maximumClipCount,
+                                           selected: $recentSelection, openLibrary: addFootage)
+                        Text(limitText).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        if !recentSelection.isEmpty, let addRecentClips {
+                            Button(String(localized: "Add \(recentSelection.count) clips")) {
+                                addRecentClips(recentSelection)
+                                recentSelection = []
+                            }
+                            .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
+                            .disabled(isBusy)
+                            .accessibilityIdentifier("recent-library-add")
+                        }
+                    } else {
+                        // A failure notice never sits under the butter lead tile.
+                        KriaSourceRow(options: sourceOptions, leadsWithFirst: talkingLeads && recordFootage != nil && failures.isEmpty)
+                        Text(limitText).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    }
                 }
             }
             if !failures.isEmpty {
                 // One notice, not one per file (KRI-211): a file that couldn't be sent never holds up the rest.
-                KriaNoticeCard(
-                    tone: .failure, title: UploadFailureBanner.message(for: failures), message: UploadFailureBanner.detail(for: failures),
-                    action: UploadFailureBanner.canRetry(failures)
-                        ? KriaNoticeAction(title: String(localized: "Retry")) { for failure in failures where failure.cause.isRetryable { retryFailure(failure.id) } } : nil,
-                    link: KriaNoticeAction(title: String(localized: "Dismiss")) { failures.forEach { dismissFailure($0.id) } })
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("footage-upload-failures")
+                // Strip tiles retry a failed upload record. Intake failures with no record still need this Retry.
+                if failures.allSatisfy({ $0.cause == .outOfSpace }) {
+                    storageFullNotice
+                } else {
+                    // Hide the banner Retry only when every failed clip lost the connection before upload and its tile can retry it.
+                    // A batch whose uploads already started keeps this Retry, and one tap resends every failed clip.
+                    let retryable = failures.filter(\.cause.isRetryable)
+                    let everyTileRetries = !retryable.isEmpty && retryable.allSatisfy { tileRetryIDs.contains($0.id) }
+                    KriaNoticeCard(
+                        tone: .failure, title: UploadFailureBanner.message(for: failures), message: UploadFailureBanner.detail(for: failures),
+                        action: retryable.isEmpty || everyTileRetries
+                            ? nil
+                            : KriaNoticeAction(title: String(localized: "Retry")) { for failure in retryable { retryFailure(failure.id) } },
+                        link: KriaNoticeAction(title: String(localized: "Dismiss")) { failures.forEach { dismissFailure($0.id) } })
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("footage-upload-failures")
+                }
             }
 
             if visualsReadiness.attachedCount > 0 {
@@ -930,6 +961,44 @@ struct FootageStage: View {
                     .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
             }
         }
+    }
+
+    /// Chat-level Retry for a phone that had no room. Slate, not the red failure card, and Retry is outlined
+    /// so "Let Kria cut…" stays the only Butter primary.
+    private var storageFullNotice: some View {
+        let retryable = failures.filter(\.cause.isRetryable)
+        let everyTileRetries = !retryable.isEmpty && retryable.allSatisfy { tileRetryIDs.contains($0.id) }
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(UploadFailureBanner.message(for: failures)).kriaType(.button).foregroundStyle(KriaColor.ink)
+                if let detail = UploadFailureBanner.detail(for: failures) {
+                    Text(detail).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: 8) {
+                if !retryable.isEmpty && !everyTileRetries {
+                    Button(String(localized: "Retry")) {
+                        for failure in retryable { retryFailure(failure.id) }
+                    }
+                    .buttonStyle(.plain)
+                    .kriaType(.button)
+                    .foregroundStyle(KriaColor.ink)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background(Color.white, in: Capsule())
+                    .overlay(Capsule().stroke(KriaColor.ink.opacity(0.12), lineWidth: 1))
+                    .accessibilityIdentifier("footage-storage-retry")
+                }
+                Button(String(localized: "Dismiss")) { failures.forEach { dismissFailure($0.id) } }
+                    .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(KriaColor.warningSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("footage-upload-failures")
     }
 }
 
@@ -1813,7 +1882,10 @@ struct ChatComposer: View {
     }
 
     private var sendDisc: some View {
-        let ready = canSend || isSending
+        // Butter only when the composer has text (or a send is in flight). Clips alone keep
+        // Send enabled, but the disc stays fill with a zinc arrow so "Let Kria…" is the one primary.
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let ready = (hasText && canSend) || isSending
         return ZStack {
             Circle()
                 .fill(ready ? KriaColor.butter : KriaColor.fill)

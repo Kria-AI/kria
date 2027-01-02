@@ -255,17 +255,12 @@ final class ChatBlankViewportUITests: XCTestCase {
         app.buttons["chat-attach"].tap()
         let upload = app.buttons["attach-upload"]
         XCTAssertTrue(upload.waitForExistence(timeout: 5)); upload.tap()
-        let photos = app.buttons["upload-source-photos"]
-        XCTAssertTrue(photos.waitForExistence(timeout: 5)); photos.tap()
-        XCTAssertTrue(app.buttons["attachment-close"].waitForExistence(timeout: 10), "the footage sheet is up\n\(app.debugDescription)")
+        XCTAssertTrue(app.waitForLibraryGallery(), "the library picker is up\n\(app.debugDescription)")
         let end = Date().addingTimeInterval(30)
         while (counters(app)["chat.savedCopyReadLate"] ?? 0) == 0, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
         XCTAssertEqual(counters(app)["chat.savedCopyReadLate"], 1, "precondition: the saved transcript was read after the server's answer")
-        // The photo picker lies over the sheet; leaving it can close both.
-        app.buttons["Cancel"].firstMatch.tap()
-        let close = app.buttons["attachment-close"]
-        if !close.waitForNonExistence(timeout: 5) { close.tap() }
-        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "back in the chat")
+        app.buttons["gallery-cancel"].tap()
+        XCTAssertTrue(app.buttons["gallery-cancel"].waitForNonExistence(timeout: 10), "back in the chat")
         XCTAssertTrue(bowling(app).waitForExistence(timeout: 5), "the question the server sent stays open\n\(app.debugDescription)")
         let until = Date().addingTimeInterval(4)
         while Date() < until {
@@ -503,8 +498,7 @@ final class ChatBlankViewportUITests: XCTestCase {
         app.buttons["chat-attach"].tap()
         let upload = app.buttons["attach-upload"]
         XCTAssertTrue(upload.waitForExistence(timeout: 5)); upload.tap()
-        let photos = app.buttons["upload-source-photos"]
-        XCTAssertTrue(photos.waitForExistence(timeout: 5)); photos.tap()
+        XCTAssertTrue(app.waitForLibraryGallery())
         let tile = app.pickerVideos.firstMatch
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         let end = Date().addingTimeInterval(40)

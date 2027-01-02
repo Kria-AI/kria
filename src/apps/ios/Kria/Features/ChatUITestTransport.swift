@@ -75,6 +75,65 @@ enum ChatUITestTransport {
     }
 }
 
+/// Seeded saved uploads for the unified picker's Saved uploads tab.
+enum ChatSavedUploadsFixture {
+    private static let ids = [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+        "44444444-4444-4444-8444-444444444444",
+        "55555555-5555-4555-8555-555555555555",
+        "66666666-6666-4666-8666-666666666666",
+    ]
+    private static let sourceIDs = [
+        "11111111-aaaa-4111-8111-111111111111",
+        "22222222-aaaa-4222-8222-222222222222",
+        "33333333-aaaa-4333-8333-333333333333",
+        "44444444-aaaa-4444-8444-444444444444",
+        "55555555-aaaa-4555-8555-555555555555",
+        "66666666-aaaa-4666-8666-666666666666",
+    ]
+    private static let colors: [UIColor] = [
+        .systemTeal, .systemOrange, .systemIndigo, .systemPink, .systemGreen, .systemBlue,
+    ]
+    private static let durations: [Double] = [12, 8, 15, 6, 11, 9]
+
+    static func assets() -> [[String: Any]] {
+        ids.indices.map { index in
+            [
+                "id": ids[index], "kind": "video", "status": "ready",
+                "original_declared_sha256": String(repeating: String(index + 1), count: 64),
+                "original_byte_count": 2048,
+                "original_availability": "cloud_backed",
+                "metadata_json": [
+                    "filename": "Saved clip \(index + 1).mp4",
+                    "upload_contract": ["proxy": ["original": ["duration_s": durations[index]]]],
+                ],
+                "sources": [[
+                    "id": sourceIDs[index], "role": "analysis_proxy", "status": "available",
+                    "byte_count": 2048, "content_type": "video/mp4",
+                    "uploaded_sha256": String(repeating: String(index + 1), count: 64),
+                    "generation": "1",
+                ]],
+                "usage": [], "storage_warnings": [],
+            ] as [String: Any]
+        }
+    }
+
+    static func posterURL(assetID: String) -> URL? {
+        guard let index = ids.firstIndex(where: { $0.caseInsensitiveCompare(assetID) == .orderedSame }) else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("kria-saved-\(ids[index]).jpg")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).image { context in
+                colors[index].setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 240, height: 240))
+            }
+            try? image.jpegData(compressionQuality: 0.85)?.write(to: url)
+        }
+        return url
+    }
+}
+
 final class GeneratedMediaImageFixtureProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "generated-media-image.invalid" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -724,7 +783,7 @@ final class CreationChatFixture: @unchecked Sendable {
                                  chip(4, "transition", "Add transitions", "Add transitions between the clips")])
         }
         if events.contains(where: { $0["event_type"] as? String == "user_message" }) || media.isEmpty { return set("none", []) }
-        let lead = chip(1, "default_edit", "Let Kria decide", ChatSubmission.mediaOnlyMessage)
+        let lead = chip(1, "default_edit", "Let Kria cut the first version", ChatSubmission.mediaOnlyMessage)
         suggestionAsks[id, default: 0] += 1
         let pendingMode = ProcessInfo.processInfo.environment["KRIA_SUGGESTION_CHIPS_PENDING"]
         if pendingMode == "hold" || (suggestionAsks[id] == 1 && pendingMode != "0") {
@@ -793,7 +852,14 @@ final class CreationChatFixture: @unchecked Sendable {
             if ProcessInfo.processInfo.environment["KRIA_RECAP_CHAT_REPLAY"] == "1" { capabilities["recap_chat"] = true; capabilities["recap_editor"] = true }
             if offersLipsync { capabilities["media"] = ["song": ["max": 1, "max_file_bytes": 52_428_800, "content_types": ["audio/mpeg", "audio/mp4"]]] }
             if ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_BLOCKS"] == "1" { capabilities["live_plan_review_enabled"] = true }
-            if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1" { capabilities["media_library"] = true }
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1"
+                || ProcessInfo.processInfo.environment["KRIA_CHAT_SAVED_UPLOADS"] == "1" {
+                capabilities["media_library"] = true
+            }
+            // Screenshot fixture for the composer tray: montage needs `media.song` so Pick a song is offered.
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_SAVED_UPLOADS"] == "1", capabilities["media"] == nil {
+                capabilities["media"] = ["song": ["max": 1, "max_file_bytes": 52_428_800, "content_types": ["audio/mpeg", "audio/mp4"]]]
+            }
             // `-camera-roll-surface-fixture` (KRI-944): the Camera roll row in the drawer. The surface brings its own fixture API.
             if ProcessInfo.processInfo.arguments.contains("-camera-roll-surface-fixture") { capabilities["media_collections"] = true }
             // `KRIA_SUGGESTION_CHIPS=1` (KRI-756): the server offers footage-aware suggestion chips. Unset = an old server.
@@ -1236,7 +1302,8 @@ final class CreationChatFixture: @unchecked Sendable {
             return response(operation)
         }
         let montageMediaAudit = ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1"
-        if montageMediaAudit, path == "/me/media-assets", request.httpMethod == "GET" {
+        let savedUploadsSeed = ProcessInfo.processInfo.environment["KRIA_CHAT_SAVED_UPLOADS"] == "1"
+        if (montageMediaAudit || savedUploadsSeed), path == "/me/media-assets", request.httpMethod == "GET" {
             if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_SAVED_RELINK"] == "1" {
                 let photo: [String: Any] = [
                     "id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "kind": "image", "status": "ready",
@@ -1246,7 +1313,18 @@ final class CreationChatFixture: @unchecked Sendable {
                 ]
                 return response(["assets": [photo], "active_count": 1, "limit": 500])
             }
+            if savedUploadsSeed {
+                let assets = ChatSavedUploadsFixture.assets()
+                return response(["assets": assets, "active_count": assets.count, "limit": 500])
+            }
             return response(["assets": [], "active_count": 0, "limit": 500])
+        }
+        if savedUploadsSeed, request.httpMethod == "GET", parts0.count == 6,
+           parts0[0] == "me", parts0[1] == "media-assets", parts0[3] == "sources", parts0[5] == "access-url" {
+            if let url = ChatSavedUploadsFixture.posterURL(assetID: parts0[2]) {
+                return response(["url": url.absoluteString, "generation": "1"])
+            }
+            return response(["detail": "Fixture poster missing"], status: 404)
         }
         if montageMediaAudit, Self.uploadsLand, parts.first == "plan-items", parts.count == 4,
            parts[2] == "assets", parts[3] == "upload-urls", request.httpMethod == "POST" {

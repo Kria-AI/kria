@@ -23,6 +23,8 @@ struct SlidePostWorkspaceView: View {
     private let conversationCloseID: UUID?
     let onBack: (() -> Void)?
     let onAddMedia: (() -> Void)?
+    /// Opens Add media so failed files can be retried or removed. Nil falls back to `onAddMedia`.
+    let onReviewUploads: (() -> Void)?
 
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var auth: AuthStore
@@ -93,6 +95,7 @@ struct SlidePostWorkspaceView: View {
         conversationCloseID: UUID? = nil,
         onBack: (() -> Void)? = nil,
         onAddMedia: (() -> Void)? = nil,
+        onReviewUploads: (() -> Void)? = nil,
         session: SlidePostSession? = nil
     ) {
         _session = StateObject(wrappedValue: session ?? SlidePostSession())
@@ -105,6 +108,7 @@ struct SlidePostWorkspaceView: View {
         self.conversationCloseID = conversationCloseID
         self.onBack = onBack
         self.onAddMedia = onAddMedia
+        self.onReviewUploads = onReviewUploads
     }
 
     private var ownerThread: CreationThread? { thread ?? resolvedThread }
@@ -420,8 +424,8 @@ struct SlidePostWorkspaceView: View {
     }
     private func tapPending(_ tile: SlidePostPendingTile) {
         guard case .failed(_, let recordID) = tile.phase else { return }
-        // A failed upload resumes from its record; a file that never uploaded has to be chosen again.
-        if let recordID { Task { await model.uploads.retryUpload(recordID: recordID); await refresh() } } else { addMedia() }
+        // A failed upload resumes from its record; a file that never uploaded is explained, and dismissed, in Add media.
+        if let recordID { Task { await model.uploads.retryUpload(recordID: recordID); await refresh() } } else { reviewUploads() }
     }
     /// Dates/places for Kria to sort and label by. Lane B ships the capture metadata; until a slide
     /// asset carries it this stays off, so the notice never appears on a guess.
@@ -646,7 +650,7 @@ struct SlidePostWorkspaceView: View {
             }
             .buttonStyle(.plain).accessibilityHint("Dismiss")
         } else if hasFailedUploads {
-            Button(action: addMedia) {
+            Button(action: reviewUploads) {
                 NativeEditorBannerRow(title: String(localized: "Some files didn’t upload"), detail: String(localized: "Review files that need retrying."), systemImage: "arrow.clockwise", tint: KriaColor.ink, identifier: "slidepost-retry-files")
             }
             .buttonStyle(.plain)
@@ -876,6 +880,11 @@ struct SlidePostWorkspaceView: View {
         await refresh()
     }
     private func addMedia() { if let onAddMedia { onAddMedia() } else if ownerThread != nil { showsAttachments = true } }
+    private func reviewUploads() {
+        if let onReviewUploads { onReviewUploads() }
+        else if let onAddMedia { onAddMedia() }
+        else if ownerThread != nil { showsAttachments = true }
+    }
     private func export(_ destination: SlidePostExporter.Destination) async {
         guard let itemID else { return }
         await exporter.export(destination, session: session, api: model.api, itemID: itemID,
