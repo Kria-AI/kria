@@ -399,16 +399,6 @@ def test_w8_the_ask_of_an_idea_keeps_its_picture(world):
     assert len(world.artist.calls) == 1
 
 
-def test_w9_a_video_has_an_end(world, chat, monkeypatch):
-    monkeypatch.setattr(visual_previews, "MAX_FOR_A_VIDEO", 1)
-    [first] = asked(world, chat, SNOW)
-    [second] = asked(world, chat, {**SNOW, "request": "Make it foggy"})
-    seen(world, first)
-    assert ok(preview(world, second))["state"] == "none"
-    assert ok(preview(world, first))["state"] == "ready"
-    assert world.orders == []
-
-
 def test_w10_it_is_hers_alone(world, chat):
     [ask_id] = asked(world, chat, SNOW)
     assert preview(world, ask_id, user_id=uuid.uuid4()).status_code in (404, 409)

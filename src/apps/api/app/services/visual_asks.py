@@ -1172,12 +1172,22 @@ def _view(
         **{"slot_id": now.slot_id if now else ask["slot_id"]},
         "slot_ids": list(now.names) if now else [ask["slot_id"]],
         "shot": shot_number(edit, base.projected, now.slot_id if now else ask["slot_id"]),
-        **{"line": ask.get("line") or "", "still_url": visual_stills.url(ask.get("still"))},
+        **{"line": _line(ask), "still_url": visual_stills.url(ask.get("still"))},
         "preview_url": visual_previews.url(edit.thread, str(ask_id)),
         "clip_url": visual_stills.url(asset.gcs_path) if asset else None,
         "poster_url": visual_stills.url(asset.preview_gcs_path) if asset else None,
         "trim_s": float(take.request_metadata[_FACTS]["trim_s"]) if asset else None,
     }
+
+
+def _line(ask: dict[str, Any]) -> str:
+    """What the card says under her words."""
+    if ask.get("drawn"):  # `visual_graphics._hand_over`
+        return say(
+            en="Kria couldn't draw this one. AI can put it into your clip.",
+            tr="Kria bunu çizemedi. Yapay zekâ bunu klibine ekleyebilir.",
+        )
+    return ask.get("line") or ""
 
 
 def shown_clips(edit: Editable, shown: dict[str, Any]) -> list[tuple[str, str]]:

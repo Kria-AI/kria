@@ -16,7 +16,8 @@ G14 and G15. The new rules are not tried with the real designer yet.
   background and renders the two-track `.scene-alpha.mp4`. A sticker is the designer's own drawing, or a
   generated cut-out (`scene-pictures.md`).
 - **Made at once.** There is no price per second, so there is no card to approve first. The card shows the
-  work, then Undo. `GENERATED_SCENES_DAILY_LIMIT` is the limit.
+  work, then Undo. Nothing limits how many she makes: a message holds 48 changes and a video 200
+  pictures of every kind, which are technical ceilings. `GENERATED_SCENES_DAILY_LIMIT` is not set (an emergency stop).
 - **Placed in the Visuals lane** (`visual_blocks`), full frame, row `graphic-<ask id>`. Not `visual-<ask id>`:
   that is the AI version of a clip, which the app hides inside the clip. A graphic has its own bar, and she
   moves, trims and deletes it like any picture.
@@ -41,3 +42,6 @@ G14 and G15. The new rules are not tried with the real designer yet.
 | G14 | The graphic darkens or covers the whole shot, though she asked only for words | It is refused and drawn again, unless her words ask for it | `test_g14_*` |
 | G15 | She asks for handwriting or a light title and gets a heavy face, or letters traced with lines; drawings look like a full-screen scene | Graphics have their own rules (`prompts/scene_graphic.txt`) and faces (`GRAPHIC_FONTS`) | `test_g15_*`; the drawings themselves only with the real designer |
 | G16 | Warm white words over sand or snow cannot be read, and no check sees it because the drawing is see-through | The designer is told how bright each part of her footage is in those seconds, and picks light or dark ink by it | `test_g16_*`; that it follows the rule only with the real designer |
+| G17 | She is stopped at a third, a twentieth or a daily one | No limit: what Kria made counts neither as a picture of hers nor as a place in her Visuals | `test_g17_*`, `testN9*` |
+| G18 | She asks for something that must look real and gets a flat drawing, or a drawing fails twice and she is left with "try again" | The chat sends it to `change_clip`; a drawing that came out wrong twice becomes an offered AI change on the same card. Nothing is paid before her tap. Words are never given to the picture model, and when the service was away the same drawing is tried again | `test_g18_*`, `test_g11_*`; the choice itself only with the real chat model |
+| G19 | A detailed request is lost because its instruction is long | 1,200 characters, as for a picture change | `test_g19_*` |

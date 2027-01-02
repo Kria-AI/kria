@@ -39,7 +39,7 @@ MAX_PROMPT_CHARS = 1200
 MAX_TITLE_CHARS = 40
 VISUAL_KINDS = ("change_clip", "new_clip")
 GRAPHIC_KIND = "add_graphic"
-MAX_GRAPHIC_PROMPT_CHARS = 600  # what the scene designer takes
+MAX_GRAPHIC_PROMPT_CHARS = MAX_PROMPT_CHARS  # what the scene designer takes
 
 
 def offered(snapshot: Any) -> dict[str, Any] | None:

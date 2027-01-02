@@ -156,7 +156,7 @@ Ideas and asks answer `preview_url` too. `make {estimate_usd, with_preview}` sen
 | W6 | The message is lost before the model was asked, and the card waits for ever | After 3 minutes it is sent once more, then `none` | `test_w6_*` |
 | W7 | The shot changed or is gone since | Nothing is drawn or paid | `test_w7_*` |
 | W8 | Picking the idea draws it again | The ask has the idea's picture | `test_w8_*` |
-| W9 | One video uses up the month | At most 60 for a video and 300 for its looks, inside the month's budget | `test_w9_*` |
+| W9 | One video uses up the month | No count for a video (Emir, 2 January 2027: no limits). The month's budget is the bound | the budget's own tests |
 | W10 | Another creator asks, or the chat's public state shows the files | Refused, and hidden | `test_w10_*` |
 | W11 | The look at the finished clip judges words about a picture it does not see | It reads her words without them | `test_w11_*` |
 | W12 | Her photo goes to the model without her yes, or after she took it back | Asked for when it is ordered and again right before the model. Nothing is sent, and it can be ordered once she agrees | `test_w12_*` |

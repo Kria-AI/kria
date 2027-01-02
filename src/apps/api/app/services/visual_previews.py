@@ -61,8 +61,7 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 STATE_KEY = "visual_previews"
-MAX_FOR_A_VIDEO, MAX_KEPT = 60, 400
-_MAX_FOR_LOOKS = 300  # a look has one for every shot, counted apart (row W9)
+MAX_KEPT = 400
 _AT_A_TIME = 4  # of one look, so that none waits in the queue until its message expires
 _FEATURE = "transition_ideas"  # the ledger's name for the budget of the ideas
 _RESERVED_USD = 0.10  # one came to $0.023 on 2026-12-31
@@ -177,19 +176,14 @@ def want(
     if look_id and _leader(thread, look_id)[1] not in (name, None):
         db.rollback()  # the one that leads the look comes first (row L2)
         return {"state": "drawing", "preview_url": None, "queued": True}
-    here = sum(
-        other.get("item_id") == str(item_id) and bool(other.get("look_id")) == bool(look_id)
-        for other in rows.values()
-    )
-    most = _MAX_FOR_LOOKS if look_id else MAX_FOR_A_VIDEO
     drawing = sum(
         other.get("look_id") == look_id and other["state"] == "drawing" and not _due(other)
         for other in rows.values()
     )
-    if look_id and row is None and here < most and drawing >= _AT_A_TIME:
+    if look_id and row is None and drawing >= _AT_A_TIME:
         db.rollback()
         return {"state": "drawing", "preview_url": None, "queued": True}
-    if not _due(row) or (row is None and here >= most):  # another call was first (W2)
+    if not _due(row):  # another call was first (W2)
         db.rollback()
         return _view(thread, name)
     attempt = (row or {}).get("attempt", 0) + 1

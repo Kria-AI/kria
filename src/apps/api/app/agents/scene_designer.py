@@ -319,7 +319,7 @@ class SceneDesignInput(_Model):
     language: str = Field(pattern=r"^[a-z]{2,3}$")
     # The scene idea she picked or wrote. Its figures count as hers only when she wrote or edited
     # it: a line the idea proposer wrote would otherwise ground the figures it invented itself.
-    prompt: str = Field(min_length=1, max_length=600)
+    prompt: str = Field(min_length=1, max_length=1200)
     prompt_is_hers: bool = True
     # Passage timing is the fallback for older requests without a placement window.
     # At most one distinct word start per frame can be displayed on the timeline.

@@ -23,9 +23,10 @@ enum NativeShotVersions {
         block.kind == "media" && askID(block.id) != nil && block.raw["display_mode"]?.stringValue != "overlay"
     }
 
-    /// How many more visuals of her own fit: the server takes twenty and does not count the AI versions of her clips.
+    /// How many more visuals of her own fit: the server takes twenty and does not count what Kria made for her, the AI
+    /// versions of her clips and the animations on top (`VisualAsk.cardID`).
     static func room(_ document: EditorDocument) -> Int {
-        max(0, 20 - document.visualBlocks.filter { askID($0.id) == nil }.count)
+        max(0, 20 - document.visualBlocks.filter { askID($0.id) == nil && !$0.id.hasPrefix("graphic-") }.count)
     }
 
     static func hasRoom(_ document: EditorDocument) -> Bool { room(document) > 0 }
