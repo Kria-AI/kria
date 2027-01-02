@@ -345,6 +345,8 @@ class SceneDesignInput(_Model):
     graphic: bool = False
     # Faces in the footage under an overlay: left, top, right, bottom, from 0 to 1 (KRI-1830).
     faces: list[tuple[float, float, float, float]] = Field(default_factory=list, max_length=8)
+    # How bright the footage under a graphic is, rows from the top: [darkest, brightest], 0 to 100.
+    light: list[list[tuple[int, int]]] = Field(default_factory=list, max_length=8)
     repair: RepairAsk | None = None
 
     def passage_text(self) -> str:
@@ -686,6 +688,8 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
         }
         if input.faces:
             payload["faces"] = {"boxes": _on_canvas(input.faces)}
+        if input.light:
+            payload["light"] = input.light
         if input.repair is not None:
             payload["repair"] = input.repair.model_dump()
         return load_prompt(

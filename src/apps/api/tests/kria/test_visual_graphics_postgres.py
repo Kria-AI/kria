@@ -365,6 +365,38 @@ def test_g15_handwriting_and_light_titles_have_their_faces(world, rig):
     assert shown == faces
 
 
+def test_g16_the_designer_is_told_how_bright_her_footage_is(world, rig, monkeypatch):
+    """2 Jan 2027: warm white words nearly disappeared on sand, and no check could see it."""
+    from PIL import Image
+
+    from app.services import visual_stills
+
+    def beach(studio, place, *, at_s):
+        picture = Image.new("RGB", (432, 768), (40, 60, 90))
+        picture.paste((230, 215, 190) if at_s > 1.5 else (20, 20, 20), (0, 576, 432, 768))
+        return picture
+
+    monkeypatch.setattr(visual_stills, "drawn", beach)
+    add(world, rig)
+    [payload] = world.edit.replay.designer_payloads
+    light = payload["light"]
+    assert [len(row) for row in light] == [3] * 4
+    assert all(high < 35 for row in light[:3] for _, high in row)
+    assert all(low < 10 and high > 80 for low, high in light[3])
+
+
+def test_g16_footage_that_does_not_open_still_gets_its_graphic(world, rig, monkeypatch):
+    from app.services import visual_stills
+
+    def broken(*_args, **_kwargs):
+        raise OSError("gone")
+
+    monkeypatch.setattr(visual_stills, "drawn", broken)
+    add(world, rig)
+    [payload] = world.edit.replay.designer_payloads
+    assert not {"light", "faces"} & payload.keys()
+
+
 def test_g6_she_takes_it_out_and_it_stays_out(world, rig):
     before = save(world)
     pin(world)
