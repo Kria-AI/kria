@@ -2554,6 +2554,121 @@ def _pinned_rows() -> list[dict]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "kept"),
+    [("Move the title 12% down from the top edge", True), ("Move the title to the top", False)],
+)
+async def test_kri1994_a_typed_height_reaches_the_editor_as_typed(
+    monkeypatch: pytest.MonkeyPatch, message: str, kept: bool
+) -> None:
+    """KRI-1994: the chat model sends y 0.12 for both asks. The creator's own number keeps the
+    spot and is said; "the top" starts below what the apps cover."""
+    user_id, thread_id, session_id = _seed_runtime_project()
+    job_id = uuid.uuid4()
+    rows = _pinned_rows()
+    target = rows[0]["id"]
+    with sync_session() as db:
+        session = db.get(CreatorAgentSession, session_id, with_for_update=True)
+        item = db.get(PlanItem, session.plan_item_id, with_for_update=True)
+        db.add(
+            Job(
+                id=job_id,
+                user_id=user_id,
+                status="variants_ready",
+                mode="generative",
+                raw_storage_path="",
+                selected_platforms=["tiktok"],
+                content_plan_item_id=item.id,
+                content_plan_ownership_epoch=0,
+                all_candidates={"clip_paths": ["users/test/clip.mp4"]},
+                assembly_plan={
+                    "variants": [
+                        {
+                            "variant_id": "original_text",
+                            "resolved_archetype": "montage",
+                            "render_status": "ready",
+                            "render_generation_id": "generation-1",
+                            "render_finished_at": "2026-10-08T08:00:00Z",
+                            "video_path": "generative-jobs/test/output.mp4",
+                            "base_video_path": "generative-jobs/test/base.mp4",
+                            "text_elements": rows,
+                        }
+                    ]
+                },
+            )
+        )
+        db.flush()
+        item.current_job_id = job_id
+        session.target_job_id = job_id
+        session.target_variant_id = "original_text"
+        session.target_generation_id = "generation-1"
+        session.manifest_hash = "a" * 64
+        db.commit()
+
+    op = {
+        "op": "patch_text",
+        "selector": {"ids": [target]},
+        "target_ids": [target],
+        "expected_count": 1,
+        "patch": {"position": "custom", "y_frac": 0.12},
+    }
+
+    async def _planned(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        return PlannedKriaTurn(
+            plan=adapt_editor_action(reply="Updated your edit.", request_render=False, ops=[op]),
+            manifest_hash="a" * 64,
+            context_hash="b" * 64,
+            brief_updates=(BriefUpdate(kind="style", scope="global", description=message),),
+            brief_route="editor_ops",
+            brief_clip_ids=("clip-1",),
+        )
+
+    monkeypatch.setattr(settings, "main_creator_agent_enabled", True)
+    monkeypatch.setattr(settings, "kria_creative_brief_enabled", True)
+    monkeypatch.setattr(settings, "kria_brief_binding_enabled", True)
+    monkeypatch.setattr("app.tasks.kria_runtime._plan_with_live_agent", _planned)
+    try:
+        async with AsyncSessionLocal() as db:
+            revision = (
+                await db.execute(
+                    select(CreationThread.revision).where(CreationThread.id == thread_id)
+                )
+            ).scalar_one()
+            accepted, _ = await submit_turn(
+                db,
+                thread_id=thread_id,
+                creator_id=user_id,
+                body=SubmitTurnBody(
+                    message=message,
+                    client_event_id=f"kri1994-{uuid.uuid4().hex}",
+                    expected_thread_revision=revision,
+                ),
+            )
+        result = await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
+        assert result["status"] == "completed"
+        with sync_session() as db:
+            head = db.execute(
+                select(CreatorEditDraft).where(
+                    CreatorEditDraft.variant_key == "original_text",
+                    CreatorEditDraft.is_head.is_(True),
+                    CreatorEditDraft.item_id
+                    == db.get(CreatorAgentSession, session_id).plan_item_id,
+                )
+            ).scalar_one()
+            texts = {r["id"]: r for r in head.snapshot_json["editor_payload"]["text_elements"]}
+            reply = db.execute(
+                select(CreationThreadEvent.content).where(
+                    CreationThreadEvent.thread_id == thread_id,
+                    CreationThreadEvent.event_type == "draft_applied",
+                )
+            ).scalar_one()
+        assert (texts[target]["y_frac"] == 0.12) is kept
+        assert ("show the account name over" in reply) is kept
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_kri529_lisbon_editor_turns_scope_receipts_and_keep_each_texts_height(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

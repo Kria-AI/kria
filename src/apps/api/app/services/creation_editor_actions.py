@@ -806,7 +806,7 @@ async def execute_copilot_edit(
     prep = None
     plan_before_background_pin = job.assembly_plan
     try:
-        compiled = compile_editor_ops(job, variant, response.ops)
+        compiled = compile_editor_ops(job, variant, response.ops, creator_words=body.message)
         payload = EditorCommitRequest.model_validate(compiled.payload)
         assets = (
             (

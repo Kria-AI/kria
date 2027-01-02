@@ -270,7 +270,9 @@ async def dry_run_on_target(
     if not response.ops:
         return result
     try:
-        compiled = compile_editor_ops(job, copy.deepcopy(variant), list(response.ops))
+        compiled = compile_editor_ops(
+            job, copy.deepcopy(variant), list(response.ops), creator_words=ask
+        )
     except KriaEditorOpError as exc:
         result.error = str(exc)
         return result

@@ -1138,6 +1138,24 @@ def apply_patch(row: dict[str, Any], patch: dict[str, Any]) -> None:
         row.pop("y_frac", None)
 
 
+# "12%", "%12", "yüzde 12", "12 percent", "12 Prozent".
+_PERCENT = re.compile(
+    r"(?:%|\byüzde)\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:%|percent\b|per cent\b|prozent\b)",
+    re.IGNORECASE,
+)
+
+
+def _typed_height(words: str, y: float) -> bool:
+    """Whether the creator typed this very height, from the top or from the bottom edge. The chat
+    model sends the same number for "the top" and for "12% down"; only its source tells them
+    apart. This checks a number the model already chose, it never reads an ask out of the words."""
+    shares = (float((a or b).replace(",", ".")) / 100 for a, b in _PERCENT.findall(words))
+    return any(
+        math.isclose(share, y, abs_tol=1e-6) or math.isclose(1 - share, y, abs_tol=1e-6)
+        for share in shares
+    )
+
+
 def note_asked_place(state: _DraftState, row: dict[str, Any], patch: Mapping[str, Any]) -> None:
     """Remember that this turn names a place for ``row`` (KRI-1994). Call before the patch lands:
     a named spot drops the row's own x, which the placement gives back."""
@@ -1148,7 +1166,9 @@ def note_asked_place(state: _DraftState, row: dict[str, Any], patch: Mapping[str
         taught = (
             name
             for name in ("top", "bottom")
-            if y is not None and math.isclose(y, _NAMED_Y[name], abs_tol=1e-6)
+            if y is not None
+            and math.isclose(y, _NAMED_Y[name], abs_tol=1e-6)
+            and not _typed_height(state.creator_words, y)
         )
         spot = next(taught, None)
         if spot is None and not {"position", "x_frac", "y_frac"} & set(patch):

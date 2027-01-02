@@ -30,6 +30,11 @@ hand. The chat and the named positions kept 12% as "the top".
 
 Landscape videos and captions are left out. No prompt changed.
 
+The chat model sends y 0.12 both for "the top" and for "12% down", and 0.85 both for "the bottom"
+and for "85% down". The creator's own message tells them apart: when it holds that percentage
+(EN, DE or TR spelling, from the top or from the bottom edge), the height is kept as typed and the
+reply says what covers it. Otherwise it means the named spot.
+
 "The top" is saved as an exact height, so three readers learned it: the receipt that says whether
 a text is where it was asked, the repair that takes back a move outside the flagged sections, and
 the finished-video review.
@@ -47,8 +52,8 @@ The production title row, through `keep_text_clear_of_apps`. Boxes are the measu
 
 ## Still open
 
-- An ask for exactly 12% or 85% cannot be told from "the top" or "the bottom": the chat model
-  sends the same number for both.
+- A message that holds 12% for another reason ("12% smaller, and put it at the top") reads as an
+  exact height: the text goes to 12% and the reply says what covers it.
 - Instagram's profile "Posts" view and a Reel shared to a story were not measured. They crop the
   video or add their own rows, so 15% is not proven for them.
 - Corner texts (`PIN_TOP_Y`), list labels and score/topic labels still start at 12%.

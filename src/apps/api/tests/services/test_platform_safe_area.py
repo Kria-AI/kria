@@ -24,6 +24,7 @@ What can go wrong, written before the fix. Each is a test below:
 15. A notice survives the repair that took the move back.
 16. The lines of a stacked title all land on one height.
 17. Lining texts up on the left gets a comment about a height nobody asked to change.
+18. An exact "12% down" is read as "the top" and moved without a word.
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ def _edit(ops_patch: dict, **row) -> tuple[dict, list[str]]:
     return compiled.payload.text_elements[0], compiled.notices
 
 
-def _compile(ops: list[dict], orientation: str | None = None, **row):
+def _compile(ops: list[dict], orientation: str | None = None, words: str = "", **row):
     variant = _variant()
     if orientation:
         variant["output_orientation"] = orientation
@@ -73,7 +74,7 @@ def _compile(ops: list[dict], orientation: str | None = None, **row):
             **row,
         }
     )
-    return compile_editor_ops(_job(variant), variant, ops)
+    return compile_editor_ops(_job(variant), variant, ops, creator_words=words)
 
 
 def _as_dict(row) -> dict:
@@ -283,6 +284,7 @@ def test_the_lines_of_a_stacked_title_keep_their_distance() -> None:
         notices=[],
         notice_texts={},
         asked_places={row["id"]: ("top", 0.06) for row in rows},
+        creator_words="",
         variant={},
         job=None,
     )
@@ -308,3 +310,33 @@ def test_a_side_move_after_a_height_keeps_the_word_about_the_height() -> None:
         ]
     )
     assert len(compiled.notices) == 1
+
+
+@pytest.mark.parametrize(
+    ("y", "words"),
+    [
+        (0.12, "Put the title's center 12% down from the top edge"),
+        (0.12, "Başlığı üstten %12 aşağıya koy"),
+        (0.12, "Başlık üstten yüzde 12 aşağıda olsun"),
+        (0.12, "Titel auf 12 Prozent Höhe"),
+        (0.85, "Center the title 85 % down"),
+        (0.85, "Its center 15% up from the bottom"),
+    ],
+)
+def test_a_typed_height_is_kept_and_said(y: float, words: str) -> None:
+    patch = {"position": "custom", "y_frac": y}
+    op = {"op": "patch_text_style", "bar_index": 0, "patch": patch}
+    compiled = _compile([op], words=words, size_px=90.0)
+    assert _as_dict(compiled.payload.text_elements[0])["y_frac"] == y
+    assert len(compiled.notices) == 1
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["", "Put the title at the top", "Title at the top, 12 px smaller", "Üste koy, %20 büyüt"],
+)
+def test_the_top_without_that_number_still_clears_the_apps(words: str) -> None:
+    patch = {"position": "custom", "y_frac": 0.12}
+    compiled = _compile([{"op": "patch_text_style", "bar_index": 0, "patch": patch}], words=words)
+    assert _box(compiled.payload.text_elements[0])[1] == pytest.approx(area.SAFE_TOP, abs=0.003)
+    assert compiled.notices == []

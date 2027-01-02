@@ -4001,6 +4001,8 @@ class _DraftState:
     # KRI-1994: text id -> (the spot an op of this turn named, the text's x before it), and the
     # texts each safe-area notice is about (a repair that takes the move back drops the notice).
     asked_places: dict[str, tuple[str, float | None]] = field(default_factory=dict)
+    # The creator's message of this turn: a taught height whose number it holds is an exact ask.
+    creator_words: str = ""
     notice_texts: dict[str, list[str]] = field(default_factory=dict)
     # KRI-1844: the caption spot this turn's brief typed (a move away from it is refused), and
     # the way a `position_y_delta` step moved the captions (-1 up, 1 down) for the reply.
@@ -5002,6 +5004,7 @@ def compile_editor_ops(
     pool_assets: Mapping[str, PoolAsset] | None = None,
     caption_spot_named: bool = False,
     caption_spot: str | None = None,
+    creator_words: str = "",
 ) -> CompiledEditorDraft:
     """Compile one all-or-nothing portable operation bundle.
 
@@ -5016,7 +5019,14 @@ def compile_editor_ops(
     if any(op.get("op") == "caption_clips" for op in ops) and len(ops) != 1:
         raise KriaEditorOpError("Choose the clip captions separately from other changes.")
     if is_undo_bundle(ops):
-        return compile_undo(job, variant, ops, preserve_text=preserve_text, pool_assets=pool_assets)
+        return compile_undo(
+            job,
+            variant,
+            ops,
+            preserve_text=preserve_text,
+            pool_assets=pool_assets,
+            creator_words=creator_words,
+        )
     preserve_text = preserve_text or any(op.get("preserve_text") is True for op in ops)
     if preserve_text:
         from app.agents.editor_ops_v2 import lane_specs
@@ -5111,6 +5121,7 @@ def compile_editor_ops(
     state.montage_captions = montage_captions or {}
     state.caption_spot_named = caption_spot_named
     state.caption_spot = caption_spot
+    state.creator_words = creator_words
     state.split_screen_sections = _variant_split_sections(variant)
     state.initial_split_screen_sections = copy.deepcopy(state.split_screen_sections)
     if state.split_screen_sections:

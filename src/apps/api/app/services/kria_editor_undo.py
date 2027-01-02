@@ -530,6 +530,7 @@ def compile_undo(
     *,
     preserve_text: bool = False,
     pool_assets: Any = None,  # noqa: ANN401
+    creator_words: str = "",
 ) -> CompiledEditorDraft:
     """The draft that puts back the last chat turn's lanes over the editor's current state, then
     applies the ops after the undo, if any (KRI-1848)."""
@@ -568,7 +569,12 @@ def compile_undo(
         {k: v for k, v in variant.items() if k != POINT_KEY}, effect_groups.whole_edit(draft), job
     )
     then = compile_editor_ops(
-        job, undone_variant, rest, preserve_text=preserve_text, pool_assets=pool_assets
+        job,
+        undone_variant,
+        rest,
+        preserve_text=preserve_text,
+        pool_assets=pool_assets,
+        creator_words=creator_words,
     )
     if not isinstance(then.payload, EditorCommitRequest):
         raise ChatUndoUnavailable(
