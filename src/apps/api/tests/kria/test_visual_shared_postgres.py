@@ -207,9 +207,9 @@ def test_j1_a_cut_that_moved_is_found(world, chat, monkeypatch, moved):
     run(world)
     assert finish(world, look_id)["placed"] == 3
     first, second, _ = visuals(world)
-    last = greys(world_file(first))[29]
-    assert last == pytest.approx(turned(1.0), abs=4), "no picture of the next shot"
-    assert greys(world_file(second))[0] == pytest.approx(turned(5.0), abs=4)
+    # Between two shots the picture jumps by about 70; the encodes blur a slow one by up to 5.
+    assert greys(world_file(first))[29] == pytest.approx(turned(1.0), abs=10)
+    assert greys(world_file(second))[0] == pytest.approx(turned(5.0), abs=10)
 
 
 def test_j2_a_message_that_comes_twice_and_more_taps_buy_once(world, chat):
