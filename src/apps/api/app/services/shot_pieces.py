@@ -25,15 +25,30 @@ FPS = MOTION_FPS
 LONGEST_S = 15
 SHORTEST_S = 2
 FADE_FRAMES = 12  # two neighbours share these, and the one turns into the other
+SENT_FPS = 24  # of the footage a change is made from (`clip_inputs`)
+NOTICE_FRAMES = 5 * SENT_FPS  # `generated_media_consent.SHORT_NOTICE_S`
+
+
+def sent_frames(frames: int) -> int:
+    """How many frames the model gets for ``frames`` of the video. It is paid for exactly these. It
+    makes 4n + 1 of them: of any other number it leaves out the last ones (2 Jan 2027)."""
+    least = max(SHORTEST_S * SENT_FPS + 1, math.ceil(frames * SENT_FPS / FPS - 1e-6))
+    whole = least + (1 - least) % 4
+    # The notice with "up to five seconds" holds to the frame: then the last ones are left out.
+    return NOTICE_FRAMES if least <= NOTICE_FRAMES < whole else whole
+
+
+def exact_s(frames: int) -> float:
+    return sent_frames(frames) / SENT_FPS
 
 
 @dataclass(frozen=True)
 class Piece:
-    """``frames`` of the shot from ``start`` on, and the whole seconds that are bought for them."""
+    """``frames`` of the shot from ``start`` on, and the seconds that are bought for them."""
 
     start: int
     frames: int
-    seconds: int
+    seconds: float
 
     @property
     def start_s(self) -> float:
@@ -43,7 +58,7 @@ class Piece:
     def covers_s(self) -> float:
         return self.frames / FPS
 
-    def as_json(self) -> list[int]:
+    def as_json(self) -> list[float]:
         return [self.start, self.frames, self.seconds]
 
 
@@ -53,12 +68,16 @@ def pieces(
     *,
     longest_s: int = LONGEST_S,
     shortest_s: int = SHORTEST_S,
+    exact: bool = False,
 ) -> list[Piece]:
     """The parts of a shot, in order. Neighbours overlap by ``FADE_FRAMES``. ``cuts``: seconds into
     the shot where a seam is welcome, such as a pause between two words; the last one a part can
-    reach is used, and without one the parts are about as long as each other."""
+    reach is used, and without one the parts are about as long as each other. ``exact``: they are
+    bought by the frame, not by the second."""
     total = math.floor(length_s * FPS + 1e-6)
     most, least = longest_s * FPS, shortest_s * FPS + FADE_FRAMES
+    while exact and sent_frames(most) > longest_s * SENT_FPS:  # the frames that it adds fit too
+        most -= 1
     welcome = sorted(round(cut * FPS) for cut in cuts)
     found, start = [], 0
     while total - start > most:
@@ -68,12 +87,15 @@ def pieces(
         if seam is None:
             count = math.ceil((left - FADE_FRAMES) / (most - FADE_FRAMES))
             share = (left - FADE_FRAMES) / count + FADE_FRAMES
-            frames = min(most, math.ceil(share / FPS) * FPS)  # only whole seconds are sold
+            unit = 1 if exact else FPS
+            frames = min(most, math.ceil(share / unit) * unit)
         else:
             frames = seam - start + FADE_FRAMES
         found.append((start, frames))
         start += frames - FADE_FRAMES
     found.append((start, total - start))
+    if exact:
+        return [Piece(at, n, exact_s(n)) for at, n in found]
     return [Piece(at, n, max(shortest_s, math.ceil(n / FPS - 1e-6))) for at, n in found]
 
 

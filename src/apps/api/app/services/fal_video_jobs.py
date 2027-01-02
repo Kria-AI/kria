@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import tempfile
 import threading
 import time
@@ -28,7 +29,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_UP, Decimal
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -119,7 +120,6 @@ _ASPECT_RATIOS = {  # any other model: 9:16 only
 }
 # The lengths the tested two-frame prompts use. Text-to-video is limited by its price alone.
 _TWO_FRAME_SECONDS = (2, 3)
-_EDIT_SECONDS = range(shot_pieces.SHORTEST_S, shot_pieces.LONGEST_S + 1)
 FRAME_ASPECT_TOLERANCE = 0.08
 # Every request states all of these, so no price depends on a default fal may change.
 PAYLOAD_FIELDS = frozenset({"prompt", "duration", "resolution", "aspect_ratio", "audio"})
@@ -253,7 +253,7 @@ def quote_video_job(
     if (
         rate is None
         or set(payload) != PAYLOAD_FIELDS
-        or type(seconds) is not int
+        or type(seconds) not in ((int, float) if source is not None else (int,))
         or seconds <= 0
         or payload["audio"] is not False
         or payload["aspect_ratio"] not in _ASPECT_RATIOS.get(model, ("9:16",))
@@ -262,7 +262,7 @@ def quote_video_job(
         or (frames is not None) != (model == HAPPY_WAN_I2V)
         or (frames is not None and seconds not in _TWO_FRAME_SECONDS)
         or (source is not None) != (model == HAPPY_WAN_EDIT)
-        or (source is not None and (seconds not in _EDIT_SECONDS or seconds != source.seconds))
+        or (source is not None and (not _sellable(seconds) or seconds != source.seconds))
         or (reference is not None and source is None)
     ):
         raise VideoJobRefused("unpriced", "This is not a request we have a price for")
@@ -281,11 +281,25 @@ def quote_video_job(
     if reference is not None:
         asked["reference"] = reference.identity()
     price_version = CURRENT_PRICE_VERSION[model]
-    estimate = rate * seconds
+    estimate = usd(rate, seconds)
     if estimate > Decimal(str(settings.ai_fal_max_request_usd)):
         raise VideoJobRefused("over_request_ceiling", "This request costs more than one job may")
     approved = {**asked, "price_version": price_version, "estimate_usd": str(estimate)}
     return VideoQuote(price_version, estimate, _digest(approved), _digest(asked))
+
+
+def _sellable(seconds: float) -> bool:
+    """A change of footage is sold by the frame, from two seconds on."""
+    frames = seconds * shot_pieces.SENT_FPS
+    whole = abs(frames - round(frames)) < 1e-6
+    return whole and shot_pieces.SHORTEST_S <= seconds <= shot_pieces.LONGEST_S
+
+
+def usd(rate: Decimal, seconds: float) -> Decimal:
+    """Whole seconds as they always were, and part of one rounded up to a hundredth of a cent."""
+    if seconds == int(seconds):
+        return rate * int(seconds)
+    return (rate * Decimal(str(seconds))).quantize(Decimal("0.0001"), ROUND_UP)
 
 
 def _digest(value: dict[str, Any]) -> str:
@@ -979,7 +993,7 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
     # KRI-1827: an effect on a cut needs a copy of an exact length (`cut_effects.boundary_frames`).
     frames = (operation.request_metadata.get("effect_group") or {}).get("frames")
     if operation.model == HAPPY_WAN_EDIT:  # it answers up to 3 frames short of what it was sent
-        frames = operation.request_metadata["payload"]["duration"] * SCENE_FPS
+        frames = math.ceil(operation.request_metadata["payload"]["duration"] * SCENE_FPS - 1e-6)
     canvas = _CANVASES[operation.request_metadata["payload"]["aspect_ratio"]]
     make_phone_copy(original, copy, canvas, **({"frames": frames} if frames else {}))
     video = inspect_full_screen_video(copy, canvas)

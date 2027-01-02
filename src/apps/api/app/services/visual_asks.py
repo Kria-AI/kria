@@ -17,7 +17,7 @@ import threading
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_UP, Decimal
 from pathlib import Path
 from typing import Any, Literal
 
@@ -61,6 +61,7 @@ from app.services.fal_video_jobs import (
     VideoJobRefused,
     quote_video_job,
     submit_video_job,
+    usd,
 )
 from app.services.frame_inputs import FrameInput, FrameRefused, load_frame
 from app.services.generated_media_consent import longest_footage_s, require_footage_consent
@@ -367,15 +368,24 @@ def _pieces(place: Seat, kind: Kind) -> list[shot_pieces.Piece]:
     quiet = place.pauses if isinstance(place, FootageSeat) else ()
     half_s = shot_pieces.FADE_FRAMES / shot_pieces.FPS / 2  # the middle of the fade is in the pause
     cuts = [at_s - half_s for at_s in quiet]
-    return shot_pieces.pieces(covers(place), cuts, longest_s=longest_s, shortest_s=shortest_s)
+    return shot_pieces.pieces(
+        covers(place),
+        cuts,
+        longest_s=longest_s,
+        shortest_s=shortest_s,
+        exact=kind == "change_clip",
+    )
 
 
 def _seconds(place: Seat, kind: Kind) -> int:
-    return sum(piece.seconds for piece in _pieces(place, kind))
+    """For the card, which shows whole ones."""
+    return round(sum(piece.seconds for piece in _pieces(place, kind)))
 
 
 def _price(place: Seat, kind: Kind) -> Decimal:
-    return USD_PER_SECOND[_MODEL[kind]]["720p"] * _seconds(place, kind)
+    rate = USD_PER_SECOND[_MODEL[kind]]["720p"]
+    whole = sum((usd(rate, piece.seconds) for piece in _pieces(place, kind)), Decimal(0))
+    return whole.quantize(Decimal("0.01"), ROUND_UP)
 
 
 def _opened(db: Session, edit: Editable) -> Any:

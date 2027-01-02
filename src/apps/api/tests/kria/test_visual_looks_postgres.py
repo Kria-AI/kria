@@ -155,7 +155,7 @@ def test_a_look_from_her_words_to_every_shot_and_back(world, chat):
     assert "every shot" in world.said and "until you tap" in world.said
     look = ok(call(world, look_id))
     assert (look["state"], look["shots"], look["of"]) == ("offered", 3, 3)
-    assert (look["title"], look["estimate_usd"], len(look["asks"])) == ("Oil on canvas", "1.20", 3)
+    assert (look["title"], look["estimate_usd"], len(look["asks"])) == ("Oil on canvas", "1.23", 3)
     assert world.fake.submits == [] and world.orders == []
     drawn_all(world, look)
     assert ok(tap(world, look_id))["state"] == "making"
@@ -275,12 +275,12 @@ def test_l3_a_photo_that_is_gone_is_not_sent(world, chat):
 def test_l4_two_taps_and_a_message_that_comes_twice_buy_once(world, chat):
     look_id = wanted(world, chat)
     drawn_all(world, ok(call(world, look_id)))
-    ok(tap(world, look_id, "1.20")), ok(tap(world, look_id, "1.20"))
+    ok(tap(world, look_id, "1.23")), ok(tap(world, look_id, "1.23"))
     assert len(world.shots) == 1 and len(world.shots[0][3]) == 3
     world.shots *= 2
     run(world)
     finish(world, look_id)
-    ok(tap(world, look_id, "1.20"))
+    ok(tap(world, look_id, "1.23"))
     run(world)
     assert len(world.fake.submits) == len(world.operations()) == 3
 
@@ -329,7 +329,7 @@ def test_l6_another_tap_makes_only_the_missing_ones(world, chat, monkeypatch):
         assert run(world) == ["refused"] * 2
     done = finish(world, look_id)
     assert (done["state"], done["placed"], done["missing"]) == ("placed", 1, 2)
-    assert done["estimate_usd"] == "0.80"
+    assert done["estimate_usd"] == "0.82"
     ok(tap(world, look_id))
     assert run(world) == ["made"] * 2
     assert finish(world, look_id)["placed"] == 3
@@ -433,7 +433,7 @@ def test_l9_a_newer_change_of_one_shot_stays(world, chat):
 
 def test_l10_never_more_than_the_card_says(world, chat):
     look_id = wanted(world, chat)
-    assert refused(tap(world, look_id, "1.19")) == "ask_changed"
+    assert refused(tap(world, look_id, "1.22")) == "ask_changed"
     assert world.shots == [] and world.fake.submits == [] and world.ledger() == []
 
 
@@ -495,7 +495,7 @@ def test_l16_a_short_photo_takes_the_picture_she_saw_and_costs_no_clip(world, ch
     ok(tap(world, look_id))
     assert run(world) == ["made"] * 3
     assert len(world.fake.submits) == 2
-    ok(tap(world, look_id, "1.20"))
+    ok(tap(world, look_id, "1.23"))
     run(world)
     assert len(world.fake.submits) == 2 and len(world.operations()) == 3, "once, however she taps"
     assert finish(world, look_id)["state"] == "placed"

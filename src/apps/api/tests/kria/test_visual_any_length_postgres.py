@@ -157,7 +157,7 @@ def test_n1_a_long_shot_is_changed_from_its_first_second_to_its_last(
     asyncio.run(chain.run_enqueued(chat.rig))
     ask_id = chain.events(world, "visual_offer")[-1].payload["ask_id"]
     shown = ok(call(world, ask_id))
-    assert (shown["covers_s"], shown["seconds"], shown["estimate_usd"]) == (20.0, 21, "4.20")
+    assert (shown["covers_s"], shown["seconds"], shown["estimate_usd"]) == (20.0, 20, "4.09")
     assert ok(tap(world, ask_id))["state"] == "making"
     assert world.fake.submits == []  # cutting twenty seconds is not work for her tap
     done = work(world)
@@ -345,7 +345,7 @@ def test_a_clip_kria_made_can_be_changed_too(world, chat):
 
     assert scene_clips.scene_sources(variant)  # its AI version is one of the edit's own sources
     [again] = asked(world, chat, {**SNOW, "request": "Now rain", "prompt": "Rain."})
-    assert ok(call(world, again))["estimate_usd"] == "0.80"
+    assert ok(call(world, again))["estimate_usd"] == "0.81"
 
 
 @pytest.fixture

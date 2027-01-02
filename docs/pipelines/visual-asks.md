@@ -223,6 +223,8 @@ dissolves the finished parts into one clip, which is a free row of its own and t
 | N7 | A bad part is joined before it was made again | Joining waits until no part is made or due to be made again | `test_n7_*` |
 | N8 | Parts stay in storage after they are joined, or are used again after she deleted the clip | They are deleted and marked `joined_into` | `test_n1_*` |
 | N9 | She is stopped at a twentieth picture | No count (Emir, 2 January 2027: "keep fal limit only"). One saved edit holds 200 visuals of every kind, which keeps it small enough to load | `test_n9_*`, `testN9*` |
+| N10 | She waits and we pay for seconds the video never shows | A change of footage is sent and paid by the frame: what is shown at 24 a second, filled up to 4n + 1, which the model answers in full (2 January 2027: 61 and 177 frames came back whole, 72 came back as 69). At least 49 frames, because the model refuses less than 2 s. Orders from before, in whole seconds, are finished as they were | `test_n10_*`, `test_n1_*` |
+| N11 | The frames that are filled up break the notice with "up to five seconds" | A piece of just under five seconds is sent as 120 frames, never 121, and its last three stand still | `test_n11_*`, `test_6_*` |
 | T1 | A clip that plays faster or slower is out of step with its AI version | The footage is sent as the video plays it. Another speed is another shot (`ask_clip_gone`) | `test_t1_*` |
 | T2 | A frozen clip shows footage after its freeze | The last picture stands still in the piece too | `test_t2_*` |
 | T3 | A new clip in a horizontal video has black bars | It is made in 16:9 | `test_t3_*` |

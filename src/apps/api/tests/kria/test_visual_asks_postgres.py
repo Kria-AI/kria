@@ -10,6 +10,7 @@ import asyncio
 import copy
 import subprocess
 import uuid
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -173,7 +174,7 @@ def test_1_a_wish_in_her_words_becomes_a_card_then_a_changed_clip(world, chat):
     ask_id = card["ask_id"]
     shown = ok(call(world, ask_id))
     assert (shown["state"], shown["request"], shown["start_s"]) == ("offered", "Make it snow", 4.0)
-    assert (shown["seconds"], shown["estimate_usd"], shown["covers_s"]) == (4, "0.80", 4.0)
+    assert (shown["seconds"], shown["estimate_usd"], shown["covers_s"]) == (4, "0.81", 4.0)
     assert world.fake.submits == [] and world.operations() == []
 
     assert ok(tap(world, ask_id))["state"] == "making"
@@ -217,7 +218,7 @@ def test_3_two_taps_buy_once(world, chat):
 
 def test_4_she_never_pays_more_than_the_card_says(world, chat):
     [ask_id] = asked(world, chat, SNOW)
-    assert refused(tap(world, ask_id, "0.79")) == "ask_changed"
+    assert refused(tap(world, ask_id, "0.80")) == "ask_changed"
     assert world.fake.submits == [] and world.ledger() == []
 
 
@@ -230,9 +231,9 @@ def test_4_footage_needs_the_notice_that_says_so(world, chat):
     assert world.fake.submits == [] and world.ledger() == []
 
 
-@pytest.mark.parametrize("in_s, trim_s", [(2.0, 0.0), (9.0, 1.0)])
+@pytest.mark.parametrize("in_s, trim_s", [(2.0, 0.0), (9.0, 25 / 24)])
 def test_5_the_change_lines_up_with_the_shot(world, chat, tmp_path, in_s, trim_s):
-    """Ten seconds of footage: a one second clip at its end starts one second into its piece."""
+    """Ten seconds of footage: a one second clip at its end starts 25 frames into its 49."""
     kept = slots(world)
     kept[1] = {**kept[1], "in_s": in_s, "duration_s": 1.0}
     save(world, timeline_slots=kept)
@@ -244,6 +245,21 @@ def test_5_the_change_lines_up_with_the_shot(world, chat, tmp_path, in_s, trim_s
     [clip] = generated(save(world))
     assert clip.source_start == pytest.approx(trim_s, abs=0.04)
     assert clip.source_duration == pytest.approx(1.0, abs=0.04)
+
+
+def test_n10_a_short_shot_is_bought_by_the_frame(world, chat, tmp_path):
+    kept = slots(world)
+    kept[1] = {**kept[1], "duration_s": 2.5}
+    save(world, timeline_slots=kept)
+    made(world, chat)
+    [upload] = [r.content for r in world.fake.requests if r.method == "PUT"]
+    shade(upload, 60, tmp_path)
+    with pytest.raises(Exception):  # noqa: B017 - 61 frames and no more
+        shade(upload, 61, tmp_path)
+    [operation] = world.operations()
+    assert operation.estimate_usd == Decimal("0.5084")  # three seconds were 0.60
+    [clip] = generated(save(world))
+    assert clip.source_duration == pytest.approx(2.5, abs=0.04)
 
 
 def test_6_an_older_notice_sends_and_covers_five_seconds(world, chat):

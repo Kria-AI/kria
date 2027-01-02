@@ -20,7 +20,7 @@ class UnusableClip(ValueError):
     pass
 
 
-def check_provider_clip(path: Path, seconds: int) -> None:
+def check_provider_clip(path: Path, seconds: float) -> None:
     """Refuse a clip our copy cannot be made from. The phone only plays the copy, which has its own
     check, so any format that decodes will do.
 
@@ -49,7 +49,7 @@ def check_provider_clip(path: Path, seconds: int) -> None:
     # The last frame is shown for as long as the others.
     lasts = (float(times[-1]) - float(times[0])) * decoded / (decoded - 1)
     if lasts < seconds - _MAX_SHORT_S:
-        raise UnusableClip(f"the clip lasts {lasts:.2f} s of the {seconds} s asked for")
+        raise UnusableClip(f"the clip lasts {lasts:.2f} s of the {seconds:g} s asked for")
     if stream.get("color_transfer") in _HDR_TRANSFERS:
         raise UnusableClip("the clip is HDR, and our copy does no tone mapping")
 
