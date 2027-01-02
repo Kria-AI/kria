@@ -209,8 +209,9 @@ def test_original_rendered_followups_replay_through_brief_only_schema(
                 "facts": {},
             }
         )
+    # The OpenAI budget is 0 by default, so the first fallback answers.
     client.queue(
-        BriefExtractorAgent.spec.model,
+        BriefExtractorAgent.spec.fallback_models[0],
         {"brief_updates": updates},
     )
     context = (
@@ -245,7 +246,7 @@ def test_original_rendered_followups_replay_through_brief_only_schema(
 def test_malformed_batch_uses_narrow_agent_schema_retry_policy() -> None:
     client = MockModelClient()
     client.queue(
-        BriefExtractorAgent.spec.model,
+        BriefExtractorAgent.spec.fallback_models[0],
         {"brief_updates": [{"kind": "not-a-kind"}]},
         {"brief_updates": []},
     )

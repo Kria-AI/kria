@@ -265,11 +265,17 @@ timing, stale or unsupported targets, and clarifying outcomes remain in the
 recovery path; they do not silently create a replacement video. An explicit
 full replan or structured clip picker is the path that invokes Main Creator.
 
-The narrow extractor uses `gemini-3.6-flash` first, medium reasoning and a
-4,096-token shared reasoning/answer budget. Pro remains a fallback after a
-definitive transient failure. The 60-second per-call timeout, shared turn
-deadline and unknown-outcome fence still apply: an unknown call never triggers
-an overlapping fallback. Main Creator's model and budget are separate.
+The narrow extractor uses `gpt-6-luna` first, medium reasoning and a
+4,096-token shared reasoning/answer budget. Its calls spend the `small_agents`
+capability (`AI_OPENAI_SMALL_AGENTS_BUDGET_USD`, default 0, inside
+`AI_OPENAI_MONTHLY_BUDGET_USD`); at 0 every call goes straight to
+`gemini-3.6-flash`. Flash also answers after an OpenAI outage, a 20-second
+deadline (never more than half of the remaining turn), an unknown outcome, a
+refusal, or an answer still invalid after two repairs. Between the two Gemini
+models nothing changed: Pro follows Flash only after a definitive transient
+failure, with the 60-second per-call timeout, shared turn deadline and
+unknown-outcome fence. Main Creator's model and budget are separate. Rollback
+without a deploy: set the budget to 0.
 
 KRI-674 follow-up evidence, 2026-10-17: two production extractions on Pro stopped
 at 60 seconds before creating an approval or render. Synthetic checks of the

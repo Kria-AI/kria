@@ -143,6 +143,7 @@ def harness(monkeypatch: pytest.MonkeyPatch, ledger):
     async def run(epoch: int, message: str | None = None) -> None:
         if message is not None:
             state["message"] = message
+        # The OpenAI budget is 0 by default, so the first fallback answers.
         client.queue(MainCreatorAgent.spec.model, _ASK)
         await kria_runtime._plan_with_live_agent(
             snapshot,
@@ -285,7 +286,9 @@ async def test_a_continued_run_reuses_the_brief_extractors_answer(
 
     client = MockModelClient()
     monkeypatch.setattr(planner, "default_client", lambda: client)
-    client.queue(BriefExtractorAgent.spec.model, {"brief_updates": [], "request_scope": "edit"})
+    client.queue(
+        BriefExtractorAgent.spec.fallback_models[0], {"brief_updates": [], "request_scope": "edit"}
+    )
     inputs = planner._CreatorInputs(
         agent_input=_main_creator_input("Start with the cooking clip."),
         intent_clips=[],

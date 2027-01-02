@@ -677,6 +677,8 @@ _FEATURE_CAPABILITIES = {
 # Ledger feature names (``AgentSpec.name``) of the chat planners. Their OpenAI/Anthropic calls
 # spend the `planning` capability; on Gemini they keep the environment cap only.
 _PLANNING_FEATURES = frozenset({"nova.creator.main", "nova.edit.copilot", "nova.chat.recap"})
+# Agents that name a thinking level but still spend the `small_agents` capability.
+_SMALL_AGENT_FEATURES = frozenset({"nova.creator.brief_extractor"})
 _CAPABILITIES = frozenset(
     {
         "image",
@@ -728,7 +730,8 @@ def _credit_capability(request: PaidCallRequest) -> str | None:
         and (request.ctx.usage_purpose or "").strip().lower() in _TEST_PURPOSES
     ):
         inferred = "evaluation"
-    if inferred is None and credit_model and request.small_agent:
+    small_agent = request.small_agent or request.feature in _SMALL_AGENT_FEATURES
+    if inferred is None and credit_model and small_agent:
         inferred = "small_agents"
     capability = request.capability or inferred
     if capability is not None and (

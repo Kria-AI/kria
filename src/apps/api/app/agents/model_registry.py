@@ -19,7 +19,7 @@ Provider = Literal["google", "openai", "anthropic"]
 SOL = "gpt-6.1-sol"
 SONNET = "claude-sonnet-5-5"
 OPUS = "claude-opus-5-5"
-# Registered for comparison (2027-01-02); no default uses them yet.
+# Registered 2027-01-02. Luna runs the brief extractor; no default uses the others yet.
 SOL_62 = "gpt-6.2-sol"
 LUNA = "gpt-6-luna"
 SONNET_56 = "claude-sonnet-5-6"
@@ -144,8 +144,9 @@ def _gemini(name: str, price: TokenPrice, *, tools: bool = True) -> ModelSpec:
 _FLASH_2027 = TokenPrice(_r("1.50", "7.50", "0.15"))
 # OpenAI and Anthropic price and model pages, 2027-01-02, versioned apart from the older rows
 # (``ai_cost_control.price_version_for_model``). OpenAI publishes no accepted-effort list for
-# gpt-6.2-sol beyond refusing "none", so it takes gpt-6.1-sol's registered words. Luna also takes
-# "none", which no agent asks for. Cache surcharges are (5 min or 30 min, 1 h or 12 h).
+# gpt-6.2-sol beyond refusing "none"; the four registered here were each accepted by a live call.
+# Luna also takes "none", which no agent asks for. Cache surcharges are (5 min or 30 min, 1 h or
+# 12 h).
 MODELS_2027_01 = frozenset({SOL_62, LUNA, SONNET_56, OPUS_56, HAIKU})
 _SPECS = (
     _text(
