@@ -15247,6 +15247,8 @@ def _prepare_editor_commit(
             "speaker_background": speaker_background_touched,
             "carousel_moment": carousel_moment_touched,
         },
+        # The AI changes of her footage are no section of a Save.
+        **({"cut_effects_changed": True} if cut_effects_changed else {}),
     }
 
 

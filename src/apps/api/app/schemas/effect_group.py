@@ -14,9 +14,11 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 VERSION = 1
-# A server from before the loop keeps a record of a version it does not know and never edits it.
+# A server from before the loop, or from before changes of footage, keeps a record of a version it
+# does not know and never edits it.
 LOOP_VERSION = 2
-MAX_GROUPS = 40
+FOOTAGE_VERSION = 3
+MAX_GROUPS = 200
 MAX_TAKES = 40
 MAX_SECONDS = 86_400
 
@@ -74,6 +76,26 @@ class Loop(_Part):
     duration_s: Annotated[float, Field(gt=0, le=60)]
     bypassed: bool = False
     sound: Literal["as_is", "fade"] = "as_is"
+
+
+class Footage(_Part):
+    """Replaces the picture of her footage ``media_id`` from ``start_s`` to ``end_s``, in that
+    file's own seconds, wherever the video plays them. ``trim_s`` is the second of the take that
+    shows ``start_s``."""
+
+    type: Literal["footage"]
+    media_id: Id
+    start_s: Seconds
+    end_s: Seconds
+    trim_s: Seconds = 0.0
+    canvas: Literal["portrait", "landscape"]
+    bypassed: bool = False
+
+    @model_validator(mode="after")
+    def _has_a_length(self) -> Footage:
+        if self.end_s <= self.start_s:
+            raise ValueError("a change of footage has a length")
+        return self
 
 
 class RowRef(_Part):
@@ -188,9 +210,9 @@ class Take(_Part):
 
 class EffectGroup(_Part):
     id: Id
-    version: Literal[1, 2]
-    kind: Literal["speech_overlay", "illustrated_title", "cut_effect", "loop"]
-    placement: Annotated[Cover | Segment | Cut | Loop, Field(discriminator="type")]
+    version: Literal[1, 2, 3]
+    kind: Literal["speech_overlay", "illustrated_title", "cut_effect", "loop", "footage_change"]
+    placement: Annotated[Cover | Segment | Cut | Loop | Footage, Field(discriminator="type")]
     locale: Locale | None = None
     children: Annotated[list[Child], Field(min_length=1, max_length=24)]
     sources: Annotated[list[Source], Field(max_length=8)] = Field(default_factory=list)
@@ -210,9 +232,13 @@ class EffectGroup(_Part):
             raise ValueError("a loop, and only that, joins the end to the start")
         if isinstance(self.placement, Cut) != (self.kind == "cut_effect"):
             raise ValueError("a cut effect, and only that, sits on a cut")
-        on_cut = isinstance(self.placement, Cut | Loop)
-        if (pictures[0].ref is None) != on_cut:
-            raise ValueError("the picture is a row, or the take itself on a cut")
+        on_footage = isinstance(self.placement, Footage)
+        if on_footage != (self.kind == "footage_change") or on_footage != (
+            self.version == FOOTAGE_VERSION
+        ):
+            raise ValueError("a change of footage, and only that, sits on footage")
+        if (pictures[0].ref is None) != isinstance(self.placement, Cut | Loop | Footage):
+            raise ValueError("the picture is a row, or the take itself on a cut or on footage")
         accepted = {take.id for take in self.takes if take.state == "accepted"}
         if self.active_take_id is not None and self.active_take_id not in accepted:
             raise ValueError("the active take is an accepted one")

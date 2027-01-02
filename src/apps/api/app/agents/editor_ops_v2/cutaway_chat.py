@@ -9,10 +9,12 @@ opened the family ``cutaway`` and wrote ``snapshot["cutaways"]``.
 over a figurative phrase and ends as she reacts. Offered only where the section also lists
 ``jokes``, which opens the family ``cutaway_joke``, so every other prompt stays as it was.
 
-``request_visual {kind, slot_index, request, prompt}`` asks for any picture change over one clip of
-a Montage. Offered only where ``visual_chat.view`` wrote ``snapshot["visual_asks"]``, which opens
-the family ``visual_ask``. Where that section says ``graphics``, which opens the family
-``visual_graphic``, it takes one more kind: ``add_graphic``, with ``at_s`` and ``length_s``.
+``request_visual {kind, slot_index, request, prompt, from_s?, to_s?}`` asks for any picture change
+over one clip. In a Talking or Voiceover edit only ``change_clip``, for a part of the clip if the
+two seconds of the video are given. Offered only where ``visual_chat.view`` wrote
+``snapshot["visual_asks"]``, which opens the family ``visual_ask``. Where that section says
+``graphics`` (a Montage), which opens the family ``visual_graphic``, it takes one more kind:
+``add_graphic``, with ``at_s`` and ``length_s``.
 
 ``request_look {title, request, prompt, photo_id?}`` asks for one look over the whole video. Offered
 only where that section also lists ``looks``, which opens the family ``visual_look``.
@@ -135,7 +137,7 @@ def _coerce_request_visual(name: str, payload: dict, snapshot: dict, state: Any)
         or not 0 <= index < len(slots)
         or slots[index].get("removed")
         or not (
-            kind in VISUAL_KINDS
+            kind in (snapshot["visual_asks"].get("kinds") or VISUAL_KINDS)
             or (kind == GRAPHIC_KIND and snapshot["visual_asks"].get("graphics") is True)
         )
         or request is None
@@ -144,7 +146,15 @@ def _coerce_request_visual(name: str, payload: dict, snapshot: dict, state: Any)
         state.invalid_value()
         return None
     op = {"kind": kind, "slot_index": index, "request": request, "prompt": prompt}
-    return _coerce_graphic(payload, op, state) if kind == GRAPHIC_KIND else op
+    if kind == GRAPHIC_KIND:
+        return _coerce_graphic(payload, op, state)
+    from_s, to_s = _said_at(payload.get("from_s")), _said_at(payload.get("to_s"))
+    if not snapshot["visual_asks"].get("parts") or (from_s is None and to_s is None):
+        return op
+    if any(at is None or at is False for at in (from_s, to_s)) or to_s <= from_s:
+        state.invalid_value()
+        return None
+    return {**op, "from_s": from_s, "to_s": to_s}
 
 
 def _coerce_request_look(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None:
@@ -184,7 +194,9 @@ SPECS: list[OpSpec] = [
     OpSpec(
         name="request_visual",
         required=frozenset({"kind", "slot_index", "request", "prompt"}),
-        fields=frozenset({"kind", "slot_index", "request", "prompt", "at_s", "length_s"}),
+        fields=frozenset(
+            {"kind", "slot_index", "request", "prompt", "from_s", "to_s", "at_s", "length_s"}
+        ),
         family=frozenset({VISUAL_FAMILY}),
         coerce=_coerce_request_visual,
     ),

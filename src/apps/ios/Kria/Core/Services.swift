@@ -1612,11 +1612,12 @@ enum KriaClientProtocolContract {
     /// `effectGroups` (KRI-1817): this editor keeps the generated moments it reads and sends them back with every Save.
     /// `clipEdits`: the chat's card for a picture change she asked for, and the notice that says a piece of her clip is sent.
     /// `visualLooks`: the chat's card for one look over every shot.
+    /// `spokenClipEdits`: a picture change in a Talking or Voiceover video, which this editor draws over the footage it is of.
     /// `visualGraphics`: the editor plays a see-through scene over the clips of a Montage, and the chat draws its card.
     /// `longClipEdits`: the notice says that all of a clip the video shows is sent, however long it is.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
                                      "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces",
-                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups", "punchlineClips", "captionSentenceSize", "clipEdits", "visualLooks", "longClipEdits", "visualGraphics"]
+                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups", "punchlineClips", "captionSentenceSize", "clipEdits", "visualLooks", "longClipEdits", "visualGraphics", "spokenClipEdits"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
