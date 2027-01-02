@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.60.0] - 2027-01-02
+
+### Changed
+- feat: graphics over her footage have their own design rules and faces (KRI-1830) (#3054) <!-- release-pr: 3054 -->
+
 ## [0.93.59.0] - 2027-01-02
 
 ### Changed
