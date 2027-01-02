@@ -39,6 +39,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.pipeline import font_coverage
 from app.pipeline.scene_doc import (
+    CANVAS_H,
+    CANVAS_W,
     DEFAULT_FONT,
     MIN_TEXT_PX,
     ArrowNode,
@@ -52,6 +54,7 @@ from app.pipeline.scene_doc import (
     PictureBackground,
     PictureNode,
     PitchPart,
+    RectNode,
     RoutePart,
     SceneDoc,
     SceneIssue,
@@ -71,6 +74,17 @@ STYLE_FONTS: tuple[str, ...] = (
     "Host Grotesk",
 )
 SCENE_FONTS: tuple[str, ...] = (DEFAULT_FONT, "Noto Sans Arabic Bold", *STYLE_FONTS)
+# Also offered to a graphic over her footage (KRI-1830): she asks for handwriting and light titles.
+GRAPHIC_FONTS: tuple[str, ...] = (
+    "Instrument Serif",
+    "Instrument Serif Italic",
+    "Playfair Display Regular",
+    "Nothing You Could Do",
+    "Zeyada",
+    "Great Vibes",
+)
+# A filled shape over this much of the frame darkens or hides the footage.
+_COVERS_FRAC = 0.5
 # Each picture is a paid image (KRI-1714): two per scene is the cap, not the default.
 MAX_SCENE_PICTURES = 2
 
@@ -119,8 +133,26 @@ def menu_font(look_font: str | None) -> str:
     return look_font if look_font in SCENE_FONTS else DEFAULT_FONT
 
 
-def restrict_fonts(raw: dict[str, Any], look_font: str | None) -> list[SceneIssue]:
+def covered_footage_issues(doc: SceneDoc) -> list[SceneIssue]:
+    """A filled rect over most of the frame: a graphic leaves her footage as it is (KRI-1830)."""
+    return [
+        SceneIssue(
+            "footage_covered",
+            path,
+            "This darkens or hides her footage. Take it out: only the graphic is on top.",
+        )
+        for node, path in _walk(doc.nodes, "nodes")
+        if isinstance(node, RectNode)
+        and node.fill is not None
+        and node.width * node.height >= _COVERS_FRAC * CANVAS_W * CANVAS_H
+    ]
+
+
+def restrict_fonts(
+    raw: dict[str, Any], look_font: str | None, *, graphic: bool = False
+) -> list[SceneIssue]:
     """Repair, in place, a face outside the menu to the edit's face (one clear fix)."""
+    offered = (*SCENE_FONTS, *GRAPHIC_FONTS) if graphic else SCENE_FONTS
     allowed = menu_font(look_font)
     repairs: list[SceneIssue] = []
 
@@ -132,7 +164,7 @@ def restrict_fonts(raw: dict[str, Any], look_font: str | None) -> list[SceneIssu
                 continue
             path = f"{prefix}.{index}"
             font = node.get("font")
-            if font is not None and font not in SCENE_FONTS:
+            if font is not None and font not in offered:
                 repairs.append(
                     SceneIssue("font_not_offered", f"{path}.font", f"{font!r} is not offered")
                 )
@@ -606,11 +638,13 @@ def _walk(nodes: list[Any], prefix: str) -> Iterator[tuple[Any, str]]:
 
 __all__ = [
     "MAX_SCENE_PICTURES",
+    "GRAPHIC_FONTS",
     "SCENE_FONTS",
     "STYLE_FONTS",
     "Citation",
     "PictureAsk",
     "PictureCheck",
+    "covered_footage_issues",
     "emoji_issues",
     "Sources",
     "fit_issues",

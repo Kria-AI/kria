@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.61.0] - 2027-01-02
+
+### Changed
+- feat: AI changes in Talking and Voiceover videos (KRI-1830) (#3041) <!-- release-pr: 3041 -->
+
+## [0.93.60.0] - 2027-01-02
+
+### Changed
+- feat: graphics over her footage have their own design rules and faces (KRI-1830) (#3054) <!-- release-pr: 3054 -->
+
+## [0.93.59.0] - 2027-01-02
+
+### Changed
+- fix: changing a clip with AI keeps the change of the clip it fades into (KRI-1830) (#3052) <!-- release-pr: 3052 -->
+
+## [0.93.58.0] - 2027-01-02
+
+### Changed
+- feat(kria): connect zoom pulses on iPhone edits, switched off (KRI-1997) (#3047) <!-- release-pr: 3047 -->
+
+## [0.93.57.0] - 2027-01-02
+
+### Changed
+- fix(ios): keep usable moments across the year in Year Recap (KRI-1952) (#3038) <!-- release-pr: 3038 -->
+
 ## [0.93.56.0] - 2027-01-02
 
 ### Fixed

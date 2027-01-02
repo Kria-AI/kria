@@ -4,7 +4,8 @@ Emir, 1 January 2027: "our main usage isn't going to be with these random style 
 animations, texts, stickers etc". Talking and Voiceover already play see-through scenes as cards. In a
 Montage a scene could only be a clip of its own. This puts one over her shots, asked for in chat.
 
-State: built (server and iPhone); not tried with the real designer yet.
+State: built (server and iPhone); six drawings by the real designer on 2 January 2027: two good, four weak, which led to
+G14 and G15. The new rules are not tried with the real designer yet.
 
 ## How it works
 
@@ -37,3 +38,5 @@ State: built (server and iPhone); not tried with the real designer yet.
 | G11 | The render fails, or her limit for today is reached | The card says which, and another tap tries again | `test_g11_*` |
 | G12 | The switch is off | The chat model is told nothing new, and its prompt is byte-identical | `test_g12_*` |
 | G13 | The same message reaches two workers at once, and both pay for a design before either asks for a render | One worker claims the design first (`_claim`), under the thread's lock. The other leaves. A claim ends with its design, or after the longest time a worker may run | `test_g13_*` |
+| G14 | The graphic darkens or covers the whole shot, though she asked only for words | It is refused and drawn again, unless her words ask for it | `test_g14_*` |
+| G15 | She asks for handwriting or a light title and gets a heavy face, or letters traced with lines; drawings look like a full-screen scene | Graphics have their own rules (`prompts/scene_graphic.txt`) and faces (`GRAPHIC_FONTS`) | `test_g15_*`; the drawings themselves only with the real designer |

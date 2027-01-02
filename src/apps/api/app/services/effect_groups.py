@@ -16,7 +16,7 @@ import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from app.schemas.effect_group import LOOP_VERSION, MAX_SECONDS, VERSION
+from app.schemas.effect_group import FOOTAGE_VERSION, LOOP_VERSION, MAX_SECONDS, VERSION
 
 KEY = "effect_groups"
 _TAKE_FOLDER = re.compile(r"/pool/([0-9a-f-]{36})/")
@@ -147,12 +147,18 @@ def settled(groups: list[Group], rows: Rows) -> list[Group]:
 
 def known(group: Group) -> bool:
     """A record this server may read and change. A later version is kept as it is."""
-    return group.get("version") in (VERSION, LOOP_VERSION)
+    return group.get("version") in (VERSION, LOOP_VERSION, FOOTAGE_VERSION)
 
 
 def placed(group: Group) -> str | None:
     """How a record this server knows sits in the video. None for a later version."""
     return group["placement"]["type"] if known(group) else None
+
+
+def moments(groups: list[Group]) -> list[Group]:
+    """The generated moments a creator edits part by part. Her own footage changed with AI is an
+    ask, with its own card (docs/pipelines/visual-asks.md, row T13)."""
+    return [group for group in groups if placed(group) not in (None, "footage")]
 
 
 def _settled(group: Group, rows: Rows) -> Group:
@@ -224,8 +230,8 @@ def row_of(lane: list[Any], ref: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _has_a_layer(group: Group, rows: Rows) -> bool:
-    if not known(group):
-        return True
+    if not known(group) or group["placement"]["type"] == "footage":
+        return True  # footage that is cut out can come back, and the change with it
     if group["placement"]["type"] in ("cut", "loop"):
         # One clip can find its neighbour again. Without both, no cut is left to come back to.
         sides = (group["placement"]["left_slot_id"], group["placement"]["right_slot_id"])

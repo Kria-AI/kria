@@ -233,6 +233,9 @@ struct YearRecapView: View {
                             Image(systemName: "trash").frame(width: 44, height: 44)
                         }.accessibilityLabel("Delete recap")
                     }.disabled(scan != nil)
+                    if let coverage = draft.coverage, coverage.count == 12 {
+                        RecapCoverageView(rows:coverage)
+                    }
                 }
             }
         }.padding(24).foregroundStyle(KriaColor.ink)
@@ -472,5 +475,32 @@ private struct RecapReconnect: View {
                 }
             }.buttonStyle(KriaPrimaryButtonStyle()).disabled(working)
         }.padding(24)
+    }
+}
+
+private struct RecapCoverageView: View {
+    let rows: [RecapMonthCounts]
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(alignment:.leading,spacing:12) {
+                Text("Counts reflect the first cut, before your edits. They stay on this iPhone.")
+                ForEach(rows.indices,id: \.self) { index in
+                    let row = rows[index]
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(verbatim:DateFormatter().standaloneMonthSymbols[index]).kriaType(.label)
+                        Text("\(row.found) found · \(row.ranked) ranked · \(row.selected) picked · \(row.used) used")
+                        if row.unavailable > 0 {
+                            Text("\(row.unavailable) unavailable · \(row.recovered) replaced")
+                        }
+                    }
+                }
+                if rows.contains(where: { $0.unavailable > 0 }) {
+                    Text("For missing originals, download them in Photos and create a new recap.")
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        } label: {
+            Text("First cut by month")
+        }.kriaType(.caption).accessibilityIdentifier("recap-month-counts")
     }
 }

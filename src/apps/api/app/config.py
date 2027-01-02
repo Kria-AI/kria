@@ -1579,6 +1579,12 @@ class Settings(BaseSettings):
     # (api + worker): new looks close, edits that already have one keep it.
     phone_clip_looks_enabled: bool = True
     clip_dim_min_client_protocol: int = 58
+    # KRI-1997: zoom pulses and the held zoom-in on a phone edit, from the editor and from chat.
+    # Needs `cameraEffects` in PHONE_RENDER_VERIFIED_FEATURES and a build declaring protocol >=
+    # `PHONE_CAMERA_PULSE_PROTOCOL`. Default FALSE until a real-iPhone preview + export check is
+    # recorded. Apply: fly secret PHONE_CAMERA_PULSES_ENABLED=true (api + worker) + restart.
+    # Rollback: false + restart; a later Save of an edit that has one then drops it.
+    phone_camera_pulses_enabled: bool = False
     # KRI-1350: colour moments on a phone Talking edit -- black-and-white / warm / faded windows
     # of the finished video with white-flash, light-leak or dip-to-black edges, an end fade to
     # black, and an optional library sound locked to an edge. Kill switch for the chat op that

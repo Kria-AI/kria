@@ -4564,6 +4564,7 @@
         "src/apps/api/app/pipeline/scene_design_rules.py",
         "src/apps/api/app/agents/skills/scene-design/",
         "src/apps/api/prompts/scene_designer.txt",
+        "src/apps/api/prompts/scene_graphic.txt",
         "src/apps/api/prompts/scene_teardowns.json",
         "src/apps/api/prompts/scene_references/",
         "src/apps/api/app/pipeline/scene_doc.py",
@@ -5127,7 +5128,7 @@
     {
       "id": "visual-asks-chat",
       "needs_native": false,
-      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/kria/test_visual_any_length_postgres.py tests/kria/test_visual_graphics_postgres.py tests/services/test_shot_pieces.py tests/kria/test_visual_ideas_postgres.py tests/evals/test_visual_ideas_evals.py tests/kria/test_visual_previews_postgres.py tests/kria/test_visual_looks_postgres.py tests/kria/test_visual_checks_postgres.py tests/evals/test_visual_check_evals.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
+      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/kria/test_visual_any_length_postgres.py tests/kria/test_visual_graphics_postgres.py tests/kria/test_spoken_clip_edits_postgres.py tests/services/test_shot_pieces.py tests/kria/test_visual_ideas_postgres.py tests/evals/test_visual_ideas_evals.py tests/kria/test_visual_previews_postgres.py tests/kria/test_visual_looks_postgres.py tests/kria/test_visual_checks_postgres.py tests/evals/test_visual_check_evals.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
       "paths": [
         "src/apps/api/app/agents/visual_ideas.py",
         "src/apps/api/app/agents/visual_check.py",
@@ -5143,6 +5144,11 @@
         "src/apps/api/app/pipeline/face_sampler_worker.py",
         "src/apps/api/app/routes/visual_asks.py",
         "src/apps/api/app/services/visual_asks.py",
+        "src/apps/api/app/services/footage_changes.py",
+        "src/apps/api/app/pipeline/phone_footage_changes.py",
+        "src/apps/api/tests/kria/test_spoken_clip_edits_postgres.py",
+        "src/apps/ios/Kria/Features/NativeFootageChanges.swift",
+        "src/apps/ios/Tests/KriaTests/NativeFootageChangesTests.swift",
         "src/apps/api/app/services/visual_graphics.py",
         "src/apps/api/app/services/clip_inputs.py",
         "src/apps/api/prompts/edit_copilot_ops/visual_ask.txt",
@@ -5435,6 +5441,24 @@
         "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/GoldenHourGrade.swift",
         "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/GoldenHourAnySourceTests.swift",
         "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/GoldenHourCompositionTests.swift"
+      ]
+    },
+    {
+      "id": "phone-camera-pulses",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_phone_camera_pulses.py tests/services/test_phone_rollout.py tests/kria/test_editor_capability_parity.py",
+      "xctests": [
+        "KriaTests/NativeEditorRenderCompilerTests/testZoomPulseAndHeldZoomInReachTheRecipe"
+      ],
+      "paths": [
+        "src/apps/api/app/kria/portable_camera.py",
+        "src/apps/api/tests/kria/test_phone_camera_pulses.py",
+        "tests/fixtures/camera-pulses/parity-v1.json",
+        "docs/reviews/kri-1997-camera-pulses-on-iphone-edits.md",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/CameraPulse.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/CameraPulse.generated.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/CameraPulseTests.swift",
+        "src/apps/ios/Kria/Features/DeviceEffectsView.swift"
       ]
     }
   ]

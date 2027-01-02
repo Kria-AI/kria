@@ -43,7 +43,7 @@ from app.pipeline.phone_cut_effects import (
 from app.pipeline.phone_loops import resolve, with_music_faded
 from app.pipeline.scene_doc import CANVAS_H, CANVAS_W
 from app.schemas.effect_group import MAX_GROUPS, VERSION, EffectGroup
-from app.services import clip_grades, effect_groups, scene_placement
+from app.services import clip_grades, effect_groups, footage_changes, scene_placement
 from app.services.effect_groups import Group
 from app.services.phone_sources import PhoneVisualBinding
 from app.services.scene_host import scene_host
@@ -300,9 +300,15 @@ def states(
 # ── A Save ──────────────────────────────────────────────────────────────────────
 
 
+def _played(groups: Iterable[Group]) -> list[Group]:
+    """The groups whose take is no row of a lane: the compile has to be given its file."""
+    groups = list(groups)
+    return [*cut_groups(groups), *footage_changes.footage_groups(groups)]
+
+
 def _take_rows(owner_id: uuid.UUID, item_id: uuid.UUID, groups: list[Group]) -> Select:
     ids = []
-    for group in cut_groups(groups):
+    for group in _played(groups):
         with contextlib.suppress(TypeError, ValueError):
             ids.append(uuid.UUID((_active_take(group) or {}).get("asset_id")))
     return select(PlanItemAsset).where(
@@ -314,8 +320,9 @@ def _take_rows(owner_id: uuid.UUID, item_id: uuid.UUID, groups: list[Group]) -> 
     )
 
 
-def _binding(row: PlanItemAsset) -> PhoneVisualBinding | None:
+def _binding(row: PlanItemAsset, *, wide: bool = False) -> PhoneVisualBinding | None:
     """A take's file, from the row the take was admitted with: no bytes are read in a Save."""
+    width, height = (CANVAS_H, CANVAS_W) if wide else (CANVAS_W, CANVAS_H)
     try:
         return PhoneVisualBinding(
             media_id=str(row.id),
@@ -325,32 +332,38 @@ def _binding(row: PlanItemAsset) -> PhoneVisualBinding | None:
             byte_count=row.upload_size_bytes or 0,
             kind="video",
             duration_s=row.duration_s,
-            width=CANVAS_W,
-            height=CANVAS_H,
+            width=width,
+            height=height,
         )
     except ValidationError:
         return None
 
 
-def _bindings(rows: Iterable[PlanItemAsset]) -> dict[str, PhoneVisualBinding]:
-    return {str(row.id): binding for row in rows if (binding := _binding(row)) is not None}
+def _bindings(rows: Iterable[PlanItemAsset], groups: list[Group]) -> dict[str, PhoneVisualBinding]:
+    wide = {
+        (_active_take(group) or {}).get("asset_id")
+        for group in footage_changes.footage_groups(groups)
+        if group["placement"]["canvas"] == "landscape"
+    }
+    found = {str(row.id): _binding(row, wide=str(row.id) in wide) for row in rows}
+    return {asset_id: binding for asset_id, binding in found.items() if binding is not None}
 
 
 async def visuals_of(
     db: AsyncSession, owner_id: uuid.UUID, item_id: uuid.UUID, groups: list[Group]
 ) -> dict[str, PhoneVisualBinding]:
-    """The files of the takes that play on a cut, by Visual."""
-    if not cut_groups(groups):
+    """The files of the takes that play on a cut or over footage, by Visual."""
+    if not _played(groups):
         return {}
-    return _bindings(await db.scalars(_take_rows(owner_id, item_id, groups)))
+    return _bindings(await db.scalars(_take_rows(owner_id, item_id, groups)), groups)
 
 
 def visuals_of_sync(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, groups: list[Group]
 ) -> dict[str, PhoneVisualBinding]:
-    if not cut_groups(groups):
+    if not _played(groups):
         return {}
-    return _bindings(db.scalars(_take_rows(owner_id, item_id, groups)))
+    return _bindings(db.scalars(_take_rows(owner_id, item_id, groups)), groups)
 
 
 def stage_save(
@@ -362,8 +375,8 @@ def stage_save(
     supported: bool,
 ) -> bool:
     """Put the groups a Save leaves where its compile finds them. True when that alone changes the
-    video, so a Save of nothing else still renders. Edits without a cut effect or a grade are not
-    touched.
+    video, so a Save of nothing else still renders. Edits without a cut effect, a change of footage
+    or a grade are not touched.
     ``supported``: the app that saves names `effectGroups`."""
     plan = dict(job.assembly_plan or {})
     variants = list(plan.get("variants") or [])
@@ -373,14 +386,14 @@ def stage_save(
     variant = variants[index]
     stored = variant.get(effect_groups.KEY) or []
     recolored = clip_grades.changed(job, variant_id, stored, groups)
-    on_cuts = cut_groups(groups) or cut_groups(stored) or STATE_FIELD in variant
+    on_cuts = _played(groups) or _played(stored) or STATE_FIELD in variant
     if not (on_cuts or recolored or clip_grades.grades(groups)):
         return False
     before = variant.get(STATE_FIELD) or {}
     staged = {k: v for k, v in variant.items() if k not in (effect_groups.KEY, STATE_FIELD)}
     if groups:
         staged[effect_groups.KEY] = groups
-    if cut_groups(groups):
+    if _played(groups):
         staged[STATE_FIELD] = {
             **before,
             "supported": supported,
@@ -391,6 +404,7 @@ def stage_save(
     after = _plays(groups)
     return (
         recolored
+        or footage_changes.plays(groups) != footage_changes.plays(stored)
         or after != _plays(stored)
         or bool(after and supported and before.get("supported") is False)
     )

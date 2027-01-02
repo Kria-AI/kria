@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-02-v166",
+  "prompt_version": "2027-01-02-v167",
   "input": {
     "utterance": "Wie lang ist das Video?",
     "prior_turns": [],

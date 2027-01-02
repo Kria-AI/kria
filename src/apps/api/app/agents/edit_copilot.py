@@ -245,16 +245,26 @@ log = structlog.get_logger()
 # LOOK FOR THE WHOLE VIDEO, prompts/edit_copilot_ops/visual_look.txt, and ASKED LOOKS), printed only
 # where the snapshot offers the `visual_look` family, so every other prompt is byte-identical.
 # v162: a chat edit holds up to 48 operations (was 16): MAX OPS and the font rule's bound.
-# v164 (v163 is taken by another branch): request_visual takes the kind add_graphic {at_s?,
+# v164: request_visual takes the kind add_graphic {at_s?,
 # length_s?}, an animation, words or a sticker over a clip (ANIMATIONS, WORDS AND STICKERS ON TOP,
 # prompts/edit_copilot_ops/visual_graphic.txt), printed only where the snapshot offers the
 # `visual_graphic` family, so every other prompt is byte-identical.
 # v165: on a phone edit whose snapshot opens `golden_hour_only`, patch_slots `look_preset` takes
 # golden_hour (prompts/edit_copilot_ops/clip_look_phone.txt); every other prompt is byte-identical.
-# v166 (KRI-1994): a named place is its position name alone ("top_left"), a spot given in numbers is
+# v166: a Talking or Voiceover edit takes picture changes and looks too (PICTURE CHANGES IN THIS
+# VIDEO, `_SPOKEN_PICTURE_CHANGES`), printed only where the snapshot says ``parts``, so every other
+# prompt is byte-identical.
+# v167 (KRI-1994): a named place is its position name alone ("top_left"), a spot given in numbers is
 # custom with x_frac/y_frac, so the server can keep "top left" clear of the apps and leave "8% from
 # the left and 12% down" where it is.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-02-v166"
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-02-v167"
+_SPOKEN_PICTURE_CHANGES = """
+PICTURE CHANGES IN THIS VIDEO (someone speaks in it; this wins over what is said for a Montage):
+- request_visual has kind "change_clip" only. Something she did not film uses another operation.
+- When she means a part of a clip ("while I talk about the trip", "from 0:10 to 0:15"), add both
+  "from_s" and "to_s", the seconds of the video it plays. Leave both out for the whole clip.
+- In every prompt for a clip where someone speaks, also keep the mouth, its movements and the
+  timing of every word exactly as they are."""
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -2567,6 +2577,8 @@ def _format_snapshot(snapshot: dict) -> str:
 
     if isinstance(snapshot.get("visual_asks"), dict):
         # Only where picture changes are open (`app.kria.visual_chat.view`).
+        if snapshot["visual_asks"].get("parts"):
+            lines.append(_SPOKEN_PICTURE_CHANGES)
         lines.append("\nASKED PICTURE CHANGES (what she asked for before, oldest first):")
         asked = [row for row in snapshot["visual_asks"].get("asked") or [] if isinstance(row, dict)]
         index_of = {

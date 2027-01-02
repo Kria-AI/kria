@@ -17,6 +17,27 @@ final class CameraPulseTests: XCTestCase {
         XCTAssertThrowsError(try CameraPulse(id: "bad", start: 1, end: 0, intensity: 0.04).validate())
     }
 
+    /// The cloud's own amounts (`camera_effects.camera_effect_amount`), checked there by test_phone_camera_pulses.py.
+    func testBothShapesFollowTheSharedCurveAndRoundTrip() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<8 { root.deleteLastPathComponent() }
+        let data = try Data(contentsOf: root.appendingPathComponent("tests/fixtures/camera-pulses/parity-v1.json"))
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let cases = try XCTUnwrap(fixture["cases"] as? [[String: Any]])
+        XCTAssertEqual(cases.count, 3)
+        for entry in cases {
+            let wire = try XCTUnwrap(entry["pulse"] as? [String: Any])
+            let pulse = try JSONDecoder().decode(CameraPulse.self, from: JSONSerialization.data(withJSONObject: wire))
+            let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(pulse)) as? NSDictionary
+            XCTAssertEqual(again, wire as NSDictionary)
+            for sample in try XCTUnwrap(entry["samples"] as? [[String: Double]]) {
+                // A huge even dimension makes the two-pixel rounding negligible.
+                let scale = CameraPulse.scale(pulses: [pulse], time: sample["time"]!, dimension: 2_000_000)
+                XCTAssertEqual(scale - 1, sample["amount"]!, accuracy: 0.00001, pulse.id)
+            }
+        }
+    }
+
     #if canImport(AVFoundation)
     @MainActor func testCameraCropMatchesPreviewAndExportAtBoundariesAndBackwardSeeks() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

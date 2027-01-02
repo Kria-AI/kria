@@ -572,10 +572,10 @@ struct NativeEditorContextStrip: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 if let slotID = session.shotSlotID(session.selection) {
-                    if session.shotVersions[slotID] != nil {
-                        switchVersion("Use original", "arrow.uturn.backward", "native-editor-shot-original") { session.showOriginalShot(slotID: slotID) }
-                    } else if session.canShowShotVersionAgain(session.selection) {
-                        switchVersion("Use AI version", "sparkle", "native-editor-shot-ai") { session.showShotVersionAgain(slotID: slotID) }
+                    if session.showsShotVersion(slotID: slotID) {
+                        switchVersion("Use original", "arrow.uturn.backward", "native-editor-shot-original") { session.useOriginalShot(slotID: slotID) }
+                    } else if session.canUseShotVersionAgain(session.selection) {
+                        switchVersion("Use AI version", "sparkle", "native-editor-shot-ai") { session.useShotVersionAgain(slotID: slotID) }
                     }
                 }
                 if let onChangeWithAI {

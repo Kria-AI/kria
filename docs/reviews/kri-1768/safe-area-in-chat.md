@@ -36,8 +36,8 @@ position name; a spot given in numbers is `custom` with x and y. The parser mark
 always exact, also 8% and 12%, which the top left corner uses: the text stays and the reply says
 what covers it. A name with a height of its own is exact too. The creator's message is not read.
 
-Until prompt v165 the model was told to spell corners as numbers, which made the two asks identical.
-v166 has it send the name. The 21 pinned recordings were stamped, not recorded again: 17 are written
+Until prompt v166 the model was told to spell corners as numbers, which made the two asks identical.
+v167 has it send the name. The 21 pinned recordings were stamped, not recorded again: 17 are written
 by hand and the 4 real answers are about clip counts and length. None places a text.
 
 "The top" is saved as an exact height, so three readers learned it: the receipt that says whether
@@ -57,7 +57,7 @@ The production title row, through `keep_text_clear_of_apps`. Boxes are the measu
 
 ## Still open
 
-- Prompt v166 was not run against the live model. Until the model follows it, a corner it still
+- Prompt v167 was not run against the live model. Until the model follows it, a corner it still
   sends as numbers stays at 12% and the reply says what covers it.
 - Instagram's profile "Posts" view and a Reel shared to a story were not measured. They crop the
   video or add their own rows, so 15% is not proven for them.

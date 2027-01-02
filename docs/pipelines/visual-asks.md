@@ -245,6 +245,42 @@ The picture goes with the seconds it was made from, for edits by hand (`Core/Nat
 | S5 | "Use original" waits for the server, loses her trims, or cannot be taken back | At once, one undo step. "Use AI version" puts the change over the clip as it is now | `testS5*` |
 | S6 | The change is still a bar under Visuals, or a visual she placed herself disappears from there | Only a change that fits its clip is shown as the clip | `testS6*` |
 | S7 | The versions panel and the timeline disagree before a Save | Both read the open edit | `testS7*` (screen test) |
+| S8 | Two clips that fade into each other share those seconds, so changing the second one takes the change of the first one out | Only the clip's own change is replaced. Where both play, the later clip's is on top | `test_s8_*` |
+
+### Talking and Voiceover
+
+There the video has no clips a visual could be tied to: one recording is cut into many pieces, and every Save cuts
+it again. So the change is saved as a group of its own (`footage_change`, version 3, docs/pipelines/video-groups.md) that
+names the footage and its seconds, not a place in the video. Every compile lays the silent clip over those seconds
+wherever the video plays them (`app/pipeline/phone_footage_changes.py`), under every card, picture and caption. Her own
+footage and its sound stay underneath. "Use original" sets `bypassed`. `app/services/footage_changes.py` finds what can be
+changed; the ask, the price, the check and the card are those above. Only an app that names `spokenClipEdits` is offered
+it. New clips are not offered here: these videos have cutaways for that.
+
+The mouth was measured on 1 January 2027 on 6 seconds of a webcam recording: the model squeezes the clip into 141 of
+144 frames, so unstretched lips run up to 112 ms ahead; stretched to the seconds bought (row 51 of
+[generated-media-fal.md](generated-media-fal.md)) they stay within 40 ms. Sending her voice changed nothing, so only
+silent footage is sent. Phone footage, fast speech and side views have not been measured.
+
+On the iPhone `Features/NativeFootageChanges.swift` draws the same silent pictures in the live preview
+(`NativeFootageChangesTests`, by the same T numbers).
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| T1 | A word cut, a pause, a new range or a moved clip puts the mouth out of step with the sound | The change is bound to the seconds of her footage and is cut with them | `test_t1_*` |
+| T2 | The change brings a sound, or changes the length or the volume of hers | The recipe is the same but for silent pictures | `test_t2_*` |
+| T3 | The change covers a card, a cutaway, a caption or the next clip | It lies directly over her footage, and nowhere else | `test_t3_*` |
+| T4 | The clip is gone, or the phone's checks refuse it, and the Save fails | Her own footage plays and the Save goes through | `test_t4_*` |
+| T5 | "Use original" or "Take it out" loses the bought clip, or Undo does not bring it back | One step each, and the clip stays in Visuals | `test_t5_*` |
+| T6 | A Save with no other change does not make the video again, or a later one loses the change | It does, and each later Save keeps it | `test_t6_*` |
+| T7 | After a Save the pieces have new names and the ask says its clip is gone | It is found by its footage. It is gone only when none of it plays | `test_t7_*` |
+| T8 | One look over a recording with forty removed pauses is forty asks | Pieces of one recording next to each other are one shot and one price | `test_t8_*` |
+| T9 | Money goes into footage the change cannot be drawn over (replaced background, split screen, tilt, a frozen or generated clip) | Refused with the reason before anything is bought | `test_t9_*` |
+| T10 | A wide clip shown whole gets its change cropped or stretched | The change is made wide and has the same bars | `test_t10_*` |
+| T11 | An app that cannot show it is offered one, or its Save drops one that is there | Not offered; the Save keeps it | `test_t11_*` |
+| T12 | A later change of the same seconds and an earlier one both play, or a small one takes a whole look out | The newest plays over its seconds, the look over the others | `test_t12_*` |
+| T13 | Chat or the inspector takes the change for a generated moment | It is neither listed nor edited there | `test_t13_*` |
+| T14 | In a long recording two parts meet in the middle of a word and the lips jump | They meet where something was cut out or in a silence between two words, when there is one | `test_t14_*` |
 
 ### On the iPhone
 

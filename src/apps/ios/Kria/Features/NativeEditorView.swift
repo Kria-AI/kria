@@ -421,6 +421,7 @@ struct NativeEditorView: View {
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports(); await (cutaways ?? ownCutaways).watch() }
             // KRI-1819: a video without moments asks for nothing and shows nothing.
             .task(id: session.document.effectGroups) { await loadMoments(); await loadIntro() }
+            .task(id: session.document.footageChanges) { await session.loadFootageChanges() }
             .task(id: session.visualItemID) { await loadIntro() }
             // KRI-1830: a video without an effect on a cut asks for nothing; its Transition tab does when it opens.
             .modifier(CutEffectWatch(session: session, effects: cutEffects, load: loadCutEffects))
@@ -585,7 +586,7 @@ struct NativeEditorView: View {
                     if session.pendingText == nil, !lineEditing {
                         HStack(alignment: .bottom, spacing: 8) {
                             if showsVisualHint, !showsContext {
-                                VisualHintPill(session: session, suggestions: visualIdeas, previews: visualAsks.previews) { openShot($0.slotID, idea: $0) }
+                                VisualHintPill(session: session, suggestions: visualIdeas, previews: visualAsks.previews, open: openIdea)
                                     .padding(.leading, 12)
                             }
                             Spacer(minLength: 8)
@@ -927,7 +928,7 @@ struct NativeEditorView: View {
                               cutaways: cutaways ?? ownCutaways,
                               openIntro: intro.isOffered ? { changePanel(to: .intro) } : nil,
                               cutEffects: cutEffects, loadCutEffects: loadCutEffects,
-                              suggestions: offersAIVisuals ? visualIdeas : nil, previews: visualAsks.previews, openIdea: { openShot($0.slotID, idea: $0) }) { changePanel(to: nil) }
+                              suggestions: offersAIVisuals ? visualIdeas : nil, previews: visualAsks.previews, openIdea: openIdea) { changePanel(to: nil) }
                 .task(id: session.visualItemID) { await loadOwnCutaways() }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
@@ -987,6 +988,10 @@ struct NativeEditorView: View {
         return session.sourceWindowSlot(for: selection)?.slot.id
     }
 
+    private func openIdea(_ idea: VisualIdea) {
+        openShot(session.editorSlotID(among: [idea.slotID] + (idea.slotIDs ?? [])) ?? idea.slotID, idea: idea)
+    }
+
     private func openShot(_ slotID: String, idea: VisualIdea? = nil) {
         openedIdea = idea
         // The preview stands on the shot the panel is about.
@@ -1007,7 +1012,7 @@ struct NativeEditorView: View {
         guard let itemID = session.visualItemID else { return ownIdeas.clear() }
         guard let offered = try? await model.api.creationCapabilities(), offered.visualIdeasEnabled, !Task.isCancelled else { return }
         while session.loadState != .loaded, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
-        guard !Task.isCancelled, session.canHaveCutEffects else { return }
+        guard !Task.isCancelled, session.canChangeShots else { return }
         ownAsks.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
                           settle: { [weak session] in await session?.settleForVisuals() ?? false },
                           draftChanged: { [weak session] in await session?.synchronizePromptRevision() })

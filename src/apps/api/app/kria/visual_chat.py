@@ -1,8 +1,8 @@
 """Ask for any picture change from chat (docs/pipelines/visual-asks.md).
 
 The copilot reads the creator's message. Where asks are open (``view``) it may answer with
-``request_visual {kind, slot_index, request, prompt}``. The model decides what she asked for, on
-which clip and how to say it to the picture model; nothing here reads her words.
+``request_visual {kind, slot_index, request, prompt, from_s?, to_s?}``. The model decides what she
+asked for, on which clip and how to say it to the picture model; nothing here reads her words.
 ``request_look {title, request, prompt, photo_id?}`` is the same for every shot at once
 (`services/visual_looks.py`), and its card is one ``visual_look_offer`` event.
 The kind ``add_graphic`` is made by Kria itself (`services/visual_graphics.py`): ``start`` also
@@ -27,6 +27,8 @@ from app.kria.reply_language import say
 from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, Job
 from app.services import visual_asks, visual_graphics, visual_looks
+from app.services.client_protocol import SPOKEN_CLIP_EDITS_FEATURE
+from app.services.footage_changes import HOSTS
 
 log = structlog.get_logger()
 
@@ -93,16 +95,21 @@ async def view(
     _, features = await sending_build(db)
     if not visual_asks.available(owner_id, features):
         return None
-    if scene_host(variant, job) != "montage":
+    host = scene_host(variant, job)
+    spoken = host in HOSTS and SPOKEN_CLIP_EDITS_FEATURE in features
+    if host != "montage" and not spoken:
         return None
     section: dict[str, Any] = {
+        # A new clip over speech is a cutaway there, and one clip can be the whole video.
+        **({"kinds": ["change_clip"], "parts": True} if spoken else {}),
         "asked": [
             {key: ask.get(key) for key in ("kind", "request", "slot_id")}
             for ask in visual_asks.kept_asks(thread.state)
             if ask.get("item_id") == str(item_id) and not ask.get("look_id")
-        ][-8:]
+        ][-8:],
     }
-    if visual_graphics.available(owner_id, features):
+    # Someone who speaks gets see-through scenes from the scene operations instead.
+    if not spoken and visual_graphics.available(owner_id, features):
         section["graphics"] = True
     if visual_looks.available(owner_id, features):
         section["looks"] = {
@@ -126,12 +133,16 @@ def _check_graphic(
 
 
 def _check_sync(
-    owner_id: uuid.UUID, item_id: uuid.UUID, slot_id: str, kind: visual_asks.Kind
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    slot_id: str,
+    kind: visual_asks.Kind,
+    part: tuple[float, float] | None,
 ) -> tuple[visual_asks.Seat, str | None]:
     from app.database import sync_session  # noqa: PLC0415
 
     with sync_session() as db:
-        return visual_asks.check(db, owner_id, item_id, slot_id, kind)
+        return visual_asks.check(db, owner_id, item_id, slot_id, kind, part)
 
 
 def _sentence(kind: str, place: visual_asks.Seat) -> str:
@@ -170,19 +181,20 @@ async def check(
     asks: list[dict[str, Any]],
     snapshot: dict[str, Any],
 ) -> tuple[list[AskVisual], list[str]]:
-    """The asks this turn starts and what it says. One per clip."""
+    """The asks this turn starts and what it says. One per clip, or per part of it."""
     slots = snapshot.get("slots") or []
     actions: list[AskVisual] = []
     sentences: list[str] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, tuple[float, float] | None]] = set()
     for index, ask in enumerate(asks):
         slot_id = str(slots[ask["slot_index"]].get("slot_id") or "")
         graphic = ask["kind"] == visual_graphics.KIND
-        # Several graphics can play over one clip. It has one AI version only.
-        if slot_id in seen and not graphic:
+        part = (ask["from_s"], ask["to_s"]) if "from_s" in ask else None
+        # Several graphics can play over one clip. A part of it has one AI version only.
+        if (slot_id, part) in seen and not graphic:
             continue
         if not graphic:
-            seen.add(slot_id)
+            seen.add((slot_id, part))
         length_s = 0.0
         try:
             if graphic:
@@ -191,7 +203,7 @@ async def check(
                 )
             else:
                 place, still = await asyncio.to_thread(
-                    _check_sync, owner_id, item_id, slot_id, ask["kind"]
+                    _check_sync, owner_id, item_id, slot_id, ask["kind"], part
                 )
         except visual_asks.AskRefused as exc:
             sentences.append(visual_asks.message(exc.code))

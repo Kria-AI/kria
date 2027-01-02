@@ -1444,7 +1444,6 @@ def _allowed_families(job: Any, variant: dict[str, Any]) -> list[str]:
     # (`generative_jobs._clamp_phone_editor_capabilities`), which keeps `sfx` open only
     # where Save compiles it into the phone recipe (Talking, Voiceover, and guided /
     # montage with PHONE_GUIDED_SFX_ENABLED), so it is the single gate here too (KRI-608).
-    # The phone has no camera-effect lane yet (KRI-114 Phase 4).
     on_device = variant.get("render_destination") == "device"
     if caps.get("sfx") is True and not _sfx_base_missing(variant):
         families.append("sfx")
@@ -1465,7 +1464,7 @@ def _allowed_families(job: Any, variant: dict[str, Any]) -> list[str]:
             families.append("scene_segment")
     if timed_overlay_repair_available(job, variant):
         families.append("timed_overlay")
-    if caps.get("camera_effects") is True and not on_device:
+    if caps.get("camera_effects") is True:
         families.append("effect")
     if background_state(job, variant)[0]:
         families.append("background")
