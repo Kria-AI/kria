@@ -287,6 +287,8 @@ class CompiledEditorDraft:
     # KRI-1844: plain-words lines an op adds to the reply (a caption move that stopped short of
     # her face). Already in the creator's language.
     notices: list[str] = field(default_factory=list)
+    # KRI-1994: notice -> the ids of the texts it is about.
+    notice_texts: dict[str, list[str]] = field(default_factory=dict)
 
 
 def is_caption_text_bar(row: dict[str, Any]) -> bool:
@@ -3995,6 +3997,10 @@ class _DraftState:
     montage_captions: dict[str, dict] = field(default_factory=dict)
     caption_spot_named: bool = False
     notices: list[str] = field(default_factory=list)
+    # KRI-1994: text id -> (the spot an op of this turn named, the text's x before it), and the
+    # texts each safe-area notice is about (a repair that takes the move back drops the notice).
+    asked_places: dict[str, tuple[str, float | None]] = field(default_factory=dict)
+    notice_texts: dict[str, list[str]] = field(default_factory=dict)
     # KRI-1844: the caption spot this turn's brief typed (a move away from it is refused), and
     # the way a `position_y_delta` step moved the captions (-1 up, 1 down) for the reply.
     caption_spot: str | None = None
@@ -4230,7 +4236,10 @@ def _op_patch_text_style(state: _DraftState, op: dict[str, Any]) -> None:
         for row in _title_stack(state, state.text_bar(index)):
             if not any(row is seen for seen in bars):
                 bars.append(row)
+    from app.services.kria_editor_ops_text import note_asked_place  # noqa: PLC0415
+
     for bar in bars:
+        note_asked_place(state, bar, op["patch"])
         bar.update(patch)
         if patch.get("position") not in (None, "custom"):
             # A named position ignores x/y fractions on the burn, but the editors
@@ -5238,8 +5247,14 @@ def compile_editor_ops(
                 )
 
     if "text" in state.changed:
-        from app.services.kria_editor_ops_text import normalize_text_relations
+        from app.services.kria_editor_ops_text import (
+            keep_text_clear_of_apps,
+            normalize_text_relations,
+        )
 
+        if not preserve_text:
+            # Before the relative placement: a text "below" the title hangs from its final spot.
+            keep_text_clear_of_apps(state, initial_text)
         normalize_text_relations(state)
 
     if "text" in state.changed:
@@ -5470,6 +5485,7 @@ def compile_editor_ops(
     return CompiledEditorDraft(
         payload=request,
         notices=list(dict.fromkeys(state.notices)),
+        notice_texts=state.notice_texts,
         changes=list(dict.fromkeys(state.changes))[:3],
         text_diff=text_diff,
         diff=diff,

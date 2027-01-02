@@ -18,6 +18,8 @@ from app.kria.brief_checks import (
     plan_facts_from_editor_payload,
     reply_from_receipts,
 )
+from app.pipeline.phone_text_style import measure_box
+from app.pipeline.platform_safe_area import SAFE_TOP
 from app.services.kria_editor_ops import (
     KriaEditorOpError,
     build_editor_snapshot,
@@ -473,7 +475,9 @@ def test_patch_text_moves_title_to_top() -> None:
     )
     compiled = compile_editor_ops(job, variant, output.ops)
     title = next(r for r in _saved_text(compiled) if r["id"] == "guided-title")
-    assert title["position"] == "top"
+    # "The top" is spelled out as the spot whose block starts below the apps' own rows (KRI-1994).
+    assert title["position"] == "custom"
+    assert measure_box(dict(title))[1] == pytest.approx(SAFE_TOP, abs=0.003)
 
 
 def test_remove_texts_deletes_every_label_and_reports_the_diff() -> None:

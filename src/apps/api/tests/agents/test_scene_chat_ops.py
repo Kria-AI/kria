@@ -53,12 +53,12 @@ MADE = {
 # and again (with the tools request, whose system text carries the prompt) by KRI-1848 PR C,
 # whose CORRECTIONS rule lets undo_last_edit lead an ops list, and by its v154 follow-up (a
 # rejected change never stays in silence), by KRI-1928 (add_text takes
-# "as_title"), by KRI-1972 (a question about the video is answered from CURRENT DRAFT), and by
-# KRI-1995 (a chat edit holds up to 48 operations).
+# "as_title"), by KRI-1972 (a question about the video is answered from CURRENT DRAFT), by
+# KRI-1995 (a chat edit holds up to 48 operations), and by KRI-1994 (a named place is sent by name).
 BEFORE = {
     "snapshot": "734d950351e970a8a2cf0493645c4b0b177df78bf01d3cce0f1f0bc94e04c758",
-    "prompt": "25510c6c40c13425f83a1a9cfbfb35254ba502d938af3d2837ef55ce075672a8",
-    "tools": "3eacee20d0ae41e393f261a6c7b67f8a0b525f6223e8f2f79d1798a7fed7b719",
+    "prompt": "ffadde8e5016c5cad44028f43470cb92cf23f53ca2c3eb5396ed030d586e8a22",
+    "tools": "4f94f2e74187554f64e3d57b66bbceefbcb30ce2690ab9117368292fc93ba517",
 }
 
 

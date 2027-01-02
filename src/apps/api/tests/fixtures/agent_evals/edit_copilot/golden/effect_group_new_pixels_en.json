@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-01-v166",
+  "prompt_version": "2027-01-02-v167",
   "input": {
     "utterance": "make the background of the opening a night scene",
     "prior_turns": [],
@@ -405,5 +405,5 @@
     "source": "hand_written_not_recorded",
     "case": "EN one part of a moment. HAND-WRITTEN answer, not recorded model output (KRI-1819)."
   },
-  "prompt_sha": "94afa64282ec890e"
+  "prompt_sha": "b9613d32cd083e4b"
 }

@@ -4668,7 +4668,10 @@ def test_text_appearance_unsupported_field_only_allows_explicit_noop(current, re
             {"position": "custom", "x_frac": 0.92, "y_frac": 0.85, "alignment": "right"},
         ),
         ("centre", {"position": "middle"}),
-        ("top center", {"position": "top", "alignment": "center"}),
+        (
+            "top center",
+            {"position": "custom", "x_frac": 0.5, "y_frac": 0.12, "alignment": "center"},
+        ),
     ],
 )
 def test_copilot_everyday_placements_map_onto_the_position_contract(

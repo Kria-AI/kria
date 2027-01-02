@@ -64,6 +64,7 @@ def coerce_text_patch(patch: object, state: Any) -> dict[str, Any] | None:
     """Validate a text patch; unknown fields are rejected, never silently dropped."""
     from app.agents.edit_copilot import (  # noqa: PLC0415
         _STYLE_PATCH_FIELDS,
+        NAMED_SPOT,
         _as_float,
         _coerce_patch,
     )
@@ -71,11 +72,11 @@ def coerce_text_patch(patch: object, state: Any) -> dict[str, Any] | None:
     if not isinstance(patch, dict) or not patch:
         state.invalid_value()
         return None
-    if set(patch) - text_patch_fields():
+    if set(patch) - text_patch_fields() - {NAMED_SPOT}:
         state.invalid_value()
         return None
     clean: dict[str, Any] = {}
-    style = {key: value for key, value in patch.items() if key in _STYLE_PATCH_FIELDS}
+    style = {k: v for k, v in patch.items() if k in _STYLE_PATCH_FIELDS or k == NAMED_SPOT}
     if style:
         clean = _coerce_patch(style, state)
         if not clean:

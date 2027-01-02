@@ -112,7 +112,7 @@ final class AccountTextPreferenceFixture: @unchecked Sendable {
             return value
         }
         let anchors: [String: (Double, Double, String)] = [
-            "top_left": (0.08, 0.12, "left"), "top": (0.5, 0.12, "center"), "top_right": (0.92, 0.12, "right"),
+            "top_left": (0.08, 0.17, "left"), "top": (0.5, 0.17, "center"), "top_right": (0.92, 0.17, "right"),
             "middle": (0.5, 0.5, "center"), "bottom_left": (0.08, 0.78, "left"), "bottom": (0.5, 0.78, "center"),
             "bottom_right": (0.92, 0.78, "right"),
         ]

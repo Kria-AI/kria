@@ -49,7 +49,9 @@ CACHE = Path(__file__).resolve().parents[5] / ".cache" / "kri1585-kyoto"
 ROOF_ROW = "creation-f286f919bed8-1"
 # sha256 of `_flag_off_restyle()`. Re-pinned for KRI-1982: the only change from origin/main
 # 12c59fec29's value is the second Kyoto row, white -> black (the other rows' fill).
-FLAG_OFF_WITH_FRAMES_SHA256 = "34cdfa7c60300e04d05845948de392b0f6595ae4060ceb6ae704b93858ab46c6"
+# Re-pinned for KRI-1994: the top anchors moved from 0.12 to 0.17, so only `y_frac` changes, by
+# 0.05; before: 34cdfa7c6030.
+FLAG_OFF_WITH_FRAMES_SHA256 = "5f2a1f1dac6c311fa1c2a290e26670b09e0f1fd0c5558dc3dcdc106f8ce7e8f8"
 
 
 def _load(name: str) -> dict:
