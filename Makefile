@@ -333,6 +333,7 @@ check-test-registries:
 	@status=0; \
 	$(PYTHON) scripts/ci/journey_registry.py check || status=1; \
 	$(PYTHON) scripts/ios/ui_tests.py check || status=1; \
+	$(PYTHON) scripts/ios/render_evidence.py check || status=1; \
 	exit $$status
 
 sync-test-registries:

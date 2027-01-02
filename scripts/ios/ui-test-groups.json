@@ -160,6 +160,69 @@
     "KriaUITests/EditorUITests/testNativeEditorFixturePlaysAndAdvancesTheClock",
     "KriaUITests/NativeEditorPlaybackAdmissionUITests/testPlayingTitleUpdateSettlesThroughTheRealSurfaceAndCompositor"
   ],
+  "gate": {
+    "creation": {
+      "create": [
+        "KriaUITests/ClipOrderUITests/testUndoAfterIDontWantThisPlanBringsTheCreateCardBack"
+      ],
+      "chat apply": [
+        "KriaUITests/CreationUITests/testReadySuggestionChipsApplyFromTapsNearCapsuleEdges",
+        "KriaUITests/SceneChatUITests/testEditPromptMakesANewVersionInTheSameCardAndUndoBringsTheEarlierSceneBack"
+      ],
+      "save, reopen and undo": [
+        "KriaUITests/ChatBlankViewportUITests/testReopeningAChatAfterAClipShowsItsRowsWhileTheServerIsSilent"
+      ],
+      "preview and export": [
+        "KriaUITests/CreationUITests/testChangedEditorPreviewRetainsOldPictureAndBlocksExportThenSupportsManualUndo"
+      ],
+      "uploads": [
+        "KriaUITests/CreationUITests/testFailedUploadWithRecordDoesNotBlockSendAndOffersRetry",
+        "KriaUITests/CreationUITests/testGalleryPickIsReadFromPhotosAndReachesUpload",
+        "KriaUITests/SavedUploadsUITests/testPhoneFootageAttachesProxyWithoutUploadingTheOriginal"
+      ],
+      "permissions": [
+        "KriaUITests/FootageSourcesUITests/testRefusedCameraShowsTheReasonWithoutUpload"
+      ],
+      "paid execution": [
+        "KriaUITests/CreationUITests/testExpiredApprovalCannotStartGeneration",
+        "KriaUITests/VisualAskUITests/testP3AChangedPriceWaitsForANewTap",
+        "KriaUITests/GeneratedMediaUITests/testApprovedNarrationPreviewThenUseAttachesAudioWithoutImageAsset"
+      ]
+    },
+    "projects": {
+      "create": [
+        "KriaUITests/SignInUITests/testSignInAtLargestDynamicTypeKeepsEveryActionReachable"
+      ],
+      "save, reopen and undo": [
+        "KriaUITests/ProjectsUITests/testRenameValidatesNameAndRetainsInputAfterFailedSaveAndRetry",
+        "KriaUITests/ProjectsUITests/testProjectActionsCanBeCancelledWithoutChangingProject"
+      ],
+      "permissions": [
+        "KriaUITests/AccountPrivacyUITests/testAcceptingAIConsentEntersWorkspace",
+        "KriaUITests/AccountPrivacyUITests/testAIConsentRequiresExplicitChoiceAndDeclineReturnsToSignInAtLargeText",
+        "KriaUITests/AccountPrivacyUITests/testDeletionRequiresConfirmationAndFailedCodeKeepsAccountOpen",
+        "KriaUITests/NativeUpdateRequiredUITests/testTyped426ReplacesEachRootRoute"
+      ]
+    },
+    "editor": {
+      "chat apply": [
+        "KriaUITests/EditorChatSheetUITests/testAChatCaptionMoveShowsInAnEditorThatOpenedWithoutIt",
+        "KriaUITests/NativeEditorInspectorUITests/testReorderSheetAppliesTheWholeOrderInOneUndoStep"
+      ],
+      "save, reopen and undo": [
+        "KriaUITests/NativeEditorInspectorUITests/testStandalonePhotoHoldDragSaveAndReopen",
+        "KriaUITests/NativeEditorInspectorUITests/testApprovingACaptionLineCommitsItAndEnablesSaveOnceThePanelCloses",
+        "KriaUITests/EditorUITests/testDeletingFinalClipShowsEmptyCanvasAndUndoRestoresPlayback",
+        "KriaUITests/EditorUITests/testNativeEditorTrimHandleShortensExtendsAndUndoesAsOneGesture"
+      ],
+      "preview and export": [
+        "KriaUITests/EditorUITests/testCapturedCreationWordsPlayReopenAndExport"
+      ],
+      "paid execution": [
+        "KriaUITests/OverlayGenerationUITests/testInlineImageApprovalUsesNormalVisualControlsUndoAndSavedReopen"
+      ]
+    }
+  },
   "sources": {
     "src/apps/ios/Kria/Core/CreationFlow.swift": "creation",
     "src/apps/ios/Kria/DesignSystem/ScrollEdgeFade.swift": "creation",
