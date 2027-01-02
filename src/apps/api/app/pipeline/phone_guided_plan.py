@@ -269,8 +269,13 @@ def compile_phone_guided_plan(
     sound_effects: tuple[ResolvedSoundEffect, ...] = (),
     landscape_fit: Literal["fill", "fit"] = "fill",
     timed_cards: tuple[SubtitledOverlayCard, ...] = (),
+    looks_on_any_source: bool = False,
 ) -> EditRecipeV2:
-    """``visuals`` pins approved Visuals-pool photos and videos (KRI-121). Callers
+    """``looks_on_any_source`` (KRI-1996): an editor Save passes True, because the creator's own
+    Golden Hour draws on any video clip (builds that cannot are answered 426). A new video keeps
+    the exact-canvas rule, so a planned look never locks an older build out of its video.
+
+    ``visuals`` pins approved Visuals-pool photos and videos (KRI-121). Callers
     bind each kind only while its feature (``stillImages`` / ``visualVideos``)
     is verified; without a binding, a pool moment fails closed exactly as before.
 
@@ -542,9 +547,13 @@ def compile_phone_guided_plan(
                     item_id=moment.moment_id,
                 )
             source = binding.original if binding is not None else visual
-            if moment.look_preset == "golden_hour" and (
-                (source.width, source.height) != (canvas.width, canvas.height)
-                or source.orientation_degrees != 0
+            if (
+                moment.look_preset == "golden_hour"
+                and not looks_on_any_source
+                and (
+                    (source.width, source.height) != (canvas.width, canvas.height)
+                    or source.orientation_degrees != 0
+                )
             ):
                 raise UnsupportedPhonePlan(
                     "phone looks require exact-canvas unrotated sources",
@@ -847,11 +856,7 @@ def compile_phone_guided_plan(
         )
         source_crop = _phone_source_crop(moment.source_crop, item_id=moment.moment_id)
         transform = MediaTransform()
-        if (
-            canvas.height > canvas.width
-            and source_crop is None
-            and moment.look_preset != "golden_hour"
-        ):
+        if canvas.height > canvas.width and source_crop is None:
             if landscape_fit == "fit" or moment.fill_letterbox:
                 display_w, display_h = display_dims(source)
                 transform = fit_transform(display_w, display_h, canvas, "fit")

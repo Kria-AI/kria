@@ -4934,6 +4934,24 @@ one writer dropping it (same test); zoom 1.0 changing bytes (`test_a_zoom_of_one
 (`test_clip_tilt_zoom_ai.py`); Reset leaving the zoom (`testZoomIsStoredOnTheRowResetClearsIt...`, `NativeTiltUITests`);
 Python/Swift drift (`tests/fixtures/clip-tilt-row/v1.json`, valid, invalid and compose cases read by both).
 
+## Golden Hour on a phone edit's clips (KRI-1996)
+
+| Capability | Recipe field | Gate | Detail |
+|---|---|---|---|
+| `goldenHourLook` | `look` on a main-track video clip | `PHONE_CLIP_LOOKS_ENABLED` (default on) + `EDIT_WIDE_LOOKS_ENABLED` + `goldenHourLook` in `PHONE_RENDER_VERIFIED_FEATURES` + client protocol >= `PHONE_CLIP_LOOK_PROTOCOL` | `KriaMediaEngine` grades the decoded 8-bit SDR picture, then rotates and frames it, so size, rotation, HEVC and HDR no longer matter |
+
+- **Where:** authored and guided / montage edits, in the clip panel (Original, Golden Hour) and in chat
+  (`patch_slots.look_preset`, `prompts/edit_copilot_ops/clip_look_phone.txt`). A Voiceover cut's Save still refuses a look.
+- **Not on:** photos and tilted clips. The editor and chat both say why.
+- **New videos** keep the exact-canvas rule (`compile_phone_guided_plan(looks_on_any_source=False)`), so a planned look
+  never locks an older build out of its video. An editor Save passes True.
+- **Older builds** refuse a look on any other footage, so the render request answers 426 `clip_look` when
+  `recipe_looks_need_any_source`. An exact-canvas look still plays on them.
+- **Rollback:** `PHONE_CLIP_LOOKS_ENABLED=false` (api + worker) + restart. New looks answer 422 `clip_look_unavailable`;
+  edits that have one keep it.
+- **Checked:** server Save and chat tests, and engine tests on landscape, rotated, letterboxed, odd-sized and 10-bit
+  HEVC HLG sources (`GoldenHourAnySourceTests`). Not yet seen on a real iPhone with the wider footage.
+
 ## Clip dim
 
 | Capability | Recipe field | Gate | Detail |

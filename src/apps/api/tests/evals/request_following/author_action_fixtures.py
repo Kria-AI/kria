@@ -69,6 +69,11 @@ PHONE_CAPS: dict[str, Any] = {
 
 _DIM_CAPS: dict[str, Any] = {"caps": {"clips": {**PHONE_CAPS["clips"], "dim": {"editable": True}}}}
 
+# KRI-1996: open for a build that grades any footage.
+_LOOK_CAPS: dict[str, Any] = {
+    "caps": {"clips": {**PHONE_CAPS["clips"], "looks": {"editable": True}}}
+}
+
 TITLE = PlanText(id="title", role="title", text="Harbour run", start_s=0.0, end_s=2.5)
 
 
@@ -512,7 +517,7 @@ SCENARIOS: list[Scenario] = [
         "Give the whole video a golden hour look.",
         [{"one_of": ["set_look_preset", "patch_slots"]}],
         [{"op": "patch_slots", "selector": {"all": True}, "patch": {"look_preset": "golden_hour"}}],
-        note="Look presets are not offered on the phone today; expected to fail.",
+        **_LOOK_CAPS,
     ),
     Scenario(
         "clip_look",

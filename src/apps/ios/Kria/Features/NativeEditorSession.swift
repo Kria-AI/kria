@@ -8632,6 +8632,8 @@ enum EditorOpenIntent { case warm, open }
     func setClipLookPreset(clipID: String, preset: String?) {
         let value = preset ?? "none"
         guard NativeEditorWireContract.lookPresets.contains(value), canSetClipLook(preset: value, adjustments: nil) else { return }
+        if rendersOnDevice, value != "none", let slot = document.clips.first(where: { $0.id == clipID }),
+           phoneLookBlockedReason(for: slot) != nil { return }
         mutateClip(clipID: clipID) { $0.lookPreset = value }
     }
     func setClipLookPreset(clipID: UUID, preset: String?) { setClipLookPreset(clipID: clipID.uuidString, preset: preset) }
@@ -8646,12 +8648,14 @@ enum EditorOpenIntent { case warm, open }
         mutateClip(clipID: clipID) { $0.lookAdjustments = adjustments }
     }
     func setClipLookAdjustments(clipID: UUID, adjustments: [String: JSONValue]?) { setClipLookAdjustments(clipID: clipID.uuidString, adjustments: adjustments) }
-    /// Device variants can't save a look yet (the server closes `clips.looks`).
-    /// Clearing one saved before that stays open, or the edit could never save.
+    /// A phone-rendered edit draws Golden Hour only, with no fine-tuning, and only where the server opens `clips.looks`
+    /// by name (KRI-1996). Clearing a look always stays open, or an edit that carries one could never save.
     private func canSetClipLook(preset: String, adjustments: [String: JSONValue]?) -> Bool {
         if preset == "none", adjustments?.isEmpty ?? true { return true }
-        return !rendersOnDevice && canEditOperation(["clips.looks"], section: .timeline)
+        guard rendersOnDevice else { return canEditOperation(["clips.looks"], section: .timeline) }
+        return canSetPhoneClipLook && preset == "golden_hour" && adjustments?.isEmpty ?? true
     }
+    var canSetPhoneClipLook: Bool { rendersOnDevice && document.capabilities["clips.looks"]?.editable == true }
     /// How a clip slot clears a stored crop or speed. The guided revision
     /// writer keeps a key a Save omits (a new split slot inherits its
     /// parent's), so clearing needs an explicit null unless the saved copy of
@@ -17032,7 +17036,7 @@ extension NativeEditorSession {
         return slot
     }
 
-    private func isStillSlot(_ slot: EditorTimelineSlot) -> Bool {
+    func isStillSlot(_ slot: EditorTimelineSlot) -> Bool {
         // Imported placements carry media_kind; authored Save hydrates source_kind.
         let kind = slot.raw["media_kind"]?.stringValue ?? slot.raw["source_kind"]?.stringValue ?? slot.raw["kind"]?.stringValue
         return slot.isBlank || kind == "image" || resolvedSources?[slot.clipIndex].map { isStill($0.url) } == true

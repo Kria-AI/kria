@@ -323,13 +323,11 @@ def register_backdrop_visuals(
 
 def _fit_eligible(clip: TimelineClip) -> bool:
     """A main-track clip whose transform is ours to set: a plain cover-filled
-    video clip (no look -- the device throws on look + transform, no re-frame
-    crop, no still card/hold) that still carries the compilers' centered
+    video clip (no re-frame crop, no still card/hold) that still carries the compilers' centered
     transform. A tilt (``rotation_degrees``) does not disqualify it: the scale
     and the rotation compose, so a tilted sideways clip keeps its letterbox."""
     return (
-        clip.look is None
-        and clip.source_crop is None
+        clip.source_crop is None
         and clip.still_layout is None
         and clip.hold_duration is None
         and clip.transform.position_x == 0
@@ -351,10 +349,9 @@ def apply_landscape_fit(
 
     - Only clips of ``FIT_VIDEO_TRACK_IDS`` video tracks are touched. Overlay,
       audio, Visuals, cutaway and ending tracks are never modified.
-    - Skipped (left as-is): clips with a ``look`` (golden_hour -- the device
-      throws on a look combined with a transform), a ``source_crop``, a still
-      card/hold, a non-centered transform, or whose source dimensions
-      are unknown (stills carry no ``natural_size``).
+    - Skipped (left as-is): clips with a ``source_crop``, a still card/hold, a
+      non-centered transform, or whose source dimensions are unknown (stills carry
+      no ``natural_size``).
     - A landscape (non-portrait) output canvas is returned unchanged: the
       cloud's landscape output always crops (``resolve_output_fit``).
     - Source dimensions come from ``bindings`` (``PhoneSourceBinding`` with an
