@@ -71,8 +71,15 @@ def sample_background(
     )
 
 
-def automatic_fill(box, frames: list[dict]) -> tuple[str, float]:
-    """Choose one stable fill across samples, without adding an effect or backdrop."""
+# White wins a tie (`max` and `min` keep the first). The mid grey serves only a caller judging
+# one block on its own; a video's shared text colour is white or black.
+_AUTOMATIC_FILLS = (("#FFFFFF", 1.0), ("#000000", 0.0), ("#767676", 0.18116424424986022))
+SHARED_FILLS = ("#FFFFFF", "#000000")
+
+
+def fill_contrasts(box, frames: list[dict]) -> dict[str, float]:
+    """The contrast each automatic fill keeps over ``box`` across every sample; empty when no
+    sample has pixels under it."""
     x0, y0 = max(0, int(box[0] * WIDTH)), max(0, int(box[1] * HEIGHT))
     x1, y1 = min(WIDTH, int(box[2] * WIDTH) + 1), min(HEIGHT, int(box[3] * HEIGHT) + 1)
     limits = []
@@ -84,16 +91,18 @@ def automatic_fill(box, frames: list[dict]) -> tuple[str, float]:
                 (values[int(len(values) * 0.1)] / 255, values[int((len(values) - 1) * 0.9)] / 255)
             )
     if not limits:
-        return "#FFFFFF", 0
+        return {}
     luminance = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in limits]
-    choices = [("#FFFFFF", 1.0), ("#000000", 0.0), ("#767676", 0.18116424424986022)]
-    return max(
-        (
-            (color, min((max(v, fill) + 0.05) / (min(v, fill) + 0.05) for v in luminance))
-            for color, fill in choices
-        ),
-        key=lambda choice: choice[1],
-    )
+    return {
+        color: min((max(v, fill) + 0.05) / (min(v, fill) + 0.05) for v in luminance)
+        for color, fill in _AUTOMATIC_FILLS
+    }
+
+
+def automatic_fill(box, frames: list[dict]) -> tuple[str, float]:
+    """Choose one stable fill across samples, without adding an effect or backdrop."""
+    contrasts = fill_contrasts(box, frames)
+    return max(contrasts.items(), key=lambda choice: choice[1]) if contrasts else ("#FFFFFF", 0)
 
 
 def fill_on_box(color: str | None, box_color: str) -> str:

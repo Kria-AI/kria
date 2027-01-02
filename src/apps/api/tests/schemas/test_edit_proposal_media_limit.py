@@ -7,6 +7,7 @@ from app.agents.edit_guide import EditGuideInput, EditGuideMediaSummary
 from app.agents.edit_proposal import EditProposalAgentInput, EditProposalMedia
 from app.schemas.edit_proposal import (
     MAX_EDIT_PROPOSAL_MEDIA,
+    MAX_EDITOR_SOURCES,
     MAX_PROPOSAL_DURATION_S,
     EditProposalSnapshot,
     EditProposalSnapshotResponse,
@@ -131,7 +132,7 @@ def test_guided_edit_contract_accepts_all_item_media_and_rejects_more() -> None:
         guided_editor_revision_from_approval(
             proposal_version=1,
             media_digest="a" * 64,
-            snapshot={"media": [ref.model_dump() for ref in overflow]},
+            snapshot={"media": [ref.model_dump() for ref in _refs(MAX_EDITOR_SOURCES + 1)]},
             execution_plan={
                 "story_timeline": [
                     {

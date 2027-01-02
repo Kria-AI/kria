@@ -105,7 +105,7 @@ struct AIConsentView: View {
                             .font(KriaFont.body(15))
                             .lineSpacing(4)
                             .foregroundStyle(KriaColor.ink)
-                        Text("To make AI clips and music, fal (US) receives your prompt and up to two still frames. If you ask Kria to change a clip, fal also receives up to five seconds of it, without sound. fal passes these to Alibaba (Happy Wan video model). ElevenLabs receives music prompts only.")
+                        Text("To make AI clips and music, fal (US) receives your prompt and up to two still frames. If you ask Kria to change a clip, fal also receives the part of it that your video shows, without sound. fal passes these to Alibaba (Happy Wan video model). ElevenLabs receives music prompts only.")
                             .font(KriaFont.body(15))
                             .lineSpacing(4)
                             .foregroundStyle(KriaColor.ink)

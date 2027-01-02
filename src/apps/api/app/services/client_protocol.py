@@ -56,6 +56,12 @@ PUNCHLINE_FEATURE = "punchlineClips"
 EFFECT_GROUPS_FEATURE = "effectGroups"
 # A build whose generated-media notice says that a piece of footage may be sent.
 CLIP_EDITS_FEATURE = "clipEdits"
+# A build whose notice says that the whole clip may be sent, not only its first five seconds.
+LONG_CLIP_EDITS_FEATURE = "longClipEdits"
+# A build that draws the card of one look for the whole video (`services/visual_looks.py`).
+VISUAL_LOOKS_FEATURE = "visualLooks"
+# A build that plays a see-through scene in the Visuals lane (`services/visual_graphics.py`).
+VISUAL_GRAPHICS_FEATURE = "visualGraphics"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
@@ -238,6 +244,12 @@ CLIP_GRADE_PROTOCOL = 80
 # KRI-1955: the first build whose editor previews a Talking sentence at one size. Older builds keep
 # each over-wide word at its own size (`phone_captions.one_size_per_sentence`).
 CAPTION_SENTENCE_SIZE_PROTOCOL = 81
+
+# KRI-1996: the first build that draws Golden Hour on any video clip, not only an exact-canvas one.
+PHONE_CLIP_LOOK_PROTOCOL = 82
+
+# KRI-1997: the first build that draws a held zoom-in and shows Camera FX on an iPhone edit.
+PHONE_CAMERA_PULSE_PROTOCOL = 83
 
 
 def chat_caption_size_max_px() -> int:

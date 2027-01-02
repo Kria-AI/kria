@@ -96,7 +96,7 @@ struct NativeClipPanel: View {
     @ViewBuilder private func edit(_ selection: EditorSelection) -> some View {
         let rangeBlocked = session.sourceWindowBlockedReason(for: selection)
         let cropBlocked = session.cropBlockedReason(for: selection)
-        let canSetLook = !session.rendersOnDevice && session.canEditOperation(["clips.looks"], section: .timeline)
+        let canSetLook = session.rendersOnDevice ? session.canSetPhoneClipLook : session.canEditOperation(["clips.looks"], section: .timeline)
         NativeEditorTileGrid(columns: 4) {
             NativeEditorTile(
                 title: String(localized: "Range"), systemImage: "arrow.left.and.right.square", identifier: "native-editor-selected-clip-range",
@@ -181,19 +181,23 @@ struct NativeClipPanel: View {
             : choices.isEmpty)
     }
 
-    /// Cloud edits pick one of the six looks. A phone-rendered edit cannot save a look, so it only offers to clear one saved earlier
-    /// (otherwise Save would stay blocked).
+    /// Cloud edits pick one of the six looks. A phone-rendered edit offers Golden Hour where the server opens it (KRI-1996);
+    /// elsewhere it only offers to clear a look saved earlier (otherwise Save would stay blocked).
     @ViewBuilder private func looks(_ selection: EditorSelection, canSetLook: Bool) -> some View {
         let saved = slot.map { ($0.lookPreset ?? "none") != "none" || $0.lookAdjustments?.isEmpty == false } ?? false
-        if !session.rendersOnDevice {
+        let phone = session.rendersOnDevice
+        let blocked = phone ? slot.flatMap { session.phoneLookBlockedReason(for: $0) } : nil
+        if !phone || canSetLook {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Look").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                if let blocked { Text(blocked).kriaType(.label).foregroundStyle(KriaColor.mutedInk) }
                 PlanChipFlow(spacing: 8) {
-                    ForEach(NativeEditorWireContract.lookPresets, id: \.self) { value in
+                    ForEach(phone ? ["none", "golden_hour"] : NativeEditorWireContract.lookPresets, id: \.self) { value in
                         let current = NativeEditorWireContract.lookPresets.contains(slot?.lookPreset ?? "") ? slot?.lookPreset ?? "none" : "none"
                         NativeEditorChip(title: nativeEditorWireLabel(value), isOn: current == value, identifier: "native-editor-clip-look-\(value)") {
                             session.setClipLookPreset(clipID: selection.id, preset: value)
                         }
+                        .disabled(blocked != nil && value != "none")
                     }
                 }
             }

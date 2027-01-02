@@ -2,7 +2,7 @@
   "fixture_id": "action_camera_effects",
   "provenance": "authored",
   "footage": "harbor_run",
-  "description": "Parity group camera_effects: a plain request on a phone snapshot, expecting the op applied. The phone has no camera-effect lane; expected to fail.",
+  "description": "Parity group camera_effects: a plain request on a phone snapshot, expecting the op applied.",
   "turns": [
     {
       "turn_id": "t0",
@@ -15,6 +15,7 @@
           "variant_snapshot": {
             "allowed_op_families": [
               "clip",
+              "effect",
               "music",
               "sfx",
               "text",
@@ -514,19 +515,10 @@
               "placements": [],
               "catalog": []
             },
+            "camera_effects": [],
             "editor_ops_version": 2
           }
-        },
-        "raw_text": "{\n  \"intent\": \"reject\",\n  \"ops\": [],\n  \"confidence\": 1.0,\n  \"reply\": \"Camera effects aren't available for this edit.\",\n  \"suggestions\": [],\n  \"needs_clarification\": false,\n  \"clarification_context\": null,\n  \"pending_actions\": [],\n  \"unmet_requests\": [\n    {\n      \"request\": \"Add a camera pulse at 3 seconds.\",\n      \"reason\": \"Camera effects are not supported for this edit.\"\n    }\n  ],\n  \"claimed_ops\": []\n}",
-        "prompt_version": "2026-11-11-v122",
-        "model_actual": "gemini-3.1-pro-preview",
-        "recorded_at": "2026-11-13T08:17:00Z",
-        "latency_s": 22.7,
-        "model_calls": 1,
-        "tokens_in": 28736,
-        "tokens_out": 133,
-        "tokens_thoughts": 2661,
-        "test_run_id": "rf-baseline-20261113-b"
+        }
       }
     }
   ],
@@ -544,8 +536,7 @@
           }
         ],
         "stage": "parsed",
-        "reference_compiles": false,
-        "blocked_reason": "add_camera_effect: I can't change that on this edit yet."
+        "reference_compiles": true
       },
       "source": "Add a camera pulse at 3 seconds.",
       "introduced_in_turn": 0,
@@ -661,23 +652,18 @@
   "reference_probe": {
     "families": [
       "clip",
+      "effect",
       "music",
       "sfx",
       "text",
       "title",
       "transition"
     ],
-    "parsed_ops": [],
-    "parse_outcome": "unsupported",
-    "parse_reasons": [
-      {
-        "op": "add_camera_effect",
-        "reason": "capability_unavailable",
-        "detail": "I can't change that on this edit yet."
-      }
-    ]
-  },
-  "baseline": {
-    "camera_effects-op-applied": "unmet"
+    "parsed_ops": [
+      "add_camera_effect"
+    ],
+    "parse_outcome": "proposed",
+    "parse_reasons": [],
+    "compiles": true
   }
 }

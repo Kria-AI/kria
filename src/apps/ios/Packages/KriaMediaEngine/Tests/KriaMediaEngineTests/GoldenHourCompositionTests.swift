@@ -92,12 +92,6 @@ final class GoldenHourCompositionTests: XCTestCase {
             }
         }
         try JSONSerialization.data(withJSONObject: metrics, options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent("moving-look\(suffix)-report.json"))
-        var resized = recipe
-        resized.canvas.width = 320
-        do {
-            _ = try await AVPlayerPreviewComposer().makePreview(recipe: resized, assetURLs: urls)
-            XCTFail("Resizing before a look must remain unsupported")
-        } catch { XCTAssertEqual(error as? MediaEngineError, .unsupportedCapability) }
     }
 }
 #endif

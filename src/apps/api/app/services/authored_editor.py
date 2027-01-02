@@ -245,9 +245,12 @@ def prepare_authored_editor_commit(
         _require_caption_animation_client,
         _require_clip_dim_gates,
         _require_clip_tilt_gates,
+        _require_phone_clip_look_gates,
         require_editor_clock_reader,
         variant_render_baseline,
+        visual_block_rows,
     )
+    from app.services.generated_scenes import require_visual_graphics_client
     from app.services.phone_editor import _StagedJob
 
     original_job = job
@@ -271,6 +274,8 @@ def prepare_authored_editor_commit(
     _require_caption_animation_client(job, variant, payload)
     _require_clip_tilt_gates(job, variant, payload)
     _require_clip_dim_gates(job, variant, payload)
+    require_visual_graphics_client(visual_block_rows(payload.visual_blocks or []))
+    _require_phone_clip_look_gates(job, variant, payload)
     if not is_authored_timeline(variant) and (
         payload.timeline_slots is None or not any(not row.removed for row in payload.timeline_slots)
     ):

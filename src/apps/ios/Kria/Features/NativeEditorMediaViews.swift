@@ -3276,6 +3276,7 @@ struct NativeMiniStrip: View {
                     panelTitle: footageRows.titles[footageRows.row(slotID: clip.slotID)],
                     showsEndHandle: footageRows.isMember(slotID: clip.slotID),
                     isScene: session.isSceneClip(slotID: clip.slotID),
+                    isChangedWithAI: clip.slotID.map { session.shotVersions[$0] != nil } ?? false,
                     isCleanupSection: cleanupJoinSet.contains(index) || cleanupJoinSet.contains(index + 1)
                 )
             }
@@ -4389,6 +4390,8 @@ private struct NativeClipSurface: View {
     var showsEndHandle = false
     /// KRI-1741: a generated scene moves whole and has no trim handles.
     var isScene = false
+    /// The clip shows a change Kria made with AI.
+    var isChangedWithAI = false
     var isCleanupSection = false
 
     private let minimumDuration: TimeInterval = EditorLimits.minClipSeconds
@@ -4450,6 +4453,7 @@ private struct NativeClipSurface: View {
                 .accessibilityLabel(isScene ? Text("Generated scene, clip \(index + 1), \(duration, specifier: "%.1f") seconds")
                                     : Text("\(accessibilityPrefix)Clip \(index + 1), \(duration, specifier: "%.1f") seconds"))
                 .accessibilityHint(isScene ? Text(NativeEditorSession.sceneClipLockedReason)
+                                   : isChangedWithAI ? Text("Changed with AI. Select it to go back to the original.")
                                    : isCleanupSection ? Text("A cleanup cut joins this section to the recording.") : Text(""))
                 .accessibilityValue(String(format: "%.3f", duration))
                 .accessibilityIdentifier("native-editor-clip-\(index + 1)")
@@ -4458,6 +4462,12 @@ private struct NativeClipSurface: View {
                 .accessibilityAction(named: "Move clip earlier") { onMove(-1) }
                 .accessibilityAction(named: "Move clip later") { onMove(1) }
 
+            if isChangedWithAI, frame.width >= 30 {
+                Image(systemName: "sparkle").font(.system(size: 10, weight: .bold)).foregroundStyle(KriaColor.ink)
+                    .frame(width: 18, height: 18).background(KriaColor.butter, in: Circle())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(4)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
             if isSelected, !isScene {
                 let leading = NativeTrimHandleGeometry.selected(edge: .leading, blockWidth: max(44, frame.width))
                 let trailing = NativeTrimHandleGeometry.selected(edge: .trailing, blockWidth: max(44, frame.width))

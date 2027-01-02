@@ -127,6 +127,7 @@ struct ChatTimelineEntry: Identifiable {
         case sceneSet(SceneSetEntry)
         case cutaway(CutawayOffer)
         case visualAsk(VisualOffer)
+        case visualLook(VisualLookOffer)
         /// The live stage card, under its anchor's message (nil when the card stands for that message or the anchor
         /// has none).
         case stage(ChatTranscriptMessage?)
@@ -274,6 +275,9 @@ enum ChatTimeline {
         }
         for offer in VisualOffer.offers(in: events, itemID: visualItemID) {
             place(ChatTimelineEntry(id: offer.id, sequence: offer.sequence, position: 0, content: .visualAsk(offer)))
+        }
+        for offer in VisualLookOffer.offers(in: events, itemID: visualItemID) {
+            place(ChatTimelineEntry(id: offer.id, sequence: offer.sequence, position: 0, content: .visualLook(offer)))
         }
         if let stage, stage.eventID.map({ id in !events.contains { $0.id == id } }) ?? true {
             place(ChatTimelineEntry(id: "stage", sequence: stage.afterSequence, position: 1, content: .stage(nil)))

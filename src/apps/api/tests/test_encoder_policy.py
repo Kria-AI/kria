@@ -109,6 +109,8 @@ FINAL_OUTPUT_REQUIRED: set[tuple[str, str]] = {
     ("app/pipeline/scene_render.py", "_encode_command"),
     # A generated clip's 1080x1920 copy (KRI-1818), which the phone plays as-is.
     ("app/pipeline/generated_clip.py", "make_phone_copy"),
+    # The parts of a long shot, joined into one such copy (KRI-1830).
+    ("app/pipeline/generated_clip.py", "join_clips"),
 }
 
 # libx264 presets ordered from fastest to slowest. Anything at or stricter

@@ -46,7 +46,19 @@ enum RecapStory {
                 picks.append((weight, best.key))
             }
         }
-        return Set(picks.sorted { $0.0 > $1.0 }.prefix(814).map { $0.1 })
+        // Reserve a small share for each month before large sessions compete
+        // for the rest. Keep the original Vision budget.
+        let byKey = Dictionary(uniqueKeysWithValues:items.map { ($0.key, calendar.component(.month,from:$0.date)) })
+        let ordered = picks.sorted { $0.0 > $1.0 }
+        var counts = [Int:Int]()
+        var result = Set<String>()
+        for (_,key) in ordered {
+            guard let month = byKey[key], counts[month,default:0] < 16 else { continue }
+            counts[month,default:0] += 1
+            result.insert(key)
+        }
+        for (_,key) in ordered where result.count < 814 { result.insert(key) }
+        return result
     }
 
     /// A burst is one observation. Count different days, discount the ubiquitous
@@ -230,10 +242,8 @@ enum RecapStory {
         if items.contains(where: { $0.asset.location != nil }) { merit += 0.28 }
         if items.count < 3 { merit -= 0.65 }
         if items.count > 2 && spans == 1 { merit -= 1.25 }
-        if locationCount == 0 && !milestone { merit -= 1.8 }
         if locationCount >= 15 && pitch >= 2 && groups == 0 { merit += 1.3 }
         if locationCount >= 15 && groups > 0 && pitch >= 1 { merit += 0.45 }
-        if locationCount < 3 && items.count > 10 && !milestone { merit -= 0.8 }
         // Give a distinctive public scene a chance against repeated viewpoints.
         let culture = Self.culture(items)
         if culture != nil && locationCount >= 3 && spans > 1 { merit += culture == "Concert" ? 0.8 : 2.8 }
@@ -242,7 +252,16 @@ enum RecapStory {
                      venue: location, stadium: stadium, milestone: milestone, kind: kind)
     }
 
-    private static func duplicate(_ a: Moment, _ b: Moment) -> Bool {
+    static func reserveScore(_ m: Moment) -> Double? {
+        guard m.signals.analyzed, !m.signals.distraction, !has(m,clutter),
+              !m.video || m.asset.duration >= 1.6 else { return nil }
+        let subject = m.signals.faces > 0 || m.signals.occasion != nil || has(m,scenery) ||
+            has(m,action) || has(m,ceremony) || has(m,arena)
+        guard subject || m.rank > 0.15 else { return nil }
+        return value(m) + (subject ? 1 : 0)
+    }
+
+    static func duplicate(_ a: Moment, _ b: Moment) -> Bool {
         let gap = abs(a.date.timeIntervalSince(b.date))
         return gap < 3 || (a.hash ^ b.hash).nonzeroBitCount <= (gap < 9000 ? 15 : 9) ||
             (gap < 35 && a.signals.faces > 0 && a.signals.faces == b.signals.faces && a.wide == b.wide && a.video == b.video)
@@ -251,17 +270,15 @@ enum RecapStory {
     private static func sequence(_ event: Event) -> [Moment] {
         var selected = [Moment]()
         let outdoor = event.items.filter { has($0, ["outdoor","crowd","field","arena","sky","stadium"]) }.count
-        let anchored = event.items.filter { $0.asset.location != nil }.count >= 4
         let supported = event.items.filter { m in
             guard m.signals.analyzed else { return false }
             if m.signals.distraction || has(m, clutter) { return false }
             if event.milestone && m.signals.occasion != nil { return true }
             if event.stadium && m.signals.matchView { return true }
-            if anchored && m.asset.location == nil && !has(m, ceremony) && !has(m, action) { return false }
             if outdoor >= 3 && m.signals.faces < 2 && !has(m, scenery.union(arena).union(action)) &&
                !has(m, ["outdoor","crowd","sky","field"]) { return false }
             if outdoor >= 3 && has(m, ["tableware","meal","utensil","plate","bowl","kitchen","furniture"]) { return false }
-            if event.stadium && m.asset.location == nil && !has(m,arena) && m.signals.faces < 2 { return false }
+            if event.stadium && !has(m,arena) && !m.signals.matchView && m.signals.faces < 2 && !has(m,["crowd","field","spectator"]) { return false }
             return true
         }
         // A scene earns its extra panels by showing another angle, an
@@ -392,15 +409,11 @@ enum RecapStory {
     }
 
     static func choose(_ items: [Moment], calendar: Calendar, auditID: UUID?) -> [Scene] {
-        let hasGPS = items.filter { $0.asset.location != nil }.count > items.count / 3
         let events = sessions(items, calendar: calendar).compactMap { group -> Event? in
             let clean = group.filter {
                 !$0.signals.distraction && (!has($0, clutter) || has($0, arena) || has($0, action))
             }
             guard !clean.isEmpty else { return nil }
-            if hasGPS && !clean.contains(where: { $0.asset.location != nil || $0.signals.occasion != nil }) &&
-                !clean.contains(where: { has($0, ceremony) }) &&
-                clean.filter({ has($0,arena) || $0.signals.matchView }).count < 2 { return nil }
             return event(clean, calendar: calendar)
         }
         let months = Set(events.map(\.month)).sorted()
@@ -496,13 +509,13 @@ enum RecapStory {
             var extras = [Moment]()
             let local = events.filter { $0.month == month }.flatMap(\.items)
             let clean = local.filter {
-                $0.signals.analyzed && !$0.signals.distraction && !has($0, clutter) && (!hasGPS || $0.asset.location != nil)
+                $0.signals.analyzed && !$0.signals.distraction && !has($0, clutter)
             }
             // Small collections of art, abstract footage or trips may have
             // no recognized people or activities. Keep distinct non-utility
             // images as quick cuts, never assign them a guessed event.
             let labeled = clean.filter { $0.signals.faces >= 2 || has($0, scenery) || has($0, action) || has($0, ceremony) }
-            let unclassified = labeled.isEmpty && local.count <= 12 && !hasGPS
+            let unclassified = labeled.isEmpty && local.count <= 12
             let candidates = unclassified ? clean : labeled.filter { $0.signals.occasion == nil }
             for m in candidates.sorted(by: { value($0) > value($1) }) {
                 guard !used.contains(where: { duplicate($0,m) }),
@@ -530,7 +543,7 @@ enum RecapStory {
         var days = Set<Date>()
         var opening = [Moment]()
         for m in items.filter({ !$0.video && ($0.signals.faces >= 2 || $0.signals.smile || has($0, scenery)) &&
-            !$0.signals.distraction && !has($0, clutter) && (!hasGPS || $0.asset.location != nil) }).sorted(by: { value($0) > value($1) }) {
+            !$0.signals.distraction && !has($0, clutter) }).sorted(by: { value($0) > value($1) }) {
             guard !used.contains(where: { duplicate($0,m) }), days.insert(calendar.startOfDay(for:m.date)).inserted else { continue }
             opening.append(m)
             used.append(m)

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.kria_editor_ops import (
+    MAX_EDITOR_OPS,
     KriaEditorOpError,
     build_editor_snapshot,
     compile_editor_ops,
@@ -241,7 +242,7 @@ def test_reviewed_speech_cut_is_a_separate_revision_fenced_draft() -> None:
     ("ops", "message"),
     [
         ([], "No safe draft change"),
-        ([{"op": "set_title", "title": "New title"}] * 17, "at most 16"),
+        ([{"op": "set_title", "title": "New title"}] * (MAX_EDITOR_OPS + 1), "at most 48"),
         ([{"op": "edit_text", "bar_index": True, "text": "New hook"}], "Text changed"),
         (
             [{"op": "patch_text_style", "bar_index": 0, "patch": {"unsupported": 1}}],
@@ -1142,9 +1143,12 @@ def test_device_variants_do_not_advertise_lanes_the_phone_cannot_render(monkeypa
     )
 
     # KRI-608: the clamped capability map is the gate. A device variant whose clamped map
-    # keeps `sfx` open (Talking / Voiceover / guided with the rollout on) offers it; the
-    # phone still has no camera-effect lane.
+    # keeps `sfx` open (Talking / Voiceover / guided with the rollout on) offers it.
+    # KRI-1997: camera effects follow the same map, closed until their switch is on.
     variant["render_destination"] = "device"
+    families = set(build_editor_snapshot(_job(variant), variant)["allowed_op_families"])
+    assert {"sfx", "effect"} <= families
+    caps["camera_effects"] = False
     families = set(build_editor_snapshot(_job(variant), variant)["allowed_op_families"])
     assert "sfx" in families
     assert "effect" not in families

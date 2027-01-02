@@ -37,17 +37,17 @@ message}`. `state` is `offered`, `making`, `ready`, `placed`, `removed` or `fail
 | 3 | Two taps buy twice | One take per ask until it fails | `test_3_*` |
 | 4 | She pays more than the card said | `ask_changed`, nothing bought | `test_4_*` |
 | 5 | The change does not line up with the shot, so people or the camera jump | The piece starts on the clip's own second and crop, and plays from there | `test_5_*` |
-| 6 | The result plays longer than its clip and hides the next one | It covers the clip at most. A clip over 5 s is covered for its first 5 s, and the reply says so | `test_6_*` |
+| 6 | The result plays longer than its clip and hides the next one | It covers the clip at most, whatever its length (rows N1 to N9). When the notice she accepted names five seconds, only those are sent and covered, and the reply says so | `test_6_*` |
 | 7 | The original footage is lost | It stays under the result. Undo, `DELETE` and Save without it give the first video back | `test_7_*` |
 | 8 | She takes it out and the next read puts it back | It is placed by itself once only | `test_8_*` |
 | 9 | A second change of the same clip is refused, both play, or an older one that finishes late replaces it | The one ordered last stays. Placement refuses an ask older than the `visual-` block already over that clip (`ask_no_room`). A refused automatic placement still counts as that one try, so taking the newer change out does not put the older one back | `test_9_*`, `test_7_9_*` |
 | 10 | It hides a picture she placed there herself | Refused before buying (`ask_no_room`) | `test_10_*` |
-| 11 | A sped-up clip, a tilted clip or a generated clip is asked about | Refused in the reply with the reason, no card | `test_11_*` |
+| 11 | A tilted clip or a card is asked about | Refused in the reply with the reason, no card. A clip that plays faster or slower, freezes or was made by Kria can be changed (rows T1 to T3) | `test_11_*` |
 | 12 | An older app gets a card it cannot draw, or the switch is off | The chat model is not told about asks, and its prompt is byte-identical | `test_12_*` |
 | 13 | A task that runs twice posts two cards | One card per ask | `test_13_*` |
 | 14 | A failed clip can never be tried again | The next `make` is a new take | `test_14_*` |
 | 15 | Chat says "done" when nothing was changed yet | The reply says what the card will do | `test_1_*` |
-| 16 | A photo is refused, is sent sideways or in another crop than the video shows, or an iPhone's HEIC cannot be read | It is sent as a still shot of 2 to 5 s, upright, in the video's crop. A file that does not open is `ask_clip_unusable`, and nothing is bought | `test_16_*` |
+| 16 | A photo is refused, is sent sideways or in another crop than the video shows, or an iPhone's HEIC cannot be read | It is sent as a still shot, upright, in the video's crop. A file that does not open is `ask_clip_unusable`, and nothing is bought | `test_16_*` |
 | 17 | A clip that is neither 9:16 nor 16:9 is sent with the black bars of the phone's copy | Only the clip is sent | `test_17_*` |
 | 18 | The file of a quick shot is shorter than the 2 s fal makes at least | Its last picture stands still for the rest, which the video never shows. A file that ends inside the shot is still refused | `test_18_*` |
 
@@ -156,10 +156,96 @@ Ideas and asks answer `preview_url` too. `make {estimate_usd, with_preview}` sen
 | W6 | The message is lost before the model was asked, and the card waits for ever | After 3 minutes it is sent once more, then `none` | `test_w6_*` |
 | W7 | The shot changed or is gone since | Nothing is drawn or paid | `test_w7_*` |
 | W8 | Picking the idea draws it again | The ask has the idea's picture | `test_w8_*` |
-| W9 | One video uses up the month | At most 20 for a video | `test_w9_*` |
+| W9 | One video uses up the month | At most 60 for a video and 300 for its looks, inside the month's budget | `test_w9_*` |
 | W10 | Another creator asks, or the chat's public state shows the files | Refused, and hidden | `test_w10_*` |
 | W11 | The look at the finished clip judges words about a picture it does not see | It reads her words without them | `test_w11_*` |
 | W12 | Her photo goes to the model without her yes, or after she took it back | Asked for when it is ordered and again right before the model. Nothing is sent, and it can be ordered once she agrees | `test_w12_*` |
+
+### One look for the whole video
+
+"Make my whole video look like an oil painting", or a photo with "make my video feel like this". The copilot
+answers with `request_look {title, request, prompt, photo_id?}` and the chat gets one card
+(`visual_look_offer`). A look (`services/visual_looks.py`) is a group of ordinary `change_clip` asks, one
+for each shot, that share its id. What they have in common is a picture: the first finished preview is sent
+along when the others are drawn. Test of 1 January 2027 on three shots: with it they shared 69% of their
+colours, from the words alone 57%.
+
+- `GET /plan-items/{item_id}/visual-looks/{id}` answers the look with its asks. Like an ask's card, reading it
+  puts finished clips in the video.
+- `POST .../make {estimate_usd}` makes every shot. `POST .../place` puts them back in, `DELETE` takes them all
+  out in one step that Undo takes back.
+- Only for an app that names `visualLooks`, while previews are on.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| L1 | An app that cannot draw the card is offered a look, or its chat shows an unknown event | The operation is not offered and the event is hidden | `test_l1_*` |
+| L2 | The shots do not match | The others are drawn with the first finished preview as a second picture, and wait for it. When the model refuses the first, the next one leads | `test_l2_*` |
+| L3 | A photo of another video or creator is used, or its content comes into the shots | Only photos of this video are offered and accepted. It goes to the first picture only, with words that ask for its palette, light and texture. A photo she has just sent counts before Kria has looked at it. When it is gone nothing is drawn or bought | `test_l3_*` |
+| L4 | Two taps, two phones or a message that comes twice buy twice | One clip for each shot | `test_l4_*` |
+| L5 | She taps before the previews are there | They are drawn first. A shot without one after about 3 minutes is made from the words | `test_l5_*` |
+| L6 | One shot fails or changed meanwhile, and the whole look stops | The others go on. The answer says how many are in, and another tap makes only the missing ones | `test_l6_*` |
+| L7 | A message is lost and the card waits for ever | Reading sends it again after 4 minutes in which nothing of the video moved, twice at most, then the shot counts as not made | `test_l7_*` |
+| L15 | A long video has more shots than the worker draws in time, and the last ones lose their picture | Four are drawn at a time, and waiting for a turn is no failure | `test_l15_*` |
+| L8 | Shots Kria cannot change (tilt, cards, text scenes, her own picture over them) break the look, or are promised | They are left out, and the answer has both numbers | `test_l8_*` |
+| L9 | Taking the look out needs a tap for each shot, or takes out a picture she placed | One step for all of its clips, nothing else | `test_l9_*` |
+| L10 | The price grew since she saw the card | Nothing is bought | `test_l10_*` |
+| L11 | Another creator reads or makes it, or the chat's public state shows the words | Refused, and hidden | `test_l11_*` |
+| L12 | Something is drawn or bought without her yes to the notice | Refused before anything is ordered | `test_l12_*` |
+| L13 | Night becomes day (it did in the test) | The words for the model ask to keep each shot's time of day and weather | prompt, not tested |
+| L14 | "Like a film camera took it" becomes a plain faded tone, or a painting, scratches and borders | The words for the model make it a look (Emir, 1 January) that stays a real recording: film colours, glow, moving grain | prompt, not tested with the real models |
+
+### Shots and videos of any length
+
+Emir, 1 January 2027: "Don't add such limiting rules, we should be able to use it for all length and types
+of videos." There is no limit on the length of a shot or the number of shots. What is left: the month's
+budget, and the notice. A creator whose notice says "up to five seconds" (`2026-12-29`) is changed
+for five seconds; the one that says the whole clip (`2027-01-01`, apps that name `longClipEdits`) has no such
+limit.
+
+One request makes at most 15 s (`shot_pieces.LONGEST_S`), and no more than `AI_FAL_MAX_REQUEST_USD`
+pays for. The model itself takes 45 s. 15 s costs $3 at list price when a result is lost, its file fits the
+20 MB a row may hold, and parts are made side by side. `shot_pieces.pieces(length_s, cuts)` cuts a longer shot into parts that
+share 0.4 s; ``cuts`` are welcome seams, such as pauses in speech. Each part is a paid row with
+`visual_ask.piece`. The last tap's order is on the ask (`pieces`). The worker makes each part, and `join`
+dissolves the finished parts into one clip, which is a free row of its own and the ask's only take.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| N1 | The parts do not line up with the shot, or a seam jumps | Every part starts on its own second of her footage. The joined clip has exactly the shot's frames, and 0.4 s turn one part into the next | `test_n1_*`, `test_shot_pieces.py` |
+| N2 | More than five seconds go to fal under the notice that says five | Five are sent. The long notice is asked for again right before each part | `test_n2_*`, `test_6_*` |
+| N3 | Two taps, or a message that comes twice, buy a part twice | One row for each part and tap | `test_n3_*` |
+| N4 | One part fails and the whole shot is paid again | The others are kept, and another tap buys only the failed part | `test_n4_*` |
+| N5 | A message is lost and the card waits for ever | After 4 minutes without a new clip it is sent again, twice at most, then the ask has failed and can be tapped again | `test_n5_*` |
+| N6 | A part shows up in Visuals, or in the video before the others are there | Only the joined clip is a Visual and can be placed | `test_n1_*` |
+| N7 | A bad part is joined before it was made again | Joining waits until no part is made or due to be made again | `test_n7_*` |
+| N8 | Parts stay in storage after they are joined, or are used again after she deleted the clip | They are deleted and marked `joined_into` | `test_n1_*` |
+| N9 | AI versions use up the 20 visuals she can place | They are not counted, on the server and in the app | `test_n9_*`, `testN9*` |
+| T1 | A clip that plays faster or slower is out of step with its AI version | The footage is sent as the video plays it. Another speed is another shot (`ask_clip_gone`) | `test_t1_*` |
+| T2 | A frozen clip shows footage after its freeze | The last picture stands still in the piece too | `test_t2_*` |
+| T3 | A new clip in a horizontal video has black bars | It is made in 16:9 | `test_t3_*` |
+
+### A changed clip in the timeline
+
+Emir, 1 January 2027: the change "should replace the video in the timeline, but if the user clicks on the clip they
+should be able to revert and use the original instantly". It is stored as before, a picture (`visual-<ask>`) over her
+untouched clip. What changed is what she sees: the clip itself shows the change, with a small sparkle, and the picture has no bar
+of its own. Selecting the clip offers "Use original", then "Use AI version". Both only change the open edit, as one undo
+step, and reach the server with the next Save. A picture belongs to the clip it starts in and does not play past; without one
+it is an ordinary visual.
+
+The picture goes with the seconds it was made from, for edits by hand (`Core/NativeShotVersions.swift`) and from chat
+(`services/shot_versions.py`). When a clip is cut, the second piece of the picture is `visual-<ask>~2`.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| S1 | A clip is moved, or an earlier one gets shorter, and the change shows over another clip | It goes with its clip | `test_s_*`, `testS1*` |
+| S2 | A trim at the start or the end puts the change out of step with the sound, or over the next clip | Trimmed with the clip, and in step with her footage | `test_s_*`, `testS2*` |
+| S3 | A clip that is cut or duplicated loses the change in one part, or "Take it out" leaves a part | Both parts have it, and it goes out as one | `test_s3_*`, `testS3*` |
+| S4 | The clip is deleted, or gets other footage, and the change stays | It goes too, and Undo brings both back | `test_s_*`, `testS4*` |
+| S5 | "Use original" waits for the server, loses her trims, or cannot be taken back | At once, one undo step. "Use AI version" puts the change over the clip as it is now | `testS5*` |
+| S6 | The change is still a bar under Visuals, or a visual she placed herself disappears from there | Only a change that fits its clip is shown as the clip | `testS6*` |
+| S7 | The versions panel and the timeline disagree before a Save | Both read the open edit | `testS7*` (screen test) |
+| S8 | Two clips that fade into each other share those seconds, so changing the second one takes the change of the first one out | Only the clip's own change is replaced. Where both play, the later clip's is on top | `test_s8_*` |
 
 ### On the iPhone
 
@@ -210,3 +296,16 @@ A picture is ordered when its idea is on the screen.
 | X5 | "Make clip" waits for the picture, or a picture that does not open leaves a hole | The button always works; her own shot stays behind it | `testP2P7*` |
 | X6 | Dragging the handle opens the project list, or VoiceOver cannot compare | The drag stays on the picture, and it can be adjusted by swipe | `testP3*` (screen test) |
 | X7 | German at the largest text covers the picture | The words on it stop growing | `testP10*` (screen test) |
+
+One look (`Core/VisualLook.swift`, `Features/VisualLookCard.swift`) is one card with up to three shots: the change above the
+shot as it is. The app that draws it names `visualLooks`.
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| K1 | Two taps, a lost answer or another price buys twice, or for more than she saw | One order for the price the app read; after no answer it reads and never buys by itself | `testK1*` |
+| K2 | Without a connection the card waits for ever | As for one ask: about a minute of silence, then "Check again" | `testK2*` |
+| K3 | Clips go in one by one and the editor shows the old video | The editor reads the video each time their number changes | `testK1*`, `testK3*` |
+| K4 | One shot fails | The card says how many shots have the look, and one tap makes the missing ones | `testK1K4K6*` (screen test) |
+| K5 | Something is bought without her yes, or unsaved edits are lost | Her yes and a Save come first; "Not now" is no error | `testK5*` |
+| K6 | An unknown state or a broken event sells something or leaves a hole | Nothing is for sale, no card is drawn | `testK6*` |
+| K7 | German at the largest text pushes the buttons off the card | Every button can be reached; the words on the pictures stop growing | `testK7*` (screen test) |

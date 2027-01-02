@@ -20,7 +20,7 @@ Ways this fails, written before the code:
 8. A designed row (KRI-1581) is restyled twice: its own shadow or scrim is replaced, or its
    colour changes.
 9. Captions and pins change: the rule is for informative text only.
-10. The flag-off path changes.
+10. The flag-off path changes (KRI-1982 changed it on purpose: one colour per video).
 """
 
 from __future__ import annotations
@@ -47,8 +47,9 @@ pytestmark = pytest.mark.journey("kri-1585-informative-text")
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "kri1585_kyoto"
 CACHE = Path(__file__).resolve().parents[5] / ".cache" / "kri1585-kyoto"
 ROOF_ROW = "creation-f286f919bed8-1"
-# sha256 of `_flag_off_restyle()` computed on origin/main 12c59fec29, before this change.
-FLAG_OFF_WITH_FRAMES_SHA256 = "7ba16b087e2c682f5f080cb40fdf733c5b6fd4f7239f9229dbae7301160c9c50"
+# sha256 of `_flag_off_restyle()`. Re-pinned for KRI-1982: the only change from origin/main
+# 12c59fec29's value is the second Kyoto row, white -> black (the other rows' fill).
+FLAG_OFF_WITH_FRAMES_SHA256 = "34cdfa7c60300e04d05845948de392b0f6595ae4060ceb6ae704b93858ab46c6"
 
 
 def _load(name: str) -> dict:
@@ -137,9 +138,12 @@ def test_flag_off_restyle_with_frames_is_byte_identical_to_main():
     assert digest == FLAG_OFF_WITH_FRAMES_SHA256
 
 
-def test_flag_off_still_flips_the_fill_per_row():
+def test_flag_off_takes_one_fill_for_every_row():
+    # KRI-1982: two rows over bright footage outvote the one over dark. This creator saved
+    # "no shadow", so none is added.
     shipped = _restyle(_rows(), _under_rows([235, 20, 235]), stamped=False)
-    assert [row["color"] for row in shipped] == ["#000000", "#FFFFFF", "#000000"]
+    assert [row["color"] for row in shipped] == ["#000000", "#000000", "#000000"]
+    assert all(row["shadow_enabled"] is False for row in shipped)
     assert all(LEGIBILITY_PARAM not in row["source_params"] for row in shipped)
 
 
