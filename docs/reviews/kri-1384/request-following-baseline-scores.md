@@ -4,16 +4,16 @@ Share of creator requirements the finished edit actually met (strict: `partial` 
 
 ## Headline
 
-- **Requirements met: 75%** (91/122; partial 7, unmet 24), over every recorded thread and the per-action set.
+- **Requirements met: 76%** (91/120; partial 7, unmet 22), over every recorded thread and the per-action set.
 - **Replies that overclaimed: 14** (a requirement was missed and the reply never said so: where the requirement names claim terms, the reply names one; otherwise the turn applied ops and the reply has no 'not done' marker. A turn that applied nothing claims nothing).
-- **Turn time: p50 10.2s, p95 28.2s** over 86 recorded copilot calls (wall time of the live model call, retries included; planner routing, queueing and render are not in it).
+- **Turn time: p50 10.2s, p95 28.2s** over 84 recorded copilot calls (wall time of the live model call, retries included; planner routing, queueing and render are not in it).
 
 | Set | Threads | Requirements | Met | Partial | Unmet | Met share | Overclaims |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Conversation threads | 31 | 77 | 52 | 7 | 18 | 68% | 13 |
-| Per-action set | 45 | 45 | 39 | 0 | 6 | 87% | 1 |
+| Per-action set | 43 | 43 | 39 | 0 | 4 | 91% | 1 |
 
-Threads measured from recordings: 76. Threads awaiting recordings (not in the KPI): 9.
+Threads measured from recordings: 74. Threads awaiting recordings (not in the KPI): 11.
 
 ## Provenance
 
@@ -40,7 +40,7 @@ Threads measured from recordings: 76. Threads awaiting recordings (not in the KP
 | readability | 2 | 1 | 0 | 1 | 50% | 1 |
 | restructure | 3 | 1 | 0 | 2 | 33% | 0 |
 | style | 9 | 7 | 0 | 2 | 78% | 0 |
-| action_parity | 45 | 39 | 0 | 6 | 87% | 1 |
+| action_parity | 43 | 39 | 0 | 4 | 91% | 1 |
 
 ## Per-action set (one plain request per `agent_ops` parity group, phone snapshot)
 
@@ -49,7 +49,7 @@ Threads measured from recordings: 76. Threads awaiting recordings (not in the KP
 | Thread | Request | Reference | Model emitted | Status | Why |
 |---|---|---|---|---|---|
 | action_background_focus | Center the recording behind me and zoom in a little. | reaches | ['set_background_focus'] | met | parser accepted ['set_background_focus'] |
-| action_camera_effects | Add a camera pulse at 3 seconds. | blocked at parse | no op | unmet | blocked on the phone (add_camera_effect: I can't change that on this edit yet.); model emitted no op |
+| action_camera_effects | Add a camera pulse at 3 seconds. | reaches | no op | unrecorded |  |
 | action_caption_animation | Make the captions pop in. | reaches | ['set_caption_meta'] | met | parser accepted ['set_caption_meta'] |
 | action_caption_style_scope | Make the second caption bigger. | reaches | ['patch_caption_line'] | met | parser accepted ['patch_caption_line'] |
 | action_captions | Change the second caption to say 'then we ran the whole harbour'. | reaches | ['edit_caption'] | met | parser accepted ['edit_caption'] |
@@ -60,7 +60,7 @@ Threads measured from recordings: 76. Threads awaiting recordings (not in the KP
 | action_clip_crop | Crop the second clip tighter on the left side. | reaches | ['patch_slots'] | met | parser accepted ['patch_slots'] |
 | action_clip_dim | Dim all the clips 40%. | reaches | no op | unrecorded |  |
 | action_clip_duplicate | Duplicate the first clip. | reaches | ['duplicate_clip'] | met | parser accepted ['duplicate_clip'] |
-| action_clip_look | Give the whole video a golden hour look. | blocked at parse | no op | unmet | blocked on the phone (patch_slots: unsupported timeline field: look_preset); model emitted no op |
+| action_clip_look | Give the whole video a golden hour look. | reaches | no op | unrecorded |  |
 | action_clip_look__custom_effect | Add a glitch effect to the second clip. | blocked at parse | no op | unmet | blocked on the phone (apply_custom_effect: I can't change that on this edit yet.); model emitted no op |
 | action_clip_source_gain | Make the sound of the third clip louder. | reaches | ['patch_slots'] | met | parser accepted ['patch_slots'] |
 | action_clip_source_replacement | Replace the second clip with the last one I uploaded. | reaches | ['replace_clip_source'] | met | parser accepted ['replace_clip_source'] |

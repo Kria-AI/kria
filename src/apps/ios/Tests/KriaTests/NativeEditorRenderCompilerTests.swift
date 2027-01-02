@@ -237,6 +237,31 @@ import KriaMediaEngine
         XCTAssertEqual(rendered.rate, 1)
     }
 
+    /// G1 in docs/pipelines/visual-graphics.md: without its mask an animation is a black picture over her clips.
+    func testG1AnAnimationInTheVisualsLaneKeepsItsMask() throws {
+        let fingerprint = AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100)
+        func source(_ name: String) -> ResolvedEditorSource {
+            ResolvedEditorSource(clipIndex: 0, mediaID: name,
+                asset: MediaAsset(id: name, relativePath: "\(name).mp4", fingerprint: fingerprint, duration: 4),
+                url: URL(fileURLWithPath: "/fixture/\(name).mp4"))
+        }
+        let clip = EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: 0, start: 0, end: 4,
+            trimIn: 0, trimOut: 4, sourceDuration: 4, slotID: "slot")
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        for (path, masked) in [("users/u/sun.scene-alpha.mp4", true), ("users/u/sea.mp4", nil)] as [(String, Bool?)] {
+            var document = EditorDocument(snapshot: NativeEditorUITestFixtures.captionVisuals.serverSnapshot)
+            document.captionCues = []
+            document.visualBlocks[0].startS = 1
+            document.visualBlocks[0].endS = 3
+            document.visualBlocks[0].raw["media_kind"] = .string("video")
+            document.visualBlocks[0].raw["src_gcs_path"] = .string(path)
+            let recipe = try compiler.compile(document: document, clips: [clip], items: [], sources: [0: source("original")],
+                mediaSources: ["visual:paper-media:paper-media": source("graphic")]).recipe
+            let rendered = try XCTUnwrap(recipe.tracks.first(where: { $0.kind == .overlay })?.clips.first)
+            XCTAssertEqual(rendered.visualPlacement?.sceneAlpha, masked)
+        }
+    }
+
     func testExplicitWordDisplaySeparatesWordsAndClampsEditedTiming() throws {
         let source = ResolvedEditorSource(clipIndex: 0, mediaID: "original", asset: MediaAsset(id: "local", relativePath: "original.mov",
             fingerprint: AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100)), url: URL(fileURLWithPath: "/fixture/original.mov"))
@@ -265,6 +290,24 @@ import KriaMediaEngine
             // Highlight on: the highlight colour. Off: the plain caption colour, so nothing is tinted.
             XCTAssertEqual(karaoke.highlight, highlighted ? TextInk(red: 1, green: 0, blue: 0, alpha: 1) : TextInk(red: 1, green: 1, blue: 1, alpha: 1))
         }
+    }
+
+    /// KRI-1997: both zoom shapes reach the recipe; a hold is not turned into a pulse or refused.
+    func testZoomPulseAndHeldZoomInReachTheRecipe() throws {
+        let fingerprint = AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100)
+        let source = ResolvedEditorSource(clipIndex: 0, mediaID: "original", asset: MediaAsset(id: "base", relativePath: "base.mov", fingerprint: fingerprint),
+            url: URL(fileURLWithPath: "/fixture/base.mov"))
+        let clip = EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: 0, start: 0, end: 3,
+            trimIn: 0, trimOut: 3, sourceDuration: 3, slotID: "slot")
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let effects = [(CameraEmphasis.pulseEasing, 0.0), (CameraEmphasis.holdEasing, 1.0)].map { easing, start in
+            EditorCameraEffect(id: easing, startS: start, endS: start + 1, effect: CameraEmphasis.token,
+                raw: ["token": .string(CameraEmphasis.token), "intensity": .number(0.05), "easing": .string(easing)])
+        }
+        let items = effects.map { NativeEditorTimelineItem(selection: .init(kind: .cameraEffect, id: $0.id), start: $0.startS, end: $0.endS) }
+        let recipe = try compiler.compile(document: EditorDocument(cameraEffects: effects), clips: [clip], items: items, sources: [0: source]).recipe
+        XCTAssertEqual(recipe.cameraPulses.map(\.easing), [nil, .easeInHold])
+        XCTAssertEqual(recipe.cameraPulses.map(\.start), [0, 1])
     }
 
     func testStyledLegacyOverlayCompilesZeroAndPositiveFrozenTail() throws {

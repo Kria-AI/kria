@@ -120,6 +120,7 @@ from app.pipeline.caption_language import (
 from app.pipeline.caption_spelling import extract_spelling_asks, is_mishearing
 from app.pipeline.explicit_speech_cut import speech_cut_tokens
 from app.pipeline.phone_talking_closing_card import asks_closing_card
+from app.pipeline.platform_safe_area import SAFE_TOP
 from app.pipeline.sequence_text_evidence import complete_sequences, sequence_lineage
 from app.pipeline.song_captions import mentions_lipsync
 from app.schemas.clip_intents import PLACEHOLDER_LABEL_TEXT
@@ -12909,11 +12910,24 @@ def _check_style(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
     )
 
 
+def _starts_at_safe_top(row: TextStyleRow) -> bool:
+    """A tall title at the top: its centre is low, its first line is where the top begins."""
+    from app.pipeline.text_stack_layout import measure_text_block  # noqa: PLC0415
+
+    if row.layout_row is None or row.y_frac is None:
+        return False
+    height = measure_text_block(row.layout_row, width=row.canvas_width)["height"]
+    return abs(row.y_frac - height / row.canvas_height / 2 - SAFE_TOP) <= 0.03
+
+
 def _row_at(row: TextStyleRow, x: float, y: float) -> bool | None:
     """Whether a label row sits at an anchor; None when the row does not say where it is."""
+    named = {LABEL_ANCHORS[key][1]: key for key in ("top", "middle", "bottom")}.get(y)
     if row.position == "custom" and row.x_frac is not None and row.y_frac is not None:
-        return abs(row.x_frac - x) <= 0.06 and abs(row.y_frac - y) <= 0.08
-    named = {0.12: "top", 0.5: "middle", 0.78: "bottom"}.get(y)
+        # "The top" says a height: a text aligned to a side is there too (KRI-1994).
+        sided = named is not None and x == 0.5 and row.alignment in ("left", "right")
+        high = abs(row.y_frac - y) <= 0.08 or (named == "top" and _starts_at_safe_top(row))
+        return (sided or abs(row.x_frac - x) <= 0.06) and high
     if row.position in ("top", "middle", "bottom") and named is not None:
         return row.position == named and abs(x - 0.5) <= 0.06
     return None

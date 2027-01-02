@@ -57,8 +57,7 @@ def read(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> dict[str, Any]
         "base_generation": variant_render_baseline(opened.variant),
         "groups": [
             _group(group, edit, made)
-            for group in edit.get(effect_groups.KEY) or []
-            if effect_groups.known(group)
+            for group in effect_groups.moments(edit.get(effect_groups.KEY) or [])
         ],
         "locks": locks(opened.job, edit),
     }

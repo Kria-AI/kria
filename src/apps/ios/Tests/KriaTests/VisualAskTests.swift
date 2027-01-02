@@ -6,8 +6,8 @@ import XCTest
 @MainActor final class VisualAskTests: XCTestCase {
     private static let id = "5b0f6f0e-7c1a-4d43-9b2e-8f2f6f1a7c11"
 
-    private static func ask(_ state: String, price: String? = "0.60", code: String? = nil, message: String? = nil) -> VisualAsk {
-        let body: [String: Any] = ["ask_id": id, "kind": "change_clip", "request": "Make it snow", "start_s": 2.0, "covers_s": 3.0, "seconds": 3,
+    private static func ask(_ state: String, price: String? = "0.60", code: String? = nil, message: String? = nil, kind: String = "change_clip") -> VisualAsk {
+        let body: [String: Any] = ["ask_id": id, "kind": kind, "request": "Make it snow", "start_s": 2.0, "covers_s": 3.0, "seconds": 3,
                                    "estimate_usd": price as Any? ?? NSNull(), "state": state, "code": code as Any? ?? NSNull(),
                                    "message": message as Any? ?? NSNull()]
         return try! JSONDecoder().decode(VisualAsk.self, from: JSONSerialization.data(withJSONObject: body))
@@ -106,6 +106,26 @@ import XCTest
             await asks.waitForIdle()
             XCTAssertEqual(client.calls, ["read"])
         }
+    }
+
+    /// G11 in docs/pipelines/visual-graphics.md. None of her footage is sent, so no answer about that is asked for.
+    func testG11AnAnimationHasNoPriceAndAFailedOneIsTriedAgain() async {
+        func graphic(_ state: String) -> VisualAsk { Self.ask(state, price: nil, kind: "add_graphic") }
+        let client = FakeVisualAskClient(reads: [graphic("failed"), graphic("making"), graphic("placed")], makes: [.success(graphic("making"))])
+        let asks = await shown(client, consent: .declined)
+        asks.make(Self.id)
+        asks.make(Self.id)
+        await asks.waitForIdle()
+        XCTAssertEqual(client.calls, ["read", "make 0", "read", "read", "draft"])
+        for state in ["offered", "making", "ready", "placed", "removed"] { XCTAssertFalse(graphic(state).canBeMade, state) }
+    }
+
+    /// G10: it has its own bar and its own card, and is no version of the clip under it.
+    func testG10AnAnimationIsNoVersionOfItsClip() async {
+        let graphic = Self.ask("placed", price: nil, kind: "add_graphic")
+        XCTAssertEqual(graphic.cardID, "graphic-\(Self.id)")
+        XCTAssertNil(NativeShotVersions.askID(graphic.cardID))
+        XCTAssertEqual(NativeShotVersions.askID(Self.ask("placed").cardID), Self.id)
     }
 
     func testP4WithoutHerYesNothingIsSentAndNotNowIsNoError() async {

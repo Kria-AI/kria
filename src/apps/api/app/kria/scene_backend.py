@@ -11,6 +11,7 @@ turned on by mistake cannot show a card that has nothing behind it.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -126,7 +127,16 @@ class SceneBackend(Protocol):
         ...
 
     def preview_scene(
-        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, prompt: str, event_id: uuid.UUID
+        self,
+        *,
+        owner_id: uuid.UUID,
+        item_id: uuid.UUID,
+        prompt: str,
+        event_id: uuid.UUID,
+        length_s: float | None = None,
+        faces: Sequence[Sequence[float]] = (),
+        light: Sequence[Sequence[Sequence[int]]] = (),
+        graphic: bool = False,
     ) -> SceneMade:
         """Design and render a library asset without writing a draft."""
         ...

@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-01-v160",
+  "prompt_version": "2027-01-02-v167",
   "input": {
     "utterance": "Wie lang ist das Video?",
     "prior_turns": [],
@@ -83,5 +83,5 @@
     },
     "recorded": "live run 1 of 3 on 2027-01-01, gemini-3.1-pro-preview; whitespace compacted"
   },
-  "prompt_sha": "ca9251686acd6006"
+  "prompt_sha": "76eab8beddccdbf5"
 }

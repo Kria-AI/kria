@@ -44,6 +44,8 @@ LOOK_PRESETS = (
     "golden_hour",
     "faded_analog",
 )
+# What a phone-rendered edit draws (KRI-1996).
+PHONE_LOOK_PRESETS = ("none", "golden_hour")
 TRANSITIONS = ("cut", "crossfade", "dip_to_black", "flash")
 TRANSITION_MIN_S = 0.1
 TRANSITION_MAX_S = 0.3
@@ -85,6 +87,12 @@ def offered_patch_keys(snapshot: dict) -> frozenset[str]:
         return capabilities.get(key) is not False
 
     return frozenset(key for key in _PATCH_KEYS if is_open(key))
+
+
+def _offered_looks(snapshot: dict) -> tuple[str, ...]:
+    capabilities = snapshot.get("timeline_patch_capabilities")
+    only = isinstance(capabilities, dict) and capabilities.get("golden_hour_only") is True
+    return PHONE_LOOK_PRESETS if only else LOOK_PRESETS
 
 
 def offered_tilt_parts(snapshot: dict | None) -> dict[str, bool]:
@@ -380,6 +388,14 @@ def _coerce_patch_slots(name: str, payload: dict, snapshot: dict, state: Any) ->
         unavailable = say(
             en="I can't dim clips on this edit.",
             tr="Bu videoda klipleri karartamıyorum.",
+        )
+        state.reject(op=name, reason="capability_unavailable", detail=unavailable)
+        state.reply_notes.append(unavailable)
+        return None
+    if "look_preset" in clean and clean["look_preset"] not in _offered_looks(snapshot):
+        unavailable = say(
+            en="Golden Hour is the only look I can put on clips in this edit.",
+            tr="Bu videoda kliplere yalnızca Altın Saat görünümünü verebiliyorum.",
         )
         state.reject(op=name, reason="capability_unavailable", detail=unavailable)
         state.reply_notes.append(unavailable)
@@ -802,6 +818,14 @@ def _tilted(row: dict[str, Any], patch: dict[str, Any], *, clip_number: int) -> 
     ).row()
 
 
+def _phone_look_obstacle(row: dict[str, Any], patch: dict[str, Any]) -> str | None:
+    """Why the phone can't draw a look on this row: ``photo``, ``tilted`` or None."""
+    if row.get("media_kind") == "blank" or _is_image(row):
+        return "photo"
+    tilt = patch["tilt"] if "tilt" in patch else row.get("tilt")
+    return "tilted" if tilt else None
+
+
 def _op_patch_slots(state: Any, op: dict[str, Any]) -> None:
     ops = _ops()
     patch = dict(op.get("patch") or {})
@@ -813,8 +837,11 @@ def _op_patch_slots(state: Any, op: dict[str, Any]) -> None:
         state, "audio", default=False
     ):
         raise _err("Source audio is not available for these clips")
-    if "look_preset" in patch and (on_device or not _clip_capability(state, "looks")):
-        raise _err("Looks are not available for this edit")
+    if "look_preset" in patch:
+        if not _clip_capability(state, "looks", default=not on_device):
+            raise _err("Looks are not available for this edit")
+        if on_device and patch["look_preset"] not in PHONE_LOOK_PRESETS:
+            raise _err("Golden Hour is the only look this edit can use")
     if "playback_rate" in patch and (
         not source_window_timeline
         or not _clip_capability(state, "playback_rate", default=not on_device)
@@ -844,6 +871,8 @@ def _op_patch_slots(state: Any, op: dict[str, Any]) -> None:
     applied = 0
     tilt_unchanged = False
     dim_unchanged = False
+    look_unchanged = False
+    look_skipped: dict[str, list[int]] = {"photo": [], "tilted": []}
     duration_only_on_cut = False
     for index in indexes:
         row = rows[index]
@@ -958,9 +987,19 @@ def _op_patch_slots(state: Any, op: dict[str, Any]) -> None:
                     row["source_end_s"] = float(row.get("in_s") or 0) + duration * rate
                 applied += 1
         if "look_preset" in patch:
-            row["look_preset"] = patch["look_preset"]
-            row["look_adjustments"] = None
-            applied += 1
+            skip = (
+                _phone_look_obstacle(row, patch)
+                if on_device and patch["look_preset"] != "none"
+                else None
+            )
+            if skip is not None:
+                look_skipped.setdefault(skip, []).append(active.index(index) + 1)
+            elif on_device and (row.get("look_preset") or "none") == patch["look_preset"]:
+                look_unchanged = True
+            else:
+                row["look_preset"] = patch["look_preset"]
+                row["look_adjustments"] = None
+                applied += 1
         if "source_crop" in patch:
             if patch["source_crop"] is not None and row.get("layout") == "supporting_card":
                 # A card photo is drawn whole on the phone; there is nothing to crop.
@@ -1011,6 +1050,16 @@ def _op_patch_slots(state: Any, op: dict[str, Any]) -> None:
 
         layout_split_timeline(rows, state.split_screen_sections)
     if not applied:
+        if look_skipped["tilted"]:
+            raise _err("A tilted clip can't take a look. Straighten it first")
+        if look_skipped["photo"]:
+            raise _err("Golden Hour works on video clips, not photos")
+        if look_unchanged:
+            raise _err(
+                "Those clips have no look to remove"
+                if patch["look_preset"] == "none"
+                else "Those clips already have Golden Hour"
+            )
         if dim_unchanged:
             raise _err(
                 "Those clips have no dim to remove"

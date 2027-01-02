@@ -111,6 +111,7 @@ SCENE_DESIGNER_PROMPT_SOURCES: tuple[str, ...] = (
     # SCENE_FONTS, the prompt's face menu, is defined there.
     "app/pipeline/scene_design_rules.py",
     "prompts/scene_designer.txt",
+    "prompts/scene_graphic.txt",
     "prompts/scene_teardowns.json",
     "app/agents/skills/scene-design/SKILL.md",
     "app/agents/skills/scene-design/styles/board.md",
@@ -339,6 +340,13 @@ class SceneDesignInput(_Model):
     earlier: EarlierScene | None = None
     edit: SceneEdit | None = None
     overlay_preview: bool = False
+    # An animation, words or a sticker on top of her footage (KRI-1830), not a scene that replaces
+    # it: its own prompt and faces, and nothing may darken the footage unasked.
+    graphic: bool = False
+    # Faces in the footage under an overlay: left, top, right, bottom, from 0 to 1 (KRI-1830).
+    faces: list[tuple[float, float, float, float]] = Field(default_factory=list, max_length=8)
+    # How bright the footage under a graphic is, rows from the top: [darkest, brightest], 0 to 100.
+    light: list[list[tuple[int, int]]] = Field(default_factory=list, max_length=8)
     repair: RepairAsk | None = None
 
     def passage_text(self) -> str:
@@ -419,6 +427,13 @@ _KINDS = {
     "GradientBackground": "background gradient",
     "FieldBackground": "background field",
 }
+# What a graphic over her footage is made of: no figures, lists or grounds of a full scene.
+_GRAPHIC_CATALOGUE = frozenset(
+    {
+        *("every node", "text", "rect", "circle", "line", "arrow", "path", "group"),
+        *("Keyframe", "Marker"),
+    }
+)
 _HELPERS = ("Keyframe", "Backing", "Counter", "Marker", "PitchPlayer", "ComparisonSide")
 
 
@@ -643,7 +658,49 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             level = supported_effort(chosen, thinking_level or self.spec.thinking_level)
             self.spec = dataclasses.replace(type(self).spec, model=chosen, thinking_level=level)
 
+    def _graphic_prompt(self, input: SceneDesignInput) -> str:  # noqa: A002
+        payload: dict[str, Any] = {
+            "scene": {"duration_frames": input.duration_frames(), "fps": sd.SCENE_FPS},
+            "limits": limits(),
+            "look": input.look.model_dump()
+            | {
+                "fonts": list(
+                    dict.fromkeys(
+                        [
+                            rules.menu_font(input.look.font),
+                            sd.DEFAULT_FONT,
+                            *rules.GRAPHIC_FONTS,
+                            *rules.STYLE_FONTS,
+                        ]
+                    )
+                )
+            },
+            "catalogue": {
+                name: fields
+                for name, fields in catalogue(
+                    _SHORT_CATALOGUE_FRAMES
+                    if input.duration_frames() <= _SHORT_CATALOGUE_FRAMES
+                    else sd.MAX_SCENE_FRAMES
+                ).items()
+                if name in _GRAPHIC_CATALOGUE
+            },
+            "untrusted": {"prompt": input.prompt, "kept_facts": input.facts},
+        }
+        if input.faces:
+            payload["faces"] = {"boxes": _on_canvas(input.faces)}
+        if input.light:
+            payload["light"] = input.light
+        if input.repair is not None:
+            payload["repair"] = input.repair.model_dump()
+        return load_prompt(
+            "scene_graphic",
+            language=input.language,
+            payload=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+        )
+
     def render_prompt(self, input: SceneDesignInput) -> str:  # noqa: A002
+        if input.graphic:
+            return self._graphic_prompt(input)
         payload: dict[str, Any] = {
             "scene": {"duration_frames": input.duration_frames(), "fps": sd.SCENE_FPS},
             "limits": limits(),
@@ -691,6 +748,13 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
                 "explicitly asks for one. In that case add background_request to the top-level "
                 "answer, quoting the exact background request from the prompt."
             )
+        if input.overlay_preview and input.faces:
+            payload["faces"] = {
+                "boxes": _on_canvas(input.faces),
+                "rule": "Faces in the footage under this overlay, as left, top, right, bottom on "
+                "the canvas. Keep words and drawings off them, unless the prompt asks for "
+                "something on a face.",
+            }
         if input.edit is not None:
             edit = input.edit
             payload["untrusted"]["previous_prompt"] = edit.previous_prompt
@@ -791,7 +855,7 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
                 )
             )
             work["duration_frames"] = input.duration_frames()
-        repairs.extend(rules.restrict_fonts(work, input.look.font))
+        repairs.extend(rules.restrict_fonts(work, input.look.font, graphic=input.graphic))
         check = sd.check_scene_doc(work)
         repairs.extend(check.repairs)
         issues.extend(check.errors)
@@ -802,10 +866,7 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             elif input.overlay_preview:
                 quote = data.get("background_request")
                 if not isinstance(check.doc.background, sd.TransparentBackground) and (
-                    not isinstance(quote, str)
-                    or not quote.strip()
-                    or quote not in input.prompt
-                    or requests_transparency(input.prompt)
+                    not _asked_for(quote, input.prompt) or requests_transparency(input.prompt)
                 ):
                     issues.append(
                         sd.SceneIssue(
@@ -835,9 +896,21 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             issues.extend(rules.emoji_issues(check.doc))
             issues.extend(rules.fit_issues(check.doc))
             issues.extend(rules.line_over_text_issues(check.doc))
-            issues.extend(rules.plain_caption_issues(check.doc))
+            if not input.graphic:
+                issues.extend(rules.plain_caption_issues(check.doc))
+            elif not _asked_for(data.get("background_request"), input.prompt):
+                issues.extend(rules.covered_footage_issues(check.doc))
             issues.extend(rules.grounding_issues(check.doc, facts, input.sources()))
         return _answer(data, check.doc, facts, issues, repairs, pictures)
+
+
+def _asked_for(quote: Any, prompt: str) -> bool:
+    return isinstance(quote, str) and bool(quote.strip()) and quote in prompt
+
+
+def _on_canvas(faces: list[tuple[float, float, float, float]]) -> list[list[int]]:
+    sides = (sd.CANVAS_W, sd.CANVAS_H) * 2
+    return [[round(edge * side) for edge, side in zip(face, sides, strict=True)] for face in faces]
 
 
 def _json_object(raw_text: str) -> Any:

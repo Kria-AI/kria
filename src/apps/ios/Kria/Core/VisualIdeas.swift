@@ -10,6 +10,8 @@ struct VisualIdea: Decodable, Equatable, Sendable, Identifiable {
     /// Why this shot; empty when the idea is the creator's own.
     let why: String
     let slotID: String
+    /// Every name of the shot, as in `VisualAsk`.
+    var slotIDs: [String]? = nil
     let start: Double
     /// The clip's number in the video, from 1.
     let shot: Int
@@ -20,8 +22,10 @@ struct VisualIdea: Decodable, Equatable, Sendable, Identifiable {
     var previewURL: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, line, why, slotID = "slot_id", start = "start_s", shot, isAsked = "asked", stillURL = "still_url", previewURL = "preview_url"
+        case id, title, line, why, slotID = "slot_id", slotIDs = "slot_ids", start = "start_s", shot, isAsked = "asked", stillURL = "still_url", previewURL = "preview_url"
     }
+
+    func isAbout(_ slot: String) -> Bool { slotID == slot || slotIDs?.contains(slot) == true }
 }
 
 struct VisualIdeas: Decodable, Equatable, Sendable {
@@ -124,7 +128,7 @@ extension KriaAPI {
 
     func hint(for slotID: String?) -> VisualIdea? {
         guard let slotID else { return nil }
-        return ideas(.video).first { $0.slotID == slotID && !closedHints.contains($0.id) }
+        return ideas(.video).first { $0.isAbout(slotID) && !closedHints.contains($0.id) }
     }
 
     func closeHint(_ idea: VisualIdea) { closedHints.insert(idea.id) }
@@ -193,7 +197,9 @@ extension KriaAPI {
             let answer = try await edit.client.dismissVisualIdea(itemID: edit.itemID, ideaID: idea.id, dismissed: dismissed)
             guard started == generation else { return true }
             found[.video] = answer
-            if !dismissed { found[.shot(idea.slotID)] = nil }
+            if !dismissed {
+                found = found.filter { place, _ in if case .shot(let slot) = place { !idea.isAbout(slot) } else { true } }
+            }
             return true
         } catch {
             if started == generation { problems[.video] = CutawayProblem(error).message }

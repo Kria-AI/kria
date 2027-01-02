@@ -165,7 +165,7 @@ extension ReviewPlanTransport {
     func decideReviewApproval(threadID: UUID, approvalID: UUID, expectedThreadRevision: Int, expectedDraftRevision: Int, fingerprint: String, expectedOwner: String) async throws { throw APIError.unsupported }
 }
 
-protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, SavedMomentClient, IllustratedIntroClient, CutEffectClient, VisualAskClient, VisualIdeasClient, VisualPreviewClient, GeneratedMediaConsentClient, Sendable {
+protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, CutawayClient, SavedMomentClient, IllustratedIntroClient, CutEffectClient, VisualAskClient, VisualLookClient, VisualIdeasClient, VisualPreviewClient, GeneratedMediaConsentClient, Sendable {
     func editorialTaste() async throws -> EditorialTasteProfile
     func saveEditorialTaste(_ body: EditorialTasteWrite) async throws -> EditorialTasteProfile
     func forgetEditorialTaste(revision: Int, eventID: String) async throws -> EditorialTasteProfile
@@ -1591,7 +1591,9 @@ enum KriaClientProtocolContract {
     /// `generatedCutaways`).
     /// 80 (KRI-1828): draws the colours of one clip (`grade`, the `clipGrade` capability).
     /// 81 (KRI-1955): draws every caption of a Talking sentence at one size (a build that also names `captionSentenceSize`).
-    static let version = 81
+    /// 82 (KRI-1996): draws Golden Hour on any video clip, whatever its size, rotation or codec.
+    /// 83 (KRI-1997): draws a held zoom-in (`camera_pulses[].easing`), not only the pulse.
+    static let version = 83
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1609,9 +1611,13 @@ enum KriaClientProtocolContract {
     /// for one. The server offers it only to a build at `scene_clips_min_client_protocol`.
     /// `effectGroups` (KRI-1817): this editor keeps the generated moments it reads and sends them back with every Save.
     /// `clipEdits`: the chat's card for a picture change she asked for, and the notice that says a piece of her clip is sent.
+    /// `visualLooks`: the chat's card for one look over every shot.
+    /// `spokenClipEdits`: a picture change in a Talking or Voiceover video, which this editor draws over the footage it is of.
+    /// `visualGraphics`: the editor plays a see-through scene over the clips of a Montage, and the chat draws its card.
+    /// `longClipEdits`: the notice says that all of a clip the video shows is sent, however long it is.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
                                      "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces",
-                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups", "punchlineClips", "captionSentenceSize", "clipEdits"]
+                                     "storyContext", "generatedCutaways", "sceneClips", "effectGroups", "punchlineClips", "captionSentenceSize", "clipEdits", "visualLooks", "longClipEdits", "visualGraphics", "spokenClipEdits"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -2656,6 +2662,7 @@ enum EditorSaveError: Error, LocalizedError, Equatable, Sendable {
             "clip_backdrop_media_not_in_pool": String(localized: "That photo or video isn’t in this video’s Visuals any more. Choose another background or reset the tilt, then save again. Your edits are still here."),
             "clip_backdrop_media_unavailable": String(localized: "A photo or video behind a clip isn’t available right now. Choose another background or reset the tilt, then save again. Your edits are still here."),
             "clip_dim_unavailable": String(localized: "Dim isn’t available right now. Remove the dim on that clip and save again. Your edits are still here."),
+            "clip_look_unavailable": String(localized: "Golden Hour isn’t available right now. Remove the look from that clip and save again. Your edits are still here."),
             "clip_tilt_unavailable": String(localized: "Tilt isn’t available right now. Reset the tilt on that clip and save again. Your edits are still here."),
             "clip_tilt_zoom_unavailable": String(localized: "Zoom isn’t available right now. Set the zoom back to 1x on that clip and save again. Your edits are still here."),
             "transitions_disabled": String(localized: "Transitions aren’t available right now. Set the clip to a cut and save again. Your edits are still here."),

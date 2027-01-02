@@ -17,7 +17,11 @@ from app.kria.recipes import (
     TimelineTrack,
 )
 from app.kria.render_assets import VisualRenderAsset
-from app.services.phone_sources import PhoneVisualBinding, require_bound_visual
+from app.services.phone_sources import (
+    SCENE_ALPHA_SUFFIX,
+    PhoneVisualBinding,
+    require_bound_visual,
+)
 
 
 class UnsupportedEditorMedia(ValueError):
@@ -186,6 +190,7 @@ def compile_editor_media_track(
                     window_start=block.start_s,
                     window_end=block.end_s,
                     editor_style=_placement_style(block),
+                    scene_alpha=True if visual.gcs_path.endswith(SCENE_ALPHA_SUFFIX) else None,
                 ),
             )
         )

@@ -172,7 +172,7 @@ struct OverlayPlacement {
         }
     }
 
-    static func room(in session: NativeEditorSession) -> Int { max(0, 20 - session.document.visualBlocks.count) }
+    static func room(in session: NativeEditorSession) -> Int { NativeShotVersions.room(session.document) }
 
     static let concurrentPhotos = 3
 

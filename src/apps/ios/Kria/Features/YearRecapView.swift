@@ -58,6 +58,7 @@ struct YearRecapView: View {
                 year = inlineTarget.context.year
                 selection = inlineTarget.selection
             }
+            RecapDiagnostics.record("recap screen inline=\(inline) year=\(year) photos=\(RecapDiagnostics.photos())")
         }
         .onChange(of: year) { _, _ in updateScope() }
         .onChange(of: selection) { _, _ in updateScope() }
@@ -102,7 +103,9 @@ struct YearRecapView: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack {
                 Text("Year recap").kriaType(.heading)
-                if proposal == nil { Text(verbatim: String(year)).kriaType(.heading) }
+                if proposal == nil {
+                    Text(verbatim: String(year)).kriaType(.heading).accessibilityIdentifier("recap-heading-year")
+                }
                 Spacer()
                 if inline {
                     Button("Close") { updateTarget?(nil) }.disabled(scan != nil)
@@ -233,6 +236,9 @@ struct YearRecapView: View {
                             Image(systemName: "trash").frame(width: 44, height: 44)
                         }.accessibilityLabel("Delete recap")
                     }.disabled(scan != nil)
+                    if let coverage = draft.coverage, coverage.count == 12 {
+                        RecapCoverageView(rows:coverage)
+                    }
                 }
             }
         }.padding(24).foregroundStyle(KriaColor.ink)
@@ -277,16 +283,24 @@ struct YearRecapView: View {
         do {
             let current = try store().read(draft.id)
             if let openInChat {
+                RecapDiagnostics.record("open in chat")
                 do {
                     try await openInChat(.init(context: .init(draft: current), selection: current.selection))
+                    RecapDiagnostics.record("open in chat done")
                     dismiss()
                     return
                 } catch is CancellationError { return }
-                catch { /* Preserve access to the local editor if chat is unavailable. */ }
+                catch {
+                    /* Preserve access to the local editor if chat is unavailable. */
+                    RecapDiagnostics.record("open in chat failed: \(error)")
+                }
             }
             guard !Task.isCancelled, owner == auth.localStorageIdentity else { return }
             let session = try await store().open(current.id)
-            if !Task.isCancelled { opened = OpenRecap(draft: current, session: session) }
+            if !Task.isCancelled {
+                opened = OpenRecap(draft: current, session: session)
+                RecapDiagnostics.record("open local editor")
+            }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -314,6 +328,9 @@ struct YearRecapView: View {
         error = nil
         progress = 0
         scanning?(true)
+        let started = ProcessInfo.processInfo.systemUptime
+        let picked: Int? = (proposal == nil ? selection : chatSelection)?.count
+        RecapDiagnostics.record("create year=\(proposal?.context.year ?? year) selection=\(picked.map(String.init) ?? "all") search=\(searchEvents) photos=\(RecapDiagnostics.photos())")
         scan = Task {
             defer { scanning?(false); scan = nil; status = PHPhotoLibrary.authorizationStatus(for: .readWrite) }
             do {
@@ -323,15 +340,25 @@ struct YearRecapView: View {
                 }
                 let draft = try await RecapBuilder.make(year: proposal?.context.year ?? year, store: owner, search: searchEvents, eventAPI: model.api,
                                                         selection: proposal == nil ? selection : chatSelection,
-                                                        revision:revision, middle:proposal?.middle == true) { value in
+                                                        revision:revision, middle:proposal?.middle == true,
+                                                        audit: RecapDiagnostics.buildAudit(since: started)) { value in
                     Task { @MainActor in progress = value }
                 }
                 try Task.checkCancellation()
+                RecapDiagnostics.record("create built media=\(draft.media.count) after \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000))ms")
                 applied = proposal != nil
                 onSaved?(draft)
-                if !inline { refresh(); await open(draft) }
+                if !inline {
+                    refresh()
+                    RecapDiagnostics.record("create saved drafts=\(drafts.count)")
+                    await open(draft)
+                }
             } catch is CancellationError {
-            } catch { self.error = error.localizedDescription }
+                RecapDiagnostics.record("create cancelled")
+            } catch {
+                RecapDiagnostics.record("create failed: \(error)")
+                self.error = error.localizedDescription
+            }
         }
     }
 }
@@ -472,5 +499,32 @@ private struct RecapReconnect: View {
                 }
             }.buttonStyle(KriaPrimaryButtonStyle()).disabled(working)
         }.padding(24)
+    }
+}
+
+private struct RecapCoverageView: View {
+    let rows: [RecapMonthCounts]
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(alignment:.leading,spacing:12) {
+                Text("Counts reflect the first cut, before your edits. They stay on this iPhone.")
+                ForEach(rows.indices,id: \.self) { index in
+                    let row = rows[index]
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(verbatim:DateFormatter().standaloneMonthSymbols[index]).kriaType(.label)
+                        Text("\(row.found) found · \(row.ranked) ranked · \(row.selected) picked · \(row.used) used")
+                        if row.unavailable > 0 {
+                            Text("\(row.unavailable) unavailable · \(row.recovered) replaced")
+                        }
+                    }
+                }
+                if rows.contains(where: { $0.unavailable > 0 }) {
+                    Text("For missing originals, download them in Photos and create a new recap.")
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        } label: {
+            Text("First cut by month")
+        }.kriaType(.caption).accessibilityIdentifier("recap-month-counts")
     }
 }

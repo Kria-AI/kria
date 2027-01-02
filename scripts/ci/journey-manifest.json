@@ -24,6 +24,28 @@
       ]
     },
     {
+      "id": "kri-1991-year-recap-seeded",
+      "needs_native": true,
+      "xctests": [
+        "KriaUITests/YearRecapUITests/testDeleteThenAddVideoFromPhotos",
+        "KriaUITests/YearRecapUITests/testDrawerToNativeRecapEditor",
+        "KriaUITests/YearRecapUITests/testSwitchTypeKeepsTheOriginalFormatOnCancel",
+        "KriaUITests/YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat"
+      ],
+      "paths": [
+        "scripts/ios/seed-year-recap.py",
+        "src/apps/ios/Kria/Core/RecapBuilder.swift",
+        "src/apps/ios/Kria/Core/RecapCalendar.swift",
+        "src/apps/ios/Kria/Core/RecapDiagnostics.swift",
+        "src/apps/ios/Kria/Core/RecapPeople.swift",
+        "src/apps/ios/Kria/Core/RecapRevision.swift",
+        "src/apps/ios/Kria/Core/RecapStore.swift",
+        "src/apps/ios/Kria/Core/RecapStory.swift",
+        "src/apps/ios/Kria/Features/YearRecapView.swift",
+        "src/apps/ios/Tests/KriaUITests/YearRecapUITests.swift"
+      ]
+    },
+    {
       "id": "kri-1651-montage-photo-timeline",
       "needs_native": true,
       "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/kria/test_photo_per_photo_placement.py tests/kria/test_photo_placement_question.py tests/kria/test_photo_ask_request_following_replay.py tests/services/test_photo_placement_op.py tests/tasks/test_photo_placement_answer_dispatch.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
@@ -1744,6 +1766,15 @@
         "src/apps/ios/Tests/KriaUITests/GamedayAddClipUITests.swift",
         "scripts/ios/kri-669-gameday-text.py",
         "src/apps/api/app/kria/device_render.py"
+      ]
+    },
+    {
+      "id": "kri-1994-text-safe-area",
+      "needs_native": false,
+      "api_tests": "tests/services/test_platform_safe_area.py",
+      "paths": [
+        "src/apps/api/app/pipeline/platform_safe_area.py",
+        "src/apps/api/tests/services/test_platform_safe_area.py"
       ]
     },
     {
@@ -4555,6 +4586,7 @@
         "src/apps/api/app/pipeline/scene_design_rules.py",
         "src/apps/api/app/agents/skills/scene-design/",
         "src/apps/api/prompts/scene_designer.txt",
+        "src/apps/api/prompts/scene_graphic.txt",
         "src/apps/api/prompts/scene_teardowns.json",
         "src/apps/api/prompts/scene_references/",
         "src/apps/api/app/pipeline/scene_doc.py",
@@ -5118,7 +5150,7 @@
     {
       "id": "visual-asks-chat",
       "needs_native": false,
-      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/kria/test_visual_ideas_postgres.py tests/evals/test_visual_ideas_evals.py tests/kria/test_visual_previews_postgres.py tests/kria/test_visual_checks_postgres.py tests/evals/test_visual_check_evals.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
+      "api_tests": "tests/kria/test_visual_asks_postgres.py tests/kria/test_visual_any_length_postgres.py tests/kria/test_visual_graphics_postgres.py tests/kria/test_spoken_clip_edits_postgres.py tests/services/test_shot_pieces.py tests/kria/test_visual_ideas_postgres.py tests/evals/test_visual_ideas_evals.py tests/kria/test_visual_previews_postgres.py tests/kria/test_visual_looks_postgres.py tests/kria/test_visual_checks_postgres.py tests/evals/test_visual_check_evals.py tests/services/test_fal_clip_edit_postgres.py tests/routes/test_generated_media_consent_postgres.py",
       "paths": [
         "src/apps/api/app/agents/visual_ideas.py",
         "src/apps/api/app/agents/visual_check.py",
@@ -5131,18 +5163,39 @@
         "src/apps/api/prompts/visual_ideas.txt",
         "src/apps/api/tests/evals/test_visual_ideas_evals.py",
         "src/apps/api/tests/kria/test_visual_ideas_postgres.py",
+        "src/apps/api/app/pipeline/face_sampler_worker.py",
         "src/apps/api/app/routes/visual_asks.py",
         "src/apps/api/app/services/visual_asks.py",
+        "src/apps/api/app/services/footage_changes.py",
+        "src/apps/api/app/pipeline/phone_footage_changes.py",
+        "src/apps/api/tests/kria/test_spoken_clip_edits_postgres.py",
+        "src/apps/ios/Kria/Features/NativeFootageChanges.swift",
+        "src/apps/ios/Tests/KriaTests/NativeFootageChangesTests.swift",
+        "src/apps/api/app/services/visual_graphics.py",
         "src/apps/api/app/services/clip_inputs.py",
         "src/apps/api/prompts/edit_copilot_ops/visual_ask.txt",
+        "src/apps/api/prompts/edit_copilot_ops/visual_graphic.txt",
         "src/apps/api/tests/kria/test_visual_asks_postgres.py",
+        "src/apps/api/tests/kria/test_visual_graphics_postgres.py",
         "src/apps/api/tests/services/test_fal_clip_edit_postgres.py",
         "src/apps/api/app/services/visual_previews.py",
+        "src/apps/api/app/services/visual_looks.py",
+        "src/apps/api/prompts/edit_copilot_ops/visual_look.txt",
+        "src/apps/api/tests/kria/test_visual_looks_postgres.py",
         "src/apps/api/tests/kria/test_visual_previews_postgres.py",
         "src/apps/ios/Kria/Core/VisualPreviews.swift",
         "src/apps/ios/Kria/Features/VisualPreviewPictures.swift",
         "src/apps/ios/Tests/KriaTests/VisualPreviewTests.swift",
         "src/apps/ios/Kria/Core/VisualAsk.swift",
+        "src/apps/ios/Kria/Core/VisualLook.swift",
+        "src/apps/api/app/services/shot_versions.py",
+        "src/apps/api/app/services/shot_pieces.py",
+        "src/apps/api/tests/services/test_shot_pieces.py",
+        "src/apps/api/tests/kria/test_visual_any_length_postgres.py",
+        "src/apps/ios/Kria/Core/NativeShotVersions.swift",
+        "src/apps/ios/Tests/KriaTests/NativeShotVersionsTests.swift",
+        "src/apps/ios/Kria/Features/VisualLookCard.swift",
+        "src/apps/ios/Tests/KriaTests/VisualLookTests.swift",
         "src/apps/ios/Kria/Features/VisualAskCard.swift",
         "src/apps/ios/Kria/Features/VisualAskUITestFixture.swift",
         "src/apps/ios/Tests/KriaTests/VisualAskTests.swift",
@@ -5393,6 +5446,41 @@
       "paths": [
         "src/apps/api/app/services/guided_timeline.py",
         "src/apps/api/tests/kria/test_guided_own_song_clip_sound_postgres.py"
+      ]
+    },
+    {
+      "id": "phone-clip-look",
+      "needs_native": true,
+      "api_tests": "tests/agents/test_phone_clip_look_ai.py tests/routes/test_phone_clip_look_editor_save.py tests/kria/test_editor_capability_parity.py tests/evals/test_edit_copilot_evals.py",
+      "xctests": [
+        "KriaTests/ClipTiltTests/testCompilerKeepsTheLetterboxOfAGradedClip",
+        "KriaTests/NativeEditorSessionTests/testDeviceVariantTakesGoldenHourOnlyWhereTheServerOpensIt"
+      ],
+      "paths": [
+        "src/apps/api/prompts/edit_copilot_ops/clip_look_phone.txt",
+        "src/apps/api/tests/agents/test_phone_clip_look_ai.py",
+        "src/apps/api/tests/routes/test_phone_clip_look_editor_save.py",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/GoldenHourGrade.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/GoldenHourAnySourceTests.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/GoldenHourCompositionTests.swift"
+      ]
+    },
+    {
+      "id": "phone-camera-pulses",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_phone_camera_pulses.py tests/services/test_phone_rollout.py tests/kria/test_editor_capability_parity.py",
+      "xctests": [
+        "KriaTests/NativeEditorRenderCompilerTests/testZoomPulseAndHeldZoomInReachTheRecipe"
+      ],
+      "paths": [
+        "src/apps/api/app/kria/portable_camera.py",
+        "src/apps/api/tests/kria/test_phone_camera_pulses.py",
+        "tests/fixtures/camera-pulses/parity-v1.json",
+        "docs/reviews/kri-1997-camera-pulses-on-iphone-edits.md",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/CameraPulse.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/CameraPulse.generated.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/CameraPulseTests.swift",
+        "src/apps/ios/Kria/Features/DeviceEffectsView.swift"
       ]
     }
   ]

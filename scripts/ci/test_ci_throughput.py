@@ -313,17 +313,22 @@ class ThroughputTests(unittest.TestCase):
         # Journeys proven by named unit tests alone stay on the unit leg.
         self.assertEqual(ci.native_legs(["kri-557-thinking"]), ["unit"])
         everything = [journey["id"] for journey in ci.JOURNEYS]
-        self.assertEqual(ci.native_legs(everything), ["unit", "creation", "screens"])
+        self.assertEqual(
+            ci.native_legs(everything), ["unit", "creation", "screens", "recap"]
+        )
         with self.assertRaises(ValueError):
             ci.native_legs(["not-a-journey"])
         # Nightly and manual CI keep every journey leg.
         for event in ("schedule", "workflow_dispatch"):
             self.assertEqual(
-                ci.native_legs(everything, event), ["unit", "creation", "screens"]
+                ci.native_legs(everything, event),
+                ["unit", "creation", "screens", "recap"],
             )
         # PRs start one Mac: build, unit tests, UI smoke and named-unit gate.
-        # Fixture-driven journeys still run portably on Linux for the PR.
-        self.assertEqual(ci.native_legs(everything, "pull_request"), ["unit"])
+        # Fixture-driven journeys still run portably on Linux for the PR. The
+        # seeded year-recap lane (KRI-1991) is the one journey leg a PR starts,
+        # and only when that journey is selected.
+        self.assertEqual(ci.native_legs(everything, "pull_request"), ["unit", "recap"])
         self.assertEqual(ci.native_legs(["kri-524-creation"], "pull_request"), ["unit"])
         with self.assertRaises(ValueError):
             ci.native_legs(["not-a-journey"], "pull_request")
@@ -654,6 +659,44 @@ class ThroughputTests(unittest.TestCase):
         # ci.yml runs UI only on PRs; nightly sharding belongs to ios.yml.
         for event in ("schedule", "workflow_dispatch", "push"):
             self.assertEqual(ci.native_legs([], event, 3), ["unit"])
+
+    def test_the_seeded_recap_lane_runs_on_recap_prs_and_every_nightly(self):
+        """KRI-1991: YearRecapUITests need the seeded "Kria Recap QA" simulator, which only
+        the `recap` leg prepares. Failure modes: a PR that changes the recap code, the seed
+        script or the test class never runs them before merge; the nightly stops running
+        them; the leg starts on every PR (it is only for the recap journey); a PR that
+        changes only the seed script, whose media reaches the simulator, gets no Mac
+        (KRI-1534). The PR leg receiving the portable fixtures stays covered by
+        test_no_pr_mac_step_hands_python_output_to_the_iphone_tests."""
+        recap = "kri-1991-year-recap-seeded"
+        self.assertEqual(ci.LEG_JOURNEYS["recap"], (recap,))
+        self.assertIn("recap", ci.PR_NATIVE_LEGS)
+        self.assertEqual(ci.native_legs([recap], "pull_request"), ["unit", "recap"])
+        self.assertEqual(
+            ci.native_legs([recap], "pull_request", 2), ["unit", "recap", "ui-1", "ui-2"]
+        )
+        for event in ("schedule", "workflow_dispatch"):
+            self.assertIn("recap", ci.native_legs([row["id"] for row in ci.JOURNEYS], event))
+        # Every other journey keeps PRs on the unit leg.
+        others = [row["id"] for row in ci.JOURNEYS if row["id"] != recap]
+        self.assertEqual(ci.native_legs(others, "pull_request"), ["unit"])
+        row = next(row for row in ci.JOURNEYS if row["id"] == recap)
+        self.assertIs(row["needs_native"], True)
+        for path in (
+            "src/apps/ios/Kria/Features/YearRecapView.swift",
+            "src/apps/ios/Kria/Core/RecapBuilder.swift",
+            "src/apps/ios/Tests/KriaUITests/YearRecapUITests.swift",
+            "scripts/ios/seed-year-recap.py",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(recap, ci.journey_ids_for_path(path))
+                self.assertTrue(ci.native_input(path))
+        step = next(
+            condition
+            for name, condition in self.native_steps()
+            if name == "Verify the year recap on its seeded simulator (KRI-1991)"
+        )
+        self.assertIn("matrix.leg == 'recap'", step)
 
 
 class ArtifactTransferTests(unittest.TestCase):
