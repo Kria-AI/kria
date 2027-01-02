@@ -814,7 +814,11 @@ enum NativeEditorUITestFixtures {
         ])
     }()
 
+    /// On an iPhone edit the server opens zooms and photo scenes only with their switches (KRI-1997), which start off.
+    /// `-ui-testing-editor-device-effects` is a server with both switched on.
     static let allLanes: EditorDraft = {
+        let onPhone = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-device")
+        let phoneEffectsOpen = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-device-effects")
         let clips = [clip(3, start: 0, duration: 2), clip(4, start: 2, duration: 2), clip(5, start: 4, duration: 2)]
         let layer = text(300, content: "All lanes", x: 0.5, y: 0.5)
         return draft(clips: clips, text: [layer], captions: true, music: true,
@@ -841,11 +845,11 @@ enum NativeEditorUITestFixtures {
                             "sfx": .object(["editable": .bool(true)]),
                             "overlays": .object(["editable": .bool(true)]),
                             "visual_blocks": .object(["editable": .bool(true)]),
-                            "motion_scenes": .bool(false),
+                            "motion_scenes": .bool(phoneEffectsOpen),
                             "motion_scenes_reason": .string("motion_runtime_mismatch"),
                             "motion_runtime_hash": .string("fixture-editor-hash"),
                             "motion_required_runtime_hash": .string("fixture-required-hash"),
-                            "camera_effects": .object(["editable": .bool(true)]),
+                            "camera_effects": .object(["editable": .bool(phoneEffectsOpen || !onPhone)]),
                             "carousel": .object(["editable": .bool(true)]),
                             "background_music": .object(["editable": .bool(true)]),
                             "orientation": .object(["editable": .bool(false), "reason": .string("Orientation is fixed by the rendered variant.")]),
