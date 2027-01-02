@@ -245,6 +245,7 @@ The picture goes with the seconds it was made from, for edits by hand (`Core/Nat
 | S5 | "Use original" waits for the server, loses her trims, or cannot be taken back | At once, one undo step. "Use AI version" puts the change over the clip as it is now | `testS5*` |
 | S6 | The change is still a bar under Visuals, or a visual she placed herself disappears from there | Only a change that fits its clip is shown as the clip | `testS6*` |
 | S7 | The versions panel and the timeline disagree before a Save | Both read the open edit | `testS7*` (screen test) |
+| S8 | Two clips that fade into each other share those seconds, so changing the second one takes the change of the first one out | Only the clip's own change is replaced. Where both play, the later clip's is on top | `test_s8_*` |
 
 ### Talking and Voiceover
 

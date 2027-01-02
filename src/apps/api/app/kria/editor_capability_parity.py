@@ -489,11 +489,9 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "(visual_library_edits).",
     ),
     "camera_effects": _g(
-        "agent_unsupported",
+        "agent_ops",
         "addCameraPulse setCameraEffectEasing setCameraEffectIntensity setCameraEffectTiming",
-        reason="The phone renderer refuses camera pulses pending device parity "
-        "(validate_phone_pilot_recipe, phone_authored_timeline) and a device edit closes "
-        "camera_effects. A cloud-rendered edit still takes add/patch/remove_camera_effect.",
+        ("add_camera_effect", "patch_camera_effect", "remove_camera_effect"),
     ),
     "drawing": _g(
         "agent_unsupported",

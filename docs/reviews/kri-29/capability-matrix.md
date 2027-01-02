@@ -47,7 +47,7 @@ A case existing in the enum is **vocabulary**, never a claim of support. Three s
 | `variableSpeed` | `clips[].rate != 1` | |
 | `visualBlocks` | `visual_fills`, `audio.mute_windows`, `clips[].visual_placement` | Additionally blocked in `phone_rollout.py` pending device parity. Narrower than the plan-level `editor_visual_blocks` lane (montage/text_card/media blocks with backgrounds) — see `visualBlocks` under local-later's plan-lane mapping. |
 | `motionScenes` | `motion_scenes` | Additionally blocked in `phone_rollout.py` pending device parity. This is `KriaMediaEngine.MotionSceneProgram`, a *different* runtime from the cloud "motion presets" catalog (`src/packages/motion-runtime/creator-blocks.catalog.json`) — see `motionPresets` below. |
-| `cameraEffects` | `camera_pulses` | `KriaMediaEngine.CameraPulse`, additionally blocked in `phone_rollout.py` pending device parity. Distinct from the cloud's semantic camera tokens (`semantic_crop_pulse`, `sine_pulse`) — see `semanticCamera` below. |
+| `cameraEffects` | `camera_pulses` | `KriaMediaEngine.CameraPulse`, opened by `PHONE_CAMERA_PULSES_ENABLED` (KRI-1997, off until a real-iPhone check). Distinct from the cloud's semantic camera tokens (`semantic_crop_pulse`, `sine_pulse`) — see `semanticCamera` below. |
 | `stillImages` | `asset_manifest.assets[].kind == visual` (no `media_kind`, or `image`) | Creator Visuals-pool photos drawn as main-track stills (KRI-121). `compile_phone_guided_plan` only emits them for `kind == image`, `lane == asset` moments with no `image_motion`, look or speed change (a fullscreen photo may carry a `sourceCrop`), as `fullscreen` or as `supporting_card` (`clips[].still_layout`, which needs no capability of its own), and only while this bit is in `phone_render_verified_features`. The device downloads each photo through the per-asset grant for its pinned generation, verifies its SHA-256 and mattes transparency over black, as the cloud normalizer does. Image motion and looks on photos still reject. |
 | `visualVideos` | `asset_manifest.assets[].kind == visual` with `media_kind == video` | Creator Visuals-pool videos drawn as fullscreen main-track clips (KRI-121). The worker hashes and probes each one at its pinned generation; the grant also checks the row's kind; the device downloads it like a photo, verifies its SHA-256 and hard-links it under a playable extension. Same treatment limits as bound footage (fullscreen, 1x; a crop rides on the clip via `sourceCrop`, KRI-140; `golden_hour` only on exact-canvas unrotated sources). Gated separately from `stillImages` so photos and videos can be verified on device independently. |
 | `sourceCrop` | `tracks[].clips[].source_crop` | A normalized top-left-origin rectangle the device crops out of the source before cover-fitting it to the canvas (KRI-140) — the same re-frame the cloud applies via `reframe.source_crop`. `compile_phone_guided_plan` emits it for bound footage, Visuals-pool videos and fullscreen Visuals photos; a `supporting_card` photo (drawn whole) and any clip with `visual_placement` still reject. Carried by `TimelineClip.source_crop`; derived from content by `EditRecipe.effectiveCapabilities`, and required in `phone_render_verified_features` (`validate_phone_pilot_recipe` refuses a cropped clip otherwise). KRI-44: the rectangle is in the UPRIGHT frame (the engine maps it through the inverse `preferredTransform`), and Voiceover edits and authored timelines can carry it too. |
@@ -104,17 +104,17 @@ cloud has to *decide* something at render time, not just draw fixed geometry:
 
 ## Font/authored-text qualification is per-instance, not per-capability
 
-`authoredText`, `editorMedia`, `visualBlocks`, `motionScenes`, and `cameraEffects` are each blocked
+`authoredText`, `editorMedia`, `visualBlocks` and `motionScenes` are each blocked
 by an *additional*, more specific check in `app/services/phone_rollout.py` even when their bit is
 present in `phone_render_verified_features` — see `tests/services/test_phone_rollout.py`'s
-`test_qualified_font_does_not_qualify_authored_phases`,
-`test_authored_phases_stay_blocked_until_device_parity_is_verified`, and
-`test_camera_program_cannot_bypass_device_qualification`, all of which explicitly verify the block
+`test_qualified_font_does_not_qualify_authored_phases` and
+`test_authored_phases_stay_blocked_until_device_parity_is_verified`, which explicitly verify the block
 fires *with the capability already verified*. These are deliberate defense-in-depth, not redundant
 duplication of the capability check — the capability enum's granularity is coarser than what's
-actually been device-qualified (e.g. `cameraEffects` may be verified for one exact configuration
-while `phone_rollout.py` still blocks the general `CameraPulse` primitive pending broader parity).
+actually been device-qualified.
 **Do not remove them** when a capability's bit gets added to `phone_render_verified_features`.
+`cameraEffects` left this list on purpose (KRI-1997, limit 8 of the approved limits list): a switch
+that ships off now keeps writers closed until the check, and the verified list guards the recipe.
 
 The font-instance check specifically (`_has_unqualified_font_instance`) has two modes, selected by
 `Settings.phone_font_qualification_strict` (env `PHONE_FONT_QUALIFICATION_STRICT`, default

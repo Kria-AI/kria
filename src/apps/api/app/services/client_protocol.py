@@ -250,6 +250,9 @@ CAPTION_SENTENCE_SIZE_PROTOCOL = 81
 # KRI-1996: the first build that draws Golden Hour on any video clip, not only an exact-canvas one.
 PHONE_CLIP_LOOK_PROTOCOL = 82
 
+# KRI-1997: the first build that draws a held zoom-in and shows Camera FX on an iPhone edit.
+PHONE_CAMERA_PULSE_PROTOCOL = 83
+
 
 def chat_caption_size_max_px() -> int:
     """The largest caption size chat may set for the build that sent the message (KRI-1779).

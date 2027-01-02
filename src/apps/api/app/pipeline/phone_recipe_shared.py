@@ -486,6 +486,43 @@ def with_color_moments(recipe: EditRecipeV2, stored: dict | None) -> EditRecipeV
     return EditRecipeV2(**fields)
 
 
+def with_camera_pulses(recipe: EditRecipeV2, stored: list[dict] | None) -> EditRecipeV2:
+    """``recipe`` carrying exactly the zoom pulses the stored ``camera_effects`` compile to.
+
+    Run beside `with_color_moments` on every phone editor Save, whichever sections it carried
+    (KRI-1997). `normalize_camera_effects` is the cloud's own clamp, so a cut that got shorter
+    shortens or drops a pulse the same way. ``None`` strips them. Returns ``recipe`` itself
+    when nothing changes, so a recipe without pulses stays byte-identical.
+    """
+    from app.kria.portable_camera import CameraPulse  # noqa: PLC0415
+    from app.pipeline.camera_effects import (  # noqa: PLC0415
+        CAMERA_EFFECT_EASING_HOLD,
+        normalize_camera_effects,
+    )
+
+    pulses = [
+        CameraPulse(
+            id=row["id"],
+            start=row["start_s"],
+            end=min(row["end_s"], recipe.duration),
+            intensity=row["intensity"],
+            easing=CAMERA_EFFECT_EASING_HOLD
+            if row["easing"] == CAMERA_EFFECT_EASING_HOLD
+            else None,
+        )
+        for row in normalize_camera_effects(stored, duration_s=recipe.duration)
+        if row["start_s"] < min(row["end_s"], recipe.duration)
+    ]
+    if pulses == recipe.camera_pulses:
+        return recipe
+    fields = {name: getattr(recipe, name) for name in type(recipe).model_fields}
+    fields.update(
+        camera_pulses=pulses,
+        required_capabilities=set(recipe.required_capabilities) - {"cameraEffects"},
+    )
+    return EditRecipeV2(**fields)
+
+
 def with_drawings(recipe: EditRecipeV2, drawings: list[dict] | None) -> EditRecipeV2:
     """``recipe`` carrying exactly the freehand drawing layers ``drawings`` compile to (KRI-589).
 

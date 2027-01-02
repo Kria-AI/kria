@@ -395,19 +395,22 @@ def _groups(base: Any) -> list[dict[str, Any]]:
 
 
 def _in_the_way(edit: Editable, base: Any, place: Seat) -> list[dict[str, Any]]:
-    """The pictures over the seconds it needs. Only an earlier ask's may be replaced (row 9). Over
-    footage nothing is: every card stays on top of it (row T3)."""
+    """The pictures over the seconds it needs, without the AI version of a clip it shares a
+    transition with (row S8). Only an earlier ask's may be replaced (row 9). Over footage nothing
+    is: every card stays on top of it (row T3)."""
     from app.services import visual_graphics  # noqa: PLC0415
 
     if edit.host != "montage":
         return []
     end = place.start_s + covers(place)
+    shown = scene_clips.timeline(edit.job, base.projected)
     over = [
         row
         for row in _pictures(edit, base)
         if float(row["start_s"]) < end - 1e-6
         and float(row["end_s"]) > place.start_s + 1e-6
         and not visual_graphics.is_row(row.get("id"))  # it plays on top (row G3)
+        and not shot_versions.of_another(row, shown, place.slot_id)
     ]
     if any(not str(row.get("id")).startswith(_BLOCK) for row in over):
         raise AskRefused("ask_no_room")

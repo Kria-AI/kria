@@ -597,3 +597,30 @@ def test_s3_taking_a_change_out_takes_every_piece_of_it_out(world, chat):
     rendered(world)
     assert ok(call(world, ask_id, method="DELETE"))["state"] == "removed"
     assert over(world, ask_id) == []
+
+
+@pytest.mark.parametrize("saves", [False, True], ids=["one draft", "a Save between"])
+@pytest.mark.parametrize("fades", [False, True], ids=["cuts", "crossfades"])
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 1, 0)], ids=["forward", "backward"])
+def test_s8_every_clip_can_have_its_own_change(world, chat, saves, fades, order):
+    pin(world, durations=(2.0, 2.0, 2.0))  # three of them fit the cap of a test run
+    if fades:
+        rows = slots(world)
+        for row in rows[:2]:
+            row.update(transition_after="crossfade", transition_duration_s=0.3)
+        save(world, timeline_slots=rows)
+    asks = []
+    for index in order:
+        asks.append(made(world, chat, {**SNOW, "slot_index": index}))
+        if saves:
+            save(world)
+            rendered(world)
+        assert [ok(call(world, ask))["state"] for ask in asks] == ["placed"] * len(asks)
+    made_recipe = save(world)
+    shown, under = generated(made_recipe), hers(made_recipe)
+    assert len(shown) == 3
+    # Each starts with its own clip, and where two fade into each other the later one is on top.
+    assert [clip.timeline_start for clip in shown] == [row[1] for row in under]
+    layers = [clip.visual_placement.order for clip in shown]
+    assert layers == sorted(layers) and len(set(layers)) == 3
+    assert (under[1][1] < under[0][1] + under[0][3] - 0.1) is fades
