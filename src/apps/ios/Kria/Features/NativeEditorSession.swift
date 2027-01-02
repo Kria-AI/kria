@@ -15736,11 +15736,13 @@ enum EditorOpenIntent { case warm, open }
         // Waiting for a composed frame is not a pause. Keep the play request
         // alive so the seek handoff cannot strand a scrub still over the player.
         if status == .waitingToPlayAtSpecifiedRate { return }
-        if status == .paused, playsFromBeforeTheSeek { return }
         // The KVO hop reads `timeControlStatus` on a later main-actor turn, and AVPlayer can still say
         // `.playing` for a beat after `pause()` has zeroed `rate` (KRI-1087). `rate` is the intent, so a
         // .playing report at rate 0 is stale: it must not turn an explicit pause back into playback.
         let nextIsPlaying = status == .playing && (player?.rate ?? 0) != 0
+        // Nor has the player stopped while Play waits for its seek: `rate` can still be the 0 of the pause just before the
+        // tap (KRI-1986). `watchForPlayedFrame` ends that wait.
+        if !nextIsPlaying, playsFromBeforeTheSeek { return }
         if nextIsPlaying && !playbackHandoffInFlight { playbackSeekTarget = nil }
         if nextIsPlaying, playbackCover == nil, scrubPreviewFrame != nil {
             scrubPreviewFrame = nil

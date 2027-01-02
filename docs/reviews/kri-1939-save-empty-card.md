@@ -525,3 +525,36 @@ Rows marked * ran with main `35d4942cc`, the others with `825fa4b77`, which chan
 | `NativeEditorPreviewSwapPictureTests` | 77 of 77 |
 
 The neighbouring test classes, the UI tests, the engine and the other slow cases: the result is in the pull request.
+
+## Follow-up: Play gave up the wait too early (KRI-1986)
+
+On 2027-01-01 `testASeekThatNeverComesLeavesThePictureOfTheTappedSecond` (mode 17) failed once on a GitHub Mac, in run 52998465614 of
+#2984, which does not change the preview: no message, and the video played on for 60 s. 61 local rounds with a log of every report
+of the player, 5 s as the tapped second and the seek lost each time, found two ways to that result. In none of them did the seek land.
+
+**28. A fault in the app.** Just after a pause and Play, AVPlayer can report `.playing` while its `rate` still reads 0.
+`reconcilePlaybackState` ignored a `.paused` report while Play waits for its seek, but took this one as a stop: the wait ended with
+`landed=false drawn=false`, the picture went, the sound came on, and a lost seek never got its message. It is now ignored too, and
+`watchForPlayedFrame` ends the wait.
+
+**29. Not a fault.** The player gets to the tapped second by itself before the wait is over: when the app is held up for that long
+(the wait counts at most 0.1 s per look), or within the app's own 10 s when both seeks are lost. The picture stays and the player is
+muted until then, so the creator gets the second that was asked for. The test could not tell this from a fault.
+
+| Rounds | Without the fix | With it |
+|---|---|---|
+| The main thread held up, and let go while the player was well before or well past the tapped second | 2 of 20 end the wait too early | 0 of 14 |
+| Nothing held up, the test's 0.5 s limit | 0 of 11 | 0 of 6 |
+| Held up until the player has passed the tapped second (29) | 6 of 6 play on from there | not run |
+| Nothing held up, the app's 10 s limit, both seeks lost (29) | 4 of 4 play on from there | not run |
+
+These counts alone prove little. The log of a failed round does: `status=playing rate=0.0`, the wait ends, `rate 0.0 -> 1.0`. In one
+of the rounds with the fix the same report came, and the message followed as it should.
+
+| Mode | Test | Without the fix |
+|---|---|---|
+| 28, the seek lands late | `testALateRateDoesNotUncoverOrUnmuteTheWrongSecond` | fails each time (3 of 3, and once in its final form): the wrong second is shown and heard |
+| 28, the seek is lost | `testALateRateWithALostSeekStillSaysSo` | fails each time (the same): no message after 60 s, as on the GitHub Mac |
+| 29 | `testALostSeekToASecondTheVideoReachesByItselfNeverShowsAnotherOne` | passes, guards the behaviour. A hold-up just then can make the app miss that moment, so it takes either end: plays on from that second, or the message. The second before is never seen or heard |
+| 29, the app looks again only 0.8 s after the video has passed the tapped second | `testALostSeekToASecondTheVideoHasLongPassedSaysSo` | passes, guards the behaviour: the message |
+| 17, the failed test | `testASeekThatNeverComesLeavesThePictureOfTheTappedSecond` | passes: the video now stands after the tapped second, so 29 cannot happen in it. It also checks that the seek was lost |

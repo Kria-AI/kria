@@ -891,12 +891,15 @@ import KriaMediaEngine
         XCTAssertFalse(session.isPlaying)
     }
 
-    /// Play is tapped on a second whose picture is not drawn yet, so nothing covers the player.
+    /// Play is tapped on a second whose picture is not drawn yet, so nothing covers the player. The video stands after that
+    /// second: it cannot get there by itself, however long a busy Mac holds the app up.
     func testASeekThatNeverComesLeavesThePictureOfTheTappedSecond() async throws {
-        let canvas = try await openCanvas(pausedAt: nil)
+        let canvas = try await openCanvas(pausedAt: 8)
         defer { canvas.close() }
         let session = canvas.session
-        try await play(canvas, past: 0.6)
+        session.togglePlayback()
+        let plays = await until { session.currentTime > 8.1 && session.scrubPreviewFrame == nil && canvas.picture() == .green }
+        XCTAssertTrue(plays, "setup: it played only to \(session.currentTime)")
         session.pausePlayback()
         session.playedFrameBound = .milliseconds(500)
         let seeks = try SlowSeeks(by: .milliseconds(0), loses: .max)
@@ -904,10 +907,79 @@ import KriaMediaEngine
         session.seek(to: 5)
         session.togglePlayback()
         XCTAssertNil(session.scrubPreviewFrame, "setup")
+        XCTAssertGreaterThan(try XCTUnwrap(session.player).currentTime().seconds, 8, "setup: the video stands after it")
         let seen = await canvas.pictures(for: .milliseconds(150)) { session.previewStalled && canvas.picture() == .red }
+        XCTAssertGreaterThan(seeks.lost, 0, "setup: Play's seek was lost")
+        XCTAssertEqual(seeks.landed, 0, "setup")
         XCTAssertTrue(session.previewStalled)
         XCTAssertEqual(seen.last, .red, "\(seen)")
         XCTAssertEqual(session.currentTime, 5, accuracy: 0.05)
+    }
+
+    /// The seek is lost each time and the video gets to the tapped second by itself before the wait is over. That is the second
+    /// the creator asked for, so it plays on. A Mac that holds the app up just then can make it miss that moment; then it has
+    /// to say so. Either way the second it stood at is neither seen nor heard.
+    func testALostSeekToASecondTheVideoReachesByItselfNeverShowsAnotherOne() async throws {
+        let (canvas, ears) = try await openCanvasWithSound(pausedAt: 3)
+        defer { canvas.close() }
+        let session = canvas.session, player = try XCTUnwrap(session.player)
+        let seeks = try SlowSeeks(by: .milliseconds(0), loses: .max)
+        defer { seeks.end() }
+
+        session.togglePlayback()
+        var early = false
+        let seen = await canvas.pictures(for: .milliseconds(150), within: .seconds(120)) {
+            let there = player.currentTime().seconds > 2.9
+            if !session.previewStalled, !there, canvas.picture() != .red || !ears.muted { early = true }
+            return session.previewStalled || (canvas.picture() == .green && ears.heard.contains(.high))
+        }
+        XCTAssertGreaterThan(seeks.lost, 0, "setup: Play's seek was lost")
+        XCTAssertEqual(seeks.landed, 0, "setup")
+        XCTAssertFalse(early, "uncovered or unmuted before it was there")
+        guard !session.previewStalled else {
+            XCTAssertEqual(seen, [.red])
+            XCTAssertEqual(session.currentTime, 3, accuracy: 0.05)
+            return
+        }
+        XCTAssertEqual(seen, [.red, .green])
+        XCTAssertEqual(ears.heard, [.high])
+        XCTAssertGreaterThan(try XCTUnwrap(ears.unmutedAt), 2.9)
+        XCTAssertGreaterThan(try XCTUnwrap(ears.heardFrom), 2.9, "nothing from before it")
+        XCTAssertTrue(session.isPlaying)
+    }
+
+    /// The same, but the app is held up while the video passes that second, and looks again only well after it: that is no
+    /// longer the second the creator asked for.
+    func testALostSeekToASecondTheVideoHasLongPassedSaysSo() async throws {
+        let (canvas, ears) = try await openCanvasWithSound(pausedAt: 1)
+        defer { canvas.close() }
+        let session = canvas.session, player = try XCTUnwrap(session.player)
+        session.playedFrameBound = .milliseconds(500)
+        let seeks = try SlowSeeks(by: .milliseconds(0), loses: .max)
+        defer { seeks.end() }
+
+        session.togglePlayback()
+        holdUpTheApp { player.currentTime().seconds > 1.8 }
+        XCTAssertGreaterThan(player.currentTime().seconds, 1.8, "setup: it passed the tapped second")
+        XCTAssertEqual(canvas.picture(), .red)
+        var audible = false
+        let seen = await canvas.pictures(for: .milliseconds(300)) {
+            if !session.previewStalled, !ears.muted { audible = true }
+            return session.previewStalled
+        }
+        XCTAssertGreaterThan(seeks.lost, 0, "setup: Play's seek was lost")
+        XCTAssertEqual(seeks.landed, 0, "setup")
+        XCTAssertTrue(session.previewStalled)
+        XCTAssertEqual(seen, [.red])
+        XCTAssertFalse(audible, "muted until it says so")
+        XCTAssertFalse(session.isPlaying)
+        XCTAssertEqual(session.currentTime, 1, accuracy: 0.05)
+    }
+
+    /// Nothing of the app runs meanwhile; the player goes on by itself.
+    private func holdUpTheApp(until done: () -> Bool) {
+        let limit = Date(timeIntervalSinceNow: 30)
+        while !done(), Date() < limit { Thread.sleep(forTimeInterval: 0.02) }
     }
 
     /// The same with the picture of another second still up.
@@ -1683,6 +1755,64 @@ import KriaMediaEngine
         heard = await until { ears.heard.contains(.high) }
         XCTAssertTrue(heard)
         XCTAssertEqual(ears.heard, [.high])
+    }
+
+    /// KRI-1986: just after a pause and Play the player can report `.playing` while its `rate` still says 0. It has not stopped.
+    /// The tapped second is a minute away: the video cannot get there by itself, however long a busy Mac holds the app up.
+    func testALateRateDoesNotUncoverOrUnmuteTheWrongSecond() async throws {
+        let (canvas, ears) = try await openCanvasWithSound(pausedAt: 60)
+        defer { canvas.close() }
+        let session = canvas.session
+        let seeks = try SlowSeeks(by: .milliseconds(0))
+        defer { seeks.end() }
+
+        seeks.holds = true
+        session.togglePlayback()
+        try reportPlayingWithALateRate(session)
+        var seen = await canvas.pictures(for: .milliseconds(300)) { ears.played.contains(.low) }
+        XCTAssertTrue(ears.played.contains(.low), "setup: it plays from where it stood")
+        XCTAssertEqual(seen, [.red])
+        XCTAssertEqual(ears.heard, [])
+        XCTAssertTrue(session.isPlaying)
+
+        seeks.release()
+        seen = await canvas.pictures(for: .milliseconds(150)) { canvas.picture() == .green && ears.heard.contains(.high) }
+        XCTAssertEqual(seen, [.red, .green])
+        XCTAssertEqual(ears.heard, [.high])
+        XCTAssertTrue(session.isPlaying)
+        XCTAssertGreaterThanOrEqual(session.currentTime, 60)
+    }
+
+    /// The same when the seek never comes: the wait still ends in the message, on the picture of the tapped second.
+    func testALateRateWithALostSeekStillSaysSo() async throws {
+        let (canvas, ears) = try await openCanvasWithSound(pausedAt: 60)
+        defer { canvas.close() }
+        let session = canvas.session
+        session.playedFrameBound = .milliseconds(500)
+        let seeks = try SlowSeeks(by: .milliseconds(0), loses: .max)
+        defer { seeks.end() }
+
+        session.togglePlayback()
+        try reportPlayingWithALateRate(session)
+        var audible = false
+        let seen = await canvas.pictures(for: .milliseconds(300)) {
+            if !session.previewStalled, !ears.muted { audible = true }
+            return session.previewStalled
+        }
+        XCTAssertGreaterThan(seeks.lost, 0, "setup: Play's seek was lost")
+        XCTAssertTrue(session.previewStalled)
+        XCTAssertEqual(seen, [.red])
+        XCTAssertFalse(audible, "muted until it says so")
+        XCTAssertFalse(session.isPlaying)
+        XCTAssertEqual(session.currentTime, 60, accuracy: 0.05)
+    }
+
+    private func reportPlayingWithALateRate(_ session: NativeEditorSession) throws {
+        let player = try XCTUnwrap(session.player), late = try LateRateReports()
+        XCTAssertEqual(player.rate, 0, "setup")
+        session.reconcilePlaybackState(.playing)
+        late.end()
+        XCTAssertNotEqual(player.rate, 0, "setup: it does play")
     }
 
     func testASeekThePlayerNeverReportsIsHeardOnceItsSecondIsDrawn() async throws {
@@ -2520,6 +2650,19 @@ private nonisolated final class MuteOrders: @unchecked Sendable {
     func end() { method_setImplementation(method, real) }
 }
 
+/// The `rate` of an `AVPlayer` says 0, whatever it was told.
+@MainActor private final class LateRateReports {
+    private let method: Method, real: IMP
+
+    init() throws {
+        method = try XCTUnwrap(class_getInstanceMethod(AVPlayer.self, #selector(getter: AVPlayer.rate)))
+        real = method_getImplementation(method)
+        let none: @convention(block) (AnyObject) -> Float = { _ in 0 }
+        method_setImplementation(method, imp_implementationWithBlock(none))
+    }
+    func end() { method_setImplementation(method, real) }
+}
+
 /// The first `play()`s an `AVPlayer` is given do nothing, as when it refuses a tap (KRI-1771).
 @MainActor private final class RefusedPlays {
     private let method: Method, real: IMP
@@ -2551,7 +2694,7 @@ private nonisolated final class MuteOrders: @unchecked Sendable {
     fileprivate var held: [() -> Void] = []
     /// A finished video has no composition to know it by.
     fileprivate weak var finished: AVPlayer?
-    fileprivate(set) var landed = 0
+    fileprivate(set) var landed = 0, lost = 0
 
     init(by delay: DispatchTimeInterval, reports: Bool = true, loses: Int = 0, fails: Int = 0) throws {
         self.delay = delay
@@ -2594,7 +2737,11 @@ private extension AVPlayer {
         guard playsAnEdit || self === slow.finished else {
             return slowSeek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter, completionHandler: completionHandler)
         }
-        guard slow.loses == 0 else { return slow.loses -= 1 }
+        guard slow.loses == 0 else {
+            slow.loses -= 1
+            slow.lost += 1
+            return
+        }
         guard slow.fails == 0 else {
             slow.fails -= 1
             return completionHandler(false)
