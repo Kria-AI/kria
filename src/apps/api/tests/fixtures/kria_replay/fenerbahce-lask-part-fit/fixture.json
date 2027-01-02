@@ -662,5 +662,52 @@
       8.4,
       9.6
     ]
+  },
+  "late_reject": {
+    "source": {
+      "test_run_id": "kri-1901-part-fit-2026-12-23",
+      "date": "2026-12-23",
+      "cost_usd": 0.3843,
+      "design": "A2",
+      "note": "The third capped LIVE run of per-part research over prod thread b165db1a (scripts/kria/score_fenerbahce_lask_part_research.py --live, switch on in a development ledger, never in prod), from a worktree at main with #2881. Recorded from its report (prepared, elapsed_s) and its agent_run log lines (latencies, tokens, costs, the part receipts). The report kept no facts, no writer answer and no receipts, so which search was the topic's and the hook's text are unknown."
+    },
+    "deadline_s": 130.0,
+    "elapsed_s": 91.7,
+    "search_latency_s": [
+      22.227,
+      24.069,
+      29.595
+    ],
+    "part_searches": {
+      "p1": {
+        "outcome": "found",
+        "facts": 8
+      },
+      "p2": {
+        "outcome": "found",
+        "facts": 7
+      }
+    },
+    "writer": {
+      "latency_s": 60.784,
+      "model": "gemini-3.1-pro-preview",
+      "tokens_in": 10408,
+      "tokens_out": 470,
+      "tokens_thoughts": 9150,
+      "cost_usd": 0.136256
+    },
+    "review_latency_s": 8.583,
+    "review_latency_note": "Unmeasured in this run: the review was never reached. The slowest claim_review of prod thread b165db1a (fenerbahce-lask-research agent_runs, execution 8d0ef40e#1).",
+    "prepared": {
+      "status": "failed",
+      "texts": [],
+      "failure": "check_failed",
+      "reason": "The hook title joins a label and a claim with a colon; write one spoken line instead"
+    },
+    "stub_hooks": {
+      "en": "Away day: Fenerbahçe at LASK",
+      "tr": "Deplasman günü: LASK'ta Fenerbahçe"
+    },
+    "stub_hooks_note": "Stub words, not recorded: the live hook joined a label and a claim with a colon, its text was not kept."
   }
 }
