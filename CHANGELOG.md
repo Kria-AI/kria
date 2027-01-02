@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.57.0] - 2027-01-02
+
+### Changed
+- fix(ios): keep usable moments across the year in Year Recap (KRI-1952) (#3038) <!-- release-pr: 3038 -->
+
 ## [0.93.56.0] - 2027-01-02
 
 ### Fixed
