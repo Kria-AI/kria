@@ -171,7 +171,7 @@ async def test_top_left_mistake_is_repaired_and_all_three_apply(monkeypatch, edi
     fixed = {
         "op": "patch_text_style",
         "bar_index": 1,
-        "patch": {"position": "custom", "x_frac": 0.08, "y_frac": 0.12, "alignment": "left"},
+        "patch": {"position": "top_left"},  # what the value rules in the repair prompt ask for
     }
     response, model = await _turn(
         monkeypatch,
@@ -192,7 +192,8 @@ async def test_top_left_mistake_is_repaired_and_all_three_apply(monkeypatch, edi
         "set_text_timing",
     ]
     beach = _applied(edit, response.ops)[1]
-    assert (beach["alignment"], beach["x_frac"], beach["y_frac"]) == ("left", 0.08, 0.12)
+    # The top of the line rests on the 15% the apps leave clear (KRI-1994).
+    assert (beach["alignment"], beach["x_frac"], beach["y_frac"]) == ("left", 0.08, 0.17474)
     assert (beach["start_s"], beach["end_s"]) == (0.0, 3.0)
 
 

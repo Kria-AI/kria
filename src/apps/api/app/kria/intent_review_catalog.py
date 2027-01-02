@@ -403,7 +403,11 @@ def build_review_catalog(
                             auto=True,
                         )
                     )
-            anchor = _ANCHOR_AFTER_MOVE.get(str(row.get("position") or ""))
+            spot = str(row.get("position") or "")
+            y = row.get("y_frac")
+            if spot == "custom" and isinstance(y, (int, float)) and y < 1 / 3:
+                spot = "top"  # the chat spells "the top" out as a height (KRI-1994)
+            anchor = _ANCHOR_AFTER_MOVE.get(spot)
             if anchor is not None and not guards.placement:
                 candidates.append(
                     _candidate(

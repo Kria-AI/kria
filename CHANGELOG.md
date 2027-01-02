@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.62.0] - 2027-01-02
+
+### Fixed
+- fix(kria): "at the top" in the chat stays below what Instagram covers (KRI-1994) (#3053) <!-- release-pr: 3053 -->
+
 ## [0.93.61.0] - 2027-01-02
 
 ### Changed
