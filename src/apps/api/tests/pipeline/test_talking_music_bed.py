@@ -133,7 +133,7 @@ def test_no_music_compiles_byte_identical_to_before():
         inserts=(PhoneInsert(binding=_binding("insert", duration_s=2.0), at_take_s=3.0),),
     )
     assert _digest_without_font_measurements(talking) == (
-        "cf92287a034535178805b716362211d3760564040d69bc66ac15196903cb0100"
+        "eea1421d5106b0e5f7172c0e2ac6e66849891332e38e4d026439d87d39ab0146"
     )
     music = PhoneMusicBed(
         source=LibraryMusicSource(

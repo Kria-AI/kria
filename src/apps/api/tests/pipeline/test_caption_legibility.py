@@ -12,7 +12,7 @@ is independent of the pass: it reads the compiled text layers and measures them 
 pixels drawn here, and checks the caption against the text boxes this file drew itself.
 
 Ways the fix could fail (written before the fix, full list in the session notes):
-1. An asked colour ("white") still means no treatment: white stays outline-free on cream.
+1. An asked colour ("white") still means no Treatment F: white stays outline-free on cream.
 2. The fill is changed (her white is hers).
 3. An explicit "no outline" ask is overridden (then a shadow is the treatment, never an outline).
 4. Photos are not measured; the look is decided once before the full-screen cards are known.
@@ -20,7 +20,7 @@ Ways the fix could fail (written before the fix, full list in the session notes)
 6. A moved line lands on her face while the take is up.
 7. A calm photo still moves the line (wrong-content control: only text/busy pictures move it).
 8. A page of text gets a line drawn over it anyway (it must hide for that window).
-9. The switch off changes anything.
+9. The switch off drops placement/hide, while Treatment F stays the default caption look.
 """
 
 from __future__ import annotations
@@ -280,6 +280,10 @@ def _contrast(layer, background: Image.Image) -> float:
     plain = min(_ratio(fill, dark), _ratio(fill, bright))
     if (run.stroke_width or 0) >= 4:  # portable stroke is drawn 2x the outline px
         return max(plain, _ratio(fill, _ink_lum(run.stroke)))
+    if len(run.blur_layers) >= 3:
+        # Treatment F: separation comes from the glyph-hugging shadow, not a stroke.
+        shadow = max(_ink_lum(layer.color) for layer in run.blur_layers)
+        return max(plain, _ratio(fill, shadow))
     return plain
 
 
@@ -291,16 +295,19 @@ def _overlaps(a, b) -> bool:
 
 
 def test_white_small_captions_on_a_cream_sweater_gain_an_outline_and_keep_white(media):
-    """1, 2: yorum3's ask on her sweater: still white, now outlined in black, >= 4.5:1."""
+    """1, 2: yorum3's ask on her sweater: still white, Treatment F, no outline, >= 4.5:1."""
     recipe, fields = _compile()
     assert fields["caption_text_color"] == "#FFFFFF"
     assert fields["caption_size_px"] == 42
-    assert fields["caption_stroke_width"] == 3
-    assert fields["caption_editor_style"]["stroke_color"] == "#000000"
-    assert fields["caption_legibility"]["treatment"] == "outline"
-    assert fields["caption_legibility"]["contrast_before"] < 4.5
+    assert fields["caption_stroke_width"] == 0
+    assert "stroke_color" not in fields["caption_editor_style"]
+    assert fields["caption_legibility"]["treatment"] == "shadow_hybrid_f"
+    assert fields["caption_legibility"]["version"] == 2
+    assert fields["caption_editor_style"]["shadow_style"].startswith("caption_hybrid_f_")
     background = _background_at(media, (), 0.0)
     for layer in _captions(recipe):
+        assert layer.runs[0].stroke_width == 0
+        assert len(layer.runs[0].blur_layers) == 3
         assert _contrast(layer, background) >= 4.5, layer.id
 
 
@@ -336,15 +343,113 @@ def test_a_calm_photo_leaves_every_line_where_she_asked(media):
 
 
 def test_a_page_of_text_hides_the_line_for_its_window(media):
-    """8: no calm band on a page of text: no caption is drawn while it is up."""
+    """8: no calm band on a page of text: no caption is drawn while it is up.
+
+    A cue that starts inside the page and ends after it must keep the remaining
+    visible interval. Treatment F used to copy the trimmed piece back onto the
+    original cue, so 8.5–9.8 s with hidden [0, 0.5] became 9.0–9.8 s and then
+    hid 9.0–9.5 s again.
+    """
     recipe, fields = _compile((_card(PAGE, 5.0, 9.0),))
     assert fields["caption_legibility"]["hidden"]
-    for layer in _captions(recipe):
+    captions = _captions(recipe)
+    for layer in captions:
         assert layer.end <= 5.0 + 1e-6 or layer.start >= 9.0 - 1e-6, (
             layer.id,
             layer.start,
             layer.end,
         )
+    remaining = [layer for layer in captions if layer.start >= 9.0 - 1e-6]
+    assert remaining, "the last cue must stay visible after the page ends"
+    assert min(layer.start for layer in remaining) == pytest.approx(9.0, abs=0.02)
+    assert max(layer.end for layer in remaining) == pytest.approx(9.8, abs=0.02)
+
+
+def test_treatment_f_keeps_hidden_spans_and_original_cue_timing(media):
+    """Gatekeeper #2887 blocker 1: styling copies onto the original cue.
+
+    Failure modes: trimmed start/end overwrite the cue while hidden_spans stay
+    relative to the old start; a picture that splits a cue keeps only the last
+    piece; two id-less cues with the same text and timing collapse together.
+    """
+    from app.pipeline.caption_legibility import visible_cues
+
+    cards = (_card(PAGE, 5.0, 9.0),)
+    policy = {
+        "version": 1,
+        "preferences": {"all_text": {}},
+        "requested": {},
+        "caption_ask": WHITE_SMALL_MIDDLE,
+        "_source_bindings": [_binding().model_dump(mode="json")],
+    }
+    with styling.phone_text_policy_scope(policy):
+        cues = styling.generation_caption_cues([dict(c) for c in CUES])
+        compile_phone_subtitled_plan(
+            (_binding(),),
+            caption_cues=cues,
+            visuals=tuple(_visual(c.media_id) for c in cards),
+            lanes=PhoneSubtitledLanes(overlays=list(cards)),
+        )
+        treated = list((styling._POLICY.get() or {}).get("_caption_treated_cues") or [])
+        persisted = styling.generation_persisted_cues(cues)
+    last = next(c for c in treated if c["text"] == "for five years.")
+    assert last["start_s"] == pytest.approx(8.5)
+    assert last["end_s"] == pytest.approx(9.8)
+    assert last.get("hidden_spans") == [[0.0, 0.5]]
+    visible = visible_cues([last])
+    assert [(round(c["start_s"], 3), round(c["end_s"], 3)) for c in visible] == [(9.0, 9.8)]
+    persisted_last = next(c for c in persisted if c["text"] == "for five years.")
+    assert persisted_last["start_s"] == pytest.approx(8.5)
+    assert persisted_last["end_s"] == pytest.approx(9.8)
+
+    split_cues = [
+        {"id": "split-cue", "text": "across the page", "start_s": 4.5, "end_s": 9.5},
+        {"text": "twin line", "start_s": 1.0, "end_s": 2.0},
+        {"text": "twin line", "start_s": 1.0, "end_s": 2.0},
+    ]
+    with styling.phone_text_policy_scope(policy):
+        compile_phone_subtitled_plan(
+            (_binding(),),
+            caption_cues=styling.generation_caption_cues(split_cues),
+            visuals=tuple(_visual(c.media_id) for c in cards),
+            lanes=PhoneSubtitledLanes(overlays=list(cards)),
+        )
+        split_treated = list((styling._POLICY.get() or {}).get("_caption_treated_cues") or [])
+    split = next(c for c in split_treated if c.get("id") == "split-cue")
+    assert split["start_s"] == pytest.approx(4.5)
+    assert split["end_s"] == pytest.approx(9.5)
+    pieces = visible_cues([split])
+    assert [(round(c["start_s"], 3), round(c["end_s"], 3)) for c in pieces] == [
+        (4.5, 5.0),
+        (9.0, 9.5),
+    ]
+    twins = [c for c in split_treated if c["text"] == "twin line"]
+    assert len(twins) == 2
+    assert twins[0]["id"] != twins[1]["id"]
+
+
+def test_generation_does_not_persist_default_zero_stroke_on_cues(media):
+    """Gatekeeper #2887 blocker 2: default stroke 0 lives on the track only."""
+    policy = {
+        "version": 1,
+        "preferences": {"all_text": {}},
+        "requested": {},
+        "caption_ask": WHITE_SMALL_MIDDLE,
+        "_source_bindings": [_binding().model_dump(mode="json")],
+    }
+    with styling.phone_text_policy_scope(policy):
+        cues = styling.generation_caption_cues([dict(c) for c in CUES])
+        compile_phone_subtitled_plan(
+            (_binding(),),
+            caption_cues=cues,
+            visuals=(),
+            lanes=None,
+        )
+        fields = styling.generation_style_fields()
+        persisted = styling.generation_persisted_cues(cues)
+    assert fields["caption_stroke_width"] == 0
+    assert persisted
+    assert all("stroke_width" not in cue for cue in persisted)
 
 
 def test_an_explicit_no_outline_ask_is_kept_and_a_shadow_helps_instead(media):
@@ -357,13 +462,14 @@ def test_an_explicit_no_outline_ask_is_kept_and_a_shadow_helps_instead(media):
 
 
 def test_switch_off_is_byte_identical(media, monkeypatch):
-    """9: off, the recipe and the persisted fields are exactly today's."""
+    """9: off, placement/hide stay off; Treatment F remains the default caption look."""
     cards = (_card(POST, 5.0, 9.0),)
     monkeypatch.setattr(settings, "caption_legibility_enabled", False)
     off_recipe, off_fields = _compile(cards)
     assert "caption_legibility" not in off_fields
     assert off_fields["caption_stroke_width"] == 0
     assert "line_overrides" not in off_fields["caption_editor_style"]
+    assert off_fields["caption_editor_style"]["shadow_style"] == "caption_hybrid_f_mid"
     monkeypatch.setattr(settings, "caption_legibility_enabled", True)
     on_recipe, _ = _compile(cards)
     assert off_recipe.model_dump() != on_recipe.model_dump()
@@ -456,3 +562,108 @@ def test_a_hidden_line_stays_hidden_through_editor_save_reopen_and_export(
     assert burned and burned[0] == visible_cues(variant["caption_cues"])
     for cue in burned[0]:
         assert float(cue["end_s"]) <= 5.0 + 1e-6 or float(cue["start_s"]) >= 9.0 - 1e-6, cue
+
+
+def test_luma_tiers_hysteresis_and_bright_scrim_geometry():
+    from app.pipeline.caption_legibility import (
+        caption_hybrid_f_scrim,
+        choose_treatment,
+        classify_luma_tier,
+    )
+
+    assert classify_luma_tier(0.10, 0.12) == "dark"
+    assert classify_luma_tier(0.20, 0.22) == "mid"
+    assert classify_luma_tier(0.50, 0.52) == "bright"
+    assert classify_luma_tier(0.40, 0.56) == "bright"  # p75 safety
+    assert classify_luma_tier(0.42, 0.43, previous_tier="bright") == "bright"
+    assert classify_luma_tier(0.40, 0.40, previous_tier="bright") == "mid"
+    assert classify_luma_tier(0.13, 0.14, previous_tier="mid") == "mid"
+    assert classify_luma_tier(0.11, 0.12, previous_tier="mid") == "dark"
+    treatment = choose_treatment(
+        fill="#FFFFFF",
+        size_px=54,
+        outline_px=0,
+        shadow_enabled=True,
+        has_box=False,
+        contrast=2.0,
+        outline_asked=False,
+        shadow_asked=False,
+        mean_luma=0.70,
+        p75_luma=0.77,
+    )
+    assert treatment.kind == "shadow_hybrid_f"
+    assert treatment.outline_px == 0
+    assert treatment.shadow_tier == "bright"
+    assert treatment.scrim_enabled is True
+    boxed = choose_treatment(
+        fill="#FFFFFF",
+        size_px=54,
+        outline_px=0,
+        shadow_enabled=False,
+        has_box=True,
+        contrast=2.0,
+        outline_asked=False,
+        shadow_asked=False,
+    )
+    assert boxed.kind != "shadow_hybrid_f"
+    dark = choose_treatment(
+        fill="#000000",
+        size_px=54,
+        outline_px=0,
+        shadow_enabled=False,
+        has_box=False,
+        contrast=2.0,
+        outline_asked=False,
+        shadow_asked=False,
+    )
+    assert dark.kind != "shadow_hybrid_f"
+    top = caption_hybrid_f_scrim(0.22)
+    assert top["top_frac"] == 0.0 and top["bottom_frac"] == 0.40
+    assert top["stops"][0] == (0.0, 0.18)
+    bottom = caption_hybrid_f_scrim(0.78)
+    assert bottom["top_frac"] == 0.60 and bottom["bottom_frac"] == 1.00
+    assert bottom["stops"][-1] == (1.0, 0.18)
+
+
+def test_treatment_f_appearance_survives_editor_save_validation(media):
+    """KRI-648 / journey-offline: generation writes Treatment F onto
+    `caption_editor_style`, and the editor Save route validates that dict as
+    `EditorCommitCaptionMeta.appearance`. Failure modes: Save 422s because
+    `shadow_style` is an extra field; Save 422s because a bright look's `scrim`
+    is extra; the dump drops either field so a later compile loses the locked
+    tier; an unknown appearance key is accepted."""
+    from pydantic import ValidationError
+
+    from app.pipeline.caption_legibility import caption_hybrid_f_scrim
+    from app.routes.generative_jobs import EditorCaptionAppearance, EditorCommitCaptionMeta
+
+    _, fields = _compile()
+    appearance = fields["caption_editor_style"]
+    assert appearance["shadow_style"].startswith("caption_hybrid_f_")
+    saved = EditorCommitCaptionMeta.model_validate(
+        {
+            "font": fields["voiceover_caption_font"],
+            "font_set": True,
+            "stroke_width": fields["caption_stroke_width"],
+            "shadow_enabled": fields["caption_shadow_enabled"],
+            "appearance": appearance,
+        }
+    )
+    dumped = saved.appearance.model_dump(exclude_none=True)
+    assert dumped["shadow_style"] == appearance["shadow_style"]
+
+    bright = {
+        **appearance,
+        "shadow_style": "caption_hybrid_f_bright",
+        "scrim": caption_hybrid_f_scrim(0.78),
+    }
+    bright_saved = EditorCaptionAppearance.model_validate(bright).model_dump(exclude_none=True)
+    assert bright_saved["shadow_style"] == "caption_hybrid_f_bright"
+    assert bright_saved["scrim"]["opacity"] == 0.18
+
+    try:
+        EditorCaptionAppearance.model_validate({**appearance, "not_a_caption_field": True})
+    except ValidationError:
+        pass
+    else:
+        raise AssertionError("Unknown caption appearance keys must still be rejected")

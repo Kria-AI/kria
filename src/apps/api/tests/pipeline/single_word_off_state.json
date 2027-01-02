@@ -1,11 +1,11 @@
 {
-  "save-word-false": "c98fdda78473bee456a245524a229ec67ee322a1b0dca497919d0d04bc353d33",
-  "save-word-true": "0f07466e77302811085295eaaf4307735f6a4854b3541ae9e9a5e254840ec03d",
-  "save-word-unset": "3f2ce720677ba51b5a52c58473588bc01bdeae9e4a9cb2b6f2f6a36592b5a18f",
-  "sentence-highlight-true": "3f2ce720677ba51b5a52c58473588bc01bdeae9e4a9cb2b6f2f6a36592b5a18f",
-  "sentence-unset": "02fbea647060a5b702db1df5cb374e006de3782ea2d4e138f067a6ebdc7d7396",
-  "word-highlight-false": "c98fdda78473bee456a245524a229ec67ee322a1b0dca497919d0d04bc353d33",
-  "word-highlight-true": "3f2ce720677ba51b5a52c58473588bc01bdeae9e4a9cb2b6f2f6a36592b5a18f",
-  "word-left-highlight-false": "f3a876e4d2ee909cbd9b0edc501964d79334cf1df6bae66554f9c0f8e6036fb3",
-  "word-unset": "3f2ce720677ba51b5a52c58473588bc01bdeae9e4a9cb2b6f2f6a36592b5a18f"
+  "save-word-false": "8d0cc1f0125c0515be04e71273919fc1a86a69f7ac5d94b4f2982be96086e210",
+  "save-word-true": "5ace7458b7a626acdebff2e1e8878e743e7d1291bd57fef6f07cc7c980cfa310",
+  "save-word-unset": "3030c7d651fe0b06f700d094d933220b702338b4a74377adf6f1337443b4214f",
+  "sentence-highlight-true": "3030c7d651fe0b06f700d094d933220b702338b4a74377adf6f1337443b4214f",
+  "sentence-unset": "f3cf625db9efc023c01a97c04fe219d211037e14ed5f0557bd1885fbc1b260b8",
+  "word-highlight-false": "8d0cc1f0125c0515be04e71273919fc1a86a69f7ac5d94b4f2982be96086e210",
+  "word-highlight-true": "3030c7d651fe0b06f700d094d933220b702338b4a74377adf6f1337443b4214f",
+  "word-left-highlight-false": "2ca2be25a84d25154584fad6e6652d868997a056688ba0a559aa56831dfdc490",
+  "word-unset": "3030c7d651fe0b06f700d094d933220b702338b4a74377adf6f1337443b4214f"
 }

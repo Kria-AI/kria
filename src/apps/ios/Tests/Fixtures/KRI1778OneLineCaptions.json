@@ -1148,7 +1148,7 @@
           "id": "caption-10",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 69.0,
+          "size_px": 71.0,
           "start_s": 9.0,
           "end_s": 9.5
         },
@@ -1198,7 +1198,7 @@
           "id": "caption-0",
           "text": "İstanbul'daki yeni oyuncuyla",
           "rows": 1,
-          "size_px": 49.0,
+          "size_px": 50.0,
           "start_s": 0.0,
           "end_s": 1.5
         },
@@ -1206,63 +1206,55 @@
           "id": "caption-1",
           "text": "ilgileniyor.",
           "rows": 1,
-          "size_px": 49.0,
+          "size_px": 50.0,
           "start_s": 1.5,
           "end_s": 2.0
         },
         {
           "id": "caption-2",
-          "text": "The extraordinarily",
+          "text": "The extraordinarily complicated",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 45.0,
           "start_s": 3.0,
-          "end_s": 3.8
+          "end_s": 4.2
         },
         {
           "id": "caption-3",
-          "text": "complicated football transfer",
+          "text": "football transfer discussion",
           "rows": 1,
-          "size_px": 47.0,
-          "start_s": 3.8,
-          "end_s": 5.0
+          "size_px": 45.0,
+          "start_s": 4.2,
+          "end_s": 5.4
         },
         {
           "id": "caption-4",
-          "text": "discussion needs a much",
+          "text": "needs a much longer caption",
           "rows": 1,
-          "size_px": 47.0,
-          "start_s": 5.0,
-          "end_s": 6.6
-        },
-        {
-          "id": "caption-5",
-          "text": "longer caption",
-          "rows": 1,
-          "size_px": 47.0,
-          "start_s": 6.6,
+          "size_px": 45.0,
+          "start_s": 5.4,
           "end_s": 7.4
         },
         {
-          "id": "caption-6",
+          "id": "caption-5",
           "text": "Kardeşlerimizleyken bile çok",
           "rows": 1,
-          "size_px": 48.0,
+          "size_px": 50.0,
           "start_s": 9.0,
           "end_s": 10.5
         },
         {
-          "id": "caption-7",
+          "id": "caption-6",
           "text": "gülüyorduk, değil mi?",
           "rows": 1,
-          "size_px": 48.0,
+          "size_px": 50.0,
           "start_s": 10.5,
           "end_s": 12.0
         },
         {
-          "id": "caption-8",
+          "id": "caption-7",
           "text": "Hi! Are you ready?",
           "rows": 1,
-          "size_px": 74.0,
+          "size_px": 77.0,
           "start_s": 13.0,
           "end_s": 15.0
         }
@@ -1314,11 +1306,11 @@
           "id": "caption-3",
           "text": "The extraordinarily",
           "rows": 1,
-          "size_px": 69.0,
+          "size_px": 71.0,
           "start_s": 3.0,
           "end_s": 3.8,
           "sizes_px": [
-            69.0
+            71.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1328,11 +1320,11 @@
           "id": "caption-4",
           "text": "complicated",
           "rows": 1,
-          "size_px": 69.0,
+          "size_px": 71.0,
           "start_s": 3.8,
           "end_s": 4.2,
           "sizes_px": [
-            69.0
+            71.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1342,11 +1334,11 @@
           "id": "caption-5",
           "text": "football transfer",
           "rows": 1,
-          "size_px": 69.0,
+          "size_px": 71.0,
           "start_s": 4.2,
           "end_s": 5.0,
           "sizes_px": [
-            69.0
+            71.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1356,11 +1348,11 @@
           "id": "caption-6",
           "text": "discussion needs a",
           "rows": 1,
-          "size_px": 69.0,
+          "size_px": 71.0,
           "start_s": 5.0,
           "end_s": 6.2,
           "sizes_px": [
-            69.0
+            71.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1370,11 +1362,11 @@
           "id": "caption-7",
           "text": "much longer",
           "rows": 1,
-          "size_px": 69.0,
+          "size_px": 71.0,
           "start_s": 6.2,
           "end_s": 7.0,
           "sizes_px": [
-            69.0
+            71.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1384,11 +1376,11 @@
           "id": "caption-8",
           "text": "caption",
           "rows": 1,
-          "size_px": 69.0,
+          "size_px": 71.0,
           "start_s": 7.0,
           "end_s": 7.4,
           "sizes_px": [
-            69.0
+            71.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1398,11 +1390,11 @@
           "id": "caption-9",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 69.0,
+          "size_px": 71.0,
           "start_s": 9.0,
           "end_s": 9.5,
           "sizes_px": [
-            69.0
+            71.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1410,13 +1402,13 @@
         },
         {
           "id": "caption-10",
-          "text": "bile çok",
+          "text": "bile çok gülüyorduk,",
           "rows": 1,
-          "size_px": 69.0,
+          "size_px": 71.0,
           "start_s": 9.5,
-          "end_s": 10.5,
+          "end_s": 11.0,
           "sizes_px": [
-            69.0
+            71.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1424,13 +1416,13 @@
         },
         {
           "id": "caption-11",
-          "text": "gülüyorduk, değil",
+          "text": "değil mi?",
           "rows": 1,
-          "size_px": 69.0,
-          "start_s": 10.5,
-          "end_s": 11.5,
+          "size_px": 71.0,
+          "start_s": 11.0,
+          "end_s": 12.0,
           "sizes_px": [
-            69.0
+            71.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1438,20 +1430,6 @@
         },
         {
           "id": "caption-12",
-          "text": "mi?",
-          "rows": 1,
-          "size_px": 69.0,
-          "start_s": 11.5,
-          "end_s": 12.0,
-          "sizes_px": [
-            69.0
-          ],
-          "fonts": [
-            "font-TikTokSans-Regular.ttf"
-          ]
-        },
-        {
-          "id": "caption-13",
           "text": "Hi! Are you",
           "rows": 1,
           "size_px": 78.0,
@@ -1465,7 +1443,7 @@
           ]
         },
         {
-          "id": "caption-14",
+          "id": "caption-13",
           "text": "ready?",
           "rows": 1,
           "size_px": 78.0,
@@ -1679,22 +1657,14 @@
         },
         {
           "id": "caption-6",
-          "text": "football",
+          "text": "football transfer",
           "rows": 1,
           "size_px": 120.0,
           "start_s": 4.2,
-          "end_s": 4.6
-        },
-        {
-          "id": "caption-7",
-          "text": "transfer",
-          "rows": 1,
-          "size_px": 120.0,
-          "start_s": 4.6,
           "end_s": 5.0
         },
         {
-          "id": "caption-8",
+          "id": "caption-7",
           "text": "discussion",
           "rows": 1,
           "size_px": 120.0,
@@ -1702,7 +1672,7 @@
           "end_s": 5.4
         },
         {
-          "id": "caption-9",
+          "id": "caption-8",
           "text": "needs a much",
           "rows": 1,
           "size_px": 120.0,
@@ -1710,7 +1680,7 @@
           "end_s": 6.6
         },
         {
-          "id": "caption-10",
+          "id": "caption-9",
           "text": "longer caption",
           "rows": 1,
           "size_px": 120.0,
@@ -1718,15 +1688,15 @@
           "end_s": 7.4
         },
         {
-          "id": "caption-11",
+          "id": "caption-10",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 9.0,
           "end_s": 9.5
         },
         {
-          "id": "caption-12",
+          "id": "caption-11",
           "text": "bile çok",
           "rows": 1,
           "size_px": 120.0,
@@ -1734,7 +1704,7 @@
           "end_s": 10.5
         },
         {
-          "id": "caption-13",
+          "id": "caption-12",
           "text": "gülüyorduk,",
           "rows": 1,
           "size_px": 120.0,
@@ -1742,7 +1712,7 @@
           "end_s": 11.0
         },
         {
-          "id": "caption-14",
+          "id": "caption-13",
           "text": "değil mi?",
           "rows": 1,
           "size_px": 120.0,
@@ -1750,7 +1720,7 @@
           "end_s": 12.0
         },
         {
-          "id": "caption-15",
+          "id": "caption-14",
           "text": "Hi! Are you",
           "rows": 1,
           "size_px": 120.0,
@@ -1758,7 +1728,7 @@
           "end_s": 14.5
         },
         {
-          "id": "caption-16",
+          "id": "caption-15",
           "text": "ready?",
           "rows": 1,
           "size_px": 120.0,
@@ -1771,7 +1741,7 @@
           "id": "caption-0",
           "text": "İstanbul'daki yeni oyuncuyla ilgileniyor.",
           "rows": 1,
-          "size_px": 49.0,
+          "size_px": 50.0,
           "start_s": 0.0,
           "end_s": 2.0
         },
@@ -1803,7 +1773,7 @@
           "id": "caption-4",
           "text": "Kardeşlerimizleyken bile çok gülüyorduk,",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 48.0,
           "start_s": 9.0,
           "end_s": 11.0
         },
@@ -1811,7 +1781,7 @@
           "id": "caption-5",
           "text": "değil mi?",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 48.0,
           "start_s": 11.0,
           "end_s": 12.0
         },
@@ -1819,7 +1789,7 @@
           "id": "caption-6",
           "text": "Hi! Are you ready?",
           "rows": 1,
-          "size_px": 104.0,
+          "size_px": 105.0,
           "start_s": 13.0,
           "end_s": 15.0
         }
@@ -1871,11 +1841,11 @@
           "id": "caption-3",
           "text": "The extraordinarily",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 3.0,
           "end_s": 3.8,
           "sizes_px": [
-            97.0
+            98.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1885,11 +1855,11 @@
           "id": "caption-4",
           "text": "complicated",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 3.8,
           "end_s": 4.2,
           "sizes_px": [
-            97.0
+            98.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1899,11 +1869,11 @@
           "id": "caption-5",
           "text": "football transfer",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 4.2,
           "end_s": 5.0,
           "sizes_px": [
-            97.0
+            98.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1913,11 +1883,11 @@
           "id": "caption-6",
           "text": "discussion needs a",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 5.0,
           "end_s": 6.2,
           "sizes_px": [
-            97.0
+            98.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1927,11 +1897,11 @@
           "id": "caption-7",
           "text": "much longer",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 6.2,
           "end_s": 7.0,
           "sizes_px": [
-            97.0
+            98.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1941,11 +1911,11 @@
           "id": "caption-8",
           "text": "caption",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 7.0,
           "end_s": 7.4,
           "sizes_px": [
-            97.0
+            98.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1955,11 +1925,11 @@
           "id": "caption-9",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 9.0,
           "end_s": 9.5,
           "sizes_px": [
-            97.0
+            98.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1969,11 +1939,11 @@
           "id": "caption-10",
           "text": "bile çok",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 9.5,
           "end_s": 10.5,
           "sizes_px": [
-            97.0
+            98.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1983,11 +1953,11 @@
           "id": "caption-11",
           "text": "gülüyorduk, değil",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 10.5,
           "end_s": 11.5,
           "sizes_px": [
-            97.0
+            98.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -1997,11 +1967,11 @@
           "id": "caption-12",
           "text": "mi?",
           "rows": 1,
-          "size_px": 97.0,
+          "size_px": 98.0,
           "start_s": 11.5,
           "end_s": 12.0,
           "sizes_px": [
-            97.0
+            98.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -2206,7 +2176,7 @@
           "id": "caption-2",
           "text": "oyuncuyla",
           "rows": 1,
-          "size_px": 83.0,
+          "size_px": 84.0,
           "start_s": 1.0,
           "end_s": 1.5
         },
@@ -2214,7 +2184,7 @@
           "id": "caption-3",
           "text": "ilgileniyor.",
           "rows": 1,
-          "size_px": 80.0,
+          "size_px": 81.0,
           "start_s": 1.5,
           "end_s": 2.0
         },
@@ -2230,7 +2200,7 @@
           "id": "caption-5",
           "text": "extraordinarily",
           "rows": 1,
-          "size_px": 52.0,
+          "size_px": 53.0,
           "start_s": 3.4,
           "end_s": 3.8
         },
@@ -2246,7 +2216,7 @@
           "id": "caption-7",
           "text": "football",
           "rows": 1,
-          "size_px": 105.0,
+          "size_px": 107.0,
           "start_s": 4.2,
           "end_s": 4.6
         },
@@ -2254,7 +2224,7 @@
           "id": "caption-8",
           "text": "transfer",
           "rows": 1,
-          "size_px": 91.0,
+          "size_px": 92.0,
           "start_s": 4.6,
           "end_s": 5.0
         },
@@ -2262,7 +2232,7 @@
           "id": "caption-9",
           "text": "discussion",
           "rows": 1,
-          "size_px": 77.0,
+          "size_px": 78.0,
           "start_s": 5.0,
           "end_s": 5.4
         },
@@ -2276,22 +2246,14 @@
         },
         {
           "id": "caption-11",
-          "text": "a",
+          "text": "a much",
           "rows": 1,
           "size_px": 120.0,
           "start_s": 5.8,
-          "end_s": 6.2
-        },
-        {
-          "id": "caption-12",
-          "text": "much",
-          "rows": 1,
-          "size_px": 120.0,
-          "start_s": 6.2,
           "end_s": 6.6
         },
         {
-          "id": "caption-13",
+          "id": "caption-12",
           "text": "longer",
           "rows": 1,
           "size_px": 120.0,
@@ -2299,23 +2261,23 @@
           "end_s": 7.0
         },
         {
-          "id": "caption-14",
+          "id": "caption-13",
           "text": "caption",
           "rows": 1,
-          "size_px": 110.0,
+          "size_px": 111.0,
           "start_s": 7.0,
           "end_s": 7.4
         },
         {
-          "id": "caption-15",
+          "id": "caption-14",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 40.0,
+          "size_px": 41.0,
           "start_s": 9.0,
           "end_s": 9.5
         },
         {
-          "id": "caption-16",
+          "id": "caption-15",
           "text": "bile",
           "rows": 1,
           "size_px": 120.0,
@@ -2323,7 +2285,7 @@
           "end_s": 10.0
         },
         {
-          "id": "caption-17",
+          "id": "caption-16",
           "text": "çok",
           "rows": 1,
           "size_px": 120.0,
@@ -2331,15 +2293,15 @@
           "end_s": 10.5
         },
         {
-          "id": "caption-18",
+          "id": "caption-17",
           "text": "gülüyorduk,",
           "rows": 1,
-          "size_px": 70.0,
+          "size_px": 71.0,
           "start_s": 10.5,
           "end_s": 11.0
         },
         {
-          "id": "caption-19",
+          "id": "caption-18",
           "text": "değil",
           "rows": 1,
           "size_px": 120.0,
@@ -2347,7 +2309,7 @@
           "end_s": 11.5
         },
         {
-          "id": "caption-20",
+          "id": "caption-19",
           "text": "mi?",
           "rows": 1,
           "size_px": 120.0,
@@ -2355,7 +2317,7 @@
           "end_s": 12.0
         },
         {
-          "id": "caption-21",
+          "id": "caption-20",
           "text": "Hi! Are",
           "rows": 1,
           "size_px": 120.0,
@@ -2363,7 +2325,7 @@
           "end_s": 14.0
         },
         {
-          "id": "caption-22",
+          "id": "caption-21",
           "text": "you",
           "rows": 1,
           "size_px": 120.0,
@@ -2371,10 +2333,10 @@
           "end_s": 14.5
         },
         {
-          "id": "caption-23",
+          "id": "caption-22",
           "text": "ready?",
           "rows": 1,
-          "size_px": 116.0,
+          "size_px": 118.0,
           "start_s": 14.5,
           "end_s": 15.0
         }
@@ -2384,7 +2346,7 @@
           "id": "caption-0",
           "text": "İstanbul'daki yeni",
           "rows": 1,
-          "size_px": 48.0,
+          "size_px": 49.0,
           "start_s": 0.0,
           "end_s": 1.0
         },
@@ -2392,7 +2354,7 @@
           "id": "caption-1",
           "text": "oyuncuyla",
           "rows": 1,
-          "size_px": 48.0,
+          "size_px": 49.0,
           "start_s": 1.0,
           "end_s": 1.5
         },
@@ -2400,7 +2362,7 @@
           "id": "caption-2",
           "text": "ilgileniyor.",
           "rows": 1,
-          "size_px": 48.0,
+          "size_px": 49.0,
           "start_s": 1.5,
           "end_s": 2.0
         },
@@ -2408,7 +2370,7 @@
           "id": "caption-3",
           "text": "The",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 44.0,
           "start_s": 3.0,
           "end_s": 3.4
         },
@@ -2416,7 +2378,7 @@
           "id": "caption-4",
           "text": "extraordinarily",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 44.0,
           "start_s": 3.4,
           "end_s": 3.8
         },
@@ -2424,7 +2386,7 @@
           "id": "caption-5",
           "text": "complicated",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 44.0,
           "start_s": 3.8,
           "end_s": 4.2
         },
@@ -2432,31 +2394,31 @@
           "id": "caption-6",
           "text": "football transfer",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 44.0,
           "start_s": 4.2,
           "end_s": 5.0
         },
         {
           "id": "caption-7",
-          "text": "discussion needs",
+          "text": "discussion needs a",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 44.0,
           "start_s": 5.0,
-          "end_s": 5.8
+          "end_s": 6.2
         },
         {
           "id": "caption-8",
-          "text": "a much longer",
+          "text": "much longer",
           "rows": 1,
-          "size_px": 47.0,
-          "start_s": 5.8,
+          "size_px": 44.0,
+          "start_s": 6.2,
           "end_s": 7.0
         },
         {
           "id": "caption-9",
           "text": "caption",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 44.0,
           "start_s": 7.0,
           "end_s": 7.4
         },
@@ -2464,7 +2426,7 @@
           "id": "caption-10",
           "text": "Kardeşlerimizleyk",
           "rows": 1,
-          "size_px": 45.0,
+          "size_px": 46.0,
           "start_s": 9.0,
           "end_s": 9.4286
         },
@@ -2472,7 +2434,7 @@
           "id": "caption-11",
           "text": "en bile çok",
           "rows": 1,
-          "size_px": 45.0,
+          "size_px": 46.0,
           "start_s": 9.4286,
           "end_s": 10.7143
         },
@@ -2480,7 +2442,7 @@
           "id": "caption-12",
           "text": "gülüyorduk, değil",
           "rows": 1,
-          "size_px": 45.0,
+          "size_px": 46.0,
           "start_s": 10.7143,
           "end_s": 11.5714
         },
@@ -2488,7 +2450,7 @@
           "id": "caption-13",
           "text": "mi?",
           "rows": 1,
-          "size_px": 45.0,
+          "size_px": 46.0,
           "start_s": 11.5714,
           "end_s": 12.0
         },
@@ -2496,7 +2458,7 @@
           "id": "caption-14",
           "text": "Hi! Are you ready?",
           "rows": 1,
-          "size_px": 45.0,
+          "size_px": 46.0,
           "start_s": 13.0,
           "end_s": 15.0
         }
@@ -2562,11 +2524,11 @@
           "id": "caption-4",
           "text": "The extraordinarily",
           "rows": 1,
-          "size_px": 40.0,
+          "size_px": 41.0,
           "start_s": 3.0,
           "end_s": 3.8,
           "sizes_px": [
-            40.0
+            41.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2574,13 +2536,13 @@
         },
         {
           "id": "caption-5",
-          "text": "complicated football",
+          "text": "complicated",
           "rows": 1,
-          "size_px": 40.0,
+          "size_px": 41.0,
           "start_s": 3.8,
-          "end_s": 4.6,
+          "end_s": 4.2,
           "sizes_px": [
-            40.0
+            41.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2588,13 +2550,13 @@
         },
         {
           "id": "caption-6",
-          "text": "transfer discussion",
+          "text": "football transfer",
           "rows": 1,
-          "size_px": 40.0,
-          "start_s": 4.6,
-          "end_s": 5.4,
+          "size_px": 41.0,
+          "start_s": 4.2,
+          "end_s": 5.0,
           "sizes_px": [
-            40.0
+            41.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2602,13 +2564,13 @@
         },
         {
           "id": "caption-7",
-          "text": "needs a much longer",
+          "text": "discussion needs a",
           "rows": 1,
-          "size_px": 40.0,
-          "start_s": 5.4,
-          "end_s": 7.0,
+          "size_px": 41.0,
+          "start_s": 5.0,
+          "end_s": 6.2,
           "sizes_px": [
-            40.0
+            41.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2616,13 +2578,13 @@
         },
         {
           "id": "caption-8",
-          "text": "caption",
+          "text": "much longer caption",
           "rows": 1,
-          "size_px": 40.0,
-          "start_s": 7.0,
+          "size_px": 41.0,
+          "start_s": 6.2,
           "end_s": 7.4,
           "sizes_px": [
-            40.0
+            41.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2632,11 +2594,11 @@
           "id": "caption-9",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 40.0,
+          "size_px": 41.0,
           "start_s": 9.0,
           "end_s": 9.5,
           "sizes_px": [
-            40.0
+            41.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2646,11 +2608,11 @@
           "id": "caption-10",
           "text": "bile çok gülüyorduk,",
           "rows": 1,
-          "size_px": 40.0,
+          "size_px": 41.0,
           "start_s": 9.5,
           "end_s": 11.0,
           "sizes_px": [
-            40.0
+            41.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2660,11 +2622,11 @@
           "id": "caption-11",
           "text": "değil mi?",
           "rows": 1,
-          "size_px": 40.0,
+          "size_px": 41.0,
           "start_s": 11.0,
           "end_s": 12.0,
           "sizes_px": [
-            40.0
+            41.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2674,11 +2636,11 @@
           "id": "caption-12",
           "text": "Hi! Are",
           "rows": 1,
-          "size_px": 116.0,
+          "size_px": 118.0,
           "start_s": 13.0,
           "end_s": 14.0,
           "sizes_px": [
-            116.0
+            118.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2688,11 +2650,11 @@
           "id": "caption-13",
           "text": "you",
           "rows": 1,
-          "size_px": 116.0,
+          "size_px": 118.0,
           "start_s": 14.0,
           "end_s": 14.5,
           "sizes_px": [
-            116.0
+            118.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2702,11 +2664,11 @@
           "id": "caption-14",
           "text": "ready?",
           "rows": 1,
-          "size_px": 116.0,
+          "size_px": 118.0,
           "start_s": 14.5,
           "end_s": 15.0,
           "sizes_px": [
-            116.0
+            118.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -2867,7 +2829,7 @@
           "id": "caption-0",
           "text": "İstanbul'daki",
           "rows": 1,
-          "size_px": 94.0,
+          "size_px": 95.0,
           "start_s": 0.0,
           "end_s": 0.5
         },
@@ -2883,7 +2845,7 @@
           "id": "caption-2",
           "text": "oyuncuyla",
           "rows": 1,
-          "size_px": 116.0,
+          "size_px": 118.0,
           "start_s": 1.0,
           "end_s": 1.5
         },
@@ -2891,7 +2853,7 @@
           "id": "caption-3",
           "text": "ilgileniyor.",
           "rows": 1,
-          "size_px": 115.0,
+          "size_px": 117.0,
           "start_s": 1.5,
           "end_s": 2.0
         },
@@ -2907,7 +2869,7 @@
           "id": "caption-5",
           "text": "extraordinarily",
           "rows": 1,
-          "size_px": 82.0,
+          "size_px": 83.0,
           "start_s": 3.4,
           "end_s": 3.8
         },
@@ -2915,7 +2877,7 @@
           "id": "caption-6",
           "text": "complicated",
           "rows": 1,
-          "size_px": 98.0,
+          "size_px": 100.0,
           "start_s": 3.8,
           "end_s": 4.2
         },
@@ -2923,7 +2885,7 @@
           "id": "caption-7",
           "text": "football",
           "rows": 1,
-          "size_px": 159.0,
+          "size_px": 160.0,
           "start_s": 4.2,
           "end_s": 4.6
         },
@@ -2931,7 +2893,7 @@
           "id": "caption-8",
           "text": "transfer",
           "rows": 1,
-          "size_px": 151.0,
+          "size_px": 153.0,
           "start_s": 4.6,
           "end_s": 5.0
         },
@@ -2939,7 +2901,7 @@
           "id": "caption-9",
           "text": "discussion",
           "rows": 1,
-          "size_px": 112.0,
+          "size_px": 114.0,
           "start_s": 5.0,
           "end_s": 5.4
         },
@@ -2979,7 +2941,7 @@
           "id": "caption-14",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 59.0,
+          "size_px": 60.0,
           "start_s": 9.0,
           "end_s": 9.5
         },
@@ -3003,7 +2965,7 @@
           "id": "caption-17",
           "text": "gülüyorduk,",
           "rows": 1,
-          "size_px": 100.0,
+          "size_px": 101.0,
           "start_s": 10.5,
           "end_s": 11.0
         },
@@ -3053,7 +3015,7 @@
           "id": "caption-0",
           "text": "İstanbul'daki yeni",
           "rows": 1,
-          "size_px": 56.0,
+          "size_px": 57.0,
           "start_s": 0.0,
           "end_s": 1.0
         },
@@ -3061,7 +3023,7 @@
           "id": "caption-1",
           "text": "oyuncuyla ilgileniyor.",
           "rows": 1,
-          "size_px": 56.0,
+          "size_px": 57.0,
           "start_s": 1.0,
           "end_s": 2.0
         },
@@ -3101,7 +3063,7 @@
           "id": "caption-6",
           "text": "Kardeşlerimizleyken bile",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 48.0,
           "start_s": 9.0,
           "end_s": 10.0
         },
@@ -3109,7 +3071,7 @@
           "id": "caption-7",
           "text": "çok gülüyorduk, değil mi?",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 48.0,
           "start_s": 10.0,
           "end_s": 12.0
         },
@@ -3127,11 +3089,11 @@
           "id": "caption-0",
           "text": "İstanbul'daki",
           "rows": 1,
-          "size_px": 94.0,
+          "size_px": 95.0,
           "start_s": 0.0,
           "end_s": 0.5,
           "sizes_px": [
-            94.0
+            95.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3141,11 +3103,11 @@
           "id": "caption-1",
           "text": "yeni",
           "rows": 1,
-          "size_px": 94.0,
+          "size_px": 95.0,
           "start_s": 0.5,
           "end_s": 1.0,
           "sizes_px": [
-            94.0
+            95.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3155,11 +3117,11 @@
           "id": "caption-2",
           "text": "oyuncuyla",
           "rows": 1,
-          "size_px": 94.0,
+          "size_px": 95.0,
           "start_s": 1.0,
           "end_s": 1.5,
           "sizes_px": [
-            94.0
+            95.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3169,11 +3131,11 @@
           "id": "caption-3",
           "text": "ilgileniyor.",
           "rows": 1,
-          "size_px": 94.0,
+          "size_px": 95.0,
           "start_s": 1.5,
           "end_s": 2.0,
           "sizes_px": [
-            94.0
+            95.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3183,11 +3145,11 @@
           "id": "caption-4",
           "text": "The extraordinarily",
           "rows": 1,
-          "size_px": 59.0,
+          "size_px": 60.0,
           "start_s": 3.0,
           "end_s": 3.8,
           "sizes_px": [
-            59.0
+            60.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3197,11 +3159,11 @@
           "id": "caption-5",
           "text": "complicated football",
           "rows": 1,
-          "size_px": 59.0,
+          "size_px": 60.0,
           "start_s": 3.8,
           "end_s": 4.6,
           "sizes_px": [
-            59.0
+            60.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3211,11 +3173,11 @@
           "id": "caption-6",
           "text": "transfer discussion",
           "rows": 1,
-          "size_px": 59.0,
+          "size_px": 60.0,
           "start_s": 4.6,
           "end_s": 5.4,
           "sizes_px": [
-            59.0
+            60.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3225,11 +3187,11 @@
           "id": "caption-7",
           "text": "needs a much",
           "rows": 1,
-          "size_px": 59.0,
+          "size_px": 60.0,
           "start_s": 5.4,
           "end_s": 6.6,
           "sizes_px": [
-            59.0
+            60.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3239,11 +3201,11 @@
           "id": "caption-8",
           "text": "longer caption",
           "rows": 1,
-          "size_px": 59.0,
+          "size_px": 60.0,
           "start_s": 6.6,
           "end_s": 7.4,
           "sizes_px": [
-            59.0
+            60.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3253,11 +3215,11 @@
           "id": "caption-9",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 59.0,
+          "size_px": 60.0,
           "start_s": 9.0,
           "end_s": 9.5,
           "sizes_px": [
-            59.0
+            60.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3267,11 +3229,11 @@
           "id": "caption-10",
           "text": "bile çok gülüyorduk,",
           "rows": 1,
-          "size_px": 59.0,
+          "size_px": 60.0,
           "start_s": 9.5,
           "end_s": 11.0,
           "sizes_px": [
-            59.0
+            60.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3281,11 +3243,11 @@
           "id": "caption-11",
           "text": "değil mi?",
           "rows": 1,
-          "size_px": 59.0,
+          "size_px": 60.0,
           "start_s": 11.0,
           "end_s": 12.0,
           "sizes_px": [
-            59.0
+            60.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -3570,7 +3532,7 @@
           "id": "caption-1",
           "text": "The extraordinarily complicated football transfer discussion needs a much",
           "rows": 1,
-          "size_px": 46.0,
+          "size_px": 47.0,
           "start_s": 3.0,
           "end_s": 6.6
         },
@@ -3578,7 +3540,7 @@
           "id": "caption-2",
           "text": "longer caption",
           "rows": 1,
-          "size_px": 46.0,
+          "size_px": 47.0,
           "start_s": 6.6,
           "end_s": 7.4
         },
@@ -3586,7 +3548,7 @@
           "id": "caption-3",
           "text": "Kardeşlerimizleyken bile çok gülüyorduk, değil mi?",
           "rows": 1,
-          "size_px": 68.0,
+          "size_px": 69.0,
           "start_s": 9.0,
           "end_s": 12.0
         },
@@ -3881,7 +3843,7 @@
           "id": "caption-0",
           "text": "İstanbul'daki",
           "rows": 1,
-          "size_px": 88.0,
+          "size_px": 89.0,
           "start_s": 0.0,
           "end_s": 0.5
         },
@@ -3921,7 +3883,7 @@
           "id": "caption-5",
           "text": "extraordinarily",
           "rows": 1,
-          "size_px": 77.0,
+          "size_px": 78.0,
           "start_s": 3.4,
           "end_s": 3.8
         },
@@ -3929,7 +3891,7 @@
           "id": "caption-6",
           "text": "complicated",
           "rows": 1,
-          "size_px": 91.0,
+          "size_px": 92.0,
           "start_s": 3.8,
           "end_s": 4.2
         },
@@ -3993,7 +3955,7 @@
           "id": "caption-14",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 55.0,
+          "size_px": 56.0,
           "start_s": 9.0,
           "end_s": 9.5
         },
@@ -4009,7 +3971,7 @@
           "id": "caption-16",
           "text": "gülüyorduk,",
           "rows": 1,
-          "size_px": 93.0,
+          "size_px": 95.0,
           "start_s": 10.5,
           "end_s": 11.0
         },
@@ -4043,7 +4005,7 @@
           "id": "caption-0",
           "text": "İstanbul'daki yeni",
           "rows": 1,
-          "size_px": 53.0,
+          "size_px": 54.0,
           "start_s": 0.0,
           "end_s": 1.0
         },
@@ -4051,7 +4013,7 @@
           "id": "caption-1",
           "text": "oyuncuyla ilgileniyor.",
           "rows": 1,
-          "size_px": 53.0,
+          "size_px": 54.0,
           "start_s": 1.0,
           "end_s": 2.0
         },
@@ -4059,7 +4021,7 @@
           "id": "caption-2",
           "text": "The extraordinarily",
           "rows": 1,
-          "size_px": 44.0,
+          "size_px": 45.0,
           "start_s": 3.0,
           "end_s": 3.8
         },
@@ -4067,7 +4029,7 @@
           "id": "caption-3",
           "text": "complicated football",
           "rows": 1,
-          "size_px": 44.0,
+          "size_px": 45.0,
           "start_s": 3.8,
           "end_s": 4.6
         },
@@ -4075,7 +4037,7 @@
           "id": "caption-4",
           "text": "transfer discussion needs",
           "rows": 1,
-          "size_px": 44.0,
+          "size_px": 45.0,
           "start_s": 4.6,
           "end_s": 5.8
         },
@@ -4083,7 +4045,7 @@
           "id": "caption-5",
           "text": "a much longer caption",
           "rows": 1,
-          "size_px": 44.0,
+          "size_px": 45.0,
           "start_s": 5.8,
           "end_s": 7.4
         },
@@ -4091,31 +4053,23 @@
           "id": "caption-6",
           "text": "Kardeşlerimizleyken bile",
           "rows": 1,
-          "size_px": 46.0,
+          "size_px": 44.0,
           "start_s": 9.0,
           "end_s": 10.0
         },
         {
           "id": "caption-7",
-          "text": "çok gülüyorduk, değil",
+          "text": "çok gülüyorduk, değil mi?",
           "rows": 1,
-          "size_px": 46.0,
+          "size_px": 44.0,
           "start_s": 10.0,
-          "end_s": 11.5
-        },
-        {
-          "id": "caption-8",
-          "text": "mi?",
-          "rows": 1,
-          "size_px": 46.0,
-          "start_s": 11.5,
           "end_s": 12.0
         },
         {
-          "id": "caption-9",
+          "id": "caption-8",
           "text": "Hi! Are you ready?",
           "rows": 1,
-          "size_px": 62.0,
+          "size_px": 63.0,
           "start_s": 13.0,
           "end_s": 15.0
         }
@@ -4125,11 +4079,11 @@
           "id": "caption-0",
           "text": "İstanbul'daki",
           "rows": 1,
-          "size_px": 88.0,
+          "size_px": 89.0,
           "start_s": 0.0,
           "end_s": 0.5,
           "sizes_px": [
-            88.0
+            89.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4139,11 +4093,11 @@
           "id": "caption-1",
           "text": "yeni",
           "rows": 1,
-          "size_px": 88.0,
+          "size_px": 89.0,
           "start_s": 0.5,
           "end_s": 1.0,
           "sizes_px": [
-            88.0
+            89.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4153,11 +4107,11 @@
           "id": "caption-2",
           "text": "oyuncuyla",
           "rows": 1,
-          "size_px": 88.0,
+          "size_px": 89.0,
           "start_s": 1.0,
           "end_s": 1.5,
           "sizes_px": [
-            88.0
+            89.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4167,11 +4121,11 @@
           "id": "caption-3",
           "text": "ilgileniyor.",
           "rows": 1,
-          "size_px": 88.0,
+          "size_px": 89.0,
           "start_s": 1.5,
           "end_s": 2.0,
           "sizes_px": [
-            88.0
+            89.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4181,11 +4135,11 @@
           "id": "caption-4",
           "text": "The extraordinarily",
           "rows": 1,
-          "size_px": 55.0,
+          "size_px": 56.0,
           "start_s": 3.0,
           "end_s": 3.8,
           "sizes_px": [
-            55.0
+            56.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4195,11 +4149,11 @@
           "id": "caption-5",
           "text": "complicated",
           "rows": 1,
-          "size_px": 55.0,
+          "size_px": 56.0,
           "start_s": 3.8,
           "end_s": 4.2,
           "sizes_px": [
-            55.0
+            56.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4209,11 +4163,11 @@
           "id": "caption-6",
           "text": "football transfer",
           "rows": 1,
-          "size_px": 55.0,
+          "size_px": 56.0,
           "start_s": 4.2,
           "end_s": 5.0,
           "sizes_px": [
-            55.0
+            56.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4223,11 +4177,11 @@
           "id": "caption-7",
           "text": "discussion needs a",
           "rows": 1,
-          "size_px": 55.0,
+          "size_px": 56.0,
           "start_s": 5.0,
           "end_s": 6.2,
           "sizes_px": [
-            55.0
+            56.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4237,11 +4191,11 @@
           "id": "caption-8",
           "text": "much longer",
           "rows": 1,
-          "size_px": 55.0,
+          "size_px": 56.0,
           "start_s": 6.2,
           "end_s": 7.0,
           "sizes_px": [
-            55.0
+            56.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4251,11 +4205,11 @@
           "id": "caption-9",
           "text": "caption",
           "rows": 1,
-          "size_px": 55.0,
+          "size_px": 56.0,
           "start_s": 7.0,
           "end_s": 7.4,
           "sizes_px": [
-            55.0
+            56.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4265,11 +4219,11 @@
           "id": "caption-10",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 55.0,
+          "size_px": 56.0,
           "start_s": 9.0,
           "end_s": 9.5,
           "sizes_px": [
-            55.0
+            56.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4279,11 +4233,11 @@
           "id": "caption-11",
           "text": "bile çok gülüyorduk,",
           "rows": 1,
-          "size_px": 55.0,
+          "size_px": 56.0,
           "start_s": 9.5,
           "end_s": 11.0,
           "sizes_px": [
-            55.0
+            56.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4293,11 +4247,11 @@
           "id": "caption-12",
           "text": "değil mi?",
           "rows": 1,
-          "size_px": 55.0,
+          "size_px": 56.0,
           "start_s": 11.0,
           "end_s": 12.0,
           "sizes_px": [
-            55.0
+            56.0
           ],
           "fonts": [
             "font-Montserrat-Bold.ttf"
@@ -4486,7 +4440,7 @@
           "id": "caption-0",
           "text": "İstanbul'daki",
           "rows": 1,
-          "size_px": 60.0,
+          "size_px": 62.0,
           "start_s": 0.0,
           "end_s": 0.5
         },
@@ -4502,7 +4456,7 @@
           "id": "caption-2",
           "text": "oyuncuyla",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 77.0,
           "start_s": 1.0,
           "end_s": 1.5
         },
@@ -4510,7 +4464,7 @@
           "id": "caption-3",
           "text": "ilgileniyor.",
           "rows": 1,
-          "size_px": 74.0,
+          "size_px": 76.0,
           "start_s": 1.5,
           "end_s": 2.0
         },
@@ -4526,7 +4480,7 @@
           "id": "caption-5",
           "text": "extraordinarily",
           "rows": 1,
-          "size_px": 53.0,
+          "size_px": 54.0,
           "start_s": 3.4,
           "end_s": 3.8
         },
@@ -4534,7 +4488,7 @@
           "id": "caption-6",
           "text": "complicated",
           "rows": 1,
-          "size_px": 62.0,
+          "size_px": 63.0,
           "start_s": 3.8,
           "end_s": 4.2
         },
@@ -4558,7 +4512,7 @@
           "id": "caption-9",
           "text": "discussion",
           "rows": 1,
-          "size_px": 73.0,
+          "size_px": 75.0,
           "start_s": 5.0,
           "end_s": 5.4
         },
@@ -4598,7 +4552,7 @@
           "id": "caption-14",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 38.0,
+          "size_px": 39.0,
           "start_s": 9.0,
           "end_s": 9.5
         },
@@ -4614,7 +4568,7 @@
           "id": "caption-16",
           "text": "gülüyorduk,",
           "rows": 1,
-          "size_px": 65.0,
+          "size_px": 66.0,
           "start_s": 10.5,
           "end_s": 11.0
         },
@@ -4664,7 +4618,7 @@
           "id": "caption-0",
           "text": "İstanbul'daki yeni oyuncuyla ilgileniyor.",
           "rows": 1,
-          "size_px": 49.0,
+          "size_px": 50.0,
           "start_s": 0.0,
           "end_s": 2.0
         },
@@ -4696,7 +4650,7 @@
           "id": "caption-4",
           "text": "Kardeşlerimizleyken bile çok gülüyorduk,",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 48.0,
           "start_s": 9.0,
           "end_s": 11.0
         },
@@ -4704,7 +4658,7 @@
           "id": "caption-5",
           "text": "değil mi?",
           "rows": 1,
-          "size_px": 47.0,
+          "size_px": 48.0,
           "start_s": 11.0,
           "end_s": 12.0
         },
@@ -4722,11 +4676,11 @@
           "id": "caption-0",
           "text": "İstanbul'daki",
           "rows": 1,
-          "size_px": 60.0,
+          "size_px": 62.0,
           "start_s": 0.0,
           "end_s": 0.5,
           "sizes_px": [
-            60.0
+            62.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4736,11 +4690,11 @@
           "id": "caption-1",
           "text": "yeni",
           "rows": 1,
-          "size_px": 60.0,
+          "size_px": 62.0,
           "start_s": 0.5,
           "end_s": 1.0,
           "sizes_px": [
-            60.0
+            62.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4750,11 +4704,11 @@
           "id": "caption-2",
           "text": "oyuncuyla",
           "rows": 1,
-          "size_px": 60.0,
+          "size_px": 62.0,
           "start_s": 1.0,
           "end_s": 1.5,
           "sizes_px": [
-            60.0
+            62.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4764,11 +4718,11 @@
           "id": "caption-3",
           "text": "ilgileniyor.",
           "rows": 1,
-          "size_px": 60.0,
+          "size_px": 62.0,
           "start_s": 1.5,
           "end_s": 2.0,
           "sizes_px": [
-            60.0
+            62.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4778,11 +4732,11 @@
           "id": "caption-4",
           "text": "The extraordinarily",
           "rows": 1,
-          "size_px": 38.0,
+          "size_px": 39.0,
           "start_s": 3.0,
           "end_s": 3.8,
           "sizes_px": [
-            38.0
+            39.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4792,11 +4746,11 @@
           "id": "caption-5",
           "text": "complicated",
           "rows": 1,
-          "size_px": 38.0,
+          "size_px": 39.0,
           "start_s": 3.8,
           "end_s": 4.2,
           "sizes_px": [
-            38.0
+            39.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4806,11 +4760,11 @@
           "id": "caption-6",
           "text": "football transfer",
           "rows": 1,
-          "size_px": 38.0,
+          "size_px": 39.0,
           "start_s": 4.2,
           "end_s": 5.0,
           "sizes_px": [
-            38.0
+            39.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4820,11 +4774,11 @@
           "id": "caption-7",
           "text": "discussion needs a",
           "rows": 1,
-          "size_px": 38.0,
+          "size_px": 39.0,
           "start_s": 5.0,
           "end_s": 6.2,
           "sizes_px": [
-            38.0
+            39.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4834,11 +4788,11 @@
           "id": "caption-8",
           "text": "much longer",
           "rows": 1,
-          "size_px": 38.0,
+          "size_px": 39.0,
           "start_s": 6.2,
           "end_s": 7.0,
           "sizes_px": [
-            38.0
+            39.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4848,11 +4802,11 @@
           "id": "caption-9",
           "text": "caption",
           "rows": 1,
-          "size_px": 38.0,
+          "size_px": 39.0,
           "start_s": 7.0,
           "end_s": 7.4,
           "sizes_px": [
-            38.0
+            39.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4862,11 +4816,11 @@
           "id": "caption-10",
           "text": "Kardeşlerimizleyken",
           "rows": 1,
-          "size_px": 38.0,
+          "size_px": 39.0,
           "start_s": 9.0,
           "end_s": 9.5,
           "sizes_px": [
-            38.0
+            39.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4874,13 +4828,13 @@
         },
         {
           "id": "caption-11",
-          "text": "bile çok gülüyorduk,",
+          "text": "bile çok",
           "rows": 1,
-          "size_px": 38.0,
+          "size_px": 39.0,
           "start_s": 9.5,
-          "end_s": 11.0,
+          "end_s": 10.5,
           "sizes_px": [
-            38.0
+            39.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4888,13 +4842,13 @@
         },
         {
           "id": "caption-12",
-          "text": "değil mi?",
+          "text": "gülüyorduk, değil",
           "rows": 1,
-          "size_px": 38.0,
-          "start_s": 11.0,
-          "end_s": 12.0,
+          "size_px": 39.0,
+          "start_s": 10.5,
+          "end_s": 11.5,
           "sizes_px": [
-            38.0
+            39.0
           ],
           "fonts": [
             "font-TikTokSans-Regular.ttf"
@@ -4902,6 +4856,20 @@
         },
         {
           "id": "caption-13",
+          "text": "mi?",
+          "rows": 1,
+          "size_px": 39.0,
+          "start_s": 11.5,
+          "end_s": 12.0,
+          "sizes_px": [
+            39.0
+          ],
+          "fonts": [
+            "font-TikTokSans-Regular.ttf"
+          ]
+        },
+        {
+          "id": "caption-14",
           "text": "Hi! Are",
           "rows": 1,
           "size_px": 96.0,
@@ -4915,7 +4883,7 @@
           ]
         },
         {
-          "id": "caption-14",
+          "id": "caption-15",
           "text": "you",
           "rows": 1,
           "size_px": 96.0,
@@ -4929,7 +4897,7 @@
           ]
         },
         {
-          "id": "caption-15",
+          "id": "caption-16",
           "text": "ready?",
           "rows": 1,
           "size_px": 96.0,
@@ -5011,7 +4979,7 @@
           "id": "caption-0",
           "text": "Ne önemli, ne önemli?",
           "rows": 1,
-          "size_px": 59.0,
+          "size_px": 61.0,
           "start_s": 0.339,
           "end_s": 1.419
         }
@@ -5216,11 +5184,11 @@
           "id": "caption-0",
           "text": "O sezon çok var",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 0.0,
           "end_s": 2.0,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5230,11 +5198,11 @@
           "id": "caption-1",
           "text": "ama sürekli",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 2.0,
           "end_s": 3.2,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5244,11 +5212,11 @@
           "id": "caption-2",
           "text": "sakatlanıyordum.",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 3.2,
           "end_s": 3.8,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5300,11 +5268,11 @@
           "id": "caption-6",
           "text": "Bak",
           "rows": 1,
-          "size_px": 188.0,
+          "size_px": 190.0,
           "start_s": 6.0,
           "end_s": 6.8,
           "sizes_px": [
-            188.0
+            190.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5312,11 +5280,11 @@
         },
         {
           "id": "caption-7",
-          "text": "https://example.com/an-unusually-long-unbreakable-token-",
+          "text": "https://example.com/an-unusually-long-unbreakable-token-f",
           "rows": 1,
           "size_px": 24.0,
           "start_s": 6.8,
-          "end_s": 7.3271,
+          "end_s": 7.3365,
           "sizes_px": [
             24.0
           ],
@@ -5326,10 +5294,10 @@
         },
         {
           "id": "caption-8",
-          "text": "for-captions",
+          "text": "or-captions",
           "rows": 1,
           "size_px": 24.0,
-          "start_s": 7.3271,
+          "start_s": 7.3365,
           "end_s": 7.6,
           "sizes_px": [
             24.0
@@ -5342,11 +5310,11 @@
           "id": "caption-9",
           "text": "burada!",
           "rows": 1,
-          "size_px": 188.0,
+          "size_px": 190.0,
           "start_s": 7.6,
           "end_s": 8.4,
           "sizes_px": [
-            188.0
+            190.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5384,11 +5352,11 @@
           "id": "caption-12",
           "text": "Evet; ama",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 10.5,
           "end_s": 11.5,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5398,11 +5366,11 @@
           "id": "caption-13",
           "text": "inanılmazmışçasına",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 12.0,
           "end_s": 12.7,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5412,11 +5380,11 @@
           "id": "caption-14",
           "text": "güzeldi.",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 12.7,
           "end_s": 13.4,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5598,11 +5566,11 @@
           "id": "caption-0",
           "text": "O sezon çok var",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 0.0,
           "end_s": 2.0,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5654,11 +5622,11 @@
           "id": "caption-4",
           "text": "Bak",
           "rows": 1,
-          "size_px": 188.0,
+          "size_px": 190.0,
           "start_s": 6.0,
           "end_s": 6.8,
           "sizes_px": [
-            188.0
+            190.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5666,11 +5634,11 @@
         },
         {
           "id": "caption-5",
-          "text": "https://example.com/an-unusually-long-unbreakable-token-",
+          "text": "https://example.com/an-unusually-long-unbreakable-token-f",
           "rows": 1,
           "size_px": 24.0,
           "start_s": 6.8,
-          "end_s": 7.3271,
+          "end_s": 7.3365,
           "sizes_px": [
             24.0
           ],
@@ -5680,10 +5648,10 @@
         },
         {
           "id": "caption-6",
-          "text": "for-captions",
+          "text": "or-captions",
           "rows": 1,
           "size_px": 24.0,
-          "start_s": 7.3271,
+          "start_s": 7.3365,
           "end_s": 7.6,
           "sizes_px": [
             24.0
@@ -5696,11 +5664,11 @@
           "id": "caption-7",
           "text": "burada!",
           "rows": 1,
-          "size_px": 188.0,
+          "size_px": 190.0,
           "start_s": 7.6,
           "end_s": 8.4,
           "sizes_px": [
-            188.0
+            190.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5738,11 +5706,11 @@
           "id": "caption-10",
           "text": "Evet; ama",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 10.5,
           "end_s": 11.5,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5917,11 +5885,11 @@
           "id": "caption-0",
           "text": "O sezon çok var",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 0.0,
           "end_s": 2.0,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5931,11 +5899,11 @@
           "id": "caption-1",
           "text": "ama sürekli",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 2.0,
           "end_s": 3.2,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5945,11 +5913,11 @@
           "id": "caption-2",
           "text": "sakatlanıyordum.",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 3.2,
           "end_s": 3.8,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -5999,11 +5967,11 @@
         },
         {
           "id": "caption-6",
-          "text": "https://example.com/an-unusually-long-unbreakable-token-",
+          "text": "https://example.com/an-unusually-long-unbreakable-token-f",
           "rows": 1,
           "size_px": 24.0,
           "start_s": 6.8,
-          "end_s": 7.3271,
+          "end_s": 7.3365,
           "sizes_px": [
             24.0
           ],
@@ -6013,10 +5981,10 @@
         },
         {
           "id": "caption-7",
-          "text": "for-captions",
+          "text": "or-captions",
           "rows": 1,
           "size_px": 24.0,
-          "start_s": 7.3271,
+          "start_s": 7.3365,
           "end_s": 7.6,
           "sizes_px": [
             24.0
@@ -6057,11 +6025,11 @@
           "id": "caption-10",
           "text": "Evet; ama",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 10.5,
           "end_s": 11.5,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -6071,11 +6039,11 @@
           "id": "caption-11",
           "text": "inanılmazmışçasına",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 12.0,
           "end_s": 12.7,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -6085,11 +6053,11 @@
           "id": "caption-12",
           "text": "güzeldi.",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 12.7,
           "end_s": 13.4,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -6264,11 +6232,11 @@
           "id": "caption-0",
           "text": "O sezon Москва",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 0.0,
           "end_s": 1.5,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -6278,11 +6246,11 @@
           "id": "caption-1",
           "text": "var",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 1.5,
           "end_s": 2.0,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -6292,11 +6260,11 @@
           "id": "caption-2",
           "text": "ama sürekli",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 2.0,
           "end_s": 3.2,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -6306,11 +6274,11 @@
           "id": "caption-3",
           "text": "sakatlanıyordum.",
           "rows": 1,
-          "size_px": 84.0,
+          "size_px": 85.0,
           "start_s": 3.2,
           "end_s": 3.8,
           "sizes_px": [
-            84.0
+            85.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -6360,11 +6328,11 @@
         },
         {
           "id": "caption-7",
-          "text": "https://example.com/an-unusually-long-unbreakable-token-",
+          "text": "https://example.com/an-unusually-long-unbreakable-token-f",
           "rows": 1,
           "size_px": 24.0,
           "start_s": 6.8,
-          "end_s": 7.3271,
+          "end_s": 7.3365,
           "sizes_px": [
             24.0
           ],
@@ -6374,10 +6342,10 @@
         },
         {
           "id": "caption-8",
-          "text": "for-captions",
+          "text": "or-captions",
           "rows": 1,
           "size_px": 24.0,
-          "start_s": 7.3271,
+          "start_s": 7.3365,
           "end_s": 7.6,
           "sizes_px": [
             24.0
@@ -6418,11 +6386,11 @@
           "id": "caption-11",
           "text": "Evet; ama",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 10.5,
           "end_s": 11.5,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -6432,11 +6400,11 @@
           "id": "caption-12",
           "text": "inanılmazmışçasına",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 12.0,
           "end_s": 12.7,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -6446,11 +6414,11 @@
           "id": "caption-13",
           "text": "güzeldi.",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 12.7,
           "end_s": 13.4,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-TikTokSans-Bold.ttf"
@@ -6690,11 +6658,11 @@
           "id": "caption-5",
           "text": "Bak",
           "rows": 1,
-          "size_px": 130.0,
+          "size_px": 132.0,
           "start_s": 6.0,
           "end_s": 6.8,
           "sizes_px": [
-            130.0
+            132.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -6732,11 +6700,11 @@
           "id": "caption-8",
           "text": "burada!",
           "rows": 1,
-          "size_px": 130.0,
+          "size_px": 132.0,
           "start_s": 7.6,
           "end_s": 8.4,
           "sizes_px": [
-            130.0
+            132.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -6774,11 +6742,11 @@
           "id": "caption-11",
           "text": "Evet; ama",
           "rows": 1,
-          "size_px": 52.0,
+          "size_px": 53.0,
           "start_s": 10.5,
           "end_s": 11.5,
           "sizes_px": [
-            52.0
+            53.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -6788,11 +6756,11 @@
           "id": "caption-12",
           "text": "inanılmazmışçasına",
           "rows": 1,
-          "size_px": 52.0,
+          "size_px": 53.0,
           "start_s": 12.0,
           "end_s": 12.7,
           "sizes_px": [
-            52.0
+            53.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -6802,11 +6770,11 @@
           "id": "caption-13",
           "text": "güzeldi.",
           "rows": 1,
-          "size_px": 52.0,
+          "size_px": 53.0,
           "start_s": 12.7,
           "end_s": 13.4,
           "sizes_px": [
-            52.0
+            53.0
           ],
           "fonts": [
             "font-Anybody-ExpandedExtraBold.ttf"
@@ -7049,11 +7017,11 @@
         },
         {
           "id": "caption-5",
-          "text": "https://example.com/an-unusually-long-unbreakable-token-",
+          "text": "https://example.com/an-unusually-long-unbreakable-token-f",
           "rows": 1,
           "size_px": 24.0,
           "start_s": 6.8,
-          "end_s": 7.3271,
+          "end_s": 7.3365,
           "sizes_px": [
             24.0
           ],
@@ -7063,10 +7031,10 @@
         },
         {
           "id": "caption-6",
-          "text": "for-captions",
+          "text": "or-captions",
           "rows": 1,
           "size_px": 24.0,
-          "start_s": 7.3271,
+          "start_s": 7.3365,
           "end_s": 7.6,
           "sizes_px": [
             24.0
@@ -7107,11 +7075,11 @@
           "id": "caption-9",
           "text": "Evet; ama",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 10.5,
           "end_s": 11.5,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -7121,11 +7089,11 @@
           "id": "caption-10",
           "text": "inanılmazmışçasına",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 12.0,
           "end_s": 12.7,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"
@@ -7135,11 +7103,11 @@
           "id": "caption-11",
           "text": "güzeldi.",
           "rows": 1,
-          "size_px": 75.0,
+          "size_px": 76.0,
           "start_s": 12.7,
           "end_s": 13.4,
           "sizes_px": [
-            75.0
+            76.0
           ],
           "fonts": [
             "font-Inter-Bold.ttf"

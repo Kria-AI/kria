@@ -229,6 +229,49 @@ def test_phone_guided_snapshot_subtitled_and_narrated_agree(monkeypatch) -> None
         assert h.mismatches == [], job
 
 
+@pytest.mark.parametrize(
+    ("job", "entry"),
+    [
+        ({}, "_run_phone_unified_montage_job"),
+        (
+            {"strategy": _strategy(audio_strategy="voiceover"), "voiceover": True},
+            "_run_phone_voiceover_montage_job",
+        ),
+        ({"guided": True}, "_run_phone_guided_job"),
+        ({"edit_format": "subtitled", "clips": 1}, "_run_phone_subtitled_job"),
+        (
+            {
+                "edit_format": "narrated_ready",
+                "strategy": _strategy(edit_format="narrated_ready", audio_strategy="voiceover"),
+                "voiceover": True,
+            },
+            "_run_phone_narrated_job",
+        ),
+    ],
+    ids=["montage", "voiceover", "guided", "talking", "narrated"],
+)
+def test_every_phone_compile_paints_for_the_approving_build(monkeypatch, job, entry) -> None:
+    """KRI-1343: a karaoke scrim is pinned only for a build that draws it, so every phone route
+    must know the build stamped on its Job. Caption grouping stays as it was: only Talking groups
+    its rows for that build (KRI-1778), even when the build could preview the newer rule."""
+    from app.pipeline.phone_captions import compile_client_protocol, one_row_caption_pieces
+    from app.services.client_protocol import KARAOKE_LYRIC_SCRIM_PROTOCOL as BUILD
+
+    h = _phone(monkeypatch, **job)
+    h.job.all_candidates.update(
+        {"creator_client_protocol": BUILD, "creator_client_features": ["captionPieces"]}
+    )
+    seen = []
+    monkeypatch.setattr(
+        gb,
+        entry,
+        lambda *_a, **_k: seen.append((compile_client_protocol(), one_row_caption_pieces())),
+    )
+    h.run()
+    assert seen == [(BUILD, entry == "_run_phone_subtitled_job")]
+    assert compile_client_protocol() is None
+
+
 # --- Disagreement: exactly one event, the legacy path still renders -----------------------
 
 

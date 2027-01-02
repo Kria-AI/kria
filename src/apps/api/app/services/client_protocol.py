@@ -248,6 +248,10 @@ CAPTION_SENTENCE_SIZE_PROTOCOL = 81
 # KRI-1996: the first build that draws Golden Hour on any video clip, not only an exact-canvas one.
 PHONE_CLIP_LOOK_PROTOCOL = 82
 
+# The first build that draws a Treatment F scrim on karaoke-line and lyric-line
+# captions. Builds that already decode textDesigns reject those scrims.
+KARAOKE_LYRIC_SCRIM_PROTOCOL = 83
+
 
 def chat_caption_size_max_px() -> int:
     """The largest caption size chat may set for the build that sent the message (KRI-1779).

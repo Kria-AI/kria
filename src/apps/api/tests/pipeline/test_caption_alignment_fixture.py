@@ -67,12 +67,13 @@ _STORED_WIDTH = 0.68
 # The most outline and size the caption look accepts (`caption_look_from_variant`), the
 # default outline, and the top before KRI-1779 raised it.
 _MAX_OUTLINE_PX = 12
-_DEFAULT_OUTLINE_PX = 4
+_DEFAULT_OUTLINE_PX = 0
 _MAX_SIZE_PX = CAPTION_SIZE_MAX_PX
 _EARLIER_MAX_SIZE_PX = CAPTION_SIZE_EARLIER_MAX_PX
-# Ink against an anchor: the outline (4 px, half of it outside the glyph) plus a glyph's side
-# bearing. A cue pushed off its guide moves by tens of pixels.
-_EDGE_TOLERANCE_PX = 6.0
+# Ink against an anchor: a zero-stroke glyph's side bearing. CoreText and FreeType both leave
+# "Merhaba!" about 7-8 px inside the right guide; a cue pushed off its guide moves by tens of
+# pixels. The iPhone alignment check uses the same 10 px edge slack.
+_EDGE_TOLERANCE_PX = 10.0
 _CENTRE_TOLERANCE_PX = 4.0
 _POSITION_TOLERANCE_PX = 0.5
 # KRI-1844: the heights a creator reaches with "a little up" from the low default, and the top

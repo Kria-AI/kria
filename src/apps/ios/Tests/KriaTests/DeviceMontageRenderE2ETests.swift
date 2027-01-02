@@ -243,9 +243,11 @@ private final class RequestLog: @unchecked Sendable { var urls: [String] = [] }
         let recipe = status.request.recipe
         if caseMeta["requires_off_effects"] as? Bool == true {
             for layer in recipe.textLayers {
+                // Titles and labels have no shadow; a default caption has exactly Treatment F's mid stack.
+                let expectedSigmas: [Double] = layer.id.hasPrefix("caption-") ? [28, 10, 2.2] : []
                 for run in layer.runs {
                     XCTAssertEqual(run.strokeWidth, 0, caseID)
-                    XCTAssertTrue(run.blurLayers.isEmpty, caseID)
+                    XCTAssertEqual(run.blurLayers.map(\.sigma), expectedSigmas, "\(caseID) \(layer.id)")
                 }
             }
         }

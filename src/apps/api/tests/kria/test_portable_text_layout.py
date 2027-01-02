@@ -284,3 +284,222 @@ def test_karaoke_row_sizes_that_do_not_partition_the_words_wrap_as_usual(sizes):
         _karaoke_overlay(karaoke_row_sizes=sizes), layer_id="k", canvas=canvas
     )
     assert layer == natural
+
+
+def test_treatment_f_stamps_srgb_blend_and_karaoke_scrim_when_the_gate_is_open(monkeypatch):
+    from app.config import settings
+    from app.kria.portable_text import SCRIM_SUPPORTED_EFFECTS
+
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", ["textDesigns"])
+    canvas = Canvas(1080, 1920)
+    overlay = {
+        "text": "Bright sky",
+        "start_s": 0.0,
+        "end_s": 1.5,
+        "font_family": "Inter",
+        "text_size_px": 54,
+        "text_color": "#FFFFFF",
+        "outline_px": 0,
+        "shadow_style": "caption_hybrid_f_bright",
+        "srgb_blend": True,
+        "scrim": {
+            "top_frac": 0.0,
+            "bottom_frac": 0.40,
+            "color": "#0B0E12",
+            "opacity": 0.18,
+            "stops": [(0.0, 0.18), (0.50, 0.12), (1.0, 0.0)],
+        },
+        "position_y_frac": 0.22,
+    }
+    layer, _ = compile_text_overlay(overlay, layer_id="caption-0", canvas=canvas)
+    assert layer.srgb_blend is True
+    assert layer.scrim is not None
+    assert layer.scrim.top == pytest.approx(0.0)
+    assert layer.scrim.height == pytest.approx(0.40 * 1920)
+    assert layer.runs[0].stroke_width == 0
+    assert len(layer.runs[0].blur_layers) == 3
+    karaoke, _ = compile_text_overlay(
+        {**_karaoke_overlay(), **{k: overlay[k] for k in ("shadow_style", "srgb_blend", "scrim")}},
+        layer_id="caption-k",
+        canvas=canvas,
+    )
+    assert "karaoke-line" in SCRIM_SUPPORTED_EFFECTS
+    assert "lyric-line" in SCRIM_SUPPORTED_EFFECTS
+    assert karaoke.effect == "karaoke-line"
+    from app.services.client_protocol import (
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+        set_client_protocol,
+    )
+
+    set_client_protocol(KARAOKE_LYRIC_SCRIM_PROTOCOL)
+    karaoke, _ = compile_text_overlay(
+        {**_karaoke_overlay(), **{k: overlay[k] for k in ("shadow_style", "srgb_blend", "scrim")}},
+        layer_id="caption-k",
+        canvas=canvas,
+    )
+    assert karaoke.scrim is not None
+    mid, _ = compile_text_overlay(
+        {k: v for k, v in overlay.items() if k != "scrim"}
+        | {"shadow_style": "caption_hybrid_f_mid"},
+        layer_id="caption-mid",
+        canvas=canvas,
+    )
+    assert mid.srgb_blend is True
+    assert mid.scrim is None
+
+
+def test_karaoke_and_lyric_scrims_wait_for_the_supporting_client_protocol(monkeypatch):
+    """Gatekeeper #2887 blocker 7: builds that already decode textDesigns still
+    reject a scrim on karaoke-line / lyric-line. Those scrims need the later
+    protocol; older builds keep the caption without the scrim."""
+    from app.config import settings
+    from app.services.client_protocol import (
+        INFORMATIVE_TEXT_DESIGNS_PROTOCOL,
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+        set_client_protocol,
+    )
+
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", ["textDesigns"])
+    canvas = Canvas(1080, 1920)
+    overlay = {
+        **_karaoke_overlay(),
+        "shadow_style": "caption_hybrid_f_bright",
+        "srgb_blend": True,
+        "scrim": {
+            "top_frac": 0.0,
+            "bottom_frac": 0.40,
+            "color": "#0B0E12",
+            "opacity": 0.18,
+            "stops": [(0.0, 0.18), (0.50, 0.12), (1.0, 0.0)],
+        },
+        "outline_px": 0,
+        "text_color": "#FFFFFF",
+    }
+    set_client_protocol(INFORMATIVE_TEXT_DESIGNS_PROTOCOL)
+    old, _ = compile_text_overlay(overlay, layer_id="caption-old", canvas=canvas)
+    assert old.effect == "karaoke-line"
+    assert old.scrim is None
+    set_client_protocol(KARAOKE_LYRIC_SCRIM_PROTOCOL)
+    new, _ = compile_text_overlay(overlay, layer_id="caption-new", canvas=canvas)
+    assert new.scrim is not None
+    lyric = {
+        "text": "Bright sky",
+        "effect": "lyric-line",
+        "start_s": 0.0,
+        "end_s": 1.5,
+        "font_family": "Inter",
+        "text_size_px": 54,
+        "text_color": "#FFFFFF",
+        "outline_px": 0,
+        "shadow_style": "caption_hybrid_f_bright",
+        "srgb_blend": True,
+        "scrim": overlay["scrim"],
+        "position_y_frac": 0.22,
+        "fade": {"kind": "lyric", "in_ms": 0, "out_ms": 1500, "curve": "square"},
+    }
+    set_client_protocol(INFORMATIVE_TEXT_DESIGNS_PROTOCOL)
+    old_lyric, _ = compile_text_overlay(lyric, layer_id="lyric-old", canvas=canvas)
+    assert old_lyric.scrim is None
+    set_client_protocol(KARAOKE_LYRIC_SCRIM_PROTOCOL)
+    new_lyric, _ = compile_text_overlay(lyric, layer_id="lyric-new", canvas=canvas)
+    assert new_lyric.scrim is not None
+
+
+def test_worker_talking_compile_reads_the_caption_preview_build(monkeypatch):
+    """Gatekeeper #2887: the first Talking recipe is compiled in a worker inside
+    caption_preview_build, which does not call set_client_protocol. Protocol 83
+    must keep the karaoke scrim; 55 and an unknown build must not."""
+    from app.config import settings
+    from app.pipeline.phone_captions import caption_preview_build
+    from app.services.client_protocol import (
+        INFORMATIVE_TEXT_DESIGNS_PROTOCOL,
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+        clear_request_context,
+        current_client_protocol,
+    )
+
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", ["textDesigns"])
+    canvas = Canvas(1080, 1920)
+    overlay = {
+        **_karaoke_overlay(),
+        "shadow_style": "caption_hybrid_f_bright",
+        "srgb_blend": True,
+        "scrim": {
+            "top_frac": 0.0,
+            "bottom_frac": 0.40,
+            "color": "#0B0E12",
+            "opacity": 0.18,
+            "stops": [(0.0, 0.18), (0.50, 0.12), (1.0, 0.0)],
+        },
+        "outline_px": 0,
+        "text_color": "#FFFFFF",
+    }
+    clear_request_context()
+    assert current_client_protocol() is None
+    try:
+        with caption_preview_build(KARAOKE_LYRIC_SCRIM_PROTOCOL):
+            kept, _ = compile_text_overlay(overlay, layer_id="talking-83", canvas=canvas)
+        assert kept.effect == "karaoke-line"
+        assert kept.srgb_blend is True
+        assert kept.scrim is not None
+
+        with caption_preview_build(INFORMATIVE_TEXT_DESIGNS_PROTOCOL):
+            older, _ = compile_text_overlay(overlay, layer_id="talking-55", canvas=canvas)
+        assert older.srgb_blend is True
+        assert older.scrim is None
+
+        with caption_preview_build(None):
+            unknown, _ = compile_text_overlay(overlay, layer_id="talking-none", canvas=canvas)
+        assert unknown.scrim is None
+    finally:
+        clear_request_context()
+    assert current_client_protocol() is None
+
+
+@pytest.mark.parametrize(
+    ("build", "blended"),
+    [("older", False), ("unknown", False), ("designs", True), ("current", True)],
+)
+@pytest.mark.parametrize("effect", ["static", "karaoke-line"])
+def test_a_worker_never_pins_caption_paint_an_old_build_cannot_decode(
+    monkeypatch, build, blended, effect
+):
+    """Every default caption is Treatment F. A worker that stamps `srgb_blend` on one for a build
+    below 55 locks that creator out of an ordinary video with a 426 (`text_designs_update_detail`).
+    The caption keeps its shadows; only the undecodable keys are left out."""
+    from app.config import settings
+    from app.pipeline.caption_legibility import caption_hybrid_f_scrim
+    from app.pipeline.phone_captions import phone_compile_build
+    from app.services.client_protocol import (
+        INFORMATIVE_TEXT_DESIGNS_PROTOCOL,
+        KARAOKE_LYRIC_SCRIM_PROTOCOL,
+        clear_request_context,
+    )
+
+    protocol = {
+        "older": INFORMATIVE_TEXT_DESIGNS_PROTOCOL - 1,
+        "unknown": None,
+        "designs": INFORMATIVE_TEXT_DESIGNS_PROTOCOL,
+        "current": KARAOKE_LYRIC_SCRIM_PROTOCOL,
+    }[build]
+
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", ["textDesigns"])
+    clear_request_context()
+    overlay = {
+        **_karaoke_overlay(),
+        "effect": effect,
+        "shadow_style": "caption_hybrid_f_bright",
+        "srgb_blend": True,
+        "scrim": caption_hybrid_f_scrim(0.22),
+        "outline_px": 0,
+    }
+    with phone_compile_build(protocol):
+        layer, _ = compile_text_overlay(overlay, layer_id="caption-0", canvas=Canvas(1080, 1920))
+    assert bool(layer.srgb_blend) is blended
+    if not blended:
+        assert layer.scrim is None
+    assert all(len(run.blur_layers) == 3 for run in layer.runs)

@@ -2577,9 +2577,23 @@ def wrap_and_measure(
 
 
 def scrim_stops(scrim: dict, alpha: float = 1.0) -> list[tuple[float, float]]:
-    """``(position, opacity)`` stops of a KRI-1581 scrim, top (0) to the canvas bottom (1)."""
+    """``(position, opacity)`` stops of a scrim, top (0) to the scrim bottom (1).
+
+    Explicit ``stops`` (Treatment F) win. Otherwise the KRI-1581 3-stop bottom ramp.
+    """
     from app.agents._schemas.text_element import TextScrim  # noqa: PLC0415
 
+    raw_stops = scrim.get("stops")
+    if isinstance(raw_stops, (list, tuple)) and raw_stops:
+        parsed: list[tuple[float, float]] = []
+        for item in raw_stops:
+            if isinstance(item, dict):
+                position = float(item["position"])
+                opacity = float(item.get("opacity", item.get("alpha", 0.0)))
+            else:
+                position, opacity = float(item[0]), float(item[1])
+            parsed.append((position, min(1.0, max(0.0, opacity)) * alpha))
+        return parsed
     peak = min(1.0, max(0.0, float(scrim["opacity"]))) * alpha
     return [(0.0, 0.0), (TextScrim.SCRIM_RAMP_FRAC, peak), (1.0, peak)]
 
@@ -2591,10 +2605,13 @@ def scrim_alpha_mask(scrim: dict, size: tuple[int, int]):
 
     width, height = size
     top = float(scrim["top_frac"]) * height
+    bottom = float(scrim.get("bottom_frac", 1.0)) * height
     stops = scrim_stops(scrim)
     rows = np.zeros(height, dtype=np.float64)
-    band = np.arange(height) >= top
-    position = (np.arange(height)[band] - top) / max(1.0, height - top)
+    ys = np.arange(height)
+    band = (ys >= top) & (ys < bottom if bottom < height else ys <= height)
+    span = max(1.0, bottom - top)
+    position = (ys[band] - top) / span
     rows[band] = np.interp(position, [p for p, _a in stops], [a for _p, a in stops])
     column = np.ceil(rows * 255).astype(np.uint8)[:, None]
     return Image.fromarray(np.repeat(column, width, axis=1), mode="L")

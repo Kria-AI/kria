@@ -2,14 +2,14 @@
 
 Two decisions, both measured on the pixels the caption will actually sit on:
 
-1. **Treatment** (whole caption track). The worst WCAG contrast between the caption fill and the
-   pixels under each line where it is finally drawn (take frames, full-screen photos and B-roll
-   while it is up) decides whether the look needs help. Below 7:1 on the sampled frames (4.5:1
-   with headroom for unsampled moments) the look gains an outline in the ink that reads against
-   the fill (black under white, white under black), sized to the text. A creator who set the
-   outline keeps it; then a firm shadow is the treatment; a creator who set both gets neither
-   (their call, recorded on the receipt). The fill colour is never changed: "small, white" is
-   size and colour, not a request to drop legibility.
+1. **Treatment** (whole caption track). Default light-ink unboxed captions take Treatment F:
+   zero stroke and a 3-layer luma-adaptive glyph-hugging shadow, plus a bright-sky whisper
+   scrim. The luma tier is locked per cue from the pixels under that line, with ±0.04
+   hysteresis across consecutive cues. A caption box, an asked outline/shadow, or dark ink
+   keep the previous outline/shadow rule: below 7:1 the look gains an outline in the readable
+   ink, a creator who set the outline keeps it, then a firm shadow is the treatment. The fill
+   colour is never changed: "small, white" is size and colour, not a request to drop
+   legibility.
 
 2. **Placement during a full-screen picture** (per caption line). While a full-screen photo or
    video card is up, the line moves to the nearest calm band of that picture (no edges: no text,
@@ -27,8 +27,9 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
-CAPTION_LEGIBILITY_VERSION = 1
+CAPTION_LEGIBILITY_VERSION = 2
 # WCAG AA for normal text; captions are read in motion, so the body-text bar applies.
 MIN_CONTRAST = 4.5
 # A plain caption is left without help only when the SAMPLED backgrounds clear WCAG AAA (7:1):
@@ -54,6 +55,20 @@ _TEXT_DENSE_COVERAGE = 0.5
 _BAND_MARGIN = 0.02
 # Where a moved line may sit (block centre, canvas fraction): inside the phone's caption frame.
 _SCAN_TOP, _SCAN_BOTTOM = 0.12, 0.86
+
+# Treatment F (Hybrid): luma-adaptive glyph-hugging shadows. Sampling pads the caption box by
+# 24 px on the 1080×1920 reference canvas.
+LUMA_PAD_X = 24 / 1080
+LUMA_PAD_Y = 24 / 1920
+LUMA_DARK_MAX = 0.16
+LUMA_BRIGHT_MIN = 0.45
+LUMA_BRIGHT_P75 = 0.55
+LUMA_HYSTERESIS = 0.04
+LIGHT_INK_MIN_LUMINANCE = 0.35
+LumaTier = Literal["dark", "mid", "bright"]
+_SCRIM_COLOR = "#0B0E12"
+_SCRIM_PEAK = 0.18
+_SCRIM_MID = 0.12
 
 
 def stroke_px_for(size_px: float) -> int:
@@ -117,10 +132,89 @@ def worst_contrast(fill: str, box: Sequence[float], frames: Iterable[GreyFrame])
     return worst
 
 
+def _padded_box(box: Sequence[float]) -> tuple[float, float, float, float]:
+    return (
+        max(0.0, float(box[0]) - LUMA_PAD_X),
+        max(0.0, float(box[1]) - LUMA_PAD_Y),
+        min(1.0, float(box[2]) + LUMA_PAD_X),
+        min(1.0, float(box[3]) + LUMA_PAD_Y),
+    )
+
+
+def mean_and_p75_luminance(
+    box: Sequence[float], frames: Iterable[GreyFrame]
+) -> tuple[float, float] | None:
+    """Mean and 75th-percentile linearized luminance under ``box`` (canvas fractions).
+
+    Uses the same ``GreyFrame`` samples as `worst_contrast`, with Treatment F's 24 px pad.
+    None when no frame covers the padded box.
+    """
+    padded = _padded_box(box)
+    samples: list[float] = []
+    for frame in frames:
+        x0, y0 = max(0, int(padded[0] * frame.width)), max(0, int(padded[1] * frame.height))
+        x1 = min(frame.width, int(padded[2] * frame.width) + 1)
+        y1 = min(frame.height, int(padded[3] * frame.height) + 1)
+        for y in range(y0, y1):
+            row = y * frame.width
+            for x in range(x0, x1):
+                samples.append(_linear(frame.pixels[row + x] / 255.0))
+    if not samples:
+        return None
+    samples.sort()
+    mean = sum(samples) / len(samples)
+    p75 = samples[min(len(samples) - 1, int((len(samples) - 1) * 0.75))]
+    return mean, p75
+
+
+def classify_luma_tier(
+    mean_luma: float,
+    p75_luma: float,
+    previous_tier: str | None = None,
+) -> LumaTier:
+    """Dark / mid / bright from mean (and p75) luminance, with ±0.04 hysteresis."""
+    bright_now = mean_luma >= LUMA_BRIGHT_MIN or p75_luma >= LUMA_BRIGHT_P75
+    if previous_tier == "bright":
+        if mean_luma >= LUMA_BRIGHT_MIN - LUMA_HYSTERESIS or p75_luma >= (
+            LUMA_BRIGHT_P75 - LUMA_HYSTERESIS
+        ):
+            return "bright"
+    elif bright_now:
+        return "bright"
+    if previous_tier in ("mid", "bright"):
+        if mean_luma < LUMA_DARK_MAX - LUMA_HYSTERESIS:
+            return "dark"
+        return "mid"
+    if mean_luma >= LUMA_DARK_MAX:
+        return "mid"
+    return "dark"
+
+
+def caption_hybrid_f_scrim(position_y_frac: float) -> dict:
+    """Bright-sky whisper scrim: top-anchored above mid-frame, mirrored below."""
+    if float(position_y_frac) < 0.50:
+        return {
+            "top_frac": 0.0,
+            "bottom_frac": 0.40,
+            "anchor": "top",
+            "color": _SCRIM_COLOR,
+            "opacity": _SCRIM_PEAK,
+            "stops": [(0.0, _SCRIM_PEAK), (0.50, _SCRIM_MID), (1.0, 0.0)],
+        }
+    return {
+        "top_frac": 0.60,
+        "bottom_frac": 1.00,
+        "anchor": "bottom",
+        "color": _SCRIM_COLOR,
+        "opacity": _SCRIM_PEAK,
+        "stops": [(0.0, 0.0), (0.50, _SCRIM_MID), (1.0, _SCRIM_PEAK)],
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class Treatment:
-    """What the look gains: ``kind`` is "none" (already readable), "outline", "shadow" or
-    "declined" (the creator set both outline and shadow themselves)."""
+    """What the look gains: ``kind`` is "none" (already readable), "outline", "shadow",
+    "shadow_hybrid_f" (Treatment F) or "declined" (the creator set both outline and shadow)."""
 
     kind: str
     outline_px: int | None = None
@@ -128,6 +222,8 @@ class Treatment:
     shadow_enabled: bool | None = None
     shadow_color: str | None = None
     shadow_opacity: float | None = None
+    shadow_tier: LumaTier | None = None
+    scrim_enabled: bool = False
 
 
 def choose_treatment(
@@ -140,10 +236,28 @@ def choose_treatment(
     contrast: float | None,
     outline_asked: bool,
     shadow_asked: bool,
+    mean_luma: float | None = None,
+    p75_luma: float | None = None,
+    previous_tier: str | None = None,
 ) -> Treatment:
-    """The treatment rule (see the module docstring). A caption box, an outline already at
-    least as wide as the rule's, or sampled contrast at or above 7:1 (`UNTREATED_MIN_CONTRAST`)
-    needs nothing."""
+    """The treatment rule (see the module docstring). Default light-ink unboxed captions take
+    Treatment F (zero stroke, luma-tier shadow). A caption box, an asked outline/shadow, or
+    dark ink keep the previous outline/shadow rule. Sampled contrast at or above 7:1
+    (`UNTREATED_MIN_CONTRAST`) still needs nothing on those preserved paths."""
+    light_ink = relative_luminance(fill) >= LIGHT_INK_MIN_LUMINANCE
+    if light_ink and not has_box and not outline_asked and not shadow_asked:
+        if mean_luma is None:
+            tier: LumaTier = "mid"
+        else:
+            tier = classify_luma_tier(
+                mean_luma, mean_luma if p75_luma is None else p75_luma, previous_tier
+            )
+        return Treatment(
+            "shadow_hybrid_f",
+            outline_px=0,
+            shadow_tier=tier,
+            scrim_enabled=(tier == "bright"),
+        )
     if has_box or contrast is None or contrast >= UNTREATED_MIN_CONTRAST:
         return Treatment("none")
     wanted = stroke_px_for(size_px)

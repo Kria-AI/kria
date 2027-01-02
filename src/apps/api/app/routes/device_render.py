@@ -391,7 +391,19 @@ def _record(
     try:
         record = device_record(job, identity.variant_id)
         status = device_status(job, identity.variant_id)
-        require_current_request(status, identity)
+        try:
+            require_current_request(status, identity)
+        except ValueError:
+            # A protocol 55-82 GET delivers a stripped karaoke/lyric scrim view.
+            # The phone reports that view's digest. The pin itself stays full. The
+            # creator may update Kria between that GET and this report, so the
+            # calling build does not decide which view it was given.
+            from app.services.phone_rollout import (  # noqa: PLC0415
+                request_without_karaoke_scrims,
+            )
+
+            if request_without_karaoke_scrims(status.request).identity != identity:
+                raise
     except KeyError as exc:
         raise HTTPException(404, "Device recipe unavailable") from exc
     except (ValueError, CreatorRenderContractError) as exc:
@@ -428,6 +440,14 @@ def _record(
             raise _ContractRefusal(exc, identity.variant_id) from exc
         contract_advisory.append(exc)
     return record, status
+
+
+def _delivered_identity(status: DeviceRenderStatus) -> DeviceRenderIdentity:
+    """The identity the calling phone's own GET names for ``status``'s request. The phone
+    matches a retry against the request it fetches next, so the two must agree."""
+    from app.services.phone_rollout import request_for_receiving_client  # noqa: PLC0415
+
+    return request_for_receiving_client(status.request).identity
 
 
 _REPAIR_RENEWAL = timedelta(minutes=30)
@@ -1040,7 +1060,13 @@ async def _device_render_status(
     if update is not None:
         raise _client_update_required(update, status)
     from app.services.device_render import device_export_maximum  # noqa: PLC0415
+    from app.services.phone_rollout import request_for_receiving_client  # noqa: PLC0415
 
+    # Protocol 55-82 decode textDesigns but reject a karaoke/lyric scrim as a
+    # whole recipe. Deliver a stripped view; leave the pin full for KARAOKE_LYRIC_SCRIM_PROTOCOL.
+    delivered = request_for_receiving_client(status.request)
+    if delivered is not status.request:
+        status = status.model_copy(update={"request": delivered})
     response_fields = status.model_dump()
     if settings.phone_watermark_exempt_for(user_id):
         from app.kria.device_render import WatermarkExemption
@@ -1736,7 +1762,7 @@ async def _retry_device_export(
         if clear_device_pause(job, identity.variant_id) or device_paused(record):
             # Resume after a user Stop: the same identity is still pinned and live.
             await db.commit()
-            return DeviceRetryOut(identity=status.request.identity, phase="awaiting_device")
+            return DeviceRetryOut(identity=_delivered_identity(status), phase="awaiting_device")
         raise _DeviceConflict("not_awaiting_retry", "Render is not awaiting a retry")
     decline = record.get(CONTRACT_DECLINE_FIELD)
     if device_contract_blocks_retry(record) or status.reason_code == "unsupported_recipe":
@@ -1773,7 +1799,7 @@ async def _retry_device_export(
     _carry_reader_protocol(job, identity.variant_id, record)
     apply_retry_variant_reset(job, identity.variant_id)
     await db.commit()
-    return DeviceRetryOut(identity=new_status.request.identity, phase="awaiting_device")
+    return DeviceRetryOut(identity=_delivered_identity(new_status), phase="awaiting_device")
 
 
 class _ExportIntegrityError(ValueError):

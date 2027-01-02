@@ -2956,6 +2956,20 @@ def _run_generative_job_impl(
             # Planning uses its own short transactions. Release the entry locks
             # before invoking it, then recheck the owner/generation at publication.
             db.commit()
+            from app.pipeline.phone_captions import (  # noqa: PLC0415
+                phone_compile_build,
+            )
+            from app.services.phone_rollout import (  # noqa: PLC0415
+                stamped_client_protocol,
+            )
+
+            # Every phone compile below paints for the approving build. An unknown
+            # stamp stays closed, so nothing an old phone rejects is pinned. Caption
+            # grouping is decided separately (`caption_preview_build`, Talking only).
+            compile_build = phone_compile_build(
+                stamped_client_protocol(candidates.get("creator_client_protocol"))
+            )
+            compile_build.__enter__()
             try:
                 # Archetype-agnostic dispatch: a guided-story snapshot always uses the
                 # guided-story recipe; otherwise the plan-declared edit_format decides
@@ -3262,6 +3276,8 @@ def _run_generative_job_impl(
                 )
                 if not terminalized:
                     raise
+            finally:
+                compile_build.__exit__(None, None, None)
             return
         try:
             require_cloud_source_paths(

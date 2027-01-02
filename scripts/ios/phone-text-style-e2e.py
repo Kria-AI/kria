@@ -103,10 +103,16 @@ def main():
 
     def add(case_id, recipe, rows, *, title_preview=False):
         assert recipe.text_layers and all(
-            run.stroke_width == 0 and not run.blur_layers
+            run.stroke_width == 0
             for layer in recipe.text_layers
             for run in layer.runs
         ), case_id
+        for layer in recipe.text_layers:
+            # Titles and labels have no shadow. A default caption has exactly Treatment F's
+            # mid stack (these cases sample no footage), never a heavier or partial one.
+            expected = [28.0, 10.0, 2.2] if layer.id.startswith("caption-") else []
+            for run in layer.runs:
+                assert [blur.sigma for blur in run.blur_layers] == expected, (case_id, layer.id)
         status_file = "status-" + case_id.replace("_", "-") + ".json"
         (out / status_file).write_text(
             json.dumps(base._status(uuid.uuid4(), case_id, recipe), indent=2)

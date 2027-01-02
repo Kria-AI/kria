@@ -147,7 +147,17 @@ class _AuthoredTextPaint:
     outline: str
 
 
-_TextShadowStyle = Literal["none", "standard", "high_visibility"] | _AuthoredTextPaint
+_TextShadowStyle = (
+    Literal[
+        "none",
+        "standard",
+        "high_visibility",
+        "caption_hybrid_f_dark",
+        "caption_hybrid_f_mid",
+        "caption_hybrid_f_bright",
+    ]
+    | _AuthoredTextPaint
+)
 
 # The pre-existing Skia default. Keeping it for absent/null values prevents a
 # renderer-wide visual change when the high-visibility effect is not selected.
@@ -159,6 +169,29 @@ _HIGH_VISIBILITY_TEXT_SHADOW_LAYERS = (
     _TextShadowLayer(alpha=115, sigma=14.0, dx=0.0, dy=8.0),
     _TextShadowLayer(alpha=200, sigma=3.0, dx=0.0, dy=2.0),
 )
+
+# Treatment F (Hybrid): zero-stroke, 3-layer glyph-hugging stack. Paint back-to-front
+# (bloom → cushion → tight anchor). Authored on the 1080×1920 canvas.
+_CAPTION_HYBRID_F_DARK_LAYERS = (
+    _TextShadowLayer(alpha=31, sigma=24.0, dx=0.0, dy=3.0, red=11, green=14, blue=18),
+    _TextShadowLayer(alpha=56, sigma=9.0, dx=0.0, dy=2.0, red=11, green=14, blue=18),
+    _TextShadowLayer(alpha=51, sigma=2.0, dx=0.0, dy=1.0),
+)
+_CAPTION_HYBRID_F_MID_LAYERS = (
+    _TextShadowLayer(alpha=61, sigma=28.0, dx=0.0, dy=4.0, red=11, green=14, blue=18),
+    _TextShadowLayer(alpha=97, sigma=10.0, dx=0.0, dy=2.0, red=11, green=14, blue=18),
+    _TextShadowLayer(alpha=82, sigma=2.2, dx=0.0, dy=1.0),
+)
+_CAPTION_HYBRID_F_BRIGHT_LAYERS = (
+    _TextShadowLayer(alpha=77, sigma=28.0, dx=0.0, dy=4.0, red=11, green=14, blue=18),
+    _TextShadowLayer(alpha=122, sigma=10.0, dx=0.0, dy=2.0, red=11, green=14, blue=18),
+    _TextShadowLayer(alpha=107, sigma=2.2, dx=0.0, dy=1.0),
+)
+_CAPTION_HYBRID_F_STYLES = {
+    "caption_hybrid_f_dark": _CAPTION_HYBRID_F_DARK_LAYERS,
+    "caption_hybrid_f_mid": _CAPTION_HYBRID_F_MID_LAYERS,
+    "caption_hybrid_f_bright": _CAPTION_HYBRID_F_BRIGHT_LAYERS,
+}
 
 
 _AUTHORED_PAINT_KEYS = (
@@ -173,6 +206,21 @@ _AUTHORED_PAINT_KEYS = (
 def _text_shadow_style(overlay: dict) -> _TextShadowStyle:
     """Resolve the legacy toggle plus the editor's explicit shadow treatment."""
 
+    style = overlay.get("shadow_style")
+    authored_shadow = any(
+        overlay.get(key) is not None
+        for key in ("shadow_color", "shadow_opacity", "shadow_blur", "shadow_offset_y")
+    )
+    # A saved stroke_color is outline paint, not a shadow treatment. Treatment F
+    # stays on when the outline is gone, matching iOS, unless the creator also
+    # authored a custom shadow.
+    if (
+        style in _CAPTION_HYBRID_F_STYLES
+        and not authored_shadow
+        and overlay.get("shadow_enabled") is not False
+        and _finite_float(overlay.get("outline_px"), 0.0) <= 0
+    ):
+        return style
     if any(overlay.get(key) is not None for key in _AUTHORED_PAINT_KEYS):
         opacity = min(1.0, max(0.0, _finite_float(overlay.get("shadow_opacity"), 160 / 255)))
         red, green, blue, _ = _hex_to_rgba(overlay.get("shadow_color") or "#000000")
@@ -186,8 +234,10 @@ def _text_shadow_style(overlay: dict) -> _TextShadowStyle:
         return _AuthoredTextPaint(shadows, overlay.get("stroke_color") or "#000000")
     if overlay.get("shadow_enabled") is False:
         return "none"
-    if overlay.get("shadow_style") == "high_visibility":
+    if style == "high_visibility":
         return "high_visibility"
+    if style in _CAPTION_HYBRID_F_STYLES:
+        return style
     return "standard"
 
 
@@ -198,19 +248,48 @@ def _text_shadow_layers(style: _TextShadowStyle) -> tuple[_TextShadowLayer, ...]
         return ()
     if style == "high_visibility":
         return _HIGH_VISIBILITY_TEXT_SHADOW_LAYERS
+    if style in _CAPTION_HYBRID_F_STYLES:
+        return _CAPTION_HYBRID_F_STYLES[style]
     return _STANDARD_TEXT_SHADOW_LAYERS
 
 
-def _text_outline_color(style: _TextShadowStyle, alpha: float) -> int:
+def _text_outline_color(style: _TextShadowStyle, alpha: float, overlay: dict | None = None) -> int:
+    # stroke_color is outline paint. Treatment F can keep its shadow stack
+    # while a saved outline colour still tints the stroke.
+    if overlay is not None and overlay.get("stroke_color"):
+        return _skia_color_from_hex(overlay.get("stroke_color"), _clamp_byte(230 * alpha))
     if isinstance(style, _AuthoredTextPaint):
         return _skia_color_from_hex(style.outline, _clamp_byte(230 * alpha))
     return skia.ColorSetARGB(_clamp_byte(230 * alpha), 0, 0, 0)
 
 
-def _text_shadow_bleed_px(style: _TextShadowStyle) -> tuple[int, int, int, int]:
+def _caption_hybrid_f_scale(style: _TextShadowStyle, canvas_width: float | None) -> float:
+    if style not in _CAPTION_HYBRID_F_STYLES or not canvas_width:
+        return 1.0
+    return float(canvas_width) / 1080.0
+
+
+def _scaled_shadow_layer(layer: _TextShadowLayer, scale: float) -> _TextShadowLayer:
+    if scale == 1.0:
+        return layer
+    return _TextShadowLayer(
+        layer.alpha,
+        layer.sigma * scale,
+        layer.dx * scale,
+        layer.dy * scale,
+        layer.red,
+        layer.green,
+        layer.blue,
+    )
+
+
+def _text_shadow_bleed_px(
+    style: _TextShadowStyle, *, canvas_width: float | None = None
+) -> tuple[int, int, int, int]:
     """Return conservative left/top/right/bottom blur extents in canvas px."""
 
-    layers = _text_shadow_layers(style)
+    scale = _caption_hybrid_f_scale(style, canvas_width)
+    layers = tuple(_scaled_shadow_layer(layer, scale) for layer in _text_shadow_layers(style))
     if not layers:
         return (0, 0, 0, 0)
     left = max(math.ceil(3 * layer.sigma + max(0.0, -layer.dx)) for layer in layers)
@@ -225,10 +304,12 @@ def _text_shadow_paints(
     layer_alpha: float,
     *,
     stroke_width: float | None = None,
+    canvas_width: float | None = None,
 ) -> list[tuple[_TextShadowLayer, skia.Paint]]:
     """Build ambient/contact paints, scaling opacity for animated layers."""
 
-    layers = _text_shadow_layers(style)
+    scale = _caption_hybrid_f_scale(style, canvas_width)
+    layers = tuple(_scaled_shadow_layer(layer, scale) for layer in _text_shadow_layers(style))
     if not layers or layer_alpha <= 0.0:
         return []
     paints: list[tuple[_TextShadowLayer, skia.Paint]] = []
@@ -2065,7 +2146,7 @@ def _draw_handwriting_strokes(
     outline_paint = (
         skia.Paint(
             AntiAlias=True,
-            Color=_text_outline_color(shadow_style, alpha),
+            Color=_text_outline_color(shadow_style, alpha, overlay),
             Style=skia.Paint.kStroke_Style,
             StrokeWidth=ink_width + outline_px * 2.0,
             StrokeCap=skia.Paint.kRound_Cap,
@@ -2078,6 +2159,7 @@ def _draw_handwriting_strokes(
         shadow_style,
         alpha,
         stroke_width=ink_width,
+        canvas_width=render_canvas.width,
     )
     glow_paints: list[skia.Paint] = []
     if glow_rgb is not None and glow_strength > 0.0:
@@ -2150,15 +2232,16 @@ def _draw_scrim(canvas: skia.Canvas, overlay: dict, render_canvas: Canvas, alpha
     if not isinstance(scrim, dict) or alpha <= 0.0:
         return
     top = float(scrim["top_frac"]) * render_canvas.height
+    bottom = float(scrim.get("bottom_frac", 1.0)) * render_canvas.height
     red, green, blue, _ = _hex_to_rgba(scrim.get("color") or "#000000")
     stops = scrim_stops(scrim, alpha)
     shader = skia.GradientShader.MakeLinear(
-        [skia.Point(0, top), skia.Point(0, render_canvas.height)],
+        [skia.Point(0, top), skia.Point(0, bottom)],
         [skia.ColorSetARGB(_clamp_byte(255 * a), red, green, blue) for _p, a in stops],
         [p for p, _a in stops],
     )
     canvas.drawRect(
-        skia.Rect.MakeLTRB(0, top, render_canvas.width, render_canvas.height),
+        skia.Rect.MakeLTRB(0, top, render_canvas.width, bottom),
         skia.Paint(Shader=shader),
     )
 
@@ -2302,7 +2385,9 @@ def _draw_centered_text(
         content_left = min(content_left, line_left)
         content_right = max(content_right, line_right)
     glow_strength = _finite_float(overlay.get("glow_strength"), 0.0)
-    shadow_left, shadow_top, shadow_right, shadow_bottom = _text_shadow_bleed_px(shadow_style)
+    shadow_left, shadow_top, shadow_right, shadow_bottom = _text_shadow_bleed_px(
+        shadow_style, canvas_width=render_canvas.width
+    )
     glow_bleed = 62.0 if glow_strength > 0 else 0.0
     stroke_bleed = float(stroke_px + 2)
     left_bleed = max(stroke_bleed, float(shadow_left), glow_bleed)
@@ -2446,6 +2531,9 @@ def _draw_centered_text(
         if letter_spacing_px != 0.0:
             draw_kwargs["letter_spacing_px"] = letter_spacing_px
         draw_kwargs["layer_alpha"] = alpha
+        draw_kwargs["canvas_width"] = render_canvas.width
+        if overlay.get("stroke_color"):
+            draw_kwargs["stroke_color"] = overlay.get("stroke_color")
         draw_kwargs.update(_resolve_glow_kwargs(overlay, alpha))
         draw_line = draw_lines[i]
         if draw_line:
@@ -2512,6 +2600,8 @@ def _draw_line_with_layers(
     glow_rgb: tuple[int, int, int] | None = None,
     glow_strength: float = 0.0,
     shape_text: bool = False,
+    canvas_width: float | None = None,
+    stroke_color: str | None = None,
 ) -> None:
     """Optional glow → shadow → stroke → fill, matching Pillow's base compositing.
 
@@ -2558,14 +2648,20 @@ def _draw_line_with_layers(
             )
             draw_spaced(x, baseline_y, glow_paint)
 
-    for shadow_layer, shadow_paint in _text_shadow_paints(shadow_style, layer_alpha):
+    for shadow_layer, shadow_paint in _text_shadow_paints(
+        shadow_style, layer_alpha, canvas_width=canvas_width
+    ):
         draw_spaced(x + shadow_layer.dx, baseline_y + shadow_layer.dy, shadow_paint)
 
     # Crisp black stroke (TikTok caption look)
     if stroke_px > 0:
         stroke_paint = skia.Paint(
             AntiAlias=True,
-            Color=_text_outline_color(shadow_style, layer_alpha),
+            Color=_text_outline_color(
+                shadow_style,
+                layer_alpha,
+                {"stroke_color": stroke_color} if stroke_color else None,
+            ),
             Style=skia.Paint.kStroke_Style,
             StrokeWidth=stroke_px * 2.0,
             StrokeJoin=skia.Paint.kRound_Join,
@@ -2649,6 +2745,9 @@ def _draw_staggered_slice(
     draw_kwargs: dict[str, Any] = {"shader": gradient_shader}
     if letter_spacing_px != 0.0:
         draw_kwargs["letter_spacing_px"] = letter_spacing_px
+    draw_kwargs["canvas_width"] = render_canvas.width
+    if overlay.get("stroke_color"):
+        draw_kwargs["stroke_color"] = overlay.get("stroke_color")
     draw_kwargs.update(_resolve_glow_kwargs(overlay, 1.0))
 
     glyph_cursors = [0] * len(state.lines)
@@ -2948,6 +3047,8 @@ def _draw_pop_in_with_suffix(
             fill_color,
             stroke_px,
             shadow_style=shadow_style,
+            canvas_width=render_canvas.width,
+            stroke_color=overlay.get("stroke_color"),
             **glow_kwargs,
         )
 
@@ -2973,6 +3074,8 @@ def _draw_pop_in_with_suffix(
         fill_color,
         stroke_px,
         shadow_style=shadow_style,
+        canvas_width=render_canvas.width,
+        stroke_color=overlay.get("stroke_color"),
         **glow_kwargs,
     )
     canvas.restore()
@@ -3061,6 +3164,7 @@ def _draw_karaoke_line(
     glow_kwargs = _resolve_glow_kwargs(overlay)
 
     rtl = shaped and _first_strong_direction(" ".join(words)) == "R"
+    _draw_scrim(canvas, overlay, render_canvas, 1.0)
     for line_idx, line in enumerate(line_word_indices):
         line_w = sum(word_widths[i] for i in line) + space_w * max(0, len(line) - 1)
         x = _anchored_left_x(anchor, cx, line_w)
@@ -3071,7 +3175,11 @@ def _draw_karaoke_line(
         for left, i in zip(lefts, line, strict=True):
             already_sung = starts[i] <= t_local
             color = highlight_color if already_sung else primary_color
-            draw_kwargs: dict[str, Any] = {"shadow_style": shadow_style}
+            draw_kwargs: dict[str, Any] = {
+                "shadow_style": shadow_style,
+                "canvas_width": render_canvas.width,
+                "stroke_color": overlay.get("stroke_color"),
+            }
             if spacing_px != 0.0:
                 draw_kwargs["letter_spacing_px"] = spacing_px
             if shaped:

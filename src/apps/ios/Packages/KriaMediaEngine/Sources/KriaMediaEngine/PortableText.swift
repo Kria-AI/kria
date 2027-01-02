@@ -344,7 +344,7 @@ public struct PortableTextLayer: Codable, Equatable, Sendable {
     }
     /// Whether the compositor paints a scrim under `effect`. Python twin: `SCRIM_SUPPORTED_EFFECTS`.
     public static func scrimSupported(effect: Effect) -> Bool {
-        [.static, .none, .fadeIn, .popIn, .scaleUp, .slideUp, .slideDown, .slideIn, .bounce].contains(effect)
+        [.static, .none, .fadeIn, .popIn, .scaleUp, .slideUp, .slideDown, .slideIn, .bounce, .karaokeLine, .lyricLine].contains(effect)
     }
     public func validate(duration: Double, manifest: RenderAssetManifest?) throws {
         guard !id.isEmpty, id.count <= 160, [start, end, anchorX, anchorY, rotationDegrees].allSatisfy(\.isFinite),

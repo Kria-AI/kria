@@ -1515,6 +1515,19 @@
               "default": null,
               "title": "Rhythm Layout"
             },
+            "scrim": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Scrim"
+            },
             "shadow_color": {
               "anyOf": [
                 {
@@ -1540,6 +1553,19 @@
               ],
               "default": null,
               "title": "Shadow Opacity"
+            },
+            "shadow_style": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Shadow Style"
             },
             "stroke_color": {
               "anyOf": [
