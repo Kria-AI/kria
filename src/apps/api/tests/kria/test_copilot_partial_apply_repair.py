@@ -171,7 +171,7 @@ async def test_top_left_mistake_is_repaired_and_all_three_apply(monkeypatch, edi
     fixed = {
         "op": "patch_text_style",
         "bar_index": 1,
-        "patch": {"position": "custom", "x_frac": 0.08, "y_frac": 0.12, "alignment": "left"},
+        "patch": {"position": "top_left"},  # what the value rules in the repair prompt ask for
     }
     response, model = await _turn(
         monkeypatch,
