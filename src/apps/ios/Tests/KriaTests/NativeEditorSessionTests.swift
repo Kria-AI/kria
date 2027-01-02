@@ -6450,6 +6450,28 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertNotNil(session.addClipError)
     }
 
+    /// KRI-1996: where the server opens `clips.looks`, a phone-rendered edit takes Golden Hour and nothing else, on an
+    /// upright video clip only.
+    func testDeviceVariantTakesGoldenHourOnlyWhereTheServerOpensIt() async throws {
+        let (session, fake) = await Self.footageSession(destination: "device", operationsEditable: true)
+        let slotID = try XCTUnwrap(session.document.clips.first?.id)
+        session.setClipLookPreset(clipID: slotID, preset: "olive_film")
+        session.setClipLookAdjustments(clipID: slotID, adjustments: ["exposure": .number(0.2)])
+        XCTAssertFalse(session.hasUnsavedChanges, "the phone draws no other look and no fine-tuning")
+        session.setClipLookPreset(clipID: slotID, preset: "golden_hour")
+        XCTAssertEqual(session.document.clips.first?.lookPreset, "golden_hour")
+        await session.save()
+        XCTAssertEqual(fake.lastRequest?.timelineSlots?.first?.objectValue?["look_preset"], .string("golden_hour"))
+
+        for extra: [String: JSONValue] in [["media_kind": .string("image")], ["tilt": .object(["rotation_deg": .number(10)])]] {
+            let (refusing, _) = await Self.footageSession(destination: "device", operationsEditable: true, slot: extra)
+            let slot = try XCTUnwrap(refusing.document.clips.first)
+            XCTAssertNotNil(refusing.phoneLookBlockedReason(for: slot))
+            refusing.setClipLookPreset(clipID: try XCTUnwrap(slot.id), preset: "golden_hour")
+            XCTAssertFalse(refusing.hasUnsavedChanges)
+        }
+    }
+
     func testCloudVariantKeepsCropSpeedAndLookEditable() async throws {
         let (session, _) = await Self.footageSession(destination: "cloud", operationsEditable: true)
         XCTAssertFalse(session.rendersOnDevice)
@@ -13038,6 +13060,8 @@ final class EditorCommitSpy: KriaAPIClient {
     var commitThrow: Error?
     /// Thrown by the next commits, one per call, before `commitError` (a 409 once, then success).
     var commitErrorQueue: [APIError] = []
+    /// Answers a commit the way a scripted server decides it, after the queues above.
+    var commitHandler: (@MainActor (EditorCommitRequest) throws -> EditorCommitResponse)?
     /// What `editorSourcePool` throws instead of answering (e.g. a 409 for a newer version).
     var sourcePoolError: APIError?
     var refreshedThread: CreationThread?
@@ -13333,6 +13357,7 @@ final class EditorCommitSpy: KriaAPIClient {
         if !commitErrorQueue.isEmpty { throw commitErrorQueue.removeFirst() }
         if let commitError { throw commitError }
         if let commitThrow { throw commitThrow }
+        if let commitHandler { return try commitHandler(request) }
         return commitResponse ?? EditorCommitResponse(ok: true, generation: "next", sections: EditorCommitSections(textElements: false, captionMeta: false, timeline: true, mix: false), revisionNumber: nil, revisionHash: nil, expectedDuration: nil)
     }
     func resumeCommit() {

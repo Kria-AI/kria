@@ -202,6 +202,14 @@ extension NativeEditorSession {
         return nil
     }
 
+    /// Why this clip can't take Golden Hour on a phone-rendered edit (KRI-1996); nil when it can.
+    func phoneLookBlockedReason(for slot: EditorTimelineSlot) -> String? {
+        if slot.isSceneClip { return Self.sceneClipLockedReason }
+        if isStillSlot(slot) { return String(localized: "Golden Hour works on video clips, not photos.") }
+        if let tilt = slot.raw["tilt"], tilt != .null { return String(localized: "A tilted clip can’t take a colour look. Straighten it first.") }
+        return nil
+    }
+
     /// Sets a clip's tilt. nil (or an upright, blank one) straightens it and drops the row's `tilt` key, so a
     /// reset clip is byte-identical to one that was never tilted.
     func setClipTilt(_ tilt: ClipTilt?, for selection: EditorSelection) {

@@ -1,6 +1,86 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "First cut by month" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erster Schnitt nach Monat"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aylara göre ilk kurgu"
+          }
+        }
+      }
+    },
+    "Counts reflect the first cut, before your edits. They stay on this iPhone." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Zahlen beziehen sich auf den ersten Schnitt vor deinen Änderungen. Sie bleiben auf diesem iPhone."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sayılar düzenlemelerinden önceki ilk kurguya ait. Yalnızca bu iPhone’da saklanır."
+          }
+        }
+      }
+    },
+    "%lld found · %lld ranked · %lld picked · %lld used" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld gefunden · %lld bewertet · %lld ausgewählt · %lld verwendet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld bulundu · %lld değerlendirildi · %lld seçildi · %lld kullanıldı"
+          }
+        }
+      }
+    },
+    "%lld unavailable · %lld replaced" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld nicht verfügbar · %lld ersetzt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld öğeye erişilemedi · %lld öğe değiştirildi"
+          }
+        }
+      }
+    },
+    "For missing originals, download them in Photos and create a new recap." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lade fehlende Originale in Fotos herunter und erstelle einen neuen Rückblick."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eksik orijinalleri Fotoğraflar’da indirip yeni bir özet oluştur."
+          }
+        }
+      }
+    },
     "Choose up to %lld photos and %lld videos." : {
       "localizations" : {
         "de" : {
@@ -5093,6 +5173,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bir kaynak video veya düzenleme öğesi yüklenemedi. Birazdan tekrar dene."
+          }
+        }
+      }
+    },
+    "A tilted clip can’t take a colour look. Straighten it first." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein geneigter Clip kann keinen Farb-Look bekommen. Richte ihn zuerst gerade."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eğik bir klibe renk görünümü verilemez. Önce klibi düzelt."
           }
         }
       }
@@ -10718,6 +10814,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Yapay zekâ ile değiştir"
+          }
+        }
+      }
+    },
+    "Changed with AI. Select it to go back to the original." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mit KI geändert. Wähle den Clip aus, um zum Original zurückzukehren."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "YZ ile değiştirildi. Orijinale dönmek için klibi seç."
           }
         }
       }
@@ -21500,6 +21612,38 @@
         }
       }
     },
+    "Golden Hour isn’t available right now. Remove the look from that clip and save again. Your edits are still here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Goldene Stunde ist gerade nicht verfügbar. Entferne den Look bei diesem Clip und speichere erneut. Deine Änderungen sind noch da."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Altın Saat şu anda kullanılamıyor. O klipteki görünümü kaldırıp tekrar kaydet. Düzenlemelerin hâlâ burada."
+          }
+        }
+      }
+    },
+    "Golden Hour works on video clips, not photos." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Goldene Stunde funktioniert bei Videoclips, nicht bei Fotos."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altın Saat fotoğraflarda değil, video kliplerde çalışır."
+          }
+        }
+      }
+    },
     "Good atmosphere" : {
       "localizations" : {
         "de" : {
@@ -27211,6 +27355,54 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Klibin oluşturuluyor…"
+          }
+        }
+      }
+    },
+    "Take it out" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Herausnehmen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Çıkar"
+          }
+        }
+      }
+    },
+    "Animation added" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Animation hinzugefügt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Animasyon eklendi"
+          }
+        }
+      }
+    },
+    "This animation is not in your video now." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Animation ist gerade nicht in deinem Video."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu animasyon şu anda videonda değil."
           }
         }
       }
@@ -51779,18 +51971,18 @@
         }
       }
     },
-    "To make AI clips and music, fal (US) receives your prompt and up to two still frames. If you ask Kria to change a clip, fal also receives up to five seconds of it, without sound. fal passes these to Alibaba (Happy Wan video model). ElevenLabs receives music prompts only." : {
+    "To make AI clips and music, fal (US) receives your prompt and up to two still frames. If you ask Kria to change a clip, fal also receives the part of it that your video shows, without sound. fal passes these to Alibaba (Happy Wan video model). ElevenLabs receives music prompts only." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Für KI-Clips und Musik erhält fal (USA) deinen Prompt und bis zu zwei Standbilder. Wenn du Kria bittest, einen Clip zu verändern, erhält fal auch bis zu fünf Sekunden davon, ohne Ton. fal leitet dies an Alibaba (Videomodell Happy Wan) weiter. ElevenLabs erhält nur Musik-Prompts."
+            "value" : "Für KI-Clips und Musik erhält fal (USA) deinen Prompt und bis zu zwei Standbilder. Wenn du Kria bittest, einen Clip zu verändern, erhält fal auch den Teil davon, der in deinem Video zu sehen ist, ohne Ton. fal leitet dies an Alibaba (Videomodell Happy Wan) weiter. ElevenLabs erhält nur Musik-Prompts."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Yapay zekâ klipleri ve müzik için fal (ABD) istemini ve en fazla iki durağan kareyi alır. Kria’dan bir klibi değiştirmesini istersen fal o klibin en fazla beş saniyesini de sessiz olarak alır. fal bunları Alibaba’ya (Happy Wan video modeli) iletir. ElevenLabs yalnızca müzik istemlerini alır."
+            "value" : "Yapay zekâ klipleri ve müzik için fal (ABD) istemini ve en fazla iki durağan kareyi alır. Kria’dan bir klibi değiştirmesini istersen fal o klibin videonda görünen bölümünü de sessiz olarak alır. fal bunları Alibaba’ya (Happy Wan video modeli) iletir. ElevenLabs yalnızca müzik istemlerini alır."
           }
         }
       }
@@ -53932,6 +54124,22 @@
         }
       }
     },
+    "Use AI version" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "KI-Version verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "YZ sürümünü kullan"
+          }
+        }
+      }
+    },
     "Use AI voice" : {
       "localizations" : {
         "de" : {
@@ -54056,6 +54264,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yine de kullan"
+          }
+        }
+      }
+    },
+    "Use original" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Original verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Orijinali kullan"
           }
         }
       }
@@ -61326,6 +61550,246 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Kria yeni sürümü kontrol edemedi."
+          }
+        }
+      }
+    },
+    "Clips added" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Clips hinzugefügt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Klipler eklendi"
+          }
+        }
+      }
+    },
+    "Making your clips…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Clips werden erstellt…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kliplerin oluşturuluyor…"
+          }
+        }
+      }
+    },
+    "%lld of %lld shots done." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$lld von %2$lld Einstellungen fertig."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%2$lld çekimden %1$lld tanesi hazır."
+          }
+        }
+      }
+    },
+    "All shots have this look. Your cuts, titles and music are the same." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alle Einstellungen haben diesen Look. Deine Schnitte, Titel und Musik sind gleich geblieben."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tüm çekimlerde bu görünüm var. Kesmelerin, başlıkların ve müziğin aynı."
+          }
+        }
+      }
+    },
+    "%lld of %lld shots have this look. Your cuts, titles and music are the same." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$lld von %2$lld Einstellungen haben diesen Look. Deine Schnitte, Titel und Musik sind gleich geblieben."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%2$lld çekimden %1$lld tanesinde bu görünüm var. Kesmelerin, başlıkların ve müziğin aynı."
+          }
+        }
+      }
+    },
+    "Your originals are back. These clips are still here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Originale sind zurück. Diese Clips bleiben hier."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Orijinallerin geri geldi. Bu klipler burada duruyor."
+          }
+        }
+      }
+    },
+    "All %lld shots. Your cuts, titles and music stay the same." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alle %lld Einstellungen. Deine Schnitte, Titel und Musik bleiben gleich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld çekimin tümü. Kesmelerin, başlıkların ve müziğin aynı kalır."
+          }
+        }
+      }
+    },
+    "%lld of %lld shots. Your cuts, titles and music stay the same." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$lld von %2$lld Einstellungen. Deine Schnitte, Titel und Musik bleiben gleich."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%2$lld çekimden %1$lld tanesi. Kesmelerin, başlıkların ve müziğin aynı kalır."
+          }
+        }
+      }
+    },
+    "Couldn’t make these clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Clips konnten nicht erstellt werden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu klipler oluşturulamadı"
+          }
+        }
+      }
+    },
+    "Make the missing clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fehlende Clips erstellen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Eksik klipleri oluştur"
+          }
+        }
+      }
+    },
+    "Put originals back" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Originale zurückholen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Orijinalleri geri koy"
+          }
+        }
+      }
+    },
+    "Use these clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Clips verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu klipleri kullan"
+          }
+        }
+      }
+    },
+    "Make all %lld clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alle %lld Clips erstellen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld klibin tümünü oluştur"
+          }
+        }
+      }
+    },
+    "Your new clips above the originals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine neuen Clips über den Originalen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yeni kliplerin, orijinallerin üstünde"
+          }
+        }
+      }
+    },
+    "Previews above the originals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vorschauen über den Originalen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Önizlemeler, orijinallerin üstünde"
           }
         }
       }

@@ -17,6 +17,7 @@ from app.agents._schemas.text_animation_phases import (
     TEXT_ANIMATION_VOCAB,
     TextAnimationEdge,
 )
+from app.pipeline.platform_safe_area import SAFE_TOP
 
 _TITLE_ANIMATIONS = tuple(edge for edge in get_args(TextAnimationEdge) if edge != "none")
 TitleAnimation = Literal[_TITLE_ANIMATIONS]  # type: ignore[valid-type]
@@ -82,13 +83,16 @@ def normalize_label_position(value: object) -> LabelPosition | None:
 
 
 # Label anchor -> (x_frac, y_frac, alignment). `x_frac` is pinned by `alignment`: the
-# line's left edge for left, right edge for right (TextElement.x_frac). 0.08 / 0.12 /
+# line's left edge for left, right edge for right (TextElement.x_frac). 0.08 and
 # 0.78 (the label height every montage already uses) sit inside the phone-safe margin.
+# The top spots keep a one-line label (centred on the anchor) and a title (hung from it) below
+# what Reels and TikTok cover; they were 0.12, under the account name.
 # "bottom" is today's fast-montage label spot, so asking for it changes nothing.
+_TOP_Y = round(SAFE_TOP + 0.02, 2)
 LABEL_ANCHORS: dict[LabelPosition, tuple[float, float, Literal["left", "center", "right"]]] = {
-    "top_left": (0.08, 0.12, "left"),
-    "top": (0.5, 0.12, "center"),
-    "top_right": (0.92, 0.12, "right"),
+    "top_left": (0.08, _TOP_Y, "left"),
+    "top": (0.5, _TOP_Y, "center"),
+    "top_right": (0.92, _TOP_Y, "right"),
     "middle": (0.5, 0.5, "center"),
     "bottom_left": (0.08, 0.78, "left"),
     "bottom": (0.5, 0.78, "center"),

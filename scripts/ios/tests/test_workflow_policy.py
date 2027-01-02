@@ -177,6 +177,29 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
                 condition = self.workflow.split(f"- name: {step}", 1)[1]
                 self.assertIn(first, condition.split("\n", 2)[1])
 
+    def test_the_nightly_starts_seven_parts_three_at_a_time_within_two_hours(self):
+        """Emir approved seven nightly jobs (2027-01-01) with max-parallel unchanged at 3. Ways it can go wrong: the
+        selector asks for seven and the workflow has no seven-leg matrix, so the fallback runs one leg; the matrix
+        starts legs that are not 1/7..7/7; the Linux contracts leg moves ahead of the Macs; the cap is raised to
+        finish sooner; the 120-minute limit is raised instead of the suite split."""
+        import re
+        import sys
+
+        sys.path.insert(0, str(WORKFLOW.parents[2] / "scripts/ios"))
+        import ui_tests
+
+        count = ui_tests.shard_count("full")
+        self.assertEqual(count, 7)
+        legs = self.matrices()[count]
+        self.assertEqual(
+            legs,
+            [{"lane": "native", "runner": "macos-15", "shard": f"{i}/7"} for i in range(1, 8)]
+            + [{"lane": "contracts", "runner": "ubuntu-latest"}],
+        )
+        job = self.workflow.split("\n  ios-tests:\n", 1)[1].split("\n  repeat-tests:\n", 1)[0]
+        self.assertEqual(re.findall(r"^      max-parallel: (.+)$", job, re.M), ["3"])
+        self.assertIn("    timeout-minutes: ${{ matrix.shard && 120 || 75 }}\n", job)
+
     def test_full_regression_never_holds_more_than_three_macs(self):
         """The plan gives five hosted Macs at once. On 2026-11-21 the nightly legs
         and main's own lane kept all of them busy for 65 minutes and two PRs
@@ -216,7 +239,8 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
         )
         self.assertIn("&& !inputs.repeat_tests", jobs["ios-tests"].split("\n    if: ", 1)[1].split("\n", 1)[0])
         self.assertEqual(
-            jobs["build-and-test"].split("\n    if: ", 1)[1].split("\n", 1)[0], "always() && !inputs.repeat_tests"
+            jobs["build-and-test"].split("\n    if: ", 1)[1].split("\n", 1)[0],
+            "always() && !inputs.repeat_tests && !inputs.year_recap_lane",
         )
         self.assertIn("      fail-fast: false\n", repeat)
         caps = re.findall(r"^      max-parallel: (\d+)$", repeat, re.M)
@@ -231,6 +255,44 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
             if "inputs." in line and "run:" in line:
                 self.fail(f"an input reaches the shell as code: {line.strip()}")
         self.assertNotIn("actions/cache/save", repeat)
+
+    def test_a_year_recap_dispatch_runs_only_ci_yml_s_seeded_lane_on_one_mac(self):
+        """KRI-1991: a manual proof of ci.yml's seeded Year Recap lane on one hosted Mac. Ways it could fail:
+        the dispatch also starts the seven-shard regression, or its gate turns the run red because it was skipped;
+        it takes more than one Mac; its commands drift from ci.yml's recap step, so a green proof proves other
+        commands; an input reaches the shell as code; it saves over the build cache main seeds."""
+        import re
+
+        dispatch = self.workflow.split("  workflow_dispatch:\n", 1)[1].split("\n  push:", 1)[0] + "\n"
+        option = re.search(r"\n      year_recap_lane:\n((?:        .*\n)+)", dispatch)
+        self.assertTrue(option, "a year_recap_lane dispatch input")
+        self.assertIn("        type: boolean\n", option.group(1))
+        self.assertIn("        default: false\n", option.group(1))
+        jobs = {}
+        for block in re.split(r"\n(?=  [a-z-]+:\n)", self.workflow.split("\njobs:\n", 1)[1]):
+            jobs[block.split(":", 1)[0].strip()] = block
+        lane = jobs["year-recap-lane"]
+        self.assertIn("    if: github.event_name == 'workflow_dispatch' && inputs.year_recap_lane\n", lane)
+        self.assertIn("&& !inputs.year_recap_lane", jobs["ios-tests"].split("\n    if: ", 1)[1].split("\n", 1)[0])
+        self.assertIn("&& !inputs.year_recap_lane", jobs["build-and-test"].split("\n    if: ", 1)[1].split("\n", 1)[0])
+        self.assertIn("    runs-on: macos-15\n", lane)
+        self.assertNotIn("strategy:", lane)
+        self.assertNotIn("actions/cache/save", lane)
+        for line in lane.splitlines():
+            if "inputs." in line and "run:" in line:
+                self.fail(f"an input reaches the shell as code: {line.strip()}")
+
+        name = "      - name: Verify the year recap on its seeded simulator (KRI-1991)\n"
+
+        def run_block(text):
+            step = text.split(name, 1)[1].split("\n      - ", 1)[0]
+            return step.split("        run: |\n", 1)[1]
+
+        self.assertEqual(run_block(lane), run_block(CI_WORKFLOW.read_text()))
+        build = lane.split("      - name: Build the app and its UI tests\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("KRIA_IOS_TEST_MODE: prepare-ui\n", build)
+        self.assertIn('KRIA_IOS_UNIT_TESTS: "0"\n', build)
+        self.assertLess(lane.index("Build the app and its UI tests"), lane.index(name.strip()))
 
     def test_contract_checks_are_portable_and_native_work_stays_on_macos(self):
         contracts = self.workflow.split(
@@ -306,6 +368,42 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
         self.assertIn('cron: "23 18 * * *"', self.workflow)
         self.assertNotIn("Renew the UI build receipt", self.workflow)
         self.assertEqual(self.workflow.count("gh workflow run testflight.yml"), 1)
+
+    def step(self, name):
+        text = self.workflow.split(f"      - name: {name}\n", 1)[1]
+        return text.split("\n      - name: ", 1)[0]
+
+    def test_a_failed_unit_step_never_skips_the_nightly_ui_share(self):
+        # Shard 1's red unit step skipped its share of the nightly UI suite, so
+        # those tests ran on no night (12-17..12-30). Ways the fix can go wrong:
+        # the UI step still needs success(); it runs after a cancel (timeout)
+        # or a failed build; the unit failure is masked (continue-on-error, an
+        # exit 0) so the job ends green; or main, whose release must stop at a
+        # red unit step, starts its smoke and TestFlight anyway.
+        build = self.step("Build and unit tests")
+        ui_step = self.step("Native UI tests (reuse compiled build)")
+        self.assertIn(
+            "KRIA_IOS_UI_AFTER_UNIT_FAILURE: ${{ (github.event_name == 'schedule'"
+            " || github.event_name == 'workflow_dispatch') && '1' || '0' }}",
+            build,
+        )
+        self.assertIn('bash scripts/ios/verify.sh || status=$?', build)
+        self.assertIn('echo "ui-build=ready" >> "$GITHUB_OUTPUT"', build)
+        self.assertIn('exit "$status"', build)
+        self.assertIn(
+            "if: ${{ !cancelled() && matrix.lane == 'native' && github.event_name != 'push'"
+            " && steps.build-unit.outputs.ui-build == 'ready' }}",
+            ui_step,
+        )
+        job = self.workflow.split("\n  ios-tests:\n", 1)[1].split("\n  repeat-tests:\n", 1)[0]
+        self.assertNotIn("continue-on-error", job)
+        for name in (
+            "Smoke UI tests before release",
+            "Release to TestFlight after build, unit and smoke tests",
+        ):
+            with self.subTest(step=name):
+                condition = self.step(name).split("\n", 1)[0]
+                self.assertTrue(condition.startswith("        if: matrix.lane == 'native'"), condition)
 
     def test_the_two_nightlies_are_scheduled_an_hour_apart_ci_first(self):
         # Together they can ask for 8 Macs against a limit of 5, so the journey

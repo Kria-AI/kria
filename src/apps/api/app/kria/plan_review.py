@@ -204,6 +204,7 @@ NEVER_IN_SCOPE = frozenset(
         # KRI-1822: a clip offer starts work outside the draft, never a section edit.
         "request_cutaway",
         "request_visual",
+        "request_look",
         "request_joke",
         # KRI-1819: the moment's record belongs to no section, so a scoped commit would drop it.
         "patch_group_child",
@@ -1073,6 +1074,13 @@ def repair_compiled(
             payload=EditorCommitRequest.model_validate(repaired),
             changes=changes,
             text_diff=[d for d in compiled.text_diff if str(d.get("id")) not in gone],
+            # A notice about a text move that was taken back goes with it (KRI-1994).
+            notices=[
+                line
+                for line in compiled.notices
+                if not (about := set(compiled.notice_texts.get(line) or ()))
+                or not ("text_elements" in report.reverted_fields or about <= gone)
+            ],
             before={
                 k: v
                 for k, v in compiled.before.items()

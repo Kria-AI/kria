@@ -246,7 +246,7 @@ def test_5_the_change_lines_up_with_the_shot(world, chat, tmp_path, in_s, trim_s
     assert clip.source_duration == pytest.approx(1.0, abs=0.04)
 
 
-def test_6_a_long_clip_is_covered_for_what_was_bought(world, chat):
+def test_6_an_older_notice_sends_and_covers_five_seconds(world, chat):
     pin(world, durations=(4.0, 7.0, 4.0))
     turn = chat(SNOW)
     assert "first 5 seconds" in turn["reply"]
@@ -384,7 +384,7 @@ def test_10_a_picture_she_placed_there_is_not_hidden(world, chat, monkeypatch):
 
 @pytest.mark.parametrize(
     "change, says",
-    [({"playback_rate": 2.0}, "can't change this clip"), ({"tilt": {"rotation_deg": 4}}, "tilt")],
+    [({"layout": "supporting_card"}, "cards"), ({"tilt": {"rotation_deg": 4}}, "Tilted")],
 )
 def test_11_a_clip_that_cannot_be_changed_is_said_in_the_reply(
     world, chat, monkeypatch, change, says
@@ -549,3 +549,78 @@ def test_18_a_clip_whose_file_ends_inside_the_shot_is_refused(world, chat):
     [ask_id] = asked(world, chat, SNOW)  # it shows four seconds
     assert refused(tap(world, ask_id)) == "ask_clip_unusable"
     assert world.fake.submits == [] and world.operations() == []
+
+
+# ── The change and its clip are one thing (rows S) ──────────────────────────────
+
+
+def over(world: Any, ask_id: str) -> list[tuple[Any, ...]]:
+    """Each piece of the change: when it plays, from which of its seconds, and over which of her
+    seconds."""
+    made_recipe = save(world)
+    under = hers(made_recipe)
+    found = []
+    for clip in generated(made_recipe):
+        start = clip.timeline_start
+        mine = next(c for c in reversed(under) if c[1] <= start + 1e-3 and start < c[1] + c[3])
+        seconds = (mine[2] + start - mine[1], clip.source_start, clip.source_duration)
+        found.append((round(start, 3), mine[0], *(round(s, 3) for s in seconds)))
+    return found
+
+
+@pytest.mark.parametrize(
+    "op, starts",
+    [
+        ({"op": "reorder_clip", "from_index": 1, "to_index": 0}, [0.0]),  # S1
+        ({"op": "set_clip_duration", "slot_index": 0, "duration_s": 2.0}, [2.0]),  # S1
+        ({"op": "set_clip_duration", "slot_index": 1, "duration_s": 2.0}, [4.0]),  # S2
+        ({"op": "split_clip", "slot_index": 1, "at_s": 1.5}, [4.0, 5.5]),  # S3
+        ({"op": "remove_clip", "slot_index": 1}, []),  # S4
+    ],
+)
+def test_s_a_clip_changed_in_chat_takes_its_ai_version_along(world, chat, op, starts):
+    ask_id = made(world, chat)
+    [(_, clip, hers_at, ai_at, _)] = over(world, ask_id)
+    chat(op, message="change that clip")
+    now = over(world, ask_id)
+    assert [row[0] for row in now] == starts
+    for _, media, seconds, ai, _ in now:
+        assert media == clip, "the change shows over its own footage only"
+        assert seconds - ai == pytest.approx(hers_at - ai_at, abs=0.04), "and in step with it"
+
+
+def test_s3_taking_a_change_out_takes_every_piece_of_it_out(world, chat):
+    ask_id = made(world, chat)
+    assert len(over(world, ask_id)) == 1
+    chat({"op": "split_clip", "slot_index": 1, "at_s": 1.5}, message="split it")
+    assert len(over(world, ask_id)) == 2
+    rendered(world)
+    assert ok(call(world, ask_id, method="DELETE"))["state"] == "removed"
+    assert over(world, ask_id) == []
+
+
+@pytest.mark.parametrize("saves", [False, True], ids=["one draft", "a Save between"])
+@pytest.mark.parametrize("fades", [False, True], ids=["cuts", "crossfades"])
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 1, 0)], ids=["forward", "backward"])
+def test_s8_every_clip_can_have_its_own_change(world, chat, saves, fades, order):
+    pin(world, durations=(2.0, 2.0, 2.0))  # three of them fit the cap of a test run
+    if fades:
+        rows = slots(world)
+        for row in rows[:2]:
+            row.update(transition_after="crossfade", transition_duration_s=0.3)
+        save(world, timeline_slots=rows)
+    asks = []
+    for index in order:
+        asks.append(made(world, chat, {**SNOW, "slot_index": index}))
+        if saves:
+            save(world)
+            rendered(world)
+        assert [ok(call(world, ask))["state"] for ask in asks] == ["placed"] * len(asks)
+    made_recipe = save(world)
+    shown, under = generated(made_recipe), hers(made_recipe)
+    assert len(shown) == 3
+    # Each starts with its own clip, and where two fade into each other the later one is on top.
+    assert [clip.timeline_start for clip in shown] == [row[1] for row in under]
+    layers = [clip.visual_placement.order for clip in shown]
+    assert layers == sorted(layers) and len(set(layers)) == 3
+    assert (under[1][1] < under[0][1] + under[0][3] - 0.1) is fades

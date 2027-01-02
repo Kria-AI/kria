@@ -101,6 +101,7 @@ from app.services.job_storage_paths import project_media_reference_lock_key
 from app.services.native_activity import record_native_activity
 from app.services.phone_rollout import (
     background_focus_client_supported,
+    camera_pulse_client_supported,
     card_style_client_supported,
     card_tilt_client_supported,
     clip_backdrop_media_client_supported,
@@ -111,6 +112,8 @@ from app.services.phone_rollout import (
     edge_bleed_client_supported,
     freehand_drawing_client_supported,
     freeze_frame_client_supported,
+    phone_clip_look_client_supported,
+    recipe_has_camera_hold,
     recipe_has_clip_backdrop_media,
     recipe_has_clip_dim,
     recipe_has_clip_grade,
@@ -122,6 +125,7 @@ from app.services.phone_rollout import (
     recipe_has_speech_duck,
     recipe_has_styled_card,
     recipe_has_tilted_card,
+    recipe_looks_need_any_source,
     single_word_text_client_supported,
     speaker_background_client_supported,
     speaker_background_color_client_supported,
@@ -825,6 +829,24 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
             "code": "client_update_required",
             "feature": "clip_dim",
             "minimum_client_protocol": settings.clip_dim_min_client_protocol,
+        }
+    if not camera_pulse_client_supported() and recipe_has_camera_hold(recipe):
+        from app.services.client_protocol import PHONE_CAMERA_PULSE_PROTOCOL  # noqa: PLC0415
+
+        # An older build rejects a pulse's `easing` as an unknown key and the whole video with it.
+        return {
+            "code": "client_update_required",
+            "feature": "camera_effects",
+            "minimum_client_protocol": PHONE_CAMERA_PULSE_PROTOCOL,
+        }
+    if not phone_clip_look_client_supported() and recipe_looks_need_any_source(recipe):
+        from app.services.client_protocol import PHONE_CLIP_LOOK_PROTOCOL  # noqa: PLC0415
+
+        # An older engine refuses Golden Hour on this footage and the whole video with it.
+        return {
+            "code": "client_update_required",
+            "feature": "clip_look",
+            "minimum_client_protocol": PHONE_CLIP_LOOK_PROTOCOL,
         }
     if not clip_grade_client_supported() and recipe_has_clip_grade(recipe):
         from app.services.client_protocol import CLIP_GRADE_PROTOCOL  # noqa: PLC0415

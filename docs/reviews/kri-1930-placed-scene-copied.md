@@ -99,6 +99,6 @@ After the review, on `2b31a77d2` (main `82a03d63b`, 2026-12-29, same simulator m
 - Not tried on a real iPhone. The journey to check there is Save, close and reopen the app, and export.
 - A Save made before the chat's edit was read still does not contain that edit, because the Editor does not know it. The
   scene is then not in the saved video while the chat says "Added". KRI-1926 makes that window short; this change does
-  not close it. Tracked as KRI-1932.
+  not close it. KRI-1932 does (`kri-1932-save-takes-chat-edit.md`).
 - The scene is also in the Visuals library. Placing it from there by hand, or with Duplicate, still adds another one.
 - The video of 2026-12-26 keeps the copy at 17.2 s. Nothing repairs saved videos.

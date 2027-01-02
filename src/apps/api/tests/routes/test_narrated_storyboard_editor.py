@@ -28,6 +28,7 @@ from app.agents._schemas.text_element import (
     is_narrated_storyboard_element,
     merge_projected_text_elements_for_variant,
 )
+from app.pipeline.platform_safe_area import SAFE_BOTTOM
 from app.pipeline.transcribe import Transcript, Word
 from app.tasks import generative_build as gb
 from tests.routes.test_editor_commit import _arm, _commit_req
@@ -444,6 +445,13 @@ def test_kria_draft_bootstrap_carries_the_resolved_look() -> None:
     assert _look(_by_text(sections["text_elements"])[_TITLE]) == _TITLE_LOOK
 
 
+def _drawn_bottom(row: dict) -> float:
+    from app.pipeline.canvas import PORTRAIT
+    from app.pipeline.phone_text_style import measure_box
+
+    return measure_box(dict(row), PORTRAIT)[3]
+
+
 def test_kria_chat_named_position_previews_where_it_burns(monkeypatch) -> None:
     """A chat move to a named spot must not keep the bar's old y_frac."""
     from app.services.kria_editor_ops import compile_editor_ops
@@ -461,9 +469,13 @@ def test_kria_chat_named_position_previews_where_it_burns(monkeypatch) -> None:
         [{"op": "patch_text_style", "bar_index": title_index, "patch": {"position": "bottom"}}],
     )
 
-    # The cloud burns a named "bottom" at 0.85 and ignores y_frac; iOS draws y_frac.
+    # The cloud and iOS both draw a custom y_frac. This tall title would pass the apps'
+    # description at 0.85, so it ends at the safe bottom instead (KRI-1994).
     title = _by_text(compiled.payload.text_elements)[_TITLE]
-    assert _look(title) == ("custom", 0.5, 0.85, 120.0, "Playfair Display")
+    position, x, y, size, font = _look(title)
+    assert (position, x, size, font) == ("custom", 0.5, 120.0, "Playfair Display")
+    assert 0.8 < y < 0.85
+    assert _drawn_bottom(title) == pytest.approx(SAFE_BOTTOM, abs=0.003)
 
 
 def test_unvalidatable_storyboard_rows_are_served_as_stored() -> None:
@@ -496,6 +508,7 @@ def test_kria_add_text_styled_like_the_title_previews_where_it_burns(monkeypatch
     moved = compile_editor_ops(_job(variant), variant, [{**add, "patch": {"position": "bottom"}}])
 
     assert _look(_by_text(plain.payload.text_elements)["GOAL"]) == _TITLE_LOOK
-    # The cloud burns a named "bottom" at 0.85 and ignores y_frac; iOS draws y_frac.
+    # Not the title's old height: the new text ends at the safe bottom (KRI-1994).
     goal = _by_text(moved.payload.text_elements)["GOAL"]
-    assert (goal["position"], goal.get("y_frac")) == ("bottom", None)
+    assert goal["position"] == "custom"
+    assert _drawn_bottom(goal) == pytest.approx(SAFE_BOTTOM, abs=0.003)

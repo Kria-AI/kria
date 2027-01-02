@@ -46,7 +46,9 @@ enum RecapBuilder {
     }
 
     static func inventory(year: Int, selection: Set<String>? = nil) async throws -> PHFetchResult<PHAsset> {
+        let before = RecapDiagnostics.photos()
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        RecapDiagnostics.record("photos year=\(year) before=\(before) after=\(RecapDiagnostics.name(status))")
         guard status == .authorized || status == .limited else { throw RecapFailure.permission }
         let calendar = Calendar(identifier: .gregorian)
         guard let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
@@ -59,10 +61,12 @@ enum RecapBuilder {
         if let selection {
             guard selection.count >= 2 else { throw RecapFailure.unavailable }
             let assets = PHAsset.fetchAssets(withLocalIdentifiers: Array(selection), options: options)
+            RecapDiagnostics.inventory(year: year, selection: selection.count, assets: assets)
             guard assets.count == selection.count else { throw RecapFailure.unavailable }
             return assets
         }
         let assets = PHAsset.fetchAssets(with: options)
+        RecapDiagnostics.inventory(year: year, selection: nil, assets: assets)
         guard assets.count > 0 else { throw RecapFailure.empty }
         return assets
     }
@@ -72,6 +76,8 @@ enum RecapBuilder {
                      audit: (@Sendable (String, [String: Double]) async -> Void)? = nil,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> RecapDraft {
         let scanStart = ProcessInfo.processInfo.systemUptime
+        RecapDiagnostics.building(true)
+        defer { RecapDiagnostics.building(false) }
         let scope = revision == nil ? selection : revision?.draft.selection
         let assets = try await inventory(year: year, selection: scope)
         let calendar = Calendar(identifier: .gregorian)
@@ -261,7 +267,13 @@ enum RecapBuilder {
             return merged
         }
         stats["detailSamples"] = Double(details.count)
-        let cut = discovery ? RecapStory.recut(shortlist, details:details, sampled:detailKeys, calendar:calendar) : shortlist
+        let automatic = revision == nil && !handpicked
+        var cut = discovery ? RecapStory.recut(shortlist, details:details, sampled:detailKeys, calendar:calendar) : shortlist
+        // Complete thin months before final screening. Extra shots are an
+        // untitled month montage, never evidence for an unrelated event.
+        let reserves = automatic ? reservePools(ranked,details:details,sampled:detailKeys,
+            excluding:otherMatches(results,profile:profile),calendar:calendar) : [:]
+        if automatic { supplementMonths(&cut, reserves:reserves) }
         let mainShots = discovery ? cut.flatMap(\.items).filter { $0.signals.faces < 2 || !$0.signals.analyzed } : []
         let vetoes = try await withThrowingTaskGroup(of: Set<String>.self) { tasks in
             for lane in 0..<analysisLanes {
@@ -290,6 +302,7 @@ enum RecapBuilder {
         }
         let distinct = discovery ? try distinctScenes(approved, stats:&stats) : approved
         let plan = discovery ? restoreOpening(distinct) : distinct
+        let rejected = Set(cut.flatMap(\.items).map(\.key)).subtracting(distinct.flatMap(\.items).map(\.key))
         stats["screenOrDarkVetoes"] = Double(vetoes.count)
         if revision == nil && audit != nil && !discovery {
             var neutral = ranked
@@ -346,9 +359,14 @@ enum RecapBuilder {
         // On low storage, retain shorter editing handles around the same peak.
         let capacity = try? folder.resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey])
         let compactHandles = discovery && (capacity?.volumeAvailableCapacityForImportantUsage ?? .max) < 3_500_000_000
-        @Sendable func prepare(_ i: Int) async throws -> Prepared? {
+        @Sendable func prepare(_ pick: Moment, retry: Bool = false) async throws -> Prepared? {
             try Task.checkCancellation()
-            let pick = picks[i]
+            let began = ProcessInfo.processInfo.systemUptime
+            let tag = retry ? "retry" : picks.firstIndex(where: { $0.key == pick.key }).map { String($0) } ?? "?"
+            RecapDiagnostics.record("prepare \(tag) \(pick.video ? "video" : "photo") quick=\(quickKeys.contains(pick.key)) sound=\(musicKeys.contains(pick.key)) start")
+            #if DEBUG
+            if importFailure?(pick.key, retry ? 1 : 0) == true { return nil }
+            #endif
             if let revision, let prior = revision.previous[pick.key], let asset = revision.draft.media[prior],
                let clip = previous.first(where:{ $0.clipIndex == prior }) {
                 let file = store.folder(revision.draft.id).appending(path:asset.relativePath)
@@ -364,6 +382,7 @@ enum RecapBuilder {
                         continuation.resume(returning: VideoSource(asset: asset))
                     }
                 }
+                RecapDiagnostics.record("prepare \(tag) asset=\(source.asset != nil) +\(RecapDiagnostics.since(began))ms")
                 guard let original = source.asset else { return nil }
                 let quick = quickKeys.contains(pick.key)
                 let previous = profile.reference?.featured[pick.key] ?? profile.reference?.accents[pick.key] ?? 0
@@ -372,6 +391,7 @@ enum RecapBuilder {
                 else if let interior = pick.signals.occasionTime, !quick { peak = interior }
                 else if quick { peak = pick.asset.duration / 2 }
                 else { peak = await bestTime(original, duration:pick.asset.duration) }
+                RecapDiagnostics.record("prepare \(tag) peak=\(String(format: "%.2f", peak)) of \(String(format: "%.2f", pick.asset.duration))s +\(RecapDiagnostics.since(began))ms")
                 let url = folder.appending(path: UUID().uuidString + ".mov")
                 defer { try? FileManager.default.removeItem(at: url) }
                 guard let export = AVAssetExportSession(asset: original, presetName: AVAssetExportPresetPassthrough) else { return nil }
@@ -382,17 +402,36 @@ enum RecapBuilder {
                 export.timeRange = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600),
                     duration: CMTime(seconds: window, preferredTimescale: 600))
                 do { try await exportRecapMedia(export, to: url, as: .mov) }
-                catch { try Task.checkCancellation(); return nil }
-                var result = Prepared(asset: try await RecapStore.importFile(url, into: folder), peak: peak - from)
+                catch {
+                    RecapDiagnostics.record("prepare \(tag) export failed +\(RecapDiagnostics.since(began))ms: \(error)")
+                    try Task.checkCancellation(); return nil
+                }
+                RecapDiagnostics.record("prepare \(tag) exported +\(RecapDiagnostics.since(began))ms")
+                let asset: MediaAsset
+                do { asset = try await RecapStore.importFile(url, into: folder) }
+                catch RecapFailure.unavailable {
+                    RecapDiagnostics.record("prepare \(tag) import unavailable +\(RecapDiagnostics.since(began))ms")
+                    return nil
+                }
+                catch let error as NSError where error.domain == AVFoundationErrorDomain {
+                    RecapDiagnostics.record("prepare \(tag) import failed +\(RecapDiagnostics.since(began))ms: \(error)")
+                    try Task.checkCancellation()
+                    return nil
+                }
+                RecapDiagnostics.record("prepare \(tag) imported +\(RecapDiagnostics.since(began))ms")
+                var result = Prepared(asset:asset, peak:peak - from)
                 if musicKeys.contains(pick.key) {
                     let sound = await RecapSoundEvidence.read(url)
                     result.classified = sound.classified
                     result.music = sound.music
                     result.audience = sound.audience
+                    RecapDiagnostics.record("prepare \(tag) sound classified=\(sound.classified) music=\(sound.music) audience=\(sound.audience) +\(RecapDiagnostics.since(began))ms")
                 }
                 return result
             } else {
-                guard let bytes = autoreleasepool(invoking: { image(pick.asset, edge: quickKeys.contains(pick.key) ? 1080 : 1440)?.jpegData(compressionQuality: 0.94) }) else { return nil }
+                let decoded = autoreleasepool(invoking: { image(pick.asset, edge: quickKeys.contains(pick.key) ? 1080 : 1440)?.jpegData(compressionQuality: 0.94) })
+                RecapDiagnostics.record("prepare \(tag) photo bytes=\(decoded?.count ?? 0) +\(RecapDiagnostics.since(began))ms")
+                guard let bytes = decoded else { return nil }
                 let name = UUID().uuidString
                 let url = folder.appending(path: name + ".jpg")
                 try bytes.write(to: url, options: [.atomic, .completeFileProtection])
@@ -404,18 +443,19 @@ enum RecapBuilder {
         // Slot indices come from the plan, never from completion order.
         let movies = picks.indices.filter { picks[$0].video }
         let photos = picks.indices.filter { !picks[$0].video }
+        let preparing = ProcessInfo.processInfo.systemUptime
         try await withThrowingTaskGroup(of: (Int, Prepared?).self) { tasks in
             var remaining = [movies.makeIterator(), photos.makeIterator()]
             for kind in remaining.indices {
                 for _ in 0..<(discovery && kind == 0 ? 3 : 2) {
-                    if let i = remaining[kind].next() { tasks.addTask { (i, try await prepare(i)) } }
+                    if let i = remaining[kind].next() { tasks.addTask { (i, try await prepare(picks[i])) } }
                 }
             }
             var attempted = 0
             while let (i, item) = try await tasks.next() {
                 try Task.checkCancellation()
                 let kind = picks[i].video ? 0 : 1
-                if let next = remaining[kind].next() { tasks.addTask { (next, try await prepare(next)) } }
+                if let next = remaining[kind].next() { tasks.addTask { (next, try await prepare(picks[next])) } }
                 if let item {
                     media[i] = item.asset
                     peaks[i] = item.peak
@@ -424,14 +464,17 @@ enum RecapBuilder {
                     if item.audience { audience.insert(picks[i].key) }
                 }
                 attempted += 1
+                RecapDiagnostics.record("prepared \(i) \(picks[i].video ? "video" : "photo") loaded=\(item != nil) attempted=\(attempted)/\(picks.count) total=\(media.count) +\(RecapDiagnostics.since(preparing))ms")
                 if attempted % 12 == 0 { await audit?("preparing", ["attempted":Double(attempted), "loaded":Double(media.count)]) }
                 progress(0.65 + 0.35 * Double(attempted) / Double(picks.count))
             }
         }
         try Task.checkCancellation()
-        guard media.count >= 2 else { throw RecapFailure.unavailable }
+        RecapDiagnostics.record("prepare done loaded=\(media.count) of \(picks.count); lookups public=\(publicEvents.count) prospects=\(prospects.count) naming=\(namingRequests.count)")
         let discovered = await publicCalendar + researched
+        RecapDiagnostics.record("lookups calendar=\(discovered.count)")
         let evidence = await listings + results + discovered
+        RecapDiagnostics.record("lookups evidence=\(evidence.count)")
         try Task.checkCancellation()
         var scenes = local.map { scene in
             guard scene.title == nil, !scene.privateOccasion, revision == nil, discovery || handpicked else { return scene }
@@ -461,6 +504,71 @@ enum RecapBuilder {
         }
         let unchanged = scenes.flatMap { $0.items.map(\.key) } == picks.map(\.key)
         guard unchanged else { throw RecapFailure.save }
+        var coverage = Array(repeating:RecapMonthCounts(),count:12)
+        func bucket(_ date: Date) -> Int { calendar.component(.month,from:date) - 1 }
+        for i in 0..<assets.count {
+            if let date = assets.object(at:i).creationDate { coverage[bucket(date)].found += 1 }
+        }
+        for item in ranked { coverage[bucket(item.date)].ranked += 1 }
+        for (i,item) in picks.enumerated() {
+            coverage[bucket(item.date)].selected += 1
+            if media[i] == nil { coverage[bucket(item.date)].unavailable += 1 }
+        }
+        if automatic {
+            // Only fill missing slots with distinct material from that month.
+            // A different outing never inherits the unavailable event's title.
+            var taken = picks.enumerated().compactMap { media[$0.offset] == nil ? nil : $0.element }
+            let attempted = Set(picks.map(\.key)).union(rejected)
+            var recovered = [Int:[Moment]]()
+            var inserted = [String:Prepared]()
+            let end = ProcessInfo.processInfo.systemUptime + 2.5
+            var queues = reserves
+            let affected = (1...12).filter { coverage[$0-1].unavailable > 0 }
+            for _ in 0..<12 {
+                var pending = false
+                for month in affected where coverage[month-1].recovered < coverage[month-1].unavailable {
+                    try Task.checkCancellation()
+                    guard ProcessInfo.processInfo.systemUptime < end else { break }
+                    while let shot = queues[month]?.popLast() {
+                        guard !attempted.contains(shot.key), isDistinct(shot,from:taken) else { continue }
+                        pending = true
+                        if shot.signals.faces < 2, autoreleasepool(invoking: {
+                            guard let frame = image(shot.asset,edge:580)?.cgImage else { return true }
+                            return distraction(frame)
+                        }) { break }
+                        if let replacement = try await prepare(shot,retry:true) {
+                            recovered[month,default:[]].append(shot)
+                            inserted[shot.key] = replacement
+                            taken.append(shot)
+                            coverage[month-1].recovered += 1
+                        }
+                        break
+                    }
+                }
+                if !pending { break }
+            }
+            if !inserted.isEmpty {
+                let original = Dictionary(uniqueKeysWithValues:picks.enumerated().map { ($0.element.key,$0.offset) })
+                for month in recovered.keys.sorted() {
+                    let alternatives = recovered[month, default:[]].sorted { $0.date < $1.date }
+                    let position = scenes.firstIndex { $0.month >= month } ?? scenes.endIndex
+                    scenes.insert(Scene(month:month,quick:true,items:alternatives),at:position)
+                }
+                var updated = [Int:MediaAsset](), times = [Int:Double]()
+                for (i,item) in scenes.flatMap(\.items).enumerated() {
+                    if let new = inserted[item.key] {
+                        updated[i] = new.asset
+                        times[i] = new.peak
+                    } else if let j = original[item.key] {
+                        updated[i] = media[j]
+                        times[i] = peaks[j]
+                    }
+                }
+                media = updated
+                peaks = times
+            }
+        }
+        guard media.count >= 2 else { throw RecapFailure.unavailable }
         let lookups = evidence
         let verifiedCulture = lookups.filter { item in
             RecapCalendar.cultural.contains(item.request.query.kind) && item.link != nil &&
@@ -498,13 +606,16 @@ enum RecapBuilder {
         }
         #endif
         if (revision != nil || handpicked) && media.count != picks.count { throw RecapRequest.Problem.unavailable }
-        if revision == nil && !handpicked {
-            scenes = batchStills(scenes,media:&media,peaks:&peaks)
+        if !handpicked {
+            // Removing a chapter can also leave fewer than four opening shots.
+            // Rescue them without regrouping the creator's other scenes.
+            scenes = batchStills(scenes,media:&media,peaks:&peaks,foldSingles:automatic)
         }
         let arranged = scenes.flatMap(\.items)
         let document = timeline(year: year, scenes: scenes, media: media, peaks: peaks, middle:middle || revision?.request.middle == true)
         guard document.clips.count >= 2 else { throw RecapFailure.unavailable }
         let used = Set(document.clips.map(\.clipIndex))
+        for i in used { coverage[bucket(arranged[i].date)].used += 1 }
         if let audit {
             let keys = Set(used.map { arranged[$0].key })
             #if DEBUG
@@ -539,13 +650,71 @@ enum RecapBuilder {
         }
         let draft = RecapDraft(id: id, year: year, snapshot: document.encodeSnapshot(),
                                media: media.filter { used.contains($0.key) },
-                               chapters:RecapChapter.capture(scenes,document),isRevision:revision != nil, selection:scope)
+                               chapters:RecapChapter.capture(scenes,document),isRevision:revision != nil, selection:scope, coverage:automatic ? coverage : nil)
         try Task.checkCancellation()
         if let revision { _ = try revision.request.parent(in:store) }
         try store.write(draft)
         saved = true
         progress(1)
         return draft
+    }
+
+    #if DEBUG
+    @TaskLocal static var importFailure: (@Sendable (String, Int) -> Bool)?
+    #endif
+
+    private static func isDistinct(_ shot: Moment, from others: [Moment]) -> Bool {
+        let burst = shot.asset.burstIdentifier
+        return !others.contains { other in
+            shot.key == other.key || RecapStory.duplicate(shot,other) ||
+                (burst != nil && burst == other.asset.burstIdentifier)
+        }
+    }
+
+    private static func reservePools(_ ranked: [Moment], details: [String:Moment], sampled: Set<String>,
+                                     excluding: Set<String>, calendar: Calendar) -> [Int:[Moment]] {
+        var pools = [Int:[Moment]]()
+        let groups = Dictionary(grouping:ranked) { calendar.component(.month,from:$0.date) }
+        for (month,items) in groups {
+            var scores = [(Double,Moment)]()
+            var remaining = [Moment]()
+            for original in items where !excluding.contains(original.key) {
+                if sampled.contains(original.key) && details[original.key] == nil { continue }
+                let item = details[original.key] ?? original
+                if let score = RecapStory.reserveScore(item) { scores.append((score,item)) }
+                else if !item.signals.analyzed { remaining.append(item) }
+            }
+            // Six shots can already be in the cut. Keep a few more options
+            // for an unavailable original without rescanning the whole month.
+            if scores.count < 10 {
+                for item in remaining.sorted(by:{ $0.rank > $1.rank }).prefix(6) {
+                    guard let checked = autoreleasepool(invoking:{ refine(item,lens:nil,saved:false,screening:true) }),
+                          let score = RecapStory.reserveScore(checked) else { continue }
+                    scores.append((score,checked))
+                    if scores.count == 10 { break }
+                }
+            }
+            pools[month] = scores.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        return pools
+    }
+
+    private static func supplementMonths(_ plan: inout [Scene], reserves: [Int:[Moment]]) {
+        var occupied = plan.flatMap(\.items)
+        for month in reserves.keys.sorted() {
+            let existing = plan.filter { $0.month == month }.flatMap(\.items)
+            guard existing.count < 6 else { continue }
+            var shots = [Moment]()
+            for candidate in reserves[month,default:[]].reversed() {
+                guard isDistinct(candidate,from:occupied) else { continue }
+                shots.append(candidate)
+                occupied.append(candidate)
+                if existing.count + shots.count == 6 { break }
+            }
+            guard !shots.isEmpty else { continue }
+            let position = plan.firstIndex { $0.month >= month } ?? plan.endIndex
+            plan.insert(Scene(month:month,quick:true,items:shots.sorted { $0.date < $1.date }),at:position)
+        }
     }
 
     private static func selectedScenes(_ moments: [Moment], calendar: Calendar) -> [Scene] {
@@ -764,7 +933,7 @@ enum RecapBuilder {
         stats["visualSeconds"] = ProcessInfo.processInfo.systemUptime - start
         return plan.compactMap { scene in
             let shots = scene.items.filter { !excluded.contains($0.key) }
-            guard !shots.isEmpty, !scene.intro || shots.count >= 4 else { return nil }
+            guard !shots.isEmpty else { return nil }
             return Scene(month:scene.month,quick:scene.quick,items:shots,sport:scene.sport,
                          intro:scene.intro,context:scene.context)
         }
@@ -824,23 +993,45 @@ enum RecapBuilder {
         var winner = duration / 2, high = -Double.infinity
         for fraction in [0.5, 0.22, 0.78] where !Task.isCancelled {
             let time = CMTime(seconds: fraction * duration, preferredTimescale: 600)
-            guard let (frame, actual) = try? await generator.image(at: time) else { continue }
-            let rating = VNCalculateImageAestheticsScoresRequest()
-            guard (try? VNImageRequestHandler(cgImage: frame).perform([rating])) != nil,
-                  let hit = rating.results?.first, !hit.isUtility else { continue }
-            let request = VNDetectFaceRectanglesRequest()
-            let text = VNDetectTextRectanglesRequest()
-            try? VNImageRequestHandler(cgImage:frame).perform([request,text])
-            let faces = Double(min(3, request.results?.count ?? 0))
-            let words = Double(text.results?.count ?? 0)
-            // A good library poster can still open onto a dark frame or a
-            // screen. Judge the exact samples that compete for the cut.
-            let visibility = brightSamples(frame) < 21 ? -2.0 : 0.0
-            let area = (text.results ?? []).reduce(0.0) { $0 + Double($1.boundingBox.width * $1.boundingBox.height) }
-            let score = Double(hit.overallScore) + 0.12 * faces + visibility - min(1.5, words * 0.05 + area * 3)
+            guard let (frame, actual) = try? await generator.image(at: time),
+                  let score = await judgeFrame(frame) else { continue }
             if score > high { high = score; winner = actual.seconds }
         }
         return winner
+    }
+
+    /// Vision's synchronous `perform` blocks its thread until work it hands on finishes. Called straight from the
+    /// preparing tasks, three videos judged at once held every cooperative thread of a three-core simulator and the
+    /// whole-year build stopped there for good, at 0% CPU (KRI-1991, run 53218792101: three threads parked in
+    /// `perform` for 70 s and more). The frames are judged on this queue instead, one at a time, while the preparing
+    /// task waits suspended, so no number of videos can occupy the cooperative pool.
+    private static let frameJudge = DispatchQueue(label: "kria.recap.best-frame", qos: .userInitiated)
+    private struct Frame: @unchecked Sendable { let image: CGImage }
+
+    /// A frame's score as the cut's centre, or nil when Vision rates it a utility shot or cannot rate it.
+    private static func judgeFrame(_ image: CGImage) async -> Double? {
+        let frame = Frame(image: image)
+        return await withCheckedContinuation { continuation in
+            frameJudge.async {
+                continuation.resume(returning: autoreleasepool { frameScore(frame.image) })
+            }
+        }
+    }
+
+    private static func frameScore(_ frame: CGImage) -> Double? {
+        let rating = VNCalculateImageAestheticsScoresRequest()
+        guard (try? VNImageRequestHandler(cgImage: frame).perform([rating])) != nil,
+              let hit = rating.results?.first, !hit.isUtility else { return nil }
+        let request = VNDetectFaceRectanglesRequest()
+        let text = VNDetectTextRectanglesRequest()
+        try? VNImageRequestHandler(cgImage:frame).perform([request,text])
+        let faces = Double(min(3, request.results?.count ?? 0))
+        let words = Double(text.results?.count ?? 0)
+        // A good library poster can still open onto a dark frame or a
+        // screen. Judge the exact samples that compete for the cut.
+        let visibility = brightSamples(frame) < 21 ? -2.0 : 0.0
+        let area = (text.results ?? []).reduce(0.0) { $0 + Double($1.boundingBox.width * $1.boundingBox.height) }
+        return Double(hit.overallScore) + 0.12 * faces + visibility - min(1.5, words * 0.05 + area * 3)
     }
 
     struct Scene: Sendable {
@@ -864,6 +1055,14 @@ enum RecapBuilder {
         var sport = false
     }
 
+    private static func otherMatches(_ results: [RecapCalendar.Evidence], profile: RecapProfile) -> Set<String> {
+        Set(results.filter { evidence in
+            guard let title = evidence.title, ["stadium","football"].contains(evidence.request.query.kind),
+                  !profile.club.isEmpty else { return false }
+            return !LiveCalendar.normalized(title).contains(LiveCalendar.normalized(profile.club))
+        }.flatMap { $0.request.keys })
+    }
+
     private static func chapters(_ all: [Moment], calendar: Calendar, profile: RecapProfile,
                                  results: [RecapCalendar.Evidence]) -> [Scene] {
         let reference = profile.reference
@@ -874,12 +1073,7 @@ enum RecapBuilder {
         let months = Dictionary(grouping:available) { calendar.component(.month,from:$0.date) }
         var result = [Scene]()
         var used = Set<String>()
-        let otherClubVisits = Set(results.filter { evidence in
-            guard let title = evidence.title, ["stadium","football"].contains(evidence.request.query.kind),
-                  !profile.club.isEmpty else { return false }
-            return !LiveCalendar.normalized(title).contains(LiveCalendar.normalized(profile.club))
-        }.flatMap { $0.request.keys })
-        let hasPlaces = all.filter { $0.asset.location != nil }.count > all.count / 3
+        let otherClubVisits = otherMatches(results,profile:profile)
         for month in months.keys.sorted() {
             let members = months[month] ?? []
             var events = [[Moment]]()
@@ -897,28 +1091,17 @@ enum RecapBuilder {
                 let previous = group.filter { archive[$0.key] != nil }
                 let identified = !previous.isEmpty || group.contains { $0.asset.location != nil || profile.names[$0.key] != nil ||
                     profile.examples.contains($0.key) }
-                // Avoid promoting isolated downloads when the library has reliable
-                // location coverage. Keep imports with people or a shared context.
-                if hasPlaces && !identified && group.count < 3 && !group.contains(where: { $0.signals.faces > 0 }) { continue }
                 let names = Set(group.compactMap { profile.names[$0.key] })
                 // Venue and date alone can put a different team's fixture on a
                 // downloaded stadium selfie. Skip that visit unless explicitly named.
                 if !profile.club.isEmpty && names.isEmpty {
                     if group.contains(where: { otherClubVisits.contains($0.key) }) { continue }
                 }
-                // A saved post can have the same timestamp as real footage.
-                // For a library with location coverage, keep the month roll
-                // grounded in captures or explicit selections from this account.
-                transitionPool += group.filter { shot in
-                    guard hasPlaces else { return true }
-                    return shot.asset.location != nil || profile.names[shot.key]?.isEmpty == false ||
-                        profile.examples.contains(shot.key)
-                }
+                transitionPool += group.filter { !$0.signals.distraction }
                 guard names.count <= 1 else { continue }
                 let correction = names.first
                 let merit = (previous.isEmpty ? 0.0 : 3.0) + (group.map(\.rank).max() ?? 0) + min(0.55, Double(group.count - 1) * 0.15) + (identified ? 0.52 : 0)
-                let captures = group.filter { $0.asset.location != nil || profile.examples.contains($0.key) }
-                var pick = Highlight(members:previous.isEmpty ? (captures.count >= 2 ? captures : group) : group, priority:merit)
+                var pick = Highlight(members:group, priority:merit)
                 if let name = correction, !name.isEmpty {
                     let sport = name.contains("–") || name.localizedCaseInsensitiveContains("olympics") ||
                         name.localizedCaseInsensitiveContains("marathon")
@@ -1073,7 +1256,7 @@ enum RecapBuilder {
             let fromReference = selected.contains { archive[$0.key] != nil }
             let extra = !previousRoll.isEmpty ? Array(previousRoll.suffix(5)) : fromReference ? [] : take(transitionPool.filter { item in
                 guard !selected.contains(where: { repeats($0, item) }) else { return false }
-                if !hasPlaces || eventKeys.contains(item.key) || profile.examples.contains(item.key) ||
+                if eventKeys.contains(item.key) || profile.examples.contains(item.key) ||
                     profile.names[item.key]?.isEmpty == false { return true }
                 return item.signals.faces >= 2 || !item.signals.kinds.isDisjoint(with:scenes)
             },limit:12,highlight:false)
@@ -1181,7 +1364,7 @@ enum RecapBuilder {
     // never under another event's title. Reindex the media and trim peaks
     // together so the editor and future chat edits resolve the same sources.
     static func batchStills(_ input: [Scene], media: inout [Int:MediaAsset],
-                            peaks: inout [Int:Double]) -> [Scene] {
+                            peaks: inout [Int:Double], foldSingles: Bool = true) -> [Scene] {
         var source = [String:Int]()
         var index = 0
         var scenes = input.compactMap { scene -> Scene? in
@@ -1197,9 +1380,36 @@ enum RecapBuilder {
                          privateOccasion:scene.privateOccasion)
         }
         guard source.count == media.count else { return input }
+        let calendar = Calendar(identifier:.gregorian)
+        // An incomplete reel cannot play. Return its frames to their months,
+        // including a month whose only remaining shot is in the opener.
+        if let reel = scenes.first, reel.intro {
+            let covered = Set(scenes.dropFirst().map(\.month))
+            var kept = reel.items.filter { covered.contains(calendar.component(.month,from:$0.date)) }
+            if kept.count < 4 { kept = [] }
+            let keys = Set(kept.map(\.key))
+            scenes.removeFirst()
+            if !kept.isEmpty { scenes.insert(Scene(month:0,quick:true,items:kept,intro:true),at:0) }
+            for shot in reel.items where !keys.contains(shot.key) {
+                let month = calendar.component(.month,from:shot.date)
+                let at = scenes.firstIndex { $0.month >= month } ?? scenes.endIndex
+                scenes.insert(Scene(month:month,quick:true,items:[shot]),at:at)
+            }
+        }
         var folded = Set<Int>()
         for month in Set(scenes.filter { !$0.intro }.map(\.month)) {
             let group = scenes.indices.filter { !scenes[$0].intro && scenes[$0].month == month }
+            let montages = group.filter { scenes[$0].quick && scenes[$0].title == nil && scenes[$0].layout == nil }
+            guard let first = montages.first else { continue }
+            let hasFeature = group.contains { !scenes[$0].quick }
+            guard !hasFeature || montages.count > 1 else { continue }
+            let items = montages.flatMap { scenes[$0].items }.sorted { $0.date < $1.date }
+            scenes[first] = Scene(month:month,quick:hasFeature,items:items,context:items)
+            folded.formUnion(montages.dropFirst())
+        }
+        let monthsToFold = foldSingles ? Set(scenes.filter { !$0.intro }.map(\.month)) : []
+        for month in monthsToFold {
+            let group = scenes.indices.filter { !folded.contains($0) && !scenes[$0].intro && scenes[$0].month == month }
             let plain = group.filter { i in
                 let scene = scenes[i]
                 return scene.title == nil && !scene.privateOccasion && scene.layout == nil &&
@@ -1223,7 +1433,6 @@ enum RecapBuilder {
                 items:photos.sorted { $0.date < $1.date },context:photos)
             folded.formUnion(additions)
         }
-        guard !folded.isEmpty else { return input }
         let result = scenes.indices.filter { !folded.contains($0) }.map { scenes[$0] }
         var assets = [Int:MediaAsset](), times = [Int:Double]()
         for (new,item) in result.flatMap(\.items).enumerated() {

@@ -97,6 +97,31 @@ final class VisualAskUITests: XCTestCase {
         wait(for: state, "label CONTAINS %@", "Added")
     }
 
+    /// An animation on top (docs/pipelines/visual-graphics.md): it starts by itself, names no price, and can be tried again,
+    /// taken out and put back.
+    func testG6G11AnAnimationMakesItselfAndCanBeTakenOut() {
+        let (app, again) = openCard(["KRIA_CHAT_VISUAL_ASK_GRAPHIC": "1", "KRIA_CHAT_VISUAL_IDEAS": "none"])
+        let state = element(app, "visual-ask-state"), card = element(app, "visual-ask-card")
+        XCTAssertTrue(card.staticTexts["A hand drawn sun in the corner"].exists)
+        XCTAssertEqual(again.label, "Try again")
+        XCTAssertFalse(card.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "$")).firstMatch.exists)
+        shot(app, "visual-graphic-failed")
+        again.tap()
+        wait(for: state, "label CONTAINS %@", "Making your animation")
+        shot(app, "visual-graphic-making")
+        wait(for: state, "label CONTAINS %@", "Added at 0:02")
+        let remove = app.buttons["visual-ask-remove"]
+        reveal(remove, in: app)
+        XCTAssertEqual(remove.label, "Take it out")
+        shot(app, "visual-graphic-added")
+        remove.tap()
+        wait(for: state, "label CONTAINS %@", "not in your video now")
+        let place = app.buttons["visual-ask-place"]
+        XCTAssertEqual(place.label, "Add to video")
+        place.tap()
+        wait(for: state, "label CONTAINS %@", "Added at 0:02")
+    }
+
     /// Her own words: the terms change once, and the clip comes out badly twice, so it waits for her.
     func testP3AChangedPriceWaitsForANewTap() {
         let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK_PRICE": "1", "KRIA_CHAT_VISUAL_ASK_BAD": "1", "KRIA_CHAT_VISUAL_IDEAS": "none"])
@@ -135,6 +160,56 @@ final class VisualAskUITests: XCTestCase {
         reveal(use, in: app)
         use.tap()
         wait(for: element(app, "visual-ask-state"), "label CONTAINS %@", "Added")
+    }
+
+    /// One tap for every shot, a shot that failed made by a second tap, and one tap for all of her originals.
+    func testK1K4K6OneLookForTheWholeVideo() {
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK": "0", "KRIA_CHAT_VISUAL_IDEAS": "none", "KRIA_CHAT_VISUAL_LOOK": "1"], first: "visual-look-make")
+        XCTAssertEqual(make.label, "Make all 5 clips")
+        XCTAssertEqual(element(app, "visual-look-title").label, "Late summer film")
+        XCTAssertFalse(element(app, "visual-look-card").staticTexts.containing(NSPredicate(format: "label CONTAINS '$'")).firstMatch.exists, "no price on the screen")
+        let state = element(app, "visual-look-state")
+        XCTAssertEqual(state.label, "All 5 shots. Your cuts, titles and music stay the same.")
+        // The offline previews are there at the second read.
+        sleep(5)
+        shot(app, "visual-look-offer")
+        make.doubleTap()
+        wait(for: state, "label CONTAINS %@", "of 5 shots done")
+        shot(app, "visual-look-making")
+        wait(for: state, "label CONTAINS %@", "4 of 5 shots have this look")
+        XCTAssertEqual(make.label, "Make the missing clips")
+        reveal(make, in: app)
+        shot(app, "visual-look-one-missing")
+        make.tap()
+        wait(for: state, "label CONTAINS %@", "All shots have this look")
+        XCTAssertFalse(make.exists)
+        let remove = app.buttons["visual-look-remove"]
+        reveal(remove, in: app)
+        shot(app, "visual-look-added")
+        remove.tap()
+        wait(for: state, "label CONTAINS %@", "Your originals are back")
+        shot(app, "visual-look-originals-back")
+        app.buttons["visual-look-place"].tap()
+        wait(for: state, "label CONTAINS %@", "All shots have this look")
+    }
+
+    func testK7TheLargestGermanTextKeepsTheLookOnTheScreen() {
+        let (app, make) = openCard(["KRIA_CHAT_VISUAL_ASK": "0", "KRIA_CHAT_VISUAL_IDEAS": "none", "KRIA_CHAT_VISUAL_LOOK": "1", "KRIA_CHAT_VISUAL_LOOK_TITLE": "Filmlook aus dem Spätsommer"],
+                                   language: "de", largestText: true, first: "visual-look-make")
+        XCTAssertTrue(app.frame.contains(make.frame), "the button is not cut off")
+        sleep(5)
+        shot(app, "visual-look-offer-de-largest")
+        // The pictures are just above: one drag without a throw.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.33))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        shot(app, "visual-look-pictures-de-largest")
+        reveal(make, in: app)
+        make.tap()
+        let remove = app.buttons["visual-look-remove"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 30))
+        reveal(remove, in: app)
+        XCTAssertTrue(app.frame.contains(remove.frame), "\(remove) is not cut off")
+        shot(app, "visual-look-added-de-largest")
     }
 
     func testP10TheLargestGermanTextKeepsEveryActionOnTheCard() {

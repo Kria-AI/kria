@@ -1734,6 +1734,8 @@ def recognize_image_layout(text: str) -> BeatLayout | None:
 # Guided-edit snapshots must preserve the complete deduplicated set so a
 # Main Creator-confirmed plan never fails after the product has accepted it.
 MAX_EDIT_PROPOSAL_MEDIA = 150
+# What one editor revision may name: those, and the AI versions she made of their shots.
+MAX_EDITOR_SOURCES = 600
 GUIDED_STORY_MIN_MOMENT_S = 1.4
 MAIN_CREATOR_FAIL_CLOSED = "main_creator_fail_closed"
 _UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -2113,6 +2115,13 @@ class EditProposalSnapshot(BaseModel):
     # byte-identical. Server-owned like `ProposalBrief.resolved_clip_intents`:
     # never trusted verbatim by the render worker regardless of this field.
     clip_intents: list[ResolvedClipIntent] | None = Field(
+        default=None,
+        max_length=MAX_CLIP_INTENTS,
+        exclude_if=lambda value: value is None,
+    )
+    # KRI-1967: ids of the label intents ``pinned_texts`` already draws as corner lines, so the
+    # worker's context-label pass skips exactly those. Server-owned.
+    pinned_intent_ids: SkipJsonSchema[list[str] | None] = Field(
         default=None,
         max_length=MAX_CLIP_INTENTS,
         exclude_if=lambda value: value is None,
@@ -2826,6 +2835,7 @@ class EditProposalSnapshotResponse(EditProposalSnapshot):
         default=None, exclude=True
     )
     song_captions: SkipJsonSchema[SongCaptionTrack | None] = Field(default=None, exclude=True)
+    pinned_intent_ids: SkipJsonSchema[list[str] | None] = Field(default=None, exclude=True)
     media: list[MediaRefResponse] = Field(min_length=1, max_length=MAX_EDIT_PROPOSAL_MEDIA)
 
 

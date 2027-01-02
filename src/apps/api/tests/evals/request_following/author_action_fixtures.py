@@ -69,6 +69,11 @@ PHONE_CAPS: dict[str, Any] = {
 
 _DIM_CAPS: dict[str, Any] = {"caps": {"clips": {**PHONE_CAPS["clips"], "dim": {"editable": True}}}}
 
+# KRI-1996: open for a build that grades any footage.
+_LOOK_CAPS: dict[str, Any] = {
+    "caps": {"clips": {**PHONE_CAPS["clips"], "looks": {"editable": True}}}
+}
+
 TITLE = PlanText(id="title", role="title", text="Harbour run", start_s=0.0, end_s=2.5)
 
 
@@ -512,7 +517,7 @@ SCENARIOS: list[Scenario] = [
         "Give the whole video a golden hour look.",
         [{"one_of": ["set_look_preset", "patch_slots"]}],
         [{"op": "patch_slots", "selector": {"all": True}, "patch": {"look_preset": "golden_hour"}}],
-        note="Look presets are not offered on the phone today; expected to fail.",
+        **_LOOK_CAPS,
     ),
     Scenario(
         "clip_look",
@@ -810,7 +815,7 @@ SCENARIOS: list[Scenario] = [
         "Add a camera pulse at 3 seconds.",
         [{"op": "add_camera_effect"}],
         [{"op": "add_camera_effect", "start_s": 3.0, "end_s": 3.6}],
-        note="The phone has no camera-effect lane; expected to fail.",
+        caps={"camera_effects": True},
     ),
     Scenario(
         "carousel",
@@ -983,6 +988,19 @@ def _first_clip_dimmed(variant: dict[str, Any]) -> None:
     variant["user_timeline"]["slots"][0]["dim"] = 0.5
 
 
+def _camera_pulse(variant: dict[str, Any]) -> None:
+    variant["camera_effects"] = [
+        {
+            "id": "pulse-1",
+            "token": "semantic_crop_pulse",
+            "start_s": 1.0,
+            "end_s": 2.0,
+            "intensity": 0.05,
+            "easing": "sine_pulse",
+        }
+    ]
+
+
 def _saved_library_picture(variant: dict[str, Any]) -> None:
     _picture_block(variant)
     variant["visual_blocks"][0].update(
@@ -1067,6 +1085,30 @@ PHONE_OP_PROBES: list[Scenario] = [
         {"op": "patch_slots", "selector": {"slot_indexes": [0]}, "patch": {"dim": None}},
         variant=_first_clip_dimmed,
         **_DIM_CAPS,
+    ),
+    # KRI-1997: open for a build that draws both zooms, once the rollout switch is on.
+    _probe(
+        "camera_effects",
+        {
+            "op": "add_camera_effect",
+            "start_s": 1.0,
+            "end_s": 2.2,
+            "intensity": 0.05,
+            "easing": "ease_in_hold",
+        },
+        caps={"camera_effects": True},
+    ),
+    _probe(
+        "camera_effects",
+        {"op": "patch_camera_effect", "camera_effect_index": 0, "intensity": 0.06},
+        variant=_camera_pulse,
+        caps={"camera_effects": True},
+    ),
+    _probe(
+        "camera_effects",
+        {"op": "remove_camera_effect", "camera_effect_index": 0},
+        variant=_camera_pulse,
+        caps={"camera_effects": True},
     ),
     _probe("music_swap", {"op": "remove_music"}, variant=_talking_song, **TALKING_SONG),
     _probe("text_authoring", {"op": "caption_clips", "target_ids": ["$sentence"]}),

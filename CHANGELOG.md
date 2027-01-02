@@ -2,6 +2,121 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.64.0] - 2027-01-02
+
+### Changed
+- ci(ios): run the Year Recap UI tests only on their seeded simulator, with a receipt (KRI-1991) (#3043) <!-- release-pr: 3043 -->
+
+## [0.93.63.0] - 2027-01-02
+
+### Changed
+- fix: graphics over her footage can be read on bright sand and snow (KRI-1830) (#3057) <!-- release-pr: 3057 -->
+
+## [0.93.62.0] - 2027-01-02
+
+### Fixed
+- fix(kria): "at the top" in the chat stays below what Instagram covers (KRI-1994) (#3053) <!-- release-pr: 3053 -->
+
+## [0.93.61.0] - 2027-01-02
+
+### Changed
+- feat: AI changes in Talking and Voiceover videos (KRI-1830) (#3041) <!-- release-pr: 3041 -->
+
+## [0.93.60.0] - 2027-01-02
+
+### Changed
+- feat: graphics over her footage have their own design rules and faces (KRI-1830) (#3054) <!-- release-pr: 3054 -->
+
+## [0.93.59.0] - 2027-01-02
+
+### Changed
+- fix: changing a clip with AI keeps the change of the clip it fades into (KRI-1830) (#3052) <!-- release-pr: 3052 -->
+
+## [0.93.58.0] - 2027-01-02
+
+### Changed
+- feat(kria): connect zoom pulses on iPhone edits, switched off (KRI-1997) (#3047) <!-- release-pr: 3047 -->
+
+## [0.93.57.0] - 2027-01-02
+
+### Changed
+- fix(ios): keep usable moments across the year in Year Recap (KRI-1952) (#3038) <!-- release-pr: 3038 -->
+
+## [0.93.56.0] - 2027-01-02
+
+### Fixed
+- fix(kria): two lines asked as one corner block are drawn as one (KRI-1967) (#3050) <!-- release-pr: 3050 -->
+
+## [0.93.55.0] - 2027-01-02
+
+### Changed
+- feat(kria): add or remove Golden Hour on any video clip in a later edit (KRI-1996) (#3046) <!-- release-pr: 3046 -->
+
+## [0.93.54.0] - 2027-01-02
+
+### Fixed
+- fix(kria): one text colour and one font per video (KRI-1982, KRI-1958) (#3049) <!-- release-pr: 3049 -->
+
+## [0.93.53.0] - 2027-01-01
+
+### Changed
+- feat: animations, texts and stickers over Montage shots, asked for in chat (KRI-1830) (#3044) <!-- release-pr: 3044 -->
+
+## [0.93.52.0] - 2027-01-01
+
+### Changed
+- feat(kria): one chat edit holds up to 48 changes (KRI-1995) (#3045) <!-- release-pr: 3045 -->
+
+## [0.93.51.0] - 2027-01-01
+
+### Fixed
+- fix(kria): a trip told in order is not a clip order (KRI-1872) (#3042) <!-- release-pr: 3042 -->
+
+## [0.93.50.0] - 2027-01-01
+
+### Changed
+- feat: one look for the whole video, asked for in chat (KRI-1830) (#3032) <!-- release-pr: 3032 -->
+
+## [0.93.49.0] - 2027-01-01
+
+### Changed
+- ci(ios): avoid false scope failures on cold Swift startup (KRI-1534) (#3039) <!-- release-pr: 3039 -->
+
+## [0.93.48.0] - 2027-01-01
+
+### Fixed
+- fix(kria): answer "how many clips are in this video?" instead of asking back (KRI-1972) (#3040) <!-- release-pr: 3040 -->
+
+## [0.93.47.0] - 2027-01-01
+
+### Changed
+- ci(ios): the nightly runs seven balanced parts, three at a time, inside the 2-hour limit (KRI-1943) (#3037) <!-- release-pr: 3037 -->
+
+## [0.93.46.0] - 2027-01-01
+
+### Changed
+- fix(editor): a Save never leaves out a chat edit the Editor has not read (KRI-1932) (#2972) <!-- release-pr: 2972 -->
+
+## [0.93.45.0] - 2027-01-01
+
+### Changed
+- ci(ios): compile verified helpers directly for simulator XCTest (KRI-1534) (#3033) <!-- release-pr: 3033 -->
+
+## [0.93.44.0] - 2027-01-01
+
+### Changed
+- docs(ci): nightly capacity model — six or seven parts, or a unit-only leg, at tail durations (KRI-1943) (#3036) <!-- release-pr: 3036 -->
+
+## [0.93.43.0] - 2027-01-01
+
+### Changed
+- ci(ios): nightly UI tests run after a red unit step, shard 1 fits its time, alert names unfinished tests (KRI-1943) (#3030) <!-- release-pr: 3030 -->
+
+## [0.93.42.0] - 2027-01-01
+
+### Changed
+- fix(api): keep a paid clip that is larger than fal reports (KRI-1830) (#3029) <!-- release-pr: 3029 -->
+
 ## [0.93.41.0] - 2027-01-01
 
 ### Changed

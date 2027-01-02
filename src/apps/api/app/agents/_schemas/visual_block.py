@@ -8,20 +8,24 @@ and captions; legacy ``MediaOverlay`` cards remain above those lanes.
 from __future__ import annotations
 
 import math
+import re
 import uuid
-from typing import Annotated, Literal
+from collections.abc import Sequence
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from app.agents._schemas.visual_editor import VisualEditorStyle
 from app.services.editor_limits import PLAYBACK_RATE_MAX, PLAYBACK_RATE_MIN
 
-MAX_VISUAL_BLOCKS = 20
+MAX_VISUAL_BLOCKS = 20  # of her own: an AI version of a clip is not counted (`is_shot_version`)
 MAX_BLOCK_DURATION_S = 10.0
 MIN_MEDIA_DURATION_S = 0.1
 MIN_MONTAGE_SHOTS = 3
 MAX_MONTAGE_SHOTS = 12
 _FRAME_TOLERANCE_S = 1.0 / 24.0
+# ``visual-<ask>``, or ``visual-<ask>~2`` for the second piece of a cut (`shot_versions.py`).
+SHOT_VERSION_ROW = re.compile(r"^visual-([0-9a-fA-F-]{36})(?:~\d+)?$")
 
 
 class Crop(BaseModel):
@@ -259,12 +263,26 @@ def visual_block_rows(blocks: list[VisualBlock]) -> list[dict]:
     return [block.model_dump(by_alias=True, exclude_none=True) for block in blocks]
 
 
+def is_shot_version(row: Any) -> bool:
+    """A clip changed with AI. There is one for each clip at most, so the clips limit them."""
+    row_id = row.get("id") if isinstance(row, dict) else getattr(row, "id", None)
+    return SHOT_VERSION_ROW.match(str(row_id)) is not None
+
+
+def too_many_visuals(rows: Sequence[Any]) -> bool:
+    return sum(not is_shot_version(row) for row in rows) > MAX_VISUAL_BLOCKS
+
+
 def coerce_visual_blocks(raw: list[dict] | None) -> list[VisualBlock]:
     """Best-effort read/render coercion; invalid legacy entries are dropped."""
     if not raw:
         return []
     out: list[VisualBlock] = []
-    for item in raw[:MAX_VISUAL_BLOCKS]:
+    hers = 0
+    for item in raw:
+        hers += not is_shot_version(item)
+        if hers > MAX_VISUAL_BLOCKS and not is_shot_version(item):
+            continue
         try:
             out.extend(_VISUAL_BLOCK_LIST.validate_python([item]))
         except Exception:  # noqa: BLE001 - tolerant read path by design
@@ -274,7 +292,7 @@ def coerce_visual_blocks(raw: list[dict] | None) -> list[VisualBlock]:
 
 def validate_visual_blocks(raw: list[dict] | list[VisualBlock], *, duration_s: float) -> list[dict]:
     """Strict user/agent write validation, including bounds and overlap."""
-    if len(raw) > MAX_VISUAL_BLOCKS:
+    if too_many_visuals(raw):
         raise ValueError(f"Maximum {MAX_VISUAL_BLOCKS} visual blocks allowed")
     blocks = parse_visual_blocks(raw)
     ordered_structured = sorted(

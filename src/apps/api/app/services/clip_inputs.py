@@ -33,6 +33,7 @@ _TAGGED = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:rang
 _TO_BT709 = f"scale=out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p,{_TAGGED}"
 _ENCODED = (
     *("-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p"),
+    *("-maxrate", "9M", "-bufsize", "9M"),  # 15 s stay below `MAX_CLIP_BYTES`
     *("-r", str(FPS), "-colorspace", "bt709", "-color_primaries", "bt709"),
     *("-color_trc", "bt709", "-map_metadata", "-1", "-movflags", "+faststart"),
 )
@@ -72,10 +73,13 @@ def cut_clip(
     canvas: Literal["9:16", "16:9"],
     crop: Framing | None = None,
     needed_s: float | None = None,
+    rate: float = 1.0,
+    until_s: float | None = None,
 ) -> Path:
     """``seconds`` of ``footage`` from ``start_s``, silent, in SDR and in the video's shape. When
     only the first ``needed_s`` are ever shown, the footage may end after them, and its last picture
-    stands still for the rest."""
+    stands still for the rest. ``rate``: how fast the video plays it. ``until_s``: the second of the
+    piece at which the video freezes, so nothing after it is shown."""
     try:
         probed = reference_frames._probe(footage)
     except ReferenceFrameError as exc:
@@ -83,11 +87,16 @@ def cut_clip(
     times = probed["pts"]
     step = (times[-1] - times[0]) / max(len(times) - 1, 1)
     needed_s = seconds if needed_s is None else min(needed_s, seconds)
-    if start_s < 0 or start_s + needed_s > times[-1] - times[0] + step + _MAX_SHORT_S:
+    if until_s is not None:
+        needed_s = min(needed_s, until_s)
+    if start_s < 0 or start_s + needed_s * rate > times[-1] - times[0] + step + _MAX_SHORT_S:
         raise ClipRefused("clip_too_short", "The footage is shorter than the piece")
     size = reference_frames._upright_size(probed["width"], probed["height"], probed["rotation"])
     width, height = _SIZES[canvas]
-    filters = [f"fps={FPS}", f"tpad=stop_mode=clone:stop={seconds * FPS}"]
+    filters = [f"setpts=(PTS-STARTPTS)/{rate:.9f}"] if abs(rate - 1) > 1e-6 else []
+    if until_s is not None:
+        filters.append(f"trim=end={max(until_s, 1 / FPS):.6f}")
+    filters += [f"fps={FPS}", f"tpad=stop_mode=clone:stop={seconds * FPS}"]
     if probed["transfer"] in reference_frames._HDR_TRANSFERS:
         filters.append(reference_frames._HDR_TO_SDR)
     if cropped := reference_frames._crop_filter(crop, *size):

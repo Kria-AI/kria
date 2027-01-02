@@ -104,9 +104,12 @@ class OpenAIGeneratedTransport:
             _provider_error(exc)
         return decode_image(response.model_dump(), request)
 
-    def edit(self, request: ImageRequest, reference: bytes):
+    def edit(self, request: ImageRequest, reference: bytes, *more: bytes):
+        """``more``: further pictures the request names as Image 2 and so on."""
         payload = image_payload(request)
         upload = validate_reference(reference)
+        if more:
+            upload = [upload, *(validate_reference(picture) for picture in more)]
         try:
             response = self._client().images.edit(**payload, image=upload, timeout=90)
         except Exception as exc:

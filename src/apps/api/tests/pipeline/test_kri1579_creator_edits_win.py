@@ -44,7 +44,9 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "kri1585_kyoto"
 HOOK_ID = "9BEF66D9-6920-47B5-8BC2-5AE58C27B7C2"
 # sha256 of the unstamped restyle of text_rows.json and text_rows_after_editor_save.json
 # (canonical JSON, `_restyle_both`), computed on origin/main d6e3c198 before this change.
-FLAG_OFF_RESTYLE_SHA256 = "0b0aa6e1f7221571a922494cdeb0098a4d9770b878eb495026179756280d92c2"
+# Re-pinned for KRI-1994: the top anchors moved from 0.12 to 0.17, so six `y_frac` are 0.05 lower
+# and nothing else differs; before: 0b0aa6e1f722.
+FLAG_OFF_RESTYLE_SHA256 = "78d0c03698e2f84b26316f22be372d9695ebe38675a7f71c599e263afef25a89"
 
 
 def _load(name: str) -> dict:
@@ -113,7 +115,7 @@ def test_flag_off_restyle_is_byte_identical_to_main():
 def test_research_rows_follow_all_text_bottom_left():
     rows = _load("text_rows.json")["text_elements"]
     shipped = _restyle(rows, stamped=False)
-    assert [row["y_frac"] for row in shipped[:2]] == pytest.approx([0.20854, 0.18354], abs=0.03)
+    assert [row["y_frac"] for row in shipped[:2]] == pytest.approx([0.25854, 0.23354], abs=0.03)
 
     with phone_text_policy_scope(_policy(stamped=True)):
         assert {text_role(row) for row in rows} == {"research"}

@@ -1764,6 +1764,15 @@ class EditorCommitRequest(BaseModel):
         return v
 
 
+class EditorSaveRequest(EditorCommitRequest):
+    """An editor Save: the edit, and the newest chat draft the Editor has read (KRI-1932)."""
+
+    # TRI-STATE like `speaker_background`: absent from `model_fields_set` = a build from before
+    # this field; explicit `null` = the Editor has read no chat draft; a number = the newest
+    # `draft_revision` it has read. A newer chat edit refuses the Save (`chat_edit_unread`).
+    chat_draft_revision: int | None = Field(default=None, ge=0, exclude=True)
+
+
 class EditorDeletionRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -7393,9 +7402,8 @@ def _validate_carousel_moment_patch(raw: dict, variant: dict) -> dict:
 _PHONE_EDIT_UNSUPPORTED_REASON = "phone_edit_unsupported"
 # Edits the phone compiler (app/pipeline/phone_guided_plan.py) fails closed on.
 # A device variant never falls back to a cloud render, so advertising one only
-# buys the creator a 422 `unsupported_phone_edit` at Save. Looks are closed
-# entirely for now: golden_hour compiles only on exact-canvas, unrotated
-# sources, which most real phone footage is not.
+# buys the creator a 422 `unsupported_phone_edit` at Save. Looks are closed here
+# and reopened (Golden Hour only) by `_phone_clip_look_capability`.
 _PHONE_UNSUPPORTED_CLIP_OPERATIONS = (
     "add",
     "looks",
@@ -7404,10 +7412,8 @@ _PHONE_UNSUPPORTED_CLIP_OPERATIONS = (
     "playback_rate",
 )
 _PHONE_UNSUPPORTED_LANES = ("sfx", "overlays", "visual_blocks", "motion_scenes")
-# The phone compiler has no camera lane (KRI-114 Phase 4), so a device-rendered
-# variant must not advertise the emphasis-zoom control either — authoring one
-# there can only end in a 422 at commit. Mirrors the copilot family gate in
-# `kria_editor_ops._portable_families`.
+# The emphasis-zoom control is closed with them and reopened by `_phone_camera_pulse_capability`
+# (KRI-1997) where Save compiles it; chat reads the same capability map.
 _PHONE_UNSUPPORTED_TOP_LEVEL = (*_PHONE_UNSUPPORTED_LANES, "camera_effects")
 
 
@@ -8304,6 +8310,16 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
             **(capabilities.get("clips") if isinstance(capabilities.get("clips"), dict) else {}),
             "dim": {"editable": True, "reason": None},
         }
+    if _phone_camera_pulse_capability(job, variant):
+        capabilities["camera_effects"] = True
+        if "camera_effects_reason" in capabilities:
+            capabilities["camera_effects_reason"] = None
+    if _phone_clip_look_capability(job, variant, capabilities):
+        # KRI-1996: Golden Hour on a phone edit's video clips; no other look draws there.
+        capabilities["clips"] = {
+            **(capabilities.get("clips") if isinstance(capabilities.get("clips"), dict) else {}),
+            "looks": {"editable": True, "reason": None},
+        }
     range_leaf = _talking_range_capability(job, variant)
     if range_leaf is not None:
         # Present only when ON: every closed-gate payload keeps its exact shape. `timeline`
@@ -8446,6 +8462,43 @@ def _clip_dim_capability(job: Job, variant: dict, capabilities: dict) -> bool:
 
     return _recompiles_clip_rows(job, variant, capabilities) and clip_dim_supported(
         require_client=True
+    )
+
+
+def _phone_camera_pulse_capability(
+    job: Job, variant: dict, *, require_client: bool | None = True
+) -> bool:
+    """KRI-1997: may a phone edit take a zoom pulse or a held zoom-in? The edits whose Save
+    recompiles the lane-free sections (the drawings shape), for the build asking."""
+    from app.services.phone_rollout import phone_camera_pulses_supported  # noqa: PLC0415
+
+    return (
+        variant.get("render_destination") == "device"
+        and phone_camera_pulses_supported(require_client=require_client)
+        and bool(_drawing_capabilities(job, variant)["delete"]["editable"])
+    )
+
+
+def _compiles_row_looks(variant: dict) -> bool:
+    """Authored and guided / montage Saves compile a row's look; a Voiceover cut's refuses it."""
+    return (
+        variant.get("editor_timeline_mode") == "authored"
+        or variant.get("resolved_archetype") == "guided_story"
+    )
+
+
+def _phone_clip_look_capability(job: Job, variant: dict, capabilities: dict) -> bool:
+    """KRI-1996: may a phone edit's clips take Golden Hour (``editor_capabilities.clips.looks``)?
+
+    The edits whose Save compiles a row's ``look_preset``: authored and guided / montage ones.
+    A Voiceover cut's Save refuses a look, so it stays closed there. Judged on the build asking,
+    like the dim (in a chat worker, the build that sent the message)."""
+    from app.services.phone_rollout import phone_clip_looks_supported  # noqa: PLC0415
+
+    return (
+        _recompiles_clip_rows(job, variant, capabilities)
+        and _compiles_row_looks(variant)
+        and phone_clip_looks_supported(require_client=True)
     )
 
 
@@ -9579,7 +9632,10 @@ def _native_editor_assets(
             }
         )
     from app.agents._schemas.media_overlay import validate_overlay_gcs_path  # noqa: PLC0415
-    from app.services.generated_scenes import require_scene_alpha_client  # noqa: PLC0415
+    from app.services.generated_scenes import (  # noqa: PLC0415
+        require_scene_alpha_client,
+        require_visual_graphics_client,
+    )
     from app.services.phone_sources import SCENE_ALPHA_SUFFIX  # noqa: PLC0415
 
     # The phone compositor draws a picture's alpha itself. `media_overlay_alpha_enabled`
@@ -9681,6 +9737,7 @@ def _native_editor_assets(
                     "source_url": url,
                 }
             )
+    require_visual_graphics_client(rows(variant.get("visual_blocks")))
     for block in rows(variant.get("visual_blocks")):
         if not isinstance(block, dict) or not isinstance(block.get("id"), str):
             continue
@@ -9708,6 +9765,7 @@ def _native_editor_assets(
                     "kind": "visual_block",
                     "media_id": "visual-" + hashlib.sha256(path.encode()).hexdigest(),
                     "source_url": url,
+                    **({"preserve_alpha": True} if path.endswith(SCENE_ALPHA_SUFFIX) else {}),
                 }
             )
     return assets
@@ -12179,7 +12237,10 @@ def require_guided_story_editor_commit(
             payload.caption_cues is not None
             or payload.background_music is not None
             or payload.lyrics is not None
-            or payload.camera_effects is not None
+            or (
+                payload.camera_effects is not None
+                and not _phone_camera_pulse_capability(job, variant, require_client=None)
+            )
             or payload.title is not None
             or "carousel_moment" in payload.model_fields_set
         )
@@ -12274,7 +12335,9 @@ def _stamp_editor_render_attempt(
     return task_id
 
 
-_NO_LANE_FIELDS = frozenset({"base_generation", "effect_groups", "editor_state_version"})
+_NO_LANE_FIELDS = frozenset(
+    {"base_generation", "chat_draft_revision", "effect_groups", "editor_state_version"}
+)
 
 
 def prepare_editor_commit(
@@ -12323,10 +12386,14 @@ def prepare_editor_commit(
                 update={"guided_revision_number": int(revision["revision_number"])}
             )
     if variant is not None:
-        from app.services.generated_scenes import require_scene_alpha_client
+        from app.services.generated_scenes import (
+            require_scene_alpha_client,
+            require_visual_graphics_client,
+        )
         from app.services.split_screen_editor import require_split_screen_commit
 
         require_scene_alpha_client(payload.media_overlays)
+        require_visual_graphics_client(visual_block_rows(payload.visual_blocks or []))
         require_split_screen_commit(variant, payload)
         _require_render_affecting_mutation_allowed(
             job, variant, allow_authored=payload.editor_state_version in (1, 2)
@@ -12335,6 +12402,7 @@ def prepare_editor_commit(
         _require_caption_translation_gate(variant, payload)
         _require_clip_tilt_gates(job, variant, payload)
         _require_clip_dim_gates(job, variant, payload)
+        _require_phone_clip_look_gates(job, variant, payload)
     if variant is not None and variant.get("render_destination") == "device":
         from app.services.phone_editor import prepare_phone_editor_commit  # noqa: PLC0415
         from app.services.phone_editor_sources import editor_sources_for_variant
@@ -12542,6 +12610,34 @@ def _require_clip_dim_gates(job: Job, variant: dict, payload: EditorCommitReques
         or not clip_dim_supported(require_client=False)
     ):
         raise HTTPException(422, detail={"code": "clip_dim_unavailable"})
+
+
+def _require_phone_clip_look_gates(job: Job, variant: dict, payload: EditorCommitRequest) -> None:
+    """422 ``clip_look_unavailable`` for a Golden Hour that is new on a phone edit's clip while the
+    gate is closed (KRI-1996). Keeping or removing a stored one is always allowed, and the
+    compilers still refuse every other look."""
+    from app.services.phone_rollout import phone_clip_looks_supported  # noqa: PLC0415
+
+    slots = payload.timeline_slots
+    if (
+        slots is None
+        or variant.get("render_destination") != "device"
+        or not _compiles_row_looks(variant)
+        or phone_clip_looks_supported(require_client=False)
+    ):
+        return
+    stored = {
+        row["slot_id"]: row.get("look_preset") or "none"
+        for row in editor_deletion_timeline(job, variant)
+        if row.get("slot_id")
+    }
+    if any(
+        not slot.removed
+        and slot.look_preset == "golden_hour"
+        and "golden_hour" not in (stored.get(slot.slot_id), stored.get(slot.parent_segment_id))
+        for slot in slots
+    ):
+        raise HTTPException(422, detail={"code": "clip_look_unavailable"})
 
 
 def _tilt_media_asset(tilt: dict[str, Any] | None) -> str | None:
@@ -14563,7 +14659,12 @@ def _prepare_editor_commit(
     if payload.camera_effects is not None:
         from app.pipeline.camera_effects import normalize_camera_effects  # noqa: PLC0415
 
-        if variant.get("resolved_archetype") != "subtitled":
+        if _phone_camera_pulse_capability(job, variant, require_client=None):
+            # KRI-1997: no clean base video is needed, Save compiles the pulses into the recipe.
+            validated_camera_effects = normalize_camera_effects(
+                payload.camera_effects, duration_s=visual_block_variant_duration(variant)
+            )
+        elif variant.get("resolved_archetype") != "subtitled":
             if not payload.camera_effects and "camera_effect" not in payload._deleted_kinds:
                 log.debug(
                     "editor_commit_ignored_empty_section",
@@ -15146,6 +15247,8 @@ def _prepare_editor_commit(
             "speaker_background": speaker_background_touched,
             "carousel_moment": carousel_moment_touched,
         },
+        # The AI changes of her footage are no section of a Save.
+        **({"cut_effects_changed": True} if cut_effects_changed else {}),
     }
 
 

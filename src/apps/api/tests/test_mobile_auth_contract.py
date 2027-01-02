@@ -351,7 +351,7 @@ def test_mobile_openapi_translates_nullable_bounds_and_constants() -> None:
         ]
         == "commitPlanItemEditor"
     )
-    assert "EditorCommitRequest" in document["components"]["schemas"]
+    assert "EditorSaveRequest" in document["components"]["schemas"]
     assert "EditorCommitResponse" in document["components"]["schemas"]
 
 

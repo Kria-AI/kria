@@ -6271,7 +6271,7 @@
               "additionalProperties": true,
               "type": "object"
             },
-            "maxItems": 16,
+            "maxItems": 48,
             "minItems": 1,
             "title": "Operations",
             "type": "array"

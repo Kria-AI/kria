@@ -4212,7 +4212,22 @@ An unsupported glyph or impossible requested layout produces a typed `needs_choi
 decline, preserving the creator's wording. The selector has at most two bounded
 20-second calls per generation and falls back to drawable eligible faces.
 
-Outlines/shadows default off on stamped phone generations. Role-specific account
+Outlines/shadows default off on stamped phone generations, for text that reads
+without them.
+
+**One colour and one family per video (KRI-1982, KRI-1958).** Every text with no asked,
+authored, designed or boxed colour (lyric words included) gets one fill per style pass:
+white or black, whichever leaves fewest rows under 4.5:1 on the sampled footage behind each
+row, then fewest under 3:1, then white. While any of them still reads under 4.5:1, all of
+them gain the soft shadow (`TITLE_LEGIBILITY_ENABLED`; never over a shadow the creator
+asked, saved or set), marked `source_params.legibility` so the next pass decides again.
+Title, clip label and pinned texts whose font is open share one family: the title's pick,
+else the label's, else the pin's, that draws all of them (a script face only when each is at
+most three words). Captions, lyrics, informative rows and title-look rows keep their own. A
+pass sees the rows it is given: a writer that styles in two calls can still get two colours.
+Moving a row later re-picks nothing.
+
+Role-specific account
 rules live in existing `text_style_<role>` memory items. Current-video instructions
 win independently, including explicit false/zero. The iPhone account page and chat
 Undo use existing revision/idempotency-protected `/me/memory` operations. Account
@@ -4919,6 +4934,24 @@ one writer dropping it (same test); zoom 1.0 changing bytes (`test_a_zoom_of_one
 (`test_clip_tilt_zoom_ai.py`); Reset leaving the zoom (`testZoomIsStoredOnTheRowResetClearsIt...`, `NativeTiltUITests`);
 Python/Swift drift (`tests/fixtures/clip-tilt-row/v1.json`, valid, invalid and compose cases read by both).
 
+## Golden Hour on a phone edit's clips (KRI-1996)
+
+| Capability | Recipe field | Gate | Detail |
+|---|---|---|---|
+| `goldenHourLook` | `look` on a main-track video clip | `PHONE_CLIP_LOOKS_ENABLED` (default on) + `EDIT_WIDE_LOOKS_ENABLED` + `goldenHourLook` in `PHONE_RENDER_VERIFIED_FEATURES` + client protocol >= `PHONE_CLIP_LOOK_PROTOCOL` | `KriaMediaEngine` grades the decoded 8-bit SDR picture, then rotates and frames it, so size, rotation, HEVC and HDR no longer matter |
+
+- **Where:** authored and guided / montage edits, in the clip panel (Original, Golden Hour) and in chat
+  (`patch_slots.look_preset`, `prompts/edit_copilot_ops/clip_look_phone.txt`). A Voiceover cut's Save still refuses a look.
+- **Not on:** photos and tilted clips. The editor and chat both say why.
+- **New videos** keep the exact-canvas rule (`compile_phone_guided_plan(looks_on_any_source=False)`), so a planned look
+  never locks an older build out of its video. An editor Save passes True.
+- **Older builds** refuse a look on any other footage, so the render request answers 426 `clip_look` when
+  `recipe_looks_need_any_source`. An exact-canvas look still plays on them.
+- **Rollback:** `PHONE_CLIP_LOOKS_ENABLED=false` (api + worker) + restart. New looks answer 422 `clip_look_unavailable`;
+  edits that have one keep it.
+- **Checked:** server Save and chat tests, and engine tests on landscape, rotated, letterboxed, odd-sized and 10-bit
+  HEVC HLG sources (`GoldenHourAnySourceTests`). Not yet seen on a real iPhone with the wider footage.
+
 ## Clip dim
 
 | Capability | Recipe field | Gate | Detail |
@@ -5198,3 +5231,22 @@ stacked hook title: one ordinary text row per line (`opening-title`, `opening-ti
   title" edits line 1 only; a sound on a title-anchored beat is not played.
 - Evidence: `tests/tasks/test_title_look_worker.py`, `tests/pipeline/test_phone_title_look*.py`,
   `scripts/ios/qendresa-title-look-e2e.py` (+ `DeviceTitleLookRenderE2ETests`).
+
+## Zoom pulses and the held zoom-in on a phone edit (KRI-1997)
+
+`camera_effects` rows compile onto the recipe's `camera_pulses` on every phone Save that recompiles
+the lane-free sections: guided / montage, Talking, Voiceover and authored edits (`_with_timed_looks`
+in `phone_editor.py`). `normalize_camera_effects` clamps them like the cloud. A held zoom-in carries
+`easing: "ease_in_hold"`, which a build below `PHONE_CAMERA_PULSE_PROTOCOL` cannot decode (426
+`camera_effects`); a plain pulse keeps its old bytes.
+
+Gate: `PHONE_CAMERA_PULSES_ENABLED` (off), `cameraEffects` in `PHONE_RENDER_VERIFIED_FEATURES` and the
+app build. Off closes Camera FX in the editor and the chat ops, and a later Save drops a stored pulse.
+
+**The check before turning it on.** Production's verified list already names `cameraEffects` and
+`motionScenes`, but no recorded run on a real iPhone was found (searched 2027-01-01). Install a Debug
+build, launch with `-device-effects`, tap "Use a clip from Photos" and pick an ordinary iPhone video of
+at least 4 seconds, then preview and export these cases: `look-golden-hour`, `camera-pulse`,
+`camera-zoom-hold`, `motion-card_stack`, `motion-film_strip`. Look for the right way up, no black or
+shifted edges, smooth zooms, and an exported video that looks like the preview. Record the device, iOS
+version and date in `docs/reviews/kri-29/`, then set the secret on api + worker and restart.

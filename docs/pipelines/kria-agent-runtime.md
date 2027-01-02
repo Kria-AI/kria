@@ -81,6 +81,11 @@ this branch accepts them.
 - Editor-commit 409/412 carry `problem {code, recovery, current_base_generation}` beside the
   unchanged `detail`; `reload` only for `baseline_conflict`, `GUIDED_REVISION_STALE`,
   `deletion_target_stale`.
+- **A Save names the newest chat draft the Editor has read** (`chat_draft_revision`, KRI-1932): a
+  number, or `null` for none. While the current head holds a newer chat edit the Save gets 409
+  `chat_edit_unread` (`recovery: none`) and nothing is stored; the phone reads the draft, puts it
+  under the creator's edits and saves once more. A request without the field (an older build, a
+  runtime-v1 thread) is taken as before. `docs/reviews/kri-1932-save-takes-chat-edit.md`.
 - Heads already left behind: `python -m app.cli.repair_editor_heads` is a dry run by default;
   `--apply` needs `--variant` and `--operation {retire,keep-ai-lanes}`, refuses a current head,
   and needs the owner's approval before a production run.
@@ -1172,6 +1177,10 @@ and resolver answers to that exact message (`29-ekim/live_new_thread_t1.json`) t
 parsers, clip-intent planning, the planner's order fields, `assess_readiness` and the choice gate,
 plus a variant of the planner answer without `order_by`. On main it reproduces prod's dispositions
 exactly (r1 unverified, r2 needs_choice, r3 evidence_missing).
+
+**A trip told in order is not a clip order (KRI-1872).** The clip-intent model marks each `order`
+with `order_says`: `edit` (where clips go) or `trip` ("I first landed in Salzburg, then Linz").
+The parser drops a `trip` one (`trip_story_dropped`); a missing mark or a filming order keeps it.
 
 ### Filming order with a first / last group (Leverkusen M1 run 2)
 

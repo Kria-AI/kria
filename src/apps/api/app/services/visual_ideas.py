@@ -55,6 +55,7 @@ from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, CreationThreadEvent
 from app.services import scene_clips, transitions, visual_asks, visual_previews, visual_stills
 from app.services.bounded_media_review import MediaReviewRequest, invoke_bounded_media_review
+from app.services.client_protocol import SPOKEN_CLIP_EDITS_FEATURE, current_client_features
 from app.services.intro_ideas import _about
 from app.services.scene_placement import Editable
 from app.services.transition_ideas import _SAME_LOOK_S, FEATURE, MAX_CALL_USD, _shortened
@@ -99,7 +100,7 @@ class _Video:
     def open_to(self, slot_id: str | None) -> list[_Shot]:
         """The shots to have ideas for: the one she picked, or all without a made clip."""
         if slot_id is not None:
-            return [shot for shot in self.shots if shot.seat.slot_id == slot_id]
+            return [shot for shot in self.shots if slot_id in shot.seat.names]
         return [shot for shot in self.shots if not shot.covered]
 
     def shot_of(self, idea: dict[str, Any]) -> _Shot | None:
@@ -126,26 +127,22 @@ class _Video:
 
 
 def _video(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> _Video:
-    from app.services.kria_editor_ops import _variant_slots  # noqa: PLC0415
-
     edit = visual_asks._open(db, owner_id, item_id, lock=False)
+    if edit.host != "montage" and SPOKEN_CLIP_EDITS_FEATURE not in current_client_features():
+        raise AskRefused("ask_not_found")  # this app could not show the clip (row T11)
     base = visual_asks._opened(db, edit)
     plan = edit.job.assembly_plan or {}
     made = scene_clips.scene_sources(base.projected)  # scenes and clips Kria made
-    order = [slot.slot_id for slot in scene_clips.timeline(edit.job, base.projected)]
     shots, places = [], {}
-    for row in _variant_slots(base.projected, edit.job):
-        slot_id, can, place, covered = str(row.get("slot_id")), [], None, False
-        if slot_id not in order:
-            continue
-        number = order.index(slot_id) + 1
-        places[slot_id] = (number, str(row.get("media_id")))
-        if str(row.get("media_id")) in made:
+    for number, (slot_id, media_id) in enumerate(visual_asks.shown_clips(edit, base.projected), 1):
+        can, place, covered = [], None, False
+        places[slot_id] = (number, media_id)
+        if media_id in made:
             continue
         for kind in ("change_clip", "new_clip"):
             try:
-                found = visual_asks.seat(edit, base.projected, slot_id, kind)
-                covered = bool(visual_asks._in_the_way(edit, base, found)) or covered
+                found = visual_asks.find(edit, base.projected, slot_id, kind)
+                covered = visual_asks.is_covered(edit, base, found) or covered
             except AskRefused:
                 continue
             place = found
@@ -353,6 +350,7 @@ def _view(video: _Video, idea: dict[str, Any]) -> dict[str, Any]:
     place = shot.seat
     return {
         **{key: idea[key] for key in ("id", "kind", "title", "line", "why", "slot_id")},
+        "slot_ids": list(place.names),
         **{"start_s": place.start_s, "covers_s": visual_asks.covers(place)},
         **{"asked": idea["id"] in video.asked, "shot": shot.number},
         "still_url": visual_stills.url(idea.get("still")),

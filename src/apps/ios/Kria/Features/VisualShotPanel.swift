@@ -52,7 +52,7 @@ struct VisualShotPanel: View {
         }
         // The editor shows the chosen idea over its own picture.
         .onChange(of: showsVersions ? nil : idea, initial: true) { _, now in suggestions.compared = now }
-        .onDisappear { if suggestions.compared?.slotID == slotID { suggestions.compared = nil } }
+        .onDisappear { if suggestions.compared?.isAbout(slotID) == true { suggestions.compared = nil } }
         .onChange(of: makesNew) { _, now in
             if now, ideas.isEmpty { Task { await look() } }
         }
@@ -146,10 +146,10 @@ struct VisualShotPanel: View {
     // MARK: Versions
 
     @ViewBuilder private var made: some View {
-        let placed = versions.last { $0.state == .placed }
+        let placed = shown
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 12) {
-                Button { if let placed { show(placed.id) { asks.remove(placed.id) } } } label: {
+                Button { if let placed { show(placed) { useOriginal(placed) } } } label: {
                     VisualTile(title: String(localized: "Original"), link: versions.first?.stillURL, width: 88, height: 112, radius: 12, isSelected: placed == nil)
                 }
                 .buttonStyle(KriaControlPressStyle())
@@ -158,10 +158,10 @@ struct VisualShotPanel: View {
                 ForEach(versions) { version in
                     Button { tap(version) } label: {
                         VisualTile(title: version.request, link: version.posterURL ?? version.previewURL ?? version.stillURL, width: 88, height: 112, radius: 12,
-                                   isSelected: version.id == placed?.id, isBusy: version.isOnItsWay || asks.step(version.id) != nil)
+                                   isSelected: version.id == placed, isBusy: version.isOnItsWay || asks.step(version.id) != nil)
                     }
                     .buttonStyle(KriaControlPressStyle())
-                    .accessibilityAddTraits(version.id == placed?.id ? .isSelected : [])
+                    .accessibilityAddTraits(version.id == placed ? .isSelected : [])
                     .accessibilityIdentifier("visual-version")
                 }
                 Button { makesNew = true } label: {
@@ -181,11 +181,25 @@ struct VisualShotPanel: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// The version in the editor's own video, which is ahead of the server until the next Save.
+    private var shown: String? {
+        guard session.changesFootage || session.canEdit(.visualBlocks) else { return versions.last { $0.state == .placed }?.id }
+        return session.shotVersionAskID(slotID: slotID)
+    }
+
+    /// At once, without the server. It hears of it with the next Save.
+    private func useOriginal(_ id: String) {
+        if !session.useOriginalShot(slotID: slotID) { asks.remove(id) }
+    }
+
     private func tap(_ version: VisualAsk) {
-        guard version.state != .placed, !version.isOnItsWay else { return current = version.id }
+        guard version.id != shown, !version.isOnItsWay else { return current = version.id }
         // One that came out badly says why first; the button under it uses it.
         if version.cameOutBadly, current != version.id { return current = version.id }
-        show(version.id) { asks.place(version.id) }
+        show(version.id) {
+            if session.useShotVersionAgain(slotID: slotID, ask: version.id) { return }
+            asks.place(version.id)
+        }
     }
 
     private func show(_ id: String, _ work: () -> Void) {

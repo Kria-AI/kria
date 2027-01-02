@@ -270,7 +270,8 @@ selector's `native_legs` output starts only the legs whose journeys were
 selected (`LEG_JOURNEYS` in `scripts/ci/select-tests.py`; `test_ci_throughput.py`
 keeps that map and the workflow's step conditions in agreement). One serial
 Mac took 40-55 min per PR (2026-10-23); each leg targets about 20 min.
-On PRs the selector starts only the `unit` leg, alongside a Linux
+On PRs the selector starts only the `unit` leg (and the seeded `recap` leg for
+recap changes, below), alongside a Linux
 mobile-contract job: three Macs per iOS PR saturated the account's five
 concurrent macOS runners (2026-10-27..30: median Mac wait 10-19 min, median PR
 67-87 min). The fixture-driven journeys still replay offline on Linux for every
@@ -281,7 +282,7 @@ the build and the unit tests. A longer selection, such as an editor PR's group (
 recorded min; 87 min serially on #2225 after build and unit tests), gets one
 `ui-<i>` leg per duration-balanced shard (`PR_SHARD_TARGET_SECONDS`, 45 min), up to three
 (`ui_tests.PR_MAX_SHARDS`; the larger creation group, ~158 recorded min, also
-stops at three, since nightly/manual alone may use `MAX_SHARDS` = 5), and the unit leg only
+stops at three, since nightly/manual alone may use `MAX_SHARDS` = 7), and the unit leg only
 builds and runs unit tests. Each UI leg verifies exactly its part of the
 partition, and the `journey` aggregate recomputes the shard count and leg list
 so a missing or extra leg fails. Past three targets each leg simply carries more.
@@ -615,6 +616,26 @@ and does not yet.
   checks that never ran on pull requests (25 reliability-gate fix-commit tests
   and the copy-catalog codemod test) and one needed an uninstalled package.
 
+### The seeded Year Recap leg (KRI-1991)
+
+`YearRecapUITests` skip on any simulator not named `Kria Recap QA`, and a
+skipped UI test fails its leg. So the class is `journey_only` (journey
+`kri-1991-year-recap-seeded`) and runs only on the `recap` leg of
+`iPhone validation`. That leg creates a new `Kria Recap QA` simulator with the
+build simulator's device type and runtime, installs the app, and fills it with
+`scripts/ios/seed-year-recap.py`, which writes a seed receipt. Then it runs the
+class there. `journey-gate.py verify-tests --seed-receipt` requires the
+receipt, the results' single device to be that simulator, and every test to
+have passed. A skip, a missing seed or another device stays red.
+
+Unlike `creation` and `screens`, `recap` is in `PR_NATIVE_LEGS`. A PR starts it
+when it selects the journey: it changes the recap sources, the test class or
+the seed script, or selects every journey (a CI policy change). Shared chat
+and editor files do not start it. The nightly and manual CI start it with every
+other leg. For a one-Mac proof on a branch, use
+`gh workflow run ios.yml --ref <branch> -f year_recap_lane=true`. It runs the
+same commands (`test_workflow_policy.py` keeps them identical) and gates nothing.
+
 ## When a PR gets a Mac (KRI-1534)
 
 A pull request starts a Mac only when it changes an iPhone input
@@ -899,6 +920,20 @@ job (`scripts/ci/nightly-alert.py`, built-in `GITHUB_TOKEN`, no secret):
   `Test Case ... failed` lines with no later pass (a test that passed on retry
   is flaky, not failing) and pytest `FAILED`/`ERROR` lines. A log it cannot read
   is named as such; the jobs are still listed.
+- For a red or cancelled native shard of `ios.yml` it also names, as "did not
+  finish", every test that shard owns (its share of the full UI suite and, for
+  shard 1, the slow render proofs) with no pass or fail in its log: a shard cut
+  off by the 2-hour limit, or one that never got a Mac, names all it left. The
+  issue shows the first ones and the `nightly-alert` job summary lists them all.
+  If the list cannot be computed, the issue says so instead of naming none.
+
+A red unit step no longer hides the nightly's UI tests. On `schedule` and
+`workflow_dispatch`, `verify.sh prepare-ui` keeps the build for the UI step
+when only unit tests failed (`KRIA_IOS_UI_AFTER_UNIT_FAILURE=1`); the build step
+stays red, the UI step runs anyway and the job ends red. A build that did not
+compile hands over nothing. PRs and main pushes are unchanged. Shard 1 carries
+the build and every unit test (about 44 min measured on 12-17 to 12-31,
+`ui_tests.UNIT_OVERHEAD_SECONDS`), so the partition gives it that much less UI.
 - The next green scheduled run of the same workflow closes the issue with a
   comment naming that run. Only the newest scheduled run speaks: re-running an
   older night's jobs (which keeps the `schedule` event) changes nothing.
@@ -921,6 +956,10 @@ anything:
 ```sh
 GITHUB_REPOSITORY=Kria-AI/kria python3 scripts/ci/nightly-alert.py --dry-run --run-id <run id>
 ```
+
+The "did not finish" lists come from this checkout's shard plan. The scheduled
+job runs on the run's own commit, so they match there; for a dry run of an older
+run, check out that run's commit first.
 
 The guard is `scripts/ci/test_nightly_alert.py`: it lists the ways the alert can
 fail and holds the job's `needs` (every other job, so it runs last), its

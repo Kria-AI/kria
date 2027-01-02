@@ -103,6 +103,7 @@ struct ChatWorkspaceView: View {
         }
         .fullScreenCover(isPresented: $showsRecaps, onDismiss: {
             defer { pendingRecapEditor = nil }
+            RecapDiagnostics.record("recap cover dismissed, editor pending=\(pendingRecapEditor != nil)")
             if let id = pendingRecapEditor, model.recapTarget?.target.context.draft == id {
                 model.recapEditorRequest = id
             }
@@ -672,6 +673,7 @@ private struct CreationWorkspaceView: View {
         reviewingRecap = nil
         isChoosingFormat = false
         if present { showsResult = true }
+        RecapDiagnostics.record("chat opens recap editor sources=\(sources.count) present=\(present)")
     }
 
     private func loadRecap(_ id: UUID, present: Bool) {
@@ -857,6 +859,7 @@ private struct CreationWorkspaceView: View {
     @StateObject private var sceneSets = SceneSetCoordinator()
     @StateObject private var cutaways = CutawayCoordinator()
     @StateObject private var visualAsks = VisualAskCoordinator()
+    @StateObject private var visualLooks = VisualLookCoordinator()
     @StateObject private var visualIdeas = VisualIdeasCoordinator()
     @State private var visualIdeasVideo: String?
     /// The creator's own re-record steps; the rest of the flow is read from uploads and the thread (`rerecordPhase`).
@@ -1047,9 +1050,9 @@ private struct CreationWorkspaceView: View {
     /// A new video moves clips too, so the list is read again after one.
     private var clipsToRead: [String?] { [cutawayItemID, newestVideoEventID] }
     private var asksToRead: [String?] { [fullThread?.activePlanItemID, newestVideoEventID] }
-    /// The Montage Kria may suggest changes for; nil for every other account, format and build.
+    /// The video Kria may suggest changes for; nil for every other account, format and build.
     private var visualIdeasItemID: String? {
-        recapContext == nil && capabilities?.visualIdeasEnabled == true && selectedFormat == .montage && newestVideoEventID != nil ? fullThread?.activePlanItemID : nil
+        recapContext == nil && capabilities?.visualIdeasEnabled == true && (selectedFormat?.takesChangesWithAI ?? false) && newestVideoEventID != nil ? fullThread?.activePlanItemID : nil
     }
     private var ideasToRead: [String?] { [visualIdeasItemID, newestVideoEventID, showsVisualIdeas ? "shown" : nil] }
     /// Kria speaks up right after a video. Once the creator writes something else, the ideas wait in Visuals.
@@ -1231,7 +1234,7 @@ private struct CreationWorkspaceView: View {
         if selectedFormat == nil, timelineMessages.isEmpty, pendingMessages.isEmpty {
             return String(localized: "Describe your video")
         }
-        if showsVisualIdeas { return visualAsks.hasAsks ? String(localized: "Or say what to change") : String(localized: "Create anything") }
+        if showsVisualIdeas { return visualAsks.hasAsks || visualLooks.hasLooks ? String(localized: "Or say what to change") : String(localized: "Create anything") }
         if visualIdeasItemID != nil, currentProject.status == .ready { return String(localized: "Ask for any change") }
         return String(localized: "Add instructions (optional)")
     }
@@ -2163,9 +2166,11 @@ private struct CreationWorkspaceView: View {
             }).chatRowPlace(entry.id).id(entry.id)
         case .visualAsk(let offer):
             VisualAskRow(offer: offer, asks: visualAsks, change: { ask in
-                editorSession.shotToChange = ask.slotID
+                editorSession.shotToChange = editorSession.editorSlotID(among: ask.slotIDs ?? []) ?? ask.slotID
                 openEditor()
             }).chatRowPlace(entry.id).id(entry.id)
+        case .visualLook(let offer):
+            VisualLookRow(offer: offer, looks: visualLooks, previews: visualAsks.previews).chatRowPlace(entry.id).id(entry.id)
         case .message, .media:
             EmptyView() // Drawn directly by the transcript.
         }
@@ -3015,6 +3020,7 @@ private struct CreationWorkspaceView: View {
                 genericChatWorkspace
                     .task(id: clipsToRead) { await loadCutaways() }
                     .task(id: asksToRead) { await watchVisualAsks() }
+                    .task(id: asksToRead) { await watchVisualLooks() }
                     .task(id: ideasToRead) { await loadVisualIdeas() }
             }
         }
@@ -4041,6 +4047,19 @@ private struct CreationWorkspaceView: View {
                              draftChanged: { [weak editorSession] in await editorSession?.synchronizePromptRevision() })
         await visualAsks.load()
         await visualAsks.watch()
+    }
+
+    private func watchVisualLooks() async {
+        guard let itemID = fullThread?.activePlanItemID else { return }
+        // `self` would keep the whole chat, as above.
+        visualLooks.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                              settle: { [weak editorSession] in await editorSession?.settleForVisuals() ?? true },
+                              draftChanged: { [weak editorSession, weak visualAsks] in
+                                  await editorSession?.synchronizePromptRevision()
+                                  // Each shot's versions in the editor.
+                                  await visualAsks?.load()
+                              })
+        await visualLooks.watch()
     }
 
     private func loadVisualIdeas() async {
@@ -5910,6 +5929,8 @@ enum CreationFormat: String, CaseIterable, Identifiable {
 }
 
 extension CreationFormat {
+    /// Kria can change the picture of a shot in it.
+    var takesChangesWithAI: Bool { [.montage, .talkingToCamera, .narrated].contains(self) }
     var usesVisualPool: Bool { self == .slides }
     /// Lip-sync is a montage on the server (`edit_format: "montage"`); chat still decides
     /// lip-sync vs background. Anywhere montage logic applies, lip-sync shares it.

@@ -1090,6 +1090,12 @@ final class CreationChatFixture: @unchecked Sendable {
             threads[parts[1]]?["visual_ask_fixture"] = ask
             return response(reply.1, status: reply.0)
         }
+        if parts.count >= 4, parts[0] == "plan-items", parts[2] == "visual-looks", var look = threads[parts[1]]?["visual_look_fixture"] as? [String: Any] {
+            let reply = VisualLookUITestFixture.respond(method: request.httpMethod ?? "GET", path: Array(parts.dropFirst(3)), body: body,
+                                                        features: request.value(forHTTPHeaderField: KriaClientProtocolContract.featuresHeader), look: &look)
+            threads[parts[1]]?["visual_look_fixture"] = look
+            return response(reply.1, status: reply.0)
+        }
         if parts.count >= 3, parts[0] == "plan-items", parts[2] == "cutaways", var clip = threads[parts[1]]?["cutaway_fixture"] as? [String: Any] {
             let reply = CutawayUITestFixture.respond(method: request.httpMethod ?? "GET", path: Array(parts.dropFirst(3)), body: body,
                                                      features: request.value(forHTTPHeaderField: KriaClientProtocolContract.featuresHeader), clip: &clip)
@@ -2486,6 +2492,7 @@ final class CreationChatFixture: @unchecked Sendable {
             append("assistant_review", text: "Your cut is ready to review.", payload: ["turn_id": id, "render_generation_id": "gen-1"])
         }
         if let offer = VisualAskUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(VisualOffer.eventType, payload: offer) }
+        if let offer = VisualLookUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(VisualLookOffer.eventType, payload: offer) }
         thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
         if reviewEnabled, parts.count == 3, parts[2] == "plan" {
             // First render still deciding = planning; once the staged feed has finished, the plan is ready to review.
@@ -3761,6 +3768,7 @@ enum ChatCaptionMoveFixture {
 /// `KRIA_CHAT_PLACED_SCENE`: a seeded chat whose made scene the server has already placed at 1.0-1.8 s, in its draft only,
 /// as `scene_placement.place` leaves it. The scene's chat card says "Added" and offers Open.
 /// The value is a file's path: while that file exists, no read of the draft finds a connection.
+/// The connection comes back (the file goes) when a Save is refused because the phone had not read the draft (KRI-1932).
 /// Seeded chats only (`KRIA_CHAT_SEED_THREADS` + `KRIA_EDITOR_FIXTURE=1`), with `KRIA_CHAT_SCENE_SETS=1`.
 enum PlacedSceneFixture {
     static let cardID = "placed-scene-card"
@@ -3771,6 +3779,7 @@ enum PlacedSceneFixture {
     private static let lock = NSLock()
     /// The cards of the last Save, which is the video from then on; nil until there is one.
     nonisolated(unsafe) private static var savedCards: [[String: Any]]?
+    nonisolated(unsafe) private static var savedTexts: [[String: Any]]?
 
     /// The scene's row at the end of the chat, as `scene_set.event_payload` writes it once the scene is placed.
     static func event(sequence: Int, createdAt: String) -> [String: Any]? {
@@ -3812,6 +3821,7 @@ enum PlacedSceneFixture {
                                              "source_duration_s": 4.6, "removed": false] as [String: Any]]],
             ]
             if let savedCards { variant["media_overlays"] = savedCards }
+            if let savedTexts { variant["text_elements"] = savedTexts }
             return json(["variants": [variant]])
         case ("GET", 5, "generative-jobs", "timeline") where savedCards != nil:
             guard let served = PerfFixture.respond(request),
@@ -3838,8 +3848,15 @@ enum PlacedSceneFixture {
             return json(["state": "ready", "asset_id": assetID])
         case ("POST", 5, "plan-items", "editor-commit"):
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            // The server's rule: a Save that has not read the draft would leave the scene out.
+            if savedCards == nil, let read = body?["chat_draft_revision"], (read as? Int ?? 0) < 2 {
+                if let outage { try? FileManager.default.removeItem(atPath: outage) }
+                return json(["detail": ["code": "chat_edit_unread"],
+                             "problem": ["code": "chat_edit_unread", "recovery": "none", "current_base_generation": "gen-1"]], status: 409)
+            }
             savedCards = body?["media_overlays"] as? [[String: Any]] ?? []
-            return json(["ok": true, "generation": "gen-2", "sections": ["media_overlays": true], "revision_number": 3,
+            savedTexts = body?["text_elements"] as? [[String: Any]]
+            return json(["ok": true, "generation": "gen-2", "sections": ["media_overlays": true, "text_elements": savedTexts != nil], "revision_number": 3,
                          "revision_hash": "placed-scene", "expected_duration_s": 4.0])
         default:
             return nil

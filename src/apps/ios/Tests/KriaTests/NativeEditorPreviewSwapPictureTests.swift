@@ -1469,6 +1469,37 @@ import KriaMediaEngine
         }
     }
 
+    /// What `expectTheEnd` says to endings that are wrong, and to those of a slow Mac that are not. The ones with "seen" are from its logs.
+    func testTheEndCheckTellsTheCardFromTheWhitePictureBeforePlay() {
+        typealias Seen = [(picture: Picture, second: Double)]
+        let short = [0, 0.1], long = [0, 1.0], again = [Picture.yellow, .light]
+        let endings: [(String, Seen, gapMS: Int, before: [Picture], clips: [Double], faults: [Ending.Fault])] = [
+            ("white before the card's second, the video skipped", [(.yellow, 0), (.light, 0.05)], 400, again, short, [.stillFromBeforePlay]),
+            ("the same, longer clips", [(.yellow, 0), (.light, 1.2)], 900, again, long, [.stillFromBeforePlay]),
+            ("the same on a fast Mac", [(.yellow, 0), (.light, 0.05)], 10, again, short, [.notTheCard, .videoNotSeen, .stillFromBeforePlay]),
+            ("only the card on a fast Mac", [(.yellow, 0), (.light, 0.25)], 10, again, short, [.videoNotSeen]),
+            ("the still stays", [(.yellow, 0)], 400, again, short, [.stillFromBeforePlay]),
+            ("the still stays, first Play", [(.red, 0)], 400, [.red], long, [.stillFromBeforePlay]),
+            ("the card early", [(.red, 0), (.light, 0.05)], 400, [.red], short, [.earlyCard]),
+            ("no card on a fast Mac", [(.red, 0), (.blue, 0.1), (.green, 0.5)], 10, [.red], long, [.notTheCard]),
+            ("black", [(.yellow, 0), (.black, 0.1), (.light, 0.3)], 400, again, short, [.outOfOrder]),
+            ("a frame of the video after the card", [(.red, 0), (.light, 2.1), (.green, 2.2)], 400, [.red], long, [.outOfOrder]),
+            ("seen: from the still straight to the card", [(.yellow, 0), (.light, 0.53)], 385, again, short, []),
+            ("seen: the same, later", [(.yellow, 0), (.light, 1.03)], 950, again, short, []),
+            ("seen: the white from before Play, then the video", [(.yellow, 0), (.light, 0.15), (.blue, 0.44), (.light, 0.53)], 60, again, short, []),
+            ("seen: a fast Mac", [(.yellow, 0.01), (.blue, 0.07), (.light, 0.21)], 34, again, short, []),
+            ("seen: too slow for the card", [(.red, 0), (.blue, 0.31)], 400, [.red], short, []),
+            ("seen: no frame in time", [(.red, 0)], 12_300, [.red], long, []),
+        ]
+        for (name, seen, gap, before, clips, faults) in endings {
+            let end = Ending(seen: seen, longestGap: .milliseconds(gap), before: before, clips: clips, total: clips[1] * 2)
+            XCTAssertEqual(end.faults, faults, name)
+        }
+        let unseen = Ending(seen: [(.yellow, 0), (.light, 0.05)], longestGap: .milliseconds(1_200), before: again, clips: short, total: 0.2)
+        XCTAssertEqual(unseen.faults, [], "no look for over a second")
+        XCTAssertFalse(unseen.endsOnTheCard, "and still not taken for the card")
+    }
+
     // MARK: 25
 
     /// The old video is the picture until the new one has its own, and it stands at its end.
@@ -1865,25 +1896,9 @@ import KriaMediaEngine
             return looksAtTheEnd > (picture == .light ? 100 : 400)
         }
         let trace = zip(seen, times).map { "\($0.picture) at \(String(format: "%.2f", $0.second)) (\($1))" }.joined(separator: ", ")
-        var order = before.map { ($0, Double.infinity) }
-        for clip in session.timelineClips { order += [(.blue, clip.start), (.green, clip.start + 0.4)] }
-        order.append((.light, total))
-        var behind = 0.0, last = Double.infinity
-        for (picture, second) in seen {
-            guard let next = order.firstIndex(where: { $0.0 == picture }) else {
-                XCTFail("\(picture) does not belong there: \(trace)", line: line)
-                break
-            }
-            behind = max(behind, second - order[next].1)
-            if order[next].1 == total { XCTAssertGreaterThan(second, total - 0.1, "the card is not early: \(trace)", line: line) }
-            last = order[next].1
-            order.removeFirst(next + 1)
-        }
-        let keptUp = longestGap < .milliseconds(50) && behind < 0.3
-        print("THE END: \(keptUp ? "kept up" : "behind"), longest gap \(longestGap), screen \(behind) s behind: \(trace)")
-        if keptUp { XCTAssertEqual(seen.last?.picture, .light, "the last frame stays: \(trace)", line: line) }
-        // With a second and more between two looks the whole video can pass before the screen has any frame of it.
-        if longestGap < .seconds(1) { XCTAssertTrue(last.isFinite, "what was there before Play is gone: \(trace)", line: line) }
+        let end = Ending(seen: seen, longestGap: longestGap, before: before, clips: session.timelineClips.map(\.start), total: total)
+        print("THE END: \(end.keptUp ? "kept up" : "behind"), longest gap \(longestGap), screen \(end.behind) s behind, \(end.endsOnTheCard ? "the card" : "not the card") at the end: \(trace)")
+        XCTAssertEqual(end.faults, [], trace, line: line)
         XCTAssertFalse(session.isPlaying, trace, line: line)
         XCTAssertEqual(session.currentTime, session.playbackDuration, "the playhead", line: line)
         XCTAssertEqual(session.playbackDuration, total + 1.6, accuracy: 0.05, "the clips and the card", line: line)
@@ -2133,6 +2148,45 @@ import KriaMediaEngine
 }
 
 /// What most of the canvas shows.
+/// What was on the canvas from a tap on Play to the end, and what is wrong with it.
+private struct Ending {
+    enum Fault { case outOfOrder, earlyCard, notTheCard, videoNotSeen, stillFromBeforePlay }
+    private(set) var faults: [Fault] = []
+    /// How late a picture came, in the player's seconds, and whether the Mac was fast enough to be held to every rule.
+    private(set) var behind = 0.0, keptUp = false
+    private(set) var endsOnTheCard = false
+
+    /// `seen`: each picture with the player's second it was first seen at. `clips`: where each begins, blue for 0.4 s, then green.
+    /// `total`: where the card begins.
+    init(seen: [(picture: Picture, second: Double)], longestGap: Duration, before: [Picture], clips: [Double], total: Double) {
+        var order = before.map { ($0, Double.infinity) }
+        for start in clips { order += [(.blue, start), (.green, start + 0.4)] }
+        order.append((.light, total))
+        var last = Double.infinity
+        for (index, (picture, second)) in seen.enumerated() {
+            guard let next = order.firstIndex(where: { $0.0 == picture }) else {
+                faults = [.outOfOrder]
+                return
+            }
+            last = order[next].1
+            // Where Play was tapped on a white picture, one that is first seen from the card's second on and stays is the card.
+            // One seen before that is not: it may be the white from before Play, whatever comes later.
+            if picture == .light, index == seen.count - 1, second > total - 0.1 { last = total }
+            if last == total, second <= total - 0.1 { faults.append(.earlyCard) }
+            behind = max(behind, second - last)
+            order.removeFirst(next + 1)
+        }
+        endsOnTheCard = last == total
+        keptUp = longestGap < .milliseconds(50) && behind < 0.3
+        if keptUp, !endsOnTheCard { faults.append(.notTheCard) }
+        // After a white picture from before Play, the card alone does not show that anything played.
+        if keptUp, before.contains(.light), !seen.contains(where: { $0.picture == .blue }) { faults.append(.videoNotSeen) }
+        // With a second and more between two looks the whole video can pass before the screen has any frame of it. That is no
+        // fault, and no card either: only the still of the end shows then that nothing old stays.
+        if longestGap < .seconds(1), last == .infinity { faults.append(.stillFromBeforePlay) }
+    }
+}
+
 private enum Picture: String, CustomStringConvertible {
     case black, blue, green, red, yellow
     /// The loading surface, and the Kria card at the end of a video.

@@ -24,8 +24,12 @@ import structlog
 from pydantic import ValidationError
 
 from app.agents._schemas.text_element import TextElement
+from app.kria.spoken_text_ask import SPOKEN_TEXT_CUE_KEYS
+from app.kria.text_shape_ask import CURVED, text_shape
 from app.pipeline.canvas import PORTRAIT, Canvas
 from app.schemas.edit_proposal import MAX_CREATOR_PINNED_TEXTS, PinnedText
+from app.schemas.text_style_intent import normalize_label_position
+from app.text_fold import fold_text
 
 log = structlog.get_logger()
 
@@ -91,6 +95,244 @@ def pins_from_strategy(strategy: Mapping[str, Any] | None) -> list[PinnedText]:
             for pin in pins
         ]
     return [pin for pin in pins if pin.fits_a_corner][:MAX_CREATOR_PINNED_TEXTS]
+
+
+# KRI-1967: where a brief's typed ``position`` puts a corner block. The middle is not a corner:
+# middle pins are not stacked on a shared edge, so a middle line stays on the ordinary path.
+_BLOCK_CORNERS = {
+    "top_left": "top_left",
+    "top": "top_center",
+    "top_right": "top_right",
+    "bottom_left": "bottom_left",
+    "bottom": "bottom_center",
+    "bottom_right": "bottom_right",
+}
+
+
+def corner_text_key(value: object) -> str:
+    """One line's words as compared across the brief, the pins and the clip intents."""
+    return fold_text(" ".join(unicodedata.normalize("NFC", str(value or "")).split()))
+
+
+def corner_blocks_from_requirements(
+    requirements: Iterable[Any],
+) -> tuple[tuple[PinnedText, ...], ...]:
+    """Corner text the brief's typed facts describe, one tuple per block, upper line first.
+
+    KRI-1967: "top left, write X from 5s to 9s, and under it Y" is a ``text/global`` literal
+    per line with a corner, seconds and a shared ``stack_id`` / ``below_text``. A block is the
+    lines joined by those two facts; a line missing the corner or the seconds takes its
+    block's. A single line needs both itself. A block of several lines with a corner and no
+    seconds covers the whole video. One line that cannot be pinned (the middle, too long, a
+    broken window, timing that names no window) leaves its whole block to the ordinary path:
+    a block is never split.
+    Typed facts only (KRI-667). Endings, curved text and non-``global`` scopes never qualify.
+    """
+
+    lines = [
+        req
+        for req in requirements
+        if req.kind == "text"
+        and req.scope == "global"
+        and corner_text_key(req.literal)
+        and not (req.facts or {}).get("closing")
+        and not (req.facts or {}).get("placeholder")
+        and text_shape(req) != CURVED
+    ]
+    root = list(range(len(lines)))
+
+    def find(i: int) -> int:
+        while root[i] != i:
+            i = root[i]
+        return i
+
+    words = [corner_text_key(req.literal) for req in lines]
+    stacks = [str((req.facts or {}).get("stack_id") or "").strip() for req in lines]
+    by_stack: dict[str, int] = {}
+    parent: dict[int, int] = {}
+    for i, req in enumerate(lines):
+        if stacks[i]:
+            root[find(i)] = find(by_stack.setdefault(stacks[i], i))
+        below = corner_text_key((req.facts or {}).get("below_text"))
+        above = [j for j in range(len(lines)) if j != i and words[j] == below]
+        if above:
+            # The same words may be asked in two blocks: its own stack first, then the
+            # nearest earlier line.
+            parent[i] = min(
+                above,
+                key=lambda j: (not (stacks[i] and stacks[j] == stacks[i]), j > i, abs(i - j)),
+            )
+            root[find(i)] = find(parent[i])
+    groups: dict[int, list[int]] = {}
+    for i in range(len(lines)):
+        groups.setdefault(find(i), []).append(i)
+
+    def depth(i: int) -> int:
+        seen = {i}
+        while i in parent and parent[i] not in seen:
+            i = parent[i]
+            seen.add(i)
+        return len(seen) - 1
+
+    def rank(i: int) -> tuple[int, int]:
+        level = (lines[i].facts or {}).get("heading_level")
+        return max(depth(i), level - 1 if level in (1, 2, 3) else 0), i
+
+    blocks = (
+        _corner_block([lines[i] for i in sorted(members, key=rank)]) for members in groups.values()
+    )
+    return tuple(block for block in blocks if block)
+
+
+# Facts that time a line. Without a window made from them, a line is never pinned.
+_TIMING_FACTS = ("at_s", "hold_s", "duration_s", *SPOKEN_TEXT_CUE_KEYS)
+
+
+def _line_window(facts: Mapping[str, Any]) -> dict[str, float] | None:
+    """One line's asked seconds, ``{}`` when it names none, None when they make no window.
+
+    ``at_s`` is the second the text comes on and ``hold_s`` how long it stays.
+    """
+    start = facts.get("start_s")
+    start = facts.get("at_s") if start is None else start
+    end, hold = facts.get("end_s"), facts.get("hold_s")
+    if any(
+        value is not None
+        and (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        )
+        for value in (start, end, hold)
+    ) or any(facts.get(key) for key in SPOKEN_TEXT_CUE_KEYS):
+        return None
+    if end is None and start is not None and hold is not None:
+        end = start + hold
+    # A lone ``start_s`` runs to the end of the video; any other timing needs both ends.
+    if end is None and any(facts.get(key) is not None for key in _TIMING_FACTS):
+        return None
+    return {key: value for key, value in (("start_s", start), ("end_s", end)) if value is not None}
+
+
+def _corner_block(lines: Sequence[Any]) -> tuple[PinnedText, ...]:
+    """One block's pins, or ``()`` when it is not a pinnable corner block."""
+
+    facts = [dict(req.facts or {}) for req in lines]
+    corners = [
+        _BLOCK_CORNERS.get(normalize_label_position(row.get("position")) or "")
+        if row.get("position")
+        else None
+        for row in facts
+    ]
+    if any(row.get("position") and corner is None for row, corner in zip(facts, corners)):
+        return ()
+    windows = [_line_window(row) for row in facts]
+    if None in windows:
+        return ()
+    corner = next((value for value in corners if value), None)
+    window = next((value for value in windows if value), {})
+    if corner is None or (len(lines) == 1 and not window):
+        return ()
+    stacks = [str(row.get("stack_id") or "").strip() for row in facts]
+    stack = next((value for value in stacks if value), "")
+    stack_id = re.sub(r"[^A-Za-z0-9_-]+", "-", stack)[:80] or (
+        f"stack-{lines[0].id}"[:80] if len(lines) > 1 else None
+    )
+    pins: list[PinnedText] = []
+    for req, row, own_corner, own_window in zip(lines, facts, corners, windows, strict=True):
+        level = row.get("heading_level")
+        try:
+            pin = PinnedText(
+                text=req.literal,
+                corner=own_corner or corner,
+                heading_level=level if level in (1, 2, 3) else None,
+                stack_id=stack_id,
+                size_px=row.get("size_px"),
+                **(own_window or window),
+            )
+        except ValidationError:
+            return ()
+        if not pin.fits_a_corner:
+            return ()
+        pins.append(pin)
+    return tuple(pins)
+
+
+def with_corner_blocks(
+    pins: Sequence[PinnedText], blocks: Sequence[Sequence[PinnedText]]
+) -> tuple[list[PinnedText], list[PinnedText]]:
+    """(every pin, the pins that carry a block) for the confirmed ``pins`` plus the brief's.
+
+    A line already confirmed as a pin is not added again: that pin keeps its corner and time
+    and only takes the block's stack facts it was missing. Each confirmed pin stands for one
+    line only, so the same words asked twice stay two pins. A block that would pass the pin
+    limit, or cannot be laid out in the safe area, is left out whole.
+    """
+
+    result = list(pins)
+    carried: list[PinnedText] = []
+    claims = _claimed_pins(result, [line for block in blocks for line in block])
+    for block in blocks:
+        merged: list[PinnedText] = []
+        held: list[int] = []
+        for line in block:
+            pin = claims.get(id(line))
+            if pin is None:
+                merged.append(line)
+                continue
+            held.append(next(i for i, other in enumerate(result) if other is pin))
+            merged.append(
+                pin.model_copy(
+                    update={
+                        "heading_level": pin.heading_level or line.heading_level,
+                        "stack_id": pin.stack_id or line.stack_id,
+                    }
+                )
+            )
+        rest = [pin for i, pin in enumerate(result) if i not in held]
+        if len(rest) + len(merged) > MAX_CREATOR_PINNED_TEXTS:
+            continue
+        at = min(held, default=len(rest))
+        candidate = [*rest[:at], *merged, *rest[at:]]
+        try:
+            pinned_text_elements(
+                resolve_pin_windows(candidate, _LAYOUT_PROBE_S),
+                font_family=None,
+                text_color=None,
+            )
+        except ValueError:
+            log.warning("pinned_text_block_does_not_fit", lines=len(block))
+            continue
+        result = candidate
+        carried.extend(merged)
+    return result, carried
+
+
+def _claimed_pins(pins: Sequence[PinnedText], lines: Sequence[PinnedText]) -> dict[int, PinnedText]:
+    """``id(line)`` -> the confirmed pin that already is that line, each pin claimed once.
+
+    A line takes the pin in its own corner and seconds before another line's same words.
+    """
+
+    free = list(pins)
+    claims: dict[int, PinnedText] = {}
+    for same_place in (True, False):
+        for line in lines:
+            if id(line) in claims:
+                continue
+            for i, pin in enumerate(free):
+                if corner_text_key(pin.text) == corner_text_key(line.text) and (
+                    not same_place
+                    or (pin.corner, pin.start_s, pin.end_s)
+                    == (line.corner, line.start_s, line.end_s)
+                ):
+                    claims[id(line)] = free.pop(i)
+                    break
+    return claims
+
+
+# Long enough that no asked window is clamped while a block's layout is tried.
+_LAYOUT_PROBE_S = 3600.0
 
 
 @dataclass(frozen=True)

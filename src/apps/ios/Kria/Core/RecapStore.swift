@@ -4,6 +4,16 @@ import Foundation
 import KriaMediaEngine
 import CryptoKit
 
+/// On-device, aggregate first-cut diagnostics. Index zero is January.
+struct RecapMonthCounts: Codable, Sendable {
+    var found = 0
+    var ranked = 0
+    var selected = 0
+    var unavailable = 0
+    var recovered = 0
+    var used = 0
+}
+
 /// A recap is an account-local editor document. Media paths are relative to
 /// its UUID directory so an app update can move the container safely.
 struct RecapDraft: Codable, Identifiable, Sendable {
@@ -16,6 +26,7 @@ struct RecapDraft: Codable, Identifiable, Sendable {
     var isRevision: Bool?
     /// nil means automatic year selection. An empty set must never broaden access.
     var selection: Set<String>?
+    var coverage: [RecapMonthCounts]?
 
     var project: ProjectSummary {
         ProjectSummary(id: id, title: String(year), status: .ready, updatedAt: updated, posterURL: nil, editFormat: "montage")

@@ -39,9 +39,9 @@ import XCTest
         rig.auth.acceptAIConsent()
         let key = try XCTUnwrap(rig.defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("kria.ai-consent.version/") })
         rig.defaults.removeObject(forKey: key)
-        // The page before this one named no company that makes clips.
-        rig.defaults.set(true, forKey: key.replacingOccurrences(of: "current3", with: "current2"))
-        XCTAssertTrue(key.contains("current3"))
+        // The page before this one said "up to five seconds" of a clip.
+        rig.defaults.set(true, forKey: key.replacingOccurrences(of: "current4", with: "current3"))
+        XCTAssertTrue(key.contains("current4"))
         try rig.signIn("account-a")
         XCTAssertFalse(rig.auth.hasAIConsent)
     }
