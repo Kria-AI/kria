@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.58.0] - 2027-01-02
+
+### Changed
+- feat(kria): connect zoom pulses on iPhone edits, switched off (KRI-1997) (#3047) <!-- release-pr: 3047 -->
+
 ## [0.93.57.0] - 2027-01-02
 
 ### Changed
