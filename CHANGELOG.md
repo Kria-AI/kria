@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.64.0] - 2027-01-02
+
+### Changed
+- ci(ios): run the Year Recap UI tests only on their seeded simulator, with a receipt (KRI-1991) (#3043) <!-- release-pr: 3043 -->
+
 ## [0.93.63.0] - 2027-01-02
 
 ### Changed
