@@ -33,7 +33,7 @@ import pytest  # noqa: E402
 
 from app.config import settings  # noqa: E402
 from app.kria.brief import BriefRequirement, CreativeBrief  # noqa: E402
-from app.kria.brief_binding import BriefBinding  # noqa: E402
+from app.kria.brief_binding import BriefBinding, bound_request  # noqa: E402
 from app.pipeline.guided_story import compile_execution_plan  # noqa: E402
 from app.pipeline.phone_text_style import resolve_phone_text_style  # noqa: E402
 from app.pipeline.unified_montage import UnifiedClip, brief_view, plan_unified_montage  # noqa: E402
@@ -208,3 +208,257 @@ def test_switch_off_skips_the_typed_backstop(monkeypatch) -> None:
     _switch(monkeypatch, False)
     request = "No captions, white text in the middle."
     assert _stamped(monkeypatch, request, "off") == {"caption": HER_TEXT_LOOK}
+
+
+# ------------------------------------------- KRI-1982 / KRI-1967: colour words of things in footage
+#
+# Ways this can fail, written before the code.
+# False colour or role:
+#  F1 a thing's colour ("two red plaques") from a brief line, with "title" carried from above;
+#  F2 the same in her own words with no "clip" in the sentence ("On the two red plaques, ...");
+#  F3 Turkish ("kırmızı plaketli klip", "siyah arabanın olduğu klip"), German ("roten Tür");
+#  F4 coordinated colours before one noun ("black and white photo", "red, white and blue flag");
+#  F5 the typed header `[text/per_clip]` itself read as text words, or its line taking "title";
+#  F6 a place filed under a title she refused (KRI-1967), whichever line says so first.
+# Lost real ask:
+#  L1 colour at the end of a phrase ("title in red", "make the title red", "kırmızı olsun");
+#  L2 colour before a text word, with type words between ("white bold text", "beyaz yazı");
+#  L3 colour before a preposition or adverb ("white in the middle", "yellow please");
+#  L4 a follow-up naming no subject ("Make it yellow");
+#  L5 a brief-only request, where the header is the only thing saying the line is about text;
+#  L6 a title-scoped brief line ("[style/title] ... red") no longer reaching the title;
+#  L7 a text colour beside a thing's colour in one message.
+
+KRI1982_TITLE = "Bu ızgarayı özel yapan ne?"
+KRI1982_WORDS = (
+    f"Make a montage. Title at the top: “{KRI1982_TITLE}” in the first 2 seconds. On the clip with "
+    "the Don Julio window, write “Buenos Aires”. On the clip with the two red plaques, write "
+    "“Michelin 2024 ve 2025”. End with the text “Rezervasyonu unutma”."
+)
+KRI1967_WORDS = (
+    "On the top left, write “Cristo Redentor” from 5s to 9s, and under it “Rio de Janeiro, "
+    "Brasil”, also from 5s to 9s. No opening title and no closing text."
+)
+
+
+def _req(number: int, kind: str, scope: str, description: str, literal=None, **facts):
+    return BriefRequirement(
+        id=f"r{number}",
+        kind=kind,
+        scope=scope,
+        description=description,
+        literal=literal,
+        facts=facts,
+    )
+
+
+def _kri1982_brief() -> CreativeBrief:
+    return CreativeBrief(
+        version=1,
+        requirements=[
+            _req(1, "style", "global", "Make a montage", edit_format="montage"),
+            _req(2, "text", "title", "Title at the top in the first 2 seconds", KRI1982_TITLE),
+            _req(9, "text", "per_clip", "On the clip with the Don Julio window", "Buenos Aires"),
+            _req(
+                10,
+                "text",
+                "per_clip",
+                "On the clip with the two red plaques",
+                "Michelin 2024 ve 2025",
+            ),
+            _req(11, "text", "global", "End with the text", "Rezervasyonu unutma"),
+        ],
+    )
+
+
+def _kri1967_brief(*, refusal_first: bool = False) -> CreativeBrief:
+    rows = [
+        _req(
+            5,
+            "text",
+            "global",
+            "On the top left from 5s to 9s.",
+            "Cristo Redentor",
+            end_s=9,
+            heading_level=1,
+            position="top_left",
+            stack_id="location",
+            start_s=5,
+        ),
+        _req(7, "text", "title", "No opening title.", title="off"),
+    ]
+    return CreativeBrief(version=1, requirements=rows[::-1] if refusal_first else rows)
+
+
+def test_kri1982_red_plaques_do_not_colour_her_title() -> None:
+    brief = _kri1982_brief()
+    request = bound_request(brief, full_creator_request=KRI1982_WORDS)
+    assert "- [r10] [text/per_clip] On the clip with the two red plaques" in request
+    strategy = {"opening_title": KRI1982_TITLE}
+    assert explicit_text_rule(request) is None
+    assert explicit_text_rule(bound_request(brief)) is None
+    assert requested_style(strategy, request, brief=brief) == {}
+
+
+@pytest.mark.parametrize("refusal_first", [False, True])
+def test_kri1967_the_place_is_not_a_refused_titles(refusal_first) -> None:
+    brief = _kri1967_brief(refusal_first=refusal_first)
+    request = bound_request(brief, full_creator_request=KRI1967_WORDS)
+    assert requested_style({}, request, brief=brief) == {"all_text": {"position": "top_left"}}
+
+
+def test_kri1967_a_refused_title_said_first_takes_no_place() -> None:
+    brief = _kri1967_brief(refusal_first=True)
+    words = "No opening title. On the top left, write “Cristo Redentor”."
+    request = bound_request(brief, full_creator_request=words)
+    assert requested_style({}, request, brief=brief) == {"all_text": {"position": "top_left"}}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Title: Lunch. On the two red plaques, write “Michelin”.",
+        "Make a title. Over the yellow tram, write “Lisbon”.",
+        "Write “Lisbon” next to the red door.",
+        "Start with the black and white photo, then write “Hi”.",
+        "Show the red, white and blue flag and write “Vive”.",
+        "On the red-brick wall write “Hi”.",
+        "Başlık: Öğle yemeği. Kırmızı plaketli klipte “Michelin” yaz.",
+        "Siyah arabanın olduğu klipte “Hızlı” yaz.",
+        "Kırmızı ve beyaz çizgili tentede “Açık” yaz.",
+    ],
+)
+def test_a_things_colour_is_never_a_text_colour(text) -> None:
+    found = explicit_text_rule(text)
+    assert found is None or "color" not in found[1], found
+
+
+@pytest.mark.parametrize(
+    ("text", "role", "color"),
+    [
+        ("title in red", "title", "#FF0000"),
+        ("make the title red", "title", "#FF0000"),
+        ("Make the title red like the plaques.", "title", "#FF0000"),
+        ("başlık kırmızı olsun", "title", "#FF0000"),
+        ("Bu yazıyı sarı yap", "all_text", "#FFFF00"),
+        ("Captions in white. I'd like them in the middle", "caption", "#FFFFFF"),
+        ("Make the title bold. The text should be white", "title", "#FFFFFF"),
+        ("small white text, no captions", "all_text", "#FFFFFF"),
+        ("white bold text", "all_text", "#FFFFFF"),
+        ("white TikTok-style handwritten text", "all_text", "#FFFFFF"),
+        ("beyaz yazı", "all_text", "#FFFFFF"),
+        ("Yazılar beyaz renkte olsun", "all_text", "#FFFFFF"),
+        ("Title: Lunch. Make it yellow", "title", "#FFFF00"),
+        ("Yellow please, for the title", "title", "#FFFF00"),
+        ("Title in white on the clip with the two red plaques", "title", "#FFFFFF"),
+    ],
+)
+def test_a_real_colour_ask_still_works(text, role, color) -> None:
+    found = explicit_text_rule(text)
+    assert found is not None and (found[0], found[1].get("color")) == (role, color), found
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (_req(3, "style", "title", "Red"), ("title", {"color": "#FF0000"})),
+        (_req(3, "style", "title", "Kırmızı olsun"), ("title", {"color": "#FF0000"})),
+        (_req(3, "style", "global", "White, in the middle"), ("all_text", HER_TEXT_LOOK)),
+        (
+            _req(3, "text", "global", "In the middle", "Merhaba"),
+            ("all_text", {"position": "middle"}),
+        ),
+    ],
+)
+def test_a_brief_only_request_reads_each_lines_typed_header(row, expected) -> None:
+    brief = CreativeBrief(version=1, requirements=[row])
+    assert explicit_text_rule(bound_request(brief)) == expected
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        _req(3, "select", "global", "The one where the wall is red"),
+        _req(3, "order", "global", "End where the sky turns yellow"),
+        _req(3, "audio", "global", "Play it when the light is red"),
+    ],
+)
+def test_a_line_that_is_not_about_text_does_not_inherit_the_title(row) -> None:
+    brief = CreativeBrief(version=1, requirements=[_req(2, "text", "title", "Title", "Lunch"), row])
+    assert explicit_text_rule(bound_request(brief)) is None
+
+
+def test_a_things_colour_is_not_the_titles_last_colour() -> None:
+    words = "Title: Lunch. Start on the green door."
+    requested = requested_style({"opening_title": "Lunch", "text_color": "#00FF00"}, words)
+    assert "title" not in requested, requested
+
+
+# A clause that names the text is no evidence on its own, so these read as on main.
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Put the title over the red car.",
+        "Titel: Mittag. Den Titel \u00fcber der roten T\u00fcr zeigen.",
+    ],
+)
+def test_a_colour_in_a_clause_that_names_the_title_still_counts(words) -> None:
+    requested = requested_style({"opening_title": "Lunch", "text_color": "#FF0000"}, words)
+    assert requested["title"]["color"] == "#FF0000", requested
+
+
+# ------------------------------------ KRI-1982 follow-up: only positive evidence drops a colour
+# The creator's colour wins unless her words show it is a thing's. Each row is what origin/main
+# reads; an unknown word after a colour is no evidence.
+
+
+@pytest.mark.parametrize(
+    ("text", "role", "color"),
+    [
+        ("White opening title.", "title", "#FFFFFF"),
+        ("White main title.", "title", "#FFFFFF"),
+        ("White end title.", "title", "#FFFFFF"),
+        ("White intro text.", "all_text", "#FFFFFF"),
+        ("White overlay text.", "all_text", "#FFFFFF"),
+        ("White drop shadow text.", "all_text", "#FFFFFF"),
+        ("Add a white hook text at the start.", "all_text", "#FFFFFF"),
+        ("White location labels please.", "label", "#FFFFFF"),
+        ("White day labels.", "label", "#FFFFFF"),
+        ("I want white lower-third labels.", "label", "#FFFFFF"),
+        ("Put a white location label on each clip.", "label", "#FFFFFF"),
+        ("Yellow karaoke captions.", "caption", "#FFFF00"),
+        ("White minimalist captions.", "caption", "#FFFFFF"),
+        ("White modern font for the captions.", "caption", "#FFFFFF"),
+        ("Add yellow day captions.", "caption", "#FFFF00"),
+        ("Make the title yellow here.", "title", "#FFFF00"),
+        ("Make the title yellow everywhere.", "title", "#FFFF00"),
+        ("Red headline at the top, title in the middle.", "title", "#FF0000"),
+        ("Add text. I want a white version.", "all_text", "#FFFFFF"),
+        ("Add text with a white design.", "all_text", "#FFFFFF"),
+        ("Text for each place, a white lower third.", "all_text", "#FFFFFF"),
+        ("Add text. End with a red CTA.", "all_text", "#FF0000"),
+        ("Başlık kırmızı yaz", "title", "#FF0000"),
+        ("Yazıyı beyaz renge çevir", "all_text", "#FFFFFF"),
+        ("Yazılar sarı kullanılsın", "all_text", "#FFFF00"),
+    ],
+)
+def test_an_unknown_word_after_a_colour_does_not_drop_the_ask(text, role, color) -> None:
+    found = explicit_text_rule(text)
+    assert found is not None and (found[0], found[1].get("color")) == (role, color), found
+
+
+def test_two_turkish_colours_for_two_texts_are_both_still_heard() -> None:
+    # Two colours are no one colour, as on main: neither is silently dropped.
+    assert explicit_text_rule("yazılar beyaz, başlık kırmızı yazsın") is None
+
+
+@pytest.mark.parametrize(
+    ("words", "plan", "color"),
+    [
+        ("Make the title red.\nActually make the title yellow here.", "#FFFF00", "#FFFF00"),
+        ("Make the title white.\nNow make the title red everywhere.", "#FF0000", "#FF0000"),
+    ],
+)
+def test_the_last_title_colour_survives_the_word_after_it(words, plan, color) -> None:
+    requested = requested_style({"opening_title": "Rome", "text_color": plan}, words)
+    assert requested.get("title", {}).get("color") == color, requested

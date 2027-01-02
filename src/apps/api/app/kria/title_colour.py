@@ -24,7 +24,13 @@ from app.kria.brief import BriefRequirement, CreativeBrief, normalize_style_inte
 from app.kria.brief_binding import creator_words
 from app.kria.copy_catalog import translate
 from app.kria.style_asks import _COLOR_WORDS, COLOR_FAMILY_PREFIX, facts_ask
-from app.schemas.phone_text_style import TABLE_COLOURS, TextPart, table_colours, text_scope
+from app.schemas.phone_text_style import (
+    TABLE_COLOURS,
+    TextPart,
+    mask_thing_colours,
+    table_colours,
+    text_scope,
+)
 from app.services.kria_editor_ops_diff import color_family
 from app.text_fold import loose_words
 
@@ -91,6 +97,8 @@ def _german_endings(word: str) -> tuple[str, ...]:
 def _colours_said(text: str, *, of_text: bool = True) -> list[str]:
     """The colour family of each colour word in ``text``, in order. ``of_text``: only those that can
     paint text, not a thing behind it or in the footage."""
+    if of_text:
+        text = mask_thing_colours(text.casefold(), any_language=True)
     words = [word for word in loose_words(text) if word != _ARTICLE]
     return [
         _colour_names()[word]

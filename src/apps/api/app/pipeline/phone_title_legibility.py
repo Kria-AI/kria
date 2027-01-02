@@ -222,6 +222,34 @@ def _shadow_values(*, shapes: bool) -> dict[str, Any]:
     return dict(SHADOW) if shapes else {k: SHADOW[k] for k in _PLAIN_SHADOW_FIELDS}
 
 
+def add_soft_shadow(row: dict, *, shapes: bool) -> None:
+    """The designs' soft shadow on ``row``, leaving every authored field alone. The caller marks
+    the row (`LEGIBILITY_PARAM` treatment ``shadow``) so a later pass knows the shadow is ours."""
+    from app.pipeline.informative_text import authored_fields  # noqa: PLC0415
+
+    authored = authored_fields(row)
+    for field, value in _shadow_values(shapes=shapes).items():
+        if field not in authored:
+            row[field] = value
+    if "shadow_color" not in authored:
+        # A black shadow under black text is no help: the ink reads against the fill.
+        row["shadow_color"] = legibility.readable_ink(str(row["color"]))
+
+
+def drop_soft_shadow(row: dict) -> bool:
+    """Take back the shadow an earlier pass added, so each pass decides again. ``shadow_enabled``
+    is left to the style pass, which has already reset it. True when there was one."""
+    from app.pipeline.informative_text import authored_fields  # noqa: PLC0415
+
+    if ((row.get("source_params") or {}).get(LEGIBILITY_PARAM) or {}).get("treatment") != "shadow":
+        return False
+    authored = authored_fields(row)
+    for field in _shadow_values(shapes=True):
+        if field not in authored and field != "shadow_enabled":
+            row.pop(field, None)
+    return True
+
+
 def settle_informative_text(
     row: dict,
     frames: Sequence[Mapping[str, Any]],
@@ -253,10 +281,7 @@ def settle_informative_text(
 
     authored, hers = authored_fields(row), creator_fields(row)
     source = dict(row.get("source_params") or {})
-    if (source.get(LEGIBILITY_PARAM) or {}).get("treatment") == "shadow":
-        for field in _shadow_values(shapes=True):
-            if field not in authored and field != "shadow_enabled":
-                row.pop(field, None)
+    drop_soft_shadow(row)
     level = informative_level(row)
     if "color" not in wanted and "color" not in authored:
         row["color"] = _level_color(level)
@@ -282,12 +307,7 @@ def settle_informative_text(
     elif not settings.title_legibility_enabled:
         treatment = "disabled"
     else:
-        for field, value in _shadow_values(shapes=shapes).items():
-            if field not in authored:
-                row[field] = value
-        if "shadow_color" not in authored:
-            # A black shadow under her black text is no help: the ink reads against her fill.
-            row["shadow_color"] = legibility.readable_ink(str(row["color"]))
+        add_soft_shadow(row, shapes=shapes)
         treatment = "shadow"
     source[LEGIBILITY_PARAM] = {
         "version": INFORMATIVE_LEGIBILITY_VERSION,
