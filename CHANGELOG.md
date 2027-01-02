@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.59.0] - 2027-01-02
+
+### Changed
+- fix: changing a clip with AI keeps the change of the clip it fades into (KRI-1830) (#3052) <!-- release-pr: 3052 -->
+
 ## [0.93.58.0] - 2027-01-02
 
 ### Changed
