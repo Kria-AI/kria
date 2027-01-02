@@ -52,7 +52,7 @@ struct VisualShotPanel: View {
         }
         // The editor shows the chosen idea over its own picture.
         .onChange(of: showsVersions ? nil : idea, initial: true) { _, now in suggestions.compared = now }
-        .onDisappear { if suggestions.compared?.slotID == slotID { suggestions.compared = nil } }
+        .onDisappear { if suggestions.compared?.isAbout(slotID) == true { suggestions.compared = nil } }
         .onChange(of: makesNew) { _, now in
             if now, ideas.isEmpty { Task { await look() } }
         }
@@ -183,13 +183,13 @@ struct VisualShotPanel: View {
 
     /// The version in the editor's own video, which is ahead of the server until the next Save.
     private var shown: String? {
-        guard session.canEdit(.visualBlocks) else { return versions.last { $0.state == .placed }?.id }
-        return session.shotVersions[slotID].flatMap { NativeShotVersions.askID($0.id) }
+        guard session.changesFootage || session.canEdit(.visualBlocks) else { return versions.last { $0.state == .placed }?.id }
+        return session.shotVersionAskID(slotID: slotID)
     }
 
     /// At once, without the server. It hears of it with the next Save.
     private func useOriginal(_ id: String) {
-        if !session.showOriginalShot(slotID: slotID) { asks.remove(id) }
+        if !session.useOriginalShot(slotID: slotID) { asks.remove(id) }
     }
 
     private func tap(_ version: VisualAsk) {
@@ -197,7 +197,7 @@ struct VisualShotPanel: View {
         // One that came out badly says why first; the button under it uses it.
         if version.cameOutBadly, current != version.id { return current = version.id }
         show(version.id) {
-            if session.setAsideShotVersionID(slotID: slotID).flatMap(NativeShotVersions.askID) == version.id, session.showShotVersionAgain(slotID: slotID) { return }
+            if session.useShotVersionAgain(slotID: slotID, ask: version.id) { return }
             asks.place(version.id)
         }
     }

@@ -272,6 +272,7 @@ def make(owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID, number: int
             event_id=_event(ask),
             length_s=length,
             faces=_faces(looks),
+            graphic=True,
         )
         if made.state != "failed":
             return made.state

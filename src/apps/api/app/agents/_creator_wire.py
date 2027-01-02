@@ -305,6 +305,8 @@ def _copilot_operations(tilt: dict | None = None):
         "end_fade_s",
         "volume",
         "window_start_s",
+        "from_s",
+        "to_s",
         "window_end_s",
         "position_x_frac",
         "position_y_frac",

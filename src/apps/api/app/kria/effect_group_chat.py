@@ -35,7 +35,7 @@ async def view(
     without the switch, without a moment, and for a message from a build that has none."""
     if not settings.effect_groups_for(thread.creator_id):
         return None
-    groups = [g for g in variant.get(effect_groups.KEY) or [] if effect_groups.known(g)]
+    groups = effect_groups.moments(variant.get(effect_groups.KEY) or [])
     protocol, features = await sending_build(db)
     if not groups or EFFECT_GROUPS_FEATURE not in features:
         return None
