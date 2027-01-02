@@ -323,13 +323,11 @@ def register_backdrop_visuals(
 
 def _fit_eligible(clip: TimelineClip) -> bool:
     """A main-track clip whose transform is ours to set: a plain cover-filled
-    video clip (no look -- the device throws on look + transform, no re-frame
-    crop, no still card/hold) that still carries the compilers' centered
+    video clip (no re-frame crop, no still card/hold) that still carries the compilers' centered
     transform. A tilt (``rotation_degrees``) does not disqualify it: the scale
     and the rotation compose, so a tilted sideways clip keeps its letterbox."""
     return (
-        clip.look is None
-        and clip.source_crop is None
+        clip.source_crop is None
         and clip.still_layout is None
         and clip.hold_duration is None
         and clip.transform.position_x == 0
@@ -351,10 +349,9 @@ def apply_landscape_fit(
 
     - Only clips of ``FIT_VIDEO_TRACK_IDS`` video tracks are touched. Overlay,
       audio, Visuals, cutaway and ending tracks are never modified.
-    - Skipped (left as-is): clips with a ``look`` (golden_hour -- the device
-      throws on a look combined with a transform), a ``source_crop``, a still
-      card/hold, a non-centered transform, or whose source dimensions
-      are unknown (stills carry no ``natural_size``).
+    - Skipped (left as-is): clips with a ``source_crop``, a still card/hold, a
+      non-centered transform, or whose source dimensions are unknown (stills carry
+      no ``natural_size``).
     - A landscape (non-portrait) output canvas is returned unchanged: the
       cloud's landscape output always crops (``resolve_output_fit``).
     - Source dimensions come from ``bindings`` (``PhoneSourceBinding`` with an
@@ -485,6 +482,43 @@ def with_color_moments(recipe: EditRecipeV2, stored: dict | None) -> EditRecipeV
         color_moments=moments,
         end_fade=end_fade,
         required_capabilities=set(recipe.required_capabilities) - {"colorMoments"},
+    )
+    return EditRecipeV2(**fields)
+
+
+def with_camera_pulses(recipe: EditRecipeV2, stored: list[dict] | None) -> EditRecipeV2:
+    """``recipe`` carrying exactly the zoom pulses the stored ``camera_effects`` compile to.
+
+    Run beside `with_color_moments` on every phone editor Save, whichever sections it carried
+    (KRI-1997). `normalize_camera_effects` is the cloud's own clamp, so a cut that got shorter
+    shortens or drops a pulse the same way. ``None`` strips them. Returns ``recipe`` itself
+    when nothing changes, so a recipe without pulses stays byte-identical.
+    """
+    from app.kria.portable_camera import CameraPulse  # noqa: PLC0415
+    from app.pipeline.camera_effects import (  # noqa: PLC0415
+        CAMERA_EFFECT_EASING_HOLD,
+        normalize_camera_effects,
+    )
+
+    pulses = [
+        CameraPulse(
+            id=row["id"],
+            start=row["start_s"],
+            end=min(row["end_s"], recipe.duration),
+            intensity=row["intensity"],
+            easing=CAMERA_EFFECT_EASING_HOLD
+            if row["easing"] == CAMERA_EFFECT_EASING_HOLD
+            else None,
+        )
+        for row in normalize_camera_effects(stored, duration_s=recipe.duration)
+        if row["start_s"] < min(row["end_s"], recipe.duration)
+    ]
+    if pulses == recipe.camera_pulses:
+        return recipe
+    fields = {name: getattr(recipe, name) for name in type(recipe).model_fields}
+    fields.update(
+        camera_pulses=pulses,
+        required_capabilities=set(recipe.required_capabilities) - {"cameraEffects"},
     )
     return EditRecipeV2(**fields)
 

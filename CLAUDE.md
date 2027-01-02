@@ -218,6 +218,8 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - `SPEAKER_BACKGROUND_ENABLED` / `SPEAKER_BACKGROUND_PAUSE_ENABLED` — default **`false`**; protocol: `speakerBackground` 27, `Windows` 32 (also pause, KRI-1752), `Color` 34. `docs/pipelines/speaker-background.md`.
 - `MEDIA_TILT_ENABLED` — default **`false`** (KRI-1134). Clip tilt + backdrop; needs `clipTilt` verified + protocol ≥28. phone-rendering.md.
 - `CLIP_DIM_ENABLED` — default **`false`**. Phone-only clip dim under text; needs `clipDim` verified + `CLIP_DIM_PROTOCOL`. phone-rendering.md.
+- `PHONE_CLIP_LOOKS_ENABLED` — `true` (KRI-1996): Golden Hour on any video clip in later phone edits; `PHONE_CLIP_LOOK_PROTOCOL`. phone-rendering.md.
+- `PHONE_CAMERA_PULSES_ENABLED` — `false` (KRI-1997): zoom pulse / held zoom-in on phone edits; turn on after a real-iPhone check. phone-rendering.md.
 - `COLOR_MOMENTS_ENABLED` — default **`false`** (KRI-1350). Chat-set B&W/warm/faded windows, flash/dip edges, end fade; needs `colorMoments` verified + protocol ≥48. phone-rendering.md.
 - `INFORMATIVE_TEXT_DESIGNS_ENABLED` — default `false` (KRI-1585): hook/research roles, creator > design > prefs styles; stamped per job. Guard: `test_kri1579_creator_edits_win.py`.
 - `CREATOR_EDITORIAL_TASTE_ENABLED` / `_USER_IDS` — `false` / `[]` (`["*"]` = all accounts; ENABLED = kill switch). `docs/runbooks/editorial-taste-calibration.md`.

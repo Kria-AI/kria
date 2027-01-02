@@ -98,6 +98,10 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     # Any picture change over one clip of a Montage, only where asks are open for this account, its
     # build and this edit (`app.kria.visual_chat.view`).
     "visual_ask": "visual_ask.txt",
+    # One look for every shot, only where the sending build also draws its card.
+    "visual_look": "visual_look.txt",
+    # An animation, words or a sticker over a clip, only where the sending build plays one there.
+    "visual_graphic": "visual_graphic.txt",
     # KRI-1819: change one part of a generated moment, only where the edit has one and the account
     # and its build have moments (`app.kria.effect_group_chat.view`).
     "effect_group": "effect_groups.txt",
@@ -116,6 +120,8 @@ FIELD_FRAGMENTS: dict[str, str] = {
     # KRI-1169: appended last, only while the zoom is open too.
     "tilt_zoom": "clip_tilt_zoom.txt",
     "dim": "clip_dim.txt",
+    # KRI-1996: a phone edit draws Golden Hour and no other look.
+    "golden_hour_only": "clip_look_phone.txt",
 }
 # KRI-1141: appended only while the `overlay` family is offered AND `snapshot["overlays"]["tilt"]`
 # is true (`editor_capabilities.media_overlay_tilt`), so a closed gate leaves the prompt identical.

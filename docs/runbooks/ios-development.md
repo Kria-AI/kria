@@ -1186,11 +1186,12 @@ PRs retain affected unit/UI/journey coverage across a `unit` leg plus at most
 three UI legs (`ui_tests.PR_MAX_SHARDS`) that compile from the shared cache; see
 [change-based CI](change-based-ci.md).
 
-Nightly/manual `ios-tests` uses up to five duration-balanced shards
-(`ui_tests.MAX_SHARDS`; each leg has a 120-minute limit). Every leg
+Nightly/manual `ios-tests` uses up to seven duration-balanced shards, three at
+a time (`ui_tests.MAX_SHARDS`, approved 2027-01-01; each leg has a 120-minute
+limit; capacity: [KRI-1943 review](../reviews/kri-1943-ui-test-capacity.md)). Every leg
 computes the same partition; its coverage check requires exactly that part, and
 the aggregate requires every leg to pass. Empty shards fail. Shard 1 executes
-the unit suite and saves the build cache. Its partition starts with a seven-minute
+the unit suite and saves the build cache. Its partition starts with a 44-minute
 load allowance for the measured unit overhead; the other shards build the
 bundles without rerunning unit tests. Unknown tests retain the median weight.
 

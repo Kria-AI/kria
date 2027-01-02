@@ -1197,8 +1197,16 @@
       "source": "default",
       "value": true
     },
+    "phone_camera_pulses_enabled": {
+      "source": "default",
+      "value": false
+    },
     "phone_caption_shape_enabled": {
       "source": "fly-digest:2026-12-19",
+      "value": true
+    },
+    "phone_clip_looks_enabled": {
+      "source": "default",
       "value": true
     },
     "phone_clip_sound_windows_enabled": {

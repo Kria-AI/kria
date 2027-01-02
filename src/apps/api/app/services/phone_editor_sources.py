@@ -6,7 +6,7 @@ import time
 import uuid
 from typing import Any
 
-from app.schemas.edit_proposal import MAX_EDIT_PROPOSAL_MEDIA
+from app.schemas.edit_proposal import MAX_EDITOR_SOURCES
 from app.schemas.guided_edit_revision import GuidedEditorSource
 from app.services.phone_sources import PhoneSourceBinding, PhoneVisualBinding
 
@@ -121,7 +121,7 @@ def merge_editor_sources(approved_sources: list[dict], variant: dict) -> list[di
             raise ValueError("editor_source_catalog_invalid")
         by_id[media_id] = len(merged)
         merged.append(row)
-    if len(merged) > MAX_EDIT_PROPOSAL_MEDIA:
+    if len(merged) > MAX_EDITOR_SOURCES:
         raise ValueError("editor_source_limit")
     return merged
 

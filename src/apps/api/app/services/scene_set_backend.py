@@ -591,8 +591,20 @@ class SceneSetBackend:
         return room if room is not None else "no_room"
 
     def preview_scene(
-        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, prompt: str, event_id: uuid.UUID
+        self,
+        *,
+        owner_id: uuid.UUID,
+        item_id: uuid.UUID,
+        prompt: str,
+        event_id: uuid.UUID,
+        length_s: float | None = None,
+        faces: Sequence[Sequence[float]] = (),
+        light: Sequence[Sequence[Sequence[int]]] = (),
+        graphic: bool = False,
     ) -> SceneMade:
+        """``length_s``: when she did not write it in ``prompt``. ``faces``: where they are on the
+        screen while it plays. ``light``: how bright the footage is there. ``graphic``: something
+        on top of her footage, not a scene that stands for it (KRI-1830)."""
         from app.agents.scene_designer import SceneDesignInput
         from app.pipeline.scene_doc import MAX_SCENE_S
         from app.services.generated_scenes import scenes_left_today
@@ -612,7 +624,7 @@ class SceneSetBackend:
                 if take.job_id is None:
                     return SceneMade("failed", failure_code="scenes_unavailable")
         if operation is None:
-            duration = requested_seconds(prompt)
+            duration = length_s if length_s is not None else requested_seconds(prompt)
             if duration is None:
                 duration = min(OWN_SCENE_S, take.take_s)
             if not MIN_RENDER_S <= duration <= min(take.take_s, MAX_SCENE_S):
@@ -621,6 +633,9 @@ class SceneSetBackend:
                 language=take.language or "en",
                 prompt=prompt,
                 overlay_preview=True,
+                graphic=graphic,
+                faces=[tuple(face) for face in faces],
+                light=[[tuple(part) for part in row] for row in light],
                 window_start_s=0,
                 window_length_s=duration,
                 passage=prompt_passage(prompt, duration),
@@ -863,6 +878,12 @@ class SceneSetBackend:
         dropped = {"repair"}
         if not design_input.overlay_preview:
             dropped.add("overlay_preview")
+        if not design_input.graphic:
+            dropped.add("graphic")
+        if not design_input.faces:
+            dropped.add("faces")
+        if not design_input.light:
+            dropped.add("light")
         if design_input.earlier is None:
             dropped.add("earlier")
         if design_input.edit is None:

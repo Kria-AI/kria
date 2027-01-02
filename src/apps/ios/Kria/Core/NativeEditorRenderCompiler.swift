@@ -388,9 +388,7 @@ enum CaptionGuides {
                 video[video.count - 1].splitScreen = SplitScreenMembership(sectionID: sectionID, panelIndex: panel)
             }
             // KRI-306: letterbox a sideways clip when the creator chose black
-            // bars. Cropped and graded clips keep the engine's cover-fill: the
-            // engine rejects a look combined with a non-identity transform, and
-            // the backend refuses that combination for the same reason.
+            // bars. Cropped clips keep the engine's cover-fill.
             // Guided stories apply their authored fit before adding a final-frame hold
             // (`phone_guided_plan`); other formats retain `_fit_eligible` behavior.
             var footageCanvas = canvas
@@ -402,7 +400,7 @@ enum CaptionGuides {
                 footageCanvas = .init(width: canvas.width, height: max(16, Int((Double(canvas.height) * height).rounded())))
             }
             if video[video.count - 1].stillLayout == nil, document.previewLetterboxesSidewaysClips, footageCanvas.height > footageCanvas.width, (guidedStory || holdDuration <= 0),
-               authoredSlot?.lookPreset != "golden_hour", video[video.count - 1].sourceCrop == nil {
+               video[video.count - 1].sourceCrop == nil {
                 video[video.count - 1].transform = Self.fitTransform(display: source.asset.naturalSize, canvas: footageCanvas, landscapeFit: "fit")
             }
             if let raw = authoredSlot?.raw["media_transform"]?.objectValue {
@@ -657,16 +655,24 @@ enum CaptionGuides {
         let orderedCards: [EditorTimedEffect]
         if cardsFollowDeviceRecipe {
             func z(_ card: EditorTimedEffect) -> Double { card.raw["z"]?.numberValue ?? 0 }
+            // Her footage changed with AI is the clip itself, so every card lies over it.
+            func layer(_ card: EditorTimedEffect) -> Int { card.isSceneSegment ? 0 : card.raw[FootageChangeCard.wideKey] != nil ? 1 : 2 }
             let fullscreenCards = document.previewMediaOverlays.filter(isFullscreenCard)
-                .sorted { ($0.isSceneSegment ? 0 : 1, $0.startS, $0.endS, $0.id) < ($1.isSceneSegment ? 0 : 1, $1.startS, $1.endS, $1.id) }
+                .sorted { (layer($0), $0.startS, $0.endS, $0.id) < (layer($1), $1.startS, $1.endS, $1.id) }
             let pipCards = document.previewMediaOverlays.filter { !isFullscreenCard($0) }
                 .sorted { (z($0), $0.startS, $0.id) < (z($1), $1.startS, $1.id) }
             orderedCards = fullscreenCards + pipCards
         } else {
             orderedCards = document.previewMediaOverlays.sorted(by: { ($0.raw["z"]?.numberValue ?? 0) < ($1.raw["z"]?.numberValue ?? 0) })
         }
+        // A wide clip shown whole between black bars; its version is as wide and is shown the same way.
+        let barred = Set(video.filter { $0.transform.scale < 1 }.map(\.id))
         for overlay in orderedCards {
             let id = "overlay:" + overlay.id
+            let isWide = overlay.raw[FootageChangeCard.wideKey]?.boolValue, hasBars = overlay.raw[FootageChangeCard.slotKey]?.stringValue.map(barred.contains) ?? false
+            // One made for the filled frame holds only the middle of the clip.
+            if isWide == false, hasBars { continue }
+            let contains = isWide == true && hasBars
             // A card whose photo or video could not be loaded stays in the document (and the saved edit) but
             // is not drawn: one bad file must not take the whole live preview down. Only a card the session
             // explicitly gave up on is skipped; a card that was never offered still throws.
@@ -702,7 +708,7 @@ enum CaptionGuides {
             let fullscreen = isFullscreenCard(overlay)
             // The engine colors a placed overlay only, and the saved recipe places every card, so a colored one is placed.
             let grade = grades[.init(lane: "media_overlays", row: overlay.id)]
-            let isPlaced = editorStyle != nil || placedCrop || grade != nil
+            let isPlaced = editorStyle != nil || placedCrop || grade != nil || contains
             let width = Double(canvas.width), height = Double(canvas.height)
             let coverWidth = size.width * max(width / size.width, height / size.height)
             let cardWidth = (width * (overlay.raw["scale"]?.numberValue ?? 0.35)).rounded(.toNearestOrEven)
@@ -739,7 +745,7 @@ enum CaptionGuides {
                 // through `overlayFadeIn`/`overlayFadeOut`, which scale its
                 // opacity and leave `transform` untouched; a styled card
                 // fades through its placement, one fade source per clip.
-                visualPlacement: isPlaced ? VisualMediaPlacement(order: 0, contain: editorStyle?.fitMode == "contain", zoom: editorStyle?.zoom ?? 1,
+                visualPlacement: isPlaced ? VisualMediaPlacement(order: 0, contain: contains || editorStyle?.fitMode == "contain", zoom: editorStyle?.zoom ?? 1,
                     widthFraction: fullscreen ? nil : overlay.raw["scale"]?.numberValue ?? 0.35, xFraction: x, yFraction: y,
                     windowStart: item.start, windowEnd: item.end, fadeIn: fadeIn, fadeOut: fadeOut, editorStyle: editorStyle) : nil,
                 overlayDissolveSeed: overlay.raw["exit_token"]?.stringValue == "dissolve-out" ? UInt32(211 + (document.previewMediaOverlays.firstIndex(where: { $0.id == overlay.id }) ?? 0) * 53) : nil,
@@ -945,7 +951,7 @@ enum CaptionGuides {
                 let crop = shot[isMedia ? "transform" : "crop"]?.objectValue ?? [:]
                 let motion = VisualMediaPlacement.Motion(rawValue: shot["motion"]?.stringValue ?? "none")
                 guard let motion else { throw NativeEditorRenderError.unsupportedLane("visual motion") }
-                let placement = VisualMediaPlacement(order: order,
+                var placement = VisualMediaPlacement(order: order,
                     contain: isMedia && (crop["fit_mode"]?.stringValue ?? "contain") == "contain",
                     focalX: crop[isMedia ? "focal_x" : "x_frac"]?.numberValue ?? 0.5,
                     focalY: crop[isMedia ? "focal_y" : "y_frac"]?.numberValue ?? 0.5,
@@ -954,6 +960,8 @@ enum CaptionGuides {
                     widthFraction: isMedia && shot["display_mode"]?.stringValue == "overlay" ? shot["scale"]?.numberValue ?? 0.35 : nil,
                     xFraction: shot["x_frac"]?.numberValue ?? 0.5, yFraction: shot["y_frac"]?.numberValue ?? 0.5,
                     windowStart: start, windowEnd: end, fadeIn: fadeIn, fadeOut: fadeOut, editorStyle: try Self.visualEditorStyle(block.raw["editor_style"]))
+                // An animation over her clips: the second track of its file is the mask, as in the saved recipe.
+                if isMedia, shot["src_gcs_path"]?.stringValue?.hasSuffix(".scene-alpha.mp4") == true { placement.sceneAlpha = true }
                 overlays.append(TimelineClip(id: alias, sourceAssetID: alias, sourceStart: sourceStart, sourceDuration: length,
                     timelineStart: shotStart, rate: image ? 1 : playbackRate, volume: 0,
                     holdDuration: image ? nil : max(0, timelineLength - length / playbackRate), visualPlacement: placement,
@@ -983,11 +991,12 @@ enum CaptionGuides {
         }
         let cameraPulses = try document.cameraEffects.map { effect -> CameraPulse in
             guard [nil, "semantic_crop_pulse"].contains(effect.raw["token"]?.stringValue),
-                  [nil, "sine_pulse"].contains(effect.raw["easing"]?.stringValue),
+                  [nil, CameraEmphasis.pulseEasing, CameraEmphasis.holdEasing].contains(effect.raw["easing"]?.stringValue),
                   let item = items.first(where: { $0.kind == .cameraEffect && $0.id == effect.id }) else {
                 throw NativeEditorRenderError.unsupportedLane("camera effect")
             }
-            return CameraPulse(id: effect.id, start: item.start, end: item.end, intensity: effect.raw["intensity"]?.numberValue ?? 0.04)
+            return CameraPulse(id: effect.id, start: item.start, end: item.end, intensity: effect.raw["intensity"]?.numberValue ?? 0.04,
+                               easing: effect.raw["easing"]?.stringValue == CameraEmphasis.holdEasing ? .easeInHold : nil)
         }
         var motionProgram: MotionSceneProgram?
         if !document.motionScenes.isEmpty {

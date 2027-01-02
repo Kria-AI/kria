@@ -153,6 +153,21 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "stale-preview conflict, and KRI-1787's fetch-ahead of the offered looks (a cache, never "
         "an edit).",
     ),
+    "shot_version_switch": _g(
+        "agent_unsupported",
+        "showShotVersionAgain useShotVersionAgain useOriginalShot",
+        reason="Puts back the change with AI that she took off a clip a moment ago, from what the "
+        "open editor remembers. In chat she taps the change's card, which places it. In a Talking "
+        "or Voiceover edit the card also takes it out, so no copilot op switches it there.",
+    ),
+    "shot_version_queries": _g(
+        "not_an_edit",
+        "shotVersionItem shotVersion shotSlotID canShowShotVersionAgain setAsideShotVersionID "
+        "placeFixtureVersion showsShotVersion shotVersionAskID canUseShotVersionAgain "
+        "editorSlotID loadFootageChanges",
+        reason="Which change with AI a clip shows, and the offline editor's stand-in for the "
+        "server placing one (debug builds only).",
+    ),
     # --------------------------------------------------------------- timeline
     "clip_trim_and_move": _g(
         "agent_ops",
@@ -176,6 +191,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "agent_ops",
         "removeClip restoreClip deleteSelectedClip deleteSelection addClip addClips "
         "addDeviceTimelineMedia addLibraryVisual placeEditorSource removeVisualSelection "
+        "showOriginalShot "
         "splitSelectedClip",
         ("remove_clip", "add_unused_sources", "split_clip", "remove_visual_media"),
         reason="Chat can append ready, unused sources already in the edit's source pool. "
@@ -191,14 +207,12 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "clip_transition": _g(
         "agent_ops", "setClipTransition setTransitionAcrossVideo", ("set_transition",)
     ),
+    # KRI-1996: on a phone edit, Golden Hour only and on video clips only.
     "clip_look": _g(
-        "agent_unsupported",
+        "agent_ops",
         "setClipLookPreset updateClipLook setClipLookAdjustments",
-        reason="A phone-rendered edit cannot carry a clip look: its capability map closes "
-        "clips.looks (golden_hour compiles only on exact-canvas, unrotated sources) and the "
-        "editor refuses one on device (NativeEditorSession.canSetClipLook). Chat's FFmpeg "
-        "custom effects (apply_custom_effect) are cloud-only: the phone recipe has no field "
-        "for them (phone_authored_timeline refuses custom_effects).",
+        ("patch_slots",),
+        fields=("look_preset",),
     ),
     "clip_speed": _g(
         "agent_ops",
@@ -475,11 +489,9 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "(visual_library_edits).",
     ),
     "camera_effects": _g(
-        "agent_unsupported",
+        "agent_ops",
         "addCameraPulse setCameraEffectEasing setCameraEffectIntensity setCameraEffectTiming",
-        reason="The phone renderer refuses camera pulses pending device parity "
-        "(validate_phone_pilot_recipe, phone_authored_timeline) and a device edit closes "
-        "camera_effects. A cloud-rendered edit still takes add/patch/remove_camera_effect.",
+        ("add_camera_effect", "patch_camera_effect", "remove_camera_effect"),
     ),
     "drawing": _g(
         "agent_unsupported",
@@ -639,6 +651,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "pollVisualLibrary retryLibraryVisual loadSoundEffectCatalog end set "
         "auditPreviewWindow configureClipAudioForTesting configureReplacementSourcesForTesting "
         "discardPlaybackForNewJobForTesting finishScrubFramesForTesting "
+        "setSourcePoolForTesting "
         "setResolvedSourcesForTesting setPendingAddAdmissionForTesting previewSourceURLForTesting "
         "installLivePreviewForTesting scrubCopiesReadyForTesting finishSourcePreviewForTesting",
         reason="Loading, saving, rendering, importing and test fixtures change no creative lane.",
@@ -673,6 +686,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "
         "textElement textAnchor drawnTitleBlock captionPosition captionStyleSize captionStill "
         "clipTilt tiltBlockedReason tiltBackdropIsMissing clipDim dimBlockedReason "
+        "phoneLookBlockedReason isStillSlot "
         "canRotateVisual canStyleVisual visualStyleNeedsOnTop speakerBackgroundFocus "
         "canEditSpeakerFrame "
         "speakerEditingFrame speakerFrame speakerFrameRect speakerSelection speakerViewport "

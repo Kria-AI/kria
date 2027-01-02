@@ -9,9 +9,13 @@ from pathlib import Path
 
 import pytest
 
+from app.agents.edit_copilot import EditCopilotAgent
+from app.config import settings
 from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.brief_checks import (
     build_receipts,
+    check_requirement,
+    plan_facts_from_editor_payload,
     plan_facts_from_unified_montage,
 )
 from app.pipeline.guided_story import (
@@ -22,16 +26,27 @@ from app.pipeline.guided_story import (
     validate_guided_snapshot,
     validate_proposal_compiles,
 )
+from app.pipeline.text_stack_layout import measure_text_block
 from app.pipeline.unified_montage import (
     BriefView,
     UnifiedClip,
     brief_view,
     min_display_s,
+    montage_title,
     plan_unified_montage,
     skia_font_covers,
     title_from_facts,
 )
 from app.schemas.edit_proposal import EditProposalSnapshot
+from app.services.creation_text_composition import (
+    compose_creation_text,
+    snapshot_copy_constraints,
+)
+from app.services.phone_text_styling import (
+    approval_text_policy,
+    phone_text_policy_scope,
+    style_rows,
+)
 
 T0 = datetime(2026, 9, 20, 7, 0, tzinfo=UTC)
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -998,3 +1013,544 @@ def test_an_untitled_montage_never_prints_the_internal_montage_label():
                 leaks.append((lane, compiler_version))
     assert compiled_lanes == set(expected["title_lanes"])
     assert leaks == []
+
+
+# ── KRI-1967: one corner block asked with seconds ────────────────────────────
+_CORNER_UPPER = "Cristo Redentor"
+_CORNER_LOWER = "Rio de Janeiro, Brasil"
+
+
+def _corner_line(req_id: str, literal: str, **facts) -> BriefRequirement:
+    return BriefRequirement(id=req_id, kind="text", scope="global", literal=literal, facts=facts)
+
+
+def _corner_brief(
+    upper: dict | None = None, lower: dict | None = None, extra: tuple = ()
+) -> CreativeBrief:
+    """The KRI-1967 production brief: typed facts only, titles turned off."""
+    window = {"start_s": 5, "end_s": 9, "position": "top_left", "stack_id": "location"}
+    return CreativeBrief(
+        version=1,
+        requirements=[
+            _corner_line(
+                "r5",
+                _CORNER_UPPER,
+                **(upper if upper is not None else {**window, "heading_level": 1}),
+            ),
+            _corner_line(
+                "r6",
+                _CORNER_LOWER,
+                **(
+                    lower
+                    if lower is not None
+                    else {**window, "heading_level": 2, "below_text": _CORNER_UPPER}
+                ),
+            ),
+            BriefRequirement(id="r1", kind="timing", scope="global", facts={"duration_s": 9}),
+            BriefRequirement(id="r7", kind="text", scope="title", facts={"title": "off"}),
+            BriefRequirement(id="r8", kind="text", scope="global", facts={"closing_title": "off"}),
+            *extra,
+        ],
+    )
+
+
+def _label_intent(intent_id: str, text: str, media_ids: list[str]) -> dict:
+    """The clip-intent planner's filing of one line: a label with her words on the clip."""
+    return {
+        "intent_id": intent_id,
+        "op": "label",
+        "attribute": text,
+        "creator_text": text,
+        "status": "resolved",
+        "assignments": [
+            {"media_id": m, "value": text, "grounding": "creator_text"} for m in media_ids
+        ],
+    }
+
+
+def _corner_plan(brief: CreativeBrief, *, clips: int = 1, strategy: dict | None = None):
+    media = [f"c{i}" for i in range(clips)]
+    return plan_unified_montage(
+        [clip(i, duration=12.0) for i in range(clips)],
+        brief_view(brief),
+        strategy={
+            "target_duration_s": 9,
+            "preserve_source_audio": True,
+            "resolved_clip_intents": [
+                _label_intent("i1", _CORNER_UPPER, media),
+                _label_intent("i2", _CORNER_LOWER, media),
+            ],
+            **(strategy or {}),
+        },
+        clip_intents_enabled=True,
+        font_covers=skia_font_covers,
+    )
+
+
+def _drawn(plan) -> list[dict]:
+    compiled = compile_execution_plan(plan.guided_edit(), track=None)
+    return [
+        *compiled["text_elements"],
+        *(compiled.get("context_label_text_elements") or []),
+    ]
+
+
+def _box(row: dict) -> tuple[float, float]:
+    half = measure_text_block(row)["height"] / 1920 / 2
+    return row["y_frac"] - half, row["y_frac"] + half
+
+
+def _one_block(rows: list[dict], *, window=(5.0, 9.0)) -> tuple[dict, dict]:
+    assert sorted(row["text"].replace("\n", " ") for row in rows) == sorted(
+        [_CORNER_UPPER, _CORNER_LOWER]
+    ), [(row["id"], row["text"]) for row in rows]
+    upper, lower = sorted(rows, key=lambda row: row["y_frac"])
+    assert upper["text"].replace("\n", " ") == _CORNER_UPPER
+    for key in ("x_frac", "font_family", "color", "alignment"):
+        assert upper[key] == lower[key], key
+    assert upper["alignment"] == "left"
+    for row in (upper, lower):
+        assert (row["start_s"], row["end_s"]) == pytest.approx(window)
+    gap_px = (_box(lower)[0] - _box(upper)[1]) * 1920
+    assert gap_px >= 8, gap_px
+    return upper, lower
+
+
+def _styled(plan, rows: list[dict]) -> list[dict]:
+    """The phone's styling pass under the policy a job approved now is stamped with."""
+    settings.phone_text_styling_enabled, before = True, settings.phone_text_styling_enabled
+    policy = approval_text_policy({"target_duration_s": 9})
+    settings.phone_text_styling_enabled = before
+    assert policy is not None
+    with phone_text_policy_scope(policy):
+        return style_rows(rows, policy)
+
+
+@pytest.mark.parametrize("clips", [1, 3])
+def test_a_timed_corner_block_is_drawn_as_one_block(clips):
+    brief = _corner_brief()
+    plan = _corner_plan(brief, clips=clips)
+    rows = _drawn(plan)
+    _one_block(rows)
+    _one_block(_styled(plan, rows))
+    assert plan.snapshot.duration_s == pytest.approx(9.0)
+    assert plan.snapshot.opening_title is None
+    assert not plan.snapshot.clip_labels
+    assert not plan.dropped_label_clip_ids
+    assert [row for row in plan.intent_outcomes if row["status"] != "met"] == []
+
+
+def test_the_brief_check_meets_the_corner_block():
+    brief = _corner_brief()
+    plan = _corner_plan(brief)
+    facts = plan_facts_from_editor_payload({"text_elements": _styled(plan, _drawn(plan))})
+    for req in brief.live()[:2]:
+        assert check_requirement(req, facts).status == "met", req.literal
+
+
+def test_two_lines_not_asked_as_a_block_stay_clip_labels():
+    # Negative control: her words with no typed corner or window are the planner's labels.
+    plan = _corner_plan(_corner_brief(upper={}, lower={}))
+    assert not plan.snapshot.pinned_texts
+    assert [label.text for label in plan.snapshot.clip_labels] == [_CORNER_UPPER]
+
+
+def test_a_three_line_block_keeps_its_reading_order():
+    window = {"start_s": 5, "end_s": 9, "position": "top_left", "stack_id": "location"}
+    third = _corner_line("r9", "Brasil 2026", **window, heading_level=3)
+    plan = _corner_plan(_corner_brief(extra=(third,)))
+    rows = _styled(plan, _drawn(plan))
+    ordered = sorted(rows, key=lambda row: row["y_frac"])
+    assert [row["text"].replace("\n", " ") for row in ordered] == [
+        _CORNER_UPPER,
+        _CORNER_LOWER,
+        "Brasil 2026",
+    ]
+    assert len({(row["x_frac"], row["font_family"], row["color"]) for row in rows}) == 1
+    for above, below in zip(ordered, ordered[1:]):
+        assert _box(below)[0] - _box(above)[1] > 0
+
+
+def test_lines_joined_by_below_text_alone_share_the_corner_and_window():
+    plan = _corner_plan(
+        _corner_brief(
+            upper={"start_s": 5, "end_s": 9, "position": "top_left"},
+            lower={"below_text": _CORNER_UPPER},
+        )
+    )
+    _one_block(_drawn(plan))
+    assert len({pin.stack_id for pin in plan.snapshot.pinned_texts}) == 1
+
+
+def test_a_block_without_seconds_covers_the_whole_video():
+    # The same one-label-per-clip fault: without seconds the second line was lost too.
+    block = {"position": "top_left", "stack_id": "location"}
+    plan = _corner_plan(_corner_brief(upper=block, lower=block))
+    _one_block(_drawn(plan), window=(0.0, plan.snapshot.duration_s))
+
+
+@pytest.mark.parametrize("corner", ["top_right", "bottom_left", "bottom_right"])
+def test_a_block_in_another_corner_is_still_one_block(corner):
+    block = {"start_s": 5, "end_s": 9, "position": corner, "stack_id": "location"}
+    plan = _corner_plan(
+        _corner_brief(upper={**block, "heading_level": 1}, lower={**block, "heading_level": 2})
+    )
+    upper, lower = sorted(_styled(plan, _drawn(plan)), key=lambda row: row["y_frac"])
+    assert upper["text"].replace("\n", " ") == _CORNER_UPPER
+    assert upper["x_frac"] == lower["x_frac"]
+    assert upper["alignment"] == lower["alignment"] == corner.rsplit("_", 1)[1]
+    assert _box(lower)[0] - _box(upper)[1] > 0
+
+
+def test_turkish_lines_make_one_block():
+    window = {"start_s": 5, "end_s": 9, "position": "top_left", "stack_id": "konum bloğu"}
+    media = ["c0"]
+    plan = _corner_plan(
+        CreativeBrief(
+            version=1,
+            requirements=[
+                _corner_line("r1", "Kız Kulesi", **window),
+                _corner_line("r2", "İstanbul, Türkiye", **window),
+            ],
+        ),
+        strategy={
+            "resolved_clip_intents": [
+                _label_intent("i1", "Kız Kulesi", media),
+                _label_intent("i2", "İstanbul, Türkiye", media),
+            ]
+        },
+    )
+    rows = sorted(_drawn(plan), key=lambda row: row["y_frac"])
+    assert [row["text"] for row in rows] == ["Kız Kulesi", "İstanbul, Türkiye"]
+    assert rows[0]["x_frac"] == rows[1]["x_frac"]
+
+
+def test_confirmed_pins_are_completed_not_doubled():
+    confirmed = [
+        {"text": _CORNER_LOWER, "corner": "top_left", "start_s": 5, "end_s": 9},
+        {"text": _CORNER_UPPER, "corner": "top_left", "start_s": 5, "end_s": 9},
+    ]
+    plan = _corner_plan(_corner_brief(), strategy={"pinned_texts": confirmed})
+    assert [pin.text for pin in plan.snapshot.pinned_texts] == [_CORNER_UPPER, _CORNER_LOWER]
+    _one_block(_drawn(plan))
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        # Seconds past the end of the 9 s edit, and a layer too short to read.
+        _corner_brief(
+            upper={"start_s": 20, "end_s": 24, "position": "top_left", "stack_id": "l"},
+            lower={"stack_id": "l"},
+        ),
+        _corner_brief(
+            upper={"start_s": 5, "end_s": 5.1, "position": "top_left", "stack_id": "l"},
+            lower={"stack_id": "l"},
+        ),
+        # The middle is not a corner; one unfit line leaves the whole block.
+        _corner_brief(
+            upper={"start_s": 5, "end_s": 9, "position": "top_left", "stack_id": "l"},
+            lower={"start_s": 5, "end_s": 9, "position": "middle", "stack_id": "l"},
+        ),
+        _corner_brief(
+            upper={"closing": True, "position": "top_left", "start_s": 5},
+            lower={"closing": True, "position": "top_left", "start_s": 5},
+        ),
+    ],
+)
+def test_a_block_that_cannot_be_pinned_keeps_todays_path(brief):
+    plan = _corner_plan(brief)
+    assert not plan.snapshot.pinned_texts
+    assert plan.snapshot.clip_labels
+
+
+def test_a_block_that_would_pass_the_pin_limit_is_not_split():
+    confirmed = [{"text": f"Pin {i}", "corner": "bottom_left"} for i in range(3)]
+    plan = _corner_plan(_corner_brief(), strategy={"pinned_texts": confirmed})
+    assert [pin.text for pin in plan.snapshot.pinned_texts] == ["Pin 0", "Pin 1", "Pin 2"]
+    assert plan.snapshot.clip_labels
+
+
+def test_a_timed_line_for_one_clip_is_still_that_clips_label():
+    brief = CreativeBrief(
+        version=1,
+        requirements=[
+            BriefRequirement(
+                id="r1",
+                kind="text",
+                scope="clip:c1",
+                literal="The bridge",
+                facts={"position": "top_left", "start_s": 5, "end_s": 9},
+            )
+        ],
+    )
+    plan = _corner_plan(
+        brief,
+        clips=3,
+        strategy={"resolved_clip_intents": [_label_intent("i1", "The bridge", ["c1"])]},
+    )
+    assert not plan.snapshot.pinned_texts
+    assert [(x.media_id, x.text) for x in plan.snapshot.clip_labels] == [("c1", "The bridge")]
+
+
+def test_a_withdrawn_line_leaves_the_rest_of_the_block():
+    brief = _corner_brief()
+    brief.requirements[1] = brief.requirements[1].model_copy(update={"status": "superseded"})
+    plan = _corner_plan(brief)
+    assert [row["text"] for row in _drawn(plan)] == [_CORNER_UPPER]
+
+
+def test_the_approval_title_question_sees_no_title_in_a_corner_block():
+    strategy = {"resolved_clip_intents": [_label_intent("i1", _CORNER_UPPER, ["c0"])]}
+    assert montage_title(strategy, _corner_brief()) is None
+
+
+_CORNER_REQUEST = (
+    "Make a montage with this one clip. Make it 9 seconds. Keep the clip’s own sound. "
+    "On the top left, write “Cristo Redentor” from 5s to 9s, and under it "
+    "“Rio de Janeiro, Brasil”, also from 5s to 9s. No opening title and no closing text."
+)
+
+
+def test_the_creation_text_step_sees_the_block_and_adds_nothing(monkeypatch):
+    brief = _corner_brief()
+    plan = _corner_plan(brief)
+    seen = []
+
+    def run(self, input, *, ctx=None):
+        seen.append(input)
+        answer = {"intent": "describe", "ops": [], "confidence": 1.0, "reply": "ok"}
+        return self.parse(json.dumps(answer), input)
+
+    monkeypatch.setattr(EditCopilotAgent, "run", run)
+    drops: list = []
+    composed = compose_creation_text(
+        plan.snapshot,
+        creator_request=_CORNER_REQUEST,
+        copy_constraints=snapshot_copy_constraints(plan.snapshot),
+        text_requirements=brief.live(),
+        drops=drops,
+    )
+    assert seen, "the composer is asked, and must see both lines already there"
+    assert [row["text"] for row in seen[0].variant_snapshot["text_bars"]] == [
+        _CORNER_UPPER,
+        _CORNER_LOWER,
+    ]
+    assert [drop for drop in drops if drop.reason == "hierarchy_unmet"] == []
+    plan.snapshot = composed
+    _one_block(_drawn(plan))
+
+
+def _lines_plan(*lines: BriefRequirement, strategy: dict | None = None, clips: int = 1):
+    brief = CreativeBrief(
+        version=1,
+        requirements=[
+            *lines,
+            BriefRequirement(id="t", kind="timing", scope="global", facts={"duration_s": 9}),
+        ],
+    )
+    return brief, _corner_plan(
+        brief, clips=clips, strategy={"resolved_clip_intents": [], **(strategy or {})}
+    )
+
+
+def _pins(plan) -> list[tuple[str, str, float | None, float | None]]:
+    return [(p.text, p.corner, p.start_s, p.end_s) for p in plan.snapshot.pinned_texts or []]
+
+
+def _at(corner: str, start: float, end: float, **facts) -> dict:
+    return {"position": corner, "start_s": start, "end_s": end, **facts}
+
+
+def test_the_same_words_asked_at_two_places_are_two_pins():
+    _brief, plan = _lines_plan(
+        _corner_line("a", "Wait for it", **_at("top_left", 0, 2)),
+        _corner_line("b", "Wait for it", **_at("bottom_right", 6, 8)),
+    )
+    assert _pins(plan) == [
+        ("Wait for it", "top_left", 0, 2),
+        ("Wait for it", "bottom_right", 6, 8),
+    ]
+
+
+def test_a_confirmed_pin_belongs_to_the_line_in_its_place():
+    _brief, plan = _lines_plan(
+        _corner_line("a", "Wait for it", **_at("top_left", 0, 2)),
+        _corner_line("b", "Wait for it", **_at("bottom_right", 6, 8)),
+        strategy={
+            "pinned_texts": [
+                {"text": "Wait for it", "corner": "bottom_right", "start_s": 6, "end_s": 8}
+            ]
+        },
+    )
+    assert sorted(_pins(plan)) == [
+        ("Wait for it", "bottom_right", 6, 8),
+        ("Wait for it", "top_left", 0, 2),
+    ]
+
+
+def test_two_blocks_sharing_a_line_keep_all_four_pins():
+    _brief, plan = _lines_plan(
+        _corner_line("a", "Day one", **_at("top_left", 0, 3, stack_id="s1")),
+        _corner_line("b", "Rio", **_at("top_left", 0, 3, stack_id="s1")),
+        _corner_line("c", "Day two", **_at("top_left", 5, 9, stack_id="s2")),
+        _corner_line("d", "Rio", **_at("top_left", 5, 9, stack_id="s2")),
+    )
+    assert [p[0] for p in _pins(plan)] == ["Day one", "Rio", "Day two", "Rio"]
+
+
+def test_below_text_joins_the_line_in_its_own_stack():
+    _brief, plan = _lines_plan(
+        _corner_line("a", "Rio", **_at("top_left", 0, 3, stack_id="s1")),
+        _corner_line("b", "Day one", **_at("top_left", 0, 3, stack_id="s1", below_text="Rio")),
+        _corner_line("c", "Rio", **_at("bottom_left", 5, 9, stack_id="s2")),
+        _corner_line("d", "Day two", **_at("bottom_left", 5, 9, stack_id="s2", below_text="Rio")),
+    )
+    pins = plan.snapshot.pinned_texts
+    assert [(p.text, p.stack_id) for p in pins] == [
+        ("Rio", "s1"),
+        ("Day one", "s1"),
+        ("Rio", "s2"),
+        ("Day two", "s2"),
+    ]
+
+
+@pytest.mark.parametrize("field", ["opening_title", "closing_title"])
+def test_a_strategy_title_with_a_block_line_is_not_drawn_twice(field):
+    brief = _corner_brief()
+    strategy = {field: _CORNER_UPPER}
+    plan = _corner_plan(brief, strategy=strategy)
+    _one_block(_drawn(plan))
+    assert getattr(plan.snapshot, field) is None
+    assert montage_title(strategy, brief) is None
+
+
+@pytest.mark.parametrize(
+    ("field", "asked"),
+    [
+        ("opening_title", {"scope": "title"}),
+        ("closing_title", {"scope": "global", "facts": {"closing": True}}),
+    ],
+)
+def test_words_also_asked_as_a_title_or_ending_are_both_drawn(field, asked):
+    brief = _corner_brief()
+    brief.requirements = [r for r in brief.requirements if r.id not in ("r7", "r8")] + [
+        BriefRequirement(id="t1", kind="text", literal=_CORNER_UPPER, **asked)
+    ]
+    plan = _corner_plan(brief, strategy={field: _CORNER_UPPER})
+    assert getattr(plan.snapshot, field) == _CORNER_UPPER
+    assert len(plan.snapshot.pinned_texts) == 2
+
+
+def test_block_words_in_positional_labels_are_not_drawn_and_the_rest_stay_put():
+    strategy = {"shot_labels": [_CORNER_UPPER, "Lapa", _CORNER_LOWER, "Urca"]}
+    strategy["resolved_clip_intents"] = []
+    plan = _corner_plan(_corner_brief(), clips=4, strategy=strategy)
+    # The same labels with no corner asked: each word sits on its own clip.
+    plain = _corner_plan(_corner_brief(upper={}, lower={}), clips=4, strategy=strategy)
+    rows = [(x.media_id, x.text) for x in plain.snapshot.clip_labels]
+    assert [(x.media_id, x.text) for x in plan.snapshot.clip_labels] == [rows[1], rows[3]]
+    assert not plan.dropped_label_clip_ids
+    assert len(plan.snapshot.pinned_texts) == 2
+
+
+def test_an_emoji_block_line_leaves_other_emoji_labels():
+    _brief, plan = _lines_plan(
+        _corner_line("a", "Rio", **_at("top_left", 0, 3, stack_id="s")),
+        _corner_line("b", "🌴", **_at("top_left", 0, 3, stack_id="s")),
+        clips=2,
+        strategy={
+            "resolved_clip_intents": [
+                _label_intent("i1", "🔥", ["c0"]),
+                _label_intent("i2", "🌴", ["c1"]),
+            ]
+        },
+    )
+    assert [x.text for x in plan.snapshot.clip_labels] == ["🔥"]
+    assert [p[0] for p in _pins(plan)] == ["Rio", "🌴"]
+
+
+def test_the_title_question_agrees_when_the_block_falls_outside_the_edit():
+    late = _at("top_left", 20, 24, stack_id="s")
+    brief, plan = _lines_plan(
+        _corner_line("a", _CORNER_UPPER, **late),
+        _corner_line("b", _CORNER_LOWER, **late),
+    )
+    # The block is dropped, and the render still burns its first line as the title.
+    assert all(pin.start_s is None for pin in plan.snapshot.pinned_texts or [])
+    title = montage_title({"target_duration_s": 9}, brief)
+    assert title in [row["text"] for row in _drawn(plan)]
+
+
+def test_a_line_timed_by_at_and_hold_gets_that_window():
+    timed = {"position": "top_left", "at_s": 5, "hold_s": 2, "stack_id": "s"}
+    _brief, plan = _lines_plan(
+        _corner_line("a", _CORNER_UPPER, **timed),
+        _corner_line("b", _CORNER_LOWER, position="top_left", stack_id="s"),
+    )
+    assert [p[2:] for p in _pins(plan)] == [(5, 7), (5, 7)]
+
+
+@pytest.mark.parametrize(
+    "timing",
+    [{"at_s": 5}, {"hold_s": 2}, {"duration_s": 2}, {"triggers": ["Rio"]}],
+)
+def test_a_timing_fact_with_no_window_never_pins_the_whole_video(timing):
+    upper = {"position": "top_left", "stack_id": "s", **timing}
+    plan = _corner_plan(_corner_brief(upper=upper, lower={"stack_id": "s"}))
+    assert not plan.snapshot.pinned_texts
+    assert plan.snapshot.clip_labels
+
+
+def _shot_label(intent_id: str, text: str, where: str, media_ids: list[str]) -> dict:
+    """Words the creator asked for on the clips she described, not in a corner."""
+    return {**_label_intent(intent_id, text, media_ids), "attribute": where}
+
+
+def test_a_label_asked_on_another_clip_keeps_the_same_words_as_a_block_line():
+    """Tadic on #3050: only the intents that stand for the block leave the labels."""
+    plan = _corner_plan(
+        _corner_brief(),
+        clips=3,
+        strategy={
+            "resolved_clip_intents": [
+                _label_intent("i1", _CORNER_UPPER, ["c0"]),
+                _label_intent("i2", _CORNER_LOWER, ["c0"]),
+                _shot_label("i3", _CORNER_LOWER, "the beach shot", ["c2"]),
+            ]
+        },
+    )
+    assert plan.snapshot.pinned_intent_ids == ["i1", "i2"]
+    assert [(x.media_id, x.text) for x in plan.snapshot.clip_labels] == [("c2", _CORNER_LOWER)]
+    assert sorted(row["text"] for row in _drawn(plan)) == sorted(
+        [_CORNER_UPPER, _CORNER_LOWER, _CORNER_LOWER]
+    )
+
+
+@pytest.mark.parametrize("op", ["label", "caption"])
+def test_a_block_line_filed_with_a_description_is_still_the_blocks(op):
+    """Nothing else accounts for the words, so a described intent is the line itself."""
+    lower = {**_shot_label("i2", _CORNER_LOWER, "the clip", ["c0"]), "op": op}
+    plan = _corner_plan(
+        _corner_brief(),
+        strategy={"resolved_clip_intents": [_label_intent("i1", _CORNER_UPPER, ["c0"]), lower]},
+    )
+    assert plan.snapshot.pinned_intent_ids == ["i1", "i2"]
+    assert [row["text"] for row in _drawn(plan)] == [_CORNER_UPPER, _CORNER_LOWER]
+
+
+def test_a_described_label_survives_when_the_line_is_already_a_confirmed_pin():
+    window = {"corner": "top_left", "start_s": 5, "end_s": 9}
+    plan = _corner_plan(
+        _corner_brief(),
+        clips=3,
+        strategy={
+            "pinned_texts": [
+                {"text": _CORNER_UPPER, **window},
+                {"text": _CORNER_LOWER, **window},
+            ],
+            "resolved_clip_intents": [_shot_label("i3", _CORNER_LOWER, "the beach shot", ["c2"])],
+        },
+    )
+    assert plan.snapshot.pinned_intent_ids is None
+    assert [(x.media_id, x.text) for x in plan.snapshot.clip_labels] == [("c2", _CORNER_LOWER)]

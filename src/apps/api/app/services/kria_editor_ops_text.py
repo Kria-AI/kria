@@ -28,6 +28,8 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+import structlog
+
 from app.kria.spoken_text_ask import SPOKEN_TEXT_ELEMENT_PREFIX
 from app.pipeline.title_family import is_asked_title, mark_asked_title, title_family_of
 from app.schemas.guided_edit_revision import MAX_GUIDED_EDITOR_TEXT_ELEMENTS
@@ -45,6 +47,8 @@ from app.services.kria_editor_ops import (
     is_caption_text_bar,
 )
 from app.text_fold import capitalize
+
+log = structlog.get_logger()
 
 MAX_TEXT_CHARS = 500
 MAX_SELECTOR_LIST = 100
@@ -115,6 +119,15 @@ def _relation_source(state: _DraftState, relation: str) -> dict[str, Any] | None
     return next((row for row in state.text if row.get("id") == relation), None)
 
 
+def _output_orientation(state: _DraftState) -> str | None:
+    assembly = getattr(state.job, "assembly_plan", None) or {}
+    return (
+        state.variant.get("output_orientation")
+        or (state.variant.get("guided_edit_revision") or {}).get("orientation")
+        or (assembly.get("guided_story_execution_plan") or {}).get("output_orientation")
+    )
+
+
 def normalize_text_relations(state: _DraftState) -> None:
     """Resolve relative add-text placement/timing after every bundle op ran."""
     total = _variant_total(state)
@@ -148,12 +161,7 @@ def normalize_text_relations(state: _DraftState) -> None:
                 row_canvas,
             )
 
-            assembly = getattr(state.job, "assembly_plan", None) or {}
-            orientation = (
-                state.variant.get("output_orientation")
-                or (state.variant.get("guided_edit_revision") or {}).get("orientation")
-                or (assembly.get("guided_story_execution_plan") or {}).get("output_orientation")
-            )
+            orientation = _output_orientation(state)
             canvas = (
                 canvas_for_orientation(orientation) if orientation else row_canvas(below_source)
             )
@@ -1026,7 +1034,10 @@ def op_replace_text_sequence(state: _DraftState, op: dict[str, Any]) -> None:
         row["start_s"], row["end_s"] = windows[index]
         if row["end_s"] <= row["start_s"]:
             raise KriaEditorOpError("That sequence would create a zero-duration text")
+        if (placed := state.asked_places.get(str(source.get("id")))) is not None:
+            state.asked_places[str(row["id"])] = placed
         if isinstance(patch, dict):
+            note_asked_place(state, row, patch)
             try:
                 apply_patch(row, patch)
             except KriaEditorOpError:
@@ -1091,10 +1102,13 @@ def fill_custom_axes(row: dict[str, Any], patch: dict[str, Any]) -> dict[str, An
 
 def apply_patch(row: dict[str, Any], patch: dict[str, Any]) -> None:
     """Apply a parser-validated patch (re-validated where the compiler can't trust it)."""
+    from app.agents.edit_copilot import NAMED_SPOT  # noqa: PLC0415
     from app.services.kria_editor_ops import _TEXT_STYLE_FIELDS  # noqa: PLC0415
 
     patch = fill_custom_axes(row, patch)
     for key, value in patch.items():
+        if key == NAMED_SPOT:
+            continue  # read by `note_asked_place`, never stored on the text
         if key == "size_scale":
             base = row.get("size_px")
             base = float(base) if isinstance(base, (int, float)) else 72.0
@@ -1127,12 +1141,180 @@ def apply_patch(row: dict[str, Any], patch: dict[str, Any]) -> None:
         row.pop("y_frac", None)
 
 
+def _named_spot(patch: Mapping[str, Any]) -> str | None:
+    """The top or the bottom when the op names it, alone or as part of a corner. Numbers are an
+    exact spot, also when a corner uses the same ones: only the parser sees the word."""
+    from app.agents.edit_copilot import NAMED_SPOT  # noqa: PLC0415
+
+    for spot in (patch.get("position"), patch.get(NAMED_SPOT)):
+        if spot in ("top", "bottom"):
+            return spot
+    return None
+
+
+def note_asked_place(state: _DraftState, row: dict[str, Any], patch: Mapping[str, Any]) -> None:
+    """Remember that this turn names a place for ``row`` (KRI-1994). Call before the patch lands:
+    a named spot drops the row's own x, which the placement gives back."""
+    spot = _named_spot(patch)
+    if spot is None:
+        if not {"position", "x_frac", "y_frac"} & set(patch):
+            return
+        y, was_y = _number(patch.get("y_frac")), _number(row.get("y_frac"))
+        if (y is None and patch.get("position") in (None, "custom")) or (
+            y is not None and was_y is not None and math.isclose(y, was_y, abs_tol=1e-3)
+        ):
+            # Only the side changes: a height this turn did not ask for gets no comment, and one
+            # an earlier op of the turn asked for still counts.
+            spot = state.asked_places.get(str(row.get("id")), ("side", None))[0]
+    key = str(row.get("id"))
+    x = _number(row.get("x_frac"))
+    if x is None and key in state.asked_places:
+        x = state.asked_places[key][1]
+    state.asked_places[key] = (spot or "exact", x)
+
+
+def _portrait(state: _DraftState, row: dict[str, Any]) -> bool:
+    """The apps fit a landscape video between their controls, so only 9:16 has covered edges."""
+    from app.pipeline.canvas import PORTRAIT, canvas_for_orientation  # noqa: PLC0415
+    from app.pipeline.text_stack_layout import row_canvas  # noqa: PLC0415
+
+    orientation = _output_orientation(state)
+    canvas = canvas_for_orientation(orientation) if orientation else row_canvas(row)
+    return canvas == PORTRAIT
+
+
+def keep_text_clear_of_apps(state: _DraftState, before: list[dict[str, Any]]) -> None:
+    """Texts an op of this turn placed: "the top" goes just below what Reels and TikTok cover and
+    "the bottom" just above it; any other spot stays exactly where it was asked, and the reply
+    says when the apps cover it. A text no op placed is never moved or commented on."""
+    from app.agents._schemas.text_element import narrated_storyboard_row_updates  # noqa: PLC0415
+    from app.kria.reply_language import say  # noqa: PLC0415
+    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+    from app.pipeline.phone_text_style import measure_box  # noqa: PLC0415
+    from app.pipeline.platform_safe_area import (  # noqa: PLC0415
+        BUTTON_COLUMN_LEFT,
+        SAFE_BOTTOM,
+        SAFE_TOP,
+        covered_edge,
+        turned_box,
+    )
+
+    def drawn_box(row: dict[str, Any]) -> tuple[float, float, float, float]:
+        # On a copy: measuring writes the whole-pixel size it fitted back onto the row.
+        shown = copy.deepcopy({**row, **narrated_storyboard_row_updates(row)})
+        return turned_box(shown, measure_box(shown, PORTRAIT), PORTRAIT)
+
+    was = {row.get("id"): row for row in before}
+    covered: dict[str, list[dict[str, Any]]] = {}
+    stacks: dict[str, list[dict[str, Any]]] = {}
+    for row in state.text:
+        asked = state.asked_places.get(str(row.get("id")))
+        if asked is None or row.get("removed") or is_caption_text_bar(row):
+            continue
+        try:
+            if not _portrait(state, row):
+                continue
+            spot, x = asked
+            if spot in ("top", "bottom"):
+                placed = {**row, "position": "custom", "y_frac": 0.5}
+                if placed.get("x_frac") is None:
+                    # The named spot says a height only: the text keeps its own side.
+                    side = {"left": 0.08, "right": 0.92}.get(str(row.get("alignment")), 0.5)
+                    placed["x_frac"] = side if x is None else x
+                _left, top, _right, bottom = drawn_box(placed)
+                if spot == "top":
+                    placed["y_frac"] = round(SAFE_TOP + 0.5 - top, 5)
+                    row.update(placed)
+                elif _NAMED_Y["bottom"] + bottom - 0.5 > SAFE_BOTTOM:
+                    placed["y_frac"] = round(SAFE_BOTTOM + 0.5 - bottom, 5)
+                    row.update(placed)
+                family = title_family_of(row.get("id"))
+                if family is not None:
+                    stacks.setdefault(family, []).append(row)
+            box = drawn_box(row)
+            edge = covered_edge(box)
+        except Exception:  # noqa: BLE001 - advice about a text never costs the creator the edit
+            log.warning("kria_text_safe_area_unmeasured", text_id=row.get("id"), exc_info=True)
+            continue
+        if edge == "buttons" and box[2] - box[0] > BUTTON_COLUMN_LEFT - _EDGE_MARGIN:
+            continue  # too wide to move clear of the buttons: nothing useful to say
+        if edge is not None and (spot != "side" or edge == "buttons"):
+            covered.setdefault(edge, []).append(row)
+    for rows in stacks.values():
+        _keep_stack_together(rows, was)
+
+    def note(edge: str, line: str) -> None:
+        state.notices.append(line)
+        state.notice_texts[line] = [str(row.get("id")) for row in covered[edge]]
+
+    def names(edge: str) -> str:
+        texts = (" ".join(str(row.get("text") or "").split()) for row in covered[edge])
+        short = (text if len(text) <= 40 else text[:39].rstrip() + "…" for text in texts)
+        return ", ".join(f"“{text}”" for text in short)
+
+    if "top" in covered:
+        note(
+            "top",
+            say(
+                en="Instagram and TikTok show the account name over {names} there. Ask me to put "
+                "it at the top and I'll place it just below.",
+                tr="Instagram ve TikTok orada {names} yazısının üstüne hesap adını koyuyor. "
+                "“Üste koy” dersen hemen altına yerleştiririm.",
+                names=names("top"),
+            ),
+        )
+    if "bottom" in covered:
+        note(
+            "bottom",
+            say(
+                en="Instagram and TikTok show the account name and description over {names} "
+                "there. A little higher keeps it clear.",
+                tr="Instagram ve TikTok orada {names} yazısının üstüne hesap adını ve açıklamayı "
+                "koyuyor. Biraz yukarısı açıkta kalır.",
+                names=names("bottom"),
+            ),
+        )
+    if "buttons" in covered:
+        note(
+            "buttons",
+            say(
+                en="Instagram and TikTok show their like and share buttons over {names} there. A "
+                "little further left keeps it clear.",
+                tr="Instagram ve TikTok orada {names} yazısının üstüne beğeni ve paylaşma "
+                "düğmelerini koyuyor. Biraz solu açıkta kalır.",
+                names=names("buttons"),
+            ),
+        )
+
+
+# The side margin the chat's corners use; a text moved left still needs it.
+_EDGE_MARGIN = 0.08
+
+
+def _keep_stack_together(rows: list[dict[str, Any]], was: Mapping[Any, dict[str, Any]]) -> None:
+    """The lines of one stacked title keep their distances: the block goes where its first
+    line was put, instead of every line landing on the same height."""
+    heights = [_number((was.get(row.get("id")) or {}).get("y_frac")) for row in rows]
+    if len(rows) < 2 or None in heights:
+        return
+    first = min(range(len(rows)), key=lambda index: heights[index])
+    last = max(range(len(rows)), key=lambda index: heights[index])
+    # At the top the first line decides, at the bottom the last one.
+    anchor = first if float(rows[first].get("y_frac") or 0.0) < 0.5 else last
+    shift = float(rows[anchor].get("y_frac") or _NAMED_Y["bottom"]) - heights[anchor]
+    for row, height in zip(rows, heights, strict=True):
+        x = row.get("x_frac")
+        row.update(position="custom", y_frac=round(height + shift, 5))
+        row["x_frac"] = 0.5 if x is None else x
+
+
 def op_patch_text(state: _DraftState, op: dict[str, Any]) -> None:
     patch = op.get("patch")
     if not isinstance(patch, dict) or not patch:
         raise KriaEditorOpError("No portable text style fields were supplied")
     rows = _targets(state, op)
     for row in rows:
+        note_asked_place(state, row, patch)
         apply_patch(row, patch)
     state.changed.add("text")
     state.summary = f"Restyle {_plural(len(rows), 'text')}"
@@ -1580,6 +1762,7 @@ def add_text_v2(state: _DraftState, op: dict[str, Any]) -> None:
         row["id"] = f"kria-{uuid.uuid4().hex}"
     patch = op.get("patch")
     if isinstance(patch, dict) and patch:
+        note_asked_place(state, row, patch)
         apply_patch(row, patch)
         defaults -= set(patch)
     from app.pipeline.informative_text import mark_default_fields  # noqa: PLC0415

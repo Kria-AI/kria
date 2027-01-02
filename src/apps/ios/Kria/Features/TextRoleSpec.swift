@@ -59,8 +59,8 @@ struct TextRoleSpec: Identifiable, Sendable {
     static let positions = ["top_left", "top", "top_right", "middle", "bottom_left", "bottom", "bottom_right"]
     /// The server's `LABEL_ANCHORS`, used when the API does not send its own.
     static let fallbackAnchors: [String: TextAnchor] = [
-        "top_left": TextAnchor(x: 0.08, y: 0.12, alignment: "left"), "top": TextAnchor(x: 0.5, y: 0.12, alignment: "center"),
-        "top_right": TextAnchor(x: 0.92, y: 0.12, alignment: "right"), "middle": TextAnchor(x: 0.5, y: 0.5, alignment: "center"),
+        "top_left": TextAnchor(x: 0.08, y: 0.17, alignment: "left"), "top": TextAnchor(x: 0.5, y: 0.17, alignment: "center"),
+        "top_right": TextAnchor(x: 0.92, y: 0.17, alignment: "right"), "middle": TextAnchor(x: 0.5, y: 0.5, alignment: "center"),
         "bottom_left": TextAnchor(x: 0.08, y: 0.78, alignment: "left"), "bottom": TextAnchor(x: 0.5, y: 0.78, alignment: "center"),
         "bottom_right": TextAnchor(x: 0.92, y: 0.78, alignment: "right"),
     ]

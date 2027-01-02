@@ -279,13 +279,13 @@ def test_apply_landscape_fit_is_a_noop_for_portrait_sources_and_landscape_canvas
     assert apply_landscape_fit(landscape_canvas, _landscape_bindings(), "fit") is landscape_canvas
 
 
-def test_apply_landscape_fit_skips_looked_clips():
+def test_apply_landscape_fit_gives_a_graded_clip_its_bars():
     bindings = tuple(_binding(f"c{i}", width=1080, height=1920) for i in range(3))
     recipe = _compile("fill", bindings=bindings, extras={"recipe": {"color_grade": "golden_hour"}})
     assert all(c.look == "golden_hour" for c in _clips(recipe))
-    # Pretend the sources turned out landscape: a look is never transformed.
-    landscape = _landscape_bindings()
-    assert apply_landscape_fit(recipe, landscape, "fit") is recipe
+    # KRI-1996: the engine grades before it frames, so a look no longer costs a clip its bars.
+    fitted = apply_landscape_fit(recipe, _landscape_bindings(), "fit")
+    assert all(c.look == "golden_hour" and c.transform.scale == 0.31640625 for c in _clips(fitted))
 
 
 # ---- a repointed slot recomputes its transform for the NEW source -----------

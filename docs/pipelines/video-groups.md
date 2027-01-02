@@ -37,7 +37,10 @@ undo, chat's "undo that", an earlier draft) also brings the layer back into its 
 group only when none of its rows is left and nothing is set aside to restore. An effect on a cut has no
 row: a Save drops it when both clips of its cut are gone. How it plays is in
 [cut-effects.md](cut-effects.md). A loop is a record of version 2 with
-`placement.type = "loop"`: [loops.md](loops.md).
+`placement.type = "loop"`: [loops.md](loops.md). Her footage changed with AI in a Talking or Voiceover
+edit is a record of version 3 (`footage_change`) that names seconds of her file and has no row either:
+[visual-asks.md](visual-asks.md), "Talking and Voiceover". It is not a generated moment, so chat and the
+inspector leave it out (`effect_groups.moments`).
 
 ## The record
 

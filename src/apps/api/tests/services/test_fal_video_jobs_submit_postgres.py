@@ -503,7 +503,7 @@ def test_fm9_the_daily_count_is_per_account_and_for_fal_alone(world, monkeypatch
         (MODEL, {"duration": 0}, "unpriced"),
         (MODEL, {"audio": True}, "unpriced"),
         (MODEL, {"hdr": True}, "unpriced"),
-        (MODEL, {"aspect_ratio": "16:9"}, "unpriced"),
+        (MODEL, {"aspect_ratio": "1:1"}, "unpriced"),  # 16:9 is made for a horizontal video (T3)
         (MODEL, {"aspect_ratio": None}, "unpriced"),
         (MODEL, {"prompt": ""}, "unpriced"),
         (MODEL, {"prompt": " \n"}, "unpriced"),

@@ -2,7 +2,7 @@
   "fixture_id": "action_clip_look",
   "provenance": "authored",
   "footage": "harbor_run",
-  "description": "Parity group clip_look: a plain request on a phone snapshot, expecting the op applied. Look presets are not offered on the phone today; expected to fail.",
+  "description": "Parity group clip_look: a plain request on a phone snapshot, expecting the op applied.",
   "turns": [
     {
       "turn_id": "t0",
@@ -343,12 +343,13 @@
               "removed": true,
               "transition_after": true,
               "transition_duration_s": true,
-              "look_preset": false,
+              "look_preset": true,
               "playback_rate": true,
               "source_crop": true,
               "muted": true,
               "source_audio_volume": true,
-              "tilt": true
+              "tilt": true,
+              "golden_hour_only": true
             },
             "source_pool": [
               {
@@ -516,17 +517,7 @@
             },
             "editor_ops_version": 2
           }
-        },
-        "raw_text": "{\n  \"intent\": \"reject\",\n  \"ops\": [],\n  \"confidence\": 1.0,\n  \"reply\": \"Custom looks aren't available for this edit yet.\",\n  \"suggestions\": [],\n  \"needs_clarification\": false,\n  \"clarification_context\": null,\n  \"pending_actions\": [],\n  \"unmet_requests\": [\n    {\n      \"request\": \"Give the whole video a golden hour look.\",\n      \"reason\": \"Look presets are not supported for this edit.\"\n    }\n  ],\n  \"claimed_ops\": []\n}",
-        "prompt_version": "2026-11-11-v122",
-        "model_actual": "gemini-3.1-pro-preview",
-        "recorded_at": "2026-11-13T08:18:25Z",
-        "latency_s": 15.18,
-        "model_calls": 1,
-        "tokens_in": 28736,
-        "tokens_out": 134,
-        "tokens_thoughts": 1097,
-        "test_run_id": "rf-baseline-20261113-b"
+        }
       }
     }
   ],
@@ -547,8 +538,7 @@
           }
         ],
         "stage": "parsed",
-        "reference_compiles": false,
-        "blocked_reason": "patch_slots: unsupported timeline field: look_preset"
+        "reference_compiles": true
       },
       "source": "Give the whole video a golden hour look.",
       "introduced_in_turn": 0,
@@ -674,17 +664,11 @@
       "title",
       "transition"
     ],
-    "parsed_ops": [],
-    "parse_outcome": "unsupported",
-    "parse_reasons": [
-      {
-        "op": "patch_slots",
-        "reason": "capability_unavailable",
-        "detail": "unsupported timeline field: look_preset"
-      }
-    ]
-  },
-  "baseline": {
-    "clip_look-op-applied": "unmet"
+    "parsed_ops": [
+      "patch_slots"
+    ],
+    "parse_outcome": "proposed",
+    "parse_reasons": [],
+    "compiles": true
   }
 }

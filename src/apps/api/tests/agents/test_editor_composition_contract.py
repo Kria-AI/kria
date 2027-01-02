@@ -16,6 +16,7 @@ def test_partial_coordinate_patch_does_not_invent_the_other_axis(patch):
 
 def test_explicit_position_preset_still_supplies_its_anchor():
     assert _resolve_placement({"position": "bottom", "x_frac": 0.12}) == {
+        "named_spot": "bottom",
         "position": "custom",
         "x_frac": 0.12,
         "y_frac": 0.85,

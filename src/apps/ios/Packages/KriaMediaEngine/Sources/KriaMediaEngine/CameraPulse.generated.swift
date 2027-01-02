@@ -6,17 +6,24 @@ public struct CameraPulse: Codable, Equatable, Sendable {
     public let start: Double
     public let end: Double
     public let intensity: Double
-    public init(id: String, start: Double, end: Double, intensity: Double = 0.04) {
-        self.id = id; self.start = start; self.end = end; self.intensity = intensity
+    /// nil is the original pulse; the hold pushes in, holds and eases back out.
+    public enum Easing: String, Codable, Equatable, Sendable { case easeInHold = "ease_in_hold" }
+    public let easing: Easing?
+    public init(id: String, start: Double, end: Double, intensity: Double = 0.04,
+                easing: Easing? = nil) {
+        self.id = id; self.start = start; self.end = end
+        self.intensity = intensity; self.easing = easing
     }
-    private enum CodingKeys: String, CodingKey { case id, start, end, intensity }
+    private enum CodingKeys: String, CodingKey { case id, start, end, intensity, easing }
     public init(from decoder: Decoder) throws {
-        try rejectUnknownAssetFields(decoder, allowed: ["id", "start", "end", "intensity"])
+        try rejectUnknownAssetFields(
+            decoder, allowed: ["id", "start", "end", "intensity", "easing"])
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         start = try c.decode(Double.self, forKey: .start)
         end = try c.decode(Double.self, forKey: .end)
         intensity = try c.decode(Double.self, forKey: .intensity)
+        easing = try c.decodeIfPresent(Easing.self, forKey: .easing)
         try validate()
     }
     public func validate() throws {

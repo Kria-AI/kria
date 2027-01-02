@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.kria.clip_dim import parse_row_dim
 from app.kria.clip_tilt_row import canonical_row_tilt
 from app.pipeline.look_presets import normalize_look_adjustments, normalize_look_preset
-from app.schemas.edit_proposal import MAX_EDIT_PROPOSAL_MEDIA, MAX_PROPOSAL_DURATION_S
+from app.schemas.edit_proposal import MAX_EDITOR_SOURCES, MAX_PROPOSAL_DURATION_S
 from app.schemas.editor_window import EDITOR_MIN_CLIP_S, below_editor_minimum
 from app.services.editor_limits import (
     EDITOR_MAX_TIMELINE_SLOTS,
@@ -256,7 +256,7 @@ class GuidedEditorRevision(BaseModel):
     )
     base_generation: str = ""
     orientation: Literal["portrait", "landscape"] = "portrait"
-    sources: list[GuidedEditorSource] = Field(min_length=1, max_length=MAX_EDIT_PROPOSAL_MEDIA)
+    sources: list[GuidedEditorSource] = Field(min_length=1, max_length=MAX_EDITOR_SOURCES)
     segments: list[GuidedEditorSegment] = Field(min_length=1, max_length=MAX_GUIDED_EDITOR_SEGMENTS)
     audio: GuidedEditorAudio = Field(default_factory=GuidedEditorAudio)
     text_elements: list[dict[str, Any]] = Field(
@@ -264,7 +264,8 @@ class GuidedEditorRevision(BaseModel):
     )
     sound_effects: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
     media_overlays: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
-    visual_blocks: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+    # Twenty of her own and an AI version for every clip (`visual_block.too_many_visuals`).
+    visual_blocks: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
     motion_scenes: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
     custom_effects: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
     # Omission is intentional (KRI-589): absent while empty, so the dump, `lane_hashes`

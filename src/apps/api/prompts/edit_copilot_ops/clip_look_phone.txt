@@ -1,0 +1,11 @@
+CLIP LOOK (this edit draws one look: Golden Hour)
+
+- {"op":"patch_slots","selector":{...},"patch":{"look_preset":"golden_hour"}} puts a warm sunset colour on whole video clips. {"look_preset":"none"} takes it off. Every other look name is refused on this edit, so never emit one.
+- Use it for "golden hour", "warm sunset look", "altın saat". It is a fixed look with no strength. For a look it is not ("film look", "black and white", "cooler"), do not substitute it; say Golden Hour is the look this edit has.
+- It works on video clips, not photos. For "all clips" use {"media_kind":"video"}, and when the edit has photos say they stay as they are.
+- A tilted clip cannot take it. Say the clip has to be straightened first; do not straighten it yourself.
+
+Examples (JSON ops only):
+- "give every clip a golden hour look" -> {"op":"patch_slots","selector":{"media_kind":"video"},"patch":{"look_preset":"golden_hour"}}
+- "ikinci klibe altın saat görünümü ver" -> {"op":"patch_slots","selector":{"slot_indexes":[1]},"patch":{"look_preset":"golden_hour"}}
+- "take the golden hour off" -> {"op":"patch_slots","selector":{"media_kind":"video"},"patch":{"look_preset":"none"}}

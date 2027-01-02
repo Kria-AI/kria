@@ -368,8 +368,11 @@ def validate_phone_pilot_recipe(recipe: EditRecipeV2, *, allow_editor_media: boo
         )
     if recipe.motion_scenes is not None:
         raise ValueError("Motion scenes await native parity and device qualification")
-    if recipe.camera_pulses:
-        raise ValueError("Camera effects await native parity and device qualification")
+    if recipe.camera_pulses and "cameraEffects" not in set(settings.phone_render_verified_features):
+        raise PhoneCapabilityUnavailable(
+            "Camera effects await native parity and device qualification",
+            capability="cameraEffects",
+        )
     # KRI-589: an explicit gate (not only the `required_capabilities` check below) because
     # a caller may mutate a recipe after compile without recomputing the capabilities.
     if recipe.drawing_layers and "freehandDrawing" not in set(
@@ -1627,6 +1630,57 @@ def clip_dim_client_supported(*, require_client: bool | None = None) -> bool:
     return protocol is not None and protocol >= settings.clip_dim_min_client_protocol
 
 
+def recipe_looks_need_any_source(recipe: Any) -> bool:
+    """Does a clip carry a ``look`` a build below `PHONE_CLIP_LOOK_PROTOCOL` refuses to draw?
+
+    Those builds grade only a source that is exactly the canvas, stored upright and drawn with
+    no transform (KRI-1996).
+    """
+    canvas = getattr(recipe, "canvas", None)
+    assets = {asset.id: asset for asset in getattr(recipe, "assets", None) or []}
+    for track in getattr(recipe, "tracks", None) or []:
+        for clip in track.clips:
+            if getattr(clip, "look", None) is None:
+                continue
+            asset = assets.get(clip.source_asset_id)
+            size = getattr(asset, "natural_size", None)
+            if (
+                size is None
+                or (size.width, size.height) != (canvas.width, canvas.height)
+                or (getattr(asset, "orientation_degrees", 0) or 0) % 360 != 0
+                or clip.transform != type(clip.transform)()
+            ):
+                return True
+    return False
+
+
+def phone_clip_look_client_supported(*, require_client: bool | None = None) -> bool:
+    """Does the requesting build draw Golden Hour on any video clip (KRI-1996)?
+    ``require_client`` follows `clip_dim_client_supported`."""
+    from app.services.client_protocol import (  # noqa: PLC0415
+        PHONE_CLIP_LOOK_PROTOCOL,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    if require_client is None:
+        require_client = in_http_request()
+    if not require_client:
+        return True
+    protocol = current_client_protocol()
+    return protocol is not None and protocol >= PHONE_CLIP_LOOK_PROTOCOL
+
+
+def phone_clip_looks_supported(*, require_client: bool | None = None) -> bool:
+    """Single source of truth for "may a phone edit's clip take Golden Hour right now"."""
+    return bool(
+        settings.phone_clip_looks_enabled
+        and settings.edit_wide_looks_enabled
+        and "goldenHourLook" in set(settings.phone_render_verified_features)
+        and phone_clip_look_client_supported(require_client=require_client)
+    )
+
+
 def recipe_has_clip_grade(recipe: Any) -> bool:
     return any(
         getattr(clip, "grade", None) is not None
@@ -1703,6 +1757,40 @@ def clip_dim_supported(*, require_client: bool | None = None) -> bool:
         settings.clip_dim_enabled
         and "clipDim" in set(settings.phone_render_verified_features)
         and clip_dim_client_supported(require_client=require_client)
+    )
+
+
+def recipe_has_camera_hold(recipe: Any) -> bool:
+    """Does this recipe carry a held zoom-in, which an older engine cannot decode (KRI-1997)?"""
+    return any(
+        getattr(pulse, "easing", None) is not None
+        for pulse in getattr(recipe, "camera_pulses", None) or []
+    )
+
+
+def camera_pulse_client_supported(*, require_client: bool | None = None) -> bool:
+    """Does the requesting build draw every camera emphasis, the held zoom-in included?
+    ``require_client`` follows `clip_dim_client_supported`."""
+    from app.services.client_protocol import (  # noqa: PLC0415
+        PHONE_CAMERA_PULSE_PROTOCOL,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    if require_client is None:
+        require_client = in_http_request()
+    if not require_client:
+        return True
+    protocol = current_client_protocol()
+    return protocol is not None and protocol >= PHONE_CAMERA_PULSE_PROTOCOL
+
+
+def phone_camera_pulses_supported(*, require_client: bool | None = None) -> bool:
+    """Single source of truth for "may a phone edit take a zoom pulse right now" (KRI-1997)."""
+    return bool(
+        settings.phone_camera_pulses_enabled
+        and "cameraEffects" in set(settings.phone_render_verified_features)
+        and camera_pulse_client_supported(require_client=require_client)
     )
 
 
