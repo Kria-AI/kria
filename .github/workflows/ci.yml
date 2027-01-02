@@ -1210,6 +1210,106 @@ jobs:
           python3 ../../../scripts/ci/journey-gate.py verify-tests \
             --test-results ../../../test-results/kri-559/kri-1713-change/native-test-results.json \
             --xctest SceneChangeExportUITests/testAChangedSceneIsExportedInItsWindowAndANewPromptReplacesItThere
+      # KRI-1991: YearRecapUITests skip on any simulator not named "Kria Recap QA", so they run
+      # here and in no UI group (`journey_only` in scripts/ios/ui-test-groups.json), on a new
+      # simulator of that name that seed-year-recap.py fills before the tests. The `recap` leg
+      # also runs on PRs that select this journey (PR_NATIVE_LEGS in scripts/ci/select-tests.py).
+      # verify-tests needs the seed receipt, the results' one device to be that simulator and
+      # every test passed: a skip, a missing seed or another device stays red. ios.yml's
+      # `year_recap_lane` dispatch runs this same block alone (test_workflow_policy.py).
+      - name: Verify the year recap on its seeded simulator (KRI-1991)
+        if: matrix.leg == 'recap' && needs.changes.outputs.journey_needs_native == 'true' && contains(needs.changes.outputs.journey_ids, 'kri-1991-year-recap-seeded')
+        working-directory: src/apps/ios
+        run: |
+          mkdir -p ../../../test-results/kri-559/kri-1991
+          # Read-only diagnostics for the job log, pass or fail (the result bundle is an artifact). With
+          # KRIA_RECAP_DIAGNOSTICS=1 (YearRecapUITests) the app appends KRIRECAP-DIAG lines to its
+          # Library/Caches/recap-diagnostics.log. While the tests run, recap_watch prints the Photos grant when
+          # that file first appears and, once, a host `sample` of the app when a build has run for 45 s. At the
+          # end: the grant, the file and a summary of the app's unified log. No command here changes the result.
+          recap_udid() {
+            python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["simulator"])' \
+              ../../../test-results/kri-559/kri-1991/seed-receipt.json 2>/dev/null
+          }
+          recap_tcc() {
+            echo "KRIRECAP-DIAG Photos grant on $1 $2 (service|client|auth_value|auth_reason|auth_version|last_modified):"
+            sqlite3 -readonly "$HOME/Library/Developer/CoreSimulator/Devices/$1/data/Library/TCC/TCC.db" \
+              "select service, client, auth_value, auth_reason, auth_version, last_modified from access where client like 'com.kria.app%'" || true
+          }
+          recap_file() {
+            local data
+            data=$(xcrun simctl get_app_container "$1" com.kria.app.dev data 2>/dev/null) || return 1
+            echo "$data/Library/Caches/recap-diagnostics.log"
+          }
+          recap_watch() {
+            local udid=$1 file="" line pid stamp now sampled=""
+            while sleep 10; do
+              if [ -z "$file" ] || [ ! -s "$file" ]; then
+                file=$(recap_file "$udid") && [ -s "$file" ] || { file=""; continue; }
+                recap_tcc "$udid" "when the app first wrote its diagnostics"
+              fi
+              [ -z "$sampled" ] || continue
+              line=$(grep -E ' KRIRECAP-DIAG create (year=|built|failed|cancelled)' "$file" | tail -n 1) || continue
+              case "$line" in *" create year="*) ;; *) continue ;; esac
+              stamp=${line%% *}
+              pid=$(echo "$line" | sed -n 's/^[0-9.]* pid=\([0-9]*\) .*/\1/p')
+              now=$(date +%s)
+              [ -n "$pid" ] && [ $((now - ${stamp%.*})) -ge 45 ] || continue
+              sampled=$pid
+              echo "KRIRECAP-DIAG host: pid $pid has been building for $((now - ${stamp%.*}))s; load $(sysctl -n vm.loadavg)"
+              ps -o pid,pcpu,rss,state,time -p "$pid" | sed 's/^/KRIRECAP-DIAG host ps app: /' || true
+              ps -Ao pid,pcpu,rss,state,comm -r | head -n 8 | sed 's/^/KRIRECAP-DIAG host ps: /' || true
+              sample "$pid" 2 2>&1 | sed '/^Binary Images:/q' | head -n 1500 | sed 's/^/KRIRECAP-DIAG sample: /' || true
+            done
+          }
+          recap_diagnostics() {
+            local udid file log="$RUNNER_TEMP/recap-kria-log.txt"
+            udid=$(recap_udid) || return 0
+            recap_tcc "$udid" "$1"
+            [ "$1" = "at the end" ] || return 0
+            file=$(recap_file "$udid") && head -n 2500 "$file" || true
+            xcrun simctl spawn "$udid" log show --last 3h --style compact --predicate 'process == "Kria"' > "$log" 2>/dev/null || true
+            echo "KRIRECAP-DIAG unified log: $(wc -l < "$log") lines from Kria, $(grep -c 'KRIRECAP-DIAG' "$log") of them KRIRECAP-DIAG"
+            awk '{print substr($2, 1, 5)}' "$log" | uniq -c | head -n 60 | sed 's/^/KRIRECAP-DIAG log lines per minute: /' || true
+            grep -o '\[[A-Za-z][A-Za-z0-9._-]*:[^]]*\]' "$log" | sort | uniq -c | sort -rn | head -n 15 | sed 's/^/KRIRECAP-DIAG log category: /' || true
+            awk '$3 == "E" || $3 == "F"' "$log" | head -n 150 | sed 's/^/KRIRECAP-DIAG log error: /' || true
+            xcrun simctl spawn "$udid" log show --last 3h --style compact --predicate 'eventMessage CONTAINS[c] "quarantine"' 2>/dev/null \
+              | head -n 10 | sed 's/^/KRIRECAP-DIAG log quarantine: /' || true
+            return 0
+          }
+          recap_stop() {
+            [ -z "${recap_watcher:-}" ] || kill "$recap_watcher" 2>/dev/null || true
+            recap_diagnostics "at the end"
+          }
+          trap recap_stop EXIT
+          xcrun simctl shutdown "$(cat ../../../test-results/ios/simulator-id.txt)" || echo "The build's simulator was not booted"
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          python3 -m venv "$RUNNER_TEMP/recap-seed"
+          "$RUNNER_TEMP/recap-seed/bin/pip" install --quiet pillow==13.0.0
+          "$RUNNER_TEMP/recap-seed/bin/python" ../../../scripts/ios/seed-year-recap.py \
+            --create-like "$(cat ../../../test-results/ios/simulator-id.txt)" \
+            --install .derived-data/Build/Products/Debug-iphonesimulator/Kria.app \
+            --receipt ../../../test-results/kri-559/kri-1991/seed-receipt.json
+          recap_diagnostics "after the seed"
+          recap_watch "$(recap_udid)" &
+          recap_watcher=$!
+          xcodebuild -project Kria.xcodeproj -scheme Kria -skipPackagePluginValidation \
+            -derivedDataPath .derived-data CODE_SIGNING_ALLOWED=NO \
+            -destination "platform=iOS Simulator,name=Kria Recap QA" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 300 \
+            -retry-tests-on-failure -test-iterations 3 \
+            -only-testing:KriaUITests/YearRecapUITests \
+            -resultBundlePath ../../../test-results/kri-559/kri-1991/native.xcresult test-without-building
+          xcrun xcresulttool get test-results tests --path ../../../test-results/kri-559/kri-1991/native.xcresult \
+            > ../../../test-results/kri-559/kri-1991/native-test-results.json
+          python3 ../../../scripts/ci/journey-gate.py verify-tests \
+            --test-results ../../../test-results/kri-559/kri-1991/native-test-results.json \
+            --seed-receipt ../../../test-results/kri-559/kri-1991/seed-receipt.json \
+            --xctest YearRecapUITests/testDeleteThenAddVideoFromPhotos \
+            --xctest YearRecapUITests/testDrawerToNativeRecapEditor \
+            --xctest YearRecapUITests/testSwitchTypeKeepsTheOriginalFormatOnCancel \
+            --xctest YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat
       - name: Record and validate immutable journey evidence
         if: matrix.leg == 'creation' && needs.changes.outputs.journey_needs_native == 'true' && contains(needs.changes.outputs.journey_ids, 'kri-524-creation')
         env:

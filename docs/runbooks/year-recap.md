@@ -88,7 +88,9 @@ The backend checks are `bash scripts/check-api.sh test tests/evals/test_recap_ch
 
 Use a new iPhone simulator named **Kria Recap QA**. Keep it separate from any personal library. Install the Debug Kria app and run `python3 scripts/ios/seed-year-recap.py` once. The script needs Pillow and FFmpeg. It adds 26 items for 2026, including an intentional duplicate, and 60 geotagged images for 2024.
 
-From the repository root, run the UI test first to accept the simulator's Photos prompt. The second test needs that permission. A skipped test is not evidence of a working export.
+From the repository root, run the UI tests first. Each answers the simulator's Photos prompt with full access whenever it appears. `YearRecapJourneyTests` needs the permission they leave behind. A skipped test is not evidence of a working export.
+
+On the iOS 26.2 simulator the seed's grant does not take. Hosted run 53202171266 read the Photos row in the simulator's `TCC.db` right after the seed: `kTCCServicePhotos|com.kria.app.dev|2|4|1`: allowed, reason 4 ("system set", how `simctl privacy grant` writes it), `auth_version` 1. The app's first check still returned `notDetermined` and it showed the Photos prompt. Once a test tapped full access, the row read `…|2|2|2`: reason 2 (user consent), `auth_version` 2. That one read proves the row was version 1 just after the seed. It does not prove that nothing changed the row before the app's first check. Nothing in the lane resets access before the first test, so the likely reading is that iOS 26.2 ignores a version-1 Photos row. Leave the prompt handling in the tests. Do not rely on `simctl privacy grant photos` alone.
 
 ```sh
 (cd src/apps/ios && xcodegen generate)
@@ -99,6 +101,14 @@ xcodebuild test-without-building -project src/apps/ios/Kria.xcodeproj -scheme Kr
   -destination 'platform=iOS Simulator,name=Kria Recap QA' -parallel-testing-enabled NO \
   -only-testing:KriaTests/YearRecapJourneyTests
 ```
+
+CI runs `YearRecapUITests` the same way on the `recap` leg of `iPhone validation`, for recap pull requests and every nightly ([change-based CI](change-based-ci.md#the-seeded-year-recap-leg-kri-1991)). It passes `--create-like`, `--install` and `--receipt` to the seed script. The UI tests are in no UI group, because they skip on any other simulator. `YearRecapJourneyTests` still runs only in the unit suite, where its seeded tests skip.
+
+The UI tests launch the Debug app with `KRIA_RECAP_DIAGNOSTICS=1`. It then writes one `KRIRECAP-DIAG` line per event: Photos access, the year's item count and date range, the build's checkpoints, each picked item's preparation steps, the event lookups, the editor opening, and any main-thread stall of 3 s or more. While a build runs, a heartbeat every 5 s gives the app's CPU time, memory and thread count. Each line goes to the unified log (subsystem `com.kria.app`, category `recap-diag`) and to `Library/Caches/recap-diagnostics.log` in the app's data container. The file does not depend on `logd`, which can drop a busy process's lines. Release builds contain none of this.
+
+Those lines found the whole-year stall this leg hit on a three-core hosted simulator (run 53218792101). Three videos had their best frame judged at once. Each call to Vision's synchronous `perform` held one of the app's three cooperative threads, and the build stopped there at 0% CPU. The best-frame search now judges frames one at a time on its own queue, and the preparing tasks wait suspended. Synchronous Vision or Photos work added to media preparation must not run directly on the cooperative pool either.
+
+The CI step prints the file, a summary of the app's unified log (lines per minute, top categories, errors and faults, any quarantine notice) and the simulator's Photos grant when it ends, pass or fail. While the tests run it also prints the grant when the app first writes its file, and it takes one host `sample` of the app when a build has run for 45 s without finishing. So the job log explains a failure without the result bundle. Locally: `cat "$(xcrun simctl get_app_container 'Kria Recap QA' com.kria.app.dev data)/Library/Caches/recap-diagnostics.log"`.
 
 Inspect the editor screenshot and movie in the two test result bundles. Check that quick shots share the same frame, stacked panels remain visible, the edited title survives reopening, and the final highlight precedes the brand outro. Use the physical phone with a large real library for timing and selection quality. The synthetic test cannot establish either.
 

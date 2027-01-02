@@ -239,7 +239,8 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
         )
         self.assertIn("&& !inputs.repeat_tests", jobs["ios-tests"].split("\n    if: ", 1)[1].split("\n", 1)[0])
         self.assertEqual(
-            jobs["build-and-test"].split("\n    if: ", 1)[1].split("\n", 1)[0], "always() && !inputs.repeat_tests"
+            jobs["build-and-test"].split("\n    if: ", 1)[1].split("\n", 1)[0],
+            "always() && !inputs.repeat_tests && !inputs.year_recap_lane",
         )
         self.assertIn("      fail-fast: false\n", repeat)
         caps = re.findall(r"^      max-parallel: (\d+)$", repeat, re.M)
@@ -254,6 +255,44 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
             if "inputs." in line and "run:" in line:
                 self.fail(f"an input reaches the shell as code: {line.strip()}")
         self.assertNotIn("actions/cache/save", repeat)
+
+    def test_a_year_recap_dispatch_runs_only_ci_yml_s_seeded_lane_on_one_mac(self):
+        """KRI-1991: a manual proof of ci.yml's seeded Year Recap lane on one hosted Mac. Ways it could fail:
+        the dispatch also starts the seven-shard regression, or its gate turns the run red because it was skipped;
+        it takes more than one Mac; its commands drift from ci.yml's recap step, so a green proof proves other
+        commands; an input reaches the shell as code; it saves over the build cache main seeds."""
+        import re
+
+        dispatch = self.workflow.split("  workflow_dispatch:\n", 1)[1].split("\n  push:", 1)[0] + "\n"
+        option = re.search(r"\n      year_recap_lane:\n((?:        .*\n)+)", dispatch)
+        self.assertTrue(option, "a year_recap_lane dispatch input")
+        self.assertIn("        type: boolean\n", option.group(1))
+        self.assertIn("        default: false\n", option.group(1))
+        jobs = {}
+        for block in re.split(r"\n(?=  [a-z-]+:\n)", self.workflow.split("\njobs:\n", 1)[1]):
+            jobs[block.split(":", 1)[0].strip()] = block
+        lane = jobs["year-recap-lane"]
+        self.assertIn("    if: github.event_name == 'workflow_dispatch' && inputs.year_recap_lane\n", lane)
+        self.assertIn("&& !inputs.year_recap_lane", jobs["ios-tests"].split("\n    if: ", 1)[1].split("\n", 1)[0])
+        self.assertIn("&& !inputs.year_recap_lane", jobs["build-and-test"].split("\n    if: ", 1)[1].split("\n", 1)[0])
+        self.assertIn("    runs-on: macos-15\n", lane)
+        self.assertNotIn("strategy:", lane)
+        self.assertNotIn("actions/cache/save", lane)
+        for line in lane.splitlines():
+            if "inputs." in line and "run:" in line:
+                self.fail(f"an input reaches the shell as code: {line.strip()}")
+
+        name = "      - name: Verify the year recap on its seeded simulator (KRI-1991)\n"
+
+        def run_block(text):
+            step = text.split(name, 1)[1].split("\n      - ", 1)[0]
+            return step.split("        run: |\n", 1)[1]
+
+        self.assertEqual(run_block(lane), run_block(CI_WORKFLOW.read_text()))
+        build = lane.split("      - name: Build the app and its UI tests\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("KRIA_IOS_TEST_MODE: prepare-ui\n", build)
+        self.assertIn('KRIA_IOS_UNIT_TESTS: "0"\n', build)
+        self.assertLess(lane.index("Build the app and its UI tests"), lane.index(name.strip()))
 
     def test_contract_checks_are_portable_and_native_work_stays_on_macos(self):
         contracts = self.workflow.split(

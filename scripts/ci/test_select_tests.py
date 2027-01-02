@@ -2479,6 +2479,60 @@ else:
 """
 
 
+class YearRecapLaneSelectionTests(GitRepoCase):
+    """KRI-1991: a PR that changes the year recap, its UI test class or its seed script
+    runs YearRecapUITests on the seeded `recap` leg before merge; other PRs do not.
+
+    Failure modes: the path selects no journey, or a journey without the recap leg, so the
+    tests wait for the nightly; the PR gets no Mac at all; a shared editor PR starts the
+    recap leg too (the nightly covers shared code)."""
+
+    RECAP = "kri-1991-year-recap-seeded"
+
+    def legs(self, path):
+        self.write(path, "changed")
+        head = self.commit()
+        try:
+            journey, coverage, ids = ci.journey_details("pull_request", self.base, head)
+            groups = ci.selection_details("pull_request", self.base, head)[2]
+            shards = ci.ui_shards("pull_request", groups)
+            selected = ids.split(",") if ids else []
+            mac = ci.native_validation(
+                "pull_request",
+                ci.selection("pull_request", self.base, head)[0],
+                ci.journey_native_for_ids(selected),
+                ci.native_inputs_changed("pull_request", self.base, head),
+            )
+            return journey, coverage, selected, mac, ci.native_legs(
+                selected, "pull_request", shards
+            )
+        finally:
+            Path(path).unlink()
+            self.base = self.commit()
+
+    def test_a_recap_change_runs_the_seeded_lane_on_its_pr(self):
+        for path in (
+            "src/apps/ios/Kria/Features/YearRecapView.swift",
+            "src/apps/ios/Kria/Core/RecapStore.swift",
+            "src/apps/ios/Tests/KriaUITests/YearRecapUITests.swift",
+            "scripts/ios/seed-year-recap.py",
+        ):
+            with self.subTest(path=path):
+                journey, coverage, selected, mac, legs = self.legs(path)
+                self.assertEqual((journey, coverage), (True, "covered"))
+                self.assertIn(self.RECAP, selected)
+                self.assertTrue(mac)
+                self.assertIn("recap", legs)
+
+    def test_a_shared_editor_change_leaves_the_recap_lane_to_the_nightly(self):
+        _, _, selected, mac, legs = self.legs(
+            "src/apps/ios/Kria/Features/NativeEditorSession.swift"
+        )
+        self.assertTrue(mac)
+        self.assertNotIn(self.RECAP, selected)
+        self.assertNotIn("recap", legs)
+
+
 class MainPushMacTests(GitRepoCase):
     """A push to `main` starts the iOS Mac lane, and with it the TestFlight
     dispatch, only when an iPhone or release input changed since the last

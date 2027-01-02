@@ -32,6 +32,11 @@ on:
         type: choice
         default: "1"
         options: ["1", "2", "3"]
+      # KRI-1991: run only ci.yml's seeded Year Recap lane (`year-recap-lane` below) on one Mac.
+      year_recap_lane:
+        description: Run only the Year Recap UI tests on their seeded "Kria Recap QA" simulator (one Mac, gates nothing)
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -58,7 +63,7 @@ jobs:
   ios-tests:
     needs: changes
     # A dispatch that names tests to repeat measures them alone (`repeat-tests`).
-    if: needs.changes.outputs.ios == 'true' && !inputs.repeat_tests
+    if: needs.changes.outputs.ios == 'true' && !inputs.repeat_tests && !inputs.year_recap_lane
     # Keep this job id: build-and-test consumes its matrix aggregate as the
     # stable, fail-closed required check. Contracts are portable, so running
     # them on Ubuntu leaves the macOS runner for the native build sooner.
@@ -363,8 +368,160 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # KRI-1991: ci.yml's seeded Year Recap lane alone, on one hosted Mac, for a manual proof. It builds the
+  # app and its UI tests from the warm cache like `ios-tests` (restore only), then runs the same commands as
+  # ci.yml's recap step (test_workflow_policy.py keeps them identical). It gates nothing: PRs and the
+  # nightly get their receipts from ci.yml's `recap` leg.
+  year-recap-lane:
+    if: github.event_name == 'workflow_dispatch' && inputs.year_recap_lane
+    runs-on: macos-15
+    # A warm leg needs about 9 min of setup and 2-12 min to compile; the seed and the four tests ~10 min.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Identify the Xcode cache to restore
+        id: xcode-cache
+        run: |
+          echo "image=${ImageVersion:?Hosted runner image version is required for SDK caches}" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$({ xcode-select -p; xcodebuild -version; } | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Hash the Xcode cache inputs
+        id: xcode-inputs
+        run: |
+          git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
+          test -s "$RUNNER_TEMP/xcode-inputs" || { echo "No Xcode cache inputs found" >&2; exit 1; }
+          echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Xcode build data
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            src/apps/ios/.derived-data/Build
+            src/apps/ios/.derived-data/SourcePackages
+            src/apps/ios/.derived-data/ModuleCache.noindex
+            src/apps/ios/.derived-data/SDKStatCaches.noindex
+            src/apps/ios/.derived-data/CompilationCache.noindex
+          key: ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-${{ github.sha }}
+          restore-keys: |
+            ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
+      - name: Build the app and its UI tests
+        env:
+          KRIA_IOS_TEST_MODE: prepare-ui
+          KRIA_IOS_UNIT_TESTS: "0"
+          KRIA_RESTORE_INPUT_TIMES: "1"
+        run: bash scripts/ios/verify.sh
+      - name: Verify the year recap on its seeded simulator (KRI-1991)
+        working-directory: src/apps/ios
+        run: |
+          mkdir -p ../../../test-results/kri-559/kri-1991
+          # Read-only diagnostics for the job log, pass or fail (the result bundle is an artifact). With
+          # KRIA_RECAP_DIAGNOSTICS=1 (YearRecapUITests) the app appends KRIRECAP-DIAG lines to its
+          # Library/Caches/recap-diagnostics.log. While the tests run, recap_watch prints the Photos grant when
+          # that file first appears and, once, a host `sample` of the app when a build has run for 45 s. At the
+          # end: the grant, the file and a summary of the app's unified log. No command here changes the result.
+          recap_udid() {
+            python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["simulator"])' \
+              ../../../test-results/kri-559/kri-1991/seed-receipt.json 2>/dev/null
+          }
+          recap_tcc() {
+            echo "KRIRECAP-DIAG Photos grant on $1 $2 (service|client|auth_value|auth_reason|auth_version|last_modified):"
+            sqlite3 -readonly "$HOME/Library/Developer/CoreSimulator/Devices/$1/data/Library/TCC/TCC.db" \
+              "select service, client, auth_value, auth_reason, auth_version, last_modified from access where client like 'com.kria.app%'" || true
+          }
+          recap_file() {
+            local data
+            data=$(xcrun simctl get_app_container "$1" com.kria.app.dev data 2>/dev/null) || return 1
+            echo "$data/Library/Caches/recap-diagnostics.log"
+          }
+          recap_watch() {
+            local udid=$1 file="" line pid stamp now sampled=""
+            while sleep 10; do
+              if [ -z "$file" ] || [ ! -s "$file" ]; then
+                file=$(recap_file "$udid") && [ -s "$file" ] || { file=""; continue; }
+                recap_tcc "$udid" "when the app first wrote its diagnostics"
+              fi
+              [ -z "$sampled" ] || continue
+              line=$(grep -E ' KRIRECAP-DIAG create (year=|built|failed|cancelled)' "$file" | tail -n 1) || continue
+              case "$line" in *" create year="*) ;; *) continue ;; esac
+              stamp=${line%% *}
+              pid=$(echo "$line" | sed -n 's/^[0-9.]* pid=\([0-9]*\) .*/\1/p')
+              now=$(date +%s)
+              [ -n "$pid" ] && [ $((now - ${stamp%.*})) -ge 45 ] || continue
+              sampled=$pid
+              echo "KRIRECAP-DIAG host: pid $pid has been building for $((now - ${stamp%.*}))s; load $(sysctl -n vm.loadavg)"
+              ps -o pid,pcpu,rss,state,time -p "$pid" | sed 's/^/KRIRECAP-DIAG host ps app: /' || true
+              ps -Ao pid,pcpu,rss,state,comm -r | head -n 8 | sed 's/^/KRIRECAP-DIAG host ps: /' || true
+              sample "$pid" 2 2>&1 | sed '/^Binary Images:/q' | head -n 1500 | sed 's/^/KRIRECAP-DIAG sample: /' || true
+            done
+          }
+          recap_diagnostics() {
+            local udid file log="$RUNNER_TEMP/recap-kria-log.txt"
+            udid=$(recap_udid) || return 0
+            recap_tcc "$udid" "$1"
+            [ "$1" = "at the end" ] || return 0
+            file=$(recap_file "$udid") && head -n 2500 "$file" || true
+            xcrun simctl spawn "$udid" log show --last 3h --style compact --predicate 'process == "Kria"' > "$log" 2>/dev/null || true
+            echo "KRIRECAP-DIAG unified log: $(wc -l < "$log") lines from Kria, $(grep -c 'KRIRECAP-DIAG' "$log") of them KRIRECAP-DIAG"
+            awk '{print substr($2, 1, 5)}' "$log" | uniq -c | head -n 60 | sed 's/^/KRIRECAP-DIAG log lines per minute: /' || true
+            grep -o '\[[A-Za-z][A-Za-z0-9._-]*:[^]]*\]' "$log" | sort | uniq -c | sort -rn | head -n 15 | sed 's/^/KRIRECAP-DIAG log category: /' || true
+            awk '$3 == "E" || $3 == "F"' "$log" | head -n 150 | sed 's/^/KRIRECAP-DIAG log error: /' || true
+            xcrun simctl spawn "$udid" log show --last 3h --style compact --predicate 'eventMessage CONTAINS[c] "quarantine"' 2>/dev/null \
+              | head -n 10 | sed 's/^/KRIRECAP-DIAG log quarantine: /' || true
+            return 0
+          }
+          recap_stop() {
+            [ -z "${recap_watcher:-}" ] || kill "$recap_watcher" 2>/dev/null || true
+            recap_diagnostics "at the end"
+          }
+          trap recap_stop EXIT
+          xcrun simctl shutdown "$(cat ../../../test-results/ios/simulator-id.txt)" || echo "The build's simulator was not booted"
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          python3 -m venv "$RUNNER_TEMP/recap-seed"
+          "$RUNNER_TEMP/recap-seed/bin/pip" install --quiet pillow==13.0.0
+          "$RUNNER_TEMP/recap-seed/bin/python" ../../../scripts/ios/seed-year-recap.py \
+            --create-like "$(cat ../../../test-results/ios/simulator-id.txt)" \
+            --install .derived-data/Build/Products/Debug-iphonesimulator/Kria.app \
+            --receipt ../../../test-results/kri-559/kri-1991/seed-receipt.json
+          recap_diagnostics "after the seed"
+          recap_watch "$(recap_udid)" &
+          recap_watcher=$!
+          xcodebuild -project Kria.xcodeproj -scheme Kria -skipPackagePluginValidation \
+            -derivedDataPath .derived-data CODE_SIGNING_ALLOWED=NO \
+            -destination "platform=iOS Simulator,name=Kria Recap QA" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 300 \
+            -retry-tests-on-failure -test-iterations 3 \
+            -only-testing:KriaUITests/YearRecapUITests \
+            -resultBundlePath ../../../test-results/kri-559/kri-1991/native.xcresult test-without-building
+          xcrun xcresulttool get test-results tests --path ../../../test-results/kri-559/kri-1991/native.xcresult \
+            > ../../../test-results/kri-559/kri-1991/native-test-results.json
+          python3 ../../../scripts/ci/journey-gate.py verify-tests \
+            --test-results ../../../test-results/kri-559/kri-1991/native-test-results.json \
+            --seed-receipt ../../../test-results/kri-559/kri-1991/seed-receipt.json \
+            --xctest YearRecapUITests/testDeleteThenAddVideoFromPhotos \
+            --xctest YearRecapUITests/testDrawerToNativeRecapEditor \
+            --xctest YearRecapUITests/testSwitchTypeKeepsTheOriginalFormatOnCancel \
+            --xctest YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat
+      - name: Upload the seeded lane's results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: year-recap-lane
+          path: |
+            test-results/kri-559/kri-1991/
+            test-results/ios/
+          retention-days: 7
+          if-no-files-found: ignore
+
   build-and-test:
-    if: always() && !inputs.repeat_tests
+    if: always() && !inputs.repeat_tests && !inputs.year_recap_lane
     needs: [changes, ios-tests]
     runs-on: ubuntu-latest
     # Covers only this gate's own steps (slowest green run 1.1 min).
@@ -386,7 +543,7 @@ jobs:
   # test_nightly_alert.py holds that and the schedule-only condition.
   nightly-alert:
     if: always() && github.event_name == 'schedule'
-    needs: [changes, ios-tests, repeat-tests, build-and-test]
+    needs: [changes, ios-tests, repeat-tests, year-recap-lane, build-and-test]
     runs-on: ubuntu-latest
     # Reads a few job logs and makes three or four API calls.
     timeout-minutes: 10

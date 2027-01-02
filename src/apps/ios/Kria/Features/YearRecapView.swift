@@ -58,6 +58,7 @@ struct YearRecapView: View {
                 year = inlineTarget.context.year
                 selection = inlineTarget.selection
             }
+            RecapDiagnostics.record("recap screen inline=\(inline) year=\(year) photos=\(RecapDiagnostics.photos())")
         }
         .onChange(of: year) { _, _ in updateScope() }
         .onChange(of: selection) { _, _ in updateScope() }
@@ -102,7 +103,9 @@ struct YearRecapView: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack {
                 Text("Year recap").kriaType(.heading)
-                if proposal == nil { Text(verbatim: String(year)).kriaType(.heading) }
+                if proposal == nil {
+                    Text(verbatim: String(year)).kriaType(.heading).accessibilityIdentifier("recap-heading-year")
+                }
                 Spacer()
                 if inline {
                     Button("Close") { updateTarget?(nil) }.disabled(scan != nil)
@@ -280,16 +283,24 @@ struct YearRecapView: View {
         do {
             let current = try store().read(draft.id)
             if let openInChat {
+                RecapDiagnostics.record("open in chat")
                 do {
                     try await openInChat(.init(context: .init(draft: current), selection: current.selection))
+                    RecapDiagnostics.record("open in chat done")
                     dismiss()
                     return
                 } catch is CancellationError { return }
-                catch { /* Preserve access to the local editor if chat is unavailable. */ }
+                catch {
+                    /* Preserve access to the local editor if chat is unavailable. */
+                    RecapDiagnostics.record("open in chat failed: \(error)")
+                }
             }
             guard !Task.isCancelled, owner == auth.localStorageIdentity else { return }
             let session = try await store().open(current.id)
-            if !Task.isCancelled { opened = OpenRecap(draft: current, session: session) }
+            if !Task.isCancelled {
+                opened = OpenRecap(draft: current, session: session)
+                RecapDiagnostics.record("open local editor")
+            }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -317,6 +328,9 @@ struct YearRecapView: View {
         error = nil
         progress = 0
         scanning?(true)
+        let started = ProcessInfo.processInfo.systemUptime
+        let picked: Int? = (proposal == nil ? selection : chatSelection)?.count
+        RecapDiagnostics.record("create year=\(proposal?.context.year ?? year) selection=\(picked.map(String.init) ?? "all") search=\(searchEvents) photos=\(RecapDiagnostics.photos())")
         scan = Task {
             defer { scanning?(false); scan = nil; status = PHPhotoLibrary.authorizationStatus(for: .readWrite) }
             do {
@@ -326,15 +340,25 @@ struct YearRecapView: View {
                 }
                 let draft = try await RecapBuilder.make(year: proposal?.context.year ?? year, store: owner, search: searchEvents, eventAPI: model.api,
                                                         selection: proposal == nil ? selection : chatSelection,
-                                                        revision:revision, middle:proposal?.middle == true) { value in
+                                                        revision:revision, middle:proposal?.middle == true,
+                                                        audit: RecapDiagnostics.buildAudit(since: started)) { value in
                     Task { @MainActor in progress = value }
                 }
                 try Task.checkCancellation()
+                RecapDiagnostics.record("create built media=\(draft.media.count) after \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000))ms")
                 applied = proposal != nil
                 onSaved?(draft)
-                if !inline { refresh(); await open(draft) }
+                if !inline {
+                    refresh()
+                    RecapDiagnostics.record("create saved drafts=\(drafts.count)")
+                    await open(draft)
+                }
             } catch is CancellationError {
-            } catch { self.error = error.localizedDescription }
+                RecapDiagnostics.record("create cancelled")
+            } catch {
+                RecapDiagnostics.record("create failed: \(error)")
+                self.error = error.localizedDescription
+            }
         }
     }
 }

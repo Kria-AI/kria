@@ -46,7 +46,9 @@ enum RecapBuilder {
     }
 
     static func inventory(year: Int, selection: Set<String>? = nil) async throws -> PHFetchResult<PHAsset> {
+        let before = RecapDiagnostics.photos()
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        RecapDiagnostics.record("photos year=\(year) before=\(before) after=\(RecapDiagnostics.name(status))")
         guard status == .authorized || status == .limited else { throw RecapFailure.permission }
         let calendar = Calendar(identifier: .gregorian)
         guard let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
@@ -59,10 +61,12 @@ enum RecapBuilder {
         if let selection {
             guard selection.count >= 2 else { throw RecapFailure.unavailable }
             let assets = PHAsset.fetchAssets(withLocalIdentifiers: Array(selection), options: options)
+            RecapDiagnostics.inventory(year: year, selection: selection.count, assets: assets)
             guard assets.count == selection.count else { throw RecapFailure.unavailable }
             return assets
         }
         let assets = PHAsset.fetchAssets(with: options)
+        RecapDiagnostics.inventory(year: year, selection: nil, assets: assets)
         guard assets.count > 0 else { throw RecapFailure.empty }
         return assets
     }
@@ -72,6 +76,8 @@ enum RecapBuilder {
                      audit: (@Sendable (String, [String: Double]) async -> Void)? = nil,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> RecapDraft {
         let scanStart = ProcessInfo.processInfo.systemUptime
+        RecapDiagnostics.building(true)
+        defer { RecapDiagnostics.building(false) }
         let scope = revision == nil ? selection : revision?.draft.selection
         let assets = try await inventory(year: year, selection: scope)
         let calendar = Calendar(identifier: .gregorian)
@@ -355,6 +361,9 @@ enum RecapBuilder {
         let compactHandles = discovery && (capacity?.volumeAvailableCapacityForImportantUsage ?? .max) < 3_500_000_000
         @Sendable func prepare(_ pick: Moment, retry: Bool = false) async throws -> Prepared? {
             try Task.checkCancellation()
+            let began = ProcessInfo.processInfo.systemUptime
+            let tag = retry ? "retry" : picks.firstIndex(where: { $0.key == pick.key }).map { String($0) } ?? "?"
+            RecapDiagnostics.record("prepare \(tag) \(pick.video ? "video" : "photo") quick=\(quickKeys.contains(pick.key)) sound=\(musicKeys.contains(pick.key)) start")
             #if DEBUG
             if importFailure?(pick.key, retry ? 1 : 0) == true { return nil }
             #endif
@@ -373,6 +382,7 @@ enum RecapBuilder {
                         continuation.resume(returning: VideoSource(asset: asset))
                     }
                 }
+                RecapDiagnostics.record("prepare \(tag) asset=\(source.asset != nil) +\(RecapDiagnostics.since(began))ms")
                 guard let original = source.asset else { return nil }
                 let quick = quickKeys.contains(pick.key)
                 let previous = profile.reference?.featured[pick.key] ?? profile.reference?.accents[pick.key] ?? 0
@@ -381,6 +391,7 @@ enum RecapBuilder {
                 else if let interior = pick.signals.occasionTime, !quick { peak = interior }
                 else if quick { peak = pick.asset.duration / 2 }
                 else { peak = await bestTime(original, duration:pick.asset.duration) }
+                RecapDiagnostics.record("prepare \(tag) peak=\(String(format: "%.2f", peak)) of \(String(format: "%.2f", pick.asset.duration))s +\(RecapDiagnostics.since(began))ms")
                 let url = folder.appending(path: UUID().uuidString + ".mov")
                 defer { try? FileManager.default.removeItem(at: url) }
                 guard let export = AVAssetExportSession(asset: original, presetName: AVAssetExportPresetPassthrough) else { return nil }
@@ -391,24 +402,36 @@ enum RecapBuilder {
                 export.timeRange = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600),
                     duration: CMTime(seconds: window, preferredTimescale: 600))
                 do { try await exportRecapMedia(export, to: url, as: .mov) }
-                catch { try Task.checkCancellation(); return nil }
+                catch {
+                    RecapDiagnostics.record("prepare \(tag) export failed +\(RecapDiagnostics.since(began))ms: \(error)")
+                    try Task.checkCancellation(); return nil
+                }
+                RecapDiagnostics.record("prepare \(tag) exported +\(RecapDiagnostics.since(began))ms")
                 let asset: MediaAsset
                 do { asset = try await RecapStore.importFile(url, into: folder) }
-                catch RecapFailure.unavailable { return nil }
+                catch RecapFailure.unavailable {
+                    RecapDiagnostics.record("prepare \(tag) import unavailable +\(RecapDiagnostics.since(began))ms")
+                    return nil
+                }
                 catch let error as NSError where error.domain == AVFoundationErrorDomain {
+                    RecapDiagnostics.record("prepare \(tag) import failed +\(RecapDiagnostics.since(began))ms: \(error)")
                     try Task.checkCancellation()
                     return nil
                 }
+                RecapDiagnostics.record("prepare \(tag) imported +\(RecapDiagnostics.since(began))ms")
                 var result = Prepared(asset:asset, peak:peak - from)
                 if musicKeys.contains(pick.key) {
                     let sound = await RecapSoundEvidence.read(url)
                     result.classified = sound.classified
                     result.music = sound.music
                     result.audience = sound.audience
+                    RecapDiagnostics.record("prepare \(tag) sound classified=\(sound.classified) music=\(sound.music) audience=\(sound.audience) +\(RecapDiagnostics.since(began))ms")
                 }
                 return result
             } else {
-                guard let bytes = autoreleasepool(invoking: { image(pick.asset, edge: quickKeys.contains(pick.key) ? 1080 : 1440)?.jpegData(compressionQuality: 0.94) }) else { return nil }
+                let decoded = autoreleasepool(invoking: { image(pick.asset, edge: quickKeys.contains(pick.key) ? 1080 : 1440)?.jpegData(compressionQuality: 0.94) })
+                RecapDiagnostics.record("prepare \(tag) photo bytes=\(decoded?.count ?? 0) +\(RecapDiagnostics.since(began))ms")
+                guard let bytes = decoded else { return nil }
                 let name = UUID().uuidString
                 let url = folder.appending(path: name + ".jpg")
                 try bytes.write(to: url, options: [.atomic, .completeFileProtection])
@@ -420,6 +443,7 @@ enum RecapBuilder {
         // Slot indices come from the plan, never from completion order.
         let movies = picks.indices.filter { picks[$0].video }
         let photos = picks.indices.filter { !picks[$0].video }
+        let preparing = ProcessInfo.processInfo.systemUptime
         try await withThrowingTaskGroup(of: (Int, Prepared?).self) { tasks in
             var remaining = [movies.makeIterator(), photos.makeIterator()]
             for kind in remaining.indices {
@@ -440,13 +464,17 @@ enum RecapBuilder {
                     if item.audience { audience.insert(picks[i].key) }
                 }
                 attempted += 1
+                RecapDiagnostics.record("prepared \(i) \(picks[i].video ? "video" : "photo") loaded=\(item != nil) attempted=\(attempted)/\(picks.count) total=\(media.count) +\(RecapDiagnostics.since(preparing))ms")
                 if attempted % 12 == 0 { await audit?("preparing", ["attempted":Double(attempted), "loaded":Double(media.count)]) }
                 progress(0.65 + 0.35 * Double(attempted) / Double(picks.count))
             }
         }
         try Task.checkCancellation()
+        RecapDiagnostics.record("prepare done loaded=\(media.count) of \(picks.count); lookups public=\(publicEvents.count) prospects=\(prospects.count) naming=\(namingRequests.count)")
         let discovered = await publicCalendar + researched
+        RecapDiagnostics.record("lookups calendar=\(discovered.count)")
         let evidence = await listings + results + discovered
+        RecapDiagnostics.record("lookups evidence=\(evidence.count)")
         try Task.checkCancellation()
         var scenes = local.map { scene in
             guard scene.title == nil, !scene.privateOccasion, revision == nil, discovery || handpicked else { return scene }
@@ -965,23 +993,45 @@ enum RecapBuilder {
         var winner = duration / 2, high = -Double.infinity
         for fraction in [0.5, 0.22, 0.78] where !Task.isCancelled {
             let time = CMTime(seconds: fraction * duration, preferredTimescale: 600)
-            guard let (frame, actual) = try? await generator.image(at: time) else { continue }
-            let rating = VNCalculateImageAestheticsScoresRequest()
-            guard (try? VNImageRequestHandler(cgImage: frame).perform([rating])) != nil,
-                  let hit = rating.results?.first, !hit.isUtility else { continue }
-            let request = VNDetectFaceRectanglesRequest()
-            let text = VNDetectTextRectanglesRequest()
-            try? VNImageRequestHandler(cgImage:frame).perform([request,text])
-            let faces = Double(min(3, request.results?.count ?? 0))
-            let words = Double(text.results?.count ?? 0)
-            // A good library poster can still open onto a dark frame or a
-            // screen. Judge the exact samples that compete for the cut.
-            let visibility = brightSamples(frame) < 21 ? -2.0 : 0.0
-            let area = (text.results ?? []).reduce(0.0) { $0 + Double($1.boundingBox.width * $1.boundingBox.height) }
-            let score = Double(hit.overallScore) + 0.12 * faces + visibility - min(1.5, words * 0.05 + area * 3)
+            guard let (frame, actual) = try? await generator.image(at: time),
+                  let score = await judgeFrame(frame) else { continue }
             if score > high { high = score; winner = actual.seconds }
         }
         return winner
+    }
+
+    /// Vision's synchronous `perform` blocks its thread until work it hands on finishes. Called straight from the
+    /// preparing tasks, three videos judged at once held every cooperative thread of a three-core simulator and the
+    /// whole-year build stopped there for good, at 0% CPU (KRI-1991, run 53218792101: three threads parked in
+    /// `perform` for 70 s and more). The frames are judged on this queue instead, one at a time, while the preparing
+    /// task waits suspended, so no number of videos can occupy the cooperative pool.
+    private static let frameJudge = DispatchQueue(label: "kria.recap.best-frame", qos: .userInitiated)
+    private struct Frame: @unchecked Sendable { let image: CGImage }
+
+    /// A frame's score as the cut's centre, or nil when Vision rates it a utility shot or cannot rate it.
+    private static func judgeFrame(_ image: CGImage) async -> Double? {
+        let frame = Frame(image: image)
+        return await withCheckedContinuation { continuation in
+            frameJudge.async {
+                continuation.resume(returning: autoreleasepool { frameScore(frame.image) })
+            }
+        }
+    }
+
+    private static func frameScore(_ frame: CGImage) -> Double? {
+        let rating = VNCalculateImageAestheticsScoresRequest()
+        guard (try? VNImageRequestHandler(cgImage: frame).perform([rating])) != nil,
+              let hit = rating.results?.first, !hit.isUtility else { return nil }
+        let request = VNDetectFaceRectanglesRequest()
+        let text = VNDetectTextRectanglesRequest()
+        try? VNImageRequestHandler(cgImage:frame).perform([request,text])
+        let faces = Double(min(3, request.results?.count ?? 0))
+        let words = Double(text.results?.count ?? 0)
+        // A good library poster can still open onto a dark frame or a
+        // screen. Judge the exact samples that compete for the cut.
+        let visibility = brightSamples(frame) < 21 ? -2.0 : 0.0
+        let area = (text.results ?? []).reduce(0.0) { $0 + Double($1.boundingBox.width * $1.boundingBox.height) }
+        return Double(hit.overallScore) + 0.12 * faces + visibility - min(1.5, words * 0.05 + area * 3)
     }
 
     struct Scene: Sendable {

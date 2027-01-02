@@ -81,8 +81,7 @@
     "VisualAskUITests": "creation",
     "VisualShotUITests": "editor",
     "VoiceoverScriptCardUITests": "creation",
-    "WhatsNewUITests": "projects",
-    "YearRecapUITests": "creation"
+    "WhatsNewUITests": "projects"
   },
   "also": {
     "CreationUITests/testChangedEditorPreviewRetainsOldPictureAndBlocksExportThenSupportsManualUndo": "editor",
@@ -147,10 +146,7 @@
     "SlidePostUITests/testTappingAnotherTextWhilePanelIsOpenSwitchesToItsEditField": "editor",
     "SlidePostUITests/testTappingTextOnACreatedPostOpensEditTextWithKeyboard": "editor",
     "SlidePostUITests/testTiltZoomShowsOnlyWithItsCapabilityAndSurvivesSaveAndReset": "editor",
-    "SlidePostUITests/testTypedLongLineWrapsInsideTheFrameAndShrinksToFewerRows": "editor",
-    "YearRecapUITests/testDeleteThenAddVideoFromPhotos": "editor",
-    "YearRecapUITests/testDrawerToNativeRecapEditor": "editor",
-    "YearRecapUITests/testVideoTypeWithOptionalSelectionAndChat": "editor"
+    "SlidePostUITests/testTypedLongLineWrapsInsideTheFrameAndShrinksToFewerRows": "editor"
   },
   "overrides": {},
   "smoke": [
@@ -333,6 +329,7 @@
   "journey_only": {
     "IllustratedIntroUITests": "kri-1828-illustrated-intro",
     "SavedMomentUITests": "kri-1819-moment-inspector",
-    "SceneChangeExportUITests": "kri-1713-scene-change-export"
+    "SceneChangeExportUITests": "kri-1713-scene-change-export",
+    "YearRecapUITests": "kri-1991-year-recap-seeded"
   }
 }

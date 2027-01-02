@@ -1,8 +1,109 @@
 #if targetEnvironment(simulator)
 import XCTest
 
+/// The Year Recap journeys on the seeded "Kria Recap QA" simulator (KRI-1991), whose library is dated 2026.
+///
+/// Failure modes seen in hosted run 53176649145 (iOS 26.2) and handled here:
+/// 1. The seed's Photos grant was not in effect: the first Photos read still prompted. Each test accepts either state.
+/// 2. The prompt came seconds after the request, after a fixed 2 s wait for it had ended: the picker then waited behind it.
+/// 3. A prompt still open when the app relaunched was answered "Don't Allow" by XCTest's default handler, and every
+///    later iteration found access denied. The class monitor answers it with full access instead.
+/// 4. The recap opens on the current year, 2027 from 2027-01-01: each test proves the heading shows 2026 before it goes on.
+/// 5. A test that needs access it did not ask for (denied or limited before it starts) fails at once, not on a timeout.
+///
+/// `KRIA_RECAP_DIAGNOSTICS=1` makes the app log `KRIRECAP-DIAG` lines (Photos access, the 2026 inventory, the build's
+/// checkpoints, the editor opening, a stuck main thread), which ci.yml's recap step prints. The tests print their own.
 @MainActor
 final class YearRecapUITests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        // XCTest calls interruption handlers on the main thread.
+        addUIInterruptionMonitor(withDescription: "Photos access") { alert in
+            MainActor.assumeIsolated { Self.allowFullAccess(alert, step: "an interrupted interaction") != nil }
+        }
+    }
+
+    /// Taps Allow Full Access on a Photos prompt and returns that button's label, or nil for any other alert. The
+    /// prompt is in the simulator's language: a button with "full access" in its label first, then the step iOS can
+    /// show before the choices, then the middle one of Limit Access… / Allow Full Access / Don’t Allow.
+    @discardableResult
+    private static func allowFullAccess(_ alert: XCUIElement, step: String) -> String? {
+        let buttons = alert.buttons.allElementsBoundByIndex
+        let full = buttons.first { $0.label.localizedCaseInsensitiveContains("full access") }
+        guard full != nil || alert.label.localizedCaseInsensitiveContains("photo") else { return nil }
+        let next = buttons.first { ["Continue", "Choose Access", "Select Access"].contains($0.label) }
+        guard let action = full ?? next ?? (buttons.count == 3 ? buttons[1] : nil) else { return nil }
+        let title = alert.label, label = action.label
+        action.tap()
+        print("KRIRECAP-DIAG \(step): answered the Photos prompt \"\(title)\" with \"\(label)\"")
+        return label
+    }
+
+    /// Waits for `element`, answering the Photos prompt with full access whenever it shows meanwhile: interruption
+    /// monitors run only when the test interacts with the app, and on a hosted simulator the prompt can come many
+    /// seconds after the request (KRI-1550). Prints how long the wait took and, every 10 s, `progress`.
+    private func waitAnsweringPhotos(for element: XCUIElement, timeout: TimeInterval, step: String,
+                                     progress: (() -> String)? = nil) -> Bool {
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        let start = Date()
+        var reported = 0
+        while !element.exists {
+            let elapsed = Date().timeIntervalSince(start)
+            guard elapsed < timeout else {
+                print("KRIRECAP-DIAG \(step): not there after \(Int(elapsed))s")
+                return false
+            }
+            if prompt.exists { Self.allowFullAccess(prompt, step: step) }
+            if let progress, Int(elapsed) / 10 > reported {
+                reported = Int(elapsed) / 10
+                print("KRIRECAP-DIAG \(step): still waiting after \(reported * 10)s, \(progress())")
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        print("KRIRECAP-DIAG \(step): ready after \(String(format: "%.1f", Date().timeIntervalSince(start)))s")
+        return true
+    }
+
+    /// Re-checks `condition` until it holds or `timeout` passes; a check that began before the deadline counts.
+    private func eventually(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            guard Date() < deadline else { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return true
+    }
+
+    /// In the drawer's recap: choose 2026 in Settings when the heading shows another year, close Settings again and
+    /// prove the heading (`Text(verbatim: String(year))`) reads 2026.
+    private func showSeededYear(_ app: XCUIApplication, step: String) {
+        let heading = app.staticTexts["recap-heading-year"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), "the recap heading shows a year")
+        if heading.label != "2026" {
+            let settings = app.buttons["recap-settings"]
+            settings.tap()
+            let year = app.buttons["recap-year"]
+            XCTAssertTrue(year.waitForExistence(timeout: 4))
+            year.tap()
+            let option = app.buttons["2026"]
+            XCTAssertTrue(option.waitForExistence(timeout: 4))
+            option.tap()
+            settings.tap()
+            XCTAssertTrue(year.waitForNonExistence(timeout: 4), "Settings closed again")
+        }
+        XCTAssertTrue(eventually(timeout: 4) { heading.label == "2026" }, "the heading shows \(heading.label), not 2026")
+        print("KRIRECAP-DIAG \(step): the recap heading shows \(heading.label)")
+    }
+
+    /// Before a test asks for photos: access denied or limited earlier would show Open Settings on the recap.
+    private func assertPhotosNotRefused(_ app: XCUIApplication) {
+        XCTAssertFalse(app.buttons["Open Settings"].exists, "Photos access was denied or limited before this test asked for it")
+    }
+
+    private func visibleText(_ app: XCUIApplication) -> String {
+        app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " / ")
+    }
+
     private func openProjects(_ app: XCUIApplication) throws {
         // The menu exists on the loading screen too. Wait for the seeded
         // workspace to finish opening before interacting with its drawer.
@@ -29,6 +130,7 @@ final class YearRecapUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
+        app.launchEnvironment["KRIA_RECAP_DIAGNOSTICS"] = "1"
         app.launch()
         try openVideoTypes(app)
         let montage = app.buttons["format-montage"]
@@ -66,6 +168,7 @@ final class YearRecapUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-chat", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
         app.launchEnvironment["KRIA_RECAP_CHAT_REPLAY"] = "1"
+        app.launchEnvironment["KRIA_RECAP_DIAGNOSTICS"] = "1"
         app.launch()
         try openVideoTypes(app)
         let type = app.buttons["format-year-recap"]
@@ -84,19 +187,22 @@ final class YearRecapUITests: XCTestCase {
         XCTAssertTrue(lookup.waitForExistence(timeout: 4))
         XCTAssertEqual(lookup.value as? String, "1")
         XCTAssertFalse(app.buttons["recap-use-year"].exists)
-        if Calendar.current.component(.year, from: Date()) != 2026 {
+        let heading = app.staticTexts["recap-heading-year"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 4), "the recap heading shows a year")
+        if heading.label != "2026" {
             app.buttons["recap-year"].tap()
             app.buttons["2026"].tap()
         }
         app.buttons["recap-settings"].tap()
+        XCTAssertTrue(eventually(timeout: 4) { heading.label == "2026" }, "the heading shows \(heading.label), not 2026")
+        print("KRIRECAP-DIAG Optional selection: the recap heading shows \(heading.label)")
         let setup = XCTAttachment(screenshot: app.screenshot())
         setup.lifetime = .keepAlways
         add(setup)
+        assertPhotosNotRefused(app)
         choose.tap()
-        let full = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow Full Access"]
-        if full.waitForExistence(timeout: 3) { full.tap() }
         let first = app.buttons["recap-item-0"]
-        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitAnsweringPhotos(for: first, timeout: 50, step: "Optional selection: the picker"), visibleText(app))
         first.tap()
         let done = app.buttons["recap-confirm"]
         XCTAssertFalse(done.isEnabled)
@@ -186,6 +292,7 @@ final class YearRecapUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-chat", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
         app.launchEnvironment["KRIA_RECAP_CHAT_REPLAY"] = "1"
+        app.launchEnvironment["KRIA_RECAP_DIAGNOSTICS"] = "1"
         app.launch()
         try openProjects(app)
         let recap = app.buttons["year-recap-open"]
@@ -193,16 +300,11 @@ final class YearRecapUITests: XCTestCase {
         recap.tap()
         let create = app.buttons["year-recap-create"]
         XCTAssertTrue(create.waitForExistence(timeout: 5))
-        if Calendar.current.component(.year, from: Date()) != 2026 {
-            app.buttons["recap-settings"].tap()
-            app.buttons["recap-year"].tap()
-            app.buttons["2026"].tap()
-        }
+        showSeededYear(app, step: "Delete then add")
+        assertPhotosNotRefused(app)
         app.buttons["recap-choose"].tap()
         let first = app.buttons["recap-item-0"]
-        let full = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow Full Access"]
-        if full.waitForExistence(timeout: 2) { full.tap() }
-        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitAnsweringPhotos(for: first, timeout: 50, step: "Delete then add: the picker"), visibleText(app))
         for i in 0..<3 { app.buttons["recap-item-\(i)"].tap() }
         app.buttons["recap-confirm"].tap()
         create.tap()
@@ -274,6 +376,8 @@ final class YearRecapUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-chat", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
         app.launchEnvironment["KRIA_RECAP_CHAT_REPLAY"] = "1"
+        app.launchEnvironment["KRIA_RECAP_DIAGNOSTICS"] = "1"
+        // Ask afresh: Create asks for Photos access in the middle of the first whole-year build and goes on once allowed.
         app.resetAuthorizationStatus(for: .photos)
         app.launch()
         try openProjects(app)
@@ -282,20 +386,15 @@ final class YearRecapUITests: XCTestCase {
         recap.tap()
         let create = app.buttons["year-recap-create"]
         XCTAssertTrue(create.waitForExistence(timeout: 5))
-        if Calendar.current.component(.year, from: Date()) != 2026 {
-            app.buttons["recap-settings"].tap()
-            app.buttons["recap-year"].tap()
-            app.buttons["2026"].tap()
-        }
+        showSeededYear(app, step: "Drawer to editor")
         create.tap()
         let export = app.buttons["native-editor-export"]
-        let full = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow Full Access"]
-        let deadline = Date().addingTimeInterval(60)
-        while !export.exists && Date() < deadline {
-            if full.waitForExistence(timeout: 0.5) { full.tap() }
+        let building = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Finding highlights…", "Preparing clips…"])).firstMatch
+        let opened = waitAnsweringPhotos(for: export, timeout: 60, step: "Drawer to editor: the whole-year build") {
+            building.exists ? building.label : "no build progress on screen"
         }
-        XCTAssertTrue(export.exists, app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " / "))
-        guard export.exists else { return }
+        XCTAssertTrue(opened, visibleText(app))
+        guard opened else { return }
         XCTAssertTrue(app.buttons["native-editor-conversation"].waitForExistence(timeout: 5))
         let preparing = app.staticTexts["Preparing preview"]
         XCTAssertTrue(preparing.waitForNonExistence(timeout: 20))
