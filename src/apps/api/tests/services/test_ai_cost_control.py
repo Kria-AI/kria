@@ -199,7 +199,8 @@ def test_specific_flash_prefix_is_not_priced_as_generic_gemini_three() -> None:
         "gemini-3.6-flash",
         UsageMeter(tokens_in=1_000_000, tokens_out=1_000_000),
     )
-    assert cost == pytest.approx(4.5)
+    # Standard price since 2027-01-01; the 2026 launch price was half (4.5).
+    assert cost == pytest.approx(9.0)
 
 
 # Google’s published Standard prices, per million tokens (2026-11-29).
@@ -285,7 +286,7 @@ def test_google_flash_lite_pricing_flows_through_reservation_and_settlement(
     assert row["requested_model"] == requested and row["resolved_model"] == reported
     assert float(row["estimated_cost_usd"]) == pytest.approx(estimate)
     assert float(row["settled_cost_usd"]) == pytest.approx(settled)
-    assert row["price_version"] == "google-gemini-2026-11-29.v7"
+    assert row["price_version"] == "google-gemini-2027-01-02.v8"
     assert row["usage_json"]["tokens_cached"] == 400
     assert row["usage_json"]["tokens_thoughts"] == 100
 
@@ -350,7 +351,7 @@ def test_flash_redirect_prices_provider_version_in_real_agent_runtime(
         assert row["requested_model"] == "gemini-2.5-flash"
         assert row["resolved_model"] == reported
         assert row["status"] == "settled"
-        assert row["price_version"] == "google-gemini-2026-11-29.v7"
+        assert row["price_version"] == "google-gemini-2027-01-02.v8"
         assert float(row["settled_cost_usd"]) == pytest.approx(settled)
     finally:
         with sync_engine.begin() as conn:

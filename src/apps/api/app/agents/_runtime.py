@@ -43,7 +43,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.agents._fallback import fallback_kind_of
 from app.agents._tool_calls import ToolRequest
-from app.agents.model_registry import model_spec, provider_of, supported_effort
+from app.agents.model_registry import light_effort, model_spec, provider_of, supported_effort
 
 log = structlog.get_logger()
 
@@ -940,6 +940,13 @@ class Agent(ABC, Generic[InputT, OutputT]):
         if model != self.spec.model:
             # A fallback model may name its levels differently (Sol's "xhigh" on Gemini).
             thinking_level = supported_effort(model, thinking_level)
+        # OpenAI and Anthropic take a named effort, not a token budget. Gemini keeps the budget.
+        thinking_budget = self.spec.thinking_budget
+        light_level = light_effort(model) if thinking_budget is not None else None
+        small_agent = light_level is not None
+        if small_agent:
+            thinking_budget = None
+            thinking_level = thinking_level or light_level
         # KRI-1037: a deadline steps this model's thinking down one rung, at most once.
         deadline_stepped = False
         if self.spec.degrade_on_deadline:
@@ -1005,6 +1012,7 @@ class Agent(ABC, Generic[InputT, OutputT]):
                         estimated_cost_usd=estimated_cost + self.spec.max_tool_cost_usd,
                         price_version=self.tool_price_version if model == self.spec.model else None,
                         provider=provider,
+                        small_agent=small_agent,
                         ctx=ctx,
                         cached_behavior_available=bool(
                             ctx.extra.get("cached_behavior_available", False)
@@ -1038,7 +1046,7 @@ class Agent(ABC, Generic[InputT, OutputT]):
                     media_mime=mime,
                     response_json=self.response_json,
                     max_output_tokens=provider_max_output_tokens,
-                    thinking_budget=self.spec.thinking_budget,
+                    thinking_budget=thinking_budget,
                     thinking_level=thinking_level,
                     timeout_s=provider_timeout_s,
                 )

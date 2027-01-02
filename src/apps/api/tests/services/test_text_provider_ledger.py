@@ -90,7 +90,7 @@ def test_agent_run_new_provider_ledger(provider_ledger, model, provider, unknown
                 ),
                 {"id": request.ctx.test_run_id},
             ).scalar_one()
-        assert fallback_version == "google-gemini-2026-11-29.v7"
+        assert fallback_version == "google-gemini-2027-01-02.v8"
 
 
 def test_envelope_caps_concurrent_distinct_batches(ledger):  # noqa: F811
