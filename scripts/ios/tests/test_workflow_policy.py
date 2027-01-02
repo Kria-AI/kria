@@ -199,8 +199,8 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
         job = self.workflow.split("\n  ios-tests:\n", 1)[1].split("\n  repeat-tests:\n", 1)[0]
         self.assertEqual(re.findall(r"^      max-parallel: (.+)$", job, re.M), ["3"])
         self.assertIn(
-            "    timeout-minutes: ${{ (matrix.shard || (github.event_name == 'push' && "
-            "github.ref == 'refs/heads/main' && matrix.lane == 'native')) && 120 || 75 }}\n",
+            "    timeout-minutes: ${{ matrix.shard && 120 || (github.event_name == 'push' && "
+            "github.ref == 'refs/heads/main' && matrix.lane == 'native') && 120 || 75 }}\n",
             job,
         )
 
