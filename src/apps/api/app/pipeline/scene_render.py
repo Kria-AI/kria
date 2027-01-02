@@ -22,6 +22,7 @@ from typing import Any
 
 import structlog
 
+from app.pipeline.canvas import PORTRAIT, Canvas
 from app.pipeline.font_coverage import FONTS_DIR, _registry
 from app.pipeline.motion_scene import (
     MotionSceneError,
@@ -30,8 +31,6 @@ from app.pipeline.motion_scene import (
 )
 from app.pipeline.reframe import _encoding_args
 from app.pipeline.scene_doc import (
-    CANVAS_H,
-    CANVAS_W,
     MIN_TEXT_PX,
     SCENE_FPS,
     VISIBLE_OPACITY,
@@ -149,8 +148,9 @@ def render_unchecked(
         raise SceneRenderError(f"no file for asset(s) {sorted(missing)}")
     if not 0.25 <= render_scale <= 1.0:
         raise SceneRenderError("render_scale must be between 0.25 and 1")
-    render_w = int(round(CANVAS_W * render_scale / 2)) * 2
-    render_h = int(round(CANVAS_H * render_scale / 2)) * 2
+    canvas = doc.canvas
+    render_w = int(round(canvas.width * render_scale / 2)) * 2
+    render_h = int(round(canvas.height * render_scale / 2)) * 2
     started = time.perf_counter()
     primitives = compile_primitives(doc)
     with tempfile.TemporaryDirectory(prefix="nova_scene_") as tmpdir:
@@ -188,6 +188,7 @@ def render_unchecked(
                 doc.duration_frames,
                 tmpdir,
                 transparent=doc.background.type == "transparent",
+                canvas=canvas,
             )
         raw = json.loads(Path(receipt_path).read_text())
         if out_path is not None and raw.get("frames_written") != doc.duration_frames:
@@ -201,10 +202,11 @@ def render_unchecked(
                 target = os.path.join(stills_dir, os.path.basename(item["path"]))
                 shutil.copyfile(item["path"], target)
                 copied[item["frame"]] = target
-    verdicts = text_verdicts(primitives, raw["text"], scale=render_w / CANVAS_W)
+    scale = render_w / canvas.width
+    verdicts = text_verdicts(primitives, raw["text"], scale=scale, canvas=canvas)
     receipt = SceneReceipt(
-        width=CANVAS_W,
-        height=CANVAS_H,
+        width=canvas.width,
+        height=canvas.height,
         render_width=render_w,
         render_height=render_h,
         frames=doc.duration_frames,
@@ -257,15 +259,20 @@ def _names_alpha_mode() -> bool:
 
 
 def _encode_command(
-    width: int, height: int, out_path: str, *, transparent: bool = False
+    width: int,
+    height: int,
+    out_path: str,
+    *,
+    transparent: bool = False,
+    canvas: Canvas = PORTRAIT,
 ) -> list[str]:
-    """Raw RGBA on stdin to the final 1080x1920 H.264.
+    """Raw RGBA on stdin to the final H.264, 1080x1920 or the ``canvas`` of a horizontal one.
 
     The scale filter owns the RGB->YUV matrix (its default is bt601) and setparams tags the
     frames, because the encoder's colour flags alone leave primaries and transfer unknown.
     """
     scale = (
-        f"scale={CANVAS_W}:{CANVAS_H}:flags=lanczos:out_color_matrix=bt709:out_range=tv,"
+        f"scale={canvas.width}:{canvas.height}:flags=lanczos:out_color_matrix=bt709:out_range=tv,"
         "format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
     )
     filters = ["-vf", scale]
@@ -303,7 +310,7 @@ def _encode_command(
         "-i",
         "pipe:0",
         *filters,
-        *_encoding_args(out_path, preset="fast", crf="18", include_audio=False),
+        *_encoding_args(out_path, preset="fast", crf="18", include_audio=False, canvas=canvas),
     ]
 
 
@@ -340,6 +347,7 @@ def _run_streaming(
     tmpdir: str,
     *,
     transparent: bool = False,
+    canvas: Canvas = PORTRAIT,
 ) -> None:
     partial = f"{out_path}.partial.mp4"
     deno_log_path = os.path.join(tmpdir, "deno.log")
@@ -349,7 +357,7 @@ def _run_streaming(
         deno = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=deno_log)
         try:
             ffmpeg = subprocess.Popen(
-                _encode_command(width, height, partial, transparent=transparent),
+                _encode_command(width, height, partial, transparent=transparent, canvas=canvas),
                 stdin=deno.stdout,
                 stdout=subprocess.DEVNULL,
                 stderr=ffmpeg_log,
@@ -383,9 +391,10 @@ def _run_streaming(
             mask = probe_video(partial, track=1)
             if mask != probe:
                 raise SceneRenderError("scene mask does not match the colour track")
-        if (probe["width"], probe["height"], probe["frames"]) != (CANVAS_W, CANVAS_H, frames):
+        expected = (canvas.width, canvas.height, frames)
+        if (probe["width"], probe["height"], probe["frames"]) != expected:
             raise SceneRenderError(
-                f"encoded {probe}, expected {CANVAS_W}x{CANVAS_H} x {frames} frames"
+                f"encoded {probe}, expected {canvas.width}x{canvas.height} x {frames} frames"
             )
     except BaseException:
         _remove(partial)
@@ -556,7 +565,7 @@ def build_render_request(
         "version": 1,
         "width": width,
         "height": height,
-        "scale": width / CANVAS_W,
+        "scale": width / doc.canvas.width,
         "duration_frames": doc.duration_frames,
         "stream": stream,
         "receipt_path": receipt_path,
@@ -578,7 +587,11 @@ def _ink_in_design_units(ink: list[float], scale: float) -> tuple[float, float, 
 
 
 def text_verdicts(
-    primitives: list[ScenePrimitive], measured: list[dict[str, Any]], *, scale: float
+    primitives: list[ScenePrimitive],
+    measured: list[dict[str, Any]],
+    *,
+    scale: float,
+    canvas: Canvas = PORTRAIT,
 ) -> list[TextVerdict]:
     """PASS/FAIL per text from what the renderer drew, independent of the checker."""
     by_id = {entry["id"]: entry for entry in measured}
@@ -618,7 +631,7 @@ def text_verdicts(
         ):
             if opacity < VISIBLE_OPACITY:
                 continue
-            code = box_placement_issue(device_box(matrix, corners))
+            code = box_placement_issue(device_box(matrix, corners), canvas)
             if code:
                 reasons.append(f"{code} at frame {frame}")
                 break
@@ -632,9 +645,10 @@ def text_verdicts(
         else:
             x0, y0, x1, y1 = ink
             # Antialiased glyph edges can stay under the ink threshold in the last column.
-            if x0 <= 1 or y0 <= 1 or x1 >= CANVAS_W * scale - 1 or y1 >= CANVAS_H * scale - 1:
+            right, bottom = canvas.width * scale - 1, canvas.height * scale - 1
+            if x0 <= 1 or y0 <= 1 or x1 >= right or y1 >= bottom:
                 reasons.append("ink clipped by the canvas edge")
-            code = box_placement_issue(_ink_in_design_units(ink, scale))
+            code = box_placement_issue(_ink_in_design_units(ink, scale), canvas)
             if code:
                 reasons.append(f"ink {code}")
             luma = entry.get("backdrop_luma")

@@ -515,8 +515,9 @@ class SceneVideo:
 
 
 def inspect_scene_video(path: Path, doc: dict[str, Any]) -> SceneVideo:
-    video = inspect_full_screen_video(path)
-    expected = SceneDoc.model_validate(doc).duration_frames / SCENE_FPS
+    drawn = SceneDoc.model_validate(doc)
+    video = inspect_full_screen_video(path, drawn.canvas)
+    expected = drawn.duration_frames / SCENE_FPS
     if abs(video.duration_s - expected) > _DURATION_SLACK_S:
         raise ValueError("scene video duration does not match its document")
     return video

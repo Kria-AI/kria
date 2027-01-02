@@ -159,10 +159,6 @@ def message(code: str) -> str:
             en="You've reached today's limit for new animations. Try again tomorrow.",
             tr="Bugünkü yeni animasyon sınırına ulaştın. Yarın yeniden dene.",
         ),
-        "graphic_portrait_only": lambda: say(
-            en="Animations only work in vertical videos for now.",
-            tr="Animasyonlar şimdilik yalnızca dikey videolarda çalışıyor.",
-        ),
         "graphics_full": lambda: say(
             en="There are too many pictures and animations in this video. Take one out first.",
             tr="Bu videoda çok fazla görsel ve animasyon var. Önce birini çıkar.",

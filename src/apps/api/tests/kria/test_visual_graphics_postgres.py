@@ -22,6 +22,7 @@ from app.kria import scene_backend
 from app.models import CreationThread, Job, PlanItemAsset
 from app.services import visual_asks, visual_graphics, visual_pool_capacity
 from app.services.client_protocol import SCENE_ALPHA_PROTOCOL
+from app.services.generated_media_consent import LONG_FOOTAGE_CONSENT_VERSION
 from app.services.phone_sources import (
     PHONE_VISUALS_FIELD,
     SCENE_ALPHA_SUFFIX,
@@ -33,6 +34,7 @@ from tests.kria import cutaway_chat_chain as chat_chain
 from tests.kria import effect_group_chain as phone
 from tests.kria import scene_chat_chain as sc
 from tests.kria import scene_set_chain as scenes
+from tests.kria.test_illustrated_intro_postgres import _world as shaped_world
 from tests.kria.test_illustrated_intro_postgres import (  # noqa: F401 - fixtures
     clips,
     footage,
@@ -50,6 +52,7 @@ from tests.kria.test_visual_asks_postgres import (  # noqa: F401 - fixtures
     call,
     cards,
     chat,
+    consent,
     made,
     world,
 )
@@ -413,6 +416,33 @@ def test_g17_as_many_as_she_wants_in_one_message_and_at_one_moment(world, rig):
     assert len(graphics(save(world))) == 24
     with sync_session() as db:
         assert visual_pool_capacity.occupied_sync(db, world.edit.item_id) == places
+
+
+@pytest.fixture
+def wide(monkeypatch, footage):  # noqa: ANN001, ANN201
+    yield from shaped_world(monkeypatch, footage, "landscape")
+
+
+def test_g21_a_horizontal_video_gets_a_drawing_of_its_own_shape(wide, monkeypatch):
+    for name, value in (("visual_asks_enabled", True), ("visual_asks_user_ids", ["*"])):
+        monkeypatch.setattr(settings, name, value)
+    wide.features += ",clipEdits,longClipEdits"
+    consent(wide, LONG_FOOTAGE_CONSENT_VERSION)
+    talk = rig.__wrapped__(wide, chat.__wrapped__(wide, monkeypatch), monkeypatch)
+    design = answer()
+    design["scene"]["shape"] = "portrait"  # the model has no say in it
+    design["scene"]["nodes"][0] |= {"x": 1500, "width": 700}  # right of an upright frame
+    wide.edit.replay.designs[SUN["prompt"]] = design
+    add(wide, talk)
+    [payload] = wide.edit.replay.designer_payloads
+    assert payload["limits"]["canvas"] == [1920, 1080]
+    assert payload["limits"]["captions_start_at_y"] < 1080
+    [operation] = scenes.operations(wide.edit)
+    assert operation.scene_doc["shape"] == "landscape"
+    with sync_session() as db:
+        kept = db.get(PlanItemAsset, operation.asset_id).analysis
+        assert (kept["width"], kept["height"]) == (1920, 1080)
+    assert len(graphics(save(wide))) == 1
 
 
 def test_g20_an_edit_with_more_than_a_hundred_pictures_is_saved_for_the_phone(world):

@@ -33,7 +33,6 @@ from app import storage
 from app.config import settings
 from app.database import sync_session
 from app.pipeline.scene_doc import (
-    CANVAS_W,
     SCENE_FPS,
     RectNode,
     SceneDoc,
@@ -87,7 +86,7 @@ def encoder(size: str = "1080x1920"):  # noqa: ANN201
     return render
 
 
-_INK_W, _INK_H = 540, 960
+_INK_SCALE = 0.5
 
 
 def _hex(color: str) -> list[int]:
@@ -110,19 +109,23 @@ def _inked(doc_json: str, mode: str) -> Path:
         for p in compile_primitives(doc)
         if isinstance(p.node, TextNode) or (isinstance(p.node, RectNode) and p.node.fill)
     ]
-    scale = _INK_W / CANVAS_W
+    canvas, scale = doc.canvas, _INK_SCALE
+    ink_w, ink_h = canvas.width // 2, canvas.height // 2
     out = Path(tempfile.mkdtemp(prefix="scene-ink-")) / "scene.mp4"
     transparent = background.type == "transparent"
     if transparent:
         from app.pipeline.scene_render import _encode_command
 
-        command = _encode_command(_INK_W, _INK_H, str(out), transparent=True)
+        command = _encode_command(ink_w, ink_h, str(out), transparent=True, canvas=canvas)
     else:
         command = [
             shutil.which("ffmpeg") or "ffmpeg",
             *("-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"),
-            *("-s", f"{_INK_W}x{_INK_H}", "-r", str(SCENE_FPS), "-i", "-"),
-            *("-vf", "scale=1080:1920:out_color_matrix=bt709:out_range=tv,format=yuv420p"),
+            *("-s", f"{ink_w}x{ink_h}", "-r", str(SCENE_FPS), "-i", "-"),
+            *(
+                "-vf",
+                f"scale={canvas.width}:{canvas.height}:out_color_matrix=bt709:out_range=tv,format=yuv420p",
+            ),
             *("-c:v", "libx264", "-preset", "ultrafast", "-colorspace", "bt709"),
             *("-color_primaries", "bt709", "-color_trc", "bt709"),
             *("-movflags", "+faststart", "-an", str(out)),
@@ -130,9 +133,9 @@ def _inked(doc_json: str, mode: str) -> Path:
     encode = subprocess.Popen(command, stdin=subprocess.PIPE)
     assert encode.stdin is not None
     for frame in range(doc.duration_frames):
-        image = np.empty((_INK_H, _INK_W, 3), dtype=np.float64)
+        image = np.empty((ink_h, ink_w, 3), dtype=np.float64)
         image[:] = under
-        mask = np.zeros((_INK_H, _INK_W), dtype=np.float64) if transparent else None
+        mask = np.zeros((ink_h, ink_w), dtype=np.float64) if transparent else None
         for primitive in drawn:
             node = primitive.node
             alpha = primitive.opacity[frame] if primitive.draw[frame] > 0 else 0.0
@@ -147,9 +150,9 @@ def _inked(doc_json: str, mode: str) -> Path:
             inset = int(0.1 * (x1 - x0) * scale) if is_text else 0
             left, right = (
                 max(0, int(x0 * scale) + inset),
-                min(_INK_W, math.ceil(x1 * scale) - inset),
+                min(ink_w, math.ceil(x1 * scale) - inset),
             )
-            top, bottom = max(0, int(y0 * scale)), min(_INK_H, math.ceil(y1 * scale))
+            top, bottom = max(0, int(y0 * scale)), min(ink_h, math.ceil(y1 * scale))
             ink = np.array(_hex(node.color if is_text else node.fill), dtype=np.float64)
             for row in range(top, bottom):
                 if not is_text or (row - top) // 6 % 3 == 0:

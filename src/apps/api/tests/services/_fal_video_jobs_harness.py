@@ -749,7 +749,7 @@ def _fill_visuals(world):
         text(
             "INSERT INTO plan_item_assets (id, user_id, plan_item_id, kind, status, gcs_path) "
             "SELECT gen_random_uuid(), :user, :item, 'image', 'ready', 'fill/' || n "
-            "FROM generate_series(1, 100) n"
+            "FROM generate_series(1, 1000) n"
         ),
         {"user": world.user.id, "item": world.item.id},
     )

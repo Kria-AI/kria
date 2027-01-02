@@ -99,7 +99,7 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 from sqlalchemy import func, or_, select
@@ -601,10 +601,12 @@ class SceneSetBackend:
         faces: Sequence[Sequence[float]] = (),
         light: Sequence[Sequence[Sequence[int]]] = (),
         graphic: bool = False,
+        shape: Literal["portrait", "landscape"] = "portrait",
     ) -> SceneMade:
         """``length_s``: when she did not write it in ``prompt``. ``faces``: where they are on the
         screen while it plays. ``light``: how bright the footage is there. ``graphic``: something
-        on top of her footage, not a scene that stands for it (KRI-1830)."""
+        on top of her footage, not a scene that stands for it (KRI-1830). ``shape``: of the
+        video it plays over."""
         from app.agents.scene_designer import SceneDesignInput
         from app.pipeline.scene_doc import MAX_SCENE_S
         from app.services.generated_scenes import scenes_left_today
@@ -634,6 +636,7 @@ class SceneSetBackend:
                 prompt=prompt,
                 overlay_preview=True,
                 graphic=graphic,
+                shape=shape,
                 faces=[tuple(face) for face in faces],
                 light=[[tuple(part) for part in row] for row in light],
                 window_start_s=0,
