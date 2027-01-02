@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.66.0] - 2027-01-02
+
+### Changed
+- feat: no limits on animations and stickers, and complex ones go to AI (KRI-1830) (#3060) <!-- release-pr: 3060 -->
+
 ## [0.93.65.0] - 2027-01-02
 
 ### Changed
