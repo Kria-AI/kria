@@ -13,6 +13,7 @@ import copy
 import hashlib
 import math
 import tempfile
+import threading
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -90,6 +91,7 @@ _SHORTEST_S = {"change_clip": 2, "new_clip": 3}
 _AT_ONCE_S = 5
 # A photo shown for longer than this is made into a moving clip, also for a look.
 _SHORT_PHOTO_S = 2.0
+_CUTTING = threading.Lock()  # one encode at a time in a worker: the small machine has 1 GB
 # A part whose message was lost is ordered again this long after the video's last paid clip.
 _LOST_AFTER, _SENDS = timedelta(minutes=4), 3
 _MAX_JOINED_BYTES = 480 * 1024 * 1024  # a phone takes 512 MB (`phone_visuals`)
@@ -630,7 +632,8 @@ def _still(
             picture.write_bytes(load_frame(owner_id, item_id, preview))
         except FrameRefused:
             raise AskRefused("ask_unavailable") from None
-        generated_clip.still_copy(picture, clip, canvas, frames=whole.frames)
+        with _CUTTING:
+            generated_clip.still_copy(picture, clip, canvas, frames=whole.frames)
         video = inspect_full_screen_video(clip, canvas)
         path = scene_video_path(owner_id, item_id, key, video.sha256)
         stored = store_verified_video(clip, path, sha256=video.sha256)
@@ -774,9 +777,10 @@ def _piece(
             if file.photo:
                 size = boundary_pictures.photo_size(local)
                 crop = intro._within(place.crop, size, place.canvas)
-                still = clip_inputs.still_clip(
-                    local, target, seconds=seconds, canvas=ratio, crop=crop
-                )
+                with _CUTTING:
+                    still = clip_inputs.still_clip(
+                        local, target, seconds=seconds, canvas=ratio, crop=crop
+                    )
                 return clip_inputs.store_clip(folder, still, seconds=seconds), 0.0
             probed = reference_frames._probe(local)
             size = reference_frames._upright_size(
@@ -790,17 +794,18 @@ def _piece(
                 file_s = probed["pts"][-1] - probed["pts"][0] + _FRAME_S
                 start_s = min(wanted_s, max(0.0, file_s - seconds * place.rate))
             trim_s = (wanted_s - start_s) / place.rate if until_s is None else 0.0
-            piece = clip_inputs.cut_clip(
-                local,
-                target,
-                start_s=start_s,
-                seconds=seconds,
-                canvas=ratio,
-                crop=_shown_part(place, size, file.proxy_of),
-                needed_s=trim_s + part.covers_s,
-                rate=place.rate,
-                until_s=until_s,
-            )
+            with _CUTTING:
+                piece = clip_inputs.cut_clip(
+                    local,
+                    target,
+                    start_s=start_s,
+                    seconds=seconds,
+                    canvas=ratio,
+                    crop=_shown_part(place, size, file.proxy_of),
+                    needed_s=trim_s + part.covers_s,
+                    rate=place.rate,
+                    until_s=until_s,
+                )
             kept = clip_inputs.store_clip(folder, piece, seconds=seconds)
         except (clip_inputs.ClipRefused, ReferenceFrameError, OSError, NotFound):
             raise AskRefused("ask_clip_unusable") from None

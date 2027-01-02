@@ -36,12 +36,18 @@ def draw_visual_preview(owner_id: str, item_id: str, wanted_id: str, attempt: in
 # Cuts her footage for fal, like `remake_visual_ask`, and may wait for a picture first.
 @celery_app.task(name="tasks.make_visual_look_shot", soft_time_limit=150, time_limit=180)
 def make_visual_look_shot(
-    owner_id: str, item_id: str, look_id: str, ask_id: str, tap: int, waited: int = 0
-) -> str:
+    owner_id: str,
+    item_id: str,
+    look_id: str,
+    ask_ids: list[str] | str,  # one id in messages sent before row L18
+    tap: int,
+    waited: int = 0,
+) -> list[str]:
     from app.services import visual_looks  # noqa: PLC0415
 
-    ids = (uuid.UUID(owner_id), uuid.UUID(item_id), uuid.UUID(look_id), uuid.UUID(ask_id))
-    return visual_looks.make_shot(*ids, tap, waited)
+    shots = [ask_ids] if isinstance(ask_ids, str) else ask_ids
+    ids = (uuid.UUID(owner_id), uuid.UUID(item_id), uuid.UUID(look_id))
+    return visual_looks.make_shots(*ids, [uuid.UUID(shot) for shot in shots], tap, waited)
 
 
 # The encode needs the render worker.

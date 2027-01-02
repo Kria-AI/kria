@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -47,6 +48,7 @@ _KIND = "change_clip"
 # A shot waits this often, this long, for its picture once it is being drawn. A message is lost when
 # nothing of the look moved for a while, and is sent again this often.
 _WAIT_S, _WAITS = 10, 18
+_TOGETHER = 4  # the worker's pool has five connections
 _LOST_AFTER, _SENDS = timedelta(minutes=4), 3
 
 
@@ -246,31 +248,56 @@ def make(
     db.rollback()
     look = _change(db, thread_id, look_id, tap, tap=tap + 1, refused={}, sends=1, sent_at=now)
     if look is not None:
-        for ask in missing:
-            enqueue(owner_id, item_id, look_id, uuid.UUID(ask["ask_id"]), look["tap"])
+        _enqueue_all(owner_id, item_id, look_id, [ask["ask_id"] for ask in missing], look["tap"])
 
 
 def _can_be_made(ask: dict[str, Any]) -> bool:
     return ask["start_s"] is not None and ask["state"] in ("offered", "failed")
 
 
+def _enqueue_all(
+    owner_id: uuid.UUID, item_id: uuid.UUID, look_id: uuid.UUID, ask_ids: list[str], tap: int
+) -> None:
+    ids = [uuid.UUID(ask_id) for ask_id in ask_ids]
+    for at in range(0, len(ids), _TOGETHER):
+        enqueue(owner_id, item_id, look_id, ids[at : at + _TOGETHER], tap)
+
+
 def enqueue(
     owner_id: uuid.UUID,
     item_id: uuid.UUID,
     look_id: uuid.UUID,
-    ask_id: uuid.UUID,
+    ask_ids: list[uuid.UUID],
     tap: int,
     waited: int = 0,
 ) -> None:
     from app.tasks.fal_video_jobs import make_visual_look_shot  # noqa: PLC0415
 
-    ids = [str(value) for value in (owner_id, item_id, look_id, ask_id)]
+    ids = [str(value) for value in (owner_id, item_id, look_id)]
     try:
         make_visual_look_shot.apply_async(
-            args=[*ids, tap, waited], countdown=_WAIT_S if waited else None
+            args=[*ids, [str(ask_id) for ask_id in ask_ids], tap, waited],
+            countdown=_WAIT_S if waited else None,
         )
     except Exception:  # noqa: BLE001 - reading the look sends it again (row L7)
-        log.warning("visual_looks.dispatch_failed", look_id=str(look_id), ask_id=str(ask_id))
+        log.warning("visual_looks.dispatch_failed", look_id=str(look_id), shots=len(ask_ids))
+
+
+def make_shots(
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    look_id: uuid.UUID,
+    ask_ids: list[uuid.UUID],
+    tap: int,
+    waited: int = 0,
+) -> list[str]:
+    """Several at once: most of it is waiting for storage and fal (row L18)."""
+
+    def one(ask_id: uuid.UUID) -> str:
+        return make_shot(owner_id, item_id, look_id, ask_id, tap, waited)
+
+    with ThreadPoolExecutor(max_workers=_TOGETHER) as pool:
+        return list(pool.map(one, ask_ids))
 
 
 def make_shot(
@@ -298,7 +325,7 @@ def make_shot(
                 if drawn["state"] == "drawing":
                     # Waiting for its turn does not count: a long video has many pictures.
                     step = 0 if drawn.get("queued") else 1
-                    enqueue(owner_id, item_id, look_id, ask_id, tap, max(1, waited + step))
+                    enqueue(owner_id, item_id, look_id, [ask_id], tap, max(1, waited + step))
                     return "waits"
             edit, look = _opened(db, owner_id, item_id, look_id)
             drawn_like_it = visual_previews.frame(edit.thread, str(ask_id)) is not None
@@ -434,8 +461,7 @@ def _send_again(
         _change(db, thread_id, look_id, tap, refused=dict.fromkeys(waiting, "ask_unavailable"))
         return
     if _change(db, thread_id, look_id, tap, sends=sends + 1, sent_at=now.isoformat()):
-        for ask_id in waiting:
-            enqueue(owner_id, item_id, look_id, uuid.UUID(ask_id), tap)
+        _enqueue_all(owner_id, item_id, look_id, waiting, tap)
 
 
 def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, look_id: uuid.UUID) -> None:

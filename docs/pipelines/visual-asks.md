@@ -195,6 +195,7 @@ colours, from the words alone 57%.
 | L14 | "Like a film camera took it" becomes a plain faded tone, or a painting, scratches and borders | The words for the model make it a look (Emir, 1 January) that stays a real recording: film colours, glow, moving grain | prompt, not tested with the real models |
 | L16 | A photo shown for a second is sent to fal as a clip and paid as two seconds of video | A photo shown for 2 seconds or less takes the picture she saw, held still. Nothing is sent or paid. A longer one, and a photo with an ask of its own, still gets a moving clip | `test_l16_*` |
 | L17 | A clip is finished at fal, and she waits because the worker that asks fal is busy with previews | Her app reads every few seconds, and a read asks fal itself once the worker is 12 seconds late, about two clips at a time | `test_l17_*` |
+| L18 | The clips of a look wait for each other before they are sent | One message has four shots, which are uploaded and ordered together. Only the cutting stays one at a time, for the small machine's memory | `test_l18_*` |
 
 ### Shots and videos of any length
 
