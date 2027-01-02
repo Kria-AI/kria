@@ -360,6 +360,9 @@ class BriefView:
     # KRI-1967: corner blocks the brief's typed facts describe (position, seconds, stack),
     # planned as pins (`_with_corner_block`), never as one-per-clip labels.
     corner_blocks: tuple[tuple[PinnedText, ...], ...] = ()
+    # Words of live text asks with a scope of their own (a clip, every clip, a title): a label
+    # intent for them is not a corner block's line.
+    scoped_texts: frozenset[str] = frozenset()
     # Places in the positional ``shot_labels`` whose words a block draws: no label there.
     block_positions: frozenset[int] = frozenset()
     # A creator's global placement rule for Visuals-pool photos. ``overlay`` keeps images
@@ -559,6 +562,11 @@ def brief_view(brief: Any, *, after_opening_texts: tuple[Any, ...] = ()) -> Brie
         curved_labels=curved_labels,
         curved_texts=frozenset(curved_texts),
         withdrawn_texts=frozenset(withdrawn_texts),
+        scoped_texts=frozenset(
+            _block_key(req.literal)
+            for req in live
+            if req.kind == "text" and req.literal and req.scope != "global"
+        ),
         corner_blocks=corner_blocks_from_requirements(
             req for req in live if req.id not in anchored_ids
         ),
@@ -2171,23 +2179,36 @@ def _song_line_dicts(lines: Sequence[Any] | None) -> list[dict[str, float]]:
 
 def _with_corner_block(
     strategy: Mapping[str, Any], view: BriefView
-) -> tuple[Mapping[str, Any], BriefView, list[PinnedText], list[PinnedText]]:
-    """(strategy, view, pins, block pins) with each corner block planned as pins (KRI-1967).
+) -> tuple[Mapping[str, Any], BriefView, list[PinnedText], list[PinnedText], list[str]]:
+    """(strategy, view, pins, block pins, the label intents those pins replace) (KRI-1967).
 
     The block's words then leave the other text paths: the clip-intent planner files each line
     as a label (which prints one per clip, so the second line was lost), and a ``text/global``
-    literal would otherwise be read as the opening title. Words the brief also asks for on a
-    named clip keep their label.
+    literal would otherwise be read as the opening title. The same words asked separately on a
+    clip keep their own label: only the intents that stand for a block's line leave.
     """
-    pins, carried = with_corner_blocks(_pinned_texts(strategy), view.corner_blocks)
+    confirmed = _pinned_texts(strategy)
+    pins, carried = with_corner_blocks(confirmed, view.corner_blocks)
     if not carried:
-        return strategy, view, pins, carried
+        return strategy, view, pins, carried, []
     words = {corner_text_key(pin.text) for pin in carried}
     on_clips = {corner_text_key(text) for text in view.clip_literals.values()}
     off_clips = frozenset(
         _block_key(pin.text) for pin in carried if corner_text_key(pin.text) not in on_clips
     )
-    strategy = _without_withdrawn_texts(strategy, off_clips, key=_block_key)
+    replaced = _block_line_intents(strategy, view, confirmed, carried)
+    strategy = {
+        **strategy,
+        **{
+            name: [
+                row
+                for row in strategy[name]
+                if not (isinstance(row, Mapping) and row.get("intent_id") in replaced)
+            ]
+            for name in ("clip_intents", "resolved_clip_intents")
+            if isinstance(strategy.get(name), list)
+        },
+    }
     # A title with a block's words would draw them twice, unless the brief also asks for
     # them as a title or an ending.
     asked = {corner_text_key(view.title_literal)} | {
@@ -2210,7 +2231,45 @@ def _with_corner_block(
         if corner_text_key(view.global_literal) in words
         else view.global_literal,
     )
-    return strategy, view, pins, carried
+    return strategy, view, pins, carried, replaced
+
+
+def _block_line_intents(
+    strategy: Mapping[str, Any],
+    view: BriefView,
+    confirmed: Sequence[PinnedText],
+    carried: Sequence[PinnedText],
+) -> list[str]:
+    """Ids of the clip-text intents that are a block's line, not a text asked on a clip.
+
+    The clip-intent planner files a block's line with its words as the ``attribute`` ("Cristo
+    Redentor"). An intent that describes clips instead ("the beach shot") with the same words is
+    its own ask, unless nothing else accounts for it: no intent was filed for the line, the
+    strategy did not pin it, and the brief asks for the words nowhere else.
+    """
+    words = {_block_key(pin.text) for pin in carried}
+    lines: list[tuple[str, str]] = []
+    described: list[tuple[str, str]] = []
+    for row in strategy.get("resolved_clip_intents") or []:
+        if not isinstance(row, Mapping) or row.get("op") not in {"label", "caption"}:
+            continue
+        keys = {_block_key(word) for word in _creator_wording(row)}
+        if not keys or not keys <= words or not row.get("intent_id"):
+            continue
+        filed = lines if _block_key(row.get("attribute")) in keys else described
+        filed.extend((str(row["intent_id"]), key) for key in keys)
+    accounted = (
+        {key for _id, key in lines}
+        | {_block_key(pin.text) for pin in confirmed}
+        | view.scoped_texts
+    )
+    own = {intent_id for intent_id, key in described if key in accounted}
+    return list(
+        dict.fromkeys(
+            [intent_id for intent_id, _key in lines]
+            + [intent_id for intent_id, _key in described if intent_id not in own]
+        )
+    )
 
 
 def _block_key(value: object) -> str:
@@ -2394,7 +2453,7 @@ def plan_unified_montage(
                 if not isinstance(row, Mapping) or row.get("op") not in {"caption", "label"}
             ],
         }
-    strategy, view, pins, block_pins = _with_corner_block(strategy, view)
+    strategy, view, pins, block_pins, pinned_intent_ids = _with_corner_block(strategy, view)
     # The planner's pace sets how long a clip is held when nothing else does (a creator
     # length, a label's reading time and an approved window all still win). None keeps the
     # constants below byte for byte (silence, or ``PACE_DRIVES_CUTS_ENABLED`` off).
@@ -3406,6 +3465,8 @@ def plan_unified_montage(
         pins = _after_opening_pins(pins, view.after_opening_texts, title_end, total_s)
     if pins:
         snapshot_kwargs["pinned_texts"] = pins
+    if pinned_intent_ids:
+        snapshot_kwargs["pinned_intent_ids"] = pinned_intent_ids
 
     def build(extra: Mapping[str, Any]) -> EditProposalSnapshot:
         return EditProposalSnapshot(
@@ -4837,9 +4898,7 @@ def _creator_wording(intent: Mapping[str, Any]) -> list[str]:
 
 
 def _without_withdrawn_texts(
-    strategy: Mapping[str, Any],
-    withdrawn: frozenset[str],
-    key: Callable[[object], str] = _text_key,
+    strategy: Mapping[str, Any], withdrawn: frozenset[str]
 ) -> Mapping[str, Any]:
     """``strategy`` minus the clip text the creator has taken back (KRI-1124).
 
@@ -4857,8 +4916,8 @@ def _without_withdrawn_texts(
     if not withdrawn:
         return strategy
     out = dict(strategy)
-    for name in ("clip_intents", "resolved_clip_intents"):
-        rows = strategy.get(name)
+    for key in ("clip_intents", "resolved_clip_intents"):
+        rows = strategy.get(key)
         if not isinstance(rows, list):
             continue
         kept = [
@@ -4868,13 +4927,13 @@ def _without_withdrawn_texts(
                 isinstance(row, Mapping)
                 and row.get("op") in {"label", "caption"}
                 and (words := _creator_wording(row))
-                and all(key(word) in withdrawn for word in words)
+                and all(_text_key(word) in withdrawn for word in words)
             )
         ]
         if len(kept) != len(rows):
-            out[name] = kept
+            out[key] = kept
     positional = [text for text in (_nfc(x) for x in strategy.get("shot_labels") or []) if text]
-    if positional and all(key(text) in withdrawn for text in positional):
+    if positional and all(_text_key(text) in withdrawn for text in positional):
         out["shot_labels"] = None
     return out
 
@@ -5149,7 +5208,7 @@ def montage_title(strategy: Mapping[str, Any], brief: Any) -> str | None:
         _pins, carried = with_corner_blocks(_pinned_texts(strategy), view.corner_blocks)
         if not _edit_draws_block(carried, total_s):
             view = replace(view, corner_blocks=())
-    strategy, view, _pins, _block = _with_corner_block(strategy, view)
+    strategy, view, _pins, _block, _intents = _with_corner_block(strategy, view)
     intents = _intent_labels(strategy, True).values()
     creator_labels = [
         *view.clip_literals.values(),

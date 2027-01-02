@@ -6,12 +6,14 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
 
 import app.tasks.generative_build as gb
+from app.kria.brief import CreativeBrief
 
 
 @contextmanager
@@ -2356,32 +2358,18 @@ def test_concurrent_first_delivery_uses_one_pinned_execution_plan(monkeypatch) -
     assert persisted["candidate"] in {"delivery_0", "delivery_1"}
 
 
-def test_a_corner_block_is_not_redrawn_as_clip_labels(monkeypatch) -> None:
-    """KRI-1967: the planner pins both lines, so the confirmed strategy's label intents for
-    the same words must not add them to the clip a second time."""
-    from tests.pipeline.test_unified_montage import (
-        _CORNER_LOWER,
-        _CORNER_UPPER,
-        _corner_brief,
-        _corner_plan,
-        _label_intent,
-    )
-
-    plan = _corner_plan(_corner_brief())
+def _corner_worker_rows(monkeypatch, plan, intents) -> list[dict]:
+    """Every text the guided worker draws for ``plan`` with these confirmed label intents."""
+    guided = plan.guided_edit()
     job = SimpleNamespace(
         id=uuid.uuid4(),
         user_id=uuid.uuid4(),
         content_plan_item_id=None,
         status="processing",
-        assembly_plan={"guided_edit": plan.guided_edit()},
+        assembly_plan={"guided_edit": guided},
         all_candidates={
-            "creator_request": f"{_CORNER_UPPER}, and under it {_CORNER_LOWER}",
-            "creator_strategy": {
-                "resolved_clip_intents": [
-                    _label_intent("i1", _CORNER_UPPER, ["c0"]),
-                    _label_intent("i2", _CORNER_LOWER, ["c0"]),
-                ]
-            },
+            "creator_request": ", ".join(row["creator_text"] for row in intents),
+            "creator_strategy": {"resolved_clip_intents": intents},
         },
     )
 
@@ -2400,10 +2388,71 @@ def test_a_corner_block_is_not_redrawn_as_clip_labels(monkeypatch) -> None:
 
     monkeypatch.setattr(gb, "_sync_session", lambda: _Session())
     monkeypatch.setattr(gb.settings, "clip_intents_enabled", True)
+    execution, _track = gb._guided_execution_plan(str(job.id), guided, emit_decided=False)
+    return [*execution["text_elements"], *(execution.get("context_label_text_elements") or [])]
 
-    execution, _track = gb._guided_execution_plan(
-        str(job.id), plan.guided_edit(), emit_decided=False
+
+def test_a_corner_block_is_not_redrawn_as_clip_labels(monkeypatch) -> None:
+    """KRI-1967: the planner pins both lines, so the confirmed strategy's label intents for
+    the same words must not add them to the clip a second time."""
+    from tests.pipeline.test_unified_montage import (
+        _CORNER_LOWER,
+        _CORNER_UPPER,
+        _corner_brief,
+        _corner_plan,
+        _label_intent,
     )
 
-    rows = [*execution["text_elements"], *(execution.get("context_label_text_elements") or [])]
+    rows = _corner_worker_rows(
+        monkeypatch,
+        _corner_plan(_corner_brief()),
+        [_label_intent("i1", _CORNER_UPPER, ["c0"]), _label_intent("i2", _CORNER_LOWER, ["c0"])],
+    )
     assert [row["text"] for row in rows] == [_CORNER_UPPER, _CORNER_LOWER]
+
+
+@pytest.mark.parametrize("planner_draws_it", [True, False])
+def test_a_separate_label_with_a_pins_words_survives_the_worker(
+    monkeypatch, planner_draws_it
+) -> None:
+    """Tadic on #3050: "Rio" in a corner and "Rio" on the beach shot are two asks. The worker
+    skips only the intents the pins replaced, whether or not the plan drew the label itself."""
+    from tests.pipeline.test_unified_montage import (
+        _CORNER_LOWER,
+        _CORNER_UPPER,
+        _corner_brief,
+        _corner_plan,
+        _label_intent,
+        _shot_label,
+    )
+
+    intents = [
+        _label_intent("i1", _CORNER_UPPER, ["c0"]),
+        _label_intent("i2", _CORNER_LOWER, ["c0"]),
+        _shot_label("i3", _CORNER_LOWER, "the beach shot", ["c2"]),
+    ]
+    plan = _corner_plan(_corner_brief(), clips=3, strategy={"resolved_clip_intents": intents})
+    if not planner_draws_it:
+        plan = replace(plan, snapshot=plan.snapshot.model_copy(update={"clip_labels": None}))
+    rows = _corner_worker_rows(monkeypatch, plan, intents)
+    assert sorted(row["text"] for row in rows) == sorted(
+        [_CORNER_UPPER, _CORNER_LOWER, _CORNER_LOWER]
+    )
+
+
+def test_a_plain_pin_does_not_remove_a_label_with_its_words(monkeypatch) -> None:
+    """A pinned "Rio" that came from no label intent leaves the worker's "Rio" label alone."""
+    from tests.pipeline.test_unified_montage import _corner_plan, _shot_label
+
+    intents = [_shot_label("i1", "Rio", "the beach shot", ["c2"])]
+    plan = _corner_plan(
+        CreativeBrief(version=1, requirements=[]),
+        clips=3,
+        strategy={
+            "resolved_clip_intents": intents,
+            "pinned_texts": [{"text": "Rio", "corner": "top_left", "start_s": 1, "end_s": 3}],
+        },
+    )
+    plan = replace(plan, snapshot=plan.snapshot.model_copy(update={"clip_labels": None}))
+    rows = _corner_worker_rows(monkeypatch, plan, intents)
+    assert [row["text"] for row in rows].count("Rio") == 2

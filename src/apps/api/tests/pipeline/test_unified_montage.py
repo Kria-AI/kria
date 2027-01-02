@@ -1500,3 +1500,57 @@ def test_a_timing_fact_with_no_window_never_pins_the_whole_video(timing):
     plan = _corner_plan(_corner_brief(upper=upper, lower={"stack_id": "s"}))
     assert not plan.snapshot.pinned_texts
     assert plan.snapshot.clip_labels
+
+
+def _shot_label(intent_id: str, text: str, where: str, media_ids: list[str]) -> dict:
+    """Words the creator asked for on the clips she described, not in a corner."""
+    return {**_label_intent(intent_id, text, media_ids), "attribute": where}
+
+
+def test_a_label_asked_on_another_clip_keeps_the_same_words_as_a_block_line():
+    """Tadic on #3050: only the intents that stand for the block leave the labels."""
+    plan = _corner_plan(
+        _corner_brief(),
+        clips=3,
+        strategy={
+            "resolved_clip_intents": [
+                _label_intent("i1", _CORNER_UPPER, ["c0"]),
+                _label_intent("i2", _CORNER_LOWER, ["c0"]),
+                _shot_label("i3", _CORNER_LOWER, "the beach shot", ["c2"]),
+            ]
+        },
+    )
+    assert plan.snapshot.pinned_intent_ids == ["i1", "i2"]
+    assert [(x.media_id, x.text) for x in plan.snapshot.clip_labels] == [("c2", _CORNER_LOWER)]
+    assert sorted(row["text"] for row in _drawn(plan)) == sorted(
+        [_CORNER_UPPER, _CORNER_LOWER, _CORNER_LOWER]
+    )
+
+
+@pytest.mark.parametrize("op", ["label", "caption"])
+def test_a_block_line_filed_with_a_description_is_still_the_blocks(op):
+    """Nothing else accounts for the words, so a described intent is the line itself."""
+    lower = {**_shot_label("i2", _CORNER_LOWER, "the clip", ["c0"]), "op": op}
+    plan = _corner_plan(
+        _corner_brief(),
+        strategy={"resolved_clip_intents": [_label_intent("i1", _CORNER_UPPER, ["c0"]), lower]},
+    )
+    assert plan.snapshot.pinned_intent_ids == ["i1", "i2"]
+    assert [row["text"] for row in _drawn(plan)] == [_CORNER_UPPER, _CORNER_LOWER]
+
+
+def test_a_described_label_survives_when_the_line_is_already_a_confirmed_pin():
+    window = {"corner": "top_left", "start_s": 5, "end_s": 9}
+    plan = _corner_plan(
+        _corner_brief(),
+        clips=3,
+        strategy={
+            "pinned_texts": [
+                {"text": _CORNER_UPPER, **window},
+                {"text": _CORNER_LOWER, **window},
+            ],
+            "resolved_clip_intents": [_shot_label("i3", _CORNER_LOWER, "the beach shot", ["c2"])],
+        },
+    )
+    assert plan.snapshot.pinned_intent_ids is None
+    assert [(x.media_id, x.text) for x in plan.snapshot.clip_labels] == [("c2", _CORNER_LOWER)]

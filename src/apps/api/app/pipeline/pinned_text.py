@@ -258,19 +258,6 @@ def _corner_block(lines: Sequence[Any]) -> tuple[PinnedText, ...]:
     return tuple(pins)
 
 
-def intent_drawn_as_pins(intent: Any, pins: Iterable[PinnedText] | None) -> bool:
-    """Whether every line a resolved clip-label intent would print is already a corner pin.
-
-    KRI-1967: the planner draws a corner block as pins and leaves the clip unlabelled, so the
-    worker's context-label pass (which reads the confirmed strategy) must not print the same
-    words on that clip as well.
-    """
-
-    words = {corner_text_key(pin.text) for pin in pins or ()}
-    values = [getattr(row, "value", None) for row in getattr(intent, "assignments", None) or ()]
-    return bool(words and values) and all(corner_text_key(value) in words for value in values)
-
-
 def with_corner_blocks(
     pins: Sequence[PinnedText], blocks: Sequence[Sequence[PinnedText]]
 ) -> tuple[list[PinnedText], list[PinnedText]]:

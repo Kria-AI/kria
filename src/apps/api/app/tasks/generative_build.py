@@ -21875,8 +21875,6 @@ def _guided_execution_plan(
                 creator_request=creator_request,
                 job_id=job_id,
             )
-        from app.pipeline.pinned_text import intent_drawn_as_pins  # noqa: PLC0415
-
         resolved_label_intents = guided_resolved_clip_intents()
         visual_label_intents = [
             intent
@@ -21884,7 +21882,7 @@ def _guided_execution_plan(
             if getattr(intent, "op", None) == "label"
             and getattr(intent, "status", None) == "resolved"
             and getattr(intent, "label_source", "clip") == "clip"
-            and not intent_drawn_as_pins(intent, snapshot.pinned_texts)
+            and intent.intent_id not in (snapshot.pinned_intent_ids or ())
         ]
         if not visual_label_intents:
             return plan
