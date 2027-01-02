@@ -903,6 +903,15 @@
       "CameraPulse": {
         "additionalProperties": false,
         "properties": {
+          "easing": {
+            "default": null,
+            "enum": [
+              "ease_in_hold"
+            ],
+            "nullable": true,
+            "title": "Easing",
+            "type": "string"
+          },
           "end": {
             "exclusiveMinimum": true,
             "maximum": 1800,

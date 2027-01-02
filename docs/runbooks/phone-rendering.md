@@ -5231,3 +5231,22 @@ stacked hook title: one ordinary text row per line (`opening-title`, `opening-ti
   title" edits line 1 only; a sound on a title-anchored beat is not played.
 - Evidence: `tests/tasks/test_title_look_worker.py`, `tests/pipeline/test_phone_title_look*.py`,
   `scripts/ios/qendresa-title-look-e2e.py` (+ `DeviceTitleLookRenderE2ETests`).
+
+## Zoom pulses and the held zoom-in on a phone edit (KRI-1997)
+
+`camera_effects` rows compile onto the recipe's `camera_pulses` on every phone Save that recompiles
+the lane-free sections: guided / montage, Talking, Voiceover and authored edits (`_with_timed_looks`
+in `phone_editor.py`). `normalize_camera_effects` clamps them like the cloud. A held zoom-in carries
+`easing: "ease_in_hold"`, which a build below `PHONE_CAMERA_PULSE_PROTOCOL` cannot decode (426
+`camera_effects`); a plain pulse keeps its old bytes.
+
+Gate: `PHONE_CAMERA_PULSES_ENABLED` (off), `cameraEffects` in `PHONE_RENDER_VERIFIED_FEATURES` and the
+app build. Off closes Camera FX in the editor and the chat ops, and a later Save drops a stored pulse.
+
+**The check before turning it on.** Production's verified list already names `cameraEffects` and
+`motionScenes`, but no recorded run on a real iPhone was found (searched 2027-01-01). Install a Debug
+build, launch with `-device-effects`, tap "Use a clip from Photos" and pick an ordinary iPhone video of
+at least 4 seconds, then preview and export these cases: `look-golden-hour`, `camera-pulse`,
+`camera-zoom-hold`, `motion-card_stack`, `motion-film_strip`. Look for the right way up, no black or
+shifted edges, smooth zooms, and an exported video that looks like the preview. Record the device, iOS
+version and date in `docs/reviews/kri-29/`, then set the secret on api + worker and restart.
