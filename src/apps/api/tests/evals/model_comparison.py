@@ -83,6 +83,13 @@ def install(model: str | None) -> None:
                 error = None
                 try:
                     call = delegate.invoke(**kwargs)
+                    if os.environ.get("NOVA_COMPARE_STRIP_FENCES"):
+                        # Measures an adapter that unwraps a ```json block; production has none.
+                        fenced = re.fullmatch(
+                            r"\s*```(?:json)?\s*(.*?)\s*```\s*", call.raw_text, re.S
+                        )
+                        if fenced:
+                            call = replace(call, raw_text=fenced.group(1))
                     calls.append(call)
                     return call
                 except Exception as exc:
@@ -204,7 +211,15 @@ def _caption(client: Any, case: dict[str, Any], ctx: Any) -> tuple[Any, list[str
     return output, [] if output.captions else ["no captions"]
 
 
-RUNNERS = {"brief": _brief, "caption": _caption}
+def _overlay(client: Any, case: dict[str, Any], ctx: Any) -> tuple[Any, list[str]]:
+    from app.agents.overlay_generation import OverlayGenerationAgent, OverlayPlanInput
+
+    payload = OverlayPlanInput.model_validate(case["input"])
+    output = OverlayGenerationAgent(client).run(payload, ctx=ctx)
+    return output, [] if bool(output.overlays) == case["want"]["overlays"] else ["no overlay"]
+
+
+RUNNERS = {"brief": _brief, "caption": _caption, "overlay": _overlay}
 
 
 def main(argv: list[str] | None = None) -> None:
