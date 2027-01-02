@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.65.0] - 2027-01-02
+
+### Changed
+- docs(legal): privacy policy and terms say what fal really receives (KRI-1851) (#3062) <!-- release-pr: 3062 -->
+
 ## [0.93.64.0] - 2027-01-02
 
 ### Changed
