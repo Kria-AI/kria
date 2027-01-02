@@ -1,6 +1,86 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "First cut by month" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erster Schnitt nach Monat"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aylara göre ilk kurgu"
+          }
+        }
+      }
+    },
+    "Counts reflect the first cut, before your edits. They stay on this iPhone." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Zahlen beziehen sich auf den ersten Schnitt vor deinen Änderungen. Sie bleiben auf diesem iPhone."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sayılar düzenlemelerinden önceki ilk kurguya ait. Yalnızca bu iPhone’da saklanır."
+          }
+        }
+      }
+    },
+    "%lld found · %lld ranked · %lld picked · %lld used" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld gefunden · %lld bewertet · %lld ausgewählt · %lld verwendet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld bulundu · %lld değerlendirildi · %lld seçildi · %lld kullanıldı"
+          }
+        }
+      }
+    },
+    "%lld unavailable · %lld replaced" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld nicht verfügbar · %lld ersetzt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld öğeye erişilemedi · %lld öğe değiştirildi"
+          }
+        }
+      }
+    },
+    "For missing originals, download them in Photos and create a new recap." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lade fehlende Originale in Fotos herunter und erstelle einen neuen Rückblick."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eksik orijinalleri Fotoğraflar’da indirip yeni bir özet oluştur."
+          }
+        }
+      }
+    },
     "Choose up to %lld photos and %lld videos." : {
       "localizations" : {
         "de" : {
