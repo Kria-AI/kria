@@ -33,7 +33,23 @@ import XCTest
         let engine = FakeEngine(), video = FakeVideo(playing: videoPlaying)
         return (NativeSongAuditionController(engine: engine, host: video.host, debounce: 0.03), engine, video)
     }
-    private func settle() async throws { try await Task.sleep(for: .milliseconds(120)) }
+
+    private enum WaitError: Error { case timeout }
+
+    // A missing callback should fail at the caller. A busy simulator may deliver it late.
+    private func waitUntil(
+        _ description: String, file: StaticString = #filePath, line: UInt = #line,
+        _ ready: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(1)
+        while !ready() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Timed out waiting for " + description, file: file, line: line)
+                throw WaitError.timeout
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
 
     func testPlaysFromTheNewStartForTheWindowLengthAtTheSongVolume() async throws {
         let (controller, engine, video) = make()
@@ -42,7 +58,7 @@ import XCTest
         XCTAssertEqual(video.pauses, 1, "the video pauses while the song plays")
         XCTAssertEqual(video.sessionActivations, 1)
         controller.update(request(42.5))
-        try await settle()
+        try await waitUntil("audition playback") { !engine.played.isEmpty }
         XCTAssertEqual(engine.played, [request(42.5)])
         XCTAssertEqual(engine.played[0].start + engine.played[0].length, 57, accuracy: 0.0001, "ends at start + video length")
         XCTAssertEqual(engine.played[0].volume, 0.8)
@@ -52,11 +68,11 @@ import XCTest
         let (controller, engine, _) = make()
         controller.begin()
         for start in stride(from: 10.0, through: 14.0, by: 1) { controller.update(request(start)) }
-        try await settle()
+        try await waitUntil("audition playback") { !engine.played.isEmpty }
         XCTAssertEqual(engine.played, [request(14)], "a burst of drag samples restarts once, from the last")
         controller.update(request(20))
         controller.update(request(21))
-        try await settle()
+        try await waitUntil("second seek") { engine.played.count >= 2 }
         XCTAssertEqual(engine.played.map(\.start), [14, 21])
     }
 
@@ -78,7 +94,7 @@ import XCTest
         let (controller, engine, _) = make()
         controller.begin()
         controller.update(request(30))
-        try await settle()
+        try await waitUntil("audition playback") { !engine.played.isEmpty }
         controller.end()
         XCTAssertEqual(engine.played.count, 1)
     }
@@ -87,7 +103,7 @@ import XCTest
         let (controller, engine, video) = make()
         controller.begin()
         controller.update(request(30))
-        try await settle()
+        try await waitUntil("audition playback") { !engine.played.isEmpty }
         engine.finishWindow()
         XCTAssertTrue(controller.isActive, "still dragging: the session stays open")
         XCTAssertEqual(video.resumes, 0)
@@ -102,7 +118,7 @@ import XCTest
         let (controller, engine, video) = make()
         controller.begin()
         controller.update(request(30))
-        try await settle()
+        try await waitUntil("audition playback") { !engine.played.isEmpty }
         controller.cancel()
         XCTAssertEqual(engine.stops, 1)
         XCTAssertFalse(controller.isActive)
@@ -124,7 +140,8 @@ import XCTest
         controller.cancel(restoreVideo: false)
         XCTAssertEqual(engine.stops, 1)
         XCTAssertEqual(video.resumes, 0)
-        try await settle()
+        // No event is expected. Observe beyond the 30 ms debounce before asserting silence.
+        try await Task.sleep(for: .milliseconds(120))
         XCTAssertTrue(engine.played.isEmpty, "a cancelled drag's pending seek never plays")
     }
 
@@ -132,9 +149,9 @@ import XCTest
         let (controller, engine, video) = make()
         controller.begin()
         controller.update(request(30))
-        try await settle()
+        try await waitUntil("audition playback") { !engine.played.isEmpty }
         NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
-        try await settle()
+        try await waitUntil("background cancellation") { !controller.isActive }
         XCTAssertFalse(controller.isActive)
         XCTAssertEqual(engine.stops, 1)
         XCTAssertEqual(video.resumes, 0)
