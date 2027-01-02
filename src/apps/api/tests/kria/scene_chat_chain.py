@@ -365,7 +365,7 @@ async def run_done_when(world: chain.World, rig: SimpleNamespace) -> dict[str, A
         and outcomes == [["opened"]]
         and rows(answered) == [[(title, "making")]]
         and rows(asks) == [[("Training days", "idea")]]
-        and [s["max_scenes"] for s in asks] == [3]
+        and [s["max_scenes"] for s in asks] == [48]
         and {s["request"] for s in answered + asks} == {"a scene about the formation"},
         {"reply": turn["reply"], "outcomes": outcomes, "named": rows(answered), "asks": rows(asks)},
     )

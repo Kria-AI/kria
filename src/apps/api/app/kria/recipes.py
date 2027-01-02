@@ -228,7 +228,7 @@ class TimelineClip(_RecipeModel):
 class TimelineTrack(_RecipeModel):
     id: str = Field(min_length=1, max_length=160)
     kind: Literal["video", "overlay", "audio"]
-    clips: list[TimelineClip] = Field(default_factory=list, max_length=100)
+    clips: list[TimelineClip] = Field(default_factory=list, max_length=500)
     # KRI-1562: marks the background-music bed so the device ducks it under
     # `AudioMixRecipe.speech_windows`. Omitted when unset so every recipe digest that
     # predates the field is unchanged.
@@ -435,7 +435,7 @@ class EditRecipeV1(_RecipeModel):
     renderer_version: str = Field(default="kria-ios-1", min_length=1, max_length=100)
     canvas: Canvas = Field(default_factory=lambda: Canvas(width=1080, height=1920))
     frame_rate: float = Field(default=30, gt=0, le=240)
-    assets: list[MediaAsset] = Field(default_factory=list, max_length=100)
+    assets: list[MediaAsset] = Field(default_factory=list, max_length=500)
     tracks: list[TimelineTrack] = Field(default_factory=list, max_length=20)
     audio: AudioMixRecipe = Field(default_factory=AudioMixRecipe)
     required_capabilities: set[MediaCapability] = Field(default_factory=set)

@@ -149,7 +149,7 @@ final class OverlayPhotoTests: XCTestCase {
         XCTAssertEqual(choices.pictureCount(selection), 2)
         XCTAssertTrue(choices.placements(selection, isTaken: { _ in false }).allSatisfy { $0.proposal.isValid(duration: 4) })
 
-        let filler = (session.document.visualBlocks.count..<19).map { _ in
+        let filler = (session.document.visualBlocks.count..<(NativeShotVersions.mostVisuals - 1)).map { _ in
             EditorVisualBlock(id: UUID().uuidString, kind: "media", startS: 0, endS: 1, raw: [:])
         }
         session.transactDocument(section: .visualBlocks) { $0.visualBlocks.append(contentsOf: filler) }

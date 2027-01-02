@@ -3717,7 +3717,7 @@
             "items": {
               "$ref": "#/components/schemas/MediaAsset"
             },
-            "maxItems": 100,
+            "maxItems": 500,
             "title": "Assets",
             "type": "array"
           },
@@ -3838,7 +3838,7 @@
             "items": {
               "$ref": "#/components/schemas/MediaAsset"
             },
-            "maxItems": 100,
+            "maxItems": 500,
             "title": "Assets",
             "type": "array"
           },
@@ -10335,7 +10335,7 @@
             "type": "array"
           },
           "max_assets": {
-            "default": 100,
+            "default": 1000,
             "title": "Max Assets",
             "type": "integer"
           },
@@ -10452,7 +10452,7 @@
             "items": {
               "$ref": "#/components/schemas/PoolUploadFile"
             },
-            "maxItems": 100,
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Files",
             "type": "array"
@@ -16882,7 +16882,7 @@
             "items": {
               "$ref": "#/components/schemas/TimelineClip"
             },
-            "maxItems": 100,
+            "maxItems": 500,
             "title": "Clips",
             "type": "array"
           },

@@ -100,7 +100,7 @@ def test_chat_media_capabilities_expose_the_existing_plan_item_pools() -> None:
         "format": "montage",
     }
     assert capabilities["visuals"]["current"] == 7
-    assert capabilities["visuals"]["max"] == 100
+    assert capabilities["visuals"]["max"] == 1000
     assert capabilities["visuals"]["max_file_bytes"] == {
         "image": 25 * 1024 * 1024,
         "video": 512 * 1024 * 1024,
@@ -114,7 +114,7 @@ def test_visual_media_is_exposed_as_a_separate_plan_item_pool() -> None:
     item = SimpleNamespace(edit_format="montage", voiceover_gcs_path=None)
     capabilities = _media_capabilities(item=item, clip_count=0, visual_count=0)
     assert capabilities["visuals"]["content_types"]
-    assert capabilities["visuals"]["max"] == 100
+    assert capabilities["visuals"]["max"] == 1000
 
 
 def test_selecting_slides_format_on_a_fresh_item_is_a_safe_no_op_mutation() -> None:

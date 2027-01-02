@@ -54,7 +54,7 @@ enum OverlayProblem: Hashable {
 }
 
 enum OverlayLimits {
-    static let maxOverlays = 8
+    static let maxOverlays = 48
     static let maxPrompt = 1500
 }
 

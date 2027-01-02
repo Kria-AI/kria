@@ -25,7 +25,7 @@ Failure list (written before the code; each row is a test below):
   L11 (added after the audit of pool readers, not before the code) the pool's stale-analysis
       sweep never sends a scene to (paid) re-analysis, and the Talking transcript matcher never
       places it on its own.
-  L12 (KRI-1727) the 100-visual cap: a scene for a full Visuals is refused before anything is
+  L12 (KRI-1727) the cap on Visuals: a scene for a full Visuals is refused before anything is
       made, a repeat of one already started still answers, and the 100th place is taken. Only
       rows the upload routes count fill it (a dedupe receipt or a lapsed reservation does not;
       a live reservation does).
@@ -60,6 +60,7 @@ from app.routes.generated_media import generated_capabilities
 from app.services import generated_scenes
 from app.services.generated_media import reconcile_generated_media
 from app.services.generated_scenes import SceneRefused, SceneRequest, request_scene
+from app.services.visual_pool_capacity import MAX_POOL_ASSETS
 from app.tasks.scene_render import run_scene_render
 from tests.services.scene_harness import (
     FORMATION,
@@ -414,7 +415,7 @@ def test_l11_a_scene_is_never_reanalysed_or_auto_matched(owner, monkeypatch):  #
         assert str(asset.id) not in json.dumps(result.receipt), layout
 
 
-# ── L12 + L13: the 100-visual cap (KRI-1727) ─────────────────────────────────────────
+# ── L12 + L13: the cap on Visuals (KRI-1727) ─────────────────────────────────────────
 
 
 def fill(owner, count: int, status: str = "ready", expires_in: timedelta | None = None) -> None:  # noqa: ANN001
@@ -454,16 +455,16 @@ def made_scenes(owner) -> list[PlanItemAsset]:  # noqa: ANN001
     ]
 
 
-def test_l12_a_full_visuals_refuses_a_new_scene_and_the_100th_place_is_taken(owner):  # noqa: ANN001
+def test_l12_a_full_visuals_refuses_a_new_scene_and_the_last_place_is_taken(owner):  # noqa: ANN001
     earlier = body()
     waiting = start(owner, earlier)
-    fill(owner, 97)
+    fill(owner, MAX_POOL_ASSETS - 3)
     fill(owner, 3, status="deduped")  # a dedupe receipt takes no place
     fill(owner, 2, status="preparing", expires_in=-timedelta(hours=1))  # a lapsed reservation
-    ninety_eighth = start(owner, body())
-    assert run_scene_render(ninety_eighth, render=encoder()) == "ready"
+    one_more = start(owner, body())
+    assert run_scene_render(one_more, render=encoder()) == "ready"
     fill(owner, 1, status="preparing", expires_in=timedelta(minutes=5))  # live: takes a place
-    assert run_scene_render(waiting, render=encoder()) == "ready", "the 100th place is hers"
+    assert run_scene_render(waiting, render=encoder()) == "ready", "the last place is hers"
     assert len(made_scenes(owner)) == 2
 
     started = operations(owner)
@@ -477,7 +478,7 @@ def test_l12_a_full_visuals_refuses_a_new_scene_and_the_100th_place_is_taken(own
 def test_l13_visuals_that_fill_before_or_during_the_render_fail_the_scene(owner):  # noqa: ANN001
     before = start(owner, body())
     during = start(owner, body())
-    fill(owner, 99)
+    fill(owner, MAX_POOL_ASSETS - 1)
     stored = set(owner.bucket.objects)
 
     def fill_then_render(doc, out_path, **options):  # noqa: ANN001, ANN003, ANN202
@@ -491,7 +492,7 @@ def test_l13_visuals_that_fill_before_or_during_the_render_fail_the_scene(owner)
             "failed",
             "visuals_full",
         )
-    assert made_scenes(owner) == [], "never the 101st row"
+    assert made_scenes(owner) == [], "never a row past the cap"
     assert not any(str(before) in path for path in set(owner.bucket.objects) - stored), (
         "full already: nothing stored"
     )

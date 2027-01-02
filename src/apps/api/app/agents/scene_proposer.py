@@ -25,7 +25,7 @@ from app.pipeline.prompt_loader import load_prompt
 
 MAX_SENTENCES = 300
 MAX_CLIPS = 12
-MAX_PROPOSED = 6
+MAX_PROPOSED = 48  # the prompt asks for six; more come only when she asks for more
 MAX_QUOTE_CHARS = 300
 MAX_TITLE_CHARS = 60
 MAX_SHOWS_CHARS = 200

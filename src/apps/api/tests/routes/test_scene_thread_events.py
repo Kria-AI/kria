@@ -628,10 +628,10 @@ async def test_f8_prompts_are_cleaned_never_silently_cut_and_the_set_is_capped(s
     with pytest.raises(ValueError):
         routes.ScenePickBody(picks=[routes.scene_set.ScenePick(scene_id=a)] * 2)
     with pytest.raises(ValueError):
-        routes.ScenePickBody(own=["one"] * 5)
+        routes.ScenePickBody(own=["one"] * 49)
     with pytest.raises(ValueError):
         routes.ScenePickBody(
-            picks=[routes.scene_set.ScenePick(scene_id=i) for i in (a, b, c)], own=["one", "two"]
+            picks=[routes.scene_set.ScenePick(scene_id=i) for i in (a, b, c)], own=["one"] * 46
         )
     assert _events(seeded, set_id=set_id)[-1].payload["phase"] == "ideas"
 
@@ -644,11 +644,11 @@ async def test_f8_prompts_are_cleaned_never_silently_cut_and_the_set_is_capped(s
 
 
 @pytest.mark.asyncio
-async def test_f8_the_biggest_allowed_answer_is_four_scenes_of_500_characters(seeded, backend):
+async def test_f8_a_big_answer_keeps_every_scene_and_all_500_characters(seeded, backend):
     set_id = uuid.uuid4()
     await _open(seeded, set_id)
-    answered = await _pick(seeded, set_id, own=["a" * 500] * 4)
-    assert len(answered.scenes) == 8 and answered.scenes[-1].prompt == "a" * 500
+    answered = await _pick(seeded, set_id, own=["a" * 500] * 12)
+    assert len(answered.scenes) == 16 and answered.scenes[-1].prompt == "a" * 500
 
 
 # -- F9 ------------------------------------------------------------------------------------

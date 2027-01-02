@@ -219,7 +219,7 @@ dissolves the finished parts into one clip, which is a free row of its own and t
 | N6 | A part shows up in Visuals, or in the video before the others are there | Only the joined clip is a Visual and can be placed | `test_n1_*` |
 | N7 | A bad part is joined before it was made again | Joining waits until no part is made or due to be made again | `test_n7_*` |
 | N8 | Parts stay in storage after they are joined, or are used again after she deleted the clip | They are deleted and marked `joined_into` | `test_n1_*` |
-| N9 | AI versions use up the 20 visuals she can place | They are not counted, on the server and in the app | `test_n9_*`, `testN9*` |
+| N9 | She is stopped at a twentieth picture | No count (Emir, 2 January 2027: "keep fal limit only"). One saved edit holds 200 visuals of every kind, which keeps it small enough to load | `test_n9_*`, `testN9*` |
 | T1 | A clip that plays faster or slower is out of step with its AI version | The footage is sent as the video plays it. Another speed is another shot (`ask_clip_gone`) | `test_t1_*` |
 | T2 | A frozen clip shows footage after its freeze | The last picture stands still in the piece too | `test_t2_*` |
 | T3 | A new clip in a horizontal video has black bars | It is made in 16:9 | `test_t3_*` |

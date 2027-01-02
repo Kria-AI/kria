@@ -276,7 +276,7 @@ struct NativeOverlayGenerationPanel: View {
         }
         if !(choosing && noticeFromPlace) { batchNoticeLine }
         if choices.noRoom > 0 {
-            Text("This edit holds 20 visuals, so \(choices.noRoom) can’t be added.")
+            Text("This edit holds 200 visuals, so \(choices.noRoom) can’t be added.")
                 .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                 .accessibilityIdentifier("overlay-generation-no-room")
         }
