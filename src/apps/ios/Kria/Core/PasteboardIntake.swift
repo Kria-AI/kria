@@ -31,6 +31,7 @@ enum PasteboardIntake {
     static func normalizedText(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        if trimmed.utf8.count <= maxTextLength { return trimmed }
         return String(trimmed.prefix(maxTextLength))
     }
 
