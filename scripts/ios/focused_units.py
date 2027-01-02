@@ -143,8 +143,17 @@ def plan():
         return
     inventory()
     proof = baseline(ci, base)
+    if not proof:
+        import helper_inputs
+
+        proof = helper_inputs.proof(
+            ci, base, built_on_main,
+            lambda sha: helper_inputs.matches(ROOT, helper_inputs.paths(SOURCES), sha, base),
+        )
+        if proof:
+            print(f"Standalone inputs match full main build {proof}")
     if proof:
-        print(f"Base app build, units and compiled string check passed in ios.yml run {proof}")
+        print(f"App build, units and compiled string check passed in ios.yml run {proof}")
         if journeys:
             print(f"Rebuilding production helper {paths[0]} with its simulator tests")
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
