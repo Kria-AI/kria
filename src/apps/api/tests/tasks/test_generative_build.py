@@ -4114,7 +4114,7 @@ def test_select_style_set_falls_back_to_default_on_failure(monkeypatch):
     out = gb._select_generative_style_set(
         [_Meta("c1", 5.0)], types.SimpleNamespace(text="hi"), job_id="j1"
     )
-    assert out == "default"
+    assert out == "kria_clean"
 
 
 # ── HDR pre-tonemap (cross-variant reframe cost collapse) ──────────────────────

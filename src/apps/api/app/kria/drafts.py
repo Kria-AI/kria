@@ -129,6 +129,8 @@ def _sanitize_strategy_duration_provenance(
                     "pacing_requested",
                     "selection_author",
                     "planner_declines",
+                    "pacing_curve",
+                    "transition_creator_asked",
                 )
             },
             **({"planner_declines": head_declines} if head_declines else {}),
@@ -150,6 +152,11 @@ def _sanitize_strategy_duration_provenance(
         "pacing_requested": True if authoritative_pacing_requested is True else None,
         # Server-owned too: the head's stamp survives only while the pick it describes does.
         "selection_author": _kept_selection_author(head, strategy),
+        # Glossary pins are server-owned. A client save keeps the head draft's pins.
+        "pacing_curve": (
+            "clustered_burst" if head.get("pacing_curve") == "clustered_burst" else None
+        ),
+        "transition_creator_asked": True if head.get("transition_creator_asked") is True else None,
     }
     if brief_binding is not None:
         length_plan = brief_binding.media_snapshot.get("length_plan")

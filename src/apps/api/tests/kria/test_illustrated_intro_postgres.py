@@ -277,7 +277,16 @@ def words_shown(made: Any) -> set[str]:
 
 
 def said(layer: Any) -> str:
-    return "".join(run.text for run in layer.runs)
+    # A wrapped title is one run per line, and the wrap drops the space at the break.
+    # Join those lines with a space so "Match day" still reads as the words shown.
+    parts: list[str] = []
+    previous_baseline: float | None = None
+    for run in layer.runs:
+        if previous_baseline is not None and run.baseline_y != previous_baseline:
+            parts.append(" ")
+        parts.append(run.text)
+        previous_baseline = run.baseline_y
+    return "".join(parts)
 
 
 # ── The slice test ──────────────────────────────────────────────────────────────

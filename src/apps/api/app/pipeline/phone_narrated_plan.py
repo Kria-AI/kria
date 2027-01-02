@@ -109,7 +109,7 @@ layers carry the ``title-`` id prefix; `replace_narrated_captions` keeps them
 (and their fonts) when it swaps the caption layers.
 
 The element spells out what "top" / "large" resolve to on the cloud (y 0.15,
-120 px, Playfair Display) and compiles to exactly the same layers. That is for
+120 px, Inter, shadow off) and compiles to exactly the same layers. That is for
 the iOS editor preview, which draws text from the variant's ``text_elements``
 rather than the pinned recipe and has no cloud defaults of its own:
 `narrated_title_text_elements` is what the worker persists, and the status

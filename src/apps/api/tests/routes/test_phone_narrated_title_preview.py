@@ -114,7 +114,8 @@ def test_status_shows_the_editable_title_beside_the_captions(monkeypatch):
     assert title["text"] == _TITLE
     assert (title["start_s"], title["end_s"]) == (0.0, pytest.approx(_TITLE_END_S))
     # Everything the preview needs to draw it where the phone exports it.
-    assert title["font_family"] == "Playfair Display"
+    assert title["font_family"] == "Inter"
+    assert title["shadow_enabled"] is False
     assert (title["position"], title["x_frac"], title["y_frac"]) == ("custom", 0.5, 0.15)
     assert title["size_px"] == 120
     assert title["effect"] == "fade-in"

@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-01-v165",
+  "prompt_version": "2027-01-01-v166",
   "input": {
     "utterance": "mach den Titel am Anfang rot",
     "prior_turns": [],
@@ -408,5 +408,5 @@
     "source": "hand_written_not_recorded",
     "case": "DE one part of a moment. HAND-WRITTEN answer, not recorded model output (KRI-1819)."
   },
-  "prompt_sha": "b4a6909883016e2c"
+  "prompt_sha": "cc60db2770f158bb"
 }

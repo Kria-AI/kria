@@ -1,8 +1,8 @@
 """Where the narrated opening title sits on the frame: one rule for cloud and phone.
 
 Both narrated renders draw a confirmed opening title as one ``generative_intro``
-TextElement in the cloud ``top`` / ``large`` look: a block of Playfair Display
-lines at 120 px, wrapped to 0.9 of the frame width and centred on y 0.15. The
+TextElement in the cloud ``top`` / ``large`` look: a block of Inter lines at
+120 px, wrapped to 0.9 of the frame width and centred on y 0.15. The
 renderer only shrinks a line wider than the frame, never a block taller than
 its room, so a title of more than ~40 characters wraps to four or more lines and
 its centred block runs off the top of the frame (KRI-455 follow-up).
@@ -40,7 +40,7 @@ from typing import Any, Protocol
 # (`text_overlay._POSITION_Y`, `_FONT_SIZE_MAP`, the intro role's typeface).
 TITLE_Y_FRAC = 0.15
 TITLE_SIZE_PX = 120
-TITLE_FONT_FAMILY = "Playfair Display"
+TITLE_FONT_FAMILY = "Inter"
 # The longest title the top band is fitted for; the phone Talking title lane cuts there.
 TITLE_MAX_CHARS = 80
 
@@ -71,6 +71,7 @@ class NarratedTitleFit:
 class _Block:
     lines: int
     height: float
+    ink_height: float
 
 
 def _preset_overlay(text: str) -> dict:
@@ -139,8 +140,23 @@ def _block(measure: tuple[Any, ...], size_px: int) -> _Block:
             letter_spacing_px=spacing_em * size,
             shape_text=shaped,
         )
-        blocks.append(_Block(lines=len(lines), height=float(metrics["block_h"])))
-    return max(blocks, key=lambda block: (block.height, block.lines))
+        # The renderer centres the truncated `block_h`. The exported ink can
+        # extend a fraction of a pixel past that box, so the band check uses
+        # the float ascent/descent height while placement uses the truncated one.
+        font_metrics = font.getMetrics()
+        ink_h = (
+            metrics["line_step"] * (len(lines) - 1) + (font_metrics.fDescent - font_metrics.fAscent)
+            if lines
+            else 0.0
+        )
+        blocks.append(
+            _Block(
+                lines=len(lines),
+                height=float(metrics["block_h"]),
+                ink_height=max(float(metrics["block_h"]), ink_h),
+            )
+        )
+    return max(blocks, key=lambda block: (block.ink_height, block.lines))
 
 
 def fit_narrated_title(text: str, *, canvas: _Canvas) -> NarratedTitleFit | None:
@@ -165,10 +181,11 @@ def fit_narrated_title(text: str, *, canvas: _Canvas) -> NarratedTitleFit | None
 
     def fits(block: _Block, y_frac: float) -> bool:
         centre = y_frac * height
+        top = centre - block.height / 2
         return (
             block.lines <= _TITLE_MAX_LINES
-            and centre - block.height / 2 >= top_limit - 1e-6
-            and centre + block.height / 2 <= bottom_limit
+            and top >= top_limit - 1e-6
+            and top + block.ink_height <= bottom_limit
         )
 
     if fits(_block(measure, TITLE_SIZE_PX), TITLE_Y_FRAC):
@@ -189,11 +206,12 @@ def fit_narrated_title(text: str, *, canvas: _Canvas) -> NarratedTitleFit | None
 def narrated_title_placement(text: str, *, canvas: _Canvas, explicit: bool) -> dict[str, Any]:
     """TextElement position/size fields for the narrated opening title.
 
-    ``explicit`` spells out the cloud preset (custom y 0.15, 120 px, Playfair
-    Display) for a reader with no cloud defaults (the iOS editor preview draws
-    a bare "top" lower, in Inter). Without it, a title the preset keeps in the
-    band keeps the preset's own ``top`` / ``large`` fields, so existing cloud
-    elements are unchanged. Either way a title the preset would push out of the
+    ``explicit`` spells out the cloud preset (custom y 0.15, 120 px, Inter,
+    shadow off) for a reader with no cloud defaults. A named font with no
+    shadow key keeps the historical shadow, so the spelled-out row sets
+    ``shadow_enabled`` false to match the unnamed cloud burn. Without it, a
+    title the preset keeps in the band keeps the preset's own ``top`` /
+    ``large`` fields. Either way a title the preset would push out of the
     band gets its fitted size and centre.
     """
     fit = fit_narrated_title(text, canvas=canvas)
@@ -205,5 +223,5 @@ def narrated_title_placement(text: str, *, canvas: _Canvas, explicit: bool) -> d
         "y_frac": fit.y_frac if fit is not None else TITLE_Y_FRAC,
         "size_class": "large",
         "size_px": fit.size_px if fit is not None else TITLE_SIZE_PX,
-        **({"font_family": TITLE_FONT_FAMILY} if explicit else {}),
+        **({"font_family": TITLE_FONT_FAMILY, "shadow_enabled": False} if explicit else {}),
     }

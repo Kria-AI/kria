@@ -203,55 +203,80 @@ log = structlog.get_logger()
 # (both directions, one or many photos) and the TIMED OVERLAY block prints timed_overlay_photos;
 # only where the snapshot offers the `timed_overlay` family, so every other prompt is
 # byte-identical.
+# v148: the format's design-glossary skill is appended to rules_prompt.
 # v148 (KRI-1822): request_cutaway {quote, said_at_s?, idea?} offers a silent clip over quoted
 # words (GENERATED CLIPS FROM CHAT, prompts/edit_copilot_ops/cutaway_chat.txt), printed only
 # where the snapshot offers the `cutaway` family, so every other prompt is byte-identical.
+# v149 combines the glossary skill with the cutaway offer.
 # v149 (KRI-1848): CLIP SLOTS lists the clips on screen as `position=k/N slot_index=i
 # [last=true]` and names removed rows once, so every prompt with clips changes.
-# v150 (KRI-1848 PR C): CORRECTIONS — undo_last_edit may lead an ops list ("no, not that, do X"),
-# only when the creator clearly rejects the change just made and can_undo_last_turn is true.
-# v151 (KRI-1891): SPOKEN WORDS lists recording seconds for chat clips, so a repeated
+# v150 combines the glossary skill, the cutaway offer, and CLIP SLOTS.
+# v150 on main (KRI-1848 PR C): CORRECTIONS — undo_last_edit may lead an ops list
+# ("no, not that, do X"), only when the creator clearly rejects the change just made
+# and can_undo_last_turn is true.
+# v151 combines the glossary skill, the cutaway offer, CLIP SLOTS, and CORRECTIONS.
+# v151 on main (KRI-1891): SPOKEN WORDS lists recording seconds for chat clips, so a repeated
 # passage after a pause cut is timed on the recording, not the cut-video caption clock.
-# v151 combines KRI-1848 PR C and KRI-1891.
-# v152 (KRI-1844): CAPTION LINE SIZE AND PLACE teaches patch_caption_line "position_y_delta" (a
-# step from where the captions sit, -0.30..0.30, up negative; "a little" = 0.05), so "a little
-# up" is never guessed as an absolute height. Printed only where the snapshot shows
-# `caption_line_placement: available`, so every other prompt is byte-identical.
-# v153: caption_clips selects complete sentences from the current picture cuts.
-# v154 (KRI-1848): CORRECTIONS — a rejected change of the preceding turn never stays in silence:
-# with no undo on offer the copilot still leads with undo_last_edit (the parse refuses the pair
-# whole, `correction_no_undo`) unless the new ask replaces all of that change.
-# v155 (KRI-1826): request_joke {quote, said_at_s?, idea?} asks for a joke idea over a figurative
-# phrase (JOKE CLIPS FROM CHAT, prompts/edit_copilot_ops/cutaway_joke.txt, and JOKE IDEAS), printed
-# only where the snapshot offers the `cutaway_joke` family, so every other prompt is
-# byte-identical.
-# v156 (KRI-1819): patch_group_child changes one part of a generated moment (GENERATED MOMENTS,
-# prompts/edit_copilot_ops/effect_groups.txt), printed only where the snapshot offers the
-# `effect_group` family, so every other prompt is byte-identical.
-# v156 (KRI-1828): the framing of a moment's picture and its colours are fields to send, in
+# v152 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS, and SPOKEN WORDS.
+# v152 on main (KRI-1844): CAPTION LINE SIZE AND PLACE teaches patch_caption_line
+# "position_y_delta" (a step from where the captions sit, -0.30..0.30, up negative;
+# "a little" = 0.05), so "a little up" is never guessed as an absolute height.
+# Printed only where the snapshot shows `caption_line_placement: available`,
+# so every other prompt is byte-identical.
+# v153 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS,
+# SPOKEN WORDS, and the caption step.
+# v153 on main: caption_clips selects complete sentences from the current picture cuts.
+# v154 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS,
+# SPOKEN WORDS, the caption step, and caption_clips.
+# v154 on main (KRI-1848): CORRECTIONS — a rejected change of the preceding turn never stays
+# in silence: with no undo on offer the copilot still leads with undo_last_edit (the parse
+# refuses the pair whole, `correction_no_undo`) unless the new ask replaces all of that change.
+# v155 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS,
+# SPOKEN WORDS, the caption step, caption_clips, and the no-undo correction rule.
+# v155 on main (KRI-1826): request_joke {quote, said_at_s?, idea?} asks for a joke idea over a
+# figurative phrase (JOKE CLIPS FROM CHAT, prompts/edit_copilot_ops/cutaway_joke.txt, and
+# JOKE IDEAS), printed only where the snapshot offers the `cutaway_joke` family, so every
+# other prompt is byte-identical.
+# v156 combines the glossary skill and main's joke-clip offer.
+# v156 on main (KRI-1819): patch_group_child changes one part of a generated moment
+# (GENERATED MOMENTS, prompts/edit_copilot_ops/effect_groups.txt), printed only where the
+# snapshot offers the `effect_group` family, so every other prompt is byte-identical.
+# v156 on main (KRI-1828): the framing of a moment's picture and its colours are fields to send, in
 # the same block.
-# v157 (KRI-1928): add_text takes "as_title" (the creator asked for the video's title), so the
-# next request about the title finds the text; TEXT SELECTOR OPS says a step whose selector
-# matches nothing is left out and named when other steps apply.
-# v158: request_visual {kind, slot_index, request, prompt} asks for any picture change over one
-# clip of a Montage (PICTURE CHANGES WITH AI, prompts/edit_copilot_ops/visual_ask.txt, and ASKED
+# v157 combines the glossary skill and main's generated-moment edits.
+# v157 on main (KRI-1928): add_text takes "as_title" (the creator asked for the video's title),
+# so the next request about the title finds the text; TEXT SELECTOR OPS says a step whose
+# selector matches nothing is left out and named when other steps apply.
+# v158 combines the glossary skill and the title ask.
+# v158 on main: request_visual {kind, slot_index, request, prompt} asks for any picture change over
+# one clip of a Montage (PICTURE CHANGES WITH AI, prompts/edit_copilot_ops/visual_ask.txt, and ASKED
 # PICTURE CHANGES), printed only where the snapshot offers the `visual_ask` family, so every other
 # prompt is byte-identical.
-# v159: PICTURE CHANGES WITH AI takes photos too (prompts/edit_copilot_ops/visual_ask.txt), printed
-# only where the snapshot offers the `visual_ask` family, so every other prompt is byte-identical.
-# v160 (KRI-1972): a question about the video ("how many clips are in this video?") is answered
-# from CURRENT DRAFT, never met with "do you want to know it or change it?".
-# v161: request_look {title, request, prompt, photo_id?} asks for one look over the whole video (ONE
-# LOOK FOR THE WHOLE VIDEO, prompts/edit_copilot_ops/visual_look.txt, and ASKED LOOKS), printed only
-# where the snapshot offers the `visual_look` family, so every other prompt is byte-identical.
-# v162: a chat edit holds up to 48 operations (was 16): MAX OPS and the font rule's bound.
-# v164 (v163 is taken by another branch): request_visual takes the kind add_graphic {at_s?,
-# length_s?}, an animation, words or a sticker over a clip (ANIMATIONS, WORDS AND STICKERS ON TOP,
+# v159 on main: PICTURE CHANGES WITH AI takes photos too (prompts/edit_copilot_ops/visual_ask.txt),
+# printed only where the snapshot offers the `visual_ask` family, so every other prompt is
+# byte-identical.
+# v160 combines the glossary skill and main's picture changes.
+# v160 on main (KRI-1972): a question about the video ("how many clips are in this video?") is
+# answered from CURRENT DRAFT, never met with "do you want to know it or change it?".
+# v161 combines the glossary skill and main's answer to a question about the video.
+# v161 on main (KRI-1830): request_look {title, request, prompt, photo_id?} asks for one look over
+# the whole video (ONE LOOK FOR THE WHOLE VIDEO, prompts/edit_copilot_ops/visual_look.txt, and ASKED
+# LOOKS), printed only where the snapshot offers the `visual_look` family, so every other prompt is
+# byte-identical.
+# v162 combines the glossary skill and main's whole-video look.
+# v162 on main (KRI-1995): a chat edit holds up to 48 operations (was 16): MAX OPS and the font
+# rule's bound.
+# v163 combines the glossary skill and main's 48 operations.
+# v164 on main (KRI-1830): request_visual takes the kind add_graphic {at_s?, length_s?}, an
+# animation, words or a sticker over a clip (ANIMATIONS, WORDS AND STICKERS ON TOP,
 # prompts/edit_copilot_ops/visual_graphic.txt), printed only where the snapshot offers the
 # `visual_graphic` family, so every other prompt is byte-identical.
-# v165: on a phone edit whose snapshot opens `golden_hour_only`, patch_slots `look_preset` takes
-# golden_hour (prompts/edit_copilot_ops/clip_look_phone.txt); every other prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v165"
+# v165 combines the glossary skill and main's graphics over a clip.
+# v165 on main (KRI-1996): on a phone edit whose snapshot opens `golden_hour_only`, patch_slots
+# `look_preset` takes golden_hour (prompts/edit_copilot_ops/clip_look_phone.txt); every other
+# prompt is byte-identical.
+# v166 combines the glossary skill and main's Golden Hour on phone clips.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v166"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -4967,6 +4992,11 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 "inventing details. Do not research, add, stage, save or render anything, "
                 "and do not claim that you did.\n"
             )
+        from app.agents._skills import load_skill  # noqa: PLC0415
+        from app.pipeline.glossary import glossary_available, skill_for_context  # noqa: PLC0415
+
+        if glossary_available():
+            prompt += "\n\n" + load_skill(skill_for_context(input.variant_snapshot))
         return prompt
 
     def turn_prompt(self, input: EditCopilotInput) -> str:  # noqa: A002

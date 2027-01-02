@@ -113,9 +113,9 @@ def _look(row: dict) -> tuple:
     )
 
 
-_TITLE_LOOK = ("custom", 0.5, 0.15, 120.0, "Playfair Display")
-_PLAYER_LOOK = ("custom", 0.5, 0.85, 36.0, "Playfair Display")
-_SCORE_LOOK = ("custom", 0.5, 0.15, 120.0, "Playfair Display")
+_TITLE_LOOK = ("custom", 0.5, 0.15, 120.0, "Inter")
+_PLAYER_LOOK = ("custom", 0.5, 0.85, 36.0, "Inter")
+_SCORE_LOOK = ("custom", 0.5, 0.15, 120.0, "Inter")
 
 
 # ── Read path ────────────────────────────────────────────────────────────────
@@ -284,7 +284,7 @@ def test_editing_the_title_persists_the_edit(monkeypatch) -> None:
     assert (title["text"], title["y_frac"], title["font_family"]) == (
         "Final Day",
         0.3,
-        "Playfair Display",
+        "Inter",
     )
     assert title["size_px"] == 80.0
 
@@ -336,7 +336,7 @@ def test_reburn_burns_the_storyboard_under_the_captions(monkeypatch, saved_from_
     title = by_text[_TITLE]
     if saved_from_editor:
         assert (title["position_y_frac"], title["text_size_px"]) == (0.15, 120)
-        assert title["font_family"] == "Playfair Display"
+        assert title["font_family"] == "Inter"
     else:
         assert (title["position"], title["text_size"]) == ("top", "large")
 
@@ -463,7 +463,7 @@ def test_kria_chat_named_position_previews_where_it_burns(monkeypatch) -> None:
 
     # The cloud burns a named "bottom" at 0.85 and ignores y_frac; iOS draws y_frac.
     title = _by_text(compiled.payload.text_elements)[_TITLE]
-    assert _look(title) == ("custom", 0.5, 0.85, 120.0, "Playfair Display")
+    assert _look(title) == ("custom", 0.5, 0.85, 120.0, "Inter")
 
 
 def test_unvalidatable_storyboard_rows_are_served_as_stored() -> None:

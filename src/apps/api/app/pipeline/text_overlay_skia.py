@@ -108,6 +108,7 @@ from app.pipeline.text_overlay import (
     _hex_to_rgba,
     _parse_gradient_spec,
     _validate_overlay,
+    cloud_overlay_shadow_enabled,
     scrim_alpha_mask,
     scrim_stops,
 )
@@ -188,6 +189,10 @@ def _text_shadow_style(overlay: dict) -> _TextShadowStyle:
         return "none"
     if overlay.get("shadow_style") == "high_visibility":
         return "high_visibility"
+    # No named font and no shadow key: the Phase 1 default is shadow off.
+    # A named font with no key keeps the historical shadow.
+    if not cloud_overlay_shadow_enabled(overlay):
+        return "none"
     return "standard"
 
 
@@ -1059,6 +1064,19 @@ def _resolve_requested_typeface(
             )
 
     style = requested_style or "display"
+    # No named font and the display style: Inter, matching the Pillow cloud default.
+    if style in ("", "display"):
+        resolved = _registry_typeface("Inter")
+        if resolved is not None:
+            resolved_name, file_name, tf = resolved
+            return TypefaceResolution(
+                typeface=tf,
+                requested_font_family=requested_family,
+                requested_font_style=requested_style,
+                name=resolved_name,
+                file=file_name,
+                source="style_default",
+            )
     style_default = _FONT_REGISTRY.get("style_defaults", {}).get(style)
     if style_default:
         resolved = _registry_typeface(str(style_default))
@@ -1073,7 +1091,18 @@ def _resolve_requested_typeface(
                 source="style_default",
             )
 
-    # Last resort: Playfair Display Bold (always in the registry)
+    # Last resort: Inter, then Playfair Display Bold if Inter is missing.
+    inter = _registry_typeface("Inter")
+    if inter is not None:
+        resolved_name, file_name, tf = inter
+        return TypefaceResolution(
+            typeface=tf,
+            requested_font_family=requested_family,
+            requested_font_style=requested_style,
+            name=resolved_name,
+            file=file_name,
+            source="last_resort",
+        )
     p = os.path.join(FONTS_DIR, "PlayfairDisplay-Bold.ttf")
     tf = _TYPEFACE_BY_PATH.get(p)
     if tf is None:

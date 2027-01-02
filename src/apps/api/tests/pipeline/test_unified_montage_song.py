@@ -55,8 +55,13 @@ def test_cut_boundaries_land_on_the_windows_beats():
     assert song is not None and song.mode == "background" and song.takes == {}
     beats = {round(b - song.window_start_s, 3) for b in analysis().beats_s}
     snapped = [b for b in boundaries(plan) if any(abs(b - beat) <= 0.001 for beat in beats)]
-    assert len(snapped) == len(boundaries(plan))
-    assert plan.song_receipt["beat_aligned_cuts"] == len(boundaries(plan))
+    # Phase 1 steady_phrase keeps every unlabelled cut inside 1.0–1.4s. A boundary
+    # lands on a beat only when that beat is reachable inside the band.
+    for cut in plan.snapshot.fast_cuts:
+        assert 1.0 - 1 / 30 <= cut.output_duration_s <= 1.4 + 1 / 30
+    assert snapped
+    assert plan.song_receipt["beat_aligned_cuts"] == len(snapped)
+    assert plan.song_receipt["beat_aligned_cuts"] < len(boundaries(plan))
     # The window starts at a song beat (auto_best_section) and matches the video length.
     assert any(abs(song.window_start_s - b) < 1e-6 for b in analysis().beats_s)
     assert song.window_duration_s == pytest.approx(plan.snapshot.duration_s, abs=0.001)
@@ -142,7 +147,7 @@ GOLDEN = {
     "snapshot": "ee0857b7b5bbf69f46dd16f3cf4e0ef50d34e2aa2a5da5c5f8ed9e6798cd6b47",
     "guided_edit": "9893772944d353234ff68b8225f1c0b87ebbc28ee24555d3f1b35f345d34e926",
     "compiled": "e8c3b0a8ecb3c9ea0f91f98097067f1c4286108c28c68c6b24194414a75bc911",
-    "record": "7a8facc0d06739edb56ea02b1fd4c534b106f08df832ac2b5e0222ab035df429",
+    "record": "035ab39e5e2426433b219358467e25eac3a2b637d0c8cab5f44f4adb8745e0d9",
 }
 
 

@@ -709,7 +709,7 @@ def _canvas(orientation: str = "portrait"):
     ],
 )
 def test_title_element_spells_out_exactly_the_cloud_intro(orientation, title):
-    """The explicit look (y 0.15, 120 px, Playfair Display, or the fitted size
+    """The explicit look (y 0.15, 120 px, Inter, shadow off, or the fitted size
     and centre) is the cloud's intro, layer for layer. For a title that fits,
     the cloud's is the bare `top`/`large`/default-face preset: if a cloud
     default ever moves, this fails instead of the phone drifting from the cloud."""
@@ -747,7 +747,8 @@ def test_persisted_title_element_is_the_one_behind_the_pinned_layers():
     assert row["text"] == _TITLE
     assert (row["start_s"], row["end_s"]) == (0.0, pytest.approx(1.6))
     # Everything the iOS preview would otherwise default differently.
-    assert row["font_family"] == "Playfair Display"
+    assert row["font_family"] == "Inter"
+    assert row["shadow_enabled"] is False
     assert (row["position"], row["x_frac"], row["y_frac"]) == ("custom", 0.5, 0.15)
     assert row["size_px"] == 120
     assert row["effect"] == "fade-in"
@@ -788,7 +789,7 @@ def test_a_long_title_is_fitted_into_the_top_band_clear_of_the_captions():
     [title] = _title_layers(recipe)
     captions = [layer for layer in recipe.text_layers if layer is not title]
     metrics = skia.Font(
-        cloud._resolve_typeface_for_overlay({"font_family": "Playfair Display"}).typeface,
+        cloud._resolve_typeface_for_overlay({"font_family": "Inter"}).typeface,
         title.runs[0].font_size,
     ).getMetrics()
     height = recipe.canvas.height

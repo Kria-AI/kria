@@ -316,7 +316,7 @@ def test_closing_copy_and_mixed_emoji_symbols_remain_authoritative(monkeypatch):
     closing = "Çağrı → açaí 😤"
     plan, _, _ = approved_plan(context_caption=False, closing=closing)
     assert plan.snapshot.closing_title == closing
-    assert skia_font_covers(plan.snapshot.font_family or "Fraunces", "Çağrı → açaí")
+    assert skia_font_covers(plan.snapshot.font_family or "Inter", "Çağrı → açaí")
     transport(
         monkeypatch,
         {

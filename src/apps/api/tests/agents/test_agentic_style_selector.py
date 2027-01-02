@@ -31,18 +31,18 @@ def test_valid_id_kept() -> None:
 
 def test_hallucinated_id_falls_back_to_default() -> None:
     out = _agent().parse(json.dumps({"style_set_id": "made-up"}), _input())
-    assert out.style_set_id == "default"
+    assert out.style_set_id == "kria_clean"
 
 
 def test_music_only_set_rejected_for_agentic() -> None:
     # lyric_karaoke_bold is music-only; not eligible for agentic templates.
     out = _agent().parse(json.dumps({"style_set_id": "lyric_karaoke_bold"}), _input())
-    assert out.style_set_id == "default"
+    assert out.style_set_id == "kria_clean"
 
 
 def test_empty_falls_back() -> None:
     out = _agent().parse(json.dumps({"style_set_id": ""}), _input())
-    assert out.style_set_id == "default"
+    assert out.style_set_id == "kria_clean"
 
 
 def test_invalid_json_raises() -> None:

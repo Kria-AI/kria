@@ -12,6 +12,11 @@ _SKILLS = frozenset(
         "edit-improver",
         "intro-design",
         "scene-design",
+        "design-glossary-montage",
+        "design-glossary-lipsync",
+        "design-glossary-voiceover",
+        "design-glossary-talk-to-camera",
+        "design-glossary-slider",
     }
 )
 _ROOT = Path(__file__).with_name("skills")

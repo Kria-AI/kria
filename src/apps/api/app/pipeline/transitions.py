@@ -7,6 +7,7 @@ template audio is mixed separately via _mix_template_audio().
 CRITICAL: Never use shell=True. Always pass args as a list.
 """
 
+import re
 import subprocess
 
 import structlog
@@ -65,6 +66,138 @@ def translate_transition(gemini_type: str) -> str:
     Returns a key that exists in _XFADE_MAP or "none".
     """
     return _GEMINI_TO_INTERNAL.get(gemini_type, "none")
+
+
+# Hard cuts and the semantic cuts that already render as a hard cut. Anything else
+# is a plugin transition (including light-leak, which translates to "none" and would
+# otherwise slip through). A recorded creator ask keeps the recipe value.
+_HARD_CUT_TOKENS = frozenset(
+    {
+        "",
+        "none",
+        "cut",
+        "hard-cut",
+        "hard_cut",
+        "match-cut",
+        "match_cut",
+        "speed-ramp",
+        "speed_ramp",
+        "curtain-close",
+        "curtain_close",
+    }
+)
+
+
+# Whole-word transition names. Plurals count ("dissolves"); a longer word does
+# not ("swipe" is not "wipe").
+_TRANSITION_ASK = re.compile(
+    r"\b(?:"
+    r"cross[\s-]?fades?|dissolves?|whip[\s-]?pans?|wipes?|flash(?:es)?|"
+    r"fade to black|dip to black|light[\s-]?leaks?|zoom[\s-]?ins?"
+    r")\b"
+)
+_HARD_CUT_ASK = re.compile(r"\bhard[\s-]?cuts?\b")
+_NEGATION = re.compile(r"\b(?:no|not|never|without|avoid|skip|don't|do not|dont)\b")
+_BURST_ASK = re.compile(r"\b(?:build in bursts|fast bursts)\b")
+_BURST_CLEAR = re.compile(r"\b(?:no|not|without|don't|do not)\b.{0,24}\bbursts?\b")
+
+
+def _negated_before(blob: str, start: int) -> bool:
+    """True when a negation sits in the same clause as the transition name."""
+    window = blob[max(0, start - 48) : start]
+    cut = max(window.rfind(mark) for mark in ",;.!?\n")
+    but = window.rfind(" but ")
+    if but > cut:
+        cut = but + len(" but") - 1
+    clause = window[cut + 1 :]
+    return _NEGATION.search(clause) is not None
+
+
+def creator_asked_transition(text: str | None) -> bool:
+    """True when the creator named a transition other than a hard cut.
+
+    A negated mention ("no dissolves", "don't use whip-pan", "without
+    crossfade") is not an ask. The planner pins this before approval. The
+    template renderer reads the pin.
+    """
+    return transition_ask_in_turn(text) is True
+
+
+def transition_ask_in_turn(text: str | None) -> bool | None:
+    """``True`` for a positive ask, ``False`` for a clear, ``None`` if unmentioned."""
+    blob = (text or "").casefold()
+    if not blob:
+        return None
+    verdict: bool | None = None
+    for match in _TRANSITION_ASK.finditer(blob):
+        verdict = False if _negated_before(blob, match.start()) else True
+    if verdict is None and _HARD_CUT_ASK.search(blob):
+        return False
+    return verdict
+
+
+def burst_ask_in_turn(text: str | None) -> bool | None:
+    """``True`` for a burst ask, ``False`` for a withdrawal, ``None`` if unmentioned."""
+    blob = (text or "").casefold()
+    if not blob:
+        return None
+    if _BURST_CLEAR.search(blob):
+        return False
+    if _BURST_ASK.search(blob):
+        return True
+    return None
+
+
+def glossary_pins_from_turns(turns: list[str]) -> tuple[bool | None, bool | None]:
+    """Latest transition ask and burst ask across creator turns, in order.
+
+    A later turn overrides an earlier one. A turn that mentions neither leaves
+    the previous verdict in place.
+    """
+    asked: bool | None = None
+    burst: bool | None = None
+    for turn in turns:
+        transition = transition_ask_in_turn(turn)
+        if transition is not None:
+            asked = transition
+        burst_turn = burst_ask_in_turn(turn)
+        if burst_turn is not None:
+            burst = burst_turn
+    return asked, burst
+
+
+def creator_turn_text(event: object) -> str | None:
+    """Creator text from a thread event, including tagged ``_content``."""
+    role = getattr(event, "role", None)
+    payload = getattr(event, "payload", None)
+    content = getattr(event, "content", None)
+    if role is None and isinstance(event, tuple) and len(event) >= 2:
+        role, payload = event[0], event[1]
+        if len(event) >= 4:
+            content = event[3]
+    if role != "user":
+        return None
+    if isinstance(payload, dict):
+        for key in ("_content", "content", "text", "message"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+    if isinstance(content, str) and content.strip():
+        return content
+    return None
+
+
+def coerce_recipe_transition(raw: str, *, creator_asked: bool = False) -> str:
+    """Hard-cut a recipe transition the creator did not ask for.
+
+    Logs ``transition_coerced_to_hard_cut`` when a non-hard-cut is replaced.
+    """
+    token = (raw or "").strip()
+    folded = token.lower().replace("_", "-")
+    if creator_asked or folded in _HARD_CUT_TOKENS or token.lower() in _HARD_CUT_TOKENS:
+        return token or "none"
+    log.info("transition_coerced_to_hard_cut", transition=token)
+    return "hard-cut"
 
 
 class TransitionError(Exception):

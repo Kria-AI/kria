@@ -23,6 +23,7 @@ from app.kria.route_capabilities._types import (
     NotApplied,
     RenderEntry,
     RouteReaders,
+    WithAsks,
 )
 
 ROUTE_DIRECTION = "fast_montage"
@@ -38,6 +39,53 @@ def _pace_applied(value: Any, strategy: Mapping[str, Any]) -> bool:
     # The pace unit applies it: the route holds each clip as long as this pace says
     # (`PACE_DRIVES_CUTS_ENABLED`). Only a silent "balanced" default is still not applied.
     return effective_pace(strategy) is not None
+
+
+def _catalog_pacing_copy() -> None:
+    """Name every disclosure sentence so the copy catalog can harvest it."""
+    say(en="the cuts follow a fast pace", tr="kesimler hızlı tempoda")
+    say(en="it is cut as a fast montage", tr="hızlı bir montaj olarak kesiliyor")
+    say(
+        en="the cuts open long, tighten in the middle, and settle at the end",
+        tr="kesimler uzun açılıyor, ortada sıkılaşıyor ve sonda yerleşiyor",
+    )
+    say(
+        en="the cuts follow the song in short phrases",
+        tr="kesimler şarkıyı kısa cümlelerle izliyor",
+    )
+
+
+def _disclosure_strategy(
+    strategy: Mapping[str, Any], requirements: Sequence[BriefRequirement] | None = None
+) -> dict[str, Any]:
+    from app.pipeline.glossary_pacing import curve_disclosure_strategy  # noqa: PLC0415
+
+    return curve_disclosure_strategy(dict(strategy), requirements)
+
+
+def _pacing_notice(
+    value: Any,
+    strategy: Mapping[str, Any],
+    requirements: Sequence[BriefRequirement] | None = None,
+) -> str | None:
+    from app.pipeline.glossary_pacing import disclosure_pair  # noqa: PLC0415
+
+    _catalog_pacing_copy()
+    disclosed = _disclosure_strategy(strategy, requirements)
+    pacing, _direction = disclosure_pair(disclosed)
+    return pacing_line(_pace_applied, pacing[0], pacing[1])(value, strategy)
+
+
+def _direction_notice(
+    value: Any,
+    strategy: Mapping[str, Any],
+    requirements: Sequence[BriefRequirement] | None = None,
+) -> str | None:
+    from app.pipeline.glossary_pacing import disclosure_pair  # noqa: PLC0415
+
+    disclosed = _disclosure_strategy(strategy, requirements)
+    _pacing, direction = disclosure_pair(disclosed)
+    return direction_line(ROUTE_DIRECTION, direction[0], direction[1])(value, strategy)
 
 
 def _caption_style(value: Any, strategy: Mapping[str, Any]) -> str | None:
@@ -65,20 +113,8 @@ def _guided_sfx_limit():  # noqa: ANN202
 FIELD_HANDLING: dict[str, Handling] = {
     "intro_hook": NotApplied(lines.hook),
     "story_structure": NotApplied(lines.story),
-    "pacing": NotApplied(
-        pacing_line(
-            _pace_applied,
-            "the cuts follow a fast pace",
-            "kesimler hızlı tempoda",
-        )
-    ),
-    "direction": NotApplied(
-        direction_line(
-            ROUTE_DIRECTION,
-            "it is cut as a fast montage",
-            "hızlı bir montaj olarak kesiliyor",
-        )
-    ),
+    "pacing": NotApplied(WithAsks(_pacing_notice)),
+    "direction": NotApplied(WithAsks(_direction_notice)),
     "caption_style": NotApplied(_caption_style),
     "optional_treatments": NotApplied(lines.treatments),
     "archetype": NotApplied(lines.archetype),
