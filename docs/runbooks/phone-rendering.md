@@ -5243,7 +5243,19 @@ in `phone_editor.py`). `normalize_camera_effects` clamps them like the cloud. A 
 Gate: `PHONE_CAMERA_PULSES_ENABLED` (off), `cameraEffects` in `PHONE_RENDER_VERIFIED_FEATURES` and the
 app build. Off closes Camera FX in the editor and the chat ops, and a later Save drops a stored pulse.
 
-**The check before turning it on.** Production's verified list already names `cameraEffects` and
+## Photo scenes on a phone edit (KRI-1997)
+
+The Motion panel's card stack (2 to 6 photos) and film strip (3 to 8) compile onto the recipe's
+`motion_scenes` beside the zoom pulses, on the same Saves (`with_motion_scenes`). Save pins each photo
+first (`motion_pin_requests`), and the recipe names it by alias, never by path. Scenes are timed in
+30 fps frames; a trim moves them with their footage (`motion_rows_in_seconds`), which also fixes cloud
+authored edits, where they stayed put. Every other preset is refused, and chat has no op for scenes.
+
+Gate: `PHONE_MOTION_SCENES_ENABLED` (off), `MOTION_SCENES_ENABLED`, and `motionScenes` + `stillImages`
+in `PHONE_RENDER_VERIFIED_FEATURES`. No app-build floor. Off hides the panel, and a later Save drops a
+stored scene.
+
+**The check before turning either on.** Production's verified list already names `cameraEffects` and
 `motionScenes`, but no recorded run on a real iPhone was found (searched 2027-01-01). Install a Debug
 build, launch with `-device-effects`, tap "Use a clip from Photos" and pick an ordinary iPhone video of
 at least 4 seconds, then preview and export these cases: `look-golden-hour`, `camera-pulse`,

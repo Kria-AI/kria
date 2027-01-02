@@ -104,7 +104,7 @@ cloud has to *decide* something at render time, not just draw fixed geometry:
 
 ## Font/authored-text qualification is per-instance, not per-capability
 
-`authoredText`, `editorMedia`, `visualBlocks` and `motionScenes` are each blocked
+`authoredText`, `editorMedia` and `visualBlocks` are each blocked
 by an *additional*, more specific check in `app/services/phone_rollout.py` even when their bit is
 present in `phone_render_verified_features` — see `tests/services/test_phone_rollout.py`'s
 `test_qualified_font_does_not_qualify_authored_phases` and
@@ -113,8 +113,8 @@ fires *with the capability already verified*. These are deliberate defense-in-de
 duplication of the capability check — the capability enum's granularity is coarser than what's
 actually been device-qualified.
 **Do not remove them** when a capability's bit gets added to `phone_render_verified_features`.
-`cameraEffects` left this list on purpose (KRI-1997, limit 8 of the approved limits list): a switch
-that ships off now keeps writers closed until the check, and the verified list guards the recipe.
+`cameraEffects` and `motionScenes` left this list on purpose (KRI-1997, limit 8 of the approved limits list): switches
+that ship off now keep writers closed until the check, and the verified list guards the recipe.
 
 The font-instance check specifically (`_has_unqualified_font_instance`) has two modes, selected by
 `Settings.phone_font_qualification_strict` (env `PHONE_FONT_QUALIFICATION_STRICT`, default

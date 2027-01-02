@@ -163,6 +163,7 @@ def blocked_lanes(job: Any, variant: dict[str, Any], state: Any | None = None) -
         clip_tilts=_previous_clip_tilts(recipe),
         visual_blocks=variant.get("visual_blocks"),
         camera_effects=variant.get("camera_effects"),
+        motion_scenes=variant.get("motion_scenes"),
         timed_cards=variant.get("phone_timed_cards"),
     )
     if variant.get("drawings"):

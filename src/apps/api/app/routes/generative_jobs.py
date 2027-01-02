@@ -8314,6 +8314,18 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
         capabilities["camera_effects"] = True
         if "camera_effects_reason" in capabilities:
             capabilities["camera_effects_reason"] = None
+    if _phone_motion_scene_capability(job, variant):
+        from app.pipeline.motion_scene import MOTION_RUNTIME_HASH  # noqa: PLC0415
+
+        capabilities["motion_scenes"] = True
+        capabilities["motion_runtime_hash"] = MOTION_RUNTIME_HASH
+        if "motion_scenes_reason" in capabilities:
+            capabilities["motion_scenes_reason"] = None
+        if isinstance(capabilities.get("lanes"), dict):
+            capabilities["lanes"] = {
+                **capabilities["lanes"],
+                "motion_scenes": {"editable": True, "reason": None},
+            }
     if _phone_clip_look_capability(job, variant, capabilities):
         # KRI-1996: Golden Hour on a phone edit's video clips; no other look draws there.
         capabilities["clips"] = {
@@ -8475,6 +8487,17 @@ def _phone_camera_pulse_capability(
     return (
         variant.get("render_destination") == "device"
         and phone_camera_pulses_supported(require_client=require_client)
+        and bool(_drawing_capabilities(job, variant)["delete"]["editable"])
+    )
+
+
+def _phone_motion_scene_capability(job: Job, variant: dict) -> bool:
+    """KRI-1997: may a phone edit take a photo scene? The same edits as a zoom pulse."""
+    from app.services.phone_rollout import phone_motion_scenes_supported  # noqa: PLC0415
+
+    return (
+        variant.get("render_destination") == "device"
+        and phone_motion_scenes_supported()
         and bool(_drawing_capabilities(job, variant)["delete"]["editable"])
     )
 
@@ -14575,6 +14598,7 @@ def _prepare_editor_commit(
             MOTION_RUNTIME_HASH,
             validate_motion_instances,
         )
+        from app.pipeline.phone_recipe_shared import PHONE_MOTION_PRESETS  # noqa: PLC0415
 
         removal_only = "motion_scene" in payload._deleted_kinds and _is_exact_deletion_survivor(
             payload, "motion_scenes", payload.motion_scenes
@@ -14593,7 +14617,16 @@ def _prepare_editor_commit(
                 detail={"code": "motion_runtime_mismatch"},
             )
         motion_reason = None
-        if not variant.get("base_video_path"):
+        on_phone = _phone_motion_scene_capability(job, variant)
+        if on_phone and any(
+            scene.get("preset_id") not in PHONE_MOTION_PRESETS for scene in payload.motion_scenes
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "phone_edit_unsupported"},
+            )
+        # KRI-1997: no clean base video is needed, Save compiles the scenes into the recipe.
+        if not variant.get("base_video_path") and not on_phone:
             motion_reason = "motion_clean_base_unavailable"
         duration_s = visual_block_variant_duration(variant)
         if duration_s <= 0:

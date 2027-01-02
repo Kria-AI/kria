@@ -1585,6 +1585,12 @@ class Settings(BaseSettings):
     # recorded. Apply: fly secret PHONE_CAMERA_PULSES_ENABLED=true (api + worker) + restart.
     # Rollback: false + restart; a later Save of an edit that has one then drops it.
     phone_camera_pulses_enabled: bool = False
+    # KRI-1997: a card stack or film strip of the creator's own photos on a phone edit, from the
+    # editor's Motion panel. Also needs MOTION_SCENES_ENABLED and `motionScenes` in
+    # PHONE_RENDER_VERIFIED_FEATURES. Default FALSE until a real-iPhone preview + export check is
+    # recorded. Apply: fly secret PHONE_MOTION_SCENES_ENABLED=true (api + worker) + restart.
+    # Rollback: false + restart; a later Save of an edit that has one then drops it.
+    phone_motion_scenes_enabled: bool = False
     # KRI-1350: colour moments on a phone Talking edit -- black-and-white / warm / faded windows
     # of the finished video with white-flash, light-leak or dip-to-black edges, an end fade to
     # black, and an optional library sound locked to an edge. Kill switch for the chat op that

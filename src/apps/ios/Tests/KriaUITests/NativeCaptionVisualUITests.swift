@@ -545,7 +545,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
 
     // KRI-167: with the capability open (on device), the clip's "Transition" button reconnects the
     // per-clip picker, and the Visuals tab keeps the Transitions category (the deliberate device
-    // exception in NativeVisualPanel.availableCategories; every other category is device-hidden).
+    // exception in NativeVisualPanel.availableCategories; the others stay hidden unless the server opens them).
     // The setter (clamping, wire-contract validation) is covered by NativeEditorInspectorTests;
     // this proves the routing: Transition opens the Clip panel on its Transition tab.
     func testTransitionControlsAreReachableWhenCapabilityOpen() {
@@ -579,6 +579,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         if !app.buttons["visuals-tools"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["visuals-tools"].tap()
         XCTAssertTrue(app.buttons["Transitions"].waitForExistence(timeout: 5))
+        // Motion and Camera FX stay hidden while the server keeps them closed (KRI-1997).
         XCTAssertFalse(app.buttons["Text cards"].exists, "other categories stay device-hidden")
         XCTAssertFalse(app.buttons["Motion"].exists)
         XCTAssertFalse(app.buttons["Camera FX"].exists)
@@ -593,7 +594,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
     // may appear (not shown-disabled) -- a render that can't save a transition edit would 422 at Save.
     func testTransitionControlsHiddenWhenCapabilityClosed() {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-all-lanes", "-ui-testing-editor-device", "-ui-testing-editor-transitions-closed"]
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-all-lanes", "-ui-testing-editor-device", "-ui-testing-editor-device-effects", "-ui-testing-editor-transitions-closed"]
         app.launch()
         let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
         XCTAssertTrue(clip.waitForExistence(timeout: 20))
@@ -603,8 +604,15 @@ final class NativeCaptionVisualUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
-        XCTAssertTrue(app.buttons["visuals-add-sources"].exists || app.buttons["native-editor-import-visual"].waitForExistence(timeout: 5), "media category (the only device category) still renders")
+        XCTAssertTrue(app.buttons["visuals-add-sources"].exists || app.buttons["native-editor-import-visual"].waitForExistence(timeout: 5), "the media category still renders")
         XCTAssertFalse(app.buttons["Transitions"].exists)
+        // KRI-1997: zooms and photo scenes follow the server's switches; text cards stay off the phone.
+        if !app.buttons["visuals-tools"].exists { app.buttons["visuals-add-sources"].tap() }
+        app.buttons["visuals-tools"].tap()
+        XCTAssertTrue(app.buttons["Motion"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Camera FX"].exists)
+        XCTAssertFalse(app.buttons["Transitions"].exists)
+        XCTAssertFalse(app.buttons["Text cards"].exists)
     }
 
     // MARK: KRI-1784, one hand-placed picture places the rest

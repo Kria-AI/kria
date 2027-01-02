@@ -523,6 +523,95 @@ def with_camera_pulses(recipe: EditRecipeV2, stored: list[dict] | None) -> EditR
     return EditRecipeV2(**fields)
 
 
+# The scenes the iPhone editor makes: the creator's own photos in an animated layout.
+PHONE_MOTION_PRESETS = frozenset({"card_stack", "film_strip"})
+_MOTION_ASSET_PREFIX = "motion-"
+_MOTION_FONT_ID = "motion-font"
+_MIN_MOTION_FRAMES = 15
+
+
+def with_motion_scenes(
+    recipe: EditRecipeV2,
+    scenes: list[dict] | None,
+    *,
+    visuals: Iterable[Any] = (),
+) -> EditRecipeV2:
+    """``recipe`` carrying exactly the photo scenes ``scenes`` compile to (KRI-1997).
+
+    Each photo must already be pinned in ``visuals``; the recipe names it by alias, never by
+    storage path. A scene that runs past a shorter cut ends with it, or goes when under half a
+    second is left. ``None`` strips them, with the photos and the font only they used. Returns
+    ``recipe`` itself when nothing changes.
+    """
+    from app.kria.portable_motion import MotionSceneProgram  # noqa: PLC0415
+    from app.pipeline.motion_scene import MOTION_FPS, MOTION_RUNTIME_HASH  # noqa: PLC0415
+    from app.services.render_library import bundled_font_asset  # noqa: PLC0415
+
+    total = int(recipe.duration * min(recipe.frame_rate, MOTION_FPS))
+    pinned = {visual.media_id: visual for visual in visuals if visual.kind == "image"}
+    instances: list[dict] = []
+    images: dict[str, Any] = {}
+    for scene in scenes or []:
+        if scene.get("preset_id") not in PHONE_MOTION_PRESETS:
+            raise ValueError("this motion scene isn't available on phone edits")
+        end = min(int(scene["end_frame_exclusive"]), total)
+        if end - int(scene["start_frame"]) < min(
+            _MIN_MOTION_FRAMES, int(scene["end_frame_exclusive"]) - int(scene["start_frame"])
+        ):
+            continue
+        ids = [str(ref["asset_id"]) for ref in scene["params"]["assets"]]
+        for asset_id in ids:
+            if asset_id not in pinned:
+                raise ValueError("a motion scene photo is not pinned to this edit")
+            images[asset_id] = (
+                pinned[asset_id]
+                .render_asset()
+                .model_copy(update={"id": f"{_MOTION_ASSET_PREFIX}{asset_id}"})
+            )
+        instance = {key: value for key, value in scene.items() if key != "segment_id"}
+        instances.append(
+            {
+                **instance,
+                "end_frame_exclusive": end,
+                "params": {**scene["params"], "assets": [{"asset_id": i} for i in ids]},
+            }
+        )
+    if not instances and recipe.motion_scenes is None:
+        return recipe
+    program, added = None, []
+    if instances:
+        added = [bundled_font_asset("Inter-Bold.ttf", asset_id=_MOTION_FONT_ID), *images.values()]
+        program = MotionSceneProgram(
+            instances=instances,
+            runtime_hash=MOTION_RUNTIME_HASH,
+            font_asset_id=_MOTION_FONT_ID,
+            image_asset_ids={key: asset.id for key, asset in images.items()},
+        )
+    fields = {name: getattr(recipe, name) for name in type(recipe).model_fields}
+    fields.update(
+        motion_scenes=program,
+        assets=[a for a in recipe.assets if not a.id.startswith(_MOTION_ASSET_PREFIX)]
+        + [
+            MediaAsset(
+                id=asset.id,
+                relative_path=asset.id,
+                fingerprint=AssetFingerprint(
+                    hex=asset.fingerprint.sha256, byte_count=asset.fingerprint.byte_count
+                ),
+            )
+            for asset in added
+        ],
+        asset_manifest=RenderAssetManifest(
+            assets=[
+                a for a in recipe.asset_manifest.assets if not a.id.startswith(_MOTION_ASSET_PREFIX)
+            ]
+            + added
+        ),
+        required_capabilities=set(recipe.required_capabilities) - {"motionScenes", "stillImages"},
+    )
+    return EditRecipeV2(**fields)
+
+
 def with_drawings(recipe: EditRecipeV2, drawings: list[dict] | None) -> EditRecipeV2:
     """``recipe`` carrying exactly the freehand drawing layers ``drawings`` compile to (KRI-589).
 

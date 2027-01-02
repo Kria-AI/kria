@@ -366,8 +366,13 @@ def validate_phone_pilot_recipe(recipe: EditRecipeV2, *, allow_editor_media: boo
             "Freeze frames await native parity and device qualification",
             capability="freezeFrame",
         )
-    if recipe.motion_scenes is not None:
-        raise ValueError("Motion scenes await native parity and device qualification")
+    if recipe.motion_scenes is not None and "motionScenes" not in set(
+        settings.phone_render_verified_features
+    ):
+        raise PhoneCapabilityUnavailable(
+            "Motion scenes await native parity and device qualification",
+            capability="motionScenes",
+        )
     if recipe.camera_pulses and "cameraEffects" not in set(settings.phone_render_verified_features):
         raise PhoneCapabilityUnavailable(
             "Camera effects await native parity and device qualification",
@@ -1791,6 +1796,16 @@ def phone_camera_pulses_supported(*, require_client: bool | None = None) -> bool
         settings.phone_camera_pulses_enabled
         and "cameraEffects" in set(settings.phone_render_verified_features)
         and camera_pulse_client_supported(require_client=require_client)
+    )
+
+
+def phone_motion_scenes_supported() -> bool:
+    """Single source of truth for "may a phone edit take a photo scene right now" (KRI-1997).
+    No app-build floor: every supported engine decodes and draws the program."""
+    return bool(
+        settings.phone_motion_scenes_enabled
+        and settings.motion_scenes_enabled
+        and {"motionScenes", "stillImages"} <= set(settings.phone_render_verified_features)
     )
 
 

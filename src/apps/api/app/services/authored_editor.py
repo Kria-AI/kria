@@ -65,6 +65,8 @@ def sync_talking_source_lanes(
         SPEECH_EDITOR_LANES,
         authored_speech_texts,
         canvas_speech_slots,
+        motion_rows_in_frames,
+        motion_rows_in_seconds,
         project_speech_basis,
         speech_basis_entry,
         sync_speech_basis,
@@ -146,6 +148,8 @@ def sync_talking_source_lanes(
             continue
         if field == "caption_cues":
             current = canonical_caption_rows(current)
+        elif field == "motion_scenes":
+            current = motion_rows_in_seconds(current)
         entries = sync_speech_basis(
             basis.get(field),
             current,
@@ -157,6 +161,8 @@ def sync_talking_source_lanes(
         if supplied is not None:
             if field == "caption_cues":
                 supplied = canonical_caption_rows(supplied)
+            elif field == "motion_scenes":
+                supplied = motion_rows_in_seconds(supplied)
             entries = sync_speech_basis(
                 entries,
                 supplied,
@@ -191,6 +197,8 @@ def sync_talking_source_lanes(
             )
             if field == "text_elements":
                 variant[field] = retime_title_stacks(variant[field])
+            elif field == "motion_scenes":
+                variant[field] = motion_rows_in_frames(variant[field])
     variant["speech_timing_basis"] = basis
     return payload, unresolved
 

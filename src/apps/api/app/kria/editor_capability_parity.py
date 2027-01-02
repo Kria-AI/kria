@@ -223,9 +223,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "motion_speed": _g(
         "agent_unsupported",
         "setMotionSpeed",
-        reason="It sets motion_scenes[].motion.speed, and a phone edit has no motion scenes: "
-        "validate_phone_pilot_recipe refuses them and the authored phone compile refuses "
-        "motion_scenes (see visual_blocks_and_motion). Footage speed is clip_speed.",
+        reason="It sets motion_scenes[].motion.speed, and no chat op reaches a motion scene "
+        "(see visual_blocks_and_motion). Footage speed is clip_speed.",
     ),
     "clip_crop": _g(
         "agent_ops",
@@ -481,12 +480,11 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "addMotionComposition removeVisualBlock setVisualBlockDisplayMode "
         "setVisualBlockPreset setVisualBlockTiming setVisualBlockTransform "
         "setVisualEditorStyle setVisualTiming setMotionSceneTiming",
-        reason="Motion scenes have no phone render lane: validate_phone_pilot_recipe refuses "
-        "them pending device parity and the authored phone compile refuses motion_scenes, so "
-        "the motion block ops are not in the phone's op families. A picture block's full-screen "
-        "or on-top mode, timing and styling are set by hand. Chat does place and size pictures "
-        "on top (visual_picture_layout), and reuses placements and changes an animation phase "
-        "(visual_library_edits).",
+        reason="No chat op makes a photo scene: the creator picks its photos in the editor's "
+        "Motion panel (KRI-1997, behind PHONE_MOTION_SCENES_ENABLED). A picture block's "
+        "full-screen or on-top mode, timing and styling are set by hand. Chat does place and "
+        "size pictures on top (visual_picture_layout), and reuses placements and changes an "
+        "animation phase (visual_library_edits).",
     ),
     "camera_effects": _g(
         "agent_ops",

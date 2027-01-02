@@ -56,6 +56,7 @@ from app.pipeline.phone_recipe_shared import (
     with_camera_pulses,
     with_color_moments,
     with_drawings,
+    with_motion_scenes,
     with_speech_windows,
 )
 from app.pipeline.phone_subtitled_lanes import (
@@ -117,6 +118,7 @@ from app.services.phone_rollout import (
     freeze_frame_client_supported,
     phone_camera_pulses_supported,
     phone_guided_sfx_supported,
+    phone_motion_scenes_supported,
     phone_narrated_caption_edits_supported,
     phone_narrated_title_edits_supported,
     phone_subtitled_editor_lanes_supported,
@@ -191,7 +193,7 @@ PHONE_EDITOR_SAVED_PLAN_FIELD = "_phone_editor_saved_plan_v1"
 # variant honours today (KRI-182 step 1; `caption_cues`/`caption_meta` added
 # KRI-216). Everything else the generic `_prepare_editor_commit` validators
 # already accepted for this archetype on cloud (`visual_blocks`,
-# `motion_scenes`, `timeline`, `mix`, `music`,
+# `timeline`, `mix`, `music`,
 # `text_elements`, ...) stays CLOSED on a device variant -- the
 # phone subtitled compiler has no lane for any of them, and Save must never
 # silently apply one it can't recompile.
@@ -211,8 +213,9 @@ _SUBTITLED_EDITOR_SECTIONS = frozenset(
         "drawings",
         # KRI-1350: colour moments (the chat op) compile onto `color_moments` / `end_fade`.
         "color_moments",
-        # KRI-1997: zoom pulses compile onto `camera_pulses`.
+        # KRI-1997: zoom pulses compile onto `camera_pulses`, photo scenes onto `motion_scenes`.
         "camera_effects",
+        "motion_scenes",
         # KRI-1117: the whole-edit Talk-to-camera background (`EditRecipeV2.speaker_background`).
         "speaker_background",
     }
@@ -228,7 +231,7 @@ _SUBTITLED_TEXT_SECTIONS = frozenset({"text_elements"})
 # section opens only behind its own gate below, and the rest stay closed rather
 # than silently dropped on Save.
 _NARRATED_EDITOR_SECTIONS = frozenset(
-    {"caption_cues", "caption_meta", "drawings", "color_moments", "camera_effects"}
+    {"caption_cues", "caption_meta", "drawings", "color_moments", "camera_effects", "motion_scenes"}
 )
 _NARRATED_CAPTION_SECTIONS = frozenset({"caption_cues", "caption_meta"})
 # KRI-465: ...and the opening title / text the creator adds, as `text_elements`,
@@ -251,9 +254,9 @@ _VOICEOVER_FIT_SECTIONS = frozenset({"landscape_fit"})
 # KRI-589: ...and freehand drawings, recompiled from the variant's stored lane onto the
 # pinned recipe's `drawing_layers` (`with_drawings`) on EVERY Save of every device
 # archetype, whichever sections it carries.
-# KRI-1350 / KRI-1997: colour moments and zoom pulses ride the same lane-free path
+# KRI-1350 / KRI-1997: colour moments, zoom pulses and photo scenes ride the same lane-free path
 # (`_with_timed_looks`).
-_DRAWING_SECTIONS = frozenset({"drawings", "color_moments", "camera_effects"})
+_DRAWING_SECTIONS = frozenset({"drawings", "color_moments", "camera_effects", "motion_scenes"})
 # KRI-821: ...and the footage's own sound level (Sounds > Original audio, `mix.original_level`
 # only), written onto the pinned recipe's `audio.original_volume` by `_apply_original_level`.
 # The narration and any music bed keep their pinned levels.
@@ -770,7 +773,7 @@ def _compile_editor_commit(
             )
         if "drawings" in variant:
             recipe = with_drawings(recipe, variant.get("drawings"))
-        recipe = _with_timed_looks(recipe, variant)
+        recipe = _with_timed_looks(recipe, variant, assembly=assembly)
         recipe = _pin_with_cut_effects(
             job, staged, variant, recipe, previous, prep, allow_editor_media=True
         )
@@ -930,7 +933,8 @@ def _compile_editor_commit(
         )
         allow_editor_media = bool(plan.get("editor_visual_blocks")) or bool(timed_cards)
         recipe = compile_phone_guided_plan(
-            GuidedStoryExecutionPlan.model_validate(plan),
+            # KRI-1997: `_with_timed_looks` compiles the scenes below, or drops them while off.
+            GuidedStoryExecutionPlan.model_validate({**plan, "editor_motion_scenes": []}),
             bindings,
             visuals=visuals,
             narration=narration,
@@ -948,7 +952,12 @@ def _compile_editor_commit(
         # KRI-589: the revision is the guided variant's canonical lanes.
         recipe = with_drawings(recipe, revision.get("drawings") if revision is not None else None)
         # KRI-1350: colour moments are server-owned (the chat op) and ride every Save.
-        recipe = _with_timed_looks(recipe, variant)
+        recipe = _with_timed_looks(
+            recipe,
+            variant,
+            assembly=assembly,
+            motion_scenes=revision.get("motion_scenes") if revision is not None else None,
+        )
         _pin_with_cut_effects(
             job, staged, variant, recipe, previous, prep, allow_editor_media=allow_editor_media
         )
@@ -2080,7 +2089,7 @@ def _compile_subtitled_editor_commit(
     )
     recipe = _with_previous_clip_dims(recipe, previous.recipe)
     recipe = with_drawings(recipe, variant.get("drawings"))
-    recipe = _with_timed_looks(recipe, variant)
+    recipe = _with_timed_looks(recipe, variant, assembly=assembly)
     # KRI-1142: added pictures are rebuilt from the saved blocks on EVERY Talking Save, not only a
     # Save that touches them. This compiler rebuilds the recipe from scratch, so skipping the media
     # layer here would silently drop a picture on the next caption or sound edit. The blocks are
@@ -2252,6 +2261,9 @@ def _scene_segment_inserts(
             variant.get("camera_effects") or ()
             if phone_camera_pulses_supported(require_client=False)
             else ()
+        ),
+        motion_scenes=(
+            variant.get("motion_scenes") or () if phone_motion_scenes_supported() else ()
         ),
         cutaways=cutaways,
         clip_tilts=_previous_clip_tilts(previous_recipe),
@@ -2898,7 +2910,7 @@ def _compile_narrated_editor_commit(
     if original_active:
         recipe = _apply_original_level(recipe, variant, prep)
     recipe = with_drawings(recipe, variant.get("drawings"))
-    recipe = _with_timed_looks(recipe, variant)
+    recipe = _with_timed_looks(recipe, variant, assembly=assembly)
     recipe = with_clip_grades(recipe, staged.user_id, variant)
     recipe = footage_changes.compiled(recipe, variant)
     validate_phone_pilot_recipe(
@@ -3055,7 +3067,7 @@ def _compile_voiceover_montage_editor_commit(
     if original_active:
         recipe = _apply_original_level(recipe, variant, prep)
     recipe = with_drawings(recipe, variant.get("drawings"))
-    recipe = _with_timed_looks(recipe, variant)
+    recipe = _with_timed_looks(recipe, variant, assembly=assembly)
     recipe = with_clip_grades(recipe, staged.user_id, variant)
     recipe = footage_changes.compiled(recipe, variant)
     validate_phone_pilot_recipe(
@@ -3098,15 +3110,28 @@ def _previous_clip_tilts(recipe: Any) -> dict[str, dict]:
     return tilts
 
 
-def _with_timed_looks(recipe: EditRecipeV2, variant: dict | None) -> EditRecipeV2:
+def _with_timed_looks(
+    recipe: EditRecipeV2,
+    variant: dict | None,
+    *,
+    assembly: dict | None = None,
+    motion_scenes: list[dict] | None = None,
+) -> EditRecipeV2:
     """``recipe`` with exactly the whole-picture effects ``variant`` stores: colour moments
-    (KRI-1350) and, while their switch is on, zoom pulses (KRI-1997). ``None`` strips both, which
-    a patching compiler does before it changes the duration."""
+    (KRI-1350) and, while their switches are on, zoom pulses and photo scenes (KRI-1997). ``None``
+    strips them all, which a patching compiler does before it changes the duration.
+    ``motion_scenes`` overrides the stored ones: a guided revision re-times its own."""
     row = variant or {}
     pulses = (
         row.get("camera_effects") if phone_camera_pulses_supported(require_client=False) else None
     )
-    return with_camera_pulses(with_color_moments(recipe, row.get("color_moments")), pulses)
+    scenes = row.get("motion_scenes") if motion_scenes is None else motion_scenes
+    recipe = with_camera_pulses(with_color_moments(recipe, row.get("color_moments")), pulses)
+    return with_motion_scenes(
+        recipe,
+        scenes if phone_motion_scenes_supported() else None,
+        visuals=(*_assembly_visuals(assembly or {}), *editor_visual_bindings(row)),
+    )
 
 
 def _with_previous_clip_dims(recipe: EditRecipeV2, previous: Any) -> EditRecipeV2:
