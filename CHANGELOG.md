@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.61.0] - 2027-01-02
+
+### Changed
+- feat: AI changes in Talking and Voiceover videos (KRI-1830) (#3041) <!-- release-pr: 3041 -->
+
 ## [0.93.60.0] - 2027-01-02
 
 ### Changed
