@@ -3,6 +3,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import unittest.mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "refresh-ui-durations.py"
 spec = importlib.util.spec_from_file_location("refresh_ui_durations", SCRIPT)
@@ -44,6 +45,31 @@ class RefreshDurationsTests(unittest.TestCase):
             refresh.medians(samples, inventory, previous),
             {"KriaUITests/A/testSampled": 11.0, "KriaUITests/A/testUnsampled": 42.0},
         )
+
+
+    def test_u8_a_refresh_without_unit_samples_keeps_the_slow_list(self):
+        # Expired or unreadable logs give no unit samples: writing an empty list
+        # would quietly make every PR run every slow proof again.
+        previous = {"A/testSlow": 30.0, "Gone/testSlow": 9.0}
+        exists = lambda test: test != "Gone/testSlow"
+        self.assertEqual(refresh.slow_unit_list({}, previous, exists), {"A/testSlow": 30.0})
+        sampled = {"A/testSlow": [0.5, 0.5], "B/testNew": [6.0, 8.0]}
+        self.assertEqual(refresh.slow_unit_list(sampled, previous, exists), {"B/testNew": 7.0})
+
+    def test_u8_a_log_with_escape_sequences_is_still_read(self):
+        calls = []
+
+        def run(args, capture_output):
+            calls.append(args)
+            if "--allow-escape-sequences" in args:
+                return refresh.subprocess.CompletedProcess(args, 0, b"log", b"")
+            return refresh.subprocess.CompletedProcess(
+                args, 1, b"", b"use --allow-escape-sequences to print it"
+            )
+
+        with unittest.mock.patch.object(refresh.subprocess, "run", run):
+            self.assertEqual(refresh.job_log(7), "log")
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":

@@ -339,12 +339,14 @@ if [[ "$MODE" == "unit" || "$MODE" == "repeat" ]]; then
   BUILD_TEST_ARGS+=(-skip-testing:KriaUITests)
 fi
 RUN_TEST_ARGS+=(-skip-testing:KriaUITests)
-# PRs that leave render, export and text code alone skip the slow export/OCR
-# proofs listed in render_evidence.py; main pushes and nightly run them all.
-if [[ "${KRIA_IOS_SKIP_RENDER_EVIDENCE:-0}" == "1" ]]; then
-  while IFS= read -r argument; do RUN_TEST_ARGS+=("$argument"); done \
+# PRs run only the slow unit tests in the test files they change, plus the critical
+# ones (render_evidence.py); main pushes and nightly run them all. Unset, "all"
+# or an unreadable value skips nothing.
+if [[ -n "${KRIA_IOS_SLOW_PROOFS:-}" && "${KRIA_IOS_SLOW_PROOFS}" != "all" ]]; then
+  SLOW_SKIPS=0
+  while IFS= read -r argument; do RUN_TEST_ARGS+=("$argument"); SLOW_SKIPS=$((SLOW_SKIPS + 1)); done \
     < <(python3 "$REPO_ROOT/scripts/ios/render_evidence.py" skip-args)
-  echo "Skipping export/OCR unit proofs (no render code changed); main runs them" | tee -a "$RESULT_DIR/timings.log"
+  echo "Skipping $SLOW_SKIPS slow unit proofs this PR does not touch; main and nightly run them" | tee -a "$RESULT_DIR/timings.log"
 fi
 # Compilation takes 100-700 s even when the restored Xcode cache matches and no
 # Swift changed. Print where the build's time went so that can be diagnosed.

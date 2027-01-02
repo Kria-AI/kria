@@ -1,7 +1,7 @@
 """pr-check-time.py flags when pull request checks take longer than 20 minutes.
 
 The goal (2026-12-31): 9 in 10 PR runs finish their required checks within 20
-minutes, waiting for a machine included. The ways the flag can fail, written
+minutes, or 30 when the iPhone job runs, waiting for a machine included. The ways the flag can fail, written
 before the code:
 
 1. Waiting for a machine is left out, so a queue of an hour looks fast.
@@ -98,6 +98,9 @@ class GoalTests(unittest.TestCase):
     def test_exactly_on_the_limit_and_the_share_meets_the_goal(self):  # 8
         self.assertTrue(pct.goal_met(pct.summary(rows(*[20] * 9, 90), 20, 20)))
         self.assertFalse(pct.goal_met(pct.summary(rows(*[20] * 8, 21, 90), 20, 20)))
+
+    def test_the_default_limits_are_the_agreed_ones(self):
+        self.assertEqual((pct.LIMIT, pct.MAC_LIMIT), (20, 30))
 
     def test_iphone_runs_can_have_their_own_limit(self):  # 11
         measured = rows(*[15] * 5) + rows(*[35] * 5, mac=True)
