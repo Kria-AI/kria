@@ -257,7 +257,9 @@ log = structlog.get_logger()
 # v167 (KRI-1994): a named place is its position name alone ("top_left"), a spot given in numbers is
 # custom with x_frac/y_frac, so the server can keep "top left" clear of the apps and leave "8% from
 # the left and 12% down" where it is.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-02-v167"
+# v168: ANIMATIONS, WORDS AND STICKERS ON TOP sends what must look real to change_clip, and neither
+# it nor PICTURE CHANGES WITH AI counts to three; every other prompt is byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-02-v168"
 _SPOKEN_PICTURE_CHANGES = """
 PICTURE CHANGES IN THIS VIDEO (someone speaks in it; this wins over what is said for a Montage):
 - request_visual has kind "change_clip" only. Something she did not film uses another operation.

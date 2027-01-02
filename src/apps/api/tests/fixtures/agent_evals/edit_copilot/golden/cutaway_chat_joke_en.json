@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-02-v167",
+  "prompt_version": "2027-01-02-v168",
   "input": {
     "utterance": "make a joke clip when I say there is grass in my brain",
     "prior_turns": [],

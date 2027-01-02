@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-02-v167",
+  "prompt_version": "2027-01-02-v168",
   "input": {
     "utterance": "How many clips are in this video?",
     "prior_turns": [],

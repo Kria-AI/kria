@@ -138,7 +138,7 @@ final class NativeShotVersionsTests: XCTestCase {
                      "src_gcs_path": .string("own.jpg"), "start_s": .number(0), "end_s": .number(1),
                      "display_mode": .string("overlay")])
         }
-        let versions = (0..<25).map { _ in row("visual-" + UUID().uuidString.lowercased()) }
+        let versions = (0..<25).map { row(($0 < 20 ? "visual-" : "graphic-") + UUID().uuidString.lowercased()) }
         XCTAssertEqual(NativeShotVersions.room(try session(extra: versions).document), 20)
         let full = try session(extra: versions + (0..<20).map { row("own-\($0)") })
         XCTAssertEqual(full.document.visualBlocks.count, 46)

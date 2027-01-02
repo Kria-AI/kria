@@ -19,7 +19,7 @@ from app.config import settings
 from app.database import sync_session
 from app.kria import scene_backend
 from app.models import CreationThread
-from app.services import visual_asks, visual_graphics
+from app.services import visual_asks, visual_graphics, visual_pool_capacity
 from app.services.client_protocol import SCENE_ALPHA_PROTOCOL
 from app.services.phone_sources import SCENE_ALPHA_SUFFIX
 from app.services.scene_set_backend import SceneSetBackend
@@ -397,6 +397,54 @@ def test_g16_footage_that_does_not_open_still_gets_its_graphic(world, rig, monke
     assert not {"light", "faces"} & payload.keys()
 
 
+def test_g17_as_many_as_she_wants_in_one_message_and_at_one_moment(world, rig):
+    """2 Jan 2027, Emir: "we don't want any limit, whatsoever." There were 3, 20 and 20."""
+    asks = [{**SUN, "request": f"Sun {number}"} for number in range(24)]
+    with sync_session() as db:
+        places = visual_pool_capacity.occupied_sync(db, world.edit.item_id)
+    ids = asked(world, rig, *asks)
+    assert len(ids) == 24
+    assert {finish(world, rig, ask_id)["state"] for ask_id in ids} == {"placed"}
+    assert len(graphics(save(world))) == 24
+    with sync_session() as db:
+        assert visual_pool_capacity.occupied_sync(db, world.edit.item_id) == places
+
+
+def test_g18_a_drawing_that_fails_is_offered_as_an_ai_change(world, rig):
+    bird = {**SUN, "request": "A real bird", "prompt": "A seagull flies past. No words."}
+    world.edit.replay.designs[bird["prompt"]] = {"scene": {"nodes": "none"}}
+    [ask_id] = asked(world, rig, bird)
+    assert work(rig) == ["graphic_failed"]
+    shown = ok(call(world, ask_id))
+    assert (shown["state"], shown["kind"], shown["request"]) == (
+        *("offered", "change_clip"),
+        "A real bird",
+    )
+    assert shown["estimate_usd"] and "couldn't draw" in shown["line"]
+    assert world.fake.submits == [], "nothing is paid until she taps"
+    assert ok(call(world, ask_id)) == shown, "a second read changes nothing"
+    bought = call(world, ask_id, "/make", "POST", estimate_usd=shown["estimate_usd"])
+    assert ok(bought)["state"] == "making"
+    [sent] = world.fake.submits
+    assert "A seagull flies past." in str(sent) and "No words" not in str(sent)
+
+
+def test_g18_words_are_never_given_to_the_picture_model(world, rig):
+    title = {**SUN, "prompt": 'The words "slow days" appear.'}
+    world.edit.replay.designs[title["prompt"]] = {"scene": {"nodes": "none"}}
+    [ask_id] = asked(world, rig, title)
+    work(rig)
+    shown = ok(call(world, ask_id))
+    assert (shown["state"], shown["kind"]) == ("failed", "add_graphic")
+
+
+def test_g19_a_long_instruction_is_not_lost(world, rig):
+    long = {**SUN, "prompt": "A hand drawn map. " + "A thin line joins the next town. " * 30}
+    world.edit.replay.designs[long["prompt"].strip()] = answer()
+    [ask_id] = asked(world, rig, long)
+    assert finish(world, rig, ask_id)["state"] == "placed"
+
+
 def test_g6_she_takes_it_out_and_it_stays_out(world, rig):
     before = save(world)
     pin(world)
@@ -410,8 +458,9 @@ def test_g6_she_takes_it_out_and_it_stays_out(world, rig):
 
 
 def test_g7_a_design_that_would_print_her_instruction_fails_instead(world, rig):
-    world.edit.replay.designs[SUN["prompt"]] = {"scene": {"nodes": "none"}}
-    [ask_id] = asked(world, rig, SUN)
+    words = {**SUN, "prompt": 'The word "hello" in the top right corner.'}
+    world.edit.replay.designs[words["prompt"]] = {"scene": {"nodes": "none"}}
+    [ask_id] = asked(world, rig, words)
     assert work(rig) == ["graphic_failed"]
     shown = ok(call(world, ask_id))
     assert (shown["state"], shown["code"]) == ("failed", "graphic_failed")

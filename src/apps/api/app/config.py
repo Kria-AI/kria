@@ -818,7 +818,8 @@ class Settings(BaseSettings):
     # restart api and worker.
     generated_scenes_enabled: bool = False
     generated_scenes_user_ids: list[str] = []
-    generated_scenes_daily_limit: int = Field(default=20, ge=0, le=200)
+    # None = no limit (Emir, 2 January 2027). A number is the way to stop a runaway account.
+    generated_scenes_daily_limit: int | None = Field(default=None, ge=0)
     # KRI-1817: a model-made clip over the creator's words (`services/cutaways.py`). Paid, so it
     # also needs the fal budget, and her scene gate above. Per-account JSON list of ids, ["*"]
     # admits every account. Off = the cutaway routes are 404; cards already in an edit still play

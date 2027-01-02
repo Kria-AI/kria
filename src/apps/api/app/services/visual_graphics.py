@@ -37,13 +37,17 @@ log = structlog.get_logger(__name__)
 
 KIND = "add_graphic"
 ROW = "graphic-"
-# The scene designer takes no more.
-MAX_PROMPT_CHARS = 600
 # Without a length of hers it stays until its clip ends, within these.
 _SHORT_S, _LONG_S = 2.0, 6.0
 # A clip that became shorter than her second still shows this much of itself with the graphic.
 _KEEPS_S = 0.5
 _NAMESPACE = uuid.UUID("0c6d1a52-6b0e-5c5f-8a53-3f6f1f2f7a11")
+# The instruction for the picture model when a drawing could not be made.
+_IN_THE_CLIP = "In Video 1, add this to the scene so that it looks really filmed there: "
+_KEEP = (
+    " Keep the camera movement, the framing, the timing, the light and the people with their faces "
+    "and clothes exactly as they are. One continuous shot, without any text."
+)
 # A design may take four minutes. After this long without one the message was lost (row G5).
 _LOST_AFTER, _SENDS = timedelta(minutes=6), 3
 _FACES_LOOKED_AT = 4
@@ -265,6 +269,7 @@ def make(owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID, number: int
             looks = _looks(db, edit, start, length)
         except AskRefused as exc:
             code = exc.code
+    made = None
     if code is None and backend is None:
         code = "ask_unavailable"
     if code is None:
@@ -283,9 +288,49 @@ def make(owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID, number: int
             return made.state
         code = _TOLD.get(made.failure_code or "", "graphic_failed")
         log.info("visual_graphics.failed", ask_id=str(ask_id), why=made.failure_code)
+    bad = {"bad": True} if made is not None and made.failure_code == "scene_not_designed" else {}
     with sync_session() as db:
-        _mark(db, owner_id, item_id, ask, failed=code)
+        _mark(db, owner_id, item_id, ask, failed=code, **bad)
     return code
+
+
+# ── What a drawing cannot do ────────────────────────────────────────────────────
+
+
+def _hand_over(
+    db: Session, edit: Editable, owner_id: uuid.UUID, item_id: uuid.UUID, ask: dict[str, Any]
+) -> bool:
+    """A drawing that came out wrong twice becomes an AI change of its clip, offered on the same
+    card: nothing is paid until she taps it (row G18). Not with words on screen, which the picture
+    model cannot write. True: the ask is one now."""
+    if '"' in ask["prompt"] or "\u201c" in ask["prompt"]:
+        return False
+    slot_id = ask["slot_id"]
+    try:
+        place, still = visual_asks.check(db, owner_id, item_id, slot_id, "change_clip")
+    except AskRefused:
+        return False
+    change = {
+        **visual_asks.record(
+            uuid.UUID(ask["ask_id"]),
+            item_id,
+            "change_clip",
+            ask["request"],
+            f"{_IN_THE_CLIP}{ask['prompt'].replace('No words.', '').strip()}{_KEEP}",
+            place,
+            still=still or ask.get("still"),
+        ),
+        "drawn": True,
+    }
+    thread = db.get(CreationThread, edit.thread.id, with_for_update=True, populate_existing=True)
+    asks = (thread.state or {}).get(STATE_KEY) or {}
+    if asks.get(ask["ask_id"]) != ask:
+        db.rollback()
+        return False
+    asks = {**asks, ask["ask_id"]: {**change, "order": ask.get("order")}}
+    thread.state = {**thread.state, STATE_KEY: asks}
+    db.commit()
+    return True
 
 
 # ── What is under it ────────────────────────────────────────────────────────────
@@ -351,6 +396,8 @@ def read(
     db: Session, edit: Editable, owner_id: uuid.UUID, item_id: uuid.UUID, ask: dict[str, Any]
 ) -> dict[str, Any]:
     """The ask as its card shows it. The first read after it is made places it (row G6)."""
+    from app.services.scene_frame_check import FRAMES_FAILED  # noqa: PLC0415
+
     ask_id = uuid.UUID(ask["ask_id"])
     renders, code = _renders(db, owner_id, item_id, ask), None
     state, work = _state(ask, renders)
@@ -378,6 +425,13 @@ def read(
         state = "removed"
     elif state == "failed":
         code = ask["graphic"].get("failed") or "graphic_failed"
+        # Not when the service was away: then the same drawing can work on another try.
+        drawn_badly = ask["graphic"].get("bad") or (
+            renders and renders[-1].failure_code == FRAMES_FAILED
+        )
+        if code == "graphic_failed" and drawn_badly and start is not None:
+            if _hand_over(db, edit, owner_id, item_id, ask):
+                return visual_asks.read(db, owner_id, item_id, ask_id)
     return {
         **{"ask_id": str(ask_id), "kind": KIND, "request": ask["request"]},
         **{"start_s": start, "covers_s": length, "seconds": None, "estimate_usd": None},

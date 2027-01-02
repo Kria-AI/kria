@@ -280,7 +280,8 @@ def scenes_started_today(db: Session, owner_id) -> int:  # noqa: ANN001
 def scenes_left_today(db: Session, owner_id) -> bool:  # noqa: ANN001
     """Under ``GENERATED_SCENES_DAILY_LIMIT`` (`scenes_started_today`). The scene set asks before
     it pays for a design; ``request_scene`` decides under its lock."""
-    return scenes_started_today(db, owner_id) < settings.generated_scenes_daily_limit
+    most = settings.generated_scenes_daily_limit
+    return most is None or scenes_started_today(db, owner_id) < most
 
 
 def _one_line(value: str, limit: int) -> str:
@@ -556,7 +557,7 @@ def inspect_full_screen_video(
 
 
 def scene_analysis(
-    video: SceneVideo, *, prompt: str, title: str, cutaway: bool = False
+    video: SceneVideo, *, prompt: str, title: str, cutaway: bool = False, graphic: bool = False
 ) -> dict[str, Any]:
     """The pool row's analysis. A scene never goes through pool analysis: what it shows is
     what its document says, so it is ready the moment it is stored. ``cutaway`` marks a video a
@@ -565,6 +566,7 @@ def scene_analysis(
     return {
         "source": GENERATED_SCENE_SOURCE,
         **({"cutaway": True} if cutaway else {}),
+        **({"graphic": True} if graphic else {}),
         "width": video.canvas.width,
         "height": video.canvas.height,
         "display_width": video.canvas.width,
@@ -616,7 +618,10 @@ def admit_scene(
     if operation is None:
         db.commit()
         return None
-    add_scene_visual(db, operation, video, metadata, prompt=claim.prompt, title=claim.title)
+    graphic = ((claim.frame_check or {}).get("design") or {}).get("graphic") is True
+    add_scene_visual(
+        db, operation, video, metadata, prompt=claim.prompt, title=claim.title, graphic=graphic
+    )
     operation.state = "ready"
     operation.failure_code = None
     db.commit()
@@ -632,6 +637,7 @@ def add_scene_visual(
     prompt: str,
     title: str,
     cutaway: bool = False,
+    graphic: bool = False,
 ) -> None:
     """Add the stored video's ready Visuals row. The caller moves the operation and commits."""
     asset = PlanItemAsset(
@@ -649,7 +655,9 @@ def add_scene_visual(
         duration_s=video.duration_s,
         source_filename="scene.mp4",
         content_hash=video.sha256,
-        analysis=scene_analysis(video, prompt=prompt, title=title, cutaway=cutaway),
+        analysis=scene_analysis(
+            video, prompt=prompt, title=title, cutaway=cutaway, graphic=graphic
+        ),
         user_context=title or None,
     )
     db.add(asset)
