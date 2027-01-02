@@ -30,10 +30,12 @@ hand. The chat and the named positions kept 12% as "the top".
 
 Landscape videos and captions are left out. No prompt changed.
 
-The chat model sends y 0.12 both for "the top" and for "12% down", and 0.85 both for "the bottom"
-and for "85% down". The creator's own message tells them apart: when it holds that percentage
-(EN, DE or TR spelling, from the top or from the bottom edge), the height is kept as typed and the
-reply says what covers it. Otherwise it means the named spot.
+The typed op says which was asked, per text. The recordings of the live model show three shapes:
+"put the title at the top" sends the word (`position: top`), a corner sends x and y together
+(0.08, 0.12), and "down to 85 percent of the frame height" sends the height alone. So the word and a
+whole taught corner are named spots and clear the apps; a height alone is exact, is kept, and the
+reply says what covers it. The parser keeps the word (`named_spot`) when it turns "top" with a side
+into numbers. The creator's message is not read for this.
 
 "The top" is saved as an exact height, so three readers learned it: the receipt that says whether
 a text is where it was asked, the repair that takes back a move outside the flagged sections, and
@@ -52,8 +54,10 @@ The production title row, through `keep_text_clear_of_apps`. Boxes are the measu
 
 ## Still open
 
-- A message that holds 12% for another reason ("12% smaller, and put it at the top") reads as an
-  exact height: the text goes to 12% and the reply says what covers it.
+- A corner spelled with a side of its own (left, x 0.3, y 0.12; seen once in production for "near
+  top left") reads as an exact spot: the text stays at 12% and the reply says what covers it.
+- "12% down and 8% from the left" is the taught top left corner number for number, so it reads as
+  that corner.
 - Instagram's profile "Posts" view and a Reel shared to a story were not measured. They crop the
   video or add their own rows, so 15% is not proven for them.
 - Corner texts (`PIN_TOP_Y`), list labels and score/topic labels still start at 12%.

@@ -1102,10 +1102,13 @@ def fill_custom_axes(row: dict[str, Any], patch: dict[str, Any]) -> dict[str, An
 
 def apply_patch(row: dict[str, Any], patch: dict[str, Any]) -> None:
     """Apply a parser-validated patch (re-validated where the compiler can't trust it)."""
+    from app.agents.edit_copilot import NAMED_SPOT  # noqa: PLC0415
     from app.services.kria_editor_ops import _TEXT_STYLE_FIELDS  # noqa: PLC0415
 
     patch = fill_custom_axes(row, patch)
     for key, value in patch.items():
+        if key == NAMED_SPOT:
+            continue  # read by `note_asked_place`, never stored on the text
         if key == "size_scale":
             base = row.get("size_px")
             base = float(base) if isinstance(base, (int, float)) else 72.0
@@ -1138,45 +1141,39 @@ def apply_patch(row: dict[str, Any], patch: dict[str, Any]) -> None:
         row.pop("y_frac", None)
 
 
-# "12%", "%12", "yüzde 12", "12 percent", "12 Prozent".
-_PERCENT = re.compile(
-    r"(?:%|\byüzde)\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:%|percent\b|per cent\b|prozent\b)",
-    re.IGNORECASE,
-)
+# The corners and edges as the chat model is taught to spell them: x and y together
+# (`edit_copilot._PLACEMENT_SYNONYMS`, and "centred near the top" in its prompt).
+_TAUGHT_X = {"left": 0.08, "center": 0.5, "right": 0.92}
 
 
-def _typed_height(words: str, y: float) -> bool:
-    """Whether the creator typed this very height, from the top or from the bottom edge. The chat
-    model sends the same number for "the top" and for "12% down"; only its source tells them
-    apart. This checks a number the model already chose, it never reads an ask out of the words."""
-    shares = (float((a or b).replace(",", ".")) / 100 for a, b in _PERCENT.findall(words))
-    return any(
-        math.isclose(share, y, abs_tol=1e-6) or math.isclose(1 - share, y, abs_tol=1e-6)
-        for share in shares
+def _named_spot(row: dict[str, Any], patch: Mapping[str, Any]) -> str | None:
+    """The top or the bottom when the op names it: by its word, or as a whole taught corner. A
+    height alone ("12% down") is a coordinate, also when it is the number a corner uses."""
+    from app.agents.edit_copilot import NAMED_SPOT  # noqa: PLC0415
+
+    for spot in (patch.get("position"), patch.get(NAMED_SPOT)):
+        if spot in ("top", "bottom"):
+            return spot
+    x, y = _number(patch.get("x_frac")), _number(patch.get("y_frac"))
+    taught_x = _TAUGHT_X.get(str(patch.get("alignment") or row.get("alignment")))
+    if x is None or y is None or taught_x is None or not math.isclose(x, taught_x, abs_tol=1e-6):
+        return None
+    return next(
+        (name for name in ("top", "bottom") if math.isclose(y, _NAMED_Y[name], abs_tol=1e-6)),
+        None,
     )
 
 
 def note_asked_place(state: _DraftState, row: dict[str, Any], patch: Mapping[str, Any]) -> None:
     """Remember that this turn names a place for ``row`` (KRI-1994). Call before the patch lands:
     a named spot drops the row's own x, which the placement gives back."""
-    spot = patch.get("position")
-    y = _number(patch.get("y_frac"))
-    if spot not in ("top", "bottom"):
-        # The heights the chat model is taught for a corner (`edit_copilot._PLACEMENT_SYNONYMS`).
-        taught = (
-            name
-            for name in ("top", "bottom")
-            if y is not None
-            and math.isclose(y, _NAMED_Y[name], abs_tol=1e-6)
-            and not _typed_height(state.creator_words, y)
-        )
-        spot = next(taught, None)
-        if spot is None and not {"position", "x_frac", "y_frac"} & set(patch):
+    spot = _named_spot(row, patch)
+    if spot is None:
+        if not {"position", "x_frac", "y_frac"} & set(patch):
             return
-        was_y = _number(row.get("y_frac"))
-        if spot is None and (
-            (y is None and patch.get("position") in (None, "custom"))
-            or (y is not None and was_y is not None and math.isclose(y, was_y, abs_tol=1e-3))
+        y, was_y = _number(patch.get("y_frac")), _number(row.get("y_frac"))
+        if (y is None and patch.get("position") in (None, "custom")) or (
+            y is not None and was_y is not None and math.isclose(y, was_y, abs_tol=1e-3)
         ):
             # Only the side changes: a height this turn did not ask for gets no comment, and one
             # an earlier op of the turn asked for still counts.

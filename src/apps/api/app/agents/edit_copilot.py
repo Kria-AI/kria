@@ -7949,6 +7949,10 @@ _PLACEMENT_SYNONYMS: dict[str, tuple[str, float | None, float | None, str | None
 }
 
 
+# A parsed text patch's own note, never a field the model writes: "top" or "bottom" was named.
+NAMED_SPOT = "named_spot"
+
+
 def _normalize_placement_key(value: str) -> str:
     key = re.sub(r"[\s\-]+", "_", value.strip().casefold())
     key = re.sub(r"_?(corner|of_the_screen|of_screen)$", "", key)
@@ -7993,6 +7997,10 @@ def _resolve_placement(patch: dict) -> dict:
         # A partial patch must preserve the other axis, including earlier
         # operations in this bundle. Only an explicit preset supplies defaults.
         if preset is not None:
+            if preset != "middle" and resolved.get("y_frac") is None:
+                # The word is the height here ("top" with a side): the number below only spells it
+                # for the renderer, so the op keeps saying that it was named (KRI-1994).
+                resolved[NAMED_SPOT] = preset
             resolved.setdefault("x_frac", 0.5)
             resolved.setdefault("y_frac", {"top": 0.12, "middle": 0.5, "bottom": 0.85}[preset])
     return resolved
@@ -8020,6 +8028,8 @@ _TEXT_CASE_ALIASES = {
 def _coerce_patch(patch: dict, state: _ParseState) -> dict:
     out: dict[str, Any] = {}
     for key, value in _resolve_placement(patch).items():
+        if key == NAMED_SPOT and value in ("top", "bottom"):
+            out[key] = value
         if key not in _STYLE_PATCH_FIELDS:
             continue
         if key == "font_family":

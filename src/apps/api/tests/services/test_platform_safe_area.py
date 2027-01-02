@@ -8,7 +8,7 @@ What can go wrong, written before the fix. Each is a test below:
 
  1. The incident: an exact spot under the account name is applied with no word about it.
  2. The creator's exact spot is silently changed.
- 3. "At the top" (the named spot, or the 0.12 the chat model is taught for it) lands under the
+ 3. "At the top" (the named spot, or a whole corner as the chat model is taught it) lands under the
     account name, whatever the number of lines.
  4. A clear spot gets a warning, or a turn that does not touch the text warns about it or moves it.
  5. The chat and the iPhone editor's guide use different numbers.
@@ -24,11 +24,16 @@ What can go wrong, written before the fix. Each is a test below:
 15. A notice survives the repair that took the move back.
 16. The lines of a stacked title all land on one height.
 17. Lining texts up on the left gets a comment about a height nobody asked to change.
-18. An exact "12% down" is read as "the top" and moved without a word.
+18. An exact height that happens to be a corner's number ("12% down", "85 percent of the frame") is
+    read as "the top"/"the bottom" and moved.
+19. A size change of 12% in the same turn makes "at the top" an exact height.
+20. Of two texts in one turn, one named and one exact, both get the same treatment.
+21. "The top, on the right" loses the word when the parser turns it into numbers.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -36,13 +41,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
 from app.kria.brief_checks import TextStyleRow, _row_at
 from app.kria.plan_review import repair_compiled
 from app.pipeline import platform_safe_area as area
 from app.pipeline.canvas import PORTRAIT
 from app.pipeline.phone_text_style import measure_box
 from app.schemas.text_style_intent import LABEL_ANCHORS
-from app.services.kria_editor_ops import compile_editor_ops
+from app.services.kria_editor_ops import build_editor_snapshot, compile_editor_ops
 from app.services.kria_editor_ops_text import keep_text_clear_of_apps
 from tests.services.test_kria_editor_ops import _job, _variant
 
@@ -57,7 +63,7 @@ def _edit(ops_patch: dict, **row) -> tuple[dict, list[str]]:
     return compiled.payload.text_elements[0], compiled.notices
 
 
-def _compile(ops: list[dict], orientation: str | None = None, words: str = "", **row):
+def _compile(ops: list[dict], orientation: str | None = None, **row):
     variant = _variant()
     if orientation:
         variant["output_orientation"] = orientation
@@ -74,7 +80,7 @@ def _compile(ops: list[dict], orientation: str | None = None, words: str = "", *
             **row,
         }
     )
-    return compile_editor_ops(_job(variant), variant, ops, creator_words=words)
+    return compile_editor_ops(_job(variant), variant, ops)
 
 
 def _as_dict(row) -> dict:
@@ -87,7 +93,7 @@ def test_an_exact_spot_under_the_account_name_is_kept_and_said() -> None:
     assert len(notices) == 1 and "account name" in notices[0] and TITLE in notices[0]
 
 
-@pytest.mark.parametrize("patch", [{"position": "top"}, {"position": "custom", "y_frac": 0.12}])
+@pytest.mark.parametrize("patch", [{"position": "top"}])
 @pytest.mark.parametrize(
     "text", ["Kısa", TITLE, "Bu ızgarayı özel yapan şey nedir, biliyor musun?"]
 )
@@ -139,13 +145,99 @@ def _box(row) -> tuple[float, float, float, float]:
 @pytest.mark.parametrize(
     ("patch", "row"),
     [
-        ({"position": "custom", "y_frac": 0.12}, {"y_frac": 0.12}),
+        ({"position": "top"}, {"y_frac": 0.12}),
         ({"position": "top"}, {"position": "top", "x_frac": None, "y_frac": None}),
     ],
 )
 def test_a_text_at_the_old_top_still_moves_when_asked(patch: dict, row: dict) -> None:
     moved, notices = _edit(patch, **row)
     assert _box(moved)[1] == pytest.approx(area.SAFE_TOP, abs=0.003)
+    assert notices == []
+
+
+@pytest.fixture
+def texts_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.services.kria_editor_ops._editor_capabilities",
+        lambda _job, _variant: {"text_elements": True},
+    )
+
+
+def _say(ops: list[dict]):
+    """The model's raw answer through the real parser, then the compiler. Two texts on screen."""
+    variant = _variant()
+    first = variant["text_elements"][0]
+    first.update({"text": TITLE, "position": "custom", "x_frac": 0.3, "y_frac": 0.5})
+    first.update({"size_px": 76.0, "alignment": "left", "max_width_frac": 0.6})
+    other = {**first, "id": "text-2"}
+    variant["text_elements"].append(other)
+    other.update({"text": "Don Julio, Palermo", "position": "custom", "x_frac": 0.3})
+    other.update({"y_frac": 0.6, "size_px": 48.0, "alignment": "left", "max_width_frac": 0.6})
+    job = _job(variant)
+    answer = {"intent": "edit", "ops": ops, "confidence": 0.95, "reply": "Done."}
+    answer |= {"suggestions": [], "needs_clarification": False}
+    output = EditCopilotAgent(None).parse(
+        json.dumps(answer),
+        EditCopilotInput(
+            utterance="Move my texts",
+            prior_turns=[],
+            variant_snapshot=build_editor_snapshot(job, variant),
+        ),
+    )
+    assert output.outcome == "proposed", output.rejection_reasons
+    compiled = compile_editor_ops(job, variant, output.ops)
+    return [_as_dict(row) for row in compiled.payload.text_elements[:2]], compiled.notices
+
+
+def _style(bar: int, **patch) -> dict:
+    return {"op": "patch_text_style", "bar_index": bar, "patch": patch}
+
+
+@pytest.mark.usefixtures("texts_open")
+def test_an_exact_height_is_not_a_named_spot() -> None:
+    """What the live model sent for "down to 85 percent of the frame height" (KRI-524 capture):
+    a height alone. "12% down" is its twin at the top."""
+    (title, _), notices = _say([_style(0, position="custom", y_frac=0.12)])
+    assert title["y_frac"] == 0.12
+    assert len(notices) == 1 and "account name" in notices[0]
+    (title, _), notices = _say([_style(0, position="custom", y_frac=0.85)])
+    assert title["y_frac"] == 0.85
+
+
+@pytest.mark.usefixtures("texts_open")
+def test_a_smaller_title_at_the_top_still_clears_the_apps() -> None:
+    (title, _), notices = _say([_style(0, position="top", size_px=66.9)])  # 12% smaller
+    assert title["size_px"] == pytest.approx(66.9, abs=0.5)
+    assert _box(title)[1] == pytest.approx(area.SAFE_TOP, abs=0.003)
+    assert notices == []
+
+
+@pytest.mark.usefixtures("texts_open")
+@pytest.mark.parametrize("named", [0, 1])
+def test_each_text_of_a_turn_follows_its_own_ask(named: int) -> None:
+    exact = 1 - named
+    rows, notices = _say(
+        [_style(named, position="top"), _style(exact, position="custom", y_frac=0.12)]
+    )
+    assert _box(rows[named])[1] == pytest.approx(area.SAFE_TOP, abs=0.003)
+    assert rows[exact]["y_frac"] == 0.12
+    assert len(notices) == 1 and rows[exact]["text"] in notices[0]
+
+
+@pytest.mark.usefixtures("texts_open")
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"position": "top", "x_frac": 0.3},  # the word with a side of its own
+        {"position": "top_left"},
+        {"position": "custom", "x_frac": 0.08, "y_frac": 0.12, "alignment": "left"},
+    ],
+)
+def test_the_top_with_a_side_still_clears_the_apps(patch: dict) -> None:
+    (title, _), notices = _say([_style(0, **patch)])
+    assert _box(title)[1] == pytest.approx(area.SAFE_TOP, abs=0.003)
+    assert title["x_frac"] == patch.get("x_frac", 0.08)
+    assert "named_spot" not in title
     assert notices == []
 
 
@@ -284,7 +376,6 @@ def test_the_lines_of_a_stacked_title_keep_their_distance() -> None:
         notices=[],
         notice_texts={},
         asked_places={row["id"]: ("top", 0.06) for row in rows},
-        creator_words="",
         variant={},
         job=None,
     )
@@ -310,33 +401,3 @@ def test_a_side_move_after_a_height_keeps_the_word_about_the_height() -> None:
         ]
     )
     assert len(compiled.notices) == 1
-
-
-@pytest.mark.parametrize(
-    ("y", "words"),
-    [
-        (0.12, "Put the title's center 12% down from the top edge"),
-        (0.12, "Başlığı üstten %12 aşağıya koy"),
-        (0.12, "Başlık üstten yüzde 12 aşağıda olsun"),
-        (0.12, "Titel auf 12 Prozent Höhe"),
-        (0.85, "Center the title 85 % down"),
-        (0.85, "Its center 15% up from the bottom"),
-    ],
-)
-def test_a_typed_height_is_kept_and_said(y: float, words: str) -> None:
-    patch = {"position": "custom", "y_frac": y}
-    op = {"op": "patch_text_style", "bar_index": 0, "patch": patch}
-    compiled = _compile([op], words=words, size_px=90.0)
-    assert _as_dict(compiled.payload.text_elements[0])["y_frac"] == y
-    assert len(compiled.notices) == 1
-
-
-@pytest.mark.parametrize(
-    "words",
-    ["", "Put the title at the top", "Title at the top, 12 px smaller", "Üste koy, %20 büyüt"],
-)
-def test_the_top_without_that_number_still_clears_the_apps(words: str) -> None:
-    patch = {"position": "custom", "y_frac": 0.12}
-    compiled = _compile([{"op": "patch_text_style", "bar_index": 0, "patch": patch}], words=words)
-    assert _box(compiled.payload.text_elements[0])[1] == pytest.approx(area.SAFE_TOP, abs=0.003)
-    assert compiled.notices == []

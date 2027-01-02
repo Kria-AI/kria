@@ -3110,7 +3110,6 @@ def _complete_draft_turn(
                 montage_captions=timing_snapshot.get("montage_captions"),
                 caption_spot_named=_names_caption_spot(planned.brief_updates),
                 caption_spot=_typed_caption_spot(planned.brief_updates),
-                creator_words=(source_event.content or "") if source_event else "",
             )
             verify_intent_repair(
                 planned.intent_repair, before=compiled.before, payload=compiled.payload

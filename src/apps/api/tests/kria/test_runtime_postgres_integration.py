@@ -2555,18 +2555,37 @@ def _pinned_rows() -> list[dict]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("message", "kept"),
-    [("Move the title 12% down from the top edge", True), ("Move the title to the top", False)],
+    ("message", "patches", "exact"),
+    [
+        (
+            "Move the title 12% down from the top edge",
+            [{"position": "custom", "y_frac": 0.12}],
+            {0},
+        ),
+        (
+            "Make the title 12% smaller and put it at the top",
+            [{"position": "top", "size_scale": 0.88}],
+            set(),
+        ),
+        (
+            "Put the title at the top and the second text 12% down",
+            [{"position": "top"}, {"position": "custom", "y_frac": 0.12}],
+            {1},
+        ),
+    ],
+    ids=["exact", "smaller_and_top", "two_texts"],
 )
-async def test_kri1994_a_typed_height_reaches_the_editor_as_typed(
-    monkeypatch: pytest.MonkeyPatch, message: str, kept: bool
+async def test_kri1994_the_top_and_an_exact_height_stay_apart(
+    monkeypatch: pytest.MonkeyPatch, message: str, patches: list[dict], exact: set[int]
 ) -> None:
-    """KRI-1994: the chat model sends y 0.12 for both asks. The creator's own number keeps the
-    spot and is said; "the top" starts below what the apps cover."""
+    """KRI-1994: the typed op says which was asked. A named top starts below what the apps cover;
+    an exact height is kept and the reply says what covers it. Each text follows its own op."""
+    from app.pipeline.phone_text_style import measure_box
+    from app.pipeline.platform_safe_area import SAFE_TOP
+
     user_id, thread_id, session_id = _seed_runtime_project()
     job_id = uuid.uuid4()
     rows = _pinned_rows()
-    target = rows[0]["id"]
     with sync_session() as db:
         session = db.get(CreatorAgentSession, session_id, with_for_update=True)
         item = db.get(PlanItem, session.plan_item_id, with_for_update=True)
@@ -2605,17 +2624,20 @@ async def test_kri1994_a_typed_height_reaches_the_editor_as_typed(
         session.manifest_hash = "a" * 64
         db.commit()
 
-    op = {
-        "op": "patch_text",
-        "selector": {"ids": [target]},
-        "target_ids": [target],
-        "expected_count": 1,
-        "patch": {"position": "custom", "y_frac": 0.12},
-    }
+    ops = [
+        {
+            "op": "patch_text",
+            "selector": {"ids": [row["id"]]},
+            "target_ids": [row["id"]],
+            "expected_count": 1,
+            "patch": patch,
+        }
+        for row, patch in zip(rows, patches, strict=False)
+    ]
 
     async def _planned(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
         return PlannedKriaTurn(
-            plan=adapt_editor_action(reply="Updated your edit.", request_render=False, ops=[op]),
+            plan=adapt_editor_action(reply="Updated your edit.", request_render=False, ops=ops),
             manifest_hash="a" * 64,
             context_hash="b" * 64,
             brief_updates=(BriefUpdate(kind="style", scope="global", description=message),),
@@ -2662,8 +2684,16 @@ async def test_kri1994_a_typed_height_reaches_the_editor_as_typed(
                     CreationThreadEvent.event_type == "draft_applied",
                 )
             ).scalar_one()
-        assert (texts[target]["y_frac"] == 0.12) is kept
-        assert ("show the account name over" in reply) is kept
+        for index, _patch in enumerate(patches):
+            row = texts[rows[index]["id"]]
+            if index in exact:
+                assert row["y_frac"] == 0.12
+            else:
+                assert measure_box(row)[1] == pytest.approx(SAFE_TOP, abs=0.003)
+        covered = [line for line in reply.splitlines() if "show the account name over" in line]
+        assert [rows[i]["text"] in " ".join(covered) for i in range(2)] == [
+            i in exact for i in range(2)
+        ]
     finally:
         await async_engine.dispose()
 

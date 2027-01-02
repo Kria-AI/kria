@@ -207,24 +207,17 @@ def test_a_part_the_copilot_dropped_is_said_in_the_undo_receipt() -> None:
 
 
 def test_an_undo_bundle_keeps_the_pool_and_preserve_text(monkeypatch) -> None:
-    """C9: the ops after an undo compile with the same pool assets (a picture of hers),
-    preserve_text and creator's message as any other bundle, or "no, not that, use my photo" is
-    refused and "no, 12% down" goes to the named top (KRI-1994)."""
+    """C9: the ops after an undo compile with the same pool assets (a picture of hers) and
+    preserve_text as any other bundle, or "no, not that, use my photo" is refused."""
     from app.services import kria_editor_ops, kria_editor_undo
 
     seen: dict[str, Any] = {}
     monkeypatch.setattr(kria_editor_undo, "compile_undo", lambda *a, **kw: seen.update(kw))
     pool = {"asset-1": object()}
-    words = "No, not that. 12% down"
     kria_editor_ops.compile_editor_ops(
-        object(),
-        {},
-        [UNDO, YELLOW],
-        preserve_text=True,
-        pool_assets=pool,
-        creator_words=words,
+        object(), {}, [UNDO, YELLOW], preserve_text=True, pool_assets=pool
     )
-    assert seen == {"preserve_text": True, "pool_assets": pool, "creator_words": words}
+    assert seen == {"preserve_text": True, "pool_assets": pool}
 
 
 # C10: the follow-up names a title that exists only before the undo (the guess added it), so the
