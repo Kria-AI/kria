@@ -133,8 +133,8 @@ Data types that now leave the device for generation:
 
 - **Photos or Videos (user content).** Up to two still frames per generated clip,
   taken from the creator's footage. When she asks Kria to change a clip (`VISUAL_ASKS_ENABLED`),
-  up to five silent seconds of that clip. The notice of 2026-12-29 says so; the public privacy
-  policy and terms must say so too before the switch goes on.
+  the parts of it her video shows, without sound, and a preview picture. The notice of 2027-01-01
+  says so, and the public privacy policy and terms say so since 2027-01-02.
 - **Other User Content.** The text prompt, for video and for music.
 
 Answers for both types follow how the existing Gemini, OpenAI and Anthropic
@@ -148,7 +148,7 @@ Checklist for Emir, because repository declarations do not update App Store Conn
   Videos and Other User Content are still "collected, linked, app functionality,
   not tracking", and that the data-sharing wording names generation providers.
 - [ ] Confirm the public privacy policy is live with the fal, Alibaba and
-  ElevenLabs rows before the build ships. Both pages carry the 2026-12-16 date.
+  ElevenLabs rows before the build ships. Both pages carry the 2027-01-02 date.
 - [ ] Review `src/apps/ios/Kria/Resources/PrivacyInfo.xcprivacy`. Checked on
   2026-12-16 against the file at `origin/main`: it already declares
   `NSPrivacyCollectedDataTypePhotosorVideos` and
