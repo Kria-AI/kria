@@ -29,6 +29,7 @@ from app.agents.main_creator import (
     with_sfx_ask_brief,
     with_speaker_parts_brief,
 )
+from app.agents.model_registry import LUNA
 from app.agents.prompt_vocab import render_vocab_tokens
 from app.config import settings
 from app.kria.brief import (
@@ -179,10 +180,13 @@ class BriefExtractorAgent(Agent[BriefExtractionInput, BriefExtractionOutput]):
         prompt_id="brief_extractor",
         prompt_version=BRIEF_EXTRACTOR_PROMPT_VERSION,
         # This step extracts a small ledger update, not a new editorial plan.
-        # Choose the interactive model before provider contact: an unknown Pro
-        # outcome cannot safely fall through to Flash after its 60s deadline.
-        model="gemini-3.6-flash",
-        fallback_models=("gemini-3.1-pro-preview",),
+        # Luna answers when AI_OPENAI_SMALL_AGENTS_BUDGET_USD allows it; otherwise, and after an
+        # outage, a deadline or an answer it cannot make valid, Gemini Flash does. Reading a
+        # message writes nothing, so a late first answer is simply unused.
+        model=LUNA,
+        fallback_models=("gemini-3.6-flash", "gemini-3.1-pro-preview"),
+        fallback_on_invalid_answer=True,
+        primary_timeout_s=20.0,
         max_attempts=3,
         backoff_s=(2.0,),
         timeout_s=60.0,

@@ -19,6 +19,12 @@ Provider = Literal["google", "openai", "anthropic"]
 SOL = "gpt-6.1-sol"
 SONNET = "claude-sonnet-5-5"
 OPUS = "claude-opus-5-5"
+# Registered 2027-01-02. Luna runs the brief extractor; no default uses the others yet.
+SOL_62 = "gpt-6.2-sol"
+LUNA = "gpt-6-luna"
+SONNET_56 = "claude-sonnet-5-6"
+OPUS_56 = "claude-opus-5-6"
+HAIKU = "claude-haiku-5-5"
 
 # Named here so no other module spells them. Whisper and the generated-media models settle a
 # fixed or per-minute cost instead of token rates; ``audio_minute_usd`` prices Whisper. The
@@ -51,6 +57,8 @@ class TokenPrice:
     video_output: Decimal | None = None
     # (5-minute, 1-hour) TTL cache-write rates added on top of the input rate.
     cache_write_surcharge: tuple[Decimal, Decimal] | None = None
+    # The same two rates once ``long_context`` applies; None = the standard surcharge.
+    long_cache_write_surcharge: tuple[Decimal, Decimal] | None = None
     # USD per grounded search request (charged at the paid tier even when free quota exists).
     grounded_search_usd: Decimal | None = None
 
@@ -58,6 +66,15 @@ class TokenPrice:
         if self.long_context is not None and prompt_tokens > self.long_context[0]:
             return self.long_context[1]
         return self.standard
+
+    def write_surcharge(self, prompt_tokens: int) -> tuple[Decimal, Decimal] | None:
+        if (
+            self.long_cache_write_surcharge is not None
+            and self.long_context is not None
+            and prompt_tokens > self.long_context[0]
+        ):
+            return self.long_cache_write_surcharge
+        return self.cache_write_surcharge
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +108,22 @@ _GEMINI3_LADDER = ("high", "medium", "low")
 _GROUNDED = Decimal("0.035")
 
 
+_ANTHROPIC_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def _text(
+    name: str,
+    provider: Provider,
+    price: TokenPrice,
+    efforts: tuple[str, ...] = _ANTHROPIC_EFFORTS,
+) -> ModelSpec:
+    return ModelSpec(name, provider, efforts, tuple(reversed(efforts)), price, False, True)
+
+
+def _w(short: str, long: str) -> tuple[Decimal, Decimal]:
+    return Decimal(short), Decimal(long)
+
+
 def _gemini3(name: str, price: TokenPrice, efforts: tuple[str, ...] = _GEMINI3_EFFORTS):
     return ModelSpec(name, "google", efforts, _GEMINI3_LADDER, price, True, True)
 
@@ -99,14 +132,66 @@ def _gemini(name: str, price: TokenPrice, *, tools: bool = True) -> ModelSpec:
     return ModelSpec(name, "google", (), (), price, True, tools)
 
 
-# Gemini rates: the official Developer API paid tier, 2026-09-04 (3.6-3.8 Flash are
-# promotional through 2026-12-31). OpenAI and Anthropic rates: the providers' price pages,
-# 2026-11-02. gpt-4o ($2.50 / $10.00 / $1.25 cached per million tokens) is the published list
-# rate, added 2026-11-13 and still to be confirmed against the price page; reservations for
-# it carry ``openai_metering.PRICE_VERSION``, so the intent-review preregistration that pins
-# ``ai_cost_control.PRICE_VERSION`` stays valid. A change to a rate already here needs a new
-# ``ai_cost_control.price_version_for_model`` table version (Gemini has its own).
+# Gemini rates: the official Developer API paid tier, 2026-09-04. 3.6 and 3.8 Flash were re-read
+# on 2027-01-02, when their introductory rate had ended. 3.7 Flash is deprecated and off the
+# price page: Google routes it to 3.8, so it carries 3.8's rate (its own is not published).
+# OpenAI and Anthropic rates: the providers' price pages, 2026-11-02. gpt-4o ($2.50 / $10.00 /
+# $1.25 cached per million tokens) is the published list rate, added 2026-11-13 and still to be
+# confirmed against the price page; reservations for it carry ``openai_metering.PRICE_VERSION``,
+# so the intent-review preregistration that pins ``ai_cost_control.PRICE_VERSION`` stays valid.
+# A change to a rate already here needs a new ``ai_cost_control.price_version_for_model`` table
+# version (Gemini has its own).
+_FLASH_2027 = TokenPrice(_r("1.50", "7.50", "0.15"))
+# OpenAI and Anthropic price and model pages, 2027-01-02, versioned apart from the older rows
+# (``ai_cost_control.price_version_for_model``). OpenAI publishes no accepted-effort list for
+# gpt-6.2-sol beyond refusing "none"; the four registered here were each accepted by a live call.
+# Luna also takes "none", which no agent asks for. Cache surcharges are (5 min or 30 min, 1 h or
+# 12 h).
+MODELS_2027_01 = frozenset({SOL_62, LUNA, SONNET_56, OPUS_56, HAIKU})
 _SPECS = (
+    _text(
+        SOL_62,
+        "openai",
+        TokenPrice(
+            _r("2", "10", ".10"),
+            long_context=(272_000, _r("4", "15", ".20")),
+            cache_write_surcharge=_w(".5", "3"),
+            long_cache_write_surcharge=_w("1", "6"),
+            grounded_search_usd=Decimal(".01"),
+        ),
+        efforts=("low", "medium", "high", "xhigh"),
+    ),
+    _text(
+        LUNA,
+        "openai",
+        TokenPrice(
+            _r(".10", ".50", ".01"),
+            long_context=(272_000, _r(".20", ".75", ".02")),
+            cache_write_surcharge=_w(".025", ".15"),
+            long_cache_write_surcharge=_w(".05", ".30"),
+            grounded_search_usd=Decimal(".01"),
+        ),
+    ),
+    _text(
+        SONNET_56,
+        "anthropic",
+        TokenPrice(_r("2", "10", ".10"), cache_write_surcharge=_w(".5", "2")),
+    ),
+    _text(
+        OPUS_56,
+        "anthropic",
+        TokenPrice(_r("4", "20", ".20"), cache_write_surcharge=_w("1", "4")),
+    ),
+    _text(
+        HAIKU,
+        "anthropic",
+        TokenPrice(
+            _r(".10", ".50", ".01"),
+            long_context=(100_000, _r(".50", "2.50", ".05")),
+            cache_write_surcharge=_w(".025", ".10"),
+            long_cache_write_surcharge=_w(".125", ".50"),
+        ),
+    ),
     ModelSpec(
         SOL,
         "openai",
@@ -155,9 +240,9 @@ _SPECS = (
         ),
         efforts=("low", "medium", "high"),
     ),
-    _gemini3("gemini-3.8-flash", TokenPrice(_r("0.75", "3.75", "0.075"))),
-    _gemini3("gemini-3.7-flash", TokenPrice(_r("0.75", "3.75", "0.075"))),
-    _gemini3("gemini-3.6-flash", TokenPrice(_r("0.75", "3.75", "0.075"))),
+    _gemini3("gemini-3.8-flash", _FLASH_2027, efforts=("low", "medium", "high")),
+    _gemini3("gemini-3.7-flash", _FLASH_2027, efforts=("low", "medium", "high")),
+    _gemini3("gemini-3.6-flash", _FLASH_2027),
     _gemini3("gemini-3.5-flash", TokenPrice(_r("1.50", "9.00", "0.15"))),
     # Google Developer API Standard, verified 2026-11-29. Audio uses the same rates.
     _gemini3("gemini-3.5-flash-lite", TokenPrice(_r("0.30", "2.50", "0.03"))),
@@ -258,6 +343,19 @@ def audio_minute_usd(name: str) -> Decimal | None:
 def provider_of(name: str | None) -> Provider | None:
     spec = model_spec(name)
     return spec.provider if spec is not None else None
+
+
+def light_effort(name: str) -> str | None:
+    """The level an agent with a ``thinking_budget`` runs at on OpenAI or Anthropic.
+
+    Neither takes a token budget, and without a level both would think at their default. None
+    for Google, which keeps the budget, and for a model with no named levels.
+    """
+
+    spec = model_spec(name)
+    if spec is None or spec.provider == "google" or not spec.effort_ladder:
+        return None
+    return spec.effort_ladder[-1]
 
 
 def supported_effort(name: str, level: str | None) -> str | None:

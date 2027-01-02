@@ -66,8 +66,9 @@ def test_context_rejects_invalid_change_batches_before_success(updates: list[dic
 
 def test_context_validation_is_schema_retryable() -> None:
     client = MockModelClient()
+    # The OpenAI budget is 0 by default, so the first fallback answers.
     client.queue(
-        BriefExtractorAgent.spec.model,
+        BriefExtractorAgent.spec.fallback_models[0],
         {"brief_updates": [_change(expected_version=3, target="missing")]},
         {"brief_updates": [_change(expected_version=3)]},
     )
@@ -88,7 +89,7 @@ def test_context_validation_is_schema_retryable() -> None:
 def test_context_validation_exhaustion_fails_closed() -> None:
     client = MockModelClient()
     client.queue(
-        BriefExtractorAgent.spec.model,
+        BriefExtractorAgent.spec.fallback_models[0],
         {"brief_updates": [_change(expected_version=3, target="missing")]},
         {"brief_updates": [_change(expected_version=3, target="missing")]},
         {"brief_updates": [_change(expected_version=3, target="missing")]},

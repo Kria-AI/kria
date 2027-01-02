@@ -889,6 +889,11 @@ class Settings(BaseSettings):
     # Creator then answers on its Gemini fallback.
     ai_openai_planning_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_anthropic_planning_budget_usd: float = Field(default=0, ge=0, le=1000)
+    # The `small_agents` capability: the brief extractor, and agents with a thinking_budget, when
+    # their model is OpenAI or Anthropic. Always metered, inside the provider monthly budget.
+    # 0 rejects every reserve; the brief extractor then answers on its Gemini fallback.
+    ai_openai_small_agents_budget_usd: float = Field(default=0, ge=0, le=1000)
+    ai_anthropic_small_agents_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_usage_environment: Literal["production", "development", "lab", "test"] = "development"
     # Optional operator-approved envelope for a local development manual-QA
     # session. It fills attribution for background Celery work that cannot

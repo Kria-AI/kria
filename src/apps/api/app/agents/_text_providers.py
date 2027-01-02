@@ -193,9 +193,12 @@ class OpenAITextClient:
                 raise ValueError("missing usage")
             details = getattr(usage, "output_tokens_details", None)
             thoughts = int(getattr(details, "reasoning_tokens", 0) or 0)
-            cached = int(
-                getattr(getattr(usage, "input_tokens_details", None), "cached_tokens", 0) or 0
-            )
+            read = getattr(usage, "input_tokens_details", None)
+            cached = int(getattr(read, "cached_tokens", 0) or 0)
+            # Billed above the input rate; the ledger reads both providers' writes by one name.
+            writes = int(getattr(read, "cache_write_tokens", 0) or 0)
+            ttl = getattr(read, "cache_write_tokens_details", None)
+            long_writes = int(getattr(ttl, "ttl_12h_tokens", 0) or 0)
             refused = any(
                 getattr(c, "type", "") == "refusal"
                 for item in response.output
@@ -224,7 +227,11 @@ class OpenAITextClient:
                 model_used=response.model,
                 provider_request_id=response.id,
                 finish_status=status,
-                token_details={"output_tokens_inclusive": usage.output_tokens},
+                token_details={
+                    "cache_creation_input_tokens": writes,
+                    "cache_creation_1h_input_tokens": long_writes,
+                    "output_tokens_inclusive": usage.output_tokens,
+                },
             )
         except (TransientError, TerminalError):
             raise

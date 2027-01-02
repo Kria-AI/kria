@@ -43,7 +43,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.agents._fallback import fallback_kind_of
 from app.agents._tool_calls import ToolRequest
-from app.agents.model_registry import model_spec, provider_of, supported_effort
+from app.agents.model_registry import light_effort, model_spec, provider_of, supported_effort
 
 log = structlog.get_logger()
 
@@ -342,6 +342,12 @@ class AgentSpec:
     max_tool_cost_usd: float = 0.0
     # Durable Slider requests can switch providers only after a confirmed transient failure.
     fallback_on_terminal_error: bool = True
+    # When True: an answer this provider could not make valid (schema, truncation) or refused
+    # goes to a fallback model of another provider, which starts with its own retries.
+    fallback_on_invalid_answer: bool = False
+    # Provider timeout of ``model`` while another provider can still answer. Under a shared turn
+    # deadline it never takes more than half of what is left. None = ``timeout_s``.
+    primary_timeout_s: float | None = None
     # Opt-in only; never silently fall back to JSON-only when rejected.
     response_schema: dict[str, Any] | None = None
     # KRI-1037: a provider DEADLINE (not a transport error) is answered by a lighter call
@@ -709,6 +715,9 @@ class Agent(ABC, Generic[InputT, OutputT]):
                     mark_success()
                 return output
             except RefusalError as exc:
+                if self._try_other_provider(models_to_try, model_idx, ctx, stats, exc):
+                    last_exc = exc
+                    continue
                 # Refusing model probably won't yield to a different one — terminate.
                 self._log_outcome(
                     outcome="terminal_refusal",
@@ -722,6 +731,9 @@ class Agent(ABC, Generic[InputT, OutputT]):
                 )
                 raise TerminalError(self._terminal_message("refusal", exc)) from exc
             except SchemaError as exc:
+                if self._try_other_provider(models_to_try, model_idx, ctx, stats, exc):
+                    last_exc = exc
+                    continue
                 # Schema retries already exhausted — same model can't fix it; fallback won't either.
                 output_truncated = isinstance(exc, _OutputTruncatedError)
                 self._log_outcome(
@@ -872,6 +884,59 @@ class Agent(ABC, Generic[InputT, OutputT]):
             f"after {stats.attempts} attempt(s)"
         ) from last_exc
 
+    def _next_provider_model(self, model: str) -> str | None:
+        """The fallback right after ``model``, when another provider runs it."""
+        chain = (self.spec.model, *self.spec.fallback_models)
+        position = chain.index(model) + 1
+        if position >= len(chain) or provider_of(chain[position]) == provider_of(model):
+            return None
+        return chain[position]
+
+    def _try_other_provider(
+        self,
+        models: tuple[str, ...],
+        model_idx: int,
+        ctx: RunContext,
+        stats: _RunStats,
+        exc: BaseException,
+    ) -> bool:
+        """Whether an unusable answer goes to the next model (``fallback_on_invalid_answer``)."""
+        next_model = self._next_provider_model(models[model_idx])
+        if (
+            not self.spec.fallback_on_invalid_answer
+            or next_model is None
+            or not self._has_lighter_rung_budget(ctx, required=False)
+        ):
+            return False
+        log.warning(
+            "agent_invalid_answer_fallback",
+            agent=self.spec.name,
+            model=models[model_idx],
+            next_model=next_model,
+            error_class=type(exc).__name__,
+            attempt=stats.attempts,
+            schema_retries=stats.schema_retries,
+            refusal_retries=stats.refusal_retries,
+            remaining_s=self._remaining_deadline(ctx),
+            job_id=ctx.job_id,
+        )
+        # The next model has not been asked yet: it gets its own clarification retries.
+        stats.schema_retries = 0
+        stats.refusal_retries = 0
+        return True
+
+    def _primary_timeout_cap(self, model: str, ctx: RunContext) -> float | None:
+        """``primary_timeout_s``, bounded so the other provider keeps half of the turn."""
+        if (
+            self.spec.primary_timeout_s is None
+            or model != self.spec.model
+            or self._next_provider_model(model) is None
+        ):
+            return None
+        remaining = self._remaining_deadline(ctx)
+        cap = float(self.spec.primary_timeout_s)
+        return cap if remaining is None else min(cap, remaining / 2)
+
     # ── Per-model retry loop ──────────────────────────────────────
 
     @staticmethod
@@ -940,6 +1005,13 @@ class Agent(ABC, Generic[InputT, OutputT]):
         if model != self.spec.model:
             # A fallback model may name its levels differently (Sol's "xhigh" on Gemini).
             thinking_level = supported_effort(model, thinking_level)
+        # OpenAI and Anthropic take a named effort, not a token budget. Gemini keeps the budget.
+        thinking_budget = self.spec.thinking_budget
+        light_level = light_effort(model) if thinking_budget is not None else None
+        small_agent = light_level is not None
+        if small_agent:
+            thinking_budget = None
+            thinking_level = thinking_level or light_level
         # KRI-1037: a deadline steps this model's thinking down one rung, at most once.
         deadline_stepped = False
         if self.spec.degrade_on_deadline:
@@ -1005,6 +1077,7 @@ class Agent(ABC, Generic[InputT, OutputT]):
                         estimated_cost_usd=estimated_cost + self.spec.max_tool_cost_usd,
                         price_version=self.tool_price_version if model == self.spec.model else None,
                         provider=provider,
+                        small_agent=small_agent,
                         ctx=ctx,
                         cached_behavior_available=bool(
                             ctx.extra.get("cached_behavior_available", False)
@@ -1026,6 +1099,9 @@ class Agent(ABC, Generic[InputT, OutputT]):
                 ladder_cap = self._ladder_timeout_cap(ctx, stats)
                 if ladder_cap is not None:
                     provider_timeout_s = min(provider_timeout_s, ladder_cap)
+                primary_cap = self._primary_timeout_cap(model, ctx)
+                if primary_cap is not None:
+                    provider_timeout_s = min(provider_timeout_s, primary_cap)
                 if provider_timeout_s < _MIN_PROVIDER_BUDGET_S:
                     raise TerminalError(
                         f"{self.spec.name}: insufficient shared turn deadline budget "
@@ -1038,7 +1114,7 @@ class Agent(ABC, Generic[InputT, OutputT]):
                     media_mime=mime,
                     response_json=self.response_json,
                     max_output_tokens=provider_max_output_tokens,
-                    thinking_budget=self.spec.thinking_budget,
+                    thinking_budget=thinking_budget,
                     thinking_level=thinking_level,
                     timeout_s=provider_timeout_s,
                 )
