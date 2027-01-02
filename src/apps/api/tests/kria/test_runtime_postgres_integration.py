@@ -2572,14 +2572,27 @@ def _pinned_rows() -> list[dict]:
             [{"position": "top"}, {"position": "custom", "y_frac": 0.12}],
             {1},
         ),
+        (
+            "Put the title in the top left corner",
+            [{"position": "top_left"}],
+            set(),
+        ),
+        (
+            "Put the title 8% from the left and 12% down",
+            [{"position": "custom", "x_frac": 0.08, "y_frac": 0.12, "alignment": "left"}],
+            {0},
+        ),
     ],
-    ids=["exact", "smaller_and_top", "two_texts"],
+    ids=["exact", "smaller_and_top", "two_texts", "corner_by_name", "same_numbers"],
 )
 async def test_kri1994_the_top_and_an_exact_height_stay_apart(
     monkeypatch: pytest.MonkeyPatch, message: str, patches: list[dict], exact: set[int]
 ) -> None:
-    """KRI-1994: the typed op says which was asked. A named top starts below what the apps cover;
-    an exact height is kept and the reply says what covers it. Each text follows its own op."""
+    """KRI-1994: the typed op, as the parser leaves it, says which was asked. A named top starts
+    below what the apps cover; an exact spot is kept and the reply says what covers it. Each text
+    follows its own op."""
+    from app.agents.edit_copilot import _ParseState
+    from app.agents.editor_ops_v2.text import coerce_text_patch
     from app.pipeline.phone_text_style import measure_box
     from app.pipeline.platform_safe_area import SAFE_TOP
 
@@ -2630,7 +2643,7 @@ async def test_kri1994_the_top_and_an_exact_height_stay_apart(
             "selector": {"ids": [row["id"]]},
             "target_ids": [row["id"]],
             "expected_count": 1,
-            "patch": patch,
+            "patch": coerce_text_patch(patch, _ParseState(1.0)),
         }
         for row, patch in zip(rows, patches, strict=False)
     ]

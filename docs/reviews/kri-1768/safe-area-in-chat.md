@@ -28,14 +28,17 @@ hand. The chat and the named positions kept 12% as "the top".
 | An edit that moves the text sideways only | applied | applied, no word about its height |
 | Label and title style positions `top_left`, `top`, `top_right` | y 0.12 | y 0.17 |
 
-Landscape videos and captions are left out. No prompt changed.
+Landscape videos and captions are left out.
 
-The typed op says which was asked, per text. The recordings of the live model show three shapes:
-"put the title at the top" sends the word (`position: top`), a corner sends x and y together
-(0.08, 0.12), and "down to 85 percent of the frame height" sends the height alone. So the word and a
-whole taught corner are named spots and clear the apps; a height alone is exact, is kept, and the
-reply says what covers it. The parser keeps the word (`named_spot`) when it turns "top" with a side
-into numbers. The creator's message is not read for this.
+The typed op says which was asked, per text. A named place ("at the top", "top left corner") is a
+position name; a spot given in numbers is `custom` with x and y. The parser marks the name
+(`named_spot`) before it turns it into numbers, and only that mark clears the apps. Numbers are
+always exact, also 8% and 12%, which the top left corner uses: the text stays and the reply says
+what covers it. A name with a height of its own is exact too. The creator's message is not read.
+
+Until prompt v165 the model was told to spell corners as numbers, which made the two asks identical.
+v166 has it send the name. The 21 pinned recordings were stamped, not recorded again: 17 are written
+by hand and the 4 real answers are about clip counts and length. None places a text.
 
 "The top" is saved as an exact height, so three readers learned it: the receipt that says whether
 a text is where it was asked, the repair that takes back a move outside the flagged sections, and
@@ -54,10 +57,8 @@ The production title row, through `keep_text_clear_of_apps`. Boxes are the measu
 
 ## Still open
 
-- A corner spelled with a side of its own (left, x 0.3, y 0.12; seen once in production for "near
-  top left") reads as an exact spot: the text stays at 12% and the reply says what covers it.
-- "12% down and 8% from the left" is the taught top left corner number for number, so it reads as
-  that corner.
+- Prompt v166 was not run against the live model. Until the model follows it, a corner it still
+  sends as numbers stays at 12% and the reply says what covers it.
 - Instagram's profile "Posts" view and a Reel shared to a story were not measured. They crop the
   video or add their own rows, so 15% is not proven for them.
 - Corner texts (`PIN_TOP_Y`), list labels and score/topic labels still start at 12%.

@@ -8,7 +8,7 @@ What can go wrong, written before the fix. Each is a test below:
 
  1. The incident: an exact spot under the account name is applied with no word about it.
  2. The creator's exact spot is silently changed.
- 3. "At the top" (the named spot, or a whole corner as the chat model is taught it) lands under the
+ 3. "At the top" (the named spot, alone or as part of a corner) lands under the
     account name, whatever the number of lines.
  4. A clear spot gets a warning, or a turn that does not touch the text warns about it or moves it.
  5. The chat and the iPhone editor's guide use different numbers.
@@ -29,6 +29,8 @@ What can go wrong, written before the fix. Each is a test below:
 19. A size change of 12% in the same turn makes "at the top" an exact height.
 20. Of two texts in one turn, one named and one exact, both get the same treatment.
 21. "The top, on the right" loses the word when the parser turns it into numbers.
+22. "8% from the left and 12% down" has the numbers of the top left corner and is moved like it.
+23. "Top centre" keeps a side text's own x, so it runs off the left edge.
 """
 
 from __future__ import annotations
@@ -230,7 +232,6 @@ def test_each_text_of_a_turn_follows_its_own_ask(named: int) -> None:
     [
         {"position": "top", "x_frac": 0.3},  # the word with a side of its own
         {"position": "top_left"},
-        {"position": "custom", "x_frac": 0.08, "y_frac": 0.12, "alignment": "left"},
     ],
 )
 def test_the_top_with_a_side_still_clears_the_apps(patch: dict) -> None:
@@ -239,6 +240,34 @@ def test_the_top_with_a_side_still_clears_the_apps(patch: dict) -> None:
     assert title["x_frac"] == patch.get("x_frac", 0.08)
     assert "named_spot" not in title
     assert notices == []
+
+
+@pytest.mark.usefixtures("texts_open")
+@pytest.mark.parametrize(
+    ("corner", "x", "y", "side"),
+    [
+        ("top_left", 0.08, 0.12, "left"),
+        ("top_right", 0.92, 0.12, "right"),
+        ("top_center", 0.5, 0.12, "center"),
+    ],
+)
+def test_a_corner_by_name_moves_and_the_same_numbers_stay(
+    corner: str, x: float, y: float, side: str
+) -> None:
+    (named, _), notices = _say([_style(0, position=corner)])
+    assert (named["x_frac"], named["alignment"]) == (x, side)
+    assert _box(named)[1] == pytest.approx(area.SAFE_TOP, abs=0.003)
+    assert _box(named)[0] >= 0
+    assert notices == []
+    (exact, _), notices = _say([_style(0, position="custom", x_frac=x, y_frac=y, alignment=side)])
+    assert (exact["x_frac"], exact["y_frac"], exact["alignment"]) == (x, y, side)
+    assert len(notices) == 1 and "account name" in notices[0]
+
+
+@pytest.mark.usefixtures("texts_open")
+def test_a_corner_with_a_height_of_its_own_keeps_that_height() -> None:
+    (title, _), _ = _say([_style(0, position="top_left", y_frac=0.12)])
+    assert title["y_frac"] == 0.12
 
 
 def test_a_subtitle_added_below_clears_the_moved_title() -> None:

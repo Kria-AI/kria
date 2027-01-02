@@ -251,7 +251,10 @@ log = structlog.get_logger()
 # `visual_graphic` family, so every other prompt is byte-identical.
 # v165: on a phone edit whose snapshot opens `golden_hour_only`, patch_slots `look_preset` takes
 # golden_hour (prompts/edit_copilot_ops/clip_look_phone.txt); every other prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v165"
+# v166 (KRI-1994): a named place is its position name alone ("top_left"), a spot given in numbers is
+# custom with x_frac/y_frac, so the server can keep "top left" clear of the apps and leave "8% from
+# the left and 12% down" where it is.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-02-v166"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -3338,12 +3341,13 @@ class _ParseState:
 
 
 _VALUE_RULES = (
-    "Value rules: position must be one of top, middle, bottom, custom -- "
-    "for a corner or an exact spot use position custom with x_frac/y_frac 0-1: "
+    "Value rules: a named place is position alone: top, middle, bottom, top_left, "
+    "top_center, top_right, middle_left, middle_right, bottom_left, bottom_center, "
+    "bottom_right -- "
+    "for an exact spot given in numbers use position custom with x_frac/y_frac 0-1: "
     "x_frac is the anchor the alignment pins (left alignment = the text's LEFT "
     "edge, right = its RIGHT edge, center = its centre), y_frac the vertical "
-    "centre (top left = alignment left, x 0.08, y 0.12; bottom right = alignment "
-    "right, x 0.92, y 0.85); alignment left|center|right; text_case "
+    "centre; alignment left|center|right; text_case "
     "none|upper|lower|title; colors are #RRGGBB; size_px 8-300; stroke_width "
     "0-20; shadow_enabled true|false; rotation_deg clockwise degrees -360..360; "
     "font_family and effect must be names "
@@ -7939,12 +7943,12 @@ _PLACEMENT_SYNONYMS: dict[str, tuple[str, float | None, float | None, str | None
     "center": ("middle", None, None, None),
     "bottom": ("bottom", None, None, None),
     "top_left": ("custom", 0.08, 0.12, "left"),
-    "top_center": ("top", None, None, "center"),
+    "top_center": ("top", 0.5, None, "center"),
     "top_right": ("custom", 0.92, 0.12, "right"),
     "middle_left": ("custom", 0.08, 0.5, "left"),
     "middle_right": ("custom", 0.92, 0.5, "right"),
     "bottom_left": ("custom", 0.08, 0.85, "left"),
-    "bottom_center": ("bottom", None, None, "center"),
+    "bottom_center": ("bottom", 0.5, None, "center"),
     "bottom_right": ("custom", 0.92, 0.85, "right"),
 }
 
@@ -7975,12 +7979,17 @@ def _resolve_placement(patch: dict) -> dict:
     resolved = dict(patch)
     position = resolved.get("position")
     if isinstance(position, str) and position not in _VALID_POSITION:
-        mapped = _PLACEMENT_SYNONYMS.get(_normalize_placement_key(position))
+        key = _normalize_placement_key(position)
+        mapped = _PLACEMENT_SYNONYMS.get(key)
         if mapped is not None:
             preset, x_frac, y_frac, alignment = mapped
             resolved["position"] = preset
-            if preset == "custom":
+            if x_frac is not None:
                 resolved.setdefault("x_frac", x_frac)
+            if preset == "custom":
+                edge = key.split("_")[0]
+                if edge != "middle" and resolved.get("y_frac") is None:
+                    resolved[NAMED_SPOT] = edge
                 resolved.setdefault("y_frac", y_frac)
             if alignment is not None:
                 resolved.setdefault("alignment", alignment)

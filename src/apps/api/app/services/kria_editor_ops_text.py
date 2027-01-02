@@ -1141,33 +1141,21 @@ def apply_patch(row: dict[str, Any], patch: dict[str, Any]) -> None:
         row.pop("y_frac", None)
 
 
-# The corners and edges as the chat model is taught to spell them: x and y together
-# (`edit_copilot._PLACEMENT_SYNONYMS`, and "centred near the top" in its prompt).
-_TAUGHT_X = {"left": 0.08, "center": 0.5, "right": 0.92}
-
-
-def _named_spot(row: dict[str, Any], patch: Mapping[str, Any]) -> str | None:
-    """The top or the bottom when the op names it: by its word, or as a whole taught corner. A
-    height alone ("12% down") is a coordinate, also when it is the number a corner uses."""
+def _named_spot(patch: Mapping[str, Any]) -> str | None:
+    """The top or the bottom when the op names it, alone or as part of a corner. Numbers are an
+    exact spot, also when a corner uses the same ones: only the parser sees the word."""
     from app.agents.edit_copilot import NAMED_SPOT  # noqa: PLC0415
 
     for spot in (patch.get("position"), patch.get(NAMED_SPOT)):
         if spot in ("top", "bottom"):
             return spot
-    x, y = _number(patch.get("x_frac")), _number(patch.get("y_frac"))
-    taught_x = _TAUGHT_X.get(str(patch.get("alignment") or row.get("alignment")))
-    if x is None or y is None or taught_x is None or not math.isclose(x, taught_x, abs_tol=1e-6):
-        return None
-    return next(
-        (name for name in ("top", "bottom") if math.isclose(y, _NAMED_Y[name], abs_tol=1e-6)),
-        None,
-    )
+    return None
 
 
 def note_asked_place(state: _DraftState, row: dict[str, Any], patch: Mapping[str, Any]) -> None:
     """Remember that this turn names a place for ``row`` (KRI-1994). Call before the patch lands:
     a named spot drops the row's own x, which the placement gives back."""
-    spot = _named_spot(row, patch)
+    spot = _named_spot(patch)
     if spot is None:
         if not {"position", "x_frac", "y_frac"} & set(patch):
             return
