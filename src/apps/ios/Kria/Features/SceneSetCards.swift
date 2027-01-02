@@ -868,7 +868,7 @@ struct SceneCardChanges: View {
 /// It grows from `lines.lowerBound` to `lines.upperBound` lines and then scrolls, in `type` with Dynamic Type, and
 /// `placeholder` is its prompt and, unless `label` names one, its VoiceOver label. `focused` follows the keyboard, for a field
 /// that draws its own focus.
-private struct SceneTextField: View {
+struct SceneTextField: View {
     let placeholder: String
     var label: String? = nil
     @Binding var text: String
@@ -957,6 +957,8 @@ private struct SceneTextView: UIViewRepresentable {
         let line = (view.font ?? font).lineHeight
         let content = ceil(view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
         let highest = ceil(line * CGFloat(lines.upperBound))
+        // Until here a field whose text no longer fits could not scroll, so the end of a long paste stayed below it (KRI-1729).
+        if content > highest, !view.isScrollEnabled { context.coordinator.showCaret(in: view) }
         view.isScrollEnabled = content > highest
         return CGSize(width: width, height: min(max(content, ceil(line * CGFloat(lines.lowerBound))), highest))
     }
@@ -967,6 +969,8 @@ private struct SceneTextView: UIViewRepresentable {
         var parent: SceneTextView
         /// The length of the text while no composition was open: the most a finished composition may leave.
         var committed = 0
+        /// Set between a paste that was cut to fit and UIKit putting the caret back: where it goes, and where it belongs.
+        private var cutPaste: (restored: Int, wanted: Int)?
 
         init(_ parent: SceneTextView) { self.parent = parent }
 
@@ -980,8 +984,30 @@ private struct SceneTextView: UIViewRepresentable {
                let target = textView.textRange(from: start, to: end) {
                 textView.replace(target, withText: fitting)
                 if textView.text != parent.text { textViewDidChange(textView) }
+                let length = ((textView.text ?? "") as NSString).length
+                cutPaste = (restored: min(NSMaxRange(range), length), wanted: min(range.location + (fitting as NSString).length, length))
+                // Only a paste puts the caret back; anything else that was cut must not wait for her next move.
+                DispatchQueue.main.async { [weak self] in self?.cutPaste = nil }
             }
             return false
+        }
+
+        /// A paste whose change is refused puts the caret back where the old text ended, as its last step and before any
+        /// other event, so the caret goes after what went in right there (KRI-1729). Every later move is hers and stays.
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard let paste = cutPaste else { return }
+            cutPaste = nil
+            guard textView.selectedRange == NSRange(location: paste.restored, length: 0), textView.markedTextRange == nil else { return }
+            textView.selectedRange = NSRange(location: paste.wanted, length: 0)
+            showCaret(in: textView)
+        }
+
+        /// Scrolls to the caret that stands once the current layout is done. It never moves the caret.
+        func showCaret(in textView: UITextView) {
+            DispatchQueue.main.async { [weak textView] in
+                guard let textView, textView.isFirstResponder else { return }
+                textView.scrollRangeToVisible(textView.selectedRange)
+            }
         }
 
         func textViewDidChange(_ textView: UITextView) {

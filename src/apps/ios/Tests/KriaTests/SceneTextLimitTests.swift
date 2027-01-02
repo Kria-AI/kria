@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Kria
 
@@ -75,5 +76,132 @@ final class SceneTextLimitTests: XCTestCase {
 
     func testTheLimitDefaultsToTheServersPromptLimit() {
         XCTAssertEqual(ScenePickDraft.fitting(full(30), replacing: end(full(480)), in: full(480)), full(20))
+    }
+}
+
+/// KRI-1729: where the caret stands after a paste that is cut to fit. The field refuses UIKit's paste and puts in the part
+/// that fits; UIKit then puts the caret back where the old text ended. Failure modes pinned here:
+///
+/// - the caret staying in front of what went in, or going past the words after it;
+/// - a caret, a selection, a composition or a change of field right after the paste being undone by a late repair;
+/// - the caret in the right place but below the visible lines, so the end of what went in is not shown;
+/// - text that was cut but not pasted (dictation, a suggested word) leaving a repair behind that moves her next tap.
+///
+/// The real field is hosted in a window and pasted into through UIKit. `then` runs right after UIKit's last step of the
+/// paste, ahead of anything the field might have put off, so a repair that waits for its turn fails these.
+@MainActor
+final class SceneTextCutPasteTests: XCTestCase {
+    private final class Draft: ObservableObject {
+        @Published var text: String
+        var changed: (() -> Void)?
+        init(_ text: String) { self.text = text }
+    }
+
+    private struct Host: View {
+        @ObservedObject var draft: Draft
+        let limit: Int
+        var body: some View {
+            SceneTextField(placeholder: "", text: Binding(get: { draft.text }, set: { draft.text = $0; draft.changed?() }),
+                           limit: limit, lines: 3...8, identifier: "cut-paste-field")
+        }
+    }
+
+    private var window: UIWindow?
+
+    override func tearDown() async throws {
+        window?.endEditing(true)
+        window?.isHidden = true
+        window = nil
+    }
+
+    private func field(_ draft: Draft, limit: Int) async throws -> UITextView {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: Host(draft: draft, limit: limit))
+        window.makeKeyAndVisible()
+        self.window = window
+        func find(_ view: UIView) -> UITextView? { view as? UITextView ?? view.subviews.lazy.compactMap(find).first }
+        for _ in 0..<100 {
+            window.layoutIfNeeded()
+            if let view = find(window), view.becomeFirstResponder() { return view }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return try XCTUnwrap(nil as UITextView?, "the field never took the keyboard")
+    }
+
+    private func paste(over selection: NSRange, of start: String, limit: Int = 60, then act: ((UITextView) -> Void)? = nil) async throws -> UITextView {
+        let draft = Draft(start), view = try await field(draft, limit: limit)
+        view.selectedRange = selection
+        let pasted = expectation(description: "the paste went in")
+        draft.changed = {
+            draft.changed = nil
+            DispatchQueue.main.async { act?(view); pasted.fulfill() }
+        }
+        UIPasteboard.general.string = String(repeating: "Goal. ", count: 100)
+        view.paste(nil)
+        await fulfillment(of: [pasted], timeout: 5)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(ScenePickDraft.length(view.text.replacingOccurrences(of: "か", with: "")), limit, "the paste was cut to fit")
+        XCTAssertEqual(draft.text, view.text)
+        return view
+    }
+
+    private func caret(_ location: Int) -> NSRange { NSRange(location: location, length: 0) }
+
+    func testTheCaretStandsBetweenTheCutPasteAndTheWordsAfterIt() async throws {
+        for (start, selection, limit, after) in [
+            ("", caret(0), 60, ""), ("abc", caret(3), 60, ""), ("end", caret(0), 60, "end"), ("first last", caret(5), 60, " last"),
+            ("first last", NSRange(location: 0, length: 5), 60, " last"), ("The switch", NSRange(location: 0, length: 10), 24, ""),
+        ] {
+            let view = try await paste(over: selection, of: start, limit: limit)
+            XCTAssertTrue(view.text.hasSuffix(after), "\(start) \(selection)")
+            XCTAssertEqual(view.selectedRange, caret((view.text as NSString).length - (after as NSString).length), "\(start) \(selection)")
+            view.deleteBackward()
+            view.insertText("Z")
+            XCTAssertTrue(view.text.hasSuffix("Z" + after), "\(start) \(selection): the next letter goes after the paste")
+        }
+    }
+
+    func testTheEndOfALongCutPasteIsShown() async throws {
+        let view = try await paste(over: caret(0), of: "", limit: 500)
+        let end = view.caretRect(for: view.endOfDocument)
+        XCTAssertGreaterThan(end.maxY, view.bounds.height, "the text is longer than the field shows at once")
+        func shown() -> Bool { view.bounds.insetBy(dx: -4, dy: -4).contains(end) }
+        // UIKit animates the scroll.
+        for _ in 0..<40 where !shown() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(shown(), "the caret \(end) is inside what the field shows, \(view.bounds)")
+    }
+
+    func testWhatSheDoesRightAfterACutPasteStays() async throws {
+        let middle = caret(5)
+        for (name, wanted) in [("moves the caret", caret(7)), ("moves it to where UIKit had put it", middle), ("selects a word", NSRange(location: 6, length: 4))] {
+            let view = try await paste(over: middle, of: "first last") { $0.selectedRange = wanted }
+            XCTAssertEqual(view.selectedRange, wanted, name)
+        }
+    }
+
+    func testACompositionRightAfterACutPasteGoesOn() async throws {
+        let view = try await paste(over: caret(5), of: "first last") {
+            $0.selectedRange = NSRange(location: 7, length: 0)
+            $0.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        }
+        XCTAssertEqual(view.selectedRange, caret(8))
+        let marked = try XCTUnwrap(view.markedTextRange, "the composition is still open")
+        XCTAssertEqual(view.text(in: marked), "か")
+    }
+
+    func testLeavingTheFieldRightAfterACutPasteStays() async throws {
+        let view = try await paste(over: caret(5), of: "first last") { $0.resignFirstResponder() }
+        XCTAssertFalse(view.isFirstResponder, "the keyboard does not come back")
+    }
+
+    func testCutTextThatWasNotPastedLeavesHerNextMoveAlone() async throws {
+        let view = try await field(Draft("first last"), limit: 60)
+        view.selectedRange = caret(5)
+        XCTAssertEqual(view.delegate?.textView?(view, shouldChangeTextIn: caret(5), replacementText: String(repeating: "word ", count: 40)), false)
+        XCTAssertEqual(view.selectedRange, caret(55), "the caret stands after what went in")
+        try await Task.sleep(for: .milliseconds(50))
+        view.selectedRange = caret(5)
+        XCTAssertEqual(view.selectedRange, caret(5))
     }
 }

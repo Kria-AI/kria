@@ -493,6 +493,57 @@ final class SceneChatUITests: XCTestCase {
         shot(app, "kri1890-caret")
     }
 
+    /// Whether an emoji hand is drawn in the field: its text, its caret and its background have no brown.
+    private func showsSkinTone(_ field: XCUIElement) -> Bool {
+        guard let image = field.screenshot().image.cgImage else { return false }
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            CGContext(data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?
+                .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        var brown = 0
+        for red in stride(from: 0, to: pixels.count, by: 4) where pixels[red] > 90 && Int(pixels[red]) > Int(pixels[red + 2]) + 40 { brown += 1 }
+        return brown >= 200
+    }
+
+    /// KRI-1729: a paste that is cut to fit leaves the caret after what went in, like one that fits, so Delete and the next
+    /// letter work on the end of the paste and not in front of it.
+    func testAPasteCutAtTheLimitLeavesTheCaretAfterWhatWentIn() {
+        let app = launch()
+        openIdeas(app)
+        app.buttons["scene-describe-own"].tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        let fits = String(repeating: "Kick. ", count: 83) + "👍🏽"
+        UIPasteboard.general.string = fits + "👍🏽 and more"
+        paste(into: field(app), in: app)
+        XCTAssertEqual(field(app).value as? String, fits)
+        shot(app, "kri1729-caret-after-cut-paste")
+        XCTAssertTrue(showsSkinTone(field(app)), "the field shows the end of what went in, the thumbs up")
+        field(app).typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(field(app).value as? String, String(fits.dropLast()), "Delete takes the last pasted character")
+        field(app).typeText("Z")
+        XCTAssertEqual(field(app).value as? String, String(fits.dropLast()) + "Z", "the next letter goes after the paste")
+
+        // Over a selected word with another one after it: the caret stays between the paste and that word.
+        app.buttons["scene-editor-cancel"].tap()
+        XCTAssertTrue(app.buttons["scene-describe-own"].waitForExistence(timeout: 5))
+        app.buttons["scene-describe-own"].tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        field(app).typeText("first last")
+        UIPasteboard.general.string = String(repeating: "Goal. ", count: 100)
+        // The field is several lines high and these words are on its first one; a tap below them picks the last word.
+        field(app).coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 12, dy: 10)).doubleTap()
+        let menuPaste = app.menuItems["Paste"].firstMatch
+        XCTAssertTrue(menuPaste.waitForExistence(timeout: 5), "the edit menu offers Paste")
+        menuPaste.tap()
+        let cut = (field(app).value as? String) ?? ""
+        XCTAssertEqual(cut.count, 500)
+        XCTAssertTrue(cut.hasPrefix("Goal. ") && cut.hasSuffix(" last"), "the paste took the place of the selected word: \(cut.prefix(12))…\(cut.suffix(12))")
+        field(app).typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(field(app).value as? String, String(cut.dropLast(6)) + " last", "Delete takes the last pasted character and keeps the ending")
+    }
+
     func testTurkishLongTitlesARightToLeftQuoteAndTheLargestTextKeepTheActionsOnTheCard() {
         let app = launch(["KRIA_CHAT_SCENE_IDEAS": "long", "KRIA_CHAT_SCENE_PICTURES": "2"], language: "tr", largestText: true)
         openIdeas(app, language: "tr")
@@ -756,6 +807,26 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertEqual(wordField(app, 0).value as? String, "Dörtlü")
         XCTAssertEqual(wordField(app, 1).value as? String, "Front three")
         XCTAssertFalse(wordField(app, 2).exists)
+    }
+
+    /// KRI-1729: the Edit words fields cut a paste like the prompt does, each at its own limit (24 for this word).
+    func testAPasteCutAtAWordsLimitLeavesTheCaretAfterWhatWentIn() {
+        let app = launch()
+        makeOneScene(app)
+        change(app, "Edit words")
+        XCTAssertTrue(wordField(app, 0).waitForExistence(timeout: 10), "the sheet lists the scene's words")
+        replace(wordField(app, 0), with: "")
+        XCTAssertEqual(wordField(app, 0).value as? String, "")
+        let pasted = "abcdefghijklmnopqrstuvwxyz0123456789"
+        UIPasteboard.general.string = pasted
+        paste(into: wordField(app, 0), in: app)
+        XCTAssertEqual(wordField(app, 0).value as? String, String(pasted.prefix(24)))
+        shot(app, "kri1729-caret-after-cut-paste-word")
+        wordField(app, 0).typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(wordField(app, 0).value as? String, String(pasted.prefix(23)), "Delete takes the last pasted character")
+        wordField(app, 0).typeText("Z")
+        XCTAssertEqual(wordField(app, 0).value as? String, pasted.prefix(23) + "Z", "the next letter goes after the paste")
+        XCTAssertEqual(wordField(app, 1).value as? String, "Back four", "the other words are untouched")
     }
 
     func testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks() {
