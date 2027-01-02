@@ -4555,6 +4555,7 @@
         "src/apps/api/app/pipeline/scene_design_rules.py",
         "src/apps/api/app/agents/skills/scene-design/",
         "src/apps/api/prompts/scene_designer.txt",
+        "src/apps/api/prompts/scene_graphic.txt",
         "src/apps/api/prompts/scene_teardowns.json",
         "src/apps/api/prompts/scene_references/",
         "src/apps/api/app/pipeline/scene_doc.py",
