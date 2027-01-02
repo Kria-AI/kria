@@ -100,13 +100,14 @@ jobs:
       max-parallel: 3
       matrix: ${{ fromJSON(needs.changes.outputs.ios_native == 'false' && '{"include":[{"lane":"contracts","runner":"ubuntu-latest"}]}' || needs.changes.outputs.ios_ui_shards == '7' && '{"include":[{"lane":"native","runner":"macos-15","shard":"1/7"},{"lane":"native","runner":"macos-15","shard":"2/7"},{"lane":"native","runner":"macos-15","shard":"3/7"},{"lane":"native","runner":"macos-15","shard":"4/7"},{"lane":"native","runner":"macos-15","shard":"5/7"},{"lane":"native","runner":"macos-15","shard":"6/7"},{"lane":"native","runner":"macos-15","shard":"7/7"},{"lane":"contracts","runner":"ubuntu-latest"}]}' || needs.changes.outputs.ios_ui_shards == '6' && '{"include":[{"lane":"native","runner":"macos-15","shard":"1/6"},{"lane":"native","runner":"macos-15","shard":"2/6"},{"lane":"native","runner":"macos-15","shard":"3/6"},{"lane":"native","runner":"macos-15","shard":"4/6"},{"lane":"native","runner":"macos-15","shard":"5/6"},{"lane":"native","runner":"macos-15","shard":"6/6"},{"lane":"contracts","runner":"ubuntu-latest"}]}' || needs.changes.outputs.ios_ui_shards == '5' && '{"include":[{"lane":"native","runner":"macos-15","shard":"1/5"},{"lane":"native","runner":"macos-15","shard":"2/5"},{"lane":"native","runner":"macos-15","shard":"3/5"},{"lane":"native","runner":"macos-15","shard":"4/5"},{"lane":"native","runner":"macos-15","shard":"5/5"},{"lane":"contracts","runner":"ubuntu-latest"}]}' || needs.changes.outputs.ios_ui_shards == '4' && '{"include":[{"lane":"native","runner":"macos-15","shard":"1/4"},{"lane":"native","runner":"macos-15","shard":"2/4"},{"lane":"native","runner":"macos-15","shard":"3/4"},{"lane":"native","runner":"macos-15","shard":"4/4"},{"lane":"contracts","runner":"ubuntu-latest"}]}' || needs.changes.outputs.ios_ui_shards == '3' && '{"include":[{"lane":"native","runner":"macos-15","shard":"1/3"},{"lane":"native","runner":"macos-15","shard":"2/3"},{"lane":"native","runner":"macos-15","shard":"3/3"},{"lane":"contracts","runner":"ubuntu-latest"}]}' || needs.changes.outputs.ios_ui_shards == '2' && '{"include":[{"lane":"native","runner":"macos-15","shard":"1/2"},{"lane":"native","runner":"macos-15","shard":"2/2"},{"lane":"contracts","runner":"ubuntu-latest"}]}' || '{"include":[{"lane":"native","runner":"macos-15"},{"lane":"contracts","runner":"ubuntu-latest"}]}') }}
     runs-on: ${{ matrix.runner }}
-    # Green native runs on main took 31-54 minutes (median 42) in September
-    # 2026 as one serial job. See KRI-168 in docs/runbooks/ios-development.md.
+    # Main hit 75 minutes during unit tests (53244367064) and smoke tests
+    # (53248684442) before TestFlight dispatch. Give native pushes to main
+    # the same budget as sharded regressions (KRI-1952).
     # Sharded regression legs get 120. First dispatch with five shards (run
     # 43379789858): UI steps took 46-63+ min, about 20% over the recorded
     # medians, and a cold build (new cache key) added 17-40 min before them;
     # 90 cancelled shards 1 and 5. A warm leg needs about 9 min of setup.
-    timeout-minutes: ${{ matrix.shard && 120 || 75 }}
+    timeout-minutes: ${{ (matrix.shard || (github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.lane == 'native')) && 120 || 75 }}
     permissions:
       contents: read
       actions: write
