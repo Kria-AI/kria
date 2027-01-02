@@ -388,9 +388,7 @@ enum CaptionGuides {
                 video[video.count - 1].splitScreen = SplitScreenMembership(sectionID: sectionID, panelIndex: panel)
             }
             // KRI-306: letterbox a sideways clip when the creator chose black
-            // bars. Cropped and graded clips keep the engine's cover-fill: the
-            // engine rejects a look combined with a non-identity transform, and
-            // the backend refuses that combination for the same reason.
+            // bars. Cropped clips keep the engine's cover-fill.
             // Guided stories apply their authored fit before adding a final-frame hold
             // (`phone_guided_plan`); other formats retain `_fit_eligible` behavior.
             var footageCanvas = canvas
@@ -402,7 +400,7 @@ enum CaptionGuides {
                 footageCanvas = .init(width: canvas.width, height: max(16, Int((Double(canvas.height) * height).rounded())))
             }
             if video[video.count - 1].stillLayout == nil, document.previewLetterboxesSidewaysClips, footageCanvas.height > footageCanvas.width, (guidedStory || holdDuration <= 0),
-               authoredSlot?.lookPreset != "golden_hour", video[video.count - 1].sourceCrop == nil {
+               video[video.count - 1].sourceCrop == nil {
                 video[video.count - 1].transform = Self.fitTransform(display: source.asset.naturalSize, canvas: footageCanvas, landscapeFit: "fit")
             }
             if let raw = authoredSlot?.raw["media_transform"]?.objectValue {

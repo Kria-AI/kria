@@ -335,7 +335,10 @@ def test_switches_off_reproduce_the_run(monkeypatch):
 
     assert run.cues == RUN["prod_caption_cues"]
     title = run.title
-    assert title["color"] == PROD_TITLE["color"]
+    # KRI-1982: the run's grey is no longer an automatic fill. The narrated switches do not
+    # gate the shared soft shadow, which takes its place.
+    assert PROD_TITLE["color"] == "#767676"
+    assert (title["color"], title["shadow_enabled"]) == ("#FFFFFF", True)
     assert (title["start_s"], title["end_s"]) == (
         PROD_TITLE["start_s"],
         pytest.approx(PROD_TITLE["end_s"]),

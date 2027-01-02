@@ -49,7 +49,7 @@ there, only because its probe now carries the renamed group. On this branch: 77 
 | custom effect (`apply_custom_effect`) | Unsupported, now in `clip_look` | `customEffects` is vocabulary only (docs/reviews/kri-29/capability-matrix.md, local-later); `phone_authored_timeline` refuses `custom_effects`. |
 | `camera_effects` | Unsupported | `validate_phone_pilot_recipe` raises "Camera effects await native parity and device qualification"; `_PHONE_UNSUPPORTED_TOP_LEVEL` closes `camera_effects` on a device variant. Cloud edits keep the ops. |
 | music swap (`swap_music`) | Unsupported, now `music_swap` | The authored phone compile only re-plays the pinned library asset; a guided phone plan refuses a `music` lane (`musicBed`); the Talking and Voiceover Save sections have no `music`. |
-| look preset (`set_look_preset`) | Unsupported, now `clip_look` | `_PHONE_UNSUPPORTED_CLIP_OPERATIONS` closes `clips.looks` on device (golden_hour compiles only on exact-canvas, unrotated sources); `NativeEditorSession.canSetClipLook` refuses when `rendersOnDevice`. |
+| look preset (`set_look_preset`) | Unsupported then; Golden Hour opened through `patch_slots` by KRI-1996 | `_PHONE_UNSUPPORTED_CLIP_OPERATIONS` closes `clips.looks` on device (golden_hour compiles only on exact-canvas, unrotated sources); `NativeEditorSession.canSetClipLook` refuses when `rendersOnDevice`. |
 | `captions` claimed `patch_text_appearance` | Claim removed | The chat snapshot's appearance inventory models text bars only (`_text_appearance_inventory`), never caption targets. Caption looks go through `set_caption_meta`. |
 | `clip_add_remove` claimed `remove_visual_media` | **Works now** | See below. |
 

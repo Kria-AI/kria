@@ -927,6 +927,7 @@ def _compile_editor_commit(
             visuals=visuals,
             narration=narration,
             allow_editor_media=allow_editor_media,
+            looks_on_any_source=True,
             song=song,
             sound_effects=_guided_sound_effects(plan, previous.recipe, visuals),
             timed_cards=timed_cards,

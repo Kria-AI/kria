@@ -557,3 +557,64 @@ def test_the_last_font_event_is_the_whole_generation_and_fallbacks_say_why(monke
     assert "TimeoutError" in last["research"]["reason"]
     assert last["caption"]["font"] is None
     assert "TimeoutError" in last["caption"]["reason"] and "order" in last["caption"]["reason"]
+
+
+# --- KRI-1982: one family for a video's standalone texts -------------------------------------
+
+
+def _title_and_label() -> list[dict]:
+    base = _rows()[0]
+    plain = {k: v for k, v in base.items() if k not in ("source_params", "font_family")}
+    return [
+        {**plain, "id": "guided-title", "text": "Our week in Argentina", "source_params": {}},
+        {**plain, "id": "guided-label-1", "text": "Buenos Aires", "source_params": {}},
+    ]
+
+
+@pytest.fixture
+def no_saved_fonts(monkeypatch):
+    """Kyoto's creator saved favourite fonts, which keep a role on its own pick."""
+    original = _snapshot
+
+    def snapshot(**kwargs):
+        value = original(**kwargs)
+        value[styling.PHONE_TEXT_STYLE_FIELD].update(preferences={}, requested={})
+        return value
+
+    monkeypatch.setattr(f"{__name__}._snapshot", snapshot)
+
+
+def test_the_shared_family_is_what_the_trace_says(monkeypatch, no_saved_fonts):
+    answer = {"fonts": {"title": "Nunito ExtraBold", "label": "Montserrat"}}
+    styled, _prompts, events = _generate(
+        monkeypatch, _title_and_label(), stamped=True, answer=answer
+    )
+    assert {row["font_family"] for row in styled} == {"Nunito ExtraBold"}
+    decided = [data for name, data in events if name == "font_decision"][-1]["roles"]
+    assert decided["title"]["source"] == "agent"
+    assert (decided["label"]["font"], decided["label"]["source"]) == ("Nunito ExtraBold", "shared")
+
+
+def test_texts_styled_later_in_a_generation_follow_the_first_family(monkeypatch, no_saved_fonts):
+    from app.agents import _model_client
+
+    title, label = _title_and_label()
+    answers = iter(
+        ['{"fonts": {"title": "Nunito ExtraBold"}}', '{"fonts": {"label": "Montserrat"}}']
+    )
+
+    class _InTurn:
+        def invoke(self, **_kwargs):
+            return ModelInvocation(raw_text=next(answers))
+
+    monkeypatch.setattr(_model_client, "default_client", lambda: _InTurn())
+
+    @styling.phone_text_generation
+    def writer(job_id, snapshot):
+        return [
+            *styling.generation_style_rows([title], job_id=job_id),
+            *styling.generation_style_rows([label], job_id=job_id),
+        ]
+
+    styled = writer("3930c822", _snapshot(stamped=True))
+    assert {row["font_family"] for row in styled} == {"Nunito ExtraBold"}

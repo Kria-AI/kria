@@ -120,6 +120,8 @@ FIELD_FRAGMENTS: dict[str, str] = {
     # KRI-1169: appended last, only while the zoom is open too.
     "tilt_zoom": "clip_tilt_zoom.txt",
     "dim": "clip_dim.txt",
+    # KRI-1996: a phone edit draws Golden Hour and no other look.
+    "golden_hour_only": "clip_look_phone.txt",
 }
 # KRI-1141: appended only while the `overlay` family is offered AND `snapshot["overlays"]["tilt"]`
 # is true (`editor_capabilities.media_overlay_tilt`), so a closed gate leaves the prompt identical.
