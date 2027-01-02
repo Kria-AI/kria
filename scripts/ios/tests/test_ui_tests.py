@@ -719,11 +719,15 @@ class ShardOverheadTests(unittest.TestCase):
         self.assertLess(len(parts[0]), len(parts[1]))
         self.assertEqual(ui.shard_tests(tests, "1/1", durations), tests)
 
-    # From job start to the UI step on the nightly's green build/unit steps,
-    # 2026-12-17..12-31 (runs 50170835213..52864784922): shard 1, which also runs
-    # the unit suite, a median 52.1 min (17 legs); the other shards 7.75 (62).
-    NIGHTLY_SHARD_ONE_BEFORE_UI = 52.1 * 60
-    NIGHTLY_OTHER_SHARDS_BEFORE_UI = 7.75 * 60
+    # From job start to the UI step on the nightly's green build/unit steps. On
+    # 2026-12-17..12-31 shard 1 took a median 52.1 min (17 legs) and the others 7.75
+    # (62). It has grown with the unit suite: the last three nights whose shard-1
+    # unit step passed (52429437334, 53057207070, 53219007393, KRI-2003) took 61.0,
+    # 67.8 and 79.7 min, a median 67.8; the other shards a median 11.9 (12 legs).
+    # Planned at 44 min, shard 1 ended past its 120-minute job on 5 of the 7 nights
+    # to 2027-01-02, the last one 9 s after its UI step.
+    NIGHTLY_SHARD_ONE_BEFORE_UI = 67.8 * 60
+    NIGHTLY_OTHER_SHARDS_BEFORE_UI = 11.9 * 60
 
     def test_the_nightlys_first_shard_is_planned_with_its_unit_suite(self):
         # The partition reserved 7 min for shard 1's unit suite, which takes
@@ -747,10 +751,17 @@ class ShardOverheadTests(unittest.TestCase):
     # The same nightly legs, 2026-12-15..12-31 (75 legs, docs/reviews/kri-1943-ui-test-capacity.md), at their 90th
     # percentile: job start to the UI step, minutes after it, and UI step minutes per recorded minute (retries and
     # cut legs included). The review stacks all three on one leg.
-    NIGHTLY_SHARD_ONE_TAIL_BEFORE_UI = 60.7 * 60
-    NIGHTLY_OTHER_SHARDS_TAIL_BEFORE_UI = 17.0 * 60
-    NIGHTLY_TAIL_AFTER_UI = 1.1 * 60
+    # Job start to the UI step from the same three nights (KRI-2003), cold builds included: shard 1's slowest (79.7
+    # min), the others' 90th percentile (17.1). Pace is the 75-leg review's.
+    NIGHTLY_SHARD_ONE_TAIL_BEFORE_UI = 79.7 * 60
+    NIGHTLY_OTHER_SHARDS_TAIL_BEFORE_UI = 17.1 * 60
+    # Job end minus UI-step end, the most on 2027-01-02 (KRI-2003): shard 1's 1.2 min (upload diagnostics
+    # 01:58:41-01:59:44, then the post steps to 01:59:55); the other shards 0.5-1.1.
+    NIGHTLY_TAIL_AFTER_UI = 1.2 * 60
     NIGHTLY_TAIL_PACE = 1.23
+    # minutes every leg keeps after its measured tail, so cleanup and artifact upload end inside the job (KRI-2003:
+    # leg 1 was cancelled 64 s into its upload)
+    NIGHTLY_CLEANUP_MARGIN = 5 * 60
     # Emir approved seven nightly jobs on standard hosted runners (2027-01-01); more Mac time is a new decision.
     NIGHTLY_APPROVED_SHARDS = 7
 
@@ -758,7 +769,7 @@ class ShardOverheadTests(unittest.TestCase):
         """Ways the nightly can still lose tests to the 2-hour limit: five parts of 104 recorded min, 147 min each at
         the tail; a planner that splits the suite into more parts than the workflow starts, or fewer; shard 1 planned
         without its unit suite; a test in no part or in two; the limit raised instead of the suite split; a part that
-        fits the median but not a slow Mac."""
+        fits the median but not a slow Mac; a part whose tests finish but whose upload is cut at the limit."""
         tests, durations = ui.expected_tests("full"), ui.load_durations()
         count = ui.shard_count("full")
         parts = [ui.shard_tests(tests, f"{i}/{count}", durations) for i in range(1, count + 1)]
@@ -773,7 +784,9 @@ class ShardOverheadTests(unittest.TestCase):
             + self.NIGHTLY_TAIL_AFTER_UI
             for i, part in enumerate(parts)
         ]
-        self.assertLessEqual(max(tail), timeout * 60, [round(t / 60, 1) for t in tail])
+        self.assertLessEqual(
+            max(tail), timeout * 60 - self.NIGHTLY_CLEANUP_MARGIN, [round(t / 60, 1) for t in tail]
+        )
         self.assertEqual(count, self.NIGHTLY_APPROVED_SHARDS)
         self.assertEqual(ui.MAX_SHARDS, self.NIGHTLY_APPROVED_SHARDS, "a manual full run gets the same seven")
 

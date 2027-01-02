@@ -911,7 +911,8 @@ A red unit step no longer hides the nightly's UI tests. On `schedule` and
 when only unit tests failed (`KRIA_IOS_UI_AFTER_UNIT_FAILURE=1`); the build step
 stays red, the UI step runs anyway and the job ends red. A build that did not
 compile hands over nothing. PRs and main pushes are unchanged. Shard 1 carries
-the build and every unit test (about 44 min measured on 12-17 to 12-31,
+the build and every unit test (about 56 min more than the other shards before
+their UI step, measured on the last three nights to 2027-01-02, KRI-2003;
 `ui_tests.UNIT_OVERHEAD_SECONDS`), so the partition gives it that much less UI.
 - The next green scheduled run of the same workflow closes the issue with a
   comment naming that run. Only the newest scheduled run speaks: re-running an

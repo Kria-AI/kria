@@ -71,7 +71,7 @@ jobs:
     # (docs/reviews/kri-1943-ui-test-capacity.md); at three, every shard was
     # cancelled at the old 75-minute limit (KRI-1379, run 43009921809).
     # Each regression leg builds from the warm cache; shard 1 runs unit tests
-    # and saves the cache, so its UI share is planned 44 min shorter
+    # and saves the cache, so its UI share is planned 56 min shorter
     # (ui_tests.UNIT_OVERHEAD_SECONDS). On a schedule or dispatch a red unit
     # step still hands its build to the UI step, and the job stays red.
     # Main's one-leg smoke lane owns TestFlight dispatch.
