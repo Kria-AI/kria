@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.56.0] - 2027-01-02
+
+### Fixed
+- fix(kria): two lines asked as one corner block are drawn as one (KRI-1967) (#3050) <!-- release-pr: 3050 -->
+
 ## [0.93.55.0] - 2027-01-02
 
 ### Changed

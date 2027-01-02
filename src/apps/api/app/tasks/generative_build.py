@@ -21882,6 +21882,7 @@ def _guided_execution_plan(
             if getattr(intent, "op", None) == "label"
             and getattr(intent, "status", None) == "resolved"
             and getattr(intent, "label_source", "clip") == "clip"
+            and intent.intent_id not in (snapshot.pinned_intent_ids or ())
         ]
         if not visual_label_intents:
             return plan

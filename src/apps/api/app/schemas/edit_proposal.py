@@ -2119,6 +2119,13 @@ class EditProposalSnapshot(BaseModel):
         max_length=MAX_CLIP_INTENTS,
         exclude_if=lambda value: value is None,
     )
+    # KRI-1967: ids of the label intents ``pinned_texts`` already draws as corner lines, so the
+    # worker's context-label pass skips exactly those. Server-owned.
+    pinned_intent_ids: SkipJsonSchema[list[str] | None] = Field(
+        default=None,
+        max_length=MAX_CLIP_INTENTS,
+        exclude_if=lambda value: value is None,
+    )
     # KRI-118 lane L3: user-visible, plain-English notes on what the
     # deterministic repair layer (app.services.story_shapes.humanize_repairs)
     # changed about the authored plan -- e.g. a day_vlog transition clamp, or
@@ -2828,6 +2835,7 @@ class EditProposalSnapshotResponse(EditProposalSnapshot):
         default=None, exclude=True
     )
     song_captions: SkipJsonSchema[SongCaptionTrack | None] = Field(default=None, exclude=True)
+    pinned_intent_ids: SkipJsonSchema[list[str] | None] = Field(default=None, exclude=True)
     media: list[MediaRefResponse] = Field(min_length=1, max_length=MAX_EDIT_PROPOSAL_MEDIA)
 
 
