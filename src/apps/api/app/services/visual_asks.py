@@ -24,7 +24,7 @@ from typing import Any, Literal
 import structlog
 from fastapi import HTTPException
 from google.api_core.exceptions import NotFound
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, object_session
 
 from app import storage
@@ -87,6 +87,7 @@ Kind = Literal["change_clip", "new_clip", "add_graphic"]
 _NAMESPACE = uuid.UUID("5d0b0f43-7f0b-5a86-9b2f-1c3a5e6d2f10")
 _FACTS = visual_checks.FACTS
 _BLOCK = "visual-"
+SHARED = "shared"  # on a request for several shots at once (`visual_shared.py`)
 _SHORTEST_S = {"change_clip": 2, "new_clip": 3}
 # Up to this much is cut and ordered while her tap waits. More goes to the render worker.
 _AT_ONCE_S = 5
@@ -530,7 +531,9 @@ def _ask(edit: Editable, item_id: uuid.UUID, ask_id: uuid.UUID) -> dict[str, Any
 def _takes(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
 ) -> list[GeneratedMediaOperation]:
-    """Every take of this ask, the newest last."""
+    """Every take of this ask, the newest last. One it shares with others counts until it is split
+    into a take for each of them (row J3)."""
+    noted = GeneratedMediaOperation.request_metadata
     return list(
         db.scalars(
             select(GeneratedMediaOperation)
@@ -538,7 +541,11 @@ def _takes(
                 GeneratedMediaOperation.user_id == owner_id,
                 GeneratedMediaOperation.plan_item_id == item_id,
                 GeneratedMediaOperation.capability == "video",
-                GeneratedMediaOperation.request_metadata[_FACTS]["ask_id"].astext == str(ask_id),
+                or_(
+                    noted[_FACTS]["ask_id"].astext == str(ask_id),
+                    noted[SHARED]["asks"].contains([str(ask_id)])
+                    & (GeneratedMediaOperation.state != "ready"),
+                ),
             )
             .order_by(GeneratedMediaOperation.created_at)
         )
@@ -748,6 +755,8 @@ def remake(operation_id: uuid.UUID) -> str:
             db.rollback()  # sending footage holds no lock
             source = clip_inputs.ClipInput(**kept) if kept else None
             facts = {**facts, "remake_of": str(operation_id)}
+            if moved := facts.pop(visual_checks.SENT_TRIM, 0.0):  # of a shared one (row J7)
+                facts["trim_s"] += moved
             _buy(db, ctx, ask["kind"], payload, source, facts, nth=nth, preview=preview)
         except (AskRefused, GroupRefused, scene_placement.PlacementRefused, HTTPException) as exc:
             db.rollback()
@@ -1205,7 +1214,7 @@ def _shown(
     """The take she gets and the state of the ask, also while its parts are made."""
     whole, order = _of(tried, None), ask.get("pieces")
     if order and not any(
-        take.request_metadata[_FACTS].get("tap") == order["tap"] for take in whole
+        (take.request_metadata.get(_FACTS) or {}).get("tap") == order["tap"] for take in whole
     ):
         found = _look_up(order, tried)
         if found.making or not (found.failed or order.get("refused")):

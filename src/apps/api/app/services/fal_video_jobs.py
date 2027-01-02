@@ -27,6 +27,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_UP, Decimal
@@ -191,6 +192,7 @@ _IDLE = timedelta(minutes=3)
 _SUBMIT_LOST = timedelta(minutes=5)
 # Two uploads (or one piece of footage) and their links together stay far below `_SUBMIT_LOST`.
 _FRAME_UPLOAD_S = 45.0
+_UPLOADS_AT_ONCE = 4
 _WRITE_PAUSES_S = (0.2, 1, 3)
 # Longer than `fal_transport.ANSWER_DEADLINE_S` and the retries that write the answer down.
 CANCEL_LEASE = timedelta(seconds=30)
@@ -241,12 +243,13 @@ def quote_video_job(
     payload: dict[str, Any],
     frames: FrameInputs | None = None,
     source: ClipInput | None = None,
-    reference: FrameInput | None = None,
+    reference: FrameInput | tuple[FrameInput, ...] | None = None,
 ) -> VideoQuote:
     """The price and the digest a creator's tap approves. Refuses what has no known price.
 
     Image-to-video needs ``frames``, a change of footage its ``source``. ``reference``: a picture
-    the changed footage has to look like, which costs nothing. ``payload`` holds no link.
+    the changed footage has to look like, or several in the order the prompt numbers them. They cost
+    nothing. ``payload`` holds no link.
     """
     rate = USD_PER_SECOND.get(model, {}).get(str(payload.get("resolution")))
     seconds, prompt = payload.get("duration"), payload.get("prompt")
@@ -279,7 +282,10 @@ def quote_video_job(
     if source is not None:
         asked["source"] = source.identity()
     if reference is not None:
-        asked["reference"] = reference.identity()
+        several = isinstance(reference, tuple)
+        asked["reference"] = (
+            [one.identity() for one in reference] if several else reference.identity()
+        )
     price_version = CURRENT_PRICE_VERSION[model]
     estimate = usd(rate, seconds)
     if estimate > Decimal(str(settings.ai_fal_max_request_usd)):
@@ -357,7 +363,7 @@ def submit_video_job(
     metadata: dict[str, Any] | None = None,
     frames: FrameInputs | None = None,
     source: ClipInput | None = None,
-    reference: FrameInput | None = None,
+    reference: FrameInput | tuple[FrameInput, ...] | None = None,
     client: httpx.Client | None = None,
 ) -> GeneratedMediaOperation:
     """Send one approved take to fal, or return the take this key already names. ``metadata`` is
@@ -411,7 +417,8 @@ def submit_video_job(
             "input_digest": quote.input_digest,
             **({"frames": frames.as_json()} if frames is not None else {}),
             **({"source": source.as_json()} if source is not None else {}),
-            **({"reference": asdict(reference)} if reference is not None else {}),
+            # Of several, each shot keeps its own (`visual_shared.py`).
+            **({"reference": asdict(reference)} if isinstance(reference, FrameInput) else {}),
         },
         capability="video",
         state="pending",
@@ -513,10 +520,11 @@ def _load_files(
     item_id: uuid.UUID,
     frames: FrameInputs | None,
     source: ClipInput | None,
-    reference: FrameInput | None,
+    reference: FrameInput | tuple[FrameInput, ...] | None,
 ) -> dict[str, _File]:
-    """The checked bytes by the field of the request that gets their link."""
+    """The checked bytes by the field of the request that gets their link, pictures numbered."""
     files: dict[str, _File] = {}
+    pictures = (reference,) if isinstance(reference, FrameInput) else reference or ()
     try:
         if frames is not None:
             for field, frame in (
@@ -528,10 +536,9 @@ def _load_files(
             files["video_url"] = _File(
                 "clip.mp4", "video/mp4", load_clip(owner_id, item_id, source)
             )
-        if reference is not None:
-            files[_REFERENCES] = _File(
-                "reference.png", "image/png", load_frame(owner_id, item_id, reference)
-            )
+        for n, picture in enumerate(pictures):
+            content = load_frame(owner_id, item_id, picture)
+            files[f"{_REFERENCES}:{n}"] = _File("reference.png", "image/png", content)
     except (FrameRefused, ClipRefused) as exc:
         raise VideoJobRefused(exc.code, str(exc)) from exc
     return files
@@ -541,15 +548,19 @@ def _upload_files(
     creator: ConsentedCreator, files: dict[str, _File], client: httpx.Client | None
 ) -> dict[str, Any]:
     """Private uploads, each named by a signed link that the model's own servers can open."""
-    links: dict[str, Any] = {
-        field: fal_transport.upload_input(
+
+    def upload(file: _File) -> str:
+        return fal_transport.upload_input(
             creator, *file, deadline_s=_FRAME_UPLOAD_S, client=client
         ).file_url
-        for field, file in files.items()
+
+    with ThreadPoolExecutor(max_workers=_UPLOADS_AT_ONCE) as pool:
+        uploaded = dict(zip(files, pool.map(upload, files.values()), strict=True))
+    pictures = [link for field, link in uploaded.items() if field.startswith(_REFERENCES)]
+    links: dict[str, Any] = {
+        field: link for field, link in uploaded.items() if not field.startswith(_REFERENCES)
     }
-    if _REFERENCES in links:
-        links[_REFERENCES] = [links[_REFERENCES]]  # the one field that takes a list
-    return links
+    return links | ({_REFERENCES: pictures} if pictures else {})
 
 
 def _keep_answer(operation_id: uuid.UUID, write: Callable[[Session], None]) -> None:
@@ -964,7 +975,13 @@ def admit_video_job(operation_id: uuid.UUID) -> str:
             original = Path(directory) / "original.mp4"
             original.write_bytes(operation.pending_content)
             check_provider_clip(original, operation.request_metadata["payload"]["duration"])
-            if _store(operation, claim, original):
+            if "shared" in operation.request_metadata:
+                from app.services import visual_shared  # noqa: PLC0415
+
+                stored = visual_shared.store(operation, claim, original)
+            else:
+                stored = _store(operation, claim, original)
+            if stored:
                 return "ready"
     except UnusableClip as exc:
         failure = "malformed_output"

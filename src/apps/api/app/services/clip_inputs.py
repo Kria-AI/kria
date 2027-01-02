@@ -143,6 +143,28 @@ def still_clip(photo: Path, target: Path, *, seconds: float, canvas: str, crop: 
     return target
 
 
+def join_pieces(parts: list[tuple[Path, int, int]], target: Path, *, frames: int) -> Path:
+    """One video with hard cuts from pieces made here, each given as its file, its first frame that
+    counts and how many do. The last picture stands still until there are ``frames``."""
+    graph = "".join(
+        f"[{n}:v]trim=start_frame={first}:end_frame={first + count},setpts=PTS-STARTPTS[v{n}];"
+        for n, (_, first, count) in enumerate(parts)
+    )
+    graph += "".join(f"[v{n}]" for n in range(len(parts)))
+    graph += f"concat=n={len(parts)}:v=1,tpad=stop_mode=clone:stop=4,fps={FPS}[v]"
+    command = [
+        *("ffmpeg", "-y", "-v", "error"),
+        *(word for path, _, _ in parts for word in ("-i", str(path))),
+        *("-filter_complex", graph, "-map", "[v]", "-an", "-frames:v", str(frames)),
+        *(*_ENCODED, str(target)),
+    ]
+    try:
+        subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        raise ClipRefused("clip_unusable", "The pieces cannot be joined") from exc
+    return target
+
+
 def store_clip(folder: str, local: Path, *, seconds: float) -> ClipInput:
     """Keep a piece under ``folder``, named by its bytes, so storing it again changes nothing."""
     content = local.read_bytes()

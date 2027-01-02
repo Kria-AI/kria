@@ -29,6 +29,7 @@ from app.services import (
     transitions,
     visual_asks,
     visual_previews,
+    visual_shared,
     visual_stills,
 )
 from app.services.client_protocol import VISUAL_LOOKS_FEATURE, current_client_features
@@ -244,11 +245,14 @@ def make(
         raise AskRefused("ask_changed")
     edit, look = _opened(db, owner_id, item_id, look_id)
     thread_id, tap = edit.thread.id, look["tap"]
-    now = datetime.now(UTC).isoformat()
+    now, ids = datetime.now(UTC).isoformat(), [ask["ask_id"] for ask in missing]
+    # Only once: what did not work together is tried alone (row J5).
+    groups = [] if tap else visual_shared.groups(db, edit, missing)
     db.rollback()
-    look = _change(db, thread_id, look_id, tap, tap=tap + 1, refused={}, sends=1, sent_at=now)
+    more = {"refused": {}, "sends": 1, "sent_at": now, "groups": groups, "chosen": {}}
+    look = _change(db, thread_id, look_id, tap, tap=tap + 1, **more)
     if look is not None:
-        _enqueue_all(owner_id, item_id, look_id, [ask["ask_id"] for ask in missing], look["tap"])
+        _enqueue_all(owner_id, item_id, look_id, ids, look["tap"], groups)
 
 
 def _can_be_made(ask: dict[str, Any]) -> bool:
@@ -256,11 +260,19 @@ def _can_be_made(ask: dict[str, Any]) -> bool:
 
 
 def _enqueue_all(
-    owner_id: uuid.UUID, item_id: uuid.UUID, look_id: uuid.UUID, ask_ids: list[str], tap: int
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    look_id: uuid.UUID,
+    ask_ids: list[str],
+    tap: int,
+    groups: list[list[str]],
 ) -> None:
-    ids = [uuid.UUID(ask_id) for ask_id in ask_ids]
-    for at in range(0, len(ids), _TOGETHER):
-        enqueue(owner_id, item_id, look_id, ids[at : at + _TOGETHER], tap)
+    """``groups``: shots that are made in one request (`visual_shared.py`)."""
+    left = [ask_id for ask_id in ask_ids if not any(ask_id in group for group in groups)]
+    orders = [group for group in groups if set(group) & set(ask_ids)]
+    orders += [left[at : at + _TOGETHER] for at in range(0, len(left), _TOGETHER)]
+    for order in orders:
+        enqueue(owner_id, item_id, look_id, [uuid.UUID(ask_id) for ask_id in order], tap)
 
 
 def enqueue(
@@ -292,12 +304,35 @@ def make_shots(
     waited: int = 0,
 ) -> list[str]:
     """Several at once: most of it is waiting for storage and fal (row L18)."""
+    if len(ask_ids) > 1:
+        told, ask_ids = visual_shared.make(owner_id, item_id, look_id, ask_ids, tap, waited)
+    else:
+        told = []
 
     def one(ask_id: uuid.UUID) -> str:
         return make_shot(owner_id, item_id, look_id, ask_id, tap, waited)
 
     with ThreadPoolExecutor(max_workers=_TOGETHER) as pool:
-        return list(pool.map(one, ask_ids))
+        return told + list(pool.map(one, ask_ids))
+
+
+def choose(
+    db: Session, thread_id: uuid.UUID, look_id: uuid.UUID, tap: int, group: int, asks: list[str]
+) -> list[str] | None:
+    """Which shots of the ``group`` are made together: ``asks``, unless a message that came twice
+    was first (row J2). None once the tap is an old one. Commits."""
+    thread = db.get(CreationThread, thread_id, with_for_update=True, populate_existing=True)
+    look = _look(thread, look_id)
+    if look is None or look["tap"] != tap:
+        db.rollback()
+        return None
+    chosen = look.get("chosen") or {}
+    if str(group) not in chosen:
+        chosen = {**chosen, str(group): asks}
+        looks = {**thread.state[STATE_KEY], str(look_id): {**look, "chosen": chosen}}
+        thread.state = {**thread.state, STATE_KEY: looks}
+    db.commit()
+    return list(chosen[str(group)])
 
 
 def make_shot(
@@ -461,7 +496,7 @@ def _send_again(
         _change(db, thread_id, look_id, tap, refused=dict.fromkeys(waiting, "ask_unavailable"))
         return
     if _change(db, thread_id, look_id, tap, sends=sends + 1, sent_at=now.isoformat()):
-        _enqueue_all(owner_id, item_id, look_id, waiting, tap)
+        _enqueue_all(owner_id, item_id, look_id, waiting, tap, look.get("groups") or [])
 
 
 def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, look_id: uuid.UUID) -> None:
