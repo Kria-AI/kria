@@ -45,6 +45,8 @@ from app.services.kria_editor_ops import compile_editor_ops
 from app.services.kria_editor_ops_text import keep_text_clear_of_apps
 from tests.services.test_kria_editor_ops import _job, _variant
 
+pytestmark = pytest.mark.journey("kri-1994-text-safe-area")
+
 TITLE = "Bu ızgarayı özel yapan ne?"
 GUIDE = Path(__file__).resolve().parents[3] / "ios/Kria/Features/NativePreviewDangerZones.swift"
 
