@@ -135,6 +135,7 @@ class SceneBackend(Protocol):
         event_id: uuid.UUID,
         length_s: float | None = None,
         faces: Sequence[Sequence[float]] = (),
+        graphic: bool = False,
     ) -> SceneMade:
         """Design and render a library asset without writing a draft."""
         ...
