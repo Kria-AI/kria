@@ -409,7 +409,7 @@ def test_karaoke_and_lyric_scrims_wait_for_the_supporting_client_protocol(monkey
 
 def test_worker_talking_compile_reads_the_caption_preview_build(monkeypatch):
     """Gatekeeper #2887: the first Talking recipe is compiled in a worker inside
-    caption_preview_build, which does not call set_client_protocol. Protocol 82
+    caption_preview_build, which does not call set_client_protocol. Protocol 83
     must keep the karaoke scrim; 55 and an unknown build must not."""
     from app.config import settings
     from app.pipeline.phone_captions import caption_preview_build
@@ -441,7 +441,7 @@ def test_worker_talking_compile_reads_the_caption_preview_build(monkeypatch):
     assert current_client_protocol() is None
     try:
         with caption_preview_build(KARAOKE_LYRIC_SCRIM_PROTOCOL):
-            kept, _ = compile_text_overlay(overlay, layer_id="talking-82", canvas=canvas)
+            kept, _ = compile_text_overlay(overlay, layer_id="talking-83", canvas=canvas)
         assert kept.effect == "karaoke-line"
         assert kept.srgb_blend is True
         assert kept.scrim is not None

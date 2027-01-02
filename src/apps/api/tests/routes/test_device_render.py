@@ -2195,7 +2195,7 @@ def test_a_build_below_the_designs_protocol_is_told_to_update_and_resumes_after(
 
 
 def _karaoke_scrim_recipe(fixture, monkeypatch):
-    """A protocol-82 pin: a bright karaoke caption with a scrim, plus a static
+    """A protocol-83 pin: a bright karaoke caption with a scrim, plus a static
     designed line whose scrim older textDesigns builds already decode."""
     import json
 
@@ -2287,9 +2287,9 @@ def _karaoke_scrim_recipe(fixture, monkeypatch):
     return recipe
 
 
-@pytest.mark.parametrize("protocol", ["55", "81"])
-def test_a_saved_karaoke_scrim_is_stripped_for_builds_below_82(fixture, monkeypatch, protocol):
-    """Gatekeeper #2887: a protocol-82 pin must still open on protocol 55-81.
+@pytest.mark.parametrize("protocol", ["55", "81", "82"])
+def test_a_saved_karaoke_scrim_is_stripped_for_builds_below_83(fixture, monkeypatch, protocol):
+    """Gatekeeper #2887: a protocol-83 pin must still open on protocol 55-82.
     Those builds reject a karaoke scrim as a whole recipe. Strip only that
     scrim, keep srgb_blend, and leave a static designed scrim alone."""
     from app.kria.device_render import recipe_digest
@@ -2329,7 +2329,7 @@ def test_a_saved_karaoke_scrim_is_stripped_for_builds_below_82(fixture, monkeypa
         clear_request_context()
 
 
-def test_a_protocol_82_build_still_receives_the_saved_karaoke_scrim(fixture, monkeypatch):
+def test_a_protocol_83_build_still_receives_the_saved_karaoke_scrim(fixture, monkeypatch):
     from app.services.client_protocol import KARAOKE_LYRIC_SCRIM_PROTOCOL, clear_request_context
 
     monkeypatch.setattr(routes, "_owned_job", AsyncMock(return_value=fixture.job))
@@ -2362,9 +2362,9 @@ def _pin_repair_recovery(fixture):
     return recovery
 
 
-def test_a_below_82_repair_get_keeps_the_normalize_instruction(fixture, monkeypatch):
+def test_a_below_83_repair_get_keeps_the_normalize_instruction(fixture, monkeypatch):
     """Gatekeeper #2887: stripping a karaoke scrim must not drop `recovery`.
-    A protocol 55-81 phone in automatic export repair still needs the
+    A protocol 55-82 phone in automatic export repair still needs the
     normalize-source instruction, or it repeats the unrepaired export."""
     from app.services.client_protocol import clear_request_context
 
@@ -2427,7 +2427,7 @@ def test_a_stripped_delivery_keeps_every_non_scrim_request_field(fixture, monkey
 
 @pytest.mark.parametrize("outcome", ["failed", "stopped"])
 def test_a_report_after_the_app_updates_names_the_view_it_was_given(fixture, monkeypatch, outcome):
-    """The phone fetched the stripped view on protocol 81, updated Kria, then reported on 82.
+    """The phone fetched the stripped view on protocol 81, updated Kria, then reported on 83.
     The report names the same pinned revision, so it must not read as superseded."""
     from app.services.client_protocol import KARAOKE_LYRIC_SCRIM_PROTOCOL, clear_request_context
 

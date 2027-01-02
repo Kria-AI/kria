@@ -394,7 +394,7 @@ def _record(
         try:
             require_current_request(status, identity)
         except ValueError:
-            # A protocol 55-81 GET delivers a stripped karaoke/lyric scrim view.
+            # A protocol 55-82 GET delivers a stripped karaoke/lyric scrim view.
             # The phone reports that view's digest. The pin itself stays full. The
             # creator may update Kria between that GET and this report, so the
             # calling build does not decide which view it was given.
@@ -1062,7 +1062,7 @@ async def _device_render_status(
     from app.services.device_render import device_export_maximum  # noqa: PLC0415
     from app.services.phone_rollout import request_for_receiving_client  # noqa: PLC0415
 
-    # Protocol 55-81 decode textDesigns but reject a karaoke/lyric scrim as a
+    # Protocol 55-82 decode textDesigns but reject a karaoke/lyric scrim as a
     # whole recipe. Deliver a stripped view; leave the pin full for KARAOKE_LYRIC_SCRIM_PROTOCOL.
     delivered = request_for_receiving_client(status.request)
     if delivered is not status.request:

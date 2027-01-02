@@ -1006,7 +1006,7 @@ def request_without_karaoke_scrims(request: Any) -> Any:
 def request_for_receiving_client(request: Any) -> Any:
     """The pinned request as the calling build receives it.
 
-    The pin itself stays full so a later protocol-82 read still gets the scrim. An
+    The pin itself stays full so a later protocol-83 read still gets the scrim. An
     unknown calling build stays closed and gets the stripped view, so a phone never
     gets a recipe it would refuse as a whole. Every identity handed to a phone must
     come from here: the phone matches it against the request it fetched.
