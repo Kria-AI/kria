@@ -83,6 +83,22 @@ def make_phone_copy(
     subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
 
 
+def still_copy(picture: Path, target: Path, canvas: Canvas = PORTRAIT, *, frames: int) -> None:
+    """A phone copy that shows one picture for ``frames``."""
+    shape = (
+        f"scale={canvas.width}:{canvas.height}:force_original_aspect_ratio=increase:flags=lanczos"
+        ":out_color_matrix=bt709:out_range=tv,"
+        f"crop={canvas.width}:{canvas.height},setsar=1,format=yuv420p,"
+        "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+    )
+    command = [
+        *("ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", str(SCENE_FPS)),
+        *("-i", str(picture), "-an", "-vf", shape, "-frames:v", str(frames)),
+        *_encoding_args(str(target), preset="fast", crf="18", include_audio=False, canvas=canvas),
+    ]
+    subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
+
+
 def join_clips(
     clips: list[tuple[Path, int, int]], target: Path, canvas: Canvas = PORTRAIT, *, fade: int
 ) -> None:

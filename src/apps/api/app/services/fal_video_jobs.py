@@ -22,9 +22,10 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
+import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -179,6 +180,9 @@ _GONE = frozenset({"provider_request_missing", "result_expired"})
 # short for the 12 minutes a healthy job can take. After that reconcile asks every 5 minutes.
 POLL_DELAY_S = 4
 _POLL_DELAY_AFTER_ERROR_S = 8
+# The small worker asks fal, and behind a dozen previews its turn came up to 2.5 minutes late.
+_POLL_IS_LATE = timedelta(seconds=12)
+_LATE_AT_A_TIME = 2
 MAX_POLL_ATTEMPTS = 180
 # fal deletes output after an hour, so a result nobody could read for a day is gone.
 _GIVE_UP_AFTER = timedelta(hours=24)
@@ -838,6 +842,40 @@ def _send_next_poll(db: Session, operation: GeneratedMediaOperation, countdown: 
     operation.request_metadata = {**operation.request_metadata, "newest_poll": attempt}
     db.commit()
     enqueue_poll(operation.id, attempt=attempt, countdown=countdown)
+
+
+def poll_late_ones(db: Session, waiting: Iterable[GeneratedMediaOperation]) -> None:
+    """Asks fal now, beside the caller, about jobs whose next poll is stuck in the queue. For a
+    creator who is watching: her app reads every few seconds. Each call starts a few, and the poll
+    in the queue is then an old one. Commits."""
+    started = 0
+    for take in sorted(waiting, key=lambda row: row.updated_at):
+        if started == _LATE_AT_A_TIME or not _is_late(take):
+            continue
+        operation = _locked(db, take.id, missing_ok=True)
+        if operation is None or not _is_late(operation):  # another read was first
+            db.rollback()
+            continue
+        attempt = _newest_poll(operation) + 1
+        operation.request_metadata = {**operation.request_metadata, "newest_poll": attempt}
+        db.commit()
+        beside(take.id, attempt)
+        started += 1
+
+
+def _is_late(operation: GeneratedMediaOperation) -> bool:
+    return (
+        operation.state == "queued"
+        and _awaits_fal(operation)
+        and operation.updated_at < datetime.now(UTC) - _POLL_IS_LATE
+    )
+
+
+def beside(operation_id: uuid.UUID, attempt: int) -> None:
+    """If this thread is lost, the next read or reconcile asks again."""
+    threading.Thread(
+        target=poll_video_job, args=(operation_id,), kwargs={"attempt": attempt}, daemon=True
+    ).start()
 
 
 def _settle(

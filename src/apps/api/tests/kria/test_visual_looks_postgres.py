@@ -13,11 +13,12 @@ from typing import Any
 
 import numpy as np
 import pytest
+from sqlalchemy import func, update
 
 from app.config import settings
 from app.database import sync_session
-from app.models import CreationThread, PlanItemAsset
-from app.services import visual_asks, visual_looks, visual_previews
+from app.models import CreationThread, GeneratedMediaOperation, PlanItemAsset
+from app.services import fal_video_jobs, visual_asks, visual_looks, visual_previews
 from app.services.client_protocol import set_client_features
 from app.services.generated_media_consent import GENERATED_MEDIA_CONSENT_VERSION
 from app.services.generated_media_transport import ProviderRejected
@@ -453,3 +454,53 @@ def test_l12_nothing_is_ordered_without_her_yes(world, chat):
     answer = tap(world, look_id)
     assert answer.status_code == 403
     assert world.shots == [] and world.fake.submits == [] and world.ledger() == []
+
+
+def test_l17_her_app_hears_of_a_finished_clip_while_the_worker_is_busy(world, chat, monkeypatch):
+    """2 Jan 2027: twelve clips were ordered at once and a finished one was noticed up to 148 s
+    late, because the worker that asks fal was drawing previews."""
+    asked: list[uuid.UUID] = []
+
+    def beside(operation_id: uuid.UUID, attempt: int) -> None:
+        asked.append(operation_id)
+        fal_video_jobs.poll_video_job(operation_id, attempt=attempt, client=world.fake.client())
+
+    monkeypatch.setattr(fal_video_jobs, "beside", beside)
+    look_id = wanted(world, chat)
+    drawn_all(world, ok(call(world, look_id)))
+    ok(tap(world, look_id))
+    run(world)
+    stuck = [message for message in world.queue if message[0] == "poll"]
+    world.queue[:] = [message for message in world.queue if message[0] != "poll"]
+    ok(call(world, look_id))
+    assert asked == [], "the worker has its turn first"
+    with sync_session() as db:
+        db.execute(update(GeneratedMediaOperation).values(updated_at=func.now() - timedelta(0, 20)))
+        db.commit()
+    for _ in range(3):
+        ok(call(world, look_id))
+    assert len(asked) == len(set(asked)) == 3, "each once, however often she reads"
+    assert finish(world, look_id)["state"] == "placed"
+    world.queue += stuck
+    world.work()
+    assert len(world.fake.submits) == len(world.operations()) == 3
+
+
+def test_l16_a_short_photo_takes_the_picture_she_saw_and_costs_no_clip(world, chat):
+    """2 Jan 2027: six of Emir's sixteen clips were photos shown for under a second, and each was
+    sent to fal and paid as 2 seconds of video."""
+    photo = with_photo(world, drawn.heic("lamp"), durations=(2.0, 2.0, 2.0))
+    look_id = wanted(world, chat)
+    look = ok(call(world, look_id))
+    drawn_all(world, look)
+    ok(tap(world, look_id))
+    assert run(world) == ["made"] * 3
+    assert len(world.fake.submits) == 2
+    ok(tap(world, look_id, "1.20"))
+    run(world)
+    assert len(world.fake.submits) == 2 and len(world.operations()) == 3, "once, however she taps"
+    assert finish(world, look_id)["state"] == "placed"
+    made_by_kria = [c for c in generated(save(world)) if photo not in c.source_asset_id]
+    assert len(made_by_kria) == 3
+    still = next(row for row in world.operations() if row.provider_request_id is None)
+    assert still.actual_usd == 0 and still.asset_id

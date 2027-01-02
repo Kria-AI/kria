@@ -445,9 +445,9 @@ def test_14_a_failed_clip_can_be_made_again(world, chat):
     assert len(world.fake.submits) == 2
 
 
-def with_photo(world: Any, content: bytes, at: int = 1) -> str:
+def with_photo(world: Any, content: bytes, at: int = 1, **pinned: Any) -> str:
     """The Montage again, with a photo from Visuals as the clip number ``at``. Its id."""
-    pin(world, photos=(at,))
+    pin(world, photos=(at,), **pinned)
     with sync_session() as db:
         [kept] = db.get(Job, world.edit.job_id).assembly_plan[PHONE_VISUALS_FIELD]
         db.add(
