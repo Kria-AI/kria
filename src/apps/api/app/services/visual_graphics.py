@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import structlog
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -46,6 +47,8 @@ _NAMESPACE = uuid.UUID("0c6d1a52-6b0e-5c5f-8a53-3f6f1f2f7a11")
 # A design may take four minutes. After this long without one the message was lost (row G5).
 _LOST_AFTER, _SENDS = timedelta(minutes=6), 3
 _FACES_LOOKED_AT = 4
+# How bright the footage is: this many parts across and down.
+_LIGHT_GRID = (3, 4)
 _TOLD = {
     "scene_limit_reached": "graphic_limit",
     "visuals_full": "visuals_full",
@@ -265,13 +268,15 @@ def make(owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID, number: int
     if code is None and backend is None:
         code = "ask_unavailable"
     if code is None:
+        faces, light = _seen(looks)
         made = backend.preview_scene(
             owner_id=owner_id,
             item_id=item_id,
             prompt=ask["prompt"],
             event_id=_event(ask),
             length_s=length,
-            faces=_faces(looks),
+            faces=faces,
+            light=light,
             graphic=True,
         )
         if made.state != "failed":
@@ -283,7 +288,7 @@ def make(owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID, number: int
     return code
 
 
-# ── Faces under it ──────────────────────────────────────────────────────────────
+# ── What is under it ────────────────────────────────────────────────────────────
 
 
 def _looks(
@@ -305,22 +310,32 @@ def _looks(
     return found[:_FACES_LOOKED_AT]
 
 
-def _faces(looks: list[tuple[Any, Any, float]]) -> list[list[float]]:
-    """Where faces are on the screen while it plays: left, top, right, bottom, from 0 to 1. None
+def _seen(
+    looks: list[tuple[Any, Any, float]],
+) -> tuple[list[list[float]], list[list[list[int]]]]:
+    """Where faces are on the screen while it plays: left, top, right, bottom, from 0 to 1. And how
+    bright each part of the picture is, as [darkest, brightest] of those moments (row G16). None
     found and a file that does not open read the same: the graphic is made either way (row G8)."""
     from app.pipeline.face_sampler_worker import faces_in  # noqa: PLC0415
 
     found: list[list[float]] = []
+    lights: list[list[int]] = []
     for place, file, at_s in looks:
         try:
             with tempfile.TemporaryDirectory(prefix="visual-graphic-") as folder:
                 studio = transitions._Studio(
                     {place.media_id: file}, Path(folder), None, looking=True
                 )
-                found += faces_in(visual_stills.drawn(studio, place, at_s=at_s))
+                picture = visual_stills.drawn(studio, place, at_s=at_s)
+                small = picture.convert("L").resize(_LIGHT_GRID, Image.Resampling.BOX)
+                lights.append([round(value / 2.55) for value in small.tobytes()])
+                found += faces_in(picture)
         except Exception as exc:  # noqa: BLE001 - a graphic without this knowledge still works
             log.warning("visual_graphics.not_looked_at", error=type(exc).__name__)
-    return [[round(edge, 3) for edge in face] for face in found][:_FACES_LOOKED_AT]
+    faces = [[round(edge, 3) for edge in face] for face in found][:_FACES_LOOKED_AT]
+    parts = [[min(part), max(part)] for part in zip(*lights, strict=True)]
+    across = _LIGHT_GRID[0]
+    return faces, [parts[at : at + across] for at in range(0, len(parts), across)]
 
 
 # ── In the video ────────────────────────────────────────────────────────────────
