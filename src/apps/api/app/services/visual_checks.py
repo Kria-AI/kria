@@ -40,6 +40,8 @@ FIELD = "look"
 # In front of the words when the video model gets the preview too (`visual_previews.py`). The check
 # does not see that picture (row W11).
 FOLLOWS = "Change Video 1 so that it looks like Image 1: "
+# How much later the shot starts in the footage of a take than in the take itself (row J7).
+SENT_TRIM = "sent_trim_s"
 # Looking is paid from the budget of the ideas (`transition_ideas.FEATURE`).
 _FEATURE = "transition_ideas"
 _MAX_CALL_USD = 0.20
@@ -87,11 +89,12 @@ def _look(
 ) -> VisualCheckOutput | None:
     metadata = operation.request_metadata
     moments = [facts["trim_s"] + facts["covers_s"] * part for part in _MOMENTS]
+    sent = [now + facts.get(SENT_TRIM, 0.0) for now in moments]  # row J7
     before = None
     if source := metadata.get("source"):
         piece = copy.with_name("before.mp4")
         piece.write_bytes(load_clip(operation.user_id, operation.plan_item_id, ClipInput(**source)))
-        before = boundary_pictures.read_frames(piece, moments)
+        before = boundary_pictures.read_frames(piece, sent)
     after = boundary_pictures.read_frames(copy, moments)
     sheets = [
         _sheet([("AFTER", new)] if before is None else [("BEFORE", before[n]), ("AFTER", new)])

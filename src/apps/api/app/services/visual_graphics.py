@@ -111,8 +111,6 @@ def check(
     edit = visual_asks._open(db, owner_id, item_id, lock=False)
     shown = visual_asks._opened(db, edit).projected
     place = visual_asks.seat(edit, shown, ask["slot_id"], "new_clip")
-    if place.canvas != "portrait":  # a scene is drawn for 9:16 only
-        raise AskRefused("graphic_portrait_only")
     if not scenes_left_today(db, owner_id):
         raise AskRefused("graphic_limit")
     if not has_room_sync(db, item_id):
@@ -265,7 +263,9 @@ def make(owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID, number: int
         code = None
         try:
             edit = visual_asks._open(db, owner_id, item_id, lock=False)
-            start, length = _window(edit, visual_asks._opened(db, edit).projected, ask)
+            shown = visual_asks._opened(db, edit).projected
+            start, length = _window(edit, shown, ask)
+            shape = visual_asks.seat(edit, shown, ask["slot_id"], "new_clip").canvas
             looks = _looks(db, edit, start, length)
         except AskRefused as exc:
             code = exc.code
@@ -283,6 +283,7 @@ def make(owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID, number: int
             faces=faces,
             light=light,
             graphic=True,
+            shape=shape,
         )
         if made.state != "failed":
             return made.state

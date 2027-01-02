@@ -1,4 +1,4 @@
-"""The Visuals pool's 100-row cap, for every way a row gets in (KRI-1727).
+"""The Visuals pool's cap, for every way a row gets in (KRI-1727).
 
 Uploads (``routes/plan_items``) and generated media (pictures, scenes) count the same rows and
 take the same lock, the item's row, so an upload and an admission never both take the last
@@ -17,7 +17,9 @@ from sqlalchemy.orm import Session
 
 from app.models import PlanItem, PlanItemAsset
 
-MAX_POOL_ASSETS = 100  # plan 005 finding 9: cap + dedupe keep analysis spend bounded
+# No creator should meet it (Emir, 2027-01-02: "keep fal limit only"): it only keeps one video's
+# list to a size the app can open. It was 100 to bound analysis spend (plan 005 finding 9).
+MAX_POOL_ASSETS = 1000
 POOL_RESERVATION_TTL = timedelta(minutes=15)
 POOL_RESERVATION_CLEANUP_GRACE = timedelta(minutes=15)
 VISUALS_FULL = "visuals_full"

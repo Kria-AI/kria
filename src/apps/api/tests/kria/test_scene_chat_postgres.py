@@ -141,7 +141,7 @@ async def test_s1_the_scene_she_names_is_made_at_once_and_the_rest_wait_for_her_
     (named,), (ask,) = sc.offers(world)
     assert (named["phase"], _scenes(named)) == ("making", [("Our 4-3-3", "making")])
     assert (ask["phase"], _scenes(ask)) == ("ideas", [("Training days", "idea")])
-    assert ask["max_scenes"] == 3, "the named scene takes one of the four"
+    assert ask["max_scenes"] == 48, "the named scene takes none of hers"
     for payload in (named, ask):
         assert (payload["origin"], payload["request"]) == ("chat", "a scene about the formation")
     assert len(world.replay.proposer_prompts) == proposer_calls + 1
@@ -451,7 +451,7 @@ async def test_s16_an_ask_that_names_no_scene_only_offers_ideas(world, rig):
     assert await sc.run_enqueued(rig) == [["opened"]]
     answered, (ask,) = sc.offers(world)
     assert answered == []
-    assert ask["max_scenes"] == 4
+    assert ask["max_scenes"] == 48
     assert _scenes(ask) == [("Our 4-3-3", "idea"), ("Training days", "idea")]
     await sc.phone_makes(world)
     assert len(chain.operations(world)) == operations, "nothing made before her pick"

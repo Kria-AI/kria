@@ -49110,18 +49110,18 @@
         }
       }
     },
-    "This edit already has 20 visuals. Remove one to paste another." : {
+    "This edit already has 200 visuals. Remove one to paste another." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieser Edit hat schon 20 Visuals. Entferne eins, um ein weiteres einzufügen."
+            "value" : "Dieser Edit hat schon 200 Visuals. Entferne eins, um ein weiteres einzufügen."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu düzenlemede zaten 20 görsel var. Başka birini yapıştırmak için birini kaldır."
+            "value" : "Bu düzenlemede zaten 200 görsel var. Başka birini yapıştırmak için birini kaldır."
           }
         }
       }
@@ -49334,18 +49334,18 @@
         }
       }
     },
-    "This edit holds 20 visuals, so %lld can’t be added." : {
+    "This edit holds 200 visuals, so %lld can’t be added." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Diese Bearbeitung fasst 20 Visuals, daher können %lld nicht hinzugefügt werden."
+            "value" : "Diese Bearbeitung fasst 200 Visuals, daher können %lld nicht hinzugefügt werden."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Bu düzenleme en fazla 20 görsel alıyor, bu yüzden %lld tanesi eklenemez."
+            "value" : "Bu düzenleme en fazla 200 görsel alıyor, bu yüzden %lld tanesi eklenemez."
           }
         }
       }

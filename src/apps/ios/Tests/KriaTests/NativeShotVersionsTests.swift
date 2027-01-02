@@ -132,17 +132,16 @@ final class NativeShotVersionsTests: XCTestCase {
         XCTAssertFalse(session.document.deletions.contains(EditorDeletion(kind: "visual_block", id: Self.row)))
     }
 
-    func testN9AIVersionsDoNotUseUpHerVisuals() throws {
+    func testN9SheAddsAsManyVisualsAsSheWants() throws {
         func row(_ id: String) -> JSONValue {
             .object(["id": .string(id), "kind": .string("media"), "media_kind": .string("image"), "asset_id": .string("own"),
                      "src_gcs_path": .string("own.jpg"), "start_s": .number(0), "end_s": .number(1),
                      "display_mode": .string("overlay")])
         }
         let versions = (0..<25).map { row(($0 < 20 ? "visual-" : "graphic-") + UUID().uuidString.lowercased()) }
-        XCTAssertEqual(NativeShotVersions.room(try session(extra: versions).document), 20)
-        let full = try session(extra: versions + (0..<20).map { row("own-\($0)") })
-        XCTAssertEqual(full.document.visualBlocks.count, 46)
-        XCTAssertFalse(NativeShotVersions.hasRoom(full.document))
+        let many = try session(extra: versions + (0..<60).map { row("own-\($0)") })
+        XCTAssertEqual(many.document.visualBlocks.count, 86)
+        XCTAssertEqual(NativeShotVersions.room(many.document), 200 - 86, "only what one saved edit holds")
     }
 
     func testS6OnlyAChangeThatFitsItsClipIsShownAsTheClip() throws {

@@ -94,6 +94,7 @@ from app.agents.model_registry import SCENE_DESIGNER_MODEL, supported_effort
 from app.pipeline import font_coverage
 from app.pipeline import scene_design_rules as rules
 from app.pipeline import scene_doc as sd
+from app.pipeline.canvas import PORTRAIT, Canvas, canvas_for_orientation
 from app.pipeline.prompt_loader import load_prompt
 from app.pipeline.scene_words import parse_stored, scene_words
 
@@ -343,6 +344,8 @@ class SceneDesignInput(_Model):
     # An animation, words or a sticker on top of her footage (KRI-1830), not a scene that replaces
     # it: its own prompt and faces, and nothing may darken the footage unasked.
     graphic: bool = False
+    # The video a graphic plays over. Any other scene is upright.
+    shape: Literal["portrait", "landscape"] = "portrait"
     # Faces in the footage under an overlay: left, top, right, bottom, from 0 to 1 (KRI-1830).
     faces: list[tuple[float, float, float, float]] = Field(default_factory=list, max_length=8)
     # How bright the footage under a graphic is, rows from the top: [darkest, brightest], 0 to 100.
@@ -501,13 +504,13 @@ def catalogue(frame_limit: int = sd.MAX_SCENE_FRAMES) -> dict[str, Any]:
     return out
 
 
-def limits() -> dict[str, Any]:
+def limits(canvas: Canvas = PORTRAIT) -> dict[str, Any]:
     return {
-        "canvas": [sd.CANVAS_W, sd.CANVAS_H],
+        "canvas": [canvas.width, canvas.height],
         "fps": sd.SCENE_FPS,
         "safe_left_right": sd.SAFE_X,
-        "safe_top": sd.SAFE_TOP,
-        "captions_start_at_y": sd.CAPTION_ZONE_TOP,
+        "safe_top": sd.safe_top(canvas),
+        "captions_start_at_y": sd.caption_zone_top(canvas),
         "min_text_size": sd.MIN_TEXT_PX,
         "contrast": {"under_64": sd.MIN_CONTRAST, "64_and_up": sd.MIN_CONTRAST_LARGE},
         "max_drawn_nodes": sd.MAX_PRIMITIVES,
@@ -659,9 +662,10 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             self.spec = dataclasses.replace(type(self).spec, model=chosen, thinking_level=level)
 
     def _graphic_prompt(self, input: SceneDesignInput) -> str:  # noqa: A002
+        canvas = canvas_for_orientation(input.shape)
         payload: dict[str, Any] = {
             "scene": {"duration_frames": input.duration_frames(), "fps": sd.SCENE_FPS},
-            "limits": limits(),
+            "limits": limits(canvas),
             "look": input.look.model_dump()
             | {
                 "fonts": list(
@@ -687,16 +691,19 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             "untrusted": {"prompt": input.prompt, "kept_facts": input.facts},
         }
         if input.faces:
-            payload["faces"] = {"boxes": _on_canvas(input.faces)}
+            payload["faces"] = {"boxes": _on_canvas(input.faces, canvas)}
         if input.light:
             payload["light"] = input.light
         if input.repair is not None:
             payload["repair"] = input.repair.model_dump()
-        return load_prompt(
+        told = load_prompt(
             "scene_graphic",
             language=input.language,
             payload=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         )
+        if input.shape == "landscape":
+            told = told.replace("a 1080x1920 canvas", "a 1920x1080 canvas, wide, not tall", 1)
+        return told
 
     def render_prompt(self, input: SceneDesignInput) -> str:  # noqa: A002
         if input.graphic:
@@ -855,6 +862,9 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
                 )
             )
             work["duration_frames"] = input.duration_frames()
+        work.pop("shape", None)  # the video's, never the model's
+        if input.shape == "landscape":
+            work["shape"] = input.shape
         repairs.extend(rules.restrict_fonts(work, input.look.font, graphic=input.graphic))
         check = sd.check_scene_doc(work)
         repairs.extend(check.repairs)
@@ -908,8 +918,10 @@ def _asked_for(quote: Any, prompt: str) -> bool:
     return isinstance(quote, str) and bool(quote.strip()) and quote in prompt
 
 
-def _on_canvas(faces: list[tuple[float, float, float, float]]) -> list[list[int]]:
-    sides = (sd.CANVAS_W, sd.CANVAS_H) * 2
+def _on_canvas(
+    faces: list[tuple[float, float, float, float]], canvas: Canvas = PORTRAIT
+) -> list[list[int]]:
+    sides = (canvas.width, canvas.height) * 2
     return [[round(edge * side) for edge, side in zip(face, sides, strict=True)] for face in faces]
 
 

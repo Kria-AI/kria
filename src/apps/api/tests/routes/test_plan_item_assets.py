@@ -468,7 +468,7 @@ def test_upload_urls_rejects_more_than_capacity_before_route_work(client: TestCl
             "file_size_bytes": 1,
             "client_upload_id": f"file-{index}",
         }
-        for index in range(101)
+        for index in range(1001)
     ]
     with (
         patch(f"{SETTINGS}.overlay_autoplace_enabled", True),
@@ -524,13 +524,13 @@ def test_upload_urls_accepts_exact_size_limits(
 def test_upload_urls_enforces_cap_counting_existing(client: TestClient):
     user = _user()
     item, plan = _owned_item(user.id)
-    # 99 existing + 2 requested > 100 -> reject
+    # 999 existing + 2 requested > 1000 -> reject
     db = _db(
         [
             _scalar_result(item),
             _scalars_result([]),
             _scalars_result([]),
-            _scalar_result(99),
+            _scalar_result(999),
         ],
         plan,
     )
@@ -548,12 +548,12 @@ def test_upload_urls_enforces_cap_counting_existing(client: TestClient):
     assert resp.status_code == 400
     detail = resp.json()["detail"]
     assert detail["code"] == "visual_upload_limit_exceeded"
-    assert detail["limit"] == 100
-    assert detail["current"] == 99
+    assert detail["limit"] == 1000
+    assert detail["current"] == 999
     assert detail["requested"] == 2
     assert detail["remaining"] == 1
     assert detail["message"] == (
-        "This item is capped at 100 visuals. You currently have 99; you can add 1 more."
+        "This item is capped at 1000 visuals. You currently have 999; you can add 1 more."
     )
 
 
@@ -1561,7 +1561,7 @@ def test_register_enforces_cap(client: TestClient):
     user = _user()
     item, plan = _owned_item(user.id)
     db = _db(
-        [_scalar_result(item), _scalar_result(None), _scalar_result(None), _scalar_result(100)],
+        [_scalar_result(item), _scalar_result(None), _scalar_result(None), _scalar_result(1000)],
         plan,
     )
     _override(user, db)
@@ -1664,7 +1664,7 @@ def test_list_returns_assets_with_display_urls(client: TestClient):
         resp = client.get(f"/plan-items/{item.id}/assets")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["max_assets"] == 100
+    assert body["max_assets"] == 1000
     assert len(body["assets"]) == 2
     assert body["occupied_assets"] == 2
     assert body["active_reservations"] == []

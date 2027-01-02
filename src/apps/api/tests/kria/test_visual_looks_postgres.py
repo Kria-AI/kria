@@ -7,17 +7,19 @@ the models are fake; the turn, the routes, the ledger, the draft and the Save ar
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
 import pytest
+from sqlalchemy import func, update
 
 from app.config import settings
 from app.database import sync_session
-from app.models import CreationThread, PlanItemAsset
-from app.services import visual_asks, visual_looks, visual_previews
+from app.models import CreationThread, GeneratedMediaOperation, PlanItemAsset
+from app.services import clip_inputs, fal_video_jobs, visual_asks, visual_looks, visual_previews
 from app.services.client_protocol import set_client_features
 from app.services.generated_media_consent import GENERATED_MEDIA_CONSENT_VERSION
 from app.services.generated_media_transport import ProviderRejected
@@ -109,9 +111,7 @@ def tap(world: Any, look_id: str, usd: str | None = None) -> Any:
 def run(world: Any) -> list[str]:
     """What the worker does with the messages that are waiting, each once."""
     orders, world.shots[:] = list(world.shots), []
-    return [
-        visual_looks.make_shot(*order) for order in (row + (0,) * (6 - len(row)) for row in orders)
-    ]
+    return [told for order in orders for told in visual_looks.make_shots(*order)]
 
 
 def drawn_all(world: Any, look: dict[str, Any]) -> None:
@@ -155,7 +155,7 @@ def test_a_look_from_her_words_to_every_shot_and_back(world, chat):
     assert "every shot" in world.said and "until you tap" in world.said
     look = ok(call(world, look_id))
     assert (look["state"], look["shots"], look["of"]) == ("offered", 3, 3)
-    assert (look["title"], look["estimate_usd"], len(look["asks"])) == ("Oil on canvas", "1.20", 3)
+    assert (look["title"], look["estimate_usd"], len(look["asks"])) == ("Oil on canvas", "1.23", 3)
     assert world.fake.submits == [] and world.orders == []
     drawn_all(world, look)
     assert ok(tap(world, look_id))["state"] == "making"
@@ -275,12 +275,12 @@ def test_l3_a_photo_that_is_gone_is_not_sent(world, chat):
 def test_l4_two_taps_and_a_message_that_comes_twice_buy_once(world, chat):
     look_id = wanted(world, chat)
     drawn_all(world, ok(call(world, look_id)))
-    ok(tap(world, look_id, "1.20")), ok(tap(world, look_id, "1.20"))
-    assert len(world.shots) == 3
+    ok(tap(world, look_id, "1.23")), ok(tap(world, look_id, "1.23"))
+    assert len(world.shots) == 1 and len(world.shots[0][3]) == 3
     world.shots *= 2
     run(world)
     finish(world, look_id)
-    ok(tap(world, look_id, "1.20"))
+    ok(tap(world, look_id, "1.23"))
     run(world)
     assert len(world.fake.submits) == len(world.operations()) == 3
 
@@ -320,16 +320,16 @@ def test_l6_another_tap_makes_only_the_missing_ones(world, chat, monkeypatch):
     look_id = wanted(world, chat)
     drawn_all(world, ok(call(world, look_id)))
     ok(tap(world, look_id))
-    first, *rest = world.shots
-    world.shots[:] = [first]
+    [(owner, item, look, [first, *rest], *more)] = world.shots
+    world.shots[:] = [(owner, item, look, [first], *more)]
     run(world)
     with monkeypatch.context() as patched:
         patched.setattr(settings, "visual_asks_user_ids", [])
-        world.shots[:] = rest
+        world.shots[:] = [(owner, item, look, rest, *more)]
         assert run(world) == ["refused"] * 2
     done = finish(world, look_id)
     assert (done["state"], done["placed"], done["missing"]) == ("placed", 1, 2)
-    assert done["estimate_usd"] == "0.80"
+    assert done["estimate_usd"] == "0.82"
     ok(tap(world, look_id))
     assert run(world) == ["made"] * 2
     assert finish(world, look_id)["placed"] == 3
@@ -353,7 +353,7 @@ def test_l7_a_lost_message_is_sent_again_then_given_up(world, chat):
         world.shots.clear()
         assert ok(call(world, look_id))["state"] == "making" and world.shots == []
         aged(world, look_id)
-        assert ok(call(world, look_id))["state"] == "making" and len(world.shots) == 3
+        assert ok(call(world, look_id))["state"] == "making" and len(world.shots) == 1
     aged(world, look_id)
     ok(call(world, look_id))
     lost = ok(call(world, look_id))
@@ -433,7 +433,7 @@ def test_l9_a_newer_change_of_one_shot_stays(world, chat):
 
 def test_l10_never_more_than_the_card_says(world, chat):
     look_id = wanted(world, chat)
-    assert refused(tap(world, look_id, "1.19")) == "ask_changed"
+    assert refused(tap(world, look_id, "1.22")) == "ask_changed"
     assert world.shots == [] and world.fake.submits == [] and world.ledger() == []
 
 
@@ -453,3 +453,80 @@ def test_l12_nothing_is_ordered_without_her_yes(world, chat):
     answer = tap(world, look_id)
     assert answer.status_code == 403
     assert world.shots == [] and world.fake.submits == [] and world.ledger() == []
+
+
+def test_l17_her_app_hears_of_a_finished_clip_while_the_worker_is_busy(world, chat, monkeypatch):
+    """2 Jan 2027: twelve clips were ordered at once and a finished one was noticed up to 148 s
+    late, because the worker that asks fal was drawing previews."""
+    asked: list[uuid.UUID] = []
+
+    def beside(operation_id: uuid.UUID, attempt: int) -> None:
+        asked.append(operation_id)
+        fal_video_jobs.poll_video_job(operation_id, attempt=attempt, client=world.fake.client())
+
+    monkeypatch.setattr(fal_video_jobs, "beside", beside)
+    look_id = wanted(world, chat)
+    drawn_all(world, ok(call(world, look_id)))
+    ok(tap(world, look_id))
+    run(world)
+    stuck = [message for message in world.queue if message[0] == "poll"]
+    world.queue[:] = [message for message in world.queue if message[0] != "poll"]
+    ok(call(world, look_id))
+    assert asked == [], "the worker has its turn first"
+    with sync_session() as db:
+        db.execute(update(GeneratedMediaOperation).values(updated_at=func.now() - timedelta(0, 20)))
+        db.commit()
+    for _ in range(3):
+        ok(call(world, look_id))
+    assert len(asked) == len(set(asked)) == 3, "each once, however often she reads"
+    assert finish(world, look_id)["state"] == "placed"
+    world.queue += stuck
+    world.work()
+    assert len(world.fake.submits) == len(world.operations()) == 3
+
+
+def test_l16_a_short_photo_takes_the_picture_she_saw_and_costs_no_clip(world, chat):
+    """2 Jan 2027: six of Emir's sixteen clips were photos shown for under a second, and each was
+    sent to fal and paid as 2 seconds of video."""
+    photo = with_photo(world, drawn.heic("lamp"), durations=(2.0, 2.0, 2.0))
+    look_id = wanted(world, chat)
+    look = ok(call(world, look_id))
+    drawn_all(world, look)
+    ok(tap(world, look_id))
+    assert run(world) == ["made"] * 3
+    assert len(world.fake.submits) == 2
+    ok(tap(world, look_id, "1.23"))
+    run(world)
+    assert len(world.fake.submits) == 2 and len(world.operations()) == 3, "once, however she taps"
+    assert finish(world, look_id)["state"] == "placed"
+    made_by_kria = [c for c in generated(save(world)) if photo not in c.source_asset_id]
+    assert len(made_by_kria) == 3
+    still = next(row for row in world.operations() if row.provider_request_id is None)
+    assert still.actual_usd == 0 and still.asset_id
+
+
+def test_l18_the_clips_of_a_look_are_sent_together_and_cut_one_at_a_time(world, chat, monkeypatch):
+    """2 Jan 2027: the clips of a look were prepared two at a time."""
+    together, cutting, overlaps = threading.Barrier(3, timeout=20), threading.Lock(), []
+    cut, store = clip_inputs.cut_clip, clip_inputs.store_clip
+
+    def one_cut(*args: Any, **more: Any) -> Any:
+        overlaps.append(not cutting.acquire(blocking=False))
+        try:
+            return cut(*args, **more)
+        finally:
+            cutting.release()
+
+    def upload(*args: Any, **more: Any) -> Any:
+        together.wait()  # breaks unless all three are on their way
+        return store(*args, **more)
+
+    look_id = wanted(world, chat)
+    drawn_all(world, ok(call(world, look_id)))
+    ok(tap(world, look_id))
+    monkeypatch.setattr(clip_inputs, "cut_clip", one_cut)
+    monkeypatch.setattr(clip_inputs, "store_clip", upload)
+    assert run(world) == ["made"] * 3
+    assert overlaps == [False] * 3
+    assert len(world.fake.submits) == len(world.operations()) == 3
+    assert finish(world, look_id)["placed"] == 3

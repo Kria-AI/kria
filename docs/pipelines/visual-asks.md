@@ -193,6 +193,9 @@ colours, from the words alone 57%.
 | L12 | Something is drawn or bought without her yes to the notice | Refused before anything is ordered | `test_l12_*` |
 | L13 | Night becomes day (it did in the test) | The words for the model ask to keep each shot's time of day and weather | prompt, not tested |
 | L14 | "Like a film camera took it" becomes a plain faded tone, or a painting, scratches and borders | The words for the model make it a look (Emir, 1 January) that stays a real recording: film colours, glow, moving grain | prompt, not tested with the real models |
+| L16 | A photo shown for a second is sent to fal as a clip and paid as two seconds of video | A photo shown for 2 seconds or less takes the picture she saw, held still. Nothing is sent or paid. A longer one, and a photo with an ask of its own, still gets a moving clip | `test_l16_*` |
+| L17 | A clip is finished at fal, and she waits because the worker that asks fal is busy with previews | Her app reads every few seconds, and a read asks fal itself once the worker is 12 seconds late, about two clips at a time | `test_l17_*` |
+| L18 | The clips of a look wait for each other before they are sent | One message has four shots, which are uploaded and ordered together. Only the cutting stays one at a time, for the small machine's memory | `test_l18_*` |
 
 ### Shots and videos of any length
 
@@ -219,10 +222,32 @@ dissolves the finished parts into one clip, which is a free row of its own and t
 | N6 | A part shows up in Visuals, or in the video before the others are there | Only the joined clip is a Visual and can be placed | `test_n1_*` |
 | N7 | A bad part is joined before it was made again | Joining waits until no part is made or due to be made again | `test_n7_*` |
 | N8 | Parts stay in storage after they are joined, or are used again after she deleted the clip | They are deleted and marked `joined_into` | `test_n1_*` |
-| N9 | AI versions use up the 20 visuals she can place | They are not counted, on the server and in the app | `test_n9_*`, `testN9*` |
+| N9 | She is stopped at a twentieth picture | No count (Emir, 2 January 2027: "keep fal limit only"). One saved edit holds 200 visuals of every kind, which keeps it small enough to load | `test_n9_*`, `testN9*` |
+| N10 | She waits and we pay for seconds the video never shows | A change of footage is sent and paid by the frame: what is shown at 24 a second, filled up to 4n + 1, which the model answers in full (2 January 2027: 61 and 177 frames came back whole, 72 came back as 69). At least 49 frames, because the model refuses less than 2 s. Orders from before, in whole seconds, are finished as they were | `test_n10_*`, `test_n1_*` |
+| N11 | The frames that are filled up break the notice with "up to five seconds" | A piece of just under five seconds is sent as 120 frames, never 121, and its last three stand still | `test_n11_*`, `test_6_*` |
 | T1 | A clip that plays faster or slower is out of step with its AI version | The footage is sent as the video plays it. Another speed is another shot (`ask_clip_gone`) | `test_t1_*` |
 | T2 | A frozen clip shows footage after its freeze | The last picture stands still in the piece too | `test_t2_*` |
 | T3 | A new clip in a horizontal video has black bars | It is made in 16:9 | `test_t3_*` |
+
+### Short shots of a look in one request
+
+The model refuses less than 2 s, so a shot of 0.8 s is paid as two. The shots of a look that are
+shorter than that are sent as one video with hard cuts, up to six shots and 8 s, each with its own
+preview as a numbered picture (`visual_shared.py`). Tested once with the real model on 2 January 2027:
+six shots cost 37% less and took 5 minutes, against 19 minutes of waiting one after another. What comes
+back is split at its cuts, and from then on each shot has a take of its own: undo, moving, retrimming
+and making one again work as for any other.
+
+| Row | What could go wrong | What happens | Test |
+|---|---|---|---|
+| J1 | The model cuts a frame early or late, and a shot starts with a picture of its neighbour | It is split where the picture really jumps, at most three frames from where the cut was sent. Without a clear jump it is split where it was sent | `test_j1_*` |
+| J2 | Two taps, or a message that comes twice, buy the shots together and alone as well | Which shots go together is written down once, under the chat's lock, and they have one paid row | `test_j2_*` |
+| J3 | While they are made, one of them still looks as if it can be tapped, and is bought again | The shared row counts as a take of each of its shots until it is split | `test_j2_*` |
+| J4 | One shot comes out badly, and all are paid again | Every shot is checked. A bad one is made again alone, from its own two seconds of footage | `test_j4_*` |
+| J5 | The shared request fails | Each of its shots has failed. The next tap makes them one by one | `test_j5_*` |
+| J6 | One shot has left the video, or has no picture | The others are still made together | `test_j6_*` |
+| J7 | A shot at the end of its file starts later in its piece, and is checked against other seconds | The take says where the shot starts in its piece, for the check and for another try | `test_j7_*` |
+| J8 | More than five seconds go out under the notice that says five | Together they last five seconds at most for an account with that notice | `test_j8_*` |
 
 ### A changed clip in the timeline
 

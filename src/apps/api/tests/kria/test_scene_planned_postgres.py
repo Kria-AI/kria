@@ -60,8 +60,10 @@ import uuid
 import pytest
 from fastapi import HTTPException
 
+from app.agents.scene_proposer import SceneProposerOutput
 from app.kria import scene_backend
 from app.services.client_protocol import SCENE_SETS_FEATURE, clear_request_context
+from app.services.scene_ideas import propose_scene_ideas
 from app.services.scene_set_open import open_planned_set, open_server_set
 from tests.kria import scene_planned_chain as chain
 from tests.kria.scene_set_chain import scene_answer
@@ -141,7 +143,7 @@ def test_p4_an_asked_scene_is_kept_ahead_of_the_cap_and_of_every_other_idea(monk
     named, ideas = _offer(world)
     assert [r["title"] for r in named["scenes"]] == ["Next week"]
     assert [r["state"] for r in named["scenes"]] == ["making"]
-    assert len(ideas["scenes"]) == 3 and ideas["max_scenes"] == 3
+    assert len(ideas["scenes"]) == 3 and ideas["max_scenes"] == 48
 
 
 def test_p4_an_asked_scene_the_timing_rules_drop_is_logged(monkeypatch, caplog):
@@ -264,16 +266,18 @@ def test_p8_p12_two_devices_and_the_cap_left_by_named_scenes(monkeypatch):
     named, ideas = _offer(world)
     assert [r["title"] for r in named["scenes"]] == ["Our 4-3-3", "12 goals"]
     assert [r["title"] for r in ideas["scenes"]] == ["Three in a row", "Training days"]
-    assert ideas["max_scenes"] == 2
+    assert ideas["max_scenes"] == 48
     ids = chain.set_ids(world)
     rows = [uuid.UUID(r["id"]) for r in ideas["scenes"]]
 
     async def go() -> None:
-        with pytest.raises(HTTPException) as over:
+        with pytest.raises(ValueError, match="at most 48"):
             await chain.pick(
-                world, ids["ideas"], picks=[(rows[0], None), (rows[1], None)], own=["Our crest"]
+                world,
+                ids["ideas"],
+                picks=[(rows[0], None), (rows[1], None)],
+                own=["Our crest"] * 48,
             )
-        assert over.value.status_code == 422
         first = await chain.pick(world, ids["ideas"], picks=[(rows[0], None)])
         again = await chain.pick(world, ids["ideas"], picks=[(rows[0], None)])
         assert again == first
@@ -710,3 +714,27 @@ def test_p23_a_scene_before_the_first_video_is_in_the_takes_language(monkeypatch
     _run(chain.make(world, chain.set_ids(world)["named"], named["scenes"][0]["id"]))
     (op,) = chain.operations(world)
     assert op.request_metadata["frame_check"]["design"]["language"] == spoken
+
+
+def test_l2_every_scene_she_asks_for_is_kept_and_kria_adds_only_up_to_four():
+    """2 Jan 2027, Emir: "keep fal limit only". The fifth scene of one request was dropped."""
+    said = [f"Now this is story number {name} today." for name in "one two six ten".split() * 2]
+    said = [line.replace("story", f"story{n}") for n, line in enumerate(said)]
+    words = [
+        {"text": word, "start_s": 4 * n + 0.4 * at, "end_s": 4 * n + 0.4 * at + 0.35}
+        for n, line in enumerate(said, 1)
+        for at, word in enumerate(line.split())
+    ]
+
+    def ideas(asked: int) -> list[bool]:
+        rows = [
+            _idea(n, f"this is story{n - 1} number", f"Story {n}", asked=n <= asked)
+            for n in range(1, 9)
+        ]
+        found = propose_scene_ideas(
+            words, take_s=40.0, run_agent=lambda _: SceneProposerOutput(ideas=rows)
+        )
+        return [idea.asked for idea in found.ideas]
+
+    assert ideas(asked=7) == [True] * 7
+    assert ideas(asked=1) == [True, False, False, False]

@@ -35,8 +35,8 @@ from app.services.suggestions.kinds.generated_overlay import QUOTED_COST_USD
 EVENT_TYPE = "overlay_set"
 STATE_KEY = "overlay_sets"
 SCHEMA_VERSION = 1
-MAX_SETS = 8
-MAX_PROMPTS = 6
+MAX_SETS = 50
+MAX_PROMPTS = 48
 MAX_PROMPT_CHARS = 300
 PLAN_CLAIM_TTL = timedelta(minutes=5)
 ATTEMPT_NAMESPACE = uuid.UUID("0e6a9c52-7d41-5b38-8f2a-3c1d9b6e4a70")
@@ -76,7 +76,7 @@ class OverlaySetOpen(BaseModel):
 
 
 class OverlayComposeBody(BaseModel):
-    """ "Let Kria decide" is ``automatic``, no rows. "Describe them" is ``prompt``, 1 to 6 rows."""
+    """ "Let Kria decide" is ``automatic``, no rows. "Describe them" is ``prompt``, its rows."""
 
     model_config = ConfigDict(extra="forbid")
     mode: Literal["automatic", "prompt"]

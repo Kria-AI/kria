@@ -38,7 +38,6 @@ import numpy as np
 from PIL import Image
 
 from app.pipeline.scene_doc import (
-    CANVAS_W,
     READABLE_OPACITY,
     SceneDoc,
     ScenePrimitive,
@@ -238,7 +237,7 @@ def read_frame(doc: SceneDoc, frame: int, image: Image.Image) -> FrameReading:
     edges = _edge_fraction(luma)
     if luma.mean() < BLACK_MEAN and np.percentile(luma, 99) < BLACK_P99:
         return FrameReading(frame, (FrameFinding("black_frame", frame),), (), edges)
-    scale = rgb.shape[1] / CANVAS_W
+    scale = rgb.shape[1] / doc.canvas.width
     texts = judged_texts(doc, frame)
     findings = [f for p in texts for f in _text_findings(p, frame, rgb, scale)]
     return FrameReading(frame, tuple(findings), tuple(p.node.id for p in texts), round(edges, 5))

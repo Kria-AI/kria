@@ -39,8 +39,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.pipeline import font_coverage
 from app.pipeline.scene_doc import (
-    CANVAS_H,
-    CANVAS_W,
     DEFAULT_FONT,
     MIN_TEXT_PX,
     ArrowNode,
@@ -144,7 +142,7 @@ def covered_footage_issues(doc: SceneDoc) -> list[SceneIssue]:
         for node, path in _walk(doc.nodes, "nodes")
         if isinstance(node, RectNode)
         and node.fill is not None
-        and node.width * node.height >= _COVERS_FRAC * CANVAS_W * CANVAS_H
+        and node.width * node.height >= _COVERS_FRAC * doc.canvas.width * doc.canvas.height
     ]
 
 

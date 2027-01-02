@@ -9010,7 +9010,7 @@ enum EditorOpenIntent { case warm, open }
             guard canAuthorVisuals else { return String(localized: "Adding pictures isn’t available for this edit.") }
             // The same limits `addLibraryVisual` / `admitDeviceVisual` enforce after the upload, checked first
             // so a refused picture is never uploaded.
-            if !NativeShotVersions.hasRoom(document) { return String(localized: "This edit already has 20 visuals. Remove one to paste another.") }
+            if !NativeShotVersions.hasRoom(document) { return String(localized: "This edit already has 200 visuals. Remove one to paste another.") }
             if rendersOnDevice, !phoneAllowsVisualKind("image") || editorSourceTarget(kind: .visual) == nil {
                 return String(localized: "Adding pictures isn’t available for this edit on this iPhone.")
             }

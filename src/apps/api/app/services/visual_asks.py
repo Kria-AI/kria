@@ -13,21 +13,23 @@ import copy
 import hashlib
 import math
 import tempfile
+import threading
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_UP, Decimal
 from pathlib import Path
 from typing import Any, Literal
 
 import structlog
 from fastapi import HTTPException
 from google.api_core.exceptions import NotFound
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, object_session
 
 from app import storage
 from app.agents._runtime import RunContext
+from app.agents.model_registry import IMAGE_MODEL
 from app.config import settings
 from app.database import sync_session
 from app.kria.reply_language import say
@@ -59,8 +61,9 @@ from app.services.fal_video_jobs import (
     VideoJobRefused,
     quote_video_job,
     submit_video_job,
+    usd,
 )
-from app.services.frame_inputs import FrameInput
+from app.services.frame_inputs import FrameInput, FrameRefused, load_frame
 from app.services.generated_media_consent import longest_footage_s, require_footage_consent
 from app.services.generated_scenes import (
     add_scene_visual,
@@ -84,9 +87,13 @@ Kind = Literal["change_clip", "new_clip", "add_graphic"]
 _NAMESPACE = uuid.UUID("5d0b0f43-7f0b-5a86-9b2f-1c3a5e6d2f10")
 _FACTS = visual_checks.FACTS
 _BLOCK = "visual-"
+SHARED = "shared"  # on a request for several shots at once (`visual_shared.py`)
 _SHORTEST_S = {"change_clip": 2, "new_clip": 3}
 # Up to this much is cut and ordered while her tap waits. More goes to the render worker.
 _AT_ONCE_S = 5
+# A photo shown for longer than this is made into a moving clip, also for a look.
+_SHORT_PHOTO_S = 2.0
+_CUTTING = threading.Lock()  # one encode at a time in a worker: the small machine has 1 GB
 # A part whose message was lost is ordered again this long after the video's last paid clip.
 _LOST_AFTER, _SENDS = timedelta(minutes=4), 3
 _MAX_JOINED_BYTES = 480 * 1024 * 1024  # a phone takes 512 MB (`phone_visuals`)
@@ -153,10 +160,6 @@ def message(code: str) -> str:
         "graphic_limit": lambda: say(
             en="You've reached today's limit for new animations. Try again tomorrow.",
             tr="Bugünkü yeni animasyon sınırına ulaştın. Yarın yeniden dene.",
-        ),
-        "graphic_portrait_only": lambda: say(
-            en="Animations only work in vertical videos for now.",
-            tr="Animasyonlar şimdilik yalnızca dikey videolarda çalışıyor.",
         ),
         "graphics_full": lambda: say(
             en="There are too many pictures and animations in this video. Take one out first.",
@@ -366,15 +369,24 @@ def _pieces(place: Seat, kind: Kind) -> list[shot_pieces.Piece]:
     quiet = place.pauses if isinstance(place, FootageSeat) else ()
     half_s = shot_pieces.FADE_FRAMES / shot_pieces.FPS / 2  # the middle of the fade is in the pause
     cuts = [at_s - half_s for at_s in quiet]
-    return shot_pieces.pieces(covers(place), cuts, longest_s=longest_s, shortest_s=shortest_s)
+    return shot_pieces.pieces(
+        covers(place),
+        cuts,
+        longest_s=longest_s,
+        shortest_s=shortest_s,
+        exact=kind == "change_clip",
+    )
 
 
 def _seconds(place: Seat, kind: Kind) -> int:
-    return sum(piece.seconds for piece in _pieces(place, kind))
+    """For the card, which shows whole ones."""
+    return round(sum(piece.seconds for piece in _pieces(place, kind)))
 
 
 def _price(place: Seat, kind: Kind) -> Decimal:
-    return USD_PER_SECOND[_MODEL[kind]]["720p"] * _seconds(place, kind)
+    rate = USD_PER_SECOND[_MODEL[kind]]["720p"]
+    whole = sum((usd(rate, piece.seconds) for piece in _pieces(place, kind)), Decimal(0))
+    return whole.quantize(Decimal("0.01"), ROUND_UP)
 
 
 def _opened(db: Session, edit: Editable) -> Any:
@@ -519,7 +531,9 @@ def _ask(edit: Editable, item_id: uuid.UUID, ask_id: uuid.UUID) -> dict[str, Any
 def _takes(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, ask_id: uuid.UUID
 ) -> list[GeneratedMediaOperation]:
-    """Every take of this ask, the newest last."""
+    """Every take of this ask, the newest last. One it shares with others counts until it is split
+    into a take for each of them (row J3)."""
+    noted = GeneratedMediaOperation.request_metadata
     return list(
         db.scalars(
             select(GeneratedMediaOperation)
@@ -527,7 +541,11 @@ def _takes(
                 GeneratedMediaOperation.user_id == owner_id,
                 GeneratedMediaOperation.plan_item_id == item_id,
                 GeneratedMediaOperation.capability == "video",
-                GeneratedMediaOperation.request_metadata[_FACTS]["ask_id"].astext == str(ask_id),
+                or_(
+                    noted[_FACTS]["ask_id"].astext == str(ask_id),
+                    noted[SHARED]["asks"].contains([str(ask_id)])
+                    & (GeneratedMediaOperation.state != "ready"),
+                ),
             )
             .order_by(GeneratedMediaOperation.created_at)
         )
@@ -590,6 +608,9 @@ def make(
     preview = visual_previews.frame(edit.thread, str(ask_id)) if with_preview else None
     ctx = RunContext(creator_id=str(owner_id), plan_item_id=str(item_id), job_id=str(edit.job.id))
     db.rollback()  # reading footage holds no lock and no connection
+    if _needs_no_clip(ask, place, file, preview):
+        _still(owner_id, item_id, ask, place, whole, preview)
+        return
     source, trim_s = None, 0.0
     if kind == "change_clip":
         source, trim_s = _piece(owner_id, item_id, file, place, whole)
@@ -597,6 +618,51 @@ def make(
     facts = _facts(ask, asdict(place), whole, trim_s)
     nth = sum(shot_pieces.piece_of(take) is None for take in tried)
     _buy(db, ctx, kind, payload, source, facts, nth=nth, preview=preview)
+
+
+def _needs_no_clip(ask: dict[str, Any], place: Seat, file: Any, preview: Any) -> bool:
+    """A photo stands still, so for a look the picture she saw is all there is to show. On a longer
+    one the grain or the brush of the look should move, and an ask of its own may be to move it."""
+    look = ask.get("look_id") and preview is not None and file is not None and file.photo
+    return bool(look and covers(place) <= _SHORT_PHOTO_S)
+
+
+def _still(
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    ask: dict[str, Any],
+    place: Seat,
+    whole: shot_pieces.Piece,
+    preview: FrameInput,
+) -> None:
+    """The take of a short photo, made here of its picture (row L16)."""
+    key = uuid.uuid5(_NAMESPACE, f"{ask['ask_id']}:still:{whole.frames}:{preview.pixel_hash}")
+    ratio = _RATIO[place.canvas]
+    canvas = fal_video_jobs._CANVASES[ratio]
+    with tempfile.TemporaryDirectory(prefix="visual-still-") as directory:
+        picture, clip = Path(directory) / "picture.png", Path(directory) / "still.mp4"
+        try:
+            picture.write_bytes(load_frame(owner_id, item_id, preview))
+        except FrameRefused:
+            raise AskRefused("ask_unavailable") from None
+        with _CUTTING:
+            generated_clip.still_copy(picture, clip, canvas, frames=whole.frames)
+        video = inspect_full_screen_video(clip, canvas)
+        path = scene_video_path(owner_id, item_id, key, video.sha256)
+        stored = store_verified_video(clip, path, sha256=video.sha256)
+    with sync_session() as db:
+        fal_video_jobs._lock_for_a_visual(db, owner_id, item_id)
+        if db.get(GeneratedMediaOperation, key) is not None:  # two messages at once (row L4)
+            return
+        facts, payload = _facts(ask, asdict(place), whole, 0.0), {"aspect_ratio": ratio}
+        operation = _free_take(
+            key, owner_id, item_id, IMAGE_MODEL, preview.pixel_hash, facts, payload=payload
+        )
+        db.add(operation)
+        add_scene_visual(db, operation, video, stored, prompt="", title="", cutaway=True)
+        asset_id = operation.asset_id
+        db.commit()
+    enqueue_poster(asset_id)
 
 
 def _payload(
@@ -689,6 +755,8 @@ def remake(operation_id: uuid.UUID) -> str:
             db.rollback()  # sending footage holds no lock
             source = clip_inputs.ClipInput(**kept) if kept else None
             facts = {**facts, "remake_of": str(operation_id)}
+            if moved := facts.pop(visual_checks.SENT_TRIM, 0.0):  # of a shared one (row J7)
+                facts["trim_s"] += moved
             _buy(db, ctx, ask["kind"], payload, source, facts, nth=nth, preview=preview)
         except (AskRefused, GroupRefused, scene_placement.PlacementRefused, HTTPException) as exc:
             db.rollback()
@@ -724,9 +792,10 @@ def _piece(
             if file.photo:
                 size = boundary_pictures.photo_size(local)
                 crop = intro._within(place.crop, size, place.canvas)
-                still = clip_inputs.still_clip(
-                    local, target, seconds=seconds, canvas=ratio, crop=crop
-                )
+                with _CUTTING:
+                    still = clip_inputs.still_clip(
+                        local, target, seconds=seconds, canvas=ratio, crop=crop
+                    )
                 return clip_inputs.store_clip(folder, still, seconds=seconds), 0.0
             probed = reference_frames._probe(local)
             size = reference_frames._upright_size(
@@ -740,17 +809,18 @@ def _piece(
                 file_s = probed["pts"][-1] - probed["pts"][0] + _FRAME_S
                 start_s = min(wanted_s, max(0.0, file_s - seconds * place.rate))
             trim_s = (wanted_s - start_s) / place.rate if until_s is None else 0.0
-            piece = clip_inputs.cut_clip(
-                local,
-                target,
-                start_s=start_s,
-                seconds=seconds,
-                canvas=ratio,
-                crop=_shown_part(place, size, file.proxy_of),
-                needed_s=trim_s + part.covers_s,
-                rate=place.rate,
-                until_s=until_s,
-            )
+            with _CUTTING:
+                piece = clip_inputs.cut_clip(
+                    local,
+                    target,
+                    start_s=start_s,
+                    seconds=seconds,
+                    canvas=ratio,
+                    crop=_shown_part(place, size, file.proxy_of),
+                    needed_s=trim_s + part.covers_s,
+                    rate=place.rate,
+                    until_s=until_s,
+                )
             kept = clip_inputs.store_clip(folder, piece, seconds=seconds)
         except (clip_inputs.ClipRefused, ReferenceFrameError, OSError, NotFound):
             raise AskRefused("ask_clip_unusable") from None
@@ -896,7 +966,9 @@ def _last_order(db: Session, item_id: uuid.UUID) -> datetime | None:
 def nudge(
     db: Session, edit: Editable, ask: dict[str, Any], tried: list[GeneratedMediaOperation]
 ) -> None:
-    """Sends again what was lost of an ask that is being made (rows C5 and N5). Commits."""
+    """Sends again what was lost of an ask that is being made (rows C5 and N5), and asks fal when
+    the worker is late. Commits."""
+    fal_video_jobs.poll_late_ones(db, tried)
     for take in tried:
         if (
             visual_checks.message_was_lost(take)
@@ -1057,17 +1129,31 @@ def _joined(
     whole = shot_pieces.Piece(0, covered, math.ceil(covered / shot_pieces.FPS))
     facts = _facts(ask, first["seat"], whole, 0.0) | {"tap": ask["pieces"]["tap"]}
     digest = hashlib.sha256(":".join(str(take.id) for take in takes).encode()).hexdigest()
+    more = {
+        **{"payload": {**takes[0].request_metadata["payload"]}},
+        **{"parts": [str(take.id) for take in takes]},
+        **visual_checks.of_parts(takes),
+    }
+    return _free_take(key, owner_id, item_id, takes[0].model, digest, facts, **more)
+
+
+def _free_take(
+    key: uuid.UUID,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    model: str,
+    digest: str,
+    facts: dict[str, Any],
+    **more: Any,
+) -> GeneratedMediaOperation:
+    """A finished take that was made here and not at fal."""
     return GeneratedMediaOperation(
         id=key,
         **{"user_id": owner_id, "plan_item_id": item_id, "capability": "video", "state": "ready"},
-        **{"client_event_id": f"take:{key.hex}", "take_key": key.hex, "model": takes[0].model},
+        **{"client_event_id": f"take:{key.hex}", "take_key": key.hex, "model": model},
         **{"request_digest": digest, "approved_digest": digest},
         **{"estimate_usd": Decimal(0), "actual_usd": Decimal(0)},
-        request_metadata={
-            **{_FACTS: facts, "payload": {**takes[0].request_metadata["payload"]}},
-            **{"parts": [str(take.id) for take in takes]},
-            **visual_checks.of_parts(takes),
-        },
+        request_metadata={_FACTS: facts, **more},
     )
 
 
@@ -1128,7 +1214,7 @@ def _shown(
     """The take she gets and the state of the ask, also while its parts are made."""
     whole, order = _of(tried, None), ask.get("pieces")
     if order and not any(
-        take.request_metadata[_FACTS].get("tap") == order["tap"] for take in whole
+        (take.request_metadata.get(_FACTS) or {}).get("tap") == order["tap"] for take in whole
     ):
         found = _look_up(order, tried)
         if found.making or not (found.failed or order.get("refused")):

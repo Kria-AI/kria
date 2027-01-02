@@ -1,4 +1,5 @@
-"""Scene ideas for a Talking take: up to four, each resting on words the creator said (KRI-1708).
+"""Scene ideas for a Talking take, each resting on words the creator said (KRI-1708): every one she
+asked for, and Kria's own up to four in all.
 
 ``propose_scene_ideas(words, ...)`` is text only. The model (``nova.plan.scene_proposer``)
 answers with a sentence id and a quote; it never writes seconds. This module owns the clock and
@@ -23,7 +24,7 @@ Checks, in order, per idea (the model's order is its ranking):
    or the next card or the last second comes before it ends) is refused, never shortened;
 5. the scene stays out of the first ``HOOK_FREE_S`` and last ``TAIL_FREE_S`` seconds and out of
    ``occupied`` (existing full-screen cards), and out of the windows of ideas already kept;
-6. at most ``MAX_IDEAS`` are kept.
+6. every idea she asked for is kept, and Kria's own only up to ``MAX_IDEAS`` in all.
 
 The quote handed back is the transcript's own text for the matched words, never the model's string.
 The match uses ``app.text_fold.word_key`` on both sides, not ``overlay_generation._tokens``
@@ -57,7 +58,7 @@ from app.pipeline.scene_doc import MAX_SCENE_S
 from app.services.scene_duration import requested_seconds
 from app.text_fold import word_key
 
-MAX_IDEAS = 4
+MAX_IDEAS = 4  # she may ask for more
 MIN_SCENE_S = MIN_SLOT_S
 # Fewer spoken words than this is a greeting, not a talk. Counted on words, never on their text.
 MIN_SPOKEN_WORDS = 8
@@ -431,7 +432,8 @@ def propose_scene_ideas(
     run_agent: SceneRunner | None = None,
     ctx: RunContext | None = None,
 ) -> SceneIdeas:
-    """Up to ``MAX_IDEAS`` scenes for the take ``words`` (``text``, ``start_s``, ``end_s``).
+    """The scenes she asked for, filled up to ``MAX_IDEAS`` with Kria's own, for the take ``words``
+    (``text``, ``start_s``, ``end_s``).
 
     ``take_s`` is the take's length. ``occupied`` are ``(start_s, end_s)`` windows of existing
     full-screen cards. ``brief`` is a ``CreativeBrief`` or ``None``; ``request`` the creator's
@@ -551,7 +553,7 @@ def _check(
         if _clashes(start, end, claimed):
             drop("overlaps_idea", idea)
             continue
-        if len(kept) >= MAX_IDEAS:
+        if len(kept) >= MAX_IDEAS and not idea.asked:
             drop("over_limit", idea)
             continue
         quote_words = stream[found[0] : found[1] + 1]

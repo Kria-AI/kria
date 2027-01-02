@@ -7,6 +7,7 @@ import unicodedata
 from uuid import NAMESPACE_URL, uuid5
 
 from app.agents._runtime import SUCCESS_OUTCOMES, AgentError
+from app.agents._schemas.visual_block import MAX_VISUAL_ROWS
 from app.agents.overlay_placement import MAX_PLACEMENT_ASSETS
 from app.services.overlay_generation import PlannedOverlay, _speech_start, _tokens
 from app.services.passage_placement import PlacementCandidate
@@ -375,7 +376,7 @@ def library_plan(db, owner_id, item_id, body, ctx, *, allow_semantic):
         duration=context.duration_s,
         insertion=context.insertion_base,
         occupied=occupied,
-        capacity=max(0, 20 - len(blocks)),
+        capacity=max(0, MAX_VISUAL_ROWS - len(blocks)),
         semantic=semantic if allow_semantic else None,
     )
     unplaced.update(dict.fromkeys(existing.intersection(ids), "already_placed"))

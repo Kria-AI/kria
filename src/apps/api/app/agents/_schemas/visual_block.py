@@ -18,8 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator,
 from app.agents._schemas.visual_editor import VisualEditorStyle
 from app.services.editor_limits import PLAYBACK_RATE_MAX, PLAYBACK_RATE_MIN
 
-MAX_VISUAL_BLOCKS = 20  # of her own: what Kria made for her is not counted (`is_made_by_kria`)
-# What one list of an edit holds (`GuidedEditRevisionState.visual_blocks`, `EditorState`).
+# What one list of an edit holds (`GuidedEditRevisionState.visual_blocks`, `EditorState`). She may
+# place as many pictures as she wants: this only keeps one saved edit to a size that loads.
 MAX_VISUAL_ROWS = 200
 MAX_BLOCK_DURATION_S = 10.0
 MIN_MEDIA_DURATION_S = 0.1
@@ -28,7 +28,6 @@ MAX_MONTAGE_SHOTS = 12
 _FRAME_TOLERANCE_S = 1.0 / 24.0
 # ``visual-<ask>``, or ``visual-<ask>~2`` for the second piece of a cut (`shot_versions.py`).
 SHOT_VERSION_ROW = re.compile(r"^visual-([0-9a-fA-F-]{36})(?:~\d+)?$")
-GRAPHIC_ROW = re.compile(r"^graphic-[0-9a-fA-F-]{36}$")  # `services/visual_graphics.py`
 
 
 class Crop(BaseModel):
@@ -272,15 +271,8 @@ def is_shot_version(row: Any) -> bool:
     return SHOT_VERSION_ROW.match(str(row_id)) is not None
 
 
-def is_made_by_kria(row: Any) -> bool:
-    """A clip changed with AI, or an animation, words or a sticker on top: as many as she wants."""
-    row_id = row.get("id") if isinstance(row, dict) else getattr(row, "id", None)
-    return is_shot_version(row) or GRAPHIC_ROW.match(str(row_id)) is not None
-
-
 def too_many_visuals(rows: Sequence[Any]) -> bool:
-    hers = sum(not is_made_by_kria(row) for row in rows)
-    return hers > MAX_VISUAL_BLOCKS or len(rows) > MAX_VISUAL_ROWS
+    return len(rows) > MAX_VISUAL_ROWS
 
 
 def coerce_visual_blocks(raw: list[dict] | None) -> list[VisualBlock]:
@@ -288,11 +280,7 @@ def coerce_visual_blocks(raw: list[dict] | None) -> list[VisualBlock]:
     if not raw:
         return []
     out: list[VisualBlock] = []
-    hers = 0
-    for item in raw:
-        hers += not is_made_by_kria(item)
-        if hers > MAX_VISUAL_BLOCKS and not is_made_by_kria(item):
-            continue
+    for item in raw[:MAX_VISUAL_ROWS]:
         try:
             out.extend(_VISUAL_BLOCK_LIST.validate_python([item]))
         except Exception:  # noqa: BLE001 - tolerant read path by design
@@ -303,7 +291,7 @@ def coerce_visual_blocks(raw: list[dict] | None) -> list[VisualBlock]:
 def validate_visual_blocks(raw: list[dict] | list[VisualBlock], *, duration_s: float) -> list[dict]:
     """Strict user/agent write validation, including bounds and overlap."""
     if too_many_visuals(raw):
-        raise ValueError(f"Maximum {MAX_VISUAL_BLOCKS} visual blocks allowed")
+        raise ValueError(f"Maximum {MAX_VISUAL_ROWS} visual blocks allowed")
     blocks = parse_visual_blocks(raw)
     ordered_structured = sorted(
         (block for block in blocks if not isinstance(block, MediaBlock)),

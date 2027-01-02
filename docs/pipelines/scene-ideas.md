@@ -1,7 +1,7 @@
 # Scene ideas (KRI-1708, Generated scenes step 4)
 
 `services/scene_ideas.propose_scene_ideas(...)` reads a Talking take (word times), the clip
-records and the creative brief, and proposes up to four scenes the creator could add. Text only:
+records and the creative brief, and proposes up to four scenes (and every one her request asks for) the creator could add. Text only:
 nothing is rendered or spent beyond one small model call. Each idea carries a title, the creator's
 own quoted words with the time they were said, one line on what the scene shows, `cover` (the
 voice keeps running) or `segment` (the take pauses), and a length.

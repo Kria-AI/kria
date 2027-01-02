@@ -8,7 +8,7 @@ read by, builds at ``scene_set_min_client_protocol`` that name ``sceneSets`` in
 ``X-Kria-Client-Features``, for accounts admitted by ``GENERATED_SCENES_*``, with a scene backend
 registered.
 
-Phases: ``ideas`` (up to four text-only ideas wait for an answer, nothing is rendered or spent),
+Phases: ``ideas`` (text-only ideas wait for an answer, nothing is rendered or spent),
 ``making`` (the creator answered; at least one picked scene is ``making``) and ``done`` (none is).
 
 Differences from ``overlay_set``: the ideas are the first event (a set never exists without them),
@@ -48,8 +48,10 @@ from app.services.scene_pictures import PICTURE_PRICE_USD
 EVENT_TYPE = "scene_set"
 STATE_KEY = "scene_sets"
 SCHEMA_VERSION = 1
-MAX_SETS = 8
-MAX_SCENES = 4
+# Neither is a limit a creator should meet (Emir, 2027-01-02: "keep fal limit only"). They keep a
+# chat's state and one answer to a sane size.
+MAX_SETS = 50
+MAX_SCENES = 48
 MAX_REQUEST_CHARS = 500
 MAX_PROMPT_CHARS = 500
 ATTEMPT_NAMESPACE = uuid.UUID("5b1e7d3a-92c4-5f60-a8d1-4e0c6b7f3a29")
@@ -338,10 +340,8 @@ def asked_records(
 ) -> dict[Planned, dict[str, Any]]:
     """The sets a request opens: the ideas the proposer marks ``asked`` (the scenes her request
     names) as ``named``, already picked so they are made without asking, and the rest as the
-    one ask, which may take only what the asked ones left of ``MAX_SCENES`` (the proposer keeps
-    at most that many ideas in all, asked ones first). With nothing asked the ask is written even
-    with no ideas, so she can describe her own. Before the first video (KRI-1716) and from chat
-    (KRI-1730)."""
+    one ask. With nothing asked the ask is written even with no ideas, so she can describe her
+    own. Before the first video (KRI-1716) and from chat (KRI-1730)."""
     asked = tuple(i for i in ideas.ideas if i.asked)
     offered = SceneIdeas(ideas=tuple(i for i in ideas.ideas if not i.asked), skipped=ideas.skipped)
     records: dict[Planned, dict[str, Any]] = {}
@@ -353,7 +353,7 @@ def asked_records(
         records["named"] = named
     if offered.ideas or not asked:
         rec = new_record(offered, origin=origin, request=request, max_pictures=max_pictures)
-        records["ideas"] = {**rec, "max_scenes": MAX_SCENES - len(asked)}
+        records["ideas"] = {**rec, "max_scenes": MAX_SCENES}
     return records
 
 

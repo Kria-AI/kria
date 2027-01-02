@@ -13,8 +13,6 @@ import type {
 import {
   type Affine,
   type Box,
-  DESIGN_HEIGHT,
-  DESIGN_WIDTH,
   EMOJI_FAMILY,
   type Hex,
   type MatrixTrack,
@@ -543,7 +541,7 @@ export function createSceneDrawer(
     image,
     drawImage,
     own,
-  });
+  }, request.width / request.scale, request.height / request.scale);
   // Full-canvas shading costs 30-90 ms per 1080x1920 frame in WASM, while a
   // 1:1 image blit costs about 3 ms, so a background that never changes is
   // drawn once at output size. The cached image is opaque, so the blit
@@ -642,8 +640,9 @@ function backgroundPainter(
   background: SceneBackground,
   durationFrames: number,
   tools: BackgroundTools,
+  W: number,
+  H: number,
 ): BackgroundPainter {
-  const W = DESIGN_WIDTH, H = DESIGN_HEIGHT;
   const full = CK.XYWHRect(0, 0, W, H);
   switch (background.type) {
     case "transparent":

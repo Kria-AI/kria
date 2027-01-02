@@ -15,9 +15,18 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from app.pipeline import font_coverage
+from app.pipeline.canvas import LANDSCAPE, PORTRAIT, Canvas
 from app.services.editor_limits import EDITOR_MAX_TIMELINE_S
 
 SCENE_FPS = 30
@@ -43,6 +52,17 @@ SAFE_TOP = 96.0
 # phone_subtitled_lanes.CAPTION_BAND_TOP_FRAC (guarded by test_scene_doc).
 CAPTION_ZONE_TOP_FRAC = 0.62
 CAPTION_ZONE_TOP = CAPTION_ZONE_TOP_FRAC * CANVAS_H
+
+
+def safe_top(canvas: Canvas) -> float:
+    """The same share of the height on both shapes."""
+    return SAFE_TOP * canvas.height / CANVAS_H
+
+
+def caption_zone_top(canvas: Canvas) -> float:
+    return CAPTION_ZONE_TOP_FRAC * canvas.height
+
+
 VISIBLE_OPACITY = 0.02
 READABLE_OPACITY = 0.6
 DEFAULT_FONT = "Inter"
@@ -429,8 +449,21 @@ Background = Annotated[
 class SceneDoc(_Model):
     version: Literal[1] = 1
     duration_frames: Annotated[int, Field(ge=MIN_SCENE_FRAMES, le=MAX_SCENE_FRAMES)]
+    # A graphic over a horizontal video is drawn for 1920x1080 (KRI-1830).
+    shape: Literal["portrait", "landscape"] = "portrait"
     background: Background
     nodes: Annotated[list[Node], Field(min_length=1, max_length=4 * MAX_PRIMITIVES)]
+
+    @property
+    def canvas(self) -> Canvas:
+        return LANDSCAPE if self.shape == "landscape" else PORTRAIT
+
+    @model_serializer(mode="wrap")
+    def _upright_as_before(self, handler: Any) -> dict[str, Any]:
+        out = handler(self)
+        if self.shape == "portrait":  # a worker of the release before knows no shape
+            out.pop("shape", None)
+        return out
 
     def asset_ids(self) -> set[str]:
         """Every picture asset the document draws; the render task resolves these."""
@@ -578,7 +611,7 @@ def check_scene_doc(doc: SceneDoc | Mapping[str, Any]) -> SceneCheck:
             )
         seen.add(primitive.node.id)
     for text in texts:
-        errors.extend(_text_geometry_issues(text))
+        errors.extend(_text_geometry_issues(text, parsed.canvas))
     return SceneCheck(doc=parsed, repairs=tuple(repairs), errors=tuple(errors))
 
 
@@ -804,13 +837,16 @@ def device_box(
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def box_placement_issue(box: tuple[float, float, float, float]) -> str | None:
+def box_placement_issue(
+    box: tuple[float, float, float, float], canvas: Canvas = PORTRAIT
+) -> str | None:
     """`text_off_canvas`, `text_in_caption_zone` or None for one design-unit box."""
     x0, y0, x1, y1 = box
-    if x0 < SAFE_X - 1e-6 or x1 > CANVAS_W - SAFE_X + 1e-6 or y0 < SAFE_TOP - 1e-6:
+    right = canvas.width - SAFE_X
+    if x0 < SAFE_X - 1e-6 or x1 > right + 1e-6 or y0 < safe_top(canvas) - 1e-6:
         return "text_off_canvas"
-    if y1 > CAPTION_ZONE_TOP + 1e-6:
-        return "text_in_caption_zone" if y1 <= CANVAS_H else "text_off_canvas"
+    if y1 > caption_zone_top(canvas) + 1e-6:
+        return "text_in_caption_zone" if y1 <= canvas.height else "text_off_canvas"
     return None
 
 
@@ -819,7 +855,7 @@ def matrix_scale(matrix: Affine) -> float:
     return math.sqrt(abs(a * d - b * c))
 
 
-def _text_geometry_issues(primitive: ScenePrimitive) -> list[SceneIssue]:
+def _text_geometry_issues(primitive: ScenePrimitive, canvas: Canvas) -> list[SceneIssue]:
     node = primitive.node
     assert isinstance(node, TextNode)
     issues: list[SceneIssue] = []
@@ -829,7 +865,7 @@ def _text_geometry_issues(primitive: ScenePrimitive) -> list[SceneIssue]:
     ):
         if opacity < VISIBLE_OPACITY:
             continue
-        code = box_placement_issue(device_box(matrix, corners))
+        code = box_placement_issue(device_box(matrix, corners), canvas)
         if code:
             where = "outside the safe frame" if code == "text_off_canvas" else "in the caption zone"
             issues.append(SceneIssue(code, primitive.path, f"text box is {where} at frame {frame}"))

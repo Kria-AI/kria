@@ -54,7 +54,7 @@ class ClipInput:
     path: str
     generation: str
     sha256: str
-    seconds: int
+    seconds: float
 
     def identity(self) -> dict[str, Any]:
         """What an approval is for. Where the piece is stored is not part of it."""
@@ -69,7 +69,7 @@ def cut_clip(
     target: Path,
     *,
     start_s: float,
-    seconds: int,
+    seconds: float,
     canvas: Literal["9:16", "16:9"],
     crop: Framing | None = None,
     needed_s: float | None = None,
@@ -96,7 +96,7 @@ def cut_clip(
     filters = [f"setpts=(PTS-STARTPTS)/{rate:.9f}"] if abs(rate - 1) > 1e-6 else []
     if until_s is not None:
         filters.append(f"trim=end={max(until_s, 1 / FPS):.6f}")
-    filters += [f"fps={FPS}", f"tpad=stop_mode=clone:stop={seconds * FPS}"]
+    filters += [f"fps={FPS}", f"tpad=stop_mode=clone:stop={round(seconds * FPS)}"]
     if probed["transfer"] in reference_frames._HDR_TRANSFERS:
         filters.append(reference_frames._HDR_TO_SDR)
     if cropped := reference_frames._crop_filter(crop, *size):
@@ -109,7 +109,7 @@ def cut_clip(
     ]
     command = [
         *("ffmpeg", "-y", "-v", "error", "-ss", f"{start_s:.6f}", "-i", str(footage)),
-        *("-map", "0:v:0", "-an", "-vf", ",".join(filters), "-frames:v", str(seconds * FPS)),
+        *("-map", "0:v:0", "-an", "-vf", ",".join(filters), "-frames:v", str(round(seconds * FPS))),
         *(*_ENCODED, str(target)),
     ]
     try:
@@ -119,7 +119,7 @@ def cut_clip(
     return target
 
 
-def still_clip(photo: Path, target: Path, *, seconds: int, canvas: str, crop: Framing) -> Path:
+def still_clip(photo: Path, target: Path, *, seconds: float, canvas: str, crop: Framing) -> Path:
     """``seconds`` of a photo standing still, upright and cropped as the video shows it."""
     width, height = _SIZES[canvas]
     try:
@@ -131,8 +131,8 @@ def still_clip(photo: Path, target: Path, *, seconds: int, canvas: str, crop: Fr
     command = [
         *("ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"),
         *("-s", f"{width}x{height}", "-r", str(FPS), "-i", "pipe:0", "-an"),
-        *("-vf", f"loop=loop={seconds * FPS - 1}:size=1:start=0,{_TO_BT709}"),
-        *("-frames:v", str(seconds * FPS), *_ENCODED, str(target)),
+        *("-vf", f"loop=loop={round(seconds * FPS) - 1}:size=1:start=0,{_TO_BT709}"),
+        *("-frames:v", str(round(seconds * FPS)), *_ENCODED, str(target)),
     ]
     try:
         subprocess.run(
@@ -143,7 +143,29 @@ def still_clip(photo: Path, target: Path, *, seconds: int, canvas: str, crop: Fr
     return target
 
 
-def store_clip(folder: str, local: Path, *, seconds: int) -> ClipInput:
+def join_pieces(parts: list[tuple[Path, int, int]], target: Path, *, frames: int) -> Path:
+    """One video with hard cuts from pieces made here, each given as its file, its first frame that
+    counts and how many do. The last picture stands still until there are ``frames``."""
+    graph = "".join(
+        f"[{n}:v]trim=start_frame={first}:end_frame={first + count},setpts=PTS-STARTPTS[v{n}];"
+        for n, (_, first, count) in enumerate(parts)
+    )
+    graph += "".join(f"[v{n}]" for n in range(len(parts)))
+    graph += f"concat=n={len(parts)}:v=1,tpad=stop_mode=clone:stop=4,fps={FPS}[v]"
+    command = [
+        *("ffmpeg", "-y", "-v", "error"),
+        *(word for path, _, _ in parts for word in ("-i", str(path))),
+        *("-filter_complex", graph, "-map", "[v]", "-an", "-frames:v", str(frames)),
+        *(*_ENCODED, str(target)),
+    ]
+    try:
+        subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        raise ClipRefused("clip_unusable", "The pieces cannot be joined") from exc
+    return target
+
+
+def store_clip(folder: str, local: Path, *, seconds: float) -> ClipInput:
     """Keep a piece under ``folder``, named by its bytes, so storing it again changes nothing."""
     content = local.read_bytes()
     if not 0 < len(content) <= MAX_CLIP_BYTES:

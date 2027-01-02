@@ -264,7 +264,7 @@ final class OverlayBatchTests: XCTestCase {
 
     @MainActor func testPicturesAreMadeAndPickedOnlyUpToTheRoomTheEditHas() throws {
         let session = NativeEditorSession(draft: NativeEditorUITestFixtures.captionVisuals)
-        try Self.fill(session, to: 19)
+        try Self.fill(session, to: NativeShotVersions.mostVisuals - 1)
         let rows = [Self.row(.image, title: "First", start: 0.5), Self.row(.image, title: "Second", start: 1.0),
                     Self.row(.text, title: "10", start: 1.5)]
         let plan = try Self.plan(rows, for: session)

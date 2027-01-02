@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -18,16 +19,22 @@ import pytest
 from app.config import settings
 from app.database import sync_session
 from app.kria import scene_backend
-from app.models import CreationThread
+from app.models import CreationThread, Job, PlanItemAsset
 from app.services import visual_asks, visual_graphics, visual_pool_capacity
 from app.services.client_protocol import SCENE_ALPHA_PROTOCOL
-from app.services.phone_sources import SCENE_ALPHA_SUFFIX
+from app.services.generated_media_consent import LONG_FOOTAGE_CONSENT_VERSION
+from app.services.phone_sources import (
+    PHONE_VISUALS_FIELD,
+    SCENE_ALPHA_SUFFIX,
+    PhoneVisualBinding,
+)
 from app.services.scene_set_backend import SceneSetBackend
 from app.tasks import scene_render
 from tests.kria import cutaway_chat_chain as chat_chain
 from tests.kria import effect_group_chain as phone
 from tests.kria import scene_chat_chain as sc
 from tests.kria import scene_set_chain as scenes
+from tests.kria.test_illustrated_intro_postgres import _world as shaped_world
 from tests.kria.test_illustrated_intro_postgres import (  # noqa: F401 - fixtures
     clips,
     footage,
@@ -45,6 +52,7 @@ from tests.kria.test_visual_asks_postgres import (  # noqa: F401 - fixtures
     call,
     cards,
     chat,
+    consent,
     made,
     world,
 )
@@ -408,6 +416,78 @@ def test_g17_as_many_as_she_wants_in_one_message_and_at_one_moment(world, rig):
     assert len(graphics(save(world))) == 24
     with sync_session() as db:
         assert visual_pool_capacity.occupied_sync(db, world.edit.item_id) == places
+
+
+@pytest.fixture
+def wide(monkeypatch, footage):  # noqa: ANN001, ANN201
+    yield from shaped_world(monkeypatch, footage, "landscape")
+
+
+def test_g21_a_horizontal_video_gets_a_drawing_of_its_own_shape(wide, monkeypatch):
+    for name, value in (("visual_asks_enabled", True), ("visual_asks_user_ids", ["*"])):
+        monkeypatch.setattr(settings, name, value)
+    wide.features += ",clipEdits,longClipEdits"
+    consent(wide, LONG_FOOTAGE_CONSENT_VERSION)
+    talk = rig.__wrapped__(wide, chat.__wrapped__(wide, monkeypatch), monkeypatch)
+    design = answer()
+    design["scene"]["shape"] = "portrait"  # the model has no say in it
+    design["scene"]["nodes"][0] |= {"x": 1500, "width": 700}  # right of an upright frame
+    wide.edit.replay.designs[SUN["prompt"]] = design
+    add(wide, talk)
+    [payload] = wide.edit.replay.designer_payloads
+    assert payload["limits"]["canvas"] == [1920, 1080]
+    assert payload["limits"]["captions_start_at_y"] < 1080
+    [operation] = scenes.operations(wide.edit)
+    assert operation.scene_doc["shape"] == "landscape"
+    with sync_session() as db:
+        kept = db.get(PlanItemAsset, operation.asset_id).analysis
+        assert (kept["width"], kept["height"]) == (1920, 1080)
+    assert len(graphics(save(wide))) == 1
+
+
+def test_g20_an_edit_with_more_than_a_hundred_pictures_is_saved_for_the_phone(world):
+    """2 Jan 2027, Emir: "keep fal limit only". There were 20 pictures, 100 files and, in the
+    recipe the phone draws from, 100 sources."""
+    folder = f"users/{world.edit.user_id}/plan/{world.edit.item_id}/pool"
+    photos = [
+        PhoneVisualBinding(
+            media_id=str(asset_id := uuid.uuid4()),
+            gcs_path=f"{folder}/{asset_id}.jpg",
+            **{"generation": "77", "sha256": f"{number:064x}", "byte_count": 1000},
+            **{"kind": "image", "width": 900, "height": 900},
+        )
+        for number in range(130)
+    ]
+    with sync_session() as db:
+        for photo in photos:
+            db.add(
+                PlanItemAsset(
+                    id=uuid.UUID(photo.media_id),
+                    user_id=world.edit.user_id,
+                    plan_item_id=world.edit.item_id,
+                    gcs_path=photo.gcs_path,
+                    gcs_generation=photo.generation,
+                    **{"kind": "image", "status": "ready", "media_status": "ready"},
+                )
+            )
+        job = db.get(Job, world.edit.job_id, with_for_update=True)
+        known = (job.assembly_plan or {}).get(PHONE_VISUALS_FIELD) or []
+        bound = [*known, *(photo.model_dump(mode="json") for photo in photos)]
+        job.assembly_plan = {**job.assembly_plan, PHONE_VISUALS_FIELD: bound}
+        db.commit()
+        assert visual_pool_capacity.has_room_sync(db, world.edit.item_id)
+    rows = [
+        {
+            **{"id": f"own-{number}", "kind": "media", "media_kind": "image"},
+            **{"asset_id": photo.media_id, "src_gcs_path": photo.gcs_path},
+            **{"start_s": 0.2 + number % 5, "end_s": 1.0 + number % 5},
+            **{"display_mode": "overlay", "z": number},
+        }
+        for number, photo in enumerate(photos)
+    ]
+    recipe = save(world, visual_blocks=rows)
+    shown = [c for t in recipe.tracks if t.kind == "overlay" for c in t.clips]
+    assert len(shown) == 130 and len(recipe.assets) > 130
 
 
 def test_g18_a_drawing_that_fails_is_offered_as_an_ai_change(world, rig):

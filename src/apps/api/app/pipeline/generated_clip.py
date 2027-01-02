@@ -20,7 +20,7 @@ class UnusableClip(ValueError):
     pass
 
 
-def check_provider_clip(path: Path, seconds: int) -> None:
+def check_provider_clip(path: Path, seconds: float) -> None:
     """Refuse a clip our copy cannot be made from. The phone only plays the copy, which has its own
     check, so any format that decodes will do.
 
@@ -49,7 +49,7 @@ def check_provider_clip(path: Path, seconds: int) -> None:
     # The last frame is shown for as long as the others.
     lasts = (float(times[-1]) - float(times[0])) * decoded / (decoded - 1)
     if lasts < seconds - _MAX_SHORT_S:
-        raise UnusableClip(f"the clip lasts {lasts:.2f} s of the {seconds} s asked for")
+        raise UnusableClip(f"the clip lasts {lasts:.2f} s of the {seconds:g} s asked for")
     if stream.get("color_transfer") in _HDR_TRANSFERS:
         raise UnusableClip("the clip is HDR, and our copy does no tone mapping")
 
@@ -78,6 +78,22 @@ def make_phone_copy(
     command = [
         *("ffmpeg", "-v", "error", "-i", str(source), "-map", "0:v:0", "-an", "-vf", picture),
         *exactly,
+        *_encoding_args(str(target), preset="fast", crf="18", include_audio=False, canvas=canvas),
+    ]
+    subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)
+
+
+def still_copy(picture: Path, target: Path, canvas: Canvas = PORTRAIT, *, frames: int) -> None:
+    """A phone copy that shows one picture for ``frames``."""
+    shape = (
+        f"scale={canvas.width}:{canvas.height}:force_original_aspect_ratio=increase:flags=lanczos"
+        ":out_color_matrix=bt709:out_range=tv,"
+        f"crop={canvas.width}:{canvas.height},setsar=1,format=yuv420p,"
+        "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+    )
+    command = [
+        *("ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", str(SCENE_FPS)),
+        *("-i", str(picture), "-an", "-vf", shape, "-frames:v", str(frames)),
         *_encoding_args(str(target), preset="fast", crf="18", include_audio=False, canvas=canvas),
     ]
     subprocess.run(command, check=True, capture_output=True, timeout=_TIMEOUT_S)

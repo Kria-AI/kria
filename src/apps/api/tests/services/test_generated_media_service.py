@@ -542,10 +542,10 @@ def test_legacy_opaque_request_replays_after_transparency_field_is_added(generat
     assert client.images.generate.call_count == 1
 
 
-# ── KRI-1727: a generated picture takes one of the item's 100 Visuals places ─────────
+# ── KRI-1727: a generated picture takes one of the item's Visuals places ─────────
 #
 # Failure list: a picture for full Visuals is paid for (provider called, credit reserved) and
-# then dropped; or it is admitted as the 101st row; or, when an upload takes the last place
+# then dropped; or it is admitted as one row too many; or, when an upload takes the last place
 # while the provider works, the paid bytes are thrown away instead of waiting for a place.
 
 
@@ -569,10 +569,10 @@ def _fill(db, owner, item, count):  # noqa: ANN001, ANN202
 
 def test_full_visuals_refuse_a_picture_before_it_is_paid_for(generated):
     from app.models import GeneratedMediaOperation
-    from app.services.visual_pool_capacity import VisualsFull
+    from app.services.visual_pool_capacity import MAX_POOL_ASSETS, VisualsFull
 
     db, owner, item, client, transport, ctx = generated
-    _fill(db, owner, item, 100)
+    _fill(db, owner, item, MAX_POOL_ASSETS)
     request = GeneratedMediaRequest(
         client_event_id=uuid.uuid4(), capability="image", prompt="Watercolor"
     )
@@ -596,7 +596,7 @@ def test_a_picture_whose_place_is_taken_mid_call_waits_and_is_admitted_later(gen
     from app.services.visual_pool_capacity import MAX_POOL_ASSETS
 
     db, owner, item, client, transport, ctx = generated
-    _fill(db, owner, item, 99)
+    _fill(db, owner, item, MAX_POOL_ASSETS - 1)
     response = client.images.generate.return_value
 
     def upload_takes_last_place(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
@@ -615,7 +615,7 @@ def test_a_picture_whose_place_is_taken_mid_call_waits_and_is_admitted_later(gen
     assert result.pending_content and result.asset_id is None, "paid bytes wait for a place"
     assert operation_response(result)["retryable"] is True
     count = db.query(PlanItemAsset).filter_by(plan_item_id=item.id).count()
-    assert count == MAX_POOL_ASSETS, "never the 101st row"
+    assert count == MAX_POOL_ASSETS, "never a row past the cap"
 
     db.delete(db.query(PlanItemAsset).filter_by(plan_item_id=item.id).first())
     db.commit()

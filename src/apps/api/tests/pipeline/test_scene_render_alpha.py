@@ -10,7 +10,7 @@ from app.pipeline import scene_render
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 def test_a_half_faded_drawing_keeps_its_colour(tmp_path):
-    width, height = scene_render.CANVAS_W, scene_render.CANVAS_H
+    width, height = 1080, 1920
     out = tmp_path / "fade.mp4"
     # CanvasKit's premultiplied pixels for #F4EFE6 at half strength, over the whole frame.
     subprocess.run(

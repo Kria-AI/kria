@@ -109,7 +109,7 @@ export interface SceneRenderRequest {
   version: 1;
   width: number;
   height: number;
-  /** Output px per design unit. The design canvas is 1080x1920. */
+  /** Output px per design unit. The design canvas is 1080x1920, or 1920x1080 over a horizontal video. */
   scale: number;
   duration_frames: number;
   stream: boolean;
@@ -148,6 +148,4 @@ export interface SceneRenderReceipt {
   text: SceneTextReceipt[];
 }
 
-export const DESIGN_WIDTH = 1080;
-export const DESIGN_HEIGHT = 1920;
 export const EMOJI_FAMILY = "Noto Color Emoji";

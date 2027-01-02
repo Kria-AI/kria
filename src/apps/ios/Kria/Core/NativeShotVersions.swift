@@ -23,11 +23,11 @@ enum NativeShotVersions {
         block.kind == "media" && askID(block.id) != nil && block.raw["display_mode"]?.stringValue != "overlay"
     }
 
-    /// How many more visuals of her own fit: the server takes twenty and does not count what Kria made for her, the AI
-    /// versions of her clips and the animations on top (`VisualAsk.cardID`).
-    static func room(_ document: EditorDocument) -> Int {
-        max(0, 20 - document.visualBlocks.filter { askID($0.id) == nil && !$0.id.hasPrefix("graphic-") }.count)
-    }
+    /// The most rows one saved edit holds (`MAX_VISUAL_ROWS`). She may place as many pictures as she wants below it.
+    static let mostVisuals = 200
+
+    /// How many more visuals fit.
+    static func room(_ document: EditorDocument) -> Int { max(0, mostVisuals - document.visualBlocks.count) }
 
     static func hasRoom(_ document: EditorDocument) -> Bool { room(document) > 0 }
 

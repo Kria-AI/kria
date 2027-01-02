@@ -5577,11 +5577,6 @@
    "Bugünkü yeni animasyon sınırına ulaştın. Yarın yeniden dene."
   ],
   [
-   "app/services/visual_asks.py",
-   "Animations only work in vertical videos for now.",
-   "Animasyonlar şimdilik yalnızca dikey videolarda çalışıyor."
-  ],
-  [
    "app/kria/visual_chat.py",
    "I'm making it now. It goes into your video when it's ready.",
    "Şimdi yapıyorum. Hazır olunca videona eklenir."
@@ -6967,6 +6962,11 @@
    "app/services/visual_asks.py",
    "Kria can't change this clip. Tilted clips and cards don't work with this yet.",
    "Kria bu klibi değiştiremiyor. Eğilmiş klipler ve kartlarla bu henüz çalışmıyor."
+  ],
+  [
+   "app/services/visual_graphics.py",
+   "Animations only work in vertical videos for now.",
+   "Animasyonlar şimdilik yalnızca dikey videolarda çalışıyor."
   ]
  ]
 }

@@ -20,7 +20,6 @@ from sqlalchemy import func, select
 from app import storage
 from app.agents._schemas.visual_block import (
     coerce_visual_blocks,
-    is_shot_version,
     validate_visual_blocks,
 )
 from app.config import settings
@@ -158,7 +157,7 @@ def test_n1_a_long_shot_is_changed_from_its_first_second_to_its_last(
     asyncio.run(chain.run_enqueued(chat.rig))
     ask_id = chain.events(world, "visual_offer")[-1].payload["ask_id"]
     shown = ok(call(world, ask_id))
-    assert (shown["covers_s"], shown["seconds"], shown["estimate_usd"]) == (20.0, 21, "4.20")
+    assert (shown["covers_s"], shown["seconds"], shown["estimate_usd"]) == (20.0, 20, "4.09")
     assert ok(tap(world, ask_id))["state"] == "making"
     assert world.fake.submits == []  # cutting twenty seconds is not work for her tap
     done = work(world)
@@ -280,7 +279,7 @@ def test_n7_joining_waits_for_the_part_that_is_made_again(world, chat):
     assert len(world.fake.submits) == 3
 
 
-def test_n9_ai_versions_do_not_use_up_her_visuals():
+def test_n9_she_adds_as_many_visuals_as_she_wants():
     def block(row_id: str, start: float) -> dict[str, Any]:
         return {
             **{"id": row_id, "kind": "media", "start_s": start, "end_s": start + 1},
@@ -289,13 +288,11 @@ def test_n9_ai_versions_do_not_use_up_her_visuals():
         }
 
     versions = [block(f"visual-{uuid.uuid4()}", n) for n in range(60)]
-    own = [block(f"hers-{n}", n) for n in range(20)]
-    assert len(validate_visual_blocks([*versions, *own], duration_s=100)) == 80
-    assert len(coerce_visual_blocks([*versions, *own])) == 80
-    with pytest.raises(ValueError, match="Maximum 20"):
+    own = [block(f"hers-{n}", n % 90) for n in range(140)]
+    assert len(validate_visual_blocks([*versions, *own], duration_s=100)) == 200
+    assert len(coerce_visual_blocks([*own, *versions])) == 200
+    with pytest.raises(ValueError, match="Maximum 200"):  # what one saved edit holds
         validate_visual_blocks([*versions, *own, block("one-more", 30)], duration_s=100)
-    kept = coerce_visual_blocks([*own, block("one-more", 30), *versions])
-    assert len(kept) == 80 and sum(is_shot_version(row) for row in kept) == 60
 
 
 def played(monkeypatch: Any, **change: Any) -> None:
@@ -348,7 +345,7 @@ def test_a_clip_kria_made_can_be_changed_too(world, chat):
 
     assert scene_clips.scene_sources(variant)  # its AI version is one of the edit's own sources
     [again] = asked(world, chat, {**SNOW, "request": "Now rain", "prompt": "Rain."})
-    assert ok(call(world, again))["estimate_usd"] == "0.80"
+    assert ok(call(world, again))["estimate_usd"] == "0.81"
 
 
 @pytest.fixture

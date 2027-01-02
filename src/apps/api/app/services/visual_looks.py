@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -28,6 +29,7 @@ from app.services import (
     transitions,
     visual_asks,
     visual_previews,
+    visual_shared,
     visual_stills,
 )
 from app.services.client_protocol import VISUAL_LOOKS_FEATURE, current_client_features
@@ -47,6 +49,7 @@ _KIND = "change_clip"
 # A shot waits this often, this long, for its picture once it is being drawn. A message is lost when
 # nothing of the look moved for a while, and is sent again this often.
 _WAIT_S, _WAITS = 10, 18
+_TOGETHER = 4  # the worker's pool has five connections
 _LOST_AFTER, _SENDS = timedelta(minutes=4), 3
 
 
@@ -242,35 +245,94 @@ def make(
         raise AskRefused("ask_changed")
     edit, look = _opened(db, owner_id, item_id, look_id)
     thread_id, tap = edit.thread.id, look["tap"]
-    now = datetime.now(UTC).isoformat()
+    now, ids = datetime.now(UTC).isoformat(), [ask["ask_id"] for ask in missing]
+    # Only once: what did not work together is tried alone (row J5).
+    groups = [] if tap else visual_shared.groups(db, edit, missing)
     db.rollback()
-    look = _change(db, thread_id, look_id, tap, tap=tap + 1, refused={}, sends=1, sent_at=now)
+    more = {"refused": {}, "sends": 1, "sent_at": now, "groups": groups, "chosen": {}}
+    look = _change(db, thread_id, look_id, tap, tap=tap + 1, **more)
     if look is not None:
-        for ask in missing:
-            enqueue(owner_id, item_id, look_id, uuid.UUID(ask["ask_id"]), look["tap"])
+        _enqueue_all(owner_id, item_id, look_id, ids, look["tap"], groups)
 
 
 def _can_be_made(ask: dict[str, Any]) -> bool:
     return ask["start_s"] is not None and ask["state"] in ("offered", "failed")
 
 
+def _enqueue_all(
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    look_id: uuid.UUID,
+    ask_ids: list[str],
+    tap: int,
+    groups: list[list[str]],
+) -> None:
+    """``groups``: shots that are made in one request (`visual_shared.py`)."""
+    left = [ask_id for ask_id in ask_ids if not any(ask_id in group for group in groups)]
+    orders = [group for group in groups if set(group) & set(ask_ids)]
+    orders += [left[at : at + _TOGETHER] for at in range(0, len(left), _TOGETHER)]
+    for order in orders:
+        enqueue(owner_id, item_id, look_id, [uuid.UUID(ask_id) for ask_id in order], tap)
+
+
 def enqueue(
     owner_id: uuid.UUID,
     item_id: uuid.UUID,
     look_id: uuid.UUID,
-    ask_id: uuid.UUID,
+    ask_ids: list[uuid.UUID],
     tap: int,
     waited: int = 0,
 ) -> None:
     from app.tasks.fal_video_jobs import make_visual_look_shot  # noqa: PLC0415
 
-    ids = [str(value) for value in (owner_id, item_id, look_id, ask_id)]
+    ids = [str(value) for value in (owner_id, item_id, look_id)]
     try:
         make_visual_look_shot.apply_async(
-            args=[*ids, tap, waited], countdown=_WAIT_S if waited else None
+            args=[*ids, [str(ask_id) for ask_id in ask_ids], tap, waited],
+            countdown=_WAIT_S if waited else None,
         )
     except Exception:  # noqa: BLE001 - reading the look sends it again (row L7)
-        log.warning("visual_looks.dispatch_failed", look_id=str(look_id), ask_id=str(ask_id))
+        log.warning("visual_looks.dispatch_failed", look_id=str(look_id), shots=len(ask_ids))
+
+
+def make_shots(
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    look_id: uuid.UUID,
+    ask_ids: list[uuid.UUID],
+    tap: int,
+    waited: int = 0,
+) -> list[str]:
+    """Several at once: most of it is waiting for storage and fal (row L18)."""
+    if len(ask_ids) > 1:
+        told, ask_ids = visual_shared.make(owner_id, item_id, look_id, ask_ids, tap, waited)
+    else:
+        told = []
+
+    def one(ask_id: uuid.UUID) -> str:
+        return make_shot(owner_id, item_id, look_id, ask_id, tap, waited)
+
+    with ThreadPoolExecutor(max_workers=_TOGETHER) as pool:
+        return told + list(pool.map(one, ask_ids))
+
+
+def choose(
+    db: Session, thread_id: uuid.UUID, look_id: uuid.UUID, tap: int, group: int, asks: list[str]
+) -> list[str] | None:
+    """Which shots of the ``group`` are made together: ``asks``, unless a message that came twice
+    was first (row J2). None once the tap is an old one. Commits."""
+    thread = db.get(CreationThread, thread_id, with_for_update=True, populate_existing=True)
+    look = _look(thread, look_id)
+    if look is None or look["tap"] != tap:
+        db.rollback()
+        return None
+    chosen = look.get("chosen") or {}
+    if str(group) not in chosen:
+        chosen = {**chosen, str(group): asks}
+        looks = {**thread.state[STATE_KEY], str(look_id): {**look, "chosen": chosen}}
+        thread.state = {**thread.state, STATE_KEY: looks}
+    db.commit()
+    return list(chosen[str(group)])
 
 
 def make_shot(
@@ -298,7 +360,7 @@ def make_shot(
                 if drawn["state"] == "drawing":
                     # Waiting for its turn does not count: a long video has many pictures.
                     step = 0 if drawn.get("queued") else 1
-                    enqueue(owner_id, item_id, look_id, ask_id, tap, max(1, waited + step))
+                    enqueue(owner_id, item_id, look_id, [ask_id], tap, max(1, waited + step))
                     return "waits"
             edit, look = _opened(db, owner_id, item_id, look_id)
             drawn_like_it = visual_previews.frame(edit.thread, str(ask_id)) is not None
@@ -434,8 +496,7 @@ def _send_again(
         _change(db, thread_id, look_id, tap, refused=dict.fromkeys(waiting, "ask_unavailable"))
         return
     if _change(db, thread_id, look_id, tap, sends=sends + 1, sent_at=now.isoformat()):
-        for ask_id in waiting:
-            enqueue(owner_id, item_id, look_id, uuid.UUID(ask_id), tap)
+        _enqueue_all(owner_id, item_id, look_id, waiting, tap, look.get("groups") or [])
 
 
 def place(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, look_id: uuid.UUID) -> None:
