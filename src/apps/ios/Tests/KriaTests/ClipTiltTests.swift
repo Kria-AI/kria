@@ -362,6 +362,13 @@ final class ClipTiltTests: XCTestCase {
         XCTAssertEqual(graded.transform.scale, 1)
     }
 
+    /// KRI-1996: the engine grades before it frames, so a sideways clip keeps its black bars with Golden Hour on.
+    func testCompilerKeepsTheLetterboxOfAGradedClip() throws {
+        let graded = try compiled(raw: [:], look: "golden_hour", fit: true)
+        XCTAssertEqual(graded.look, .goldenHour)
+        XCTAssertEqual(graded.transform.scale, 0.31640625, accuracy: 1e-9)
+    }
+
     func testCompilerKeepsAGradedClipUprightAndRejectsAMalformedRow() throws {
         let graded = try compiled(raw: ["tilt": Self.blur.rowValue!], look: "golden_hour", size: MediaSize(width: 1080, height: 1920))
         XCTAssertEqual(graded.transform.rotationDegrees, 0)

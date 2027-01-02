@@ -1,6 +1,86 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "First cut by month" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erster Schnitt nach Monat"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aylara göre ilk kurgu"
+          }
+        }
+      }
+    },
+    "Counts reflect the first cut, before your edits. They stay on this iPhone." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Zahlen beziehen sich auf den ersten Schnitt vor deinen Änderungen. Sie bleiben auf diesem iPhone."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sayılar düzenlemelerinden önceki ilk kurguya ait. Yalnızca bu iPhone’da saklanır."
+          }
+        }
+      }
+    },
+    "%lld found · %lld ranked · %lld picked · %lld used" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld gefunden · %lld bewertet · %lld ausgewählt · %lld verwendet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld bulundu · %lld değerlendirildi · %lld seçildi · %lld kullanıldı"
+          }
+        }
+      }
+    },
+    "%lld unavailable · %lld replaced" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld nicht verfügbar · %lld ersetzt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld öğeye erişilemedi · %lld öğe değiştirildi"
+          }
+        }
+      }
+    },
+    "For missing originals, download them in Photos and create a new recap." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lade fehlende Originale in Fotos herunter und erstelle einen neuen Rückblick."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eksik orijinalleri Fotoğraflar’da indirip yeni bir özet oluştur."
+          }
+        }
+      }
+    },
     "Choose up to %lld photos and %lld videos." : {
       "localizations" : {
         "de" : {
@@ -5093,6 +5173,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bir kaynak video veya düzenleme öğesi yüklenemedi. Birazdan tekrar dene."
+          }
+        }
+      }
+    },
+    "A tilted clip can’t take a colour look. Straighten it first." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein geneigter Clip kann keinen Farb-Look bekommen. Richte ihn zuerst gerade."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eğik bir klibe renk görünümü verilemez. Önce klibi düzelt."
           }
         }
       }
@@ -21512,6 +21608,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Altın Saat"
+          }
+        }
+      }
+    },
+    "Golden Hour isn’t available right now. Remove the look from that clip and save again. Your edits are still here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Goldene Stunde ist gerade nicht verfügbar. Entferne den Look bei diesem Clip und speichere erneut. Deine Änderungen sind noch da."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Altın Saat şu anda kullanılamıyor. O klipteki görünümü kaldırıp tekrar kaydet. Düzenlemelerin hâlâ burada."
+          }
+        }
+      }
+    },
+    "Golden Hour works on video clips, not photos." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Goldene Stunde funktioniert bei Videoclips, nicht bei Fotos."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altın Saat fotoğraflarda değil, video kliplerde çalışır."
           }
         }
       }

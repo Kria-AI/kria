@@ -249,7 +249,9 @@ log = structlog.get_logger()
 # length_s?}, an animation, words or a sticker over a clip (ANIMATIONS, WORDS AND STICKERS ON TOP,
 # prompts/edit_copilot_ops/visual_graphic.txt), printed only where the snapshot offers the
 # `visual_graphic` family, so every other prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v164"
+# v165: on a phone edit whose snapshot opens `golden_hour_only`, patch_slots `look_preset` takes
+# golden_hour (prompts/edit_copilot_ops/clip_look_phone.txt); every other prompt is byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v165"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

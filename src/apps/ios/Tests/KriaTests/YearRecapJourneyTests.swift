@@ -8,6 +8,76 @@ import KriaMediaEngine
 
 @MainActor
 final class YearRecapJourneyTests: XCTestCase {
+    func testFirstCutKeepsTheSameMonthsWhenLocationStartsInJune() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Kria Recap QA",
+              PHPhotoLibrary.authorizationStatus(for:.readWrite) == .authorized else {
+            throw XCTSkip("Requires the dedicated seeded recap simulator")
+        }
+        let calendar = Calendar(identifier:.gregorian)
+        let older = try await RecapBuilder.inventory(year:2026)
+        let newer = try await RecapBuilder.inventory(year:2024)
+        let plain = (0..<older.count).map { older.object(at:$0) }.filter { $0.location == nil && $0.mediaType == .image }
+        let tagged = (0..<newer.count).map { newer.object(at:$0) }.filter { $0.location != nil }
+        XCTAssertGreaterThanOrEqual(plain.count, 15)
+        XCTAssertGreaterThanOrEqual(tagged.count, 21)
+        var items = [RecapBuilder.Moment]()
+        var hash: UInt64 = 85
+        for month in 1...12 {
+            for i in 0..<3 {
+                let date = try XCTUnwrap(calendar.date(from:DateComponents(year:2026,month:month,day:10,hour:11,minute:i*5)))
+                let asset = month < 6 ? plain[(month-1)*3+i] : tagged[(month-6)*3+i]
+                hash = hash &* 6364136223846793005 &+ 1442695040888963407
+                var shot = RecapBuilder.Moment(asset:asset,date:date,score:1,hash:hash)
+                shot.signals.analyzed = true
+                shot.signals.faces = 2
+                shot.signals.kinds = ["beach"]
+                items.append(shot)
+            }
+        }
+        let plan = RecapStory.choose(items,calendar:calendar,auditID:nil)
+        let cut = RecapStory.recut(plan,details:[:],sampled:[],calendar:calendar)
+        XCTAssertEqual(Set(cut.filter { !$0.quick }.map(\.month)),Set(1...12))
+        XCTAssertEqual(Set(cut.flatMap(\.items).map(\.key)).count,36)
+        // The only feature is offline. Both local alternatives must survive with no inherited label.
+        let early = Array(items.prefix(3))
+        let scenes: [RecapBuilder.Scene] = [
+            .init(month:1,quick:true,items:Array(early.prefix(2))),
+            .init(month:1,quick:false,items:[early[2]],title:"Missing show")
+        ]
+        var media = [0:MediaAsset(id:early[0].key,relativePath:"0"),1:MediaAsset(id:early[1].key,relativePath:"1")]
+        var peaks = [Int:Double]()
+        let kept = RecapBuilder.batchStills(scenes,media:&media,peaks:&peaks)
+        let document = RecapBuilder.timeline(year:2026,scenes:kept,media:media,peaks:peaks)
+        XCTAssertEqual(Set(document.clips.map(\.clipIndex)),[0,1])
+        XCTAssertFalse(document.textElements.contains { $0.text == "Missing show" })
+    }
+
+    func testAutomaticImportReplacesUnavailablePicksAndKeepsPrivateCounts() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Kria Recap QA",
+              PHPhotoLibrary.authorizationStatus(for:.readWrite) == .authorized else {
+            throw XCTSkip("Requires the dedicated seeded recap simulator")
+        }
+        let store = try RecapStore(owner:UUID().uuidString)
+        defer { try? store.removeAccount() }
+        let inventory = try await RecapBuilder.inventory(year:2024)
+        let draft = try await RecapBuilder.$importFailure.withValue({ _, attempt in attempt == 0 }) {
+            try await RecapBuilder.make(year:2024,store:store) { _ in }
+        }
+        let saved = try store.read(draft.id)
+        let counts = try XCTUnwrap(saved.coverage)
+        XCTAssertEqual(counts.count,12)
+        XCTAssertEqual(counts.map(\.found).reduce(0,+),inventory.count)
+        XCTAssertEqual(counts.map(\.used).reduce(0,+),saved.media.count)
+        XCTAssertGreaterThan(counts.map(\.recovered).reduce(0,+),0)
+        XCTAssertEqual(Set(saved.chapters?.filter { !$0.quick }.map(\.month) ?? []),[2,4,5,9])
+        XCTAssertEqual(Set(saved.chapters?.flatMap(\.keys) ?? []).count,saved.media.count)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(counts)) as? [[String:Int]])
+        XCTAssertTrue(json.allSatisfy { Set($0.keys) == ["found","ranked","selected","unavailable","recovered","used"] })
+        let reopened = try await store.open(saved.id)
+        XCTAssertTrue(reopened.document.splitScreenIsValid)
+        XCTAssertEqual(Set(reopened.document.clips.map(\.clipIndex)),Set(saved.media.keys))
+    }
+
     func testServerProposalIsScopedAndNeverForwardsGalleryData() throws {
         let context = RecapChatContext(year: 2022, draft: UUID(), revision: 192)
         let request = SubmitTurnRequest(message:"Mehr vom Konzert.",clientEventID:"a",expectedThreadRevision:3,recap:context)

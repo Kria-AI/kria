@@ -41,7 +41,7 @@ A case existing in the enum is **vocabulary**, never a claim of support. Three s
 | `crossfade` | `clips[].transition.kind == crossfade` | |
 | `clipTransitions` | `clips[].transition.kind != crossfade` | 5 native transition paths per coverage.md. |
 | `editorMedia` | `clips[].overlay_*`, `.hold_duration` | Additionally blocked in `phone_rollout.py` pending device parity — same stricter-than-capability pattern. |
-| `goldenHourLook` | `clips[].look` | Native support requires an exact-canvas, unrotated source (`phone_guided_plan.py`); other looks/rotations still reject at plan-compile time regardless of this bit. |
+| `goldenHourLook` | `clips[].look` | Any video clip since `PHONE_CLIP_LOOK_PROTOCOL` (KRI-1996); an older build, and a planned look on a new video, need an exact-canvas, unrotated source (`phone_guided_plan.py`); other looks/rotations still reject at plan-compile time regardless of this bit. |
 | `alphaOverlay` | overlay track with clips | |
 | `audioMix` | non-default `AudioMixRecipe`, audio track, or non-1 clip volume | Covers per-clip `audio_fade_in`/`audio_fade_out` (KRI-139: music-bed fades, the 0.5 s voice fade-out) and `target_lufs` (the exporter measures the mix with BS.1770 and applies one gain plus a -1.5 dBTP limiter, approximating the cloud's `loudnorm`). `duck_original_during_music` additionally requires `audioDucking`. |
 | `variableSpeed` | `clips[].rate != 1` | |

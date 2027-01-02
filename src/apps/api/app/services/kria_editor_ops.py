@@ -170,7 +170,7 @@ def timeline_patch_capabilities(job: Any, variant: dict[str, Any]) -> dict[str, 
         "removed": enabled("remove"),
         "transition_after": enabled("transitions"),
         "transition_duration_s": enabled("transitions"),
-        "look_preset": enabled("looks") and not device,
+        "look_preset": enabled("looks", default=not device),
         "playback_rate": enabled("playback_rate", default=not device) and source_window_timeline,
         "source_crop": enabled("source_crop", default=False),
     }
@@ -189,6 +189,9 @@ def timeline_patch_capabilities(job: Any, variant: dict[str, Any]) -> dict[str, 
     if enabled("dim", default=False):
         # Present only while open, like `tilt`, so every other snapshot and prompt is unchanged.
         fields["dim"] = True
+    if device and fields["look_preset"]:
+        # KRI-1996: the phone draws one look; open-only, like `tilt`.
+        fields["golden_hour_only"] = True
     return fields
 
 
