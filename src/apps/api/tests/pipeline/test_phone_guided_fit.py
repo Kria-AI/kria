@@ -137,11 +137,12 @@ def test_apply_landscape_fit_skips_look_and_crop_clips():
     assert apply_landscape_fit(recipe, bindings, "fit") is recipe
 
 
-def test_apply_landscape_fit_skips_look_clips():
+def test_apply_landscape_fit_gives_a_graded_clip_its_bars():
     plan, bindings = _with_source(width=1080, height=1920)
     plan.story_timeline[0].look_preset = "golden_hour"
     recipe = compile_phone_guided_plan(plan, bindings)
     assert _clips(recipe)[0].look == "golden_hour"
-    # Even if the source were landscape, a looked clip is never transformed.
-    plan2, landscape = _with_source(width=1920, height=1080)
-    assert apply_landscape_fit(recipe, landscape, "fit") is recipe
+    # KRI-1996: the engine grades before it frames, so a look no longer costs a clip its bars.
+    _, landscape = _with_source(width=1920, height=1080)
+    fitted = _clips(apply_landscape_fit(recipe, landscape, "fit"))[0]
+    assert fitted.look == "golden_hour" and fitted.transform.scale == 0.31640625

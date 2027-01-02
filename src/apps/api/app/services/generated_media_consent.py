@@ -14,13 +14,25 @@ from dataclasses import dataclass, field
 from fastapi import HTTPException, status
 
 from app.models import User
-from app.services.client_protocol import CLIP_EDITS_FEATURE, current_client_features
+from app.services.client_protocol import (
+    CLIP_EDITS_FEATURE,
+    LONG_CLIP_EDITS_FEATURE,
+    current_client_features,
+)
 
 # A prompt and up to two still frames are sent.
 GENERATED_MEDIA_CONSENT_VERSION = "2026-12-16"
-# As above, and a few silent seconds of her own footage when she asks to change them.
+# As above, and up to five silent seconds of a clip she asks to change.
 FOOTAGE_CONSENT_VERSION = "2026-12-29"
-_COVERS_FRAMES = frozenset({GENERATED_MEDIA_CONSENT_VERSION, FOOTAGE_CONSENT_VERSION})
+# As above, and the whole clip, without sound.
+LONG_FOOTAGE_CONSENT_VERSION = "2027-01-01"
+SHORT_NOTICE_S = 5
+# Each notice says everything the ones before it do.
+_NOTICES = (
+    GENERATED_MEDIA_CONSENT_VERSION,
+    FOOTAGE_CONSENT_VERSION,
+    LONG_FOOTAGE_CONSENT_VERSION,
+)
 CONSENT_REQUIRED_CODE = "generated_media_consent_required"
 CONSENT_VERSION_MISMATCH_CODE = "generated_media_consent_version_mismatch"
 
@@ -41,22 +53,31 @@ class ConsentedCreator:
 
 
 def notice_shown() -> str:
-    """The notice the calling app shows. An app that does not name the feature has the older one."""
-    if CLIP_EDITS_FEATURE in current_client_features():
+    """The notice the calling app shows. An app that does not name the feature has an older one."""
+    features = current_client_features()
+    if LONG_CLIP_EDITS_FEATURE in features:
+        return LONG_FOOTAGE_CONSENT_VERSION
+    if CLIP_EDITS_FEATURE in features:
         return FOOTAGE_CONSENT_VERSION
     return GENERATED_MEDIA_CONSENT_VERSION
 
 
+def notices_from(wanted: str) -> tuple[str, ...]:
+    """The notices that say what ``wanted`` says."""
+    return _NOTICES[_NOTICES.index(wanted) :]
+
+
 def accepted_notice(user: User, wanted: str) -> bool:
-    """The newer notice says everything the older one does."""
-    accepted = user.generated_media_consent_version
-    return accepted == wanted or (
-        wanted == GENERATED_MEDIA_CONSENT_VERSION and accepted == FOOTAGE_CONSENT_VERSION
-    )
+    return user.generated_media_consent_version in notices_from(wanted)
 
 
 def has_accepted_current_notice(user: User) -> bool:
-    return user.generated_media_consent_version in _COVERS_FRAMES
+    return accepted_notice(user, GENERATED_MEDIA_CONSENT_VERSION)
+
+
+def longest_footage_s(user: User) -> int | None:
+    """How much of one clip her notice lets us send. None: all of it."""
+    return None if accepted_notice(user, LONG_FOOTAGE_CONSENT_VERSION) else SHORT_NOTICE_S
 
 
 def require_generated_media_consent(user: User) -> ConsentedCreator:
@@ -66,11 +87,12 @@ def require_generated_media_consent(user: User) -> ConsentedCreator:
     return ConsentedCreator(user.id, user.generated_media_consent_version, _MINT)
 
 
-def require_footage_consent(user: User) -> ConsentedCreator:
-    """For a piece of her own footage."""
-    if user.generated_media_consent_version != FOOTAGE_CONSENT_VERSION:
+def require_footage_consent(user: User, seconds: float = 0) -> ConsentedCreator:
+    """For a piece of her own footage that lasts ``seconds``."""
+    wanted = FOOTAGE_CONSENT_VERSION if seconds <= SHORT_NOTICE_S else LONG_FOOTAGE_CONSENT_VERSION
+    if not accepted_notice(user, wanted):
         raise _required()
-    return ConsentedCreator(user.id, FOOTAGE_CONSENT_VERSION, _MINT)
+    return ConsentedCreator(user.id, user.generated_media_consent_version, _MINT)
 
 
 def _required() -> HTTPException:

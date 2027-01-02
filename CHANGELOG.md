@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.55.0] - 2027-01-02
+
+### Changed
+- feat(kria): add or remove Golden Hour on any video clip in a later edit (KRI-1996) (#3046) <!-- release-pr: 3046 -->
+
+## [0.93.54.0] - 2027-01-02
+
+### Fixed
+- fix(kria): one text colour and one font per video (KRI-1982, KRI-1958) (#3049) <!-- release-pr: 3049 -->
+
+## [0.93.53.0] - 2027-01-01
+
+### Changed
+- feat: animations, texts and stickers over Montage shots, asked for in chat (KRI-1830) (#3044) <!-- release-pr: 3044 -->
+
+## [0.93.52.0] - 2027-01-01
+
+### Changed
+- feat(kria): one chat edit holds up to 48 changes (KRI-1995) (#3045) <!-- release-pr: 3045 -->
+
+## [0.93.51.0] - 2027-01-01
+
+### Fixed
+- fix(kria): a trip told in order is not a clip order (KRI-1872) (#3042) <!-- release-pr: 3042 -->
+
+## [0.93.50.0] - 2027-01-01
+
+### Changed
+- feat: one look for the whole video, asked for in chat (KRI-1830) (#3032) <!-- release-pr: 3032 -->
+
 ## [0.93.49.0] - 2027-01-01
 
 ### Changed

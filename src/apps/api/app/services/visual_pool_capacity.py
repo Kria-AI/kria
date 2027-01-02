@@ -38,6 +38,8 @@ def counts_toward_capacity(now: datetime):  # noqa: ANN201
     legacy_cutoff = now - (POOL_RESERVATION_TTL + POOL_RESERVATION_CLEANUP_GRACE)
     return and_(
         PlanItemAsset.status != "deduped",
+        # An AI clip costs no analysis, and one look makes one for every shot.
+        PlanItemAsset.analysis["cutaway"].astext.is_distinct_from("true"),
         or_(
             PlanItemAsset.status.notin_({"preparing", "promoting"}),
             and_(

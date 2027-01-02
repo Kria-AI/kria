@@ -388,9 +388,7 @@ enum CaptionGuides {
                 video[video.count - 1].splitScreen = SplitScreenMembership(sectionID: sectionID, panelIndex: panel)
             }
             // KRI-306: letterbox a sideways clip when the creator chose black
-            // bars. Cropped and graded clips keep the engine's cover-fill: the
-            // engine rejects a look combined with a non-identity transform, and
-            // the backend refuses that combination for the same reason.
+            // bars. Cropped clips keep the engine's cover-fill.
             // Guided stories apply their authored fit before adding a final-frame hold
             // (`phone_guided_plan`); other formats retain `_fit_eligible` behavior.
             var footageCanvas = canvas
@@ -402,7 +400,7 @@ enum CaptionGuides {
                 footageCanvas = .init(width: canvas.width, height: max(16, Int((Double(canvas.height) * height).rounded())))
             }
             if video[video.count - 1].stillLayout == nil, document.previewLetterboxesSidewaysClips, footageCanvas.height > footageCanvas.width, (guidedStory || holdDuration <= 0),
-               authoredSlot?.lookPreset != "golden_hour", video[video.count - 1].sourceCrop == nil {
+               video[video.count - 1].sourceCrop == nil {
                 video[video.count - 1].transform = Self.fitTransform(display: source.asset.naturalSize, canvas: footageCanvas, landscapeFit: "fit")
             }
             if let raw = authoredSlot?.raw["media_transform"]?.objectValue {
@@ -946,7 +944,7 @@ enum CaptionGuides {
                 let crop = shot[isMedia ? "transform" : "crop"]?.objectValue ?? [:]
                 let motion = VisualMediaPlacement.Motion(rawValue: shot["motion"]?.stringValue ?? "none")
                 guard let motion else { throw NativeEditorRenderError.unsupportedLane("visual motion") }
-                let placement = VisualMediaPlacement(order: order,
+                var placement = VisualMediaPlacement(order: order,
                     contain: isMedia && (crop["fit_mode"]?.stringValue ?? "contain") == "contain",
                     focalX: crop[isMedia ? "focal_x" : "x_frac"]?.numberValue ?? 0.5,
                     focalY: crop[isMedia ? "focal_y" : "y_frac"]?.numberValue ?? 0.5,
@@ -955,6 +953,8 @@ enum CaptionGuides {
                     widthFraction: isMedia && shot["display_mode"]?.stringValue == "overlay" ? shot["scale"]?.numberValue ?? 0.35 : nil,
                     xFraction: shot["x_frac"]?.numberValue ?? 0.5, yFraction: shot["y_frac"]?.numberValue ?? 0.5,
                     windowStart: start, windowEnd: end, fadeIn: fadeIn, fadeOut: fadeOut, editorStyle: try Self.visualEditorStyle(block.raw["editor_style"]))
+                // An animation over her clips: the second track of its file is the mask, as in the saved recipe.
+                if isMedia, shot["src_gcs_path"]?.stringValue?.hasSuffix(".scene-alpha.mp4") == true { placement.sceneAlpha = true }
                 overlays.append(TimelineClip(id: alias, sourceAssetID: alias, sourceStart: sourceStart, sourceDuration: length,
                     timelineStart: shotStart, rate: image ? 1 : playbackRate, volume: 0,
                     holdDuration: image ? nil : max(0, timelineLength - length / playbackRate), visualPlacement: placement,

@@ -1684,6 +1684,57 @@ def clip_dim_client_supported(*, require_client: bool | None = None) -> bool:
     return protocol is not None and protocol >= settings.clip_dim_min_client_protocol
 
 
+def recipe_looks_need_any_source(recipe: Any) -> bool:
+    """Does a clip carry a ``look`` a build below `PHONE_CLIP_LOOK_PROTOCOL` refuses to draw?
+
+    Those builds grade only a source that is exactly the canvas, stored upright and drawn with
+    no transform (KRI-1996).
+    """
+    canvas = getattr(recipe, "canvas", None)
+    assets = {asset.id: asset for asset in getattr(recipe, "assets", None) or []}
+    for track in getattr(recipe, "tracks", None) or []:
+        for clip in track.clips:
+            if getattr(clip, "look", None) is None:
+                continue
+            asset = assets.get(clip.source_asset_id)
+            size = getattr(asset, "natural_size", None)
+            if (
+                size is None
+                or (size.width, size.height) != (canvas.width, canvas.height)
+                or (getattr(asset, "orientation_degrees", 0) or 0) % 360 != 0
+                or clip.transform != type(clip.transform)()
+            ):
+                return True
+    return False
+
+
+def phone_clip_look_client_supported(*, require_client: bool | None = None) -> bool:
+    """Does the requesting build draw Golden Hour on any video clip (KRI-1996)?
+    ``require_client`` follows `clip_dim_client_supported`."""
+    from app.services.client_protocol import (  # noqa: PLC0415
+        PHONE_CLIP_LOOK_PROTOCOL,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    if require_client is None:
+        require_client = in_http_request()
+    if not require_client:
+        return True
+    protocol = current_client_protocol()
+    return protocol is not None and protocol >= PHONE_CLIP_LOOK_PROTOCOL
+
+
+def phone_clip_looks_supported(*, require_client: bool | None = None) -> bool:
+    """Single source of truth for "may a phone edit's clip take Golden Hour right now"."""
+    return bool(
+        settings.phone_clip_looks_enabled
+        and settings.edit_wide_looks_enabled
+        and "goldenHourLook" in set(settings.phone_render_verified_features)
+        and phone_clip_look_client_supported(require_client=require_client)
+    )
+
+
 def recipe_has_clip_grade(recipe: Any) -> bool:
     return any(
         getattr(clip, "grade", None) is not None

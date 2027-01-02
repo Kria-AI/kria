@@ -1202,6 +1202,8 @@ def _silent_non_clip_drop(data: dict[str, Any], *, exclusions: bool = False) -> 
     in the Creative Brief, which the Main Creator and the caption steps read.
     ``order_mode_dropped`` (29 Ekim): an ``order`` whose ``order_by`` is a random / any order
     is the brief's order requirement, never a clip sequence.
+    ``trip_story_dropped`` (KRI-1872): an ``order`` the model itself marked as the creator
+    telling the trip, not asking where clips go.
     ``exclusions`` (KRI-667): ``_repair_exclusion`` already settled every exclusion,
     so an ``exclude`` here is a real op.
     """
@@ -1215,6 +1217,15 @@ def _silent_non_clip_drop(data: dict[str, Any], *, exclusions: bool = False) -> 
         # choose one. A random / any order is the brief's `order` requirement (facts.key), which
         # the planner shuffles by its stored seed; it is never a clip sequence.
         return "order_mode_dropped"
+    if (
+        op == "order"
+        and data.get("order_says") == "trip"
+        and data.get("order_by") != "capture_time"
+    ):
+        # KRI-1872: "I first landed in Salzburg, then Linz for the match" is what happened.
+        # The model reads the meaning, and may call the told trip a "route" (seen live). A
+        # filming order is always about the edit.
+        return "trip_story_dropped"
     if not exclusions and isinstance(op, str) and op.strip().casefold() in _EXCLUSION_OPS:
         return "exclusion_dropped"
     if not exclusions and op == "include" and _is_exclusion_ask(quote_text):
@@ -1249,6 +1260,8 @@ _CAPTION_STYLE_FILLER = frozenset(
     "on screen onscreen burned burnt in auto automatic generated the a an my our your "
     "some and with büyük okunaklı".split()
 )
+# Words that ask for captions of what is SAID. "a caption" / "text" may still be a chapter line.
+_SUBTITLE_ASK_WORDS = frozenset("captions subtitles subtitle altyazı altyazılar altyazi".split())
 _WHOLE_VIDEO_TARGETS = frozenset(
     {
         "video",
@@ -1300,13 +1313,20 @@ def _is_generic_caption_phrase(value: object) -> bool:
     return bool(rest) and all(w in _GENERIC_CAPTION_WORDS for w in rest)
 
 
+def _is_bare_subtitle_ask(quote: str) -> bool:
+    """True when the creator's words only ask for subtitles ("Altyazı ekle"), naming no clips."""
+    words = [w for w in _words(quote) if w not in _CAPTION_ASK_VERBS | _CAPTION_STYLE_FILLER]
+    return bool(words) and all(w in _SUBTITLE_ASK_WORDS for w in words)
+
+
 def _silent_caption_drop(data: dict[str, Any]) -> str | None:
     """Why a `caption` intent is not a clip operation, or None to keep it.
 
     Closed vocabulary: ``style_caption_dropped`` (the target is just the word
-    captions/subtitles/text, e.g. "Big readable captions", or a whole-video target
-    whose quote is only a style ask) or ``title_caption_dropped`` (a `Title: "..."`
-    line or any other whole-video target). Exact copy on a generic target
+    captions/subtitles/text, e.g. "Big readable captions", a whole-video target
+    whose quote is only a style ask, or any target whose quote is only "Altyazı ekle") or
+    ``title_caption_dropped`` (a `Title: "..."` line or any other whole-video target). Exact
+    copy on a generic target
     ('add the text "Hello"') is kept: dropping it would silently lose creator words.
     """
     if data.get("op") != "caption":
@@ -1327,6 +1347,12 @@ def _silent_caption_drop(data: dict[str, Any]) -> str | None:
     if _is_generic_caption_phrase(attribute) and (
         creator_text is None or _is_generic_caption_phrase(creator_text)
     ):
+        return "style_caption_dropped"
+    if _is_bare_subtitle_ask(quote_text) and (
+        creator_text is None or _is_bare_subtitle_ask(str(creator_text))
+    ):
+        # KRI-1872: "Altyazı ekle" came back as a caption on the clips the video is about, at
+        # times printing those very words. The quote names no clips: it asks for subtitles.
         return "style_caption_dropped"
     return None
 
@@ -1457,7 +1483,9 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
         # clip" / "start it after 2.5 seconds" is one `hide_part` (edge + creator seconds),
         # never an exclude of the whole clip and never an invented op.
         # KRI-1122: the prompt's operation cap ($max_intents) is 40, not 16.
-        prompt_version="2026-10-31-cap-40",
+        # KRI-1872: "I first landed in Salzburg ..., before going to Linz" tells the trip; only
+        # words about where clips go in the edit are an `order`.
+        prompt_version="2027-01-01-order-says-edit-or-trip",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
@@ -1709,6 +1737,7 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
         if silent_reason is not None:
             notes.append(silent_reason)
             return None
+        data.pop("order_says", None)  # KRI-1872: settled above, never part of the intent
         op = data.get("op")
         if not isinstance(op, str) or op not in _CLIP_OPS:
             # Leverkusen M2: an op the schema doesn't have ("trim_start", "highlight", none

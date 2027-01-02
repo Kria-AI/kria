@@ -111,6 +111,7 @@ from app.services.phone_rollout import (
     edge_bleed_client_supported,
     freehand_drawing_client_supported,
     freeze_frame_client_supported,
+    phone_clip_look_client_supported,
     recipe_has_clip_backdrop_media,
     recipe_has_clip_dim,
     recipe_has_clip_grade,
@@ -122,6 +123,7 @@ from app.services.phone_rollout import (
     recipe_has_speech_duck,
     recipe_has_styled_card,
     recipe_has_tilted_card,
+    recipe_looks_need_any_source,
     single_word_text_client_supported,
     speaker_background_client_supported,
     speaker_background_color_client_supported,
@@ -846,6 +848,15 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
             "feature": "clip_dim",
             "minimum_client_protocol": settings.clip_dim_min_client_protocol,
         }
+    if not phone_clip_look_client_supported() and recipe_looks_need_any_source(recipe):
+        from app.services.client_protocol import PHONE_CLIP_LOOK_PROTOCOL  # noqa: PLC0415
+
+        # An older engine refuses Golden Hour on this footage and the whole video with it.
+        return {
+            "code": "client_update_required",
+            "feature": "clip_look",
+            "minimum_client_protocol": PHONE_CLIP_LOOK_PROTOCOL,
+        }
     if not clip_grade_client_supported() and recipe_has_clip_grade(recipe):
         from app.services.client_protocol import CLIP_GRADE_PROTOCOL  # noqa: PLC0415
 
@@ -1052,7 +1063,7 @@ async def _device_render_status(
     from app.services.phone_rollout import request_for_receiving_client  # noqa: PLC0415
 
     # Protocol 55-81 decode textDesigns but reject a karaoke/lyric scrim as a
-    # whole recipe. Deliver a stripped view; leave the pin full for protocol 82.
+    # whole recipe. Deliver a stripped view; leave the pin full for KARAOKE_LYRIC_SCRIM_PROTOCOL.
     delivered = request_for_receiving_client(status.request)
     if delivered is not status.request:
         status = status.model_copy(update={"request": delivered})

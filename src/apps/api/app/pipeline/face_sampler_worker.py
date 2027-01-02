@@ -117,6 +117,22 @@ def sample(video_path: str, anchors: list[float]) -> dict:
     return {"attempted": attempted, "decoded": decoded, "samples": samples}
 
 
+def faces_in(picture) -> list[list[float]]:  # noqa: ANN001
+    """Every face in one small picture (`PIL.Image`): left, top, right, bottom, from 0 to 1."""
+    import cv2
+    import numpy as np
+
+    gray = np.asarray(picture.convert("L"))
+    found = _load_cascade().detectMultiScale(
+        cv2.equalizeHist(gray), scaleFactor=1.1, minNeighbors=5, minSize=(24, 24)
+    )
+    height, width = gray.shape
+    return [
+        [float(x / width), float(y / height), float((x + w) / width), float((y + h) / height)]
+        for x, y, w, h in found
+    ]
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         return 2

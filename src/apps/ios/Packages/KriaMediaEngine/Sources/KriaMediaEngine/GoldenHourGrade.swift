@@ -58,7 +58,6 @@ extension GoldenHourGrade {
         let format = CVPixelBufferGetPixelFormatType(source)
         guard format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
               width >= 2, height >= 2, width <= 7680, height <= 7680,
-              width.isMultiple(of: 2), height.isMultiple(of: 2),
               CVPixelBufferGetPlaneCount(source) == 2 else { throw NativePreviewFeatureError("GoldenHourGrade-62") }
         var destination: CVPixelBuffer?
         guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, format,
@@ -84,7 +83,8 @@ extension GoldenHourGrade {
                 targetY[row * targetYStride + column] = lumaTable[Int(sourceY[row * sourceYStride + column])]
             }
         }
-        for row in 0..<(height / 2) {
+        // An odd edge still has its own chroma sample, so round up (imported screen recordings can be odd).
+        for row in 0..<((height + 1) / 2) {
             for column in stride(from: 0, to: width, by: 2) {
                 let luma = Int(targetY[row * 2 * targetYStride + column]) * 256
                 targetUV[row * targetUVStride + column] = blueTable[luma + Int(sourceUV[row * sourceUVStride + column])]

@@ -45,7 +45,7 @@ from app.kria import visual_chat
 from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS, KriaTurnPlan
 from app.kria.reply_language import say
 from app.kria.text_trim import trim_at_word
-from app.kria.visual_chat import AskVisual
+from app.kria.visual_chat import AskLook, AskVisual
 from app.models import (
     CreationThread,
     CreationThreadEvent,
@@ -164,12 +164,12 @@ class OfferCutaway(BaseModel):
     idea: str = ""
 
 
-_ACTIONS = TypeAdapter(list[AskVisual | OfferCutaway])
+_ACTIONS = TypeAdapter(list[AskVisual | AskLook | OfferCutaway])
 
 
 @dataclass(frozen=True)
 class CutawayTurn:
-    actions: tuple[OfferCutaway | AskVisual, ...]
+    actions: tuple[OfferCutaway | AskVisual | AskLook, ...]
     sentences: tuple[str, ...]
     # The passages answered with her own footage only: ``{quote, item_id, from_s, to_s}``, seconds
     # on the recording. Stored on the turn's plan, so asking again is known after a reload.
@@ -602,6 +602,13 @@ async def check(
         visuals, told = await visual_chat.check(
             turn_id=str(turn_id), owner_id=owner_id, item_id=item_id, asks=wanted, snapshot=snapshot
         )
+    look = next((ask for ask in asks if ask.get("op") == "request_look"), None)
+    if look and isinstance((snapshot.get("visual_asks") or {}).get("looks"), dict):
+        await db.rollback()
+        whole, said = await visual_chat.check_look(
+            turn_id=str(turn_id), owner_id=owner_id, item_id=item_id, ask=look
+        )
+        visuals, told = [*visuals, *whole], [*told, *said]
     if not isinstance(snapshot.get("cutaways"), dict):
         await db.rollback()
         return CutawayTurn(tuple(visuals), tuple(told))
@@ -626,7 +633,7 @@ async def check(
     ]
     answered = await _answered_with_footage(db, thread_id, uuid.UUID(str(turn_id)))
     await db.rollback()
-    actions: list[OfferCutaway | AskVisual] = [*visuals]
+    actions: list[OfferCutaway | AskVisual | AskLook] = [*visuals]
     sentences: list[str] = [*told]
     own_footage: list[dict[str, Any]] = []
     seen_quotes: set[tuple[str, str, float | None]] = set()
@@ -717,7 +724,9 @@ async def check(
 
 
 def started(
-    action: OfferCutaway | AskVisual, offers: dict[str, Any], started_ids: list[Any] | None = None
+    action: OfferCutaway | AskVisual | AskLook,
+    offers: dict[str, Any],
+    started_ids: list[Any] | None = None,
 ) -> bool:
     if isinstance(started_ids, list) and str(action.offer_id) in {
         str(item) for item in started_ids
@@ -872,14 +881,14 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
     with reply_language_for(language or None):
         actions = _ACTIONS.validate_python(payload)
         written_in = ""
-        if not all(isinstance(action, AskVisual) for action in actions):
+        if not all(isinstance(action, AskVisual | AskLook) for action in actions):
             written_in = await asyncio.to_thread(_video_language, owner_id, item_id)
         for action in actions:
             thread = await db.get(CreationThread, thread_id, populate_existing=True)
             if thread is None or item_id is None:
                 outcomes.append("gone")
                 continue
-            if isinstance(action, AskVisual):
+            if isinstance(action, AskVisual | AskLook):
                 on = visual_chat.visual_asks.enabled_for(owner_id)
                 outcomes.append(
                     await visual_chat.start(db, thread_id, owner_id, action) if on else "off"

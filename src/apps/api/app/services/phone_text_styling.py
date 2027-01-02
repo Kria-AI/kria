@@ -89,6 +89,11 @@ def requested_style(
     resolved = explicit_text_rule(request)
     if captions_off and resolved is not None and resolved[0] == "caption":
         resolved = ("all_text", resolved[1])
+    # KRI-1967: a place or colour is never a title's she refused (the brief's typed fact).
+    if resolved is not None and resolved[0] == "title" and brief is not None:
+        titles = [req.facts["title"] for req in brief.live() if "title" in req.facts]
+        if titles[-1:] == ["off"]:
+            resolved = ("all_text", resolved[1])
     if resolved is not None and resolved[0] != "all_text":
         # Strategy's legacy knobs have no role field. A scoped wording match
         # supplies that missing scope, rather than leaking the ask to every lane.
@@ -337,6 +342,65 @@ SCRIPT_CATEGORIES = frozenset({"script", "handwriting"})
 SCRIPT_MAX_WORDS = 3
 
 
+# The roles whose standalone texts share one family per video, in the order their pick wins.
+# Captions and lyrics keep their own face; hook and research rows have their design's.
+SHARED_FONT_ROLES = ("title", "label", "pinned")
+
+
+def font_is_open(role: str, rows: list[dict], rule: dict) -> bool:
+    """May this role take the video's shared family? Not with a saved or asked font or
+    favourite, a font the creator or a design set on a row, or an informative row."""
+    from app.pipeline.informative_text import authored_fields, informative_role
+
+    return (
+        role in SHARED_FONT_ROLES
+        and not rule.get("font_family")
+        and not rule.get("favorite_fonts")
+        and not any(
+            "font_family" in authored_fields(row) or informative_role(row) is not None
+            for row in rows
+        )
+    )
+
+
+def _suits(family: str, texts: list[str], excluded) -> bool:
+    """Can ``family`` set all of ``texts``? A script or handwritten face suits only short ones,
+    and it must draw every character."""
+    from app.pipeline.font_coverage import _registry
+    from app.pipeline.phone_text_style import _covers
+
+    category = str((_registry().get("fonts") or {}).get(family, {}).get("category") or "")
+    return (
+        family not in excluded
+        and (
+            category not in SCRIPT_CATEGORIES
+            or all(len(text.split()) <= SCRIPT_MAX_WORDS for text in texts)
+        )
+        and all(_covers(family, text) for text in texts)
+    )
+
+
+def shared_family(picks: dict, texts: dict, excluded=(), *, earlier: dict | None = None):
+    """The one family the open roles share, else None (each keeps its own pick).
+
+    ``picks`` and ``texts`` are per open role. ``earlier`` holds the picks of roles already
+    styled in this generation: the new rows follow those. Otherwise the title's pick, then the
+    label's, then the pin's, is the first that suits every text. One role alone keeps its pick.
+    """
+    every = [text for role in picks for text in texts[role]]
+    for role in SHARED_FONT_ROLES:
+        family = (earlier or {}).get(role)
+        if family and every and _suits(family, every, excluded):
+            return family
+    if len(picks) < 2:
+        return None
+    for role in SHARED_FONT_ROLES:
+        family = picks.get(role)
+        if family and _suits(family, every, excluded):
+            return family
+    return None
+
+
 def select_fonts(rows: list[dict], policy: dict, *, mood: str = "", job_id: str = "") -> dict:
     from app.agents._model_client import default_client
     from app.agents._runtime import RunContext
@@ -356,6 +420,7 @@ def select_fonts(rows: list[dict], policy: dict, *, mood: str = "", job_id: str 
     if informative:
         mood = str(policy.get("_footage_mood") or "")
     roles, decisions, short = {}, {}, {}
+    open_texts, excluded = {}, set()
     preferences, requested = policy.get("preferences") or {}, policy.get("requested") or {}
     for role in sorted({text_role(row) for row in rows}):
         rule = effective_text_rule(preferences, requested, role)
@@ -379,6 +444,9 @@ def select_fonts(rows: list[dict], policy: dict, *, mood: str = "", job_id: str 
             }
             continue
         texts = [coverage_text(row) for row in open_rows]
+        if font_is_open(role, role_rows, rule):
+            open_texts[role] = texts
+            excluded.update(rule.get("excluded_fonts", []))
         eligible = [
             font
             for font in dict.fromkeys([*rule.get("favorite_fonts", []), *CURATED_PHONE_FONTS])
@@ -400,6 +468,24 @@ def select_fonts(rows: list[dict], policy: dict, *, mood: str = "", job_id: str 
     if not roles:
         _record_font_decision(policy, decisions, mood, informative=informative)
         return {}
+
+    def share(picks: dict) -> dict:
+        family = shared_family(
+            {role: font for role, font in picks.items() if role in open_texts},
+            open_texts,
+            excluded,
+            earlier=policy.get("selected_fonts"),
+        )
+        for role in open_texts if family else ():
+            if picks.get(role) != family:
+                picks[role] = family
+                decisions[role] = {
+                    "font": family,
+                    "source": "shared",
+                    "reason": "One family for the video's standalone texts.",
+                }
+        return picks
+
     try:
         agent = PhoneTypographyAgent if informative else LegacyPhoneTypographyAgent
         result = agent(default_client()).run(
@@ -421,6 +507,7 @@ def select_fonts(rows: list[dict], policy: dict, *, mood: str = "", job_id: str 
                 "source": "agent",
                 "reason": result.reasons.get(role, ""),
             }
+        chosen = share(chosen)
         _record_font_decision(policy, decisions, mood, informative=informative)
         return chosen
     except Exception as exc:  # noqa: BLE001 - bounded best-effort aesthetic selection
@@ -441,6 +528,7 @@ def select_fonts(rows: list[dict], policy: dict, *, mood: str = "", job_id: str 
                 if role in fallback
                 else f"{failed}; the resolver's own font order decides.",
             }
+        fallback = share(fallback)
         _record_font_decision(policy, decisions, mood, informative=informative)
         return fallback
 

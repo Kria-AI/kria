@@ -170,7 +170,7 @@ def timeline_patch_capabilities(job: Any, variant: dict[str, Any]) -> dict[str, 
         "removed": enabled("remove"),
         "transition_after": enabled("transitions"),
         "transition_duration_s": enabled("transitions"),
-        "look_preset": enabled("looks") and not device,
+        "look_preset": enabled("looks", default=not device),
         "playback_rate": enabled("playback_rate", default=not device) and source_window_timeline,
         "source_crop": enabled("source_crop", default=False),
     }
@@ -189,6 +189,9 @@ def timeline_patch_capabilities(job: Any, variant: dict[str, Any]) -> dict[str, 
     if enabled("dim", default=False):
         # Present only while open, like `tilt`, so every other snapshot and prompt is unchanged.
         fields["dim"] = True
+    if device and fields["look_preset"]:
+        # KRI-1996: the phone draws one look; open-only, like `tilt`.
+        fields["golden_hour_only"] = True
     return fields
 
 
@@ -1071,6 +1074,22 @@ def _visual_media_rows(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]
     guided = None if authored else _guided_v2_revision(job, variant)
     owner = guided if guided is not None else variant
     return copy.deepcopy(owner.get("visual_blocks") or [])
+
+
+def _follow_shot_versions(job: Any, variant: dict[str, Any], state: Any) -> None:
+    """A clip changed with AI takes its picture along, whatever this bundle did to the clips."""
+    from app.services import shot_versions  # noqa: PLC0415
+
+    rows = _visual_media_rows(job, variant)
+    if not any(shot_versions.ask_of(row.get("id")) for row in rows if isinstance(row, dict)):
+        return
+    if _editor_capabilities(job, variant).get("visual_blocks") is not True:
+        return
+    before, _ = _split_timeline_segments(state.initial_slots, state.initial_split_screen_sections)
+    after, _ = _split_timeline_segments(state.slots, state.split_screen_sections)
+    followed = shot_versions.follow(rows, before, after, current=state.visual_blocks)
+    if followed is not None:
+        state.visual_blocks = followed
 
 
 def _removable_visual_media(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2857,6 +2876,10 @@ def build_editor_snapshot(
         # Any picture change over one clip of a Montage (`app.kria.visual_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "visual_ask"]
         snapshot["visual_asks"] = visuals
+        if isinstance(visuals.get("looks"), dict):
+            snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "visual_look"]
+        if visuals.get("graphics") is True:
+            snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "visual_graphic"]
     if moments := clip_context.get("effect_groups"):
         # KRI-1819: change one part of a generated moment (`app.kria.effect_group_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "effect_group"]
@@ -5335,6 +5358,8 @@ def compile_editor_ops(
             new_segments_override=_segments(state.slots),
             text_timing=text_timing,
         )
+    if "timeline" in changed:
+        _follow_shot_versions(job, variant, state)
     from app.services.kria_editor_ops_text import validate_sequence_collisions
 
     if any(op.get("op") == "retime_text_sequence" for op in ops):

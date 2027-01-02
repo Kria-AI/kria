@@ -6,7 +6,7 @@ enum GeneratedMediaConsentCopy {
     /// What `AIConsentView` says may be sent. When that grows, move this, the server's version and
     /// `AuthStore.aiConsentVersion` together. Consent is recorded only against this, never against a version the
     /// server reports.
-    static let version = "2026-12-29"
+    static let version = "2027-01-01"
 }
 
 struct GeneratedMediaConsentState: Decodable, Equatable, Sendable {
