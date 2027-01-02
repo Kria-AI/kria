@@ -45,6 +45,7 @@ ARMS: dict[str, tuple[str, str, str]] = {
     "gemini": ("gemini-3.1-pro-preview", "high", "tools"),
     "sol": ("gpt-6.1-sol", "medium", "tools"),
     "sonnet": ("claude-sonnet-5-5", "medium", "tools"),
+    "sonnet56": ("claude-sonnet-5-6", "medium", "tools"),
     "gemini-json": ("gemini-3.1-pro-preview", "high", "json"),
 }
 # The chat route's repair loop runs another round only while a full copilot call still fits:
@@ -62,7 +63,9 @@ def _copilot_thread(path: Path) -> bool:
 
 
 def _authored_paths() -> list[Path]:
-    return [path for path in discover_fixture_paths() if _copilot_thread(path)]
+    """The authored threads, or the private ones in ``NOVA_COMPARE_THREADS`` (never committed)."""
+    root = Path(os.environ.get("NOVA_COMPARE_THREADS") or THREAD_DIR)
+    return [path for path in discover_fixture_paths(root) if _copilot_thread(path)]
 
 
 def _arm_dir(out: Path, arm: str, tag: str | None) -> Path:
