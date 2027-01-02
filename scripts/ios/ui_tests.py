@@ -50,11 +50,14 @@ PR_UI_LEGS_SEEN = ((22.5 * 60, 1.25), (29.5 * 60, 1.15))
 # The same for the 80 unit legs since 12-21 that also ran UI tests, both at their
 # slowest together.
 PR_UNIT_LEGS_SEEN = ((88 * 60, 1.3),)
-# Shard 1 of ios.yml also runs the unit suite; PR UI legs pass 0. Measured on
-# the nightly, 12-17..12-31: from job start to the UI step, shard 1 took a median
-# 52.1 min (17 legs), the other shards 7.75 (62), so 44 min more. At the old
-# 7 min shard 1 ran past its 120-minute job every night it got a Mac.
-UNIT_OVERHEAD_SECONDS = 44 * 60
+# Shard 1 of ios.yml also runs the unit suite; PR UI legs pass 0. It is the
+# median extra time from job start to the UI step: 44 min on 12-17..12-31 (52.1
+# vs 7.75). The unit suite grew; on the last three nights whose shard-1 unit step
+# passed (to 2027-01-02, KRI-2003) it is 67.8 vs 11.9, so 56 min. At 44 shard 1
+# ended past its 120-minute job on 5 of 7 nights, at the old 7 min every night.
+# Keep it under the full suite's recorded UI time divided by the shard count
+# (about 69 min): past that `shard_tests` drops the reservation altogether.
+UNIT_OVERHEAD_SECONDS = 56 * 60
 FEATURES = ("creation", "projects", "editor")
 # Accessibility identifiers of the editor's own controls start with this.
 EDITOR_CONTROL = '"native-editor-'
