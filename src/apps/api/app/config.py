@@ -1572,6 +1572,12 @@ class Settings(BaseSettings):
     # Default FALSE (dark ship). Apply: token first, then `CLIP_DIM_ENABLED=true` (api + worker)
     # + restart. Rollback = `...=false` + restart; recipes already pinned keep their dim.
     clip_dim_enabled: bool = False
+    # KRI-1996: Golden Hour on any video clip of a phone edit, from the editor and from chat. The
+    # engine used to draw it only on a source that was exactly the canvas; a build declaring
+    # protocol >= `PHONE_CLIP_LOOK_PROTOCOL` grades any size, rotation or codec. Needs
+    # `goldenHourLook` in PHONE_RENDER_VERIFIED_FEATURES too. Rollback = `...=false` + restart
+    # (api + worker): new looks close, edits that already have one keep it.
+    phone_clip_looks_enabled: bool = True
     clip_dim_min_client_protocol: int = 58
     # KRI-1350: colour moments on a phone Talking edit -- black-and-white / warm / faded windows
     # of the finished video with white-flash, light-leak or dip-to-black edges, an end fade to

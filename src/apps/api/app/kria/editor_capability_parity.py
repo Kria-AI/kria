@@ -205,14 +205,12 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "clip_transition": _g(
         "agent_ops", "setClipTransition setTransitionAcrossVideo", ("set_transition",)
     ),
+    # KRI-1996: on a phone edit, Golden Hour only and on video clips only.
     "clip_look": _g(
-        "agent_unsupported",
+        "agent_ops",
         "setClipLookPreset updateClipLook setClipLookAdjustments",
-        reason="A phone-rendered edit cannot carry a clip look: its capability map closes "
-        "clips.looks (golden_hour compiles only on exact-canvas, unrotated sources) and the "
-        "editor refuses one on device (NativeEditorSession.canSetClipLook). Chat's FFmpeg "
-        "custom effects (apply_custom_effect) are cloud-only: the phone recipe has no field "
-        "for them (phone_authored_timeline refuses custom_effects).",
+        ("patch_slots",),
+        fields=("look_preset",),
     ),
     "clip_speed": _g(
         "agent_ops",
@@ -687,6 +685,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "
         "textElement textAnchor drawnTitleBlock captionPosition captionStyleSize captionStill "
         "clipTilt tiltBlockedReason tiltBackdropIsMissing clipDim dimBlockedReason "
+        "phoneLookBlockedReason isStillSlot "
         "canRotateVisual canStyleVisual visualStyleNeedsOnTop speakerBackgroundFocus "
         "canEditSpeakerFrame "
         "speakerEditingFrame speakerFrame speakerFrameRect speakerSelection speakerViewport "

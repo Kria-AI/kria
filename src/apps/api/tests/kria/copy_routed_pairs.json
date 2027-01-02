@@ -5605,6 +5605,11 @@
    "app/services/visual_asks.py",
    "There are too many pictures and animations in this video. Take one out first.",
    "Bu videoda çok fazla görsel ve animasyon var. Önce birini çıkar."
+  ],
+  [
+   "app/agents/editor_ops_v2/timeline.py",
+   "Golden Hour is the only look I can put on clips in this edit.",
+   "Bu videoda kliplere yalnızca Altın Saat görünümünü verebiliyorum."
   ]
  ],
  "retired": [

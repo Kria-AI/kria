@@ -5416,6 +5416,23 @@
         "src/apps/api/app/services/guided_timeline.py",
         "src/apps/api/tests/kria/test_guided_own_song_clip_sound_postgres.py"
       ]
+    },
+    {
+      "id": "phone-clip-look",
+      "needs_native": true,
+      "api_tests": "tests/agents/test_phone_clip_look_ai.py tests/routes/test_phone_clip_look_editor_save.py tests/kria/test_editor_capability_parity.py tests/evals/test_edit_copilot_evals.py",
+      "xctests": [
+        "KriaTests/ClipTiltTests/testCompilerKeepsTheLetterboxOfAGradedClip",
+        "KriaTests/NativeEditorSessionTests/testDeviceVariantTakesGoldenHourOnlyWhereTheServerOpensIt"
+      ],
+      "paths": [
+        "src/apps/api/prompts/edit_copilot_ops/clip_look_phone.txt",
+        "src/apps/api/tests/agents/test_phone_clip_look_ai.py",
+        "src/apps/api/tests/routes/test_phone_clip_look_editor_save.py",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/GoldenHourGrade.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/GoldenHourAnySourceTests.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/GoldenHourCompositionTests.swift"
+      ]
     }
   ]
 }

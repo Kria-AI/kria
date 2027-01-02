@@ -272,7 +272,11 @@ log = structlog.get_logger()
 # prompts/edit_copilot_ops/visual_graphic.txt), printed only where the snapshot offers the
 # `visual_graphic` family, so every other prompt is byte-identical.
 # v165 combines the glossary skill and main's graphics over a clip.
-EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v165"
+# v165 on main (KRI-1996): on a phone edit whose snapshot opens `golden_hour_only`, patch_slots
+# `look_preset` takes golden_hour (prompts/edit_copilot_ops/clip_look_phone.txt); every other
+# prompt is byte-identical.
+# v166 combines the glossary skill and main's Golden Hour on phone clips.
+EDIT_COPILOT_PROMPT_VERSION = "2027-01-01-v166"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

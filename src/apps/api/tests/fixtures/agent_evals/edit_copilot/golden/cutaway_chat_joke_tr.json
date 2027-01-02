@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2027-01-01-v165",
+  "prompt_version": "2027-01-01-v166",
   "input": {
     "utterance": "beyninin içinde ot olması derken komik bir klip koy",
     "prior_turns": [],

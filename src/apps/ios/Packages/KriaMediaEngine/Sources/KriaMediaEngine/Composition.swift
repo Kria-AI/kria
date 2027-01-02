@@ -301,31 +301,11 @@ public struct PreviewComposition: @unchecked Sendable {
                     if clip.splitScreen != nil { layerEnd = min(layerEnd, end) }
                     let size = try await source.load(.naturalSize)
                     let preferred = Self.coreImagePreferredTransform(try await source.load(.preferredTransform))
-                    if clip.look != nil {
-                        // The one path that refuses HEVC/HDR originals on purpose (KRI-141):
-                        // everywhere else the SDR Rec.709 video composition has AVFoundation
-                        // decode and tone-map them. Structural, so the device render reports
-                        // `unsupported_recipe` instead of offering a retry that can't work.
-                        // Cloud scales/crops before grading. Until native YUV
-                        // resize parity is verified, accept exact-canvas footage
-                        // only; grading at source resolution would change pixels.
-                        guard recipeTrack.kind == .video, size == canvas, preferred.isIdentity,
-                              clip.transform == .identity else { throw NativePreviewFeatureError("Composition-135", isStructural: true) }
-                        let formats = try await source.load(.formatDescriptions)
-                        guard !formats.isEmpty else { throw NativePreviewFeatureError("Composition-137", isStructural: true) }
-                        for format in formats {
-                            let extensions = CMFormatDescriptionGetExtensions(format) as NSDictionary? ?? [:]
-                            let transfer = extensions[kCMFormatDescriptionExtension_TransferFunction] as? String
-                            let primaries = extensions[kCMFormatDescriptionExtension_ColorPrimaries] as? String
-                            let depth = extensions[kCMFormatDescriptionExtension_BitsPerComponent] as? Int
-                            guard CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_H264,
-                                  extensions[kCMFormatDescriptionExtension_FullRangeVideo] as? Bool != true,
-                                  depth == nil || depth == 8,
-                                  transfer == nil || transfer == kCMFormatDescriptionTransferFunction_ITU_R_709_2 as String,
-                                  primaries == nil || primaries == kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as String else {
-                                throw NativePreviewFeatureError("Composition-148", isStructural: true)
-                            }
-                        }
+                    // Any footage takes the look (KRI-1996): the grade is a per-pixel table on the decoded picture, and
+                    // `RecipeLookVideoCompositor` has AVFoundation hand every source over as 8-bit SDR Rec.709, HEVC and
+                    // HDR originals included. Size, rotation and framing are applied after it, like any other clip.
+                    guard clip.look == nil || recipeTrack.kind == .video else {
+                        throw NativePreviewFeatureError("Composition-135", isStructural: true)
                     }
                     // The source clock lives on the composition track, so every placement keeps the clip's time
                     // mapping; only the panel it draws into and its fit change.

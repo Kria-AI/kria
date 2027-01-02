@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.55.0] - 2027-01-02
+
+### Changed
+- feat(kria): add or remove Golden Hour on any video clip in a later edit (KRI-1996) (#3046) <!-- release-pr: 3046 -->
+
+## [0.93.54.0] - 2027-01-02
+
+### Fixed
+- fix(kria): one text colour and one font per video (KRI-1982, KRI-1958) (#3049) <!-- release-pr: 3049 -->
+
 ## [0.93.53.0] - 2027-01-01
 
 ### Changed
