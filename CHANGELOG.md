@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.63.0] - 2027-01-02
+
+### Changed
+- fix: graphics over her footage can be read on bright sand and snow (KRI-1830) (#3057) <!-- release-pr: 3057 -->
+
 ## [0.93.62.0] - 2027-01-02
 
 ### Fixed
